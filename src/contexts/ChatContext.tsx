@@ -363,6 +363,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     historyLoadRef.current = loadHistory(currentSession);
   }, [connectionState, currentSession, loadHistory]);
 
+  // Rooms kept for quick reopening come from this connection's gateway. A reconnect
+  // finds the same one; a new connection (another gateway or sign-in) may not.
+  const { forgetRooms } = msgHook;
+  useEffect(() => {
+    if (connectionState !== 'connected' && connectionState !== 'reconnecting') forgetRooms();
+  }, [connectionState, forgetRooms]);
+
   // ─── Subscribe to the open session ────────────────────────────────────────
   // The gateway sends a run started outside the Control UI (a Telegram or
   // Discord message, a heartbeat) only to connections subscribed to its

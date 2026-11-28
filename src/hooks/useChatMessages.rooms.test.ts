@@ -104,6 +104,38 @@ describe('useChatMessages: opening rooms', () => {
     expect(reads.map((r) => r.limit)).toEqual([FIRST_PAGE_LIMIT, HISTORY_LIMIT]);
   });
 
+  it('loads more from the rows shown after a room kept with a few rows gets its full read', async () => {
+    const { hook, reads, open } = setup('a');
+    void open('a');
+    await reads[0].answer(transcript('a', 4), false);
+    void open('b');
+    await reads[1].answer(transcript('b', 2), false);
+
+    void open('a');
+    await reads[2].answer(transcript('a', 300), true);
+    expect(hook.result.current.messages).toHaveLength(50);
+    act(() => { hook.result.current.loadMore(); });
+    expect(hook.result.current.messages).toHaveLength(80);
+  });
+
+  it('forgets every kept room, and reads still out, when told to (a new connection)', async () => {
+    const { hook, reads, open, texts } = setup('a');
+    void open('a');
+    await reads[0].answer(transcript('a', 4), false);
+    act(() => { hook.result.current.prefetchHistory('c'); });
+    void open('b');
+    await reads[2].answer(transcript('b', 2), false);
+
+    act(() => { hook.result.current.forgetRooms(); });
+    await reads[1].answer(transcript('c', 2), false);
+
+    void open('a');
+    expect(texts()).toEqual([]);
+    void open('c');
+    expect(texts()).toEqual([]);
+    expect(reads.at(-1)).toMatchObject({ sessionKey: 'c', limit: FIRST_PAGE_LIMIT });
+  });
+
   it('reads nothing more when the first page holds the whole transcript', async () => {
     const { reads, open, texts } = setup('a');
     void open('a');

@@ -135,6 +135,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const prevMessageCount = useRef(0);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const isLoadingMore = useRef(false);
+  // The room on screen, as of the last commit
+  const roomRef = useRef(roomKey);
   const loadMoreRef = useRef(loadMore);
   const hasMoreRef = useRef(hasMore);
 
@@ -157,6 +159,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         // Preserve scroll position: record distance from bottom before prepend
         const prevScrollHeight = container.scrollHeight;
         const prevScrollTop = container.scrollTop;
+        const room = roomRef.current;
 
         loadMoreRef.current();
 
@@ -164,10 +167,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         // Double-rAF ensures we run after React's commit + browser layout.
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
+            isLoadingMore.current = false;
+            // A room opened meanwhile starts at its own latest message, not at this one's place
+            if (roomRef.current !== room) return;
             const newScrollHeight = container.scrollHeight;
             const delta = newScrollHeight - prevScrollHeight;
             container.scrollTop = prevScrollTop + delta;
-            isLoadingMore.current = false;
           });
         });
       },
@@ -261,7 +266,6 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   // A room opens at its latest message, wherever the last room was scrolled to: a
   // room shown from what was kept of it replaces the rows without emptying the view
   // first, so nothing else brings the view back down.
-  const roomRef = useRef(roomKey);
   useLayoutEffect(() => {
     if (roomRef.current === roomKey) return;
     roomRef.current = roomKey;

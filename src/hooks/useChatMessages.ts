@@ -193,6 +193,8 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
   const roomCacheRef = useRef(new Map<string, CachedRoom>());
   // First-page reads a hover started, by room; the room's load uses one still out
   const prefetchesRef = useRef(new Map<string, Promise<HistoryPage | null>>());
+  // Bumped when kept rooms are forgotten, so a read started before cannot keep one again
+  const keptEpochRef = useRef(0);
 
   const readHistory = useCallback(async (sessionKey: string, limit: number): Promise<HistoryPage> => {
     let complete = false;
@@ -234,6 +236,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     const currentVisible = all.length === 0
       ? 0
       : Math.max(DEFAULT_VISIBLE_COUNT, Math.min(visibleCountRef.current, all.length));
+    // The window can widen here (a room opened with a few rows gets its full read);
+    // loading more starts from what is shown
+    visibleCountRef.current = Math.max(visibleCountRef.current, currentVisible);
     setHasMore(all.length > currentVisible);
     setMessages(all.slice(-currentVisible));
   }, []);
@@ -339,16 +344,27 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     if (!room || room === currentSessionRef.current || prefetchesRef.current.has(room)) return;
     const kept = roomCacheRef.current.get(room);
     if (kept && Date.now() - kept.at < PREFETCH_FRESH_MS) return;
+    const epoch = keptEpochRef.current;
     const read = readHistory(room, FIRST_PAGE_LIMIT)
       .then((page) => {
         // The room may have opened meanwhile; its load takes this page, and its rows are on screen
-        if (bufferRoomRef.current !== room) rememberRoom(room, page.rows);
+        if (epoch === keptEpochRef.current && bufferRoomRef.current !== room) rememberRoom(room, page.rows);
         return page;
       })
       .catch(() => null)
-      .finally(() => { prefetchesRef.current.delete(room); });
+      .finally(() => { if (prefetchesRef.current.get(room) === read) prefetchesRef.current.delete(room); });
     prefetchesRef.current.set(room, read);
   }, [currentSessionRef, readHistory, rememberRoom]);
+
+  /**
+   * Forget every room kept or being read ahead. The next connection can be to
+   * another gateway, where the same session key holds another conversation.
+   */
+  const forgetRooms = useCallback(() => {
+    keptEpochRef.current += 1;
+    roomCacheRef.current.clear();
+    prefetchesRef.current.clear();
+  }, []);
 
   return useMemo(() => ({
     messages,
@@ -362,6 +378,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     setAllMessages,
     resetMessageState,
     prefetchHistory,
+    forgetRooms,
   }), [
     messages,
     hasMore,
@@ -374,5 +391,6 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     setAllMessages,
     resetMessageState,
     prefetchHistory,
+    forgetRooms,
   ]);
 }

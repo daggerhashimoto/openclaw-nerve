@@ -376,6 +376,26 @@ The updater keeps its state in `~/.nerve/updater/`. These paths are not configur
 | `~/.nerve/updater/snapshots/<timestamp>/.env` | `.env` backups (mode `600`) |
 | `~/.nerve/updater/update.lock` | PID lock that prevents concurrent updates |
 
+### Native app push (Android)
+
+Rings the Nerve Android app like a phone call when an agent calls (see [ANDROID-APP.md](ANDROID-APP.md)). Off by default. Needs a free Firebase project; Nerve sends with the FCM HTTP v1 API.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NERVE_NATIVE_PUSH` | *(off)* | `fcm` turns the native push channel on |
+| `NERVE_FCM_SERVICE_ACCOUNT` | *(empty)* | Path to the Firebase service-account key (JSON). A secret: keep it outside the repository with mode `600` |
+| `NERVE_FCM_CLIENT_CONFIG` | *(empty)* | Path to the Android app's `google-services.json`; Nerve reads the app id, API key and sender id from it |
+| `NERVE_FCM_APP_ID`, `NERVE_FCM_API_KEY`, `NERVE_FCM_SENDER_ID` | *(empty)* | The same three values, instead of `NERVE_FCM_CLIENT_CONFIG` |
+| `NERVE_ANDROID_PACKAGE` | `io.github.daggerhashimoto.nerve` | Package name to pick from `google-services.json` |
+
+Registered phones are stored in `${NERVE_DATA_DIR:-~/.nerve}/native/devices.json` (mode `600`). A misconfiguration is logged once at the first request and reported by `GET /api/native/config`.
+
+```bash
+NERVE_NATIVE_PUSH=fcm
+NERVE_FCM_SERVICE_ACCOUNT=/home/me/.nerve/native/fcm-service-account.json
+NERVE_FCM_CLIENT_CONFIG=/home/me/.nerve/native/google-services.json
+```
+
 ### Development
 
 | Variable | Description |

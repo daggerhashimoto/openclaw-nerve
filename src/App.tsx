@@ -118,7 +118,7 @@ export default function App({ onLogout }: AppProps) {
     lastEventTimestamp, activityLog, currentToolDescription,
     lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
-    loadMore, hasMore, historyLoaded,
+    loadMore, hasMore, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
 
@@ -893,6 +893,7 @@ export default function App({ onLogout }: AppProps) {
             loadMore={loadMore}
             hasMore={hasMore}
             historyLoaded={historyLoaded}
+            roomKey={currentSession}
             performanceMode={performanceMode}
             onToggleFileBrowser={isCompactLayout ? handleToggleFileBrowser : fileBrowserCollapsed ? handleToggleFileBrowser : undefined}
             isFileBrowserCollapsed={fileBrowserCollapsed}
@@ -923,6 +924,7 @@ export default function App({ onLogout }: AppProps) {
               agentStatus={agentStatus}
               unreadSessions={unreadSessions}
               onSelect={onSelect}
+              onPrefetch={prefetchHistory}
               onRefresh={refreshSessions}
               onDelete={deleteSession}
               onRemoveAgent={handleRemoveAgent}
@@ -962,6 +964,7 @@ export default function App({ onLogout }: AppProps) {
           agentStatus={agentStatus}
           unreadSessions={unreadSessions}
           onSelect={handleSessionChange}
+          onPrefetch={prefetchHistory}
           onRefresh={refreshSessions}
           onDelete={deleteSession}
           onRemoveAgent={handleRemoveAgent}

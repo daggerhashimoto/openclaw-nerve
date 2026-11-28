@@ -5,10 +5,10 @@
  * When its chunk has not loaded yet, the opened row first holds only the
  * Suspense fallback, so the highlight the search scrolls to does not exist yet.
  * The panel waits for it, scrolls to it once, and stops watching when the
- * current match changes. The renderer is deliberately not preloaded here: each
- * test imports a fresh ChatPanel, whose lazy renderer starts unloaded.
+ * current match changes. Each test imports a fresh ChatPanel, whose lazy
+ * renderer starts unloaded.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { forwardRef } from 'react';
 import type { ChatMsg } from './types';
@@ -33,6 +33,13 @@ vi.mock('./components/useModelEffort', () => ({
 }));
 
 const scrollIntoView = vi.fn();
+
+beforeAll(async () => {
+  // Load the renderer's libraries once. They outlive the module resets below, so
+  // each fresh renderer loads in milliseconds. Left to the first test, loading
+  // them can take longer than the panel's two-second wait on a busy machine.
+  await import('@/features/markdown/MarkdownRenderer');
+});
 
 beforeEach(() => {
   scrollIntoView.mockClear();

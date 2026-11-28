@@ -136,6 +136,19 @@ describe('useChatMessages: opening rooms', () => {
     expect(reads.at(-1)).toMatchObject({ sessionKey: 'c', limit: FIRST_PAGE_LIMIT });
   });
 
+  it('does not keep the rows on screen when a new connection starts and the room is left before it reloads', async () => {
+    const { hook, reads, open, texts } = setup('a');
+    void open('a');
+    await reads[0].answer(transcript('a', 4), false);
+
+    act(() => { hook.result.current.forgetRooms(); });
+    void open('b');
+    await reads[1].answer(transcript('b', 2), false);
+
+    void open('a');
+    expect(texts()).toEqual([]);
+  });
+
   it('reads nothing more when the first page holds the whole transcript', async () => {
     const { reads, open, texts } = setup('a');
     void open('a');

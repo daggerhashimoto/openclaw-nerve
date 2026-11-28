@@ -126,19 +126,183 @@ unaffected. `sw.js` is served from the site root with
 `Service-Worker-Allowed: /` and `Cache-Control: no-cache`; its scope is `/`.
 The CSP allows workers from the same origin (`worker-src 'self'`).
 
-## Extension point for push
+## Web push
 
-The worker is built with `vite-plugin-pwa`'s **injectManifest** strategy: a
-hand-written entry (`src/sw/sw.ts`) imports the caching policy
-from `src/sw/caching.ts`, and Workbox injects the build's precache manifest
-into the bundle at build time. The caching policy is a single exported
-function (`registerCachingRoutes()`), independent of lifecycle and message
-handlers.
+Nerve can wake an installed or open client with a Web Push message, so an
+agent can reach the operator when the app is closed. The first consumer is an
+incoming in-app voice call ("Linus wants to talk: <reason>" with Answer and
+Decline); the layer itself is generic.
 
-A later task adds web push (incoming agent voice calls) by creating
-`src/sw/push.ts` that exports `registerPushHandlers()` and calling it from
-the entry next to `registerCachingRoutes()`. It adds `push` and
-`notificationclick` listeners; it does not modify routes, strategies,
-precache configuration or the update policy. This is why `injectManifest` was
-chosen over `generateSW`: the latter owns the whole worker file and would
-force either a second worker or regenerating caching logic when push lands.
+Push handlers live in `src/sw/push.ts` (`registerPushHandlers()`), called from
+the worker entry next to `registerCachingRoutes()`. They add `push`,
+`notificationclick` and `pushsubscriptionchange` listeners and do not touch
+routes, strategies, precache configuration or the update policy. This is why
+the worker is built with `injectManifest`.
+
+### Pieces
+
+| Where | What |
+|-------|------|
+| `server/lib/push/vapid.ts` | VAPID keypair: from `NERVE_VAPID_*` env, else generated on first use and kept in `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (0600) |
+| `server/lib/push/subscriptions.ts` | Durable subscription list (`push/subscriptions.json`), deduped by endpoint, capped at 50, pruned on 404/410 |
+| `server/lib/push/send.ts` | `sendPush(payload, options)`: the one call other server code makes |
+| `server/lib/push/payload.ts` | Payload validation and per-kind delivery defaults |
+| `server/routes/push.ts` | `/api/push/*` routes, behind the normal `/api` auth |
+| `src/sw/push.ts` | Worker: show, click, re-subscribe |
+| `src/push/` | Client: Settings row, subscribe flow, `subscribeToPushActions`, shared contract |
+
+Routes (all require a session when `NERVE_AUTH=true`; see [API](./API.md#web-push)):
+`GET /api/push/public-key`, `POST /api/push/subscribe`,
+`POST /api/push/unsubscribe`, `POST /api/push/test`.
+
+### Server API
+
+```ts
+import { sendPush } from './lib/push/send.js';
+
+const result = await sendPush(payload, { ttl, urgency, topic, endpoint });
+// { attempted, delivered, pruned, failed, failures }
+```
+
+`sendPush` fans out to every subscribed device (or one, with `endpoint`). It
+resolves with a delivery summary and does not throw for delivery failures. It
+rejects only for an invalid payload (`PushPayloadError`) or unusable VAPID
+configuration (`VapidConfigError`). Subscriptions the push service reports as
+gone (404/410), or that were created under a different VAPID key, are removed.
+
+### Payload contract
+
+The server sends this JSON as the push body (`PushWireMessage`); callers pass
+the same fields, minus `v` and `sentAt`, to `sendPush`.
+
+```ts
+{
+  v: 1,
+  kind: 'call' | 'notice' | 'call-cancel',
+  title: string,          // ≤ 100 chars, truncated with …
+  body: string,           // ≤ 300 chars, may be ''
+  tag: string,            // notification identity, ≤ 100 chars
+  url: string,            // same-origin path opened on click, default '/'
+  data?: object,          // opaque JSON; kind 'call' requires data.callId
+  actions?: { action: string; title: string }[],   // ≤ 2; ignored for call
+  sentAt: number,         // server ms since epoch
+}
+```
+
+The whole message must stay under 3500 bytes. `url` must be a path starting
+with a single `/`; the worker also refuses to leave its own origin.
+
+| Kind | Delivery defaults | Worker behaviour |
+|------|-------------------|------------------|
+| `call` | urgency `high`, TTL 45 s, Topic derived from `tag` | Rings: `requireInteraction`, vibration, `renotify`, actions **Answer** (`answer`) and **Decline** (`decline`). `data.callId` is required; the server adds `data.expiresAt` (server clock, ms) unless given. |
+| `call-cancel` | urgency `high`, TTL 60 s, Topic derived from `tag` | Closes every notification with that `tag`. |
+| `notice` | urgency `normal`, TTL 1 h, no Topic | A quiet notification with the payload's own actions. |
+
+`ttl`, `urgency` and `topic` can be overridden per call. A Web Push `Topic`
+lets a newer message replace a still-queued one at the push service; because
+`call` and `call-cancel` for the same `tag` share a Topic, a cancel replaces a
+ring that never reached an offline device.
+
+**One tag per call.** Use `call:<callId>` as the `tag` for both the ring and its
+cancel. A same-tag push replaces the notification already shown, and
+`call-cancel` closes by tag.
+
+**Always cancel.** The server must send `call-cancel` whenever ringing ends
+(answered, declined, timed out, withdrawn), including answered on another
+device. A notification with `requireInteraction` stays until dismissed, and the
+worker cannot close it on a timer.
+
+**Cancel shows then closes.** Browsers require every push to show a
+notification (`userVisibleOnly`), and WebKit revokes a subscription that
+receives silent pushes. So for `call-cancel` the worker first shows a silent
+notification with the same `tag` (replacing the ring), then closes everything
+under that tag. A device may therefore flash a notification for an instant.
+
+**Expiry is the server's.** `data.expiresAt` uses the server clock. The worker
+does not compare it with the device clock (a skewed phone would silently drop
+every call). The app should confirm with the server that a call is still live
+before connecting audio.
+
+### Click contract
+
+`notificationclick` always closes the notification, then:
+
+1. If a Nerve window is open (focused, then visible, then any), the worker
+   focuses it and posts one `PushActionMessage` to it. It does **not** navigate
+   or reload that window.
+2. Otherwise it opens a new window at the click URL.
+
+The click URL is the payload `url` resolved against the worker's origin. For
+`kind: 'call'` the worker adds the call to the query:
+
+| Click | URL | `PushActionMessage.action` |
+|-------|-----|----------------------------|
+| Answer button | `/?call=<callId>&action=answer` | `answer` |
+| Decline button | `/?call=<callId>&action=decline` | `decline` |
+| Notification body | `/?call=<callId>` (no action) | `default` |
+
+For other kinds the URL is the payload `url` unchanged, and the message
+carries the clicked action id (`default` for the body).
+
+```ts
+// posted to an open window (src/push/contract.ts)
+{
+  type: 'nerve:push-action',
+  action: 'answer' | 'decline' | 'default' | string,
+  kind, tag,
+  callId?: string,       // kind 'call' only
+  url: string,           // absolute URL the worker would have opened
+  data?: object,         // the payload's data
+}
+```
+
+The app side is in `src/push/actions.ts`:
+
+- `subscribeToPushActions(handler)` receives the message for an open window.
+- `readCallIntentFromLocation()` / `parseCallIntent(search)` reads `?call=&action=`
+  on a cold start; an unknown or missing `action` means "just open", never an
+  implicit Answer.
+- `clearCallIntentFromLocation()` removes the parameters once the app has
+  taken the intent, so a reload cannot answer twice.
+
+A Decline click opens the app like the others. Declining without opening the
+app (a background `fetch` from the worker) needs a call API that does not exist
+yet, so it is left to the incoming-call task.
+
+### Subscriptions and rotation
+
+- The browser subscribes with the server's VAPID public key
+  (`GET /api/push/public-key`). The server records that key with each
+  subscription. If the key changes (new env keys, or `vapid.json` replaced),
+  the next send removes subscriptions made under the old key, and a device with
+  notifications on repairs itself the next time the app opens
+  (`PushSubscriptionSync`) without prompting.
+- `pushsubscriptionchange` re-subscribes with the server's current key and
+  posts the new subscription with `oldEndpoint`, so the server replaces the
+  stale record. If the worker cannot reach the server (offline, signed out) the
+  app repairs it on its next start.
+- The test button sends a `notice` to this device only.
+
+### Sign-out
+
+Signing out unsubscribes this device first, on the server and in the browser,
+**before** the session cookie is cleared (the unsubscribe route is
+authenticated), and with a short timeout so sign-out never hangs. A
+handed-over phone therefore stops receiving the previous operator's calls.
+
+### Platform notes
+
+- **Permission is requested only when the operator turns Notifications on in
+  Settings → App**, never on first paint.
+- **Secure context required.** Push needs HTTPS (or `localhost`).
+- **Android (Chrome).** Works in a tab or the installed app. Android shows a
+  generic badge until a monochrome badge asset is added.
+- **iOS / iPadOS 16.4+.** Push exists only for a web app added to the Home
+  Screen; a Safari tab reports "Add to Home Screen first" in Settings. WebKit
+  revokes a subscription that receives pushes without showing a notification,
+  which is why `call-cancel` shows then closes.
+- **Desktop.** Chrome, Edge and Firefox work. Focus-stealing and notification
+  persistence follow the OS "do not disturb" settings.
+- Notification action buttons are not shown on every platform (support
+  varies, notably on Firefox and Safari); the body click then opens the call
+  with no action, and the app shows its own Answer / Decline.

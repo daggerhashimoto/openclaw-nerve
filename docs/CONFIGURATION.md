@@ -288,6 +288,26 @@ NERVE_SESSION_SECRET=<output of: openssl rand -hex 32>
 - The gateway token is accepted as the password only while `NERVE_PASSWORD_HASH` is empty.
 - `POST /api/auth/login` is limited to 5 requests per minute per client.
 
+### Push notifications
+
+Web push lets Nerve notify a device when an agent needs the operator, even with the app closed. It works without any configuration: Nerve generates a VAPID keypair on first use and keeps it in `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (mode `600`, directory `700`) next to the device subscriptions in `push/subscriptions.json`. Each device opts in from **Settings → App → Notifications**. Push needs HTTPS (or `localhost`); on iPhone and iPad the app must first be added to the Home Screen. See [PWA](./PWA.md#web-push).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NERVE_VAPID_PUBLIC_KEY` | *(generated)* | VAPID public key, base64url (65 bytes). Set together with `NERVE_VAPID_PRIVATE_KEY` to manage the keypair yourself (for example to share it across hosts). Setting only one of the two is an error, never a fallback to a generated key. |
+| `NERVE_VAPID_PRIVATE_KEY` | *(generated)* | VAPID private key, base64url (32 bytes). Treat it like a password: with it anyone can send notifications to your subscribed devices. |
+| `NERVE_VAPID_SUBJECT` | `NERVE_PUBLIC_ORIGIN` if it is `https://`, else `https://github.com/daggerhashimoto/openclaw-nerve` | The `sub` claim push services use to contact the sender about abuse. An `https:` URL or a `mailto:` address. Nerve never invents an email address; set your own if you want push services to be able to reach you. |
+
+Generate a keypair with `npx web-push generate-vapid-keys`.
+
+**Changing the key.** A subscription is bound to the key it was created with. When the key changes, the server drops subscriptions made under the old key the next time it sends, and each device repairs itself the next time Nerve opens (no prompt). Until then those devices receive nothing.
+
+```bash
+# NERVE_VAPID_PUBLIC_KEY=BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U
+# NERVE_VAPID_PRIVATE_KEY=<private-key>
+# NERVE_VAPID_SUBJECT=mailto:you@example.com
+```
+
 ### API base URLs
 
 Override these for proxies, self-hosted endpoints or compatible APIs.
@@ -310,7 +330,7 @@ REPLICATE_BASE_URL=https://api.replicate.com/v1
 | `OPENCLAW_BIN` | auto-detected | Path to the `openclaw` binary, used for gateway restart and skills. Without it, Nerve checks next to the running Node binary, Homebrew and system paths, then falls back to `openclaw` on `PATH`. |
 | `CODEX_DIR` | `.codex` | Codex CLI directory, relative to your home directory. Nerve reads `auth.json` and `sessions/` from it for the Codex usage limits display. |
 | `BD_BIN` | auto-detected | Path to the Beads `bd` binary used to show bead details. Without it, Nerve checks `~/.local/bin`, `~/.npm-global/bin`, `~/.volta/bin` and `~/.bun/bin`, then falls back to `bd` on `PATH`. |
-| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`) and Kanban data (`kanban/`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
+| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`) and web push state (`push/`: the generated VAPID keypair and device subscriptions). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
 | `NERVE_WORKSPACE_REMOTE` | `false` | Set to `true` to treat agent workspaces as remote: the file and config panels go through gateway RPC instead of the local disk, the Memory panel shows a "Sandboxed workspace" notice instead of its list (manage memories on the gateway host), file watching is off, and binary previews and file mutations (rename, move, trash) are unavailable. Without it, Nerve treats a workspace as remote when its directory does not exist locally. |
 
 ### File paths
@@ -396,7 +416,7 @@ PORT=3081 npm run dev          # frontend on :3080, proxies to :3081
 
 ## In-app settings
 
-The Settings drawer has three sections: **Connection**, **Audio** and **Appearance**. Most settings live in the browser's `localStorage`, so they apply per browser.
+The Settings drawer has four sections: **Connection**, **Audio**, **Appearance** and **App**. Most settings live in the browser's `localStorage`, so they apply per browser.
 
 | Setting | Where | Stored |
 |---------|-------|--------|
@@ -415,6 +435,8 @@ The Settings drawer has three sections: **Connection**, **Audio** and **Appearan
 | UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |
 | Font size, editor font size | Appearance | Browser |
 | Show events, activity log, hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
+| Install app (where the browser offers it) | App | Browser |
+| Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |
 
 Pinned sessions are also stored per browser.
 

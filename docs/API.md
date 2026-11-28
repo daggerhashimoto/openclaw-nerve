@@ -34,6 +34,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Codex limits](#codex-limits)
 - [Claude Code limits](#claude-code-limits)
 - [Kanban](#kanban)
+- [Web push](#web-push)
 - [WebSocket proxy](#websocket-proxy)
 - [Error handling](#error-handling)
 - [Rate limiting](#rate-limiting)
@@ -3368,6 +3369,72 @@ Each column:
 | 400 | `{ "error": "validation_error", "details": "Missing required board columns: review", "statuses": ["review"] }` | A required column is missing |
 | 400 | `{ "error": "validation_error", "details": "Cannot remove columns still in use: blocked", "statuses": ["blocked"] }` | A removed column is still referenced |
 | 400 | `{ "error": "validation_error", "details": "status: Unknown status \"...\"", "allowed": [...] }` | `defaults.status` is not allowed |
+
+---
+
+## Web push
+
+Device subscriptions for the service worker's push notifications. Subscriptions are stored in `${NERVE_DATA_DIR:-~/.nerve}/push/subscriptions.json` (mode `600`). All routes require a session when `NERVE_AUTH=true`. Server code sends notifications through `sendPush` (`server/lib/push/send.ts`); there is no HTTP route that sends arbitrary content. The payload format and click behaviour are in [PWA](./PWA.md#web-push).
+
+### `GET /api/push/public-key`
+
+Returns the VAPID public key a browser passes to `pushManager.subscribe`. The key is generated on first use unless `NERVE_VAPID_PUBLIC_KEY` and `NERVE_VAPID_PRIVATE_KEY` are set.
+
+```json
+{ "publicKey": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }
+```
+
+Returns `503` with `{ "error": "Push is not configured: ..." }` when the VAPID environment is invalid.
+
+### `POST /api/push/subscribe`
+
+Registers or refreshes this device. Deduped by `endpoint`.
+
+```json
+{
+  "subscription": {
+    "endpoint": "https://fcm.googleapis.com/fcm/send/...",
+    "expirationTime": null,
+    "keys": { "p256dh": "...", "auth": "..." }
+  },
+  "oldEndpoint": "https://fcm.googleapis.com/fcm/send/..."
+}
+```
+
+`subscription` is the output of `PushSubscription.toJSON()`. `oldEndpoint` is optional; the worker sets it on `pushsubscriptionchange` to retire the replaced endpoint.
+
+| Status | Body |
+|--------|------|
+| `201` | `{ "ok": true, "created": true }` |
+| `200` | `{ "ok": true, "created": false }` (already known; record refreshed) |
+| `400` | `{ "error": "Invalid subscription..." }` |
+| `503` | Push is not configured |
+
+The endpoint must be an `https://` URL on the default port with a public hostname (no IP literals, `localhost`, `.local`, `.internal` or credentials), because the server later POSTs to it. At most 50 subscriptions are kept; the least recently refreshed one is dropped when a new one arrives.
+
+### `POST /api/push/unsubscribe`
+
+```json
+{ "endpoint": "https://fcm.googleapis.com/fcm/send/..." }
+```
+
+Returns `{ "ok": true, "removed": true }`, or `"removed": false` if the server did not know the endpoint (idempotent). `400` for a body without `endpoint`.
+
+### `POST /api/push/test`
+
+Sends a test `notice` ("Nerve notifications are on"). Rate limited to 5 per minute.
+
+```json
+{ "endpoint": "https://fcm.googleapis.com/fcm/send/..." }
+```
+
+`endpoint` is optional: with it, only that device is notified (`404` if the server does not know it); without it, every subscribed device is.
+
+```json
+{ "ok": true, "attempted": 1, "delivered": 1, "pruned": 0, "failed": 0, "failures": [] }
+```
+
+`ok` is `true` when at least one device accepted the notification. `failures` lists the push service host and status for failed sends (never the endpoint path). A `pruned` count means the push service reported the subscription gone (404/410) and the server removed it.
 
 ---
 

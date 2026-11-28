@@ -10,9 +10,9 @@
  * install. The app prompts, and on Reload posts `SKIP_WAITING`; activation
  * then replaces the previous build's precache.
  *
- * PUSH EXTENSION POINT: a later task adds `src/sw/push.ts` exporting
- * `registerPushHandlers()` and calls it below. That module owns `push` and
- * `notificationclick`; it must not change the routes or precache policy.
+ * Web push lives in `./push.ts` (`registerPushHandlers()`, called below). It
+ * owns `push`, `notificationclick` and `pushsubscriptionchange` and does not
+ * change the routes or precache policy.
  */
 
 import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
@@ -23,6 +23,7 @@ import {
   isNavigationRequest,
   registerCachingRoutes,
 } from './caching';
+import { registerPushHandlers } from './push';
 
 declare let self: ServiceWorkerGlobalScope;
 
@@ -44,6 +45,9 @@ cleanupOutdatedCaches();
 
 // Bounded runtime caches for fonts and icons (never /api or /ws).
 registerCachingRoutes(self.location.origin);
+
+// Push notifications (incoming agent calls and notices). Independent of caching.
+registerPushHandlers(self);
 
 // The app posts this only after the operator accepts "Update available".
 self.addEventListener('message', (event) => {

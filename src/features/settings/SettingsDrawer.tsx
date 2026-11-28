@@ -4,7 +4,7 @@ import { ConnectionSettings } from './ConnectionSettings';
 import { AudioSettings } from './AudioSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { InstallAppRow } from '@/pwa/InstallAppRow';
-import { useInstallState } from '@/pwa/install';
+import { NotificationsSettings } from '@/push/NotificationsRow';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 
@@ -107,13 +107,9 @@ export function SettingsDrawer({
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isConnected = connectionState === 'connected' || connectionState === 'reconnecting';
-  const installState = useInstallState();
-  // A tab with nothing in it is worse than no tab: show App only when the
-  // browser can install (prompt) or iOS needs the manual instructions.
-  const showInstallCategory = installState.mode === 'prompt' || installState.mode === 'ios-guidance';
-  const categories = SETTINGS_CATEGORIES.filter(
-    (category) => category.key !== 'app' || showInstallCategory,
-  );
+  // The App tab always carries the notifications row (it explains why push is
+  // unavailable when it is), so it is never empty.
+  const categories = SETTINGS_CATEGORIES;
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(() => {
     try {
       return normalizeSavedCategory(localStorage.getItem(SETTINGS_CATEGORY_KEY)) || 'advanced';
@@ -268,7 +264,12 @@ export function SettingsDrawer({
 
           {currentCategory === 'appearance' && <AppearanceSettings />}
 
-          {currentCategory === 'app' && <InstallAppRow />}
+          {currentCategory === 'app' && (
+            <>
+              <NotificationsSettings />
+              <InstallAppRow />
+            </>
+          )}
 
           {currentCategory === 'advanced' && (
             <ConnectionSettings

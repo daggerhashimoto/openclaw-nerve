@@ -7,6 +7,7 @@
 
 import { useState, useCallback, useSyncExternalStore } from 'react';
 import { clearClientSessionState } from '@/pwa/session';
+import { releasePushForSignOut } from '@/push/subscription';
 
 export type AuthState = 'loading' | 'authenticated' | 'login';
 
@@ -74,6 +75,13 @@ export function useAuth() {
   }, []);
 
   const logout = useCallback(async () => {
+    // Stop this device receiving the signed-out operator's pushes. Must run
+    // before the logout request: the unsubscribe route needs the session.
+    try {
+      await releasePushForSignOut();
+    } catch {
+      // Sign-out proceeds even if the push service cannot be reached.
+    }
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',

@@ -101,6 +101,21 @@ describe('ChatHeader', () => {
     expect(runState.querySelector('.pane')).toHaveAttribute('data-state', 'off');
   });
 
+  it('offers a call action only when the session can start one', () => {
+    vi.mocked(useModelEffort).mockReturnValue(defaultMockHook);
+    const onCall = vi.fn();
+
+    const { rerender } = render(
+      <ChatHeader onAbort={mockOnAbort} isGenerating={false} agentName="Jen" onCall={onCall} />
+    );
+
+    fireEvent.click(screen.getByTestId('chat-call-button'));
+    expect(onCall).toHaveBeenCalledTimes(1);
+
+    rerender(<ChatHeader onAbort={mockOnAbort} isGenerating={false} agentName="Jen" />);
+    expect(screen.queryByTestId('chat-call-button')).not.toBeInTheDocument();
+  });
+
   it('reads the running tool and elapsed clock with a live pane while generating', () => {
     const mockUseModelEffort = vi.mocked(useModelEffort);
     mockUseModelEffort.mockReturnValue(defaultMockHook);

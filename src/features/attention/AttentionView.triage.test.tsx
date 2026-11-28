@@ -31,11 +31,16 @@ vi.mock('./useAttentionSummaries', () => ({ useAttentionSummaries: () => ({}) })
 vi.mock('./useAttentionSources', () => ({ useAttentionSources: () => sourcesMock() }));
 vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => sessionMock() }));
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gatewayMock() }));
+vi.mock('./facade/useAgentActivity', () => ({ useAgentActivity: () => null }));
 vi.mock('./today/TodayView', () => ({
-  TodayView: ({ active }: { active: boolean }) => {
+  TodayView: ({ active, render }: { active: boolean; render?: (parts: unknown) => React.ReactNode }) => {
     const [draft, setDraft] = useState('');
     useEffect(() => { todayMounts(); }, []);
     todayActive(active);
+    // The desk board lays Today's parts out itself; the stub has none to give.
+    if (render) {
+      return <>{render({ paragraph: null, working: null, earlier: null, done: null, doneTaskIds: new Set(), doneCronIds: new Set() })}</>;
+    }
     return (
       <section aria-label="Today stub">
         <input aria-label="Today draft" value={draft} onChange={(event) => setDraft(event.target.value)} />
@@ -413,20 +418,32 @@ describe('keyboard triage', () => {
     expect(urls()).toEqual(['/api/kanban/tasks/r1/abort']);
   });
 
-  it('g then n or t switches halves, / goes to the Ask box, ? shows the keys', () => {
+  it('g then n or t switches halves on a phone and jumps at the desk, / goes to the Ask box, ? shows the keys', () => {
     board();
-    renderView();
-    press('?');
-    expect(screen.getByTestId('attention-shortcuts')).toBeInTheDocument();
-    press('?');
-    expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
-
+    const phone = renderView({ compact: true });
     press('g');
     press('t');
     expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
     press('g');
     press('n');
     expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
+    phone.unmount();
+
+    renderView();
+    // The keys float over the board beside ?, so nothing below moves.
+    press('?');
+    const panel = screen.getByTestId('attention-shortcuts');
+    expect(panel.parentElement).toHaveClass('absolute');
+    press('?');
+    expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
+
+    // The desk has no tabs: g t jumps down the one board and g n back to its top.
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+    press('g');
+    press('t');
+    press('g');
+    press('n');
+    expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
 
     press('/');
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Ask Forge' }));
@@ -486,9 +503,17 @@ describe('new items', () => {
 });
 
 describe('Today stays mounted', () => {
-  it('switching halves keeps Today and its state, and only the shown half is active', () => {
+  it('at the desk Today is part of the one board, mounted and active with it', () => {
     setSources({ tasks: [task()] });
     renderView();
+    expect(todayMounts).toHaveBeenCalledTimes(1);
+    expect(todayActive).toHaveBeenLastCalledWith(true);
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+  });
+
+  it('on a phone switching halves keeps Today and its state, and only the shown half is active', () => {
+    setSources({ tasks: [task()] });
+    renderView({ compact: true });
     expect(todayMounts).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));

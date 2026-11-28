@@ -282,10 +282,11 @@ export function TopBar({
             label={BRAND_PANE_LABEL[activity]}
           />
         </span>
-        {/* The fleet in words: quiet when all is idle, lit text when something works or waits */}
+        {/* The fleet in words: red when a run stands failed, Cantaloupe when anything waits on you, the live
+            tone only when work runs and nothing waits, quiet when all is idle */}
         {fleet && fleet.total > 0 && (
           <span
-            className={`nerve-fleet-words mr-3 hidden md:inline-flex ${fleet.failed > 0 ? "text-destructive" : fleet.running > 0 ? "text-live-text" : fleet.waiting > 0 ? "text-operator-text" : ""}`}
+            className={`nerve-fleet-words mr-3 hidden md:inline-flex ${fleet.failed > 0 ? "text-destructive" : fleet.waiting > 0 ? "text-operator-text" : fleet.running > 0 ? "text-live-text" : ""}`}
             data-testid="fleet-words"
           >
             {fleetWords(fleet)}

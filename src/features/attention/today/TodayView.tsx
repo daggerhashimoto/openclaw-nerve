@@ -23,7 +23,7 @@
  * per browser. While any row is open the order is frozen (useStableOrder).
  */
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { dayHeading } from './dayHeading';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
@@ -51,6 +51,7 @@ import {
   dayFacts,
   firstSentence,
   flattenChats,
+  splitDeskChats,
   type ChatRow,
   type CronRunEntry,
   type DayRow,
@@ -70,6 +71,7 @@ const SECTION_SOURCES: Record<TodaySection, DaySource[]> = {
   failing: [],
   done: ['tasks', 'crons', 'cronRuns'],
   chats: ['sessions'],
+  earlier: ['sessions'],
 };
 /** The summaries route answers this many keys per request. */
 export const MAX_SUMMARY_KEYS = 50;
@@ -82,6 +84,20 @@ const GAP_REM = { desk: 0.625, phone: 0.75 };
 const TIME_REM = 2.75;
 
 export type TodayFilter = 'done' | 'merged' | null;
+
+/**
+ * Today's parts for the desk board, which lays them out among Now's sections: the day paragraph
+ * under the heading, Working and Earlier today in the work column, Done today in the rail.
+ */
+export interface TodayParts {
+  paragraph: ReactNode;
+  working: ReactNode;
+  earlier: ReactNode;
+  done: ReactNode;
+  /** What Done today lists, so Since you looked does not list it again. */
+  doneTaskIds: ReadonlySet<string>;
+  doneCronIds: ReadonlySet<string>;
+}
 
 export interface TodayViewProps {
   active: boolean;
@@ -115,6 +131,15 @@ export interface TodayViewProps {
   onRefresh: () => void;
   /** Changes on every Refresh. */
   refreshSignal: number;
+  /**
+   * Off when the board says unreadable sources in its one line under the heading: the sections
+   * then only say what is loading.
+   */
+  sourceNotes?: boolean;
+  /** Opens a section from outside (a jump, a facade cell); a new `n` opens it again. */
+  openSignal?: { section: TodaySection; n: number };
+  /** The desk board lays the parts out itself. */
+  render?: (parts: TodayParts) => ReactNode;
 }
 
 function joinWords(words: string[]): string {
@@ -171,6 +196,9 @@ export function TodayView({
   onOpen,
   onRefresh,
   refreshSignal,
+  sourceNotes = true,
+  openSignal,
+  render,
 }: TodayViewProps) {
   const daySources = useMemo<Record<DaySource, SourceStatus>>(() => ({
     tasks: sources.tasks,
@@ -196,10 +224,13 @@ export function TodayView({
 
   // Without the cron list its runs cannot be asked; the Crons note speaks for both. A lost
   // gateway is told by the view's own notice.
-  const hiddenNote = (source: DaySource) => (
+  const gateHidden = (source: DaySource) => (
     (source === 'cronRuns' && daySources.crons.state !== 'live')
     || (source === 'sessions' && disconnectedSince !== null)
   );
+  // The notes say nothing of a source the board's one line already names; an unreadable source
+  // still keeps a section from claiming it is empty.
+  const hiddenNote = (source: DaySource) => !sourceNotes || gateHidden(source);
 
   const allChats = useMemo(() => flattenChats(day.chats), [day.chats]);
   const agentIdsKey = useMemo(() => {
@@ -252,6 +283,14 @@ export function TodayView({
   const toggle = (key: string) => setRowOpen(key, !expanded.has(key));
 
   const sections = useTodaySections(compact);
+  const openSection = sections.set;
+  const signalN = openSignal?.n;
+  const signalSection = openSignal?.section;
+  useEffect(() => {
+    if (signalN !== undefined && signalSection) openSection(signalSection, true);
+    // Only a new signal opens it; the operator may close it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signalN]);
   const [okOpen, setOkOpen] = useState(false);
   const [filter, setFilter] = useState<TodayFilter>(null);
 
@@ -284,7 +323,7 @@ export function TodayView({
   const fallbackActions = useMemo<AttentionActionsConfig>(() => ({ kanbanEnabled, onDone: () => onRefresh() }), [kanbanEnabled, onRefresh]);
   const itemActions = actions ?? fallbackActions;
 
-  const gaps = gapSentences(daySources, hiddenNote);
+  const gaps = sourceNotes ? gapSentences(daySources, hiddenNote) : [];
   const rowProps: RowCommon = { compact, now, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions };
 
   // Filters narrow Done to what a fact counts; Chats and Failing are never narrowed.
@@ -351,8 +390,51 @@ export function TodayView({
           ))}
         </div>
       ) : (
-        <Empty compact={compact} hidden={hasNotes(daySources, 'chats', hiddenNote)}>No chats yet today.</Empty>
+        <Empty compact={compact} hidden={hasNotes(daySources, 'chats', gateHidden)}>No chats yet today.</Empty>
       )}
+    </DaySection>
+  );
+
+  // The desk board: Failing and Waiting on you hold what fails or waits, so the chats split into
+  // Working and Earlier today without them.
+  const deskChats = useMemo(() => (render ? splitDeskChats(chats.items) : { working: [], earlier: [] }), [render, chats.items]);
+  const chatList = (rows: ChatRow[]) => (
+    <div className="flex flex-col gap-0.5">
+      {rows.map((row) => (
+        <ChatRowView
+          key={row.key}
+          row={row}
+          depth={0}
+          newKeys={chats.newKeys}
+          expanded={expanded}
+          onToggle={toggle}
+          setOpen={setRowOpen}
+          summaries={threadSummaries}
+          {...rowProps}
+        />
+      ))}
+    </div>
+  );
+  const workingSection = deskChats.working.length > 0 && (
+    <section id="today-working" aria-labelledby="today-working-title" className="flex min-w-0 scroll-mt-4 flex-col gap-2">
+      <div className="flex min-h-7 items-center gap-x-2 border-b border-border">
+        <h2 id="today-working-title" tabIndex={-1} className="m-0 text-[0.867rem] font-semibold text-foreground outline-none">Working</h2>
+        <span data-testid="today-working-count" className="font-mono text-[0.8rem] tabular text-muted-foreground">{deskChats.working.length}</span>
+      </div>
+      {chatList(deskChats.working)}
+    </section>
+  );
+  const earlierCount = flattenChats(deskChats.earlier).length;
+  const earlierSection = earlierCount > 0 && (
+    <DaySection
+      id="today-earlier"
+      title="Earlier today"
+      count={earlierCount}
+      open={sections.open.earlier}
+      onToggle={() => sections.toggle('earlier')}
+      compact={compact}
+    >
+      {chatList(deskChats.earlier)}
     </DaySection>
   );
 
@@ -395,7 +477,7 @@ export function TodayView({
     >
       <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
       {nothingDone ? (
-        <Empty compact={compact} hidden={hasNotes(daySources, 'done', hiddenNote)}>Nothing has finished yet today.</Empty>
+        <Empty compact={compact} hidden={hasNotes(daySources, 'done', gateHidden)}>Nothing has finished yet today.</Empty>
       ) : (
         <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
           {shownDone.map((row, index) => (
@@ -432,16 +514,30 @@ export function TodayView({
     </DaySection>
   );
 
+  const paragraph = summary?.text ? (
+    <p data-testid="today-paragraph" className="m-0 max-w-[72ch] text-[1rem] leading-relaxed text-foreground [text-wrap:pretty]">
+      {summary.text}
+    </p>
+  ) : summary?.status === 'pending' ? (
+    <p className="m-0 text-[0.867rem] text-muted-foreground" role="status">Summarizing the day...</p>
+  ) : null;
+
+  if (render) {
+    const doneTaskIds = new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : [])));
+    const doneCronIds = new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : [])));
+    return <>{render({ paragraph, working: workingSection, earlier: earlierSection, done: doneSection, doneTaskIds, doneCronIds })}</>;
+  }
+
   return (
     <div className={cn('flex w-full flex-col', compact ? 'gap-4 pb-8' : 'gap-6 pb-6')}>
       <section aria-label="Today summary" className={cn('flex flex-col gap-1.5', compact && 'px-4')}>
         {!hideHeading && (
           <div className="flex items-start gap-3">
-            <h1 className={cn('m-0 font-semibold leading-tight text-foreground', compact ? 'text-[1.333rem]' : 'text-[1.2rem]')}>
+            <h1 className="m-0 text-[1.2rem] font-semibold leading-tight text-foreground">
               {dayHeading(now)}
             </h1>
             <span className="flex-1" />
-            <button type="button" onClick={onRefresh} className={cn('shell-chip shrink-0', compact && 'min-h-11')}>
+            <button type="button" onClick={onRefresh} className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!')}>
               Refresh
             </button>
           </div>
@@ -458,7 +554,7 @@ export function TodayView({
                 className={cn(
                   TEXT_BUTTON,
                   'decoration-transparent hover:decoration-operator',
-                  compact && 'inline-block min-h-11 leading-[2.75rem]',
+                  compact && 'inline-block min-h-[2.933rem] leading-[2.933rem]',
                   filter === fact.id && 'text-foreground decoration-foreground',
                 )}
               >
@@ -468,13 +564,7 @@ export function TodayView({
             </span>
           ))}
         </p>
-        {summary?.text ? (
-          <p data-testid="today-paragraph" className="m-0 max-w-[72ch] text-[1rem] leading-relaxed text-foreground">
-            {summary.text}
-          </p>
-        ) : summary?.status === 'pending' ? (
-          <p className="m-0 text-[0.867rem] text-muted-foreground" role="status">Summarizing the day...</p>
-        ) : null}
+        {paragraph}
         {gaps.length > 0 && (
           <p className="m-0 max-w-[90ch] text-[0.8rem] leading-normal text-muted-foreground">{gaps.join(' ')}</p>
         )}
@@ -529,7 +619,7 @@ function DaySection({
             onClick={onToggle}
             className={cn(
               'flex w-full cursor-pointer items-center gap-x-2 text-left hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-              compact ? 'min-h-11 px-4' : 'min-h-7',
+              compact ? 'min-h-[2.933rem] px-4' : 'min-h-7',
             )}
           >
             <ChevronRight
@@ -568,7 +658,7 @@ function TodayNotes({
 }) {
   const errors = relevant.filter((source) => sources[source].state === 'error' && !hidden(source));
   const loading = relevant.filter((source) => sources[source].state === 'loading');
-  const off = relevant.includes('tasks') && sources.tasks.state === 'off';
+  const off = relevant.includes('tasks') && sources.tasks.state === 'off' && !hidden('tasks');
   if (errors.length === 0 && loading.length === 0 && !off) return null;
   return (
     <div className={cn('flex flex-col gap-1 text-[0.867rem] text-muted-foreground', compact && 'px-4')}>
@@ -738,7 +828,7 @@ function RowReply({ rowKey, target, common, hue, inset }: { rowKey: string; targ
 
 function OwnerName({ name, hue }: { name: string; hue?: string }) {
   return (
-    <span className={cn('font-medium', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>{name}</span>
+    <span className={cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>{name}</span>
   );
 }
 
@@ -880,7 +970,7 @@ function DoneRowView({
   const inset = titleInset(compact, { time: true });
 
   return (
-    <div className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
+    <div data-agent={row.agentId} data-at={row.at} className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
       <button
         type="button"
         data-testid="today-row"
@@ -968,7 +1058,7 @@ function CronsOk({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className={cn(ROW_BUTTON, 'items-center text-[0.8rem] text-muted-foreground', compact ? 'min-h-11 gap-3 pr-4' : 'min-h-7 gap-2.5 rounded-[3px] pr-1')}
+        className={cn(ROW_BUTTON, 'items-center text-[0.8rem] text-muted-foreground', compact ? 'min-h-[2.933rem] gap-3 pr-4' : 'min-h-7 gap-2.5 rounded-[3px] pr-1')}
         style={{ paddingLeft: `${titleInset(compact, { time: true })}rem` }}
       >
         <span className="min-w-0 flex-1">{label}</span>
@@ -1078,7 +1168,13 @@ function ChatRowView({
 
   return (
     <div className="flex min-w-0 flex-col">
-      <div data-testid="today-chat-row" className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
+      <div
+        data-testid="today-chat-row"
+        data-agent={row.agentId}
+        data-at={row.lastActivity}
+        data-lane={turn ?? undefined}
+        className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}
+      >
         <div className={cn('flex min-w-0 items-center gap-2', compact ? 'pr-4' : 'pr-1')}>
           <button
             type="button"
@@ -1095,9 +1191,10 @@ function ChatRowView({
                 <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
                   <span
                     className={cn(
-                      'min-w-0 font-medium',
+                      'min-w-0',
                       compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]',
-                      row.topLevel && hue ? 'name-hued' : 'text-foreground',
+                      // A top-level chat is named for its agent: the names face, in its hue.
+                      row.topLevel ? cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground') : 'font-medium text-foreground',
                     )}
                     style={row.topLevel ? nameHueStyle(hue) : undefined}
                   >
@@ -1108,16 +1205,19 @@ function ChatRowView({
                   )}
                   {newKeys.has(row.key) && <NewTag />}
                 </span>
-                {(turn === 'waiting' || turn === 'working') && (
-                  <span data-testid="today-turn" className={cn('shrink-0 text-[0.8rem]', waiting ? 'text-operator-text' : 'text-live-text')}>
-                    {waiting ? 'Waiting on you' : 'Working'}
-                  </span>
-                )}
-                {!compact && (
-                  <span className={cn('shrink-0 font-mono text-[0.733rem] tabular', row.running ? 'text-live-text' : 'text-muted-foreground')}>
-                    {formatClock(row.lastActivity)}
-                  </span>
-                )}
+                {/* A fixed right column for whose turn it is and when, so every row lines up. */}
+                <span className={cn('shrink-0 items-baseline', compact ? 'flex' : 'grid grid-cols-[7.5rem_2.75rem] justify-items-end')}>
+                  {(turn === 'waiting' || turn === 'working') ? (
+                    <span data-testid="today-turn" className={cn('text-[0.8rem]', waiting ? 'text-operator-text' : 'text-live-text')}>
+                      {waiting ? 'Waiting on you' : 'Working'}
+                    </span>
+                  ) : !compact && <span />}
+                  {!compact && (
+                    <span className={cn('font-mono text-[0.8rem] tabular', row.running ? 'text-live-text' : 'text-muted-foreground')}>
+                      {formatClock(row.lastActivity)}
+                    </span>
+                  )}
+                </span>
               </span>
               {/* The first sentence of what happened, whole; the open row shows all of it. */}
               {gist && !open && (
@@ -1129,18 +1229,20 @@ function ChatRowView({
                 <span className="min-w-0 font-mono text-[0.8rem] text-destructive">{row.end.error}</span>
               )}
               {meta && (
-                <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.8rem]' : 'text-[0.733rem]')}>
+                <span className="min-w-0 text-[0.8rem] text-muted-foreground">
                   <Clocked text={meta} />
                 </span>
               )}
             </span>
             <Chevron open={open} compact={compact} />
           </button>
-          {/* Reply keeps its slot at the right whether the row is open or not. */}
-          {replyFirst && !(open && composing) && (
-            <button type="button" onClick={startReply} className={variantClass('outline', compact)}>Reply</button>
-          )}
         </div>
+        {/* Reply sits under the gist on the title's edge at the desk, full width on a phone, open or not. */}
+        {replyFirst && !(open && composing) && (
+          <div className={cn('pb-2', compact ? 'px-4' : 'pr-1')} style={compact ? undefined : { paddingLeft: `${inset}rem` }}>
+            <button type="button" onClick={startReply} className={cn(variantClass('outline', compact), compact && 'w-full')}>Reply</button>
+          </div>
+        )}
         {open && (
           <Detail inset={inset} compact={compact}>
             {row.end?.error && <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{row.end.error}</p>}
@@ -1223,7 +1325,7 @@ function FinishedRuns({
         type="button"
         aria-expanded={open}
         onClick={() => onToggle(lineKey)}
-        className={cn(ROW_BUTTON, 'items-center text-[0.8rem] text-muted-foreground', compact ? 'min-h-11 gap-3 pr-4' : 'min-h-7 gap-2.5 rounded-[3px] pr-1')}
+        className={cn(ROW_BUTTON, 'items-center text-[0.8rem] text-muted-foreground', compact ? 'min-h-[2.933rem] gap-3 pr-4' : 'min-h-7 gap-2.5 rounded-[3px] pr-1')}
         style={{ paddingLeft: `${titleInset(compact, { time: false, depth })}rem` }}
       >
         <span className="min-w-0 flex-1"><Clocked text={label} /></span>

@@ -1,4 +1,5 @@
 import { ChevronRight } from 'lucide-react';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { Pane } from '@/components/ui/Pane';
 import { nameHueStyle } from '@/lib/agentColors';
 import { timeAgo } from '@/lib/formatting';
@@ -86,7 +87,7 @@ function MetaLine({ item, view, now, open }: { item: AttentionItem; view: ItemVi
     <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">
       {view.ownerName && (
         <>
-          <span className={cn('font-medium', view.hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(view.hue)}>
+          <span className={cn('font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(view.hue)}>
             {view.ownerName}
           </span>
           {' · '}
@@ -121,6 +122,8 @@ export interface AttentionRowProps {
   history?: boolean;
   /** The row takes part in the board's keyboard triage (Failing and Waiting on you). */
   nav?: boolean;
+  /** The Later action's slot, right after the main action (snoozing lands here next). */
+  later?: React.ReactNode;
 }
 
 /**
@@ -146,6 +149,7 @@ export function AttentionRow({
   summary,
   history = false,
   nav = false,
+  later,
 }: AttentionRowProps) {
   const pane = paneFor(item.kind);
   const state = useItemActions(item, actions);
@@ -185,6 +189,8 @@ export function AttentionRow({
     <div
       data-testid="attention-item"
       data-nav-key={nav ? item.key : undefined}
+      data-agent={item.ownerId ?? (item.detail.sessionKey ? getSessionAgentId(item.detail.sessionKey) ?? undefined : undefined)}
+      data-at={item.updatedAt}
       data-nav-current={hints || undefined}
       className={cn(
         'group flex min-w-0 flex-col',
@@ -247,6 +253,7 @@ export function AttentionRow({
         {replyMain && reply.button(compact, hints, 'outline', () => {
           if (!open) onToggle(item);
         })}
+        {later}
         {failing && !open && !compact && openButton}
         {onMarkSeen && markSeenPlacement === 'row' && !open && (
           <MarkItemSeenButton item={item} compact={compact} onMarkSeen={onMarkSeen} reveal={!compact && !hints} hint={hints} />

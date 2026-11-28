@@ -18,6 +18,7 @@ import {
   mergedPrs,
   prMentions,
   sessionEnd,
+  splitDeskChats,
   startOfLocalDay,
   taskAgent,
   type CronRunEntry,
@@ -418,6 +419,40 @@ describe('sessions that ended', () => {
       .toEqual({ at: at(14), status: 'failed', failed: true });
   });
 
+  it('a run stopped or interrupted without an error is finished, not failed; a timeout still fails', () => {
+    const base = input();
+    expect(sessionEnd(subagent({ status: 'killed' }), base)).toEqual({ at: at(13, 40), status: 'killed', failed: false });
+    expect(sessionEnd(subagent({ status: 'interrupted' }), base)).toEqual({ at: at(13, 40), status: 'interrupted', failed: false });
+    expect(sessionEnd(subagent({ status: 'killed', lastRunError: 'Out of memory' }), base)).toMatchObject({ failed: true });
+    expect(sessionEnd(subagent({ status: 'timeout' }), base)).toMatchObject({ failed: true });
+
+    const day = buildDay(input({
+      sessions: [
+        { key: 'agent:forge:main', updatedAt: at(14) },
+        subagent({ key: 'agent:forge:subagent:push', label: 'PWA web push', status: 'killed', endedAt: at(14, 2), updatedAt: at(14, 2) }),
+      ],
+    }));
+    // It folds with the runs that finished, with a dark pane, and says how it ended.
+    expect(day.chats[0].children).toEqual([]);
+    expect(day.chats[0].finished.map((row) => [row.title, row.failed, row.end?.status])).toEqual([['PWA web push', false, 'killed']]);
+  });
+
+  it('leaves out a chat with no messages unless it is lit', () => {
+    const sessions: Session[] = [
+      { key: 'agent:forge:main', updatedAt: at(14) },
+      { key: 'agent:main:telegram:direct:9', updatedAt: at(13) },
+      { key: 'agent:main:main', updatedAt: at(12), hasActiveRun: true },
+    ];
+    const summaries: Record<string, ThreadSummary> = {
+      'agent:forge:main': { status: 'ready', text: 'Forge fixed the test.' },
+      'agent:main:telegram:direct:9': { status: 'empty' },
+      'agent:main:main': { status: 'empty' },
+    };
+    const day = buildDay(input({ sessions }, summaries));
+    expect(flattenChats(day.chats).map((row) => row.key).sort()).toEqual(['agent:forge:main', 'agent:main:main']);
+    expect(day.stats.sessions).toBe(2);
+  });
+
   it('nests ended subagents under their parent chat with how they ended, the fine ones folded, never in Done', () => {
     const day = buildDay(input({
       sessions: [
@@ -614,5 +649,49 @@ describe('firstSentence', () => {
     expect(firstSentence('Should it merge now? You asked it to wait.')).toBe('Should it merge now?');
     expect(firstSentence('One sentence without an end')).toBe('One sentence without an end');
     expect(firstSentence('It said "done." Then it stopped.')).toBe('It said "done."');
+  });
+});
+
+describe('splitDeskChats', () => {
+  const row = (key: string, turn: 'failing' | 'waiting' | 'working' | null, children: ReturnType<typeof make>[] = []) => make(key, turn, children);
+  function make(key: string, turn: 'failing' | 'waiting' | 'working' | null, children: unknown[]): import('./buildDay').ChatRow {
+    return {
+      key,
+      title: key,
+      lastActivity: at(12),
+      topLevel: !key.includes(':subagent:'),
+      spawned: key.includes(':subagent:'),
+      running: turn === 'working',
+      failing: turn === 'failing',
+      failed: turn === 'failing',
+      ended: false,
+      turn,
+      target: { sessionKey: key, ask: false },
+      children: children as import('./buildDay').ChatRow[],
+      finished: [],
+    };
+  }
+
+  it('leaves out what Failing and Waiting on you hold, lifts their other runs, and splits by work', () => {
+    const chats = [
+      row('agent:kim:telegram', 'waiting', [row('agent:kim:subagent:a', 'working')]),
+      row('agent:linus:main', 'working', [row('agent:linus:subagent:b', 'working'), row('agent:linus:subagent:c', 'failing')]),
+      row('agent:tuna:main', null, [row('agent:tuna:telegram', 'waiting')]),
+      row('agent:main:main', null),
+    ];
+    const { working, earlier } = splitDeskChats(chats);
+    expect(working.map((chat) => [chat.key, chat.children.map((child) => child.key)])).toEqual([
+      ['agent:kim:subagent:a', []],
+      ['agent:linus:main', ['agent:linus:subagent:b']],
+    ]);
+    expect(earlier.map((chat) => [chat.key, chat.children.map((child) => child.key)])).toEqual([
+      ['agent:tuna:main', []],
+      ['agent:main:main', []],
+    ]);
+    // Nothing that waits or fails is left in either list.
+    const keys = flattenChats([...working, ...earlier]).map((chat) => chat.key);
+    expect(keys).not.toContain('agent:kim:telegram');
+    expect(keys).not.toContain('agent:linus:subagent:c');
+    expect(keys).not.toContain('agent:tuna:telegram');
   });
 });

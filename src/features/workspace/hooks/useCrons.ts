@@ -27,6 +27,8 @@ export interface CronJob {
   model?: string;
   sessionTarget?: 'main' | 'isolated';
   sessionKey?: string;
+  /** The agent the job runs as, when the gateway says. */
+  agentId?: string;
   // Delivery
   delivery?: CronDelivery;
   // State
@@ -76,6 +78,7 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
       typeof j.sessionKey === 'string' && j.sessionKey.trim().length > 0
         ? j.sessionKey
         : undefined,
+    agentId: [j.effectiveAgentId, j.agentId].find((id): id is string => typeof id === 'string' && id.trim().length > 0),
     // Delivery
     delivery: delivery?.mode ? delivery : undefined,
     // State

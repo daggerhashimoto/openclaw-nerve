@@ -17,6 +17,14 @@
  * The Today digest's paragraph, from the day's compact facts the client sends (bounded here).
  * Same facts, same text; new facts are written in the background at most every ten minutes.
  * See {@link createDaySummary}.
+ *
+ * GET /api/attention/activity?start=<local midnight, ms>
+ *   -> { agents: { agentId, hours: number[24], coveredFrom: number | null }[] }
+ *
+ * The facade's data: per agent, how many assistant and tool transcript entries fall in each
+ * hour of the day from `start`. `coveredFrom` (ms) is set when a transcript was cut off or could
+ * not be read, and says the hours before it are unknown. Counts only, never message content.
+ * See {@link createAttentionActivity}.
  * @module
  */
 
@@ -29,6 +37,7 @@ import {
   defaultSummariesPath,
   type AttentionSummaries,
 } from '../lib/attention-summaries.js';
+import { createAttentionActivity, type AttentionActivity } from '../lib/attention-activity.js';
 import {
   createDaySummary,
   defaultDaySummaryPath,
@@ -64,6 +73,7 @@ const dayBodySchema = z.object({ facts: factsSchema });
 
 let service: AttentionSummaries | null = null;
 let daySummary: DaySummary | null = null;
+let activity: AttentionActivity | null = null;
 
 function getService(): AttentionSummaries {
   service ??= createAttentionSummaries({
@@ -81,6 +91,11 @@ function getDaySummary(): DaySummary {
     model: () => process.env.NERVE_ATTENTION_SUMMARY_MODEL,
   });
   return daySummary;
+}
+
+function getActivity(): AttentionActivity {
+  activity ??= createAttentionActivity({ rpc: gatewayRpcCall });
+  return activity;
 }
 
 /** Resolves once background summaries and their writes have finished (tests). */
@@ -105,6 +120,18 @@ app.post('/api/attention/day-summary', rateLimitGeneral, async (c) => {
   if (!parsed.success) return c.json({ error: 'Expected { facts }' }, 400);
   const summary = await getDaySummary().get(parsed.data.facts);
   return c.json({ summary });
+});
+
+app.get('/api/attention/activity', rateLimitGeneral, async (c) => {
+  const start = Number(c.req.query('start'));
+  if (!Number.isFinite(start) || start <= 0) {
+    return c.json({ error: 'Expected ?start=<local midnight in ms>' }, 400);
+  }
+  try {
+    return c.json(await getActivity().get(start));
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : 'Could not list sessions' }, 502);
+  }
 });
 
 export default app;

@@ -819,6 +819,15 @@ html[data-theme="light"] {
 html[data-theme="light"] .plate-operator {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--border));
 }
+/* Secondary text on the warm plate is tinted from the foreground so it holds 4.5:1 on the warm
+   ground in every theme (plain muted text measures 4.3:1 on Workbench Night's operator plate).
+   The token itself is redefined on the plate, so hover states that brighten text still win. */
+:root {
+  --muted-on-page: var(--color-muted-foreground);
+}
+.plate-operator {
+  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+}
 
 /* The Attention board: the work column and a 22rem rail with a 24px gap once the room is wide
    enough, one column below that and always on phones (left column first, then the rail). Today
@@ -838,6 +847,121 @@ html[data-theme="light"] .plate-operator {
 }
 .attention-board[data-compact="true"] .attention-grid {
   grid-template-columns: minmax(0, 1fr);
+}
+/* The facade: one row per agent, one cell per hour on a mono ruler, what it does now at the end.
+   Cells are 24x28 hit targets at the desk and 44x44 on phones, each holding a 10x14 pane. */
+.facade {
+  --facade-name: 7.5rem;
+  --facade-cell: 1.6rem;
+  --facade-cell-h: var(--row-unit);
+  display: flex;
+  flex-direction: column;
+}
+.facade-phone {
+  --facade-cell: 2.933rem;
+  --facade-cell-h: 2.933rem;
+}
+.facade-ruler,
+.facade-row {
+  display: grid;
+  grid-template-columns: var(--facade-name) calc(var(--facade-cells) * var(--facade-cell)) minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+}
+.facade-phone .facade-ruler,
+.facade-phone .facade-row {
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 0;
+}
+.facade-phone .facade-row + .facade-row {
+  border-top: 1px solid var(--color-border);
+}
+.facade-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.facade-phone .facade-head .facade-name {
+  flex: none;
+  max-width: 8rem;
+}
+.facade-name {
+  font-size: 0.867rem;
+}
+.facade-cells {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--facade-cells), var(--facade-cell));
+}
+/* Phones: eight 44px cells, which give up a pixel or two each on the narrowest screens rather
+   than run past the room's edge. */
+.facade-phone .facade-cells {
+  grid-template-columns: repeat(var(--facade-cells), minmax(0, var(--facade-cell)));
+  width: 100%;
+  max-width: calc(var(--facade-cells) * var(--facade-cell));
+}
+.facade-phone .facade-cell {
+  width: 100%;
+}
+.facade-label {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  color: var(--color-muted-foreground);
+  letter-spacing: normal;
+}
+.facade-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--facade-cell);
+  height: var(--facade-cell-h);
+  border-radius: 2px;
+  background: transparent;
+  padding: 0;
+}
+button.facade-cell {
+  cursor: pointer;
+  transition: background-color var(--switch-duration) var(--switch-ease);
+}
+button.facade-cell:hover {
+  background-color: var(--color-raised);
+}
+/* An hour where nothing ran: no pane, only the ruler's tick. */
+.facade-tick {
+  width: 1px;
+  height: 0.4rem;
+  background-color: var(--color-border);
+}
+html[data-world="workbench"] .facade-tick {
+  background-color: var(--color-pane-edge);
+}
+/* An hour with no data is never drawn like a quiet one or a worked one: a broken node, three short
+   strokes down each side of where the pane would be, in the secondary ink. */
+.facade-nodata {
+  width: 0.667rem;
+  height: 0.933rem;
+  background:
+    linear-gradient(var(--color-muted-foreground) 50%, transparent 0) left / 1px 4px repeat-y,
+    linear-gradient(var(--color-muted-foreground) 50%, transparent 0) right / 1px 4px repeat-y;
+}
+/* Where the operator last looked: a notch cut into the ruler. */
+.facade-notch {
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--notch) / var(--facade-cells) * 100%);
+  width: 2px;
+  height: 0.6rem;
+  margin-left: -1px;
+  background-color: var(--color-foreground);
+}
+/* A facade cell jumped to these rows: they hold Raised for a moment, then switch back. */
+.facade-hit {
+  background-color: var(--color-raised);
+  transition: background-color var(--switch-duration) var(--switch-ease);
 }
 
 /* Tool rows stack on one plate, separated by hairlines */
@@ -1774,12 +1898,17 @@ html[data-theme="light"] .nerve-chat-header.room-hued {
   background-color: color-mix(in srgb, var(--room-hue) 14%, var(--color-background));
 }
 
-/* Names in their family hue. Daylight darkens the hue toward ink so names pass contrast on paper. */
+/* Names in their family hue. The paper themes darken the hue toward ink so a name passes 4.5:1 on
+   the room, a hovered row and the operator plate: Daylight keeps 42% of the hue in its ink, and
+   Workbench Paper, whose ink is a softer graphite, keeps 45% in the near-black of its Send label. */
 .name-hued {
   color: var(--name-hue);
 }
 html[data-theme="light"] .name-hued {
-  color: color-mix(in srgb, var(--name-hue) 58%, var(--color-foreground));
+  color: color-mix(in srgb, var(--name-hue) 42%, var(--color-foreground));
+}
+html[data-world="workbench"][data-theme="light"] .name-hued {
+  color: color-mix(in srgb, var(--name-hue) 45%, var(--color-primary-foreground));
 }
 
 /* The frame and the room. The shell is a dark frame (top bar, side columns, status bar on Midnight)

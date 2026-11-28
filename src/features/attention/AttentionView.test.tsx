@@ -11,6 +11,7 @@ import { AttentionView } from './AttentionView';
 import { UNDO_WINDOW_MS } from './deferredActions';
 import { useBoardFleet } from './boardFleet';
 import { fleetWords, type FleetCounts } from '@/lib/paneState';
+import type { AgentActivity } from './facade/buildFacade';
 
 const NOW = Date.UTC(2026, 10, 27, 8, 22);
 const MINUTE = 60_000;
@@ -42,9 +43,17 @@ interface SummariesArgs {
 }
 const summariesMock = vi.fn<(args: SummariesArgs) => Record<string, ThreadSummary>>(() => ({}));
 
+/** The board's own summaries request (the desk's Today parts ask separately, for open Done rows). */
+function boardSummaryCall(): SummariesArgs {
+  return summariesMock.mock.calls.filter(([args]) => args.signal.split('|').length > 2).at(-1)![0];
+}
+
 vi.mock('./useAttentionSummaries', () => ({
   useAttentionSummaries: (args: SummariesArgs) => summariesMock(args),
 }));
+const activityMock = vi.fn<() => AgentActivity[] | null>(() => null);
+vi.mock('./facade/useAgentActivity', () => ({ useAgentActivity: () => activityMock() }));
+vi.mock('./today/useDaySummary', () => ({ useDaySummary: () => undefined }));
 vi.mock('./useAttentionSources', () => ({
   useAttentionSources: () => sourcesMock(),
 }));
@@ -250,7 +259,7 @@ afterEach(() => {
 });
 
 describe('AttentionView', () => {
-  it('heads the board with counts, then Failing, Waiting on you, Agents and Since you looked in that order', () => {
+  it('at the desk is one board: counts, the facade, then Failing, Waiting on you, Earlier today, and Done and Since you looked in the rail', () => {
     sessionMock.mockReturnValue({
       sessions: FLEET,
       sessionsLoading: false,
@@ -265,10 +274,15 @@ describe('AttentionView', () => {
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working');
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
-    expect(headings).toEqual(['Failing', 'Waiting on you', 'Agents', 'Since you looked']);
-    // Now | Today sits on the heading row, with the checked time and Refresh.
-    expect(screen.getByRole('group', { name: 'Attention view' })).toBeInTheDocument();
-    expect(screen.getByTitle(`Checked ${formatClock(NOW)}`)).toBeInTheDocument();
+    expect(headings.map((heading) => heading?.replace(/\d+$/, ''))).toEqual(['Failing', 'Waiting on you', 'Earlier today', 'Done today', 'Since you looked']);
+    // No Now | Today tabs and no bare clock at the desk: Refresh and the keys share the heading row.
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+    expect(screen.queryByTitle(`Checked ${formatClock(NOW)}`)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
+    // The facade sits between the heading and the sections, one row per agent.
+    const facade = screen.getByRole('region', { name: 'Agents today' });
+    expect(facade.compareDocumentPosition(screen.getByRole('region', { name: 'Failing' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(facade).getAllByTestId('agent-line')).toHaveLength(3);
     // The Ask box docks after the board.
     const ask = screen.getByRole('region', { name: 'Ask the agent' });
     const since = screen.getByRole('region', { name: 'Since you looked' });
@@ -290,7 +304,7 @@ describe('AttentionView', () => {
 
     setSources({ tasks: [task()], sources: { ...allLive(), tasks: { state: 'error', error: 'HTTP 503' } } });
     renderView();
-    expect(screen.getByText('Tasks could not be read, so this may be incomplete.')).toBeInTheDocument();
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Tasks (HTTP 503) could not be read, so this may be incomplete.');
     expect(within(screen.getByRole('region', { name: 'Start here' })).getByText(/stale/)).toBeInTheDocument();
   });
 
@@ -438,10 +452,11 @@ describe('AttentionView', () => {
     expect(itemOf('A long review title that needs more than one line on a phone').querySelector('svg.lucide-chevron-right')).toBeNull();
     unmount();
 
-    // The desk keeps the counts first on one row.
+    // The desk keeps the counts first on one row, with Refresh after them and no tabs.
     renderView();
     const deskHeading = screen.getByRole('heading', { level: 1 });
-    expect(deskHeading.compareDocumentPosition(screen.getByRole('group', { name: 'Attention view' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(deskHeading.compareDocumentPosition(screen.getByRole('button', { name: 'Refresh' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
   });
 
   it('a quiet task run is marked on its agent and can be stopped with a confirm', async () => {
@@ -591,7 +606,7 @@ describe('AttentionView', () => {
     const startButtons = within(start).getAllByRole('button');
     expect(startButtons.filter((button) => button.className.includes('bg-primary')).map((b) => b.textContent)).toEqual(['Approve']);
     expect(startButtons.map((button) => button.textContent)).toEqual(['Run session', 'Approve', 'Request changes', 'Reply', 'Open review']);
-    for (const button of startButtons) expect(button.className).toContain('min-h-11');
+    for (const button of startButtons) expect(button.className).toContain('min-h-[2.933rem]');
   });
 
   it('empty state only when every source is live', () => {
@@ -618,8 +633,11 @@ describe('AttentionView', () => {
     setSources({ sources: { ...allLive(), crons: { state: 'error', error: 'HTTP 502' } } });
     const { onOpen } = renderView();
 
-    expect(screen.getAllByText('Crons could not be read (HTTP 502).').length).toBeGreaterThan(0);
+    // Said once, in the line under the heading, not again in every section.
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Crons (HTTP 502) could not be read, so this may be incomplete.');
+    expect(screen.getAllByText(/could not be read/)).toHaveLength(1);
     const links = screen.getAllByRole('button', { name: 'Open Crons' });
+    expect(links).toHaveLength(1);
     fireEvent.click(links[0]);
     expect(onOpen).toHaveBeenCalledWith({ type: 'source', source: 'crons' });
   });
@@ -641,7 +659,7 @@ describe('AttentionView', () => {
         cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error', lastError: 'AccessDenied', lastRun: new Date(NOW - 5 * HOUR).toISOString() }),
       ],
     });
-    renderView();
+    const { unmount } = renderView({ compact: true });
 
     // Before the history answers, the job's own last status says failing.
     expect(within(screen.getByRole('region', { name: 'Failing' })).getByText('Nightly backup')).toBeInTheDocument();
@@ -653,6 +671,13 @@ describe('AttentionView', () => {
     expect(within(since).getByText(hasText(`Failed ${formatClock(NOW - 5 * HOUR)}, recovered ${formatClock(NOW - 2 * HOUR)}`))).toBeInTheDocument();
     // A successful cron run is not news on Now.
     expect(screen.queryByText('Morning brief')).toBeNull();
+    unmount();
+
+    // At the desk the recovery is today's, so Done today holds it and Since you looked does not list it again.
+    renderView();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull());
+    expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Nightly backup')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Since you looked' })).queryByRole('button', { name: /finished/ })).toBeNull();
   });
 
   it('Since you looked is one collapsed line with a count, Mark all seen, and per-row Mark seen', () => {
@@ -756,7 +781,7 @@ describe('AttentionView', () => {
     });
     rerenderWith({});
 
-    expect(screen.getByText('Research worker')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Agents today' })).getByText('Research worker')).toBeInTheDocument();
     expect(screen.queryByText('New')).not.toBeInTheDocument();
     expect(screen.queryByText(hasText(/Not connected since/))).not.toBeInTheDocument();
 
@@ -1180,7 +1205,8 @@ describe('AttentionView', () => {
       });
       localStorage.setItem('nerve:attention:segment', 'today');
       const value = setSources({ crons: [cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error', lastError: 'AccessDenied' })] });
-      renderView();
+      // Today's own Failing section is the phone's Today tab; the desk board shows Now's.
+      renderView({ compact: true });
       await pass(0);
 
       const runs = () => calls().filter((call) => call.url === '/api/crons/c2/run');
@@ -1379,7 +1405,7 @@ describe('AttentionView', () => {
       gatewayWith(rpc);
       setSources();
       renderView();
-      expect(await screen.findByText('Approvals could not be read (Timeout).')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId('attention-source-line')).toHaveTextContent('Approvals (Timeout) could not be read, so this may be incomplete.'));
       expect(screen.queryByText(/Nothing needs you/)).toBeNull();
     });
   });
@@ -1634,15 +1660,14 @@ describe('What happened summaries', () => {
   }
 
   function lastKeys(): string[] {
-    const calls = summariesMock.mock.calls;
-    return [...calls[calls.length - 1][0].sessionKeys].sort();
+    return [...boardSummaryCall().sessionKeys].sort();
   }
 
   it('asks only for Start here until a row is opened, then for that row too', () => {
     setSources({ tasks: board() });
     renderView();
     expect(lastKeys()).toEqual([REVIEW]);
-    expect(summariesMock.mock.calls.at(-1)![0].active).toBe(true);
+    expect(boardSummaryCall().active).toBe(true);
 
     fireEvent.click(toggleOf('Rebuild the index'));
     expect(lastKeys()).toEqual([FAILED, REVIEW].sort());
@@ -1701,6 +1726,106 @@ describe('agent questions and evidence', () => {
   const reply = (map: Record<string, ThreadSummary>) => (args: SummariesArgs) => Object.fromEntries(
     args.sessionKeys.map((key) => [key, map[key] ?? { status: 'empty' }]),
   );
+
+  it('lays the desk out by whose turn it is, each item once on the page', () => {
+    localStorage.setItem('nerve:attention:lastLook', String(NOW - 3 * HOUR));
+    const sessions = [
+      ...FLEET,
+      KIM_TELEGRAM,
+      { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - 30 * MINUTE },
+      { key: 'agent:linus:subagent:w', label: 'Draft the release', spawnedBy: 'agent:linus:main', updatedAt: NOW - MINUTE },
+      // The review's run: the review itself waits on the operator, so its chat is not listed again.
+      { key: 'agent:forge:subagent:fix', label: 'fix-retry', spawnedBy: 'agent:forge:main', status: 'done', endedAt: NOW - 90 * MINUTE, updatedAt: NOW - 90 * MINUTE },
+    ];
+    sessionMock.mockReturnValue({ sessions, sessionsLoading: false, agentStatus: {}, busyState: { 'agent:linus:subagent:w': true } } as never);
+    summariesMock.mockImplementation(reply({
+      [KIM_TELEGRAM.key]: asked('Should I post the release notes to the channel?'),
+      'agent:tuna:main': { status: 'ready', text: 'Tuna labelled the gym near the park.', lastSpeaker: 'agent', judged: true },
+      'agent:forge:main': { status: 'ready', text: 'Forge set up the retry fix.', lastSpeaker: 'agent', judged: true },
+    }));
+    const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: NOW - 30 * MINUTE, resultAt: NOW - 30 * MINUTE, run: undefined });
+    setSources({ tasks: [task(), shipped] });
+    renderView();
+
+    // Waiting on you holds the review and the question, and nothing else lists them.
+    expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
+    expect(screen.getAllByText('Should I post the release notes to the channel?')).toHaveLength(1);
+    // Working: the chat with a run at work under it.
+    const working = screen.getByRole('region', { name: 'Working' });
+    expect(within(working).getAllByTestId('today-chat').map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Linus'),
+      expect.stringContaining('Draft the release'),
+    ]);
+    // Earlier today is folded with its count, and opens in place to the other chats with their gist.
+    const earlierToggle = within(screen.getByRole('region', { name: 'Earlier today' })).getByRole('button', { expanded: false });
+    fireEvent.click(earlierToggle);
+    const earlier = screen.getByRole('region', { name: 'Earlier today' });
+    const earlierRows = within(earlier).getAllByTestId('today-chat').map((row) => row.textContent ?? '');
+    expect(earlierRows.some((text) => text.includes('Tuna labelled the gym near the park.'))).toBe(true);
+    expect(earlierRows.some((text) => text.includes('fix-retry'))).toBe(false);
+    expect(earlierRows.some((text) => text.includes('Kim on telegram'))).toBe(false);
+    expect(within(earlier).queryByText(/Draft the release/)).toBeNull();
+    // A task done today is in Done today and not again in Since you looked.
+    expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Ship the notes')).toBeInTheDocument();
+    expect(screen.getAllByText('Ship the notes')).toHaveLength(1);
+    // The plate holds the warm decision, so Send stays an outline.
+    expect(screen.getByRole('button', { name: 'Send' })).not.toHaveAttribute('data-warm');
+    expect(screen.getByTestId('attention-facade')).not.toHaveAttribute('data-lights-out');
+  });
+
+  it('a facade cell is a labelled button that jumps to that agent\'s rows from that hour and lights them for a moment', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'requestAnimationFrame'] });
+    vi.setSystemTime(NOW);
+    const hour = (at: number) => Math.floor((at - new Date(new Date(NOW).setHours(0, 0, 0, 0)).getTime()) / HOUR);
+    const earlier = Math.max(0, hour(NOW - 20 * MINUTE) - 2);
+    const worked = Array.from({ length: 24 }, (_, index) => (index === hour(NOW - 20 * MINUTE) || index === earlier ? 3 : 0));
+    activityMock.mockReturnValue([{ agentId: 'kim', hours: worked, coveredFrom: null }]);
+    sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked('Should I post the release notes to the channel?') }));
+    setSources();
+    renderView();
+
+    const facade = screen.getByRole('region', { name: 'Agents today' });
+    const clock = `${String(new Date(NOW - 20 * MINUTE).getHours()).padStart(2, '0')}:00`;
+    const cell = within(facade).getByRole('button', { name: `Kim, ${clock}, worked, 1 waiting` });
+    expect(cell).toHaveAttribute('data-state', 'waiting');
+    // Quiet hours are not buttons; one lit cell per row is in the tab order.
+    expect(within(facade).getAllByTestId('facade-cell')).toHaveLength(2);
+    expect(cell).toHaveAttribute('tabindex', '0');
+
+    // The question is the only decision, so it sits on the Start here plate.
+    const start = screen.getByRole('region', { name: 'Start here' });
+    fireEvent.click(cell);
+    expect(start).toHaveClass('facade-hit');
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(start).not.toHaveClass('facade-hit');
+
+    // A worked hour with nothing on the board from it shows the agent's rows instead.
+    const early = `${String(new Date(new Date(NOW).setHours(earlier, 0, 0, 0)).getHours()).padStart(2, '0')}:00`;
+    fireEvent.click(within(facade).getByRole('button', { name: `Kim, ${early}, worked` }));
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(start).toHaveClass('facade-hit');
+    expect(screen.getByTestId('attention-announcer')).toHaveTextContent(`Nothing from Kim at ${early} is on the board`);
+    activityMock.mockReturnValue(null);
+  });
+
+  it('goes dark when nothing fails or waits, and Send takes the warm fill back', () => {
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({}));
+    setSources();
+    renderView();
+    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+    expect(screen.getByTestId('attention-facade')).toHaveAttribute('data-lights-out', 'true');
+    expect(screen.getByTestId('attention-facade').querySelector('.pane[data-state="operator"], .pane[data-state="error"]')).toBeNull();
+    // Before the hours have been read every cell says No data, drawn apart from a quiet hour.
+    const facade = screen.getByTestId('attention-facade');
+    expect(within(facade).getAllByRole('img', { name: /, No data$/ }).length).toBeGreaterThan(0);
+    expect(facade.querySelector('.facade-nodata')).not.toBeNull();
+    expect(facade.querySelector('.facade-tick')).toBeNull();
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send).toHaveAttribute('data-warm', 'true');
+    expect(send.className).toContain('bg-primary');
+  });
 
   it('lists a chat whose agent asked the operator something, with Reply as its main action', () => {
     sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
@@ -1788,7 +1913,7 @@ describe('agent questions and evidence', () => {
     sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     setSources({ tasks: [task()] });
     renderView();
-    const keys = summariesMock.mock.calls.at(-1)![0].sessionKeys;
+    const keys = boardSummaryCall().sessionKeys;
     expect(keys).toEqual(expect.arrayContaining(['agent:forge:subagent:fix', ...FLEET.map((session) => session.key), KIM_TELEGRAM.key]));
   });
 

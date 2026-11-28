@@ -9,6 +9,7 @@ import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
+import { setAgentRoster } from '@/lib/agentColors';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -118,6 +119,18 @@ export function findAgentRemovalInfo(answer: unknown, agentId: string): AgentRem
   const held = others.find((agent) => isInside(agent.path, own.path));
   if (held) return { path: own.path, overlap: { agentId: held.id, relation: 'contains' }, isOnlyAgent };
   return { path: own.path, isOnlyAgent };
+}
+
+/** Every agent id in an agents.list answer, named or not: the roster agent hues are planned from. */
+export function readAgentIds(answer: unknown): string[] {
+  const agents = (answer as { agents?: unknown } | null)?.agents;
+  if (!Array.isArray(agents)) return [];
+  const ids: string[] = [];
+  for (const agent of agents) {
+    const id = (agent as { id?: unknown } | null)?.id;
+    if (typeof id === 'string' && id.trim()) ids.push(id.trim());
+  }
+  return ids;
 }
 
 /** Agent identity names from an agents.list answer, dropping empty and template stand-ins. */
@@ -332,8 +345,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     void (async () => {
       try {
-        const names = readAgentIdentityNames(await rpc('agents.list', {}));
+        const answer = await rpc('agents.list', {});
+        const names = readAgentIdentityNames(answer);
         if (!cancelled) {
+          setAgentRoster(readAgentIds(answer));
           setGatewayIdentityNames((prev) => (sameIdentityNames(prev, names) ? prev : names));
         }
       } catch {

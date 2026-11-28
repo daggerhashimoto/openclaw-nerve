@@ -17,13 +17,13 @@ export type Variant = 'primary' | 'outline' | 'chip' | 'text';
 export function variantClass(variant: Variant, compact: boolean): string {
   switch (variant) {
     case 'primary':
-      return cn(PRIMARY_BUTTON, compact ? 'min-h-11 w-full' : 'min-h-8');
+      return cn(PRIMARY_BUTTON, compact ? 'min-h-[2.933rem] w-full' : 'min-h-8');
     case 'outline':
       return cn(OUTLINE_BUTTON, compact ? 'min-h-[44px]' : 'min-h-7');
     case 'chip':
       // `.shell-chip` sits outside the Tailwind layers, so the phone height needs `!` to win.
       return cn(CHIP_BUTTON, compact && 'min-h-[44px]!');
     case 'text':
-      return cn(TEXT_BUTTON, compact && 'min-h-11');
+      return cn(TEXT_BUTTON, compact && 'min-h-[2.933rem]');
   }
 }

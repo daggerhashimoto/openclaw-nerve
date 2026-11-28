@@ -103,6 +103,7 @@ export function AskBox({
   loading,
   compact,
   onOpen,
+  warm = false,
 }: {
   config: ReplyConfig;
   target: AskTarget | null;
@@ -110,6 +111,11 @@ export function AskBox({
   loading: boolean;
   compact: boolean;
   onOpen: (target: OpenTarget) => void;
+  /**
+   * Nothing on the board asks for a decision (no Start here plate), so Send is the screen's one
+   * warm control again (The One Warm Control Rule).
+   */
+  warm?: boolean;
 }) {
   const sessionKey = target?.sessionKey;
   const busy = useReplyBusy(config.store, sessionKey);
@@ -171,7 +177,7 @@ export function AskBox({
           <span className="mb-1 flex shrink-0 items-center gap-2">
             {status && <span className="text-[0.8rem] text-muted-foreground" role="status">{status}</span>}
             {!compact && !status && <kbd className="cockpit-kbd">Enter</kbd>}
-            <button type="submit" disabled={!ready} className={variantClass('outline', compact)}>
+            <button type="submit" disabled={!ready} data-warm={warm || undefined} className={cn(variantClass(warm ? 'primary' : 'outline', compact), 'w-auto')}>
               Send
             </button>
           </span>
@@ -294,7 +300,7 @@ export function ReplyField({
         onKeyDown={onKeyDown}
         className={cn(
           'cockpit-input block resize-none py-1.5! leading-[1.55]',
-          compact ? 'min-h-11!' : 'min-h-[2.133rem]',
+          compact ? 'min-h-[2.933rem]!' : 'min-h-[2.133rem]',
         )}
       />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -350,7 +356,7 @@ function ReplyBody({ text, working, compact }: { text: string; working: boolean;
             type="button"
             aria-expanded={showAll}
             onClick={() => setShowAll((value) => !value)}
-            className={cn(TEXT_BUTTON, 'min-h-11 self-start text-[0.8rem]')}
+            className={cn(TEXT_BUTTON, 'min-h-[2.933rem] self-start text-[0.8rem]')}
           >
             {showAll ? 'Show less' : 'Show all'}
           </button>
@@ -413,7 +419,7 @@ export function ReplyPanel({
     stateWord = <>Replied at <span className="font-mono tabular">{formatClock(reply.endedAt)}</span></>;
   }
 
-  const linkClass = cn(TEXT_BUTTON, 'text-[0.8rem]', compact && 'min-h-11');
+  const linkClass = cn(TEXT_BUTTON, 'text-[0.8rem]', compact && 'min-h-[2.933rem]');
 
   return (
     <div

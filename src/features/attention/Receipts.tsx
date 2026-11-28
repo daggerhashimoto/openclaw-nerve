@@ -49,7 +49,7 @@ export function ReceiptLine({
       data-receipt-key={entry.key}
       className={cn(
         'flex min-w-0 items-center gap-x-2 text-[0.867rem]',
-        compact ? 'min-h-11 border-b border-border px-4' : 'min-h-7 pl-1 pr-1',
+        compact ? 'min-h-[2.933rem] border-b border-border px-4' : 'min-h-7 pl-1 pr-1',
         className,
       )}
     >
@@ -80,14 +80,14 @@ export function HandledList({ receipts, compact }: { receipts: HandledReceipt[];
   if (receipts.length === 0) return null;
   return (
     <section aria-labelledby="attention-handled" className="flex min-w-0 flex-col gap-1">
-      <div className={cn('flex items-center border-b border-border', compact ? 'min-h-11 px-4' : 'min-h-7')}>
+      <div className={cn('flex items-center border-b border-border', compact ? 'min-h-[2.933rem] px-4' : 'min-h-7')}>
         <h2 id="attention-handled" className="m-0 text-[0.867rem] font-semibold text-foreground">
           <button
             type="button"
             aria-expanded={open}
             aria-controls="attention-handled-list"
             onClick={() => setOpen((value) => !value)}
-            className={cn('inline-flex cursor-pointer items-center gap-1 text-foreground', compact && 'min-h-11')}
+            className={cn('inline-flex cursor-pointer items-center gap-1 text-foreground', compact && 'min-h-[2.933rem]')}
           >
             {'Handled this visit '}
             <span className="font-mono font-normal tabular text-muted-foreground">{`(${receipts.length})`}</span>

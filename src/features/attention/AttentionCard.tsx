@@ -6,6 +6,7 @@
 
 import { useState } from 'react';
 import { Pane } from '@/components/ui/Pane';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { nameHueStyle } from '@/lib/agentColors';
 import { cn } from '@/lib/utils';
 import { formatClock, kindWord } from './briefCopy';
@@ -94,7 +95,7 @@ export function CommandBlock({ item }: { item: AttentionItem }) {
   return (
     <div className={cn('flex min-w-0 flex-col gap-1', WRAP)}>
       <pre className="m-0 whitespace-pre-wrap rounded-[3px] bg-background px-2.5 py-2 font-mono text-[0.8rem] leading-relaxed text-foreground">{command}</pre>
-      {where && <p className="m-0 font-mono text-[0.733rem] text-muted-foreground">{where}</p>}
+      {where && <p className="m-0 font-mono text-[0.8rem] text-muted-foreground">{where}</p>}
       {warning && <p className="m-0 text-[0.8rem] text-foreground">{warning}</p>}
     </div>
   );
@@ -119,7 +120,7 @@ export function Evidence({
   const run = runLine(item);
   const sessionKey = item.kind !== 'approval' && item.open?.type !== 'session' ? detail.sessionKey : undefined;
   const links = detail.links ?? [];
-  const linkClass = cn(TEXT_BUTTON, compact && 'inline-flex min-h-11 items-center');
+  const linkClass = cn(TEXT_BUTTON, compact && 'inline-flex min-h-[2.933rem] items-center');
   const text = detail.evidence ?? detail.result?.trim();
   const changes = detail.changes ?? [];
   if (!text && changes.length === 0 && links.length === 0 && !run && !sessionKey) return null;
@@ -179,6 +180,8 @@ interface StartHereProps {
   /** Turns on Reply when the item has a session. */
   replies?: ReplyConfig;
   summary?: ThreadSummary;
+  /** The Later action's slot, beside the decision's other actions (snoozing lands here next). */
+  later?: React.ReactNode;
 }
 
 /**
@@ -186,7 +189,7 @@ interface StartHereProps {
  * evidence, and one warm button. The decision is the warm button; Reject, Reply and Open are
  * text beside it, so the screen has exactly one filled control.
  */
-export function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary }: StartHereProps) {
+export function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary, later }: StartHereProps) {
   const state = useItemActions(item, actions);
   const { primary, secondary, more = [] } = state.actions;
   const reply = useItemReply(item, view, replies, onOpen);
@@ -211,7 +214,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     <button
       type="button"
       onClick={() => onOpen(open)}
-      className={primary || replyMain ? variantClass('text', compact) : cn(PRIMARY_BUTTON, compact ? 'min-h-11 w-full' : 'min-h-8')}
+      className={primary || replyMain ? variantClass('text', compact) : cn(PRIMARY_BUTTON, compact ? 'min-h-[2.933rem] w-full' : 'min-h-8')}
     >
       {openLabel(item)}
       <KeyHint show={hints} k="o" />
@@ -222,6 +225,8 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     <section
       aria-label="Start here"
       data-nav-key={item.key}
+      data-agent={item.ownerId ?? (item.detail.sessionKey ? getSessionAgentId(item.detail.sessionKey) ?? undefined : undefined)}
+      data-at={item.updatedAt}
       data-nav-head=""
       tabIndex={-1}
       className={cn(
@@ -231,7 +236,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     >
       <div className="flex min-w-0 items-start gap-3">
         <Pane state={pane.state} label={pane.label} className="mt-[0.3rem] shrink-0" />
-        <h3 className={cn('m-0 min-w-0 flex-1 font-semibold leading-snug text-foreground', compact ? 'text-[1.067rem]' : 'text-[1.133rem]', item.kind === 'approval' && 'font-mono text-[0.933rem]')}>
+        <h3 className={cn('m-0 min-w-0 flex-1 font-semibold leading-snug text-foreground', 'text-[1rem]', item.kind === 'approval' && 'font-mono text-[0.933rem]')}>
           {/* An agent's question is the decision itself; its name is beside it. */}
           {item.kind === 'ask' ? item.detail.ask : item.title}
         </h3>
@@ -273,6 +278,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
                 {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
                 {!replyMain && replyButton}
                 {(primary || replyMain) && openButton}
+                {later}
               </div>
             )}
           </div>

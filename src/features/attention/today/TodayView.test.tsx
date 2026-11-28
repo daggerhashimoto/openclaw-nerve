@@ -6,7 +6,7 @@ import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
 import type { OpenTarget, SourceStatus } from '../types';
 import type { ThreadSummary } from '../useAttentionSummaries';
-import { setAttentionSegment } from '../attentionSegment';
+import { jumpAttention, setAttentionSegment } from '../attentionSegment';
 import { AttentionView } from '../AttentionView';
 import { createInlineReplies } from '../useInlineReplies';
 import type { AttentionActionsConfig } from '../useAttentionActions';
@@ -279,10 +279,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Now | Today switch', () => {
+describe('Now | Today switch (phones)', () => {
   it('opens on Now, remembers Today across mounts, and goes back', () => {
     setSources({ tasks: [task({ status: 'review' })] });
-    const first = renderView();
+    const first = renderView({ compact: true });
     expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('heading', { level: 2, name: 'Waiting on you' })).toBeInTheDocument();
 
@@ -293,7 +293,7 @@ describe('Now | Today switch', () => {
     expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'false');
     first.unmount();
 
-    renderView();
+    renderView({ compact: true });
     expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Now' }));
@@ -303,23 +303,42 @@ describe('Now | Today switch', () => {
 
   it('follows a request from outside the view, as the palette sends', () => {
     setSources();
-    renderView();
+    renderView({ compact: true });
     act(() => setAttentionSegment('today'));
     expect(screen.getByRole('heading', { level: 2, name: /^Chats today/ })).toBeInTheDocument();
   });
 
   it('falls back to Now when storage cannot be read', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
-    setSources();
-    renderView();
-    expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
-    getItem.mockRestore();
+    try {
+      setSources();
+      renderView({ compact: true });
+      expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      getItem.mockRestore();
+    }
   });
 
   it('is a 44px target on phones', () => {
     setSources();
     renderView({ compact: true });
-    for (const name of ['Now', 'Today']) expect(screen.getByRole('button', { name }).className).toContain('min-h-[44px]!');
+    for (const name of ['Now', 'Today']) expect(screen.getByRole('button', { name }).className).toContain('min-h-[2.933rem]!');
+  });
+});
+
+describe('the desk board', () => {
+  it('shows Now and Today as one page, and a jump from the palette opens Earlier today', () => {
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task()] });
+    renderView();
+    // No tabs; Today's Done sits in the rail beside Now's sections.
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
+    const earlier = section('Earlier today');
+    expect(within(earlier).queryAllByTestId('today-chat')).toHaveLength(0);
+
+    act(() => jumpAttention('today'));
+    expect(within(section('Earlier today')).getAllByTestId('today-chat')).toHaveLength(1);
   });
 });
 
@@ -427,7 +446,7 @@ describe('Today: sections', () => {
     expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
     const done = section('Done today');
     const header = within(done).getByRole('button', { expanded: false });
-    expect(header.className).toContain('min-h-11');
+    expect(header.className).toContain('min-h-[2.933rem]');
     expect(within(done).getByTestId('today-done-count')).toHaveTextContent('1');
     expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
 

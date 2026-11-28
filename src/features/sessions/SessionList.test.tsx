@@ -98,7 +98,7 @@ describe('SessionList empty state', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Agent colour' })).getByRole('button', { name: 'Aqua' }));
 
     expect(rowHues()[2]).toBe(aqua);
-    expect(JSON.parse(localStorage.getItem('nerve:agent-colors') ?? '{}')).toMatchObject({ main: mint, ops: aqua });
+    expect(JSON.parse(localStorage.getItem('nerve:agent-hue-picks') ?? '{}')).toEqual({ ops: aqua });
   });
 
   it('shows the loading skeleton when loading and all sessions are filtered out', () => {

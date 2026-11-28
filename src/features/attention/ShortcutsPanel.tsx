@@ -1,5 +1,5 @@
 /**
- * The board's keys in one small panel, opened with ? (or the keycap on the heading row).
+ * The board's keys in one small popover, opened with ? (or the keycap on the heading row).
  */
 
 import { cn } from '@/lib/utils';
@@ -30,7 +30,9 @@ export function ShortcutsPanel({ compact, onClose }: { compact: boolean; onClose
     <section
       aria-labelledby="attention-shortcuts"
       data-testid="attention-shortcuts"
-      className={cn('plate flex min-w-0 flex-col gap-2 px-3 py-2.5', compact ? 'mx-4' : 'max-w-[34rem]')}
+      // A popover over the board: the popover ground and the menu token (a soft shadow in Night
+      // light, the hard print in Workbench).
+      className={cn('nerve-menu-shadow flex min-w-0 flex-col gap-2 rounded-[3px] border border-border bg-popover px-3 py-2.5', compact ? 'mx-4' : 'max-w-[34rem]')}
     >
       <div className="flex items-center gap-2">
         <h2 id="attention-shortcuts" className="m-0 text-[0.867rem] font-semibold text-foreground">Keyboard</h2>

@@ -293,6 +293,8 @@ function cronItems(
       source: 'crons' as const,
       sourceId: job.id,
       title: job.name || job.label || job.id,
+      // The agent the job runs as owns its failures, so they light that agent's row.
+      ...(job.agentId ? { ownerId: job.agentId } : {}),
       priority: 'normal' as const,
       freshness: freshnessOf(status),
       open: { type: 'cron' as const, id: job.id },

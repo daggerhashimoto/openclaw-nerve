@@ -43,7 +43,10 @@ export { channelOf };
 export const CRON_RUNS_LIMIT = 10;
 
 const ENDED_STATUSES = new Set(['done', 'failed', 'interrupted', 'killed', 'timeout']);
-const FAILED_END_STATUSES = new Set(['failed', 'interrupted', 'killed', 'timeout']);
+/** Ends that are failures whatever else is known. */
+const FAILED_END_STATUSES = new Set(['failed', 'timeout']);
+/** A run stopped or interrupted by hand is finished, not failed, unless it left an error. */
+const STOPPED_END_STATUSES = new Set(['interrupted', 'killed']);
 const MODEL_RUN_RE = /:explicit:model-run-/;
 const PR_LINK_RE = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 const PR_REF_RE = /(?:^|[^\w&/])#(\d{1,6})\b/g;
@@ -369,7 +372,8 @@ export function sessionEnd(session: Session, input: DayInput): { at: number; sta
   const status = session.status?.toLowerCase();
   if (status && ENDED_STATUSES.has(status)) {
     const at = session.endedAt ?? session.updatedAt ?? sessionActivity(session);
-    return at === undefined ? null : { at, status, failed: FAILED_END_STATUSES.has(status) };
+    const failed = FAILED_END_STATUSES.has(status) || (STOPPED_END_STATUSES.has(status) && Boolean(session.lastRunError?.trim()));
+    return at === undefined ? null : { at, status, failed };
   }
   const granular = input.agentStatus[getSessionKey(session)];
   if (granular?.status === 'ERROR') return { at: granular.since, status: 'failed', failed: true };
@@ -612,6 +616,8 @@ export function buildDay(input: DayInput): Day {
       const end = ends.get(key);
       const running = isRunning(session, input);
       const state = input.chatStates.get(key);
+      // A chat with no messages has nothing to say: it is not listed or counted unless it is lit.
+      if (input.summaries?.[key]?.status === 'empty' && !running && !state?.lane) continue;
       const failingNow = state?.lane === 'failing';
       chatRows.set(key, {
         key,
@@ -687,6 +693,23 @@ export function flattenChats(rows: ChatRow[]): ChatRow[] {
   return rows.flatMap((row) => [row, ...flattenChats(row.children), ...row.finished]);
 }
 
+/**
+ * Today's chats as the desk board shows them, where Failing and Waiting on you already hold the
+ * chats that fail or wait (each item appears once on the page). Those rows leave; their working
+ * or quiet subagents move up into their place. What is left splits by turn: families with work
+ * in them go to Working, the rest to Earlier today, each in Today's order.
+ */
+export function splitDeskChats(chats: readonly ChatRow[]): { working: ChatRow[]; earlier: ChatRow[] } {
+  const prune = (row: ChatRow): ChatRow[] => {
+    const children = row.children.flatMap(prune);
+    if (row.turn === 'waiting' || row.turn === 'failing') return children;
+    return [{ ...row, children }];
+  };
+  const works = (row: ChatRow): boolean => row.turn === 'working' || row.children.some(works);
+  const roots = chats.flatMap(prune);
+  return { working: roots.filter(works), earlier: roots.filter((row) => !works(row)) };
+}
+
 /** Whose turn a chat is: failing, waiting on the operator, working, or nothing to say. */
 export type TurnMarker = 'failing' | 'waiting' | 'working' | null;
 
@@ -750,7 +773,7 @@ export function dayFacts(day: Day, missing: string[], waiting: readonly Attentio
     row.channel,
     row.turn === 'working' ? 'working' : undefined,
     row.turn === 'waiting' ? 'waiting on the operator' : undefined,
-    row.failing ? 'failing' : row.ended ? (row.end && FAILED_END_STATUSES.has(row.end.status) ? `ended ${row.end.status}` : 'finished') : undefined,
+    row.failing ? 'failing' : row.ended ? (row.failed && row.end ? `ended ${row.end.status}` : 'finished') : undefined,
   ].filter(Boolean).join(', ')));
   return {
     day: day.dayKey,

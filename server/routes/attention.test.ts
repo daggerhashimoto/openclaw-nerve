@@ -1,4 +1,4 @@
-/** Tests for POST /api/attention/summaries and POST /api/attention/day-summary. */
+/** Tests for POST /api/attention/summaries, POST /api/attention/day-summary and GET /api/attention/activity. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
 import fs from 'node:fs/promises';
@@ -138,6 +138,64 @@ describe('attention routes', () => {
       await idle?.();
       expect((await (await postDay(app, { facts })).json() as { summary: unknown }).summary).toEqual({ status: 'error' });
       warn.mockRestore();
+    });
+  });
+
+  describe('activity', () => {
+    const START = 1_795_000_000_000;
+    const HOUR = 3_600_000;
+
+    function getActivity(app: Hono, query: string) {
+      return app.request(`/api/attention/activity${query}`);
+    }
+
+    it('rejects a missing or bad start without touching the gateway', async () => {
+      const app = await buildApp();
+      for (const q of ['', '?start=', '?start=abc', '?start=0', '?start=-5', '?start=Infinity']) {
+        const res = await getActivity(app, q);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toHaveProperty('error');
+      }
+      expect(gatewayRpcCallMock).not.toHaveBeenCalled();
+    });
+
+    it('answers per-agent hourly counts and never any content', async () => {
+      gatewayRpcCallMock.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+        if (method === 'sessions.list') {
+          return { sessions: [
+            { key: 'agent:main:main', updatedAt: START + 10 },
+            { key: 'agent:main:cron:1', updatedAt: START + 10 },
+          ] };
+        }
+        if (method === 'sessions.usage.logs') {
+          expect(params).toEqual({ key: 'agent:main:main', limit: 1000 });
+          return { logs: [
+            { timestamp: START + 1, role: 'assistant', content: 'SECRET' },
+            { timestamp: START + HOUR + 1, role: 'tool', content: 'SECRET' },
+            { timestamp: START + 2, role: 'user', content: 'SECRET' },
+          ] };
+        }
+        throw new Error('unexpected');
+      });
+      const app = await buildApp();
+      const res = await getActivity(app, `?start=${START}`);
+      expect(res.status).toBe(200);
+      const body = await res.json() as { agents: Array<{ agentId: string; hours: number[]; coveredFrom: number | null }> };
+      expect(body.agents).toHaveLength(1);
+      expect(body.agents[0]).toMatchObject({ agentId: 'main', coveredFrom: null });
+      expect(body.agents[0].hours.slice(0, 3)).toEqual([1, 1, 0]);
+      expect(JSON.stringify(body)).not.toContain('SECRET');
+      const logCalls = gatewayRpcCallMock.mock.calls.filter(([m]) => m === 'sessions.usage.logs');
+      expect(logCalls).toHaveLength(1);
+      expect(logCalls[0][2]).toBe(15_000);
+    });
+
+    it('answers 502 when the session list fails', async () => {
+      gatewayRpcCallMock.mockImplementation(async () => { throw new Error('gateway down'); });
+      const app = await buildApp();
+      const res = await getActivity(app, `?start=${START}`);
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: 'gateway down' });
     });
   });
 });

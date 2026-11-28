@@ -34,6 +34,20 @@ describe('TopBar', () => {
     expect(screen.getByRole('img', { name: /waiting on you/i })).toHaveAttribute('data-state', 'operator');
   });
 
+  it('sets the fleet words in Cantaloupe whenever anything waits on the operator, the live tone only when nothing waits', () => {
+    const { unmount } = renderTopBar({ fleet: { total: 3, running: 2, waiting: 1, failed: 0 } });
+    expect(screen.getByTestId('fleet-words')).toHaveClass('text-operator-text');
+    expect(screen.getByTestId('fleet-words')).not.toHaveClass('text-live-text');
+    unmount();
+
+    const working = renderTopBar({ fleet: { total: 3, running: 2, waiting: 0, failed: 0 } });
+    expect(screen.getByTestId('fleet-words')).toHaveClass('text-live-text');
+    working.unmount();
+
+    renderTopBar({ fleet: { total: 3, running: 2, waiting: 1, failed: 1 } });
+    expect(screen.getByTestId('fleet-words')).toHaveClass('text-destructive');
+  });
+
   it('keeps the brand pane dark and silent when the house is quiet', () => {
     const { container } = renderTopBar();
     const pane = container.querySelector('.nerve-brand-pane');

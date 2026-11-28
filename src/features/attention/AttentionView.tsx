@@ -1,8 +1,12 @@
 /**
- * The Attention view. Now is an urgency board: a heading that is the count of what is failing,
- * what waits on the operator and who is working; then Failing, Waiting on you (the top decision
- * on the warm Start here plate, the rest as rows that open in place), the Agents strip and Since
- * you looked; and the Ask box docked at the bottom. Today (TodayView) is the day digest.
+ * The Attention view: one board ordered by light. At the desk it is one page: a heading that is
+ * the count of what is failing, what waits on the operator and who is working; the day in one
+ * paragraph; the facade (one row of hourly cells per agent, with what it is doing now); then
+ * Failing, Waiting on you (the top decision on the warm Start here plate, the rest as rows that
+ * open in place), Working and Earlier today in the work column, Done today and Since you looked
+ * in the rail, and the Ask box docked at the bottom of the work column. Phones keep two tabs on
+ * the same board: Now (the facade's last hours, Failing, Waiting on you, Since you looked) and
+ * Today (TodayView, the day digest).
  *
  * It reads the polled sources, the session context, cron run history and the gateway's exec
  * approvals. The only writes are the operator's own item actions (useAttentionActions); after
@@ -16,8 +20,8 @@
  * goes out after the window, or at once when the page is hidden. A sent item stays out of sight
  * until its source has answered again; what was handled is listed at the bottom of Now.
  *
- * Triage by keyboard (useBoardKeys) moves over Failing, Waiting on you and the Agents strip in
- * board order. Items that arrive mid-look wait behind a "2 new · Show" pill (arrivals), and only
+ * Triage by keyboard (useBoardKeys) moves over Failing, Waiting on you and the agents' lines on the
+ * facade, in that order. Items that arrive mid-look wait behind a "2 new · Show" pill (arrivals), and only
  * one note or reply field is open at a time (triage). Today stays mounted once shown.
  *
  * Order is frozen per epoch (useStableOrder). An epoch starts once per activation or Refresh,
@@ -25,10 +29,12 @@
  * data and a reopen does not baseline on the answers left over from the last look. Approvals
  * are pinned first; the Start here plate keeps its item for the epoch while it is still there.
  *
- * The Now | Today choice is remembered per browser (attentionSegment).
+ * The phone's Now | Today choice is remembered per browser (attentionSegment); at the desk a jump
+ * to either half scrolls to it instead.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionAgentId, getTopLevelAgentSessions, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
@@ -40,10 +46,9 @@ import { addSeen, readLastLook, readSeen, writeLastLook } from './attentionStora
 import { FIRST_RUN_WINDOW_MS } from './buildAttention';
 import { buildBoard, chatKeysToday } from './buildBoard';
 import { publishBoardFleet } from './boardFleet';
-import { checkedAt as checkedAtOf, failingItems, formatClock, gapSentences, headlineFor, kindWord, NOT_CONNECTED, reasonFor } from './briefCopy';
+import { checkedAt as checkedAtOf, failingItems, formatClock, headlineFor, kindWord, NOT_CONNECTED, reasonFor } from './briefCopy';
 import { StartHerePlate } from './AttentionCard';
 import { AttentionRow } from './AttentionRow';
-import { AgentsStrip } from './AgentsStrip';
 import { agentNavKey } from './itemCommands';
 import { placeArrivals } from './arrivals';
 import { receiptText, useDeferredActions, type ActionSender, type PendingAction } from './deferredActions';
@@ -61,9 +66,13 @@ import { useStableOrder, type StableOrder } from './useStableOrder';
 import { postAction, type ActionId, type AttentionActionsConfig } from './useAttentionActions';
 import { useInlineReplies, type InlineReply } from './useInlineReplies';
 import { useAttentionSummaries } from './useAttentionSummaries';
-import { useAttentionSegment, type AttentionSegment } from './attentionSegment';
+import { useAttentionJump, useAttentionSegment, type AttentionSegment } from './attentionSegment';
+import { Facade } from './facade/Facade';
+import { buildFacade, HOUR_MS, type FacadeCell, type FacadeRow } from './facade/buildFacade';
+import { useAgentActivity } from './facade/useAgentActivity';
 import { useExecApprovals } from './execApprovals';
-import { TodayView } from './today/TodayView';
+import { TodayView, type TodayParts } from './today/TodayView';
+import type { TodaySection } from './today/todaySections';
 import { startOfLocalDay } from './today/buildDay';
 import { dayHeading } from './today/dayHeading';
 import { useCronRuns } from './today/useCronRuns';
@@ -79,6 +88,8 @@ const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 /** A socket-fed source during a known outage; the outage notice already speaks for it. */
 const DISCONNECTED: SourceStatus = { state: 'error', error: NOT_CONNECTED };
 const RANKED = 'Ranked: approvals first, then deadlines, priority and age';
+/** How long rows a facade cell jumped to hold their highlight. */
+const HIT_MS = 1_600;
 /** The summaries route answers this many keys per request: the shown items, then today's chats. */
 const MAX_SUMMARY_KEYS = 50;
 /** Chats are asked again when their activity moves past a minute, not on every update. */
@@ -197,7 +208,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const { connectionState } = gateway;
   const connected = connectionState === 'connected';
   const [segment, setSegment] = useAttentionSegment();
-  const showToday = segment === 'today';
+  const jumpNonce = useAttentionJump();
+  // The desk shows both halves on one board; phones show one tab at a time.
+  const desk = !compact;
+  const showToday = !desk && segment === 'today';
   const [refreshSignal, setRefreshSignal] = useState(0);
 
   const [prevActive, setPrevActive] = useState(active);
@@ -276,6 +290,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // One run history for both tabs: since the last look for Now, since midnight for Today.
   const dayStart = startOfLocalDay(tick);
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
+  // The facade's hours, asked every two minutes while the board is on screen.
+  const activity = useAgentActivity({ active, dayStart });
 
   // While waiting, a source that has not answered since the gate was armed reads as loading,
   // so its old data is shown as stale and the brief can never read as clear.
@@ -712,6 +728,76 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     announce(heldCount === 1 ? 'Showing 1 new item.' : `Showing ${heldCount} new items.`);
   };
 
+  // Jumps at the desk: Now is the top of the board, Today is Earlier today (opened) or Done.
+  const [todayOpen, setTodayOpen] = useState<{ section: TodaySection; n: number } | undefined>(undefined);
+  const openToday = (section: TodaySection) => setTodayOpen((prev) => ({ section, n: (prev?.n ?? 0) + 1 }));
+  const jumpTo = (next: AttentionSegment) => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (next === 'now') {
+      root.scrollTo?.({ top: 0, behavior: 'smooth' });
+      document.getElementById('attention-headline')?.focus({ preventScroll: true });
+      return;
+    }
+    openToday('earlier');
+    requestAnimationFrame(() => {
+      const target = document.getElementById('today-earlier') ?? document.getElementById('today-done');
+      target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    });
+  };
+  // The palette's "Go to Today" jumps from outside the view; the desk scrolls once it shows.
+  const jumpRef = useRef({ jumpTo, desk });
+  useEffect(() => {
+    jumpRef.current = { jumpTo, desk };
+  });
+  const seenJump = useRef(jumpNonce);
+  useEffect(() => {
+    if (!active || seenJump.current === jumpNonce) return;
+    seenJump.current = jumpNonce;
+    if (jumpRef.current.desk) jumpRef.current.jumpTo(segment);
+  }, [active, jumpNonce, segment]);
+
+  // A facade cell jumps to that agent's rows from that hour and holds them lit for a moment
+  // (Earlier today opens first when they are folded in it). A chat row knows only when it last
+  // moved, so when nothing on the board dates from that hour the cell shows all of the agent's
+  // rows instead. The Unassigned row's cells go to the items with no agent.
+  const onCell = (row: FacadeRow, cell: FacadeCell) => {
+    const root = rootRef.current;
+    if (!root) return;
+    const lit = cell.failing + cell.waiting > 0;
+    const first = facade.hours[0] === cell.hour;
+    const mine = () => (row.agentId
+      ? [...root.querySelectorAll<HTMLElement>('[data-agent]')].filter((el) => el.dataset.agent === row.agentId)
+      : [...root.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')].filter((el) => !el.dataset.agent));
+    const inHour = (els: HTMLElement[]) => els.filter((el) => {
+      if (cell.state === 'live') return el.dataset.lane === 'working';
+      const at = Number(el.dataset.at);
+      // Items that arose before the first hour shown sit in its cell.
+      return at < cell.at + HOUR_MS && (at >= cell.at || (lit && first));
+    });
+    const clock = formatClock(cell.at);
+    const show = (hits: HTMLElement[], exact: boolean) => {
+      hits[0].scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      for (const el of hits) {
+        el.classList.add('facade-hit');
+        window.setTimeout(() => el.classList.remove('facade-hit'), HIT_MS);
+      }
+      const rows = hits.length === 1 ? '1 row' : `${hits.length} rows`;
+      announce(exact ? `${rows} from ${row.name} at ${clock}.` : `Nothing from ${row.name} at ${clock} is on the board; showing ${rows} from ${row.name}.`);
+    };
+    const settle = (last: boolean) => {
+      const all = mine();
+      const hits = inHour(all);
+      if (hits.length > 0) show(hits, true);
+      else if (last && all.length > 0) show(all, false);
+      else if (last) announce(`Nothing from ${row.name} is on the board.`);
+      return hits.length > 0;
+    };
+    if (settle(false)) return;
+    openToday('earlier');
+    requestAnimationFrame(() => { settle(true); });
+  };
+
   useBoardKeys({
     active,
     nowShown: !showToday,
@@ -720,7 +806,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       move: (delta) => {
         const root = rootRef.current;
         if (!root) return;
-        const items = [...root.querySelectorAll<HTMLElement>('[data-nav-key]')];
+        // Board order: Failing and Waiting on you, then the agents' lines on the facade.
+        const all = [...root.querySelectorAll<HTMLElement>('[data-nav-key]')];
+        const work = all.filter((el) => el.closest('[data-nav-group="work"]'));
+        const items = [...work, ...all.filter((el) => !work.includes(el))];
         if (items.length === 0) return;
         const current = document.activeElement instanceof Element ? document.activeElement.closest<HTMLElement>('[data-nav-key]') : null;
         const index = current ? items.indexOf(current) : -1;
@@ -747,7 +836,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         setHelpOpen(false);
         return true;
       },
-      switchTo: (next) => setSegment(next),
+      switchTo: (next) => {
+        if (desk) jumpTo(next);
+        else setSegment(next);
+      },
       usedKeyboard: () => setKeyboardMode(true),
     },
   });
@@ -865,9 +957,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     <SectionNotes
       sources={boardSources}
       relevant={SECTION_SOURCES[section]}
-      showOff={section === 'decide'}
       compact={compact}
-      onOpen={onOpen}
     />
   );
 
@@ -894,6 +984,20 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     </Section>
   );
 
+  // New arrivals wait behind a pill with a fixed slot in this header, so nothing moves when it shows.
+  const pill = heldCount > 0 ? (
+    <button
+      type="button"
+      data-testid="attention-new-pill"
+      onClick={showNew}
+      className={cn('shell-chip', compact && 'min-h-[2.933rem]!')}
+    >
+      <span className="font-mono tabular text-foreground">{heldCount}</span>
+      {' new · Show'}
+      <KeyHint show={keyboardMode && !compact} k="n" />
+    </button>
+  ) : null;
+
   // A receipt for the plate's item sits above the plate that moved on; the rest keep their place.
   const plateReceipts = rows.filter((item) => pendingOf(item) && plateCommitted.has(item.key));
   const rowItems = rows.filter((item) => !plateReceipts.includes(item));
@@ -905,6 +1009,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       count={decideLive.length}
       countTitle={RANKED}
       compact={compact}
+      aside={<span data-testid="attention-pill-slot" className="flex shrink-0 items-center">{pill}</span>}
     >
       {notes('decide')}
       <div data-nav-group="work" className="flex flex-col gap-2">
@@ -935,6 +1040,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     </Section>
   );
 
+  // Lights out: nothing fails or waits. The facade goes dark and Send is the warm control again.
   const allClearBlock = (
     <section aria-label="Nothing needs you" className="flex flex-col gap-1 border-y border-border py-4">
       <p className={cn('m-0 text-[1rem] text-foreground', compact && 'px-4')}>
@@ -945,58 +1051,56 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     </section>
   );
 
-  const agentsSection = (
-    <Section id="attention-agents" title="Agents" count={working > 0 ? working : undefined} countLabel="working" compact={compact}>
-      {notes('agents')}
-      {agents.length > 0 ? (
-        <AgentsStrip lines={agents} now={now} compact={compact} hueFor={hueFor} onOpen={onOpen} actions={actions} />
-      ) : (
-        <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'agents') || sessionsLoading}>No agents yet.</EmptyLine>
-      )}
-    </Section>
-  );
-
   const sinceClock = formatClock(brief.since);
-  const finishedCount = finishedItems.length;
-  const sinceSection = (
-    <section aria-labelledby="attention-since" className="flex min-w-0 flex-col gap-2">
-      <div className={cn('flex flex-wrap items-center gap-x-3 border-b border-border', compact ? 'min-h-11 px-4' : 'min-h-7')}>
-        <h2 id="attention-since" title={`Since ${sinceClock}`} className="m-0 text-[0.867rem] font-semibold text-foreground">
-          Since you looked
-        </h2>
-        {finishedCount > 0 ? (
-          <button
-            type="button"
-            aria-expanded={sinceOpen}
-            aria-controls="attention-since-list"
-            onClick={() => setSinceOpen((value) => !value)}
-            className={cn('inline-flex cursor-pointer items-center gap-1 text-[0.8rem] text-muted-foreground hover:text-foreground', compact && 'min-h-11')}
-          >
-            <span className="font-mono tabular text-foreground">{finishedCount}</span>
-            {' finished'}
-            <span aria-hidden="true" className={cn('inline-block transition-transform duration-[120ms]', sinceOpen && 'rotate-90')}>›</span>
-          </button>
-        ) : (
-          <span className="text-[0.8rem] text-muted-foreground">
-            {hasNotes(boardSources, 'finished') ? '' : 'Nothing new'}
-          </span>
-        )}
-        <span className="flex-1" />
-        {finishedCount > 0 && (
-          <button type="button" onClick={() => markSeen(finishedItems)} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
-            Mark all seen
-          </button>
-        )}
-      </div>
-      {notes('finished')}
-      {sinceOpen && finishedCount > 0 && (
-        <div id="attention-since-list">
-          {renderRows(finishedItems, finished, { seen: true, placement: 'row', history: true })}
+  // At the desk Done today already lists today's finished tasks and recovered crons; Since you
+  // looked keeps the rest (what finished before midnight), so nothing shows twice.
+  const sinceSection = (done?: Pick<TodayParts, 'doneTaskIds' | 'doneCronIds'>) => {
+    const listed = (item: AttentionItem) => Boolean(done) && (
+      (item.source === 'tasks' && done!.doneTaskIds.has(item.sourceId))
+      || (item.source === 'crons' && done!.doneCronIds.has(item.sourceId))
+    );
+    const items = finishedItems.filter((item) => !listed(item));
+    const count = items.length;
+    return (
+      <section aria-labelledby="attention-since" className="flex min-w-0 flex-col gap-2">
+        <div className={cn('flex flex-wrap items-center gap-x-3 border-b border-border', compact ? 'min-h-[2.933rem] px-4' : 'min-h-7')}>
+          <h2 id="attention-since" title={`Since ${sinceClock}`} className="m-0 text-[0.867rem] font-semibold text-foreground">
+            Since you looked
+          </h2>
+          {count > 0 ? (
+            <button
+              type="button"
+              aria-expanded={sinceOpen}
+              aria-controls="attention-since-list"
+              onClick={() => setSinceOpen((value) => !value)}
+              className={cn('inline-flex cursor-pointer items-center gap-1 text-[0.8rem] text-muted-foreground hover:text-foreground', compact && 'min-h-[2.933rem]')}
+            >
+              <span className="font-mono tabular text-foreground">{count}</span>
+              {' finished'}
+              <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms]', sinceOpen && 'rotate-90')} />
+            </button>
+          ) : (
+            <span className="text-[0.8rem] text-muted-foreground">
+              {hasNotes(boardSources, 'finished') ? '' : 'Nothing new'}
+            </span>
+          )}
+          <span className="flex-1" />
+          {count > 0 && (
+            <button type="button" onClick={() => markSeen(items)} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
+              Mark all seen
+            </button>
+          )}
         </div>
-      )}
-      <SeenLine items={brief.seen.finished} compact={compact} render={(items) => renderRows(items, undefined, { history: true })} />
-    </section>
-  );
+        {notes('finished')}
+        {sinceOpen && count > 0 && (
+          <div id="attention-since-list">
+            {renderRows(items, finished, { seen: true, placement: 'row', history: true })}
+          </div>
+        )}
+        <SeenLine items={brief.seen.finished} compact={compact} render={(seenItems) => renderRows(seenItems, undefined, { history: true })} />
+      </section>
+    );
+  };
 
   // The heading counts what still waits: an item in its undo window, or sent and not yet
   // re-read, is not counted. Arrivals behind the pill are, since they are real.
@@ -1021,9 +1125,31 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     if (!active) return;
     return () => publishBoardFleet(null);
   }, [active]);
-  // Today shares the header row: its date takes the place of Now's counts.
+
+  // The facade: what is still on the board lights its hour; an item in its undo window does not.
+  const facade = buildFacade({
+    now,
+    dayStart,
+    lastLook,
+    activity,
+    entries: board.entries.filter((entry) => !pendingOf(entry.item) && !isHidden(entry.item)),
+    agents,
+    counts,
+    span: desk ? 'desk' : 'phone',
+    agentNames,
+  });
+  const facadeEl = (
+    <div className={cn(compact ? 'px-4 pb-4' : 'pb-6')}>
+      <Facade facade={facade} now={now} compact={compact} hueFor={hueFor} onOpen={onOpen} actions={actions} onCell={onCell} />
+      {agents.length === 0 && (
+        <EmptyLine compact={false} hidden={hasNotes(boardSources, 'agents') || sessionsLoading}>No agents yet.</EmptyLine>
+      )}
+    </div>
+  );
+
+  // Phones: Today shares the header row, its date in the place of Now's counts.
   const todayHeadlineEl = (
-    <h1 className={cn('m-0 min-w-0 flex-1 font-semibold leading-tight text-foreground', compact ? 'text-[1.133rem]' : 'text-[1.2rem]')}>
+    <h1 className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground">
       {dayHeading(now)}
     </h1>
   );
@@ -1034,7 +1160,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       data-testid="attention-headline"
       tabIndex={-1}
       aria-label={headlineText}
-      className={cn('m-0 min-w-0 flex-1 font-semibold leading-tight text-foreground outline-none', compact ? 'text-[1.133rem]' : 'text-[1.2rem]')}
+      className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground outline-none [text-wrap:balance]"
     >
       {parts.length > 0 ? parts.map((part, index) => (
         <span key={part.word} className="whitespace-nowrap">
@@ -1047,162 +1173,193 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       )) : headlineText}
     </h1>
   );
-  // Loading is said in the sections it holds back; the heading line keeps the lasting gaps.
-  const gaps = gapSentences(brief, { loading: false });
   const handled = deferred.handled();
+  const refreshButton = (
+    <button type="button" onClick={onRefresh} className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!')}>
+      Refresh
+    </button>
+  );
+  // The shortcuts float over the board from the ? key, never pushing it down.
+  const helpButton = !compact && (
+    <span className="relative shrink-0">
+      <button
+        type="button"
+        aria-label="Keyboard shortcuts"
+        aria-expanded={helpOpen}
+        onClick={() => setHelpOpen((value) => !value)}
+        className="shell-chip shrink-0 px-1.5!"
+      >
+        <kbd className="cockpit-kbd">?</kbd>
+      </button>
+      {helpOpen && (
+        <div className="absolute right-0 top-full z-30 mt-2 w-[34rem] max-w-[calc(100vw-4rem)]">
+          <ShortcutsPanel compact={compact} onClose={() => setHelpOpen(false)} />
+        </div>
+      )}
+    </span>
+  );
+
+  const askDock = (warm: boolean) => (
+    // The Ask box docks at the bottom of the work column, like the chat composer.
+    <div className="attention-grid pointer-events-none sticky bottom-0 z-20">
+      <div className={cn('pointer-events-auto bg-card', compact ? 'px-3 pb-3 pt-2' : 'pb-4 pt-2')}>
+        <AskBox
+          config={replies}
+          target={askTarget}
+          loading={sessionsLoading && connected}
+          compact={compact}
+          onOpen={onOpen}
+          warm={warm}
+        />
+      </div>
+    </div>
+  );
+  const handledList = handled.length > 0 && <HandledList receipts={handled} compact={compact} />;
+  const todayProps = {
+    compact,
+    now,
+    tasks,
+    crons,
+    sources: effectiveSources,
+    sessions,
+    agentStatus,
+    busyState,
+    board,
+    counts,
+    summaries,
+    cronRuns,
+    agentNames,
+    replies,
+    disconnectedSince,
+    onOpen,
+    onRefresh,
+    refreshSignal,
+    actions: todayActions,
+    hideHeading: true,
+    sourceNotes: false,
+    openSignal: todayOpen,
+  };
+
+  // One board by light at the desk: the day, the facade, then the work column and the rail.
+  const deskBoard = (today: TodayParts) => (
+    <>
+      {today.paragraph && <div className="pb-5">{today.paragraph}</div>}
+      {facadeEl}
+      <div className="attention-grid flex-1 items-start pb-6">
+        <div className="flex min-w-0 flex-col gap-7">
+          {allClear ? allClearBlock : (
+            <>
+              {failingSection}
+              {decideSection}
+            </>
+          )}
+          {today.working}
+          {today.earlier}
+          {handledList}
+        </div>
+        <div className="flex min-w-0 flex-col gap-7">
+          {today.done}
+          {sinceSection(today)}
+        </div>
+      </div>
+      {askDock(!plate)}
+    </>
+  );
 
   return (
-    <div
-      ref={rootRef}
-      className="attention-board h-full min-h-0 overflow-y-auto overscroll-contain bg-background"
-      data-compact={compact}
-      onScroll={(event) => {
-        scrollBySegment.current[segment] = event.currentTarget.scrollTop;
-      }}
-      onPointerDown={() => {
-        // A click elsewhere ends keyboard triage; focus moves made by the pointer are its own.
-        lastNav.current = null;
-        if (keyboardMode) setKeyboardMode(false);
-      }}
-    >
-      <TriageProvider value={triage}>
-        <div className={cn('mx-auto flex min-h-full w-full max-w-[1320px] flex-col', !compact && 'px-7')}>
-          <header className={cn('flex flex-col gap-1', compact ? 'px-4 pb-3 pt-3' : 'pb-5 pt-4')}>
-            {/* Desk: counts, tabs, time and Refresh on one row. Phone: the controls on one row and
-                the counts on their own line under them, so nothing is cut at 390px. */}
-            <div className={cn('flex min-w-0 items-center gap-x-3', compact ? 'flex-col items-stretch gap-y-2' : 'flex-wrap gap-y-1.5')}>
-              {!compact && (showToday ? todayHeadlineEl : headlineEl)}
-              <div className="flex min-w-0 items-center gap-x-3">
-                <SegmentTabs segment={segment} onChange={setSegment} compact={compact} />
-                {compact && <span className="flex-1" />}
-                {!showToday && (
-                  <span className="font-mono text-[0.733rem] tabular text-muted-foreground" title={`Checked ${checkedClock}`}>
-                    {checkedClock}
-                  </span>
-                )}
-                <button type="button" onClick={onRefresh} className={cn('shell-chip shrink-0', compact && 'min-h-11')}>
-                  Refresh
-                </button>
-                {!compact && (
-                  <button
-                    type="button"
-                    aria-label="Keyboard shortcuts"
-                    aria-expanded={helpOpen}
-                    onClick={() => setHelpOpen((value) => !value)}
-                    className="shell-chip shrink-0 px-1.5!"
-                  >
-                    <kbd className="cockpit-kbd">?</kbd>
-                  </button>
-                )}
-              </div>
-              {compact && (showToday ? todayHeadlineEl : headlineEl)}
-            </div>
-            {!showToday && heldCount > 0 && (
-              <button
-                type="button"
-                data-testid="attention-new-pill"
-                onClick={showNew}
-                className={cn('shell-chip mt-1 self-start', compact && 'min-h-11')}
-              >
-                <span className="font-mono tabular text-foreground">{heldCount}</span>
-                {' new · Show'}
-                <KeyHint show={keyboardMode && !compact} k="n" />
-              </button>
-            )}
-            {!showToday && gaps.length > 0 && (
-              <p className="m-0 max-w-[90ch] text-[0.8rem] leading-normal text-muted-foreground">{gaps.join(' ')}</p>
-            )}
-            {disconnectedSince !== null && (
-              <p className="cockpit-note m-0 mt-1" role="status">
-                <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
-              </p>
-            )}
-            {helpOpen && (
-              <div className="mt-2">
-                <ShortcutsPanel compact={compact} onClose={() => setHelpOpen(false)} />
-              </div>
-            )}
-          </header>
+    <div className="nerve-room-plate isolate flex h-full min-h-0 flex-col">
+      <div
+        ref={rootRef}
+        className="nerve-room attention-board min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        data-compact={compact}
+        onScroll={(event) => {
+          if (!desk) scrollBySegment.current[segment] = event.currentTarget.scrollTop;
+        }}
+        onPointerDown={() => {
+          // A click elsewhere ends keyboard triage; focus moves made by the pointer are its own.
+          lastNav.current = null;
+          if (keyboardMode) setKeyboardMode(false);
+        }}
+      >
+        <TriageProvider value={triage}>
+          <div className={cn('mx-auto flex min-h-full w-full max-w-[1320px] flex-col', !compact && 'px-7')}>
+            <header className={cn('flex flex-col gap-1', compact ? 'px-4 pb-3 pt-3' : 'pb-4 pt-4')}>
+              {desk ? (
+                // The desk: the counts in words, Refresh and the keys; no tabs, no clock.
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                  {headlineEl}
+                  {refreshButton}
+                  {helpButton}
+                </div>
+              ) : (
+                // Phones: the tabs and Refresh on one row, the counts on their own line under them.
+                <div className="flex min-w-0 flex-col items-stretch gap-y-2">
+                  <div className="flex min-w-0 items-center gap-x-3">
+                    <SegmentTabs segment={segment} onChange={setSegment} />
+                    <span className="flex-1" />
+                    {refreshButton}
+                  </div>
+                  {showToday ? todayHeadlineEl : headlineEl}
+                </div>
+              )}
+              {/* A source that could not be read, said once for the whole board. */}
+              <SourceLine sources={boardSources} cronRuns={cronRuns.status} compact={compact} onOpen={onOpen} />
+              {disconnectedSince !== null && (
+                <p className="cockpit-note m-0 mt-1" role="status">
+                  <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
+                </p>
+              )}
+              {/* Slice 3 sets the since-you-looked line here, under the heading. */}
+            </header>
 
-          {todayMounted && (
-            <div data-testid="attention-today-pane" className={cn('flex flex-1 flex-col', !showToday && 'hidden')}>
-              <TodayView
-                active={active && showToday}
-                compact={compact}
-                now={now}
-                tasks={tasks}
-                crons={crons}
-                sources={effectiveSources}
-                sessions={sessions}
-                agentStatus={agentStatus}
-                busyState={busyState}
-                board={board}
-                counts={counts}
-                summaries={summaries}
-                cronRuns={cronRuns}
-                onShowNow={() => setSegment('now')}
-                agentNames={agentNames}
-                replies={replies}
-                disconnectedSince={disconnectedSince}
-                onOpen={onOpen}
-                onRefresh={onRefresh}
-                refreshSignal={refreshSignal}
-                actions={todayActions}
-                hideHeading
-              />
-            </div>
-          )}
-          <div data-testid="attention-now-pane" className={cn('flex flex-1 flex-col', showToday && 'hidden')}>
-            <div className={cn('attention-grid flex-1 items-start', compact ? 'pb-4' : 'pb-6')}>
-              <div className={cn('flex min-w-0 flex-col', compact ? 'gap-5' : 'gap-7')}>
-                {allClear ? allClearBlock : (
-                  <>
-                    {failingSection}
-                    {decideSection}
-                  </>
+            {desk ? (
+              <div data-testid="attention-desk" className="flex flex-1 flex-col">
+                <TodayView {...todayProps} active={active} render={deskBoard} />
+              </div>
+            ) : (
+              <>
+                {todayMounted && (
+                  <div data-testid="attention-today-pane" className={cn('flex flex-1 flex-col', !showToday && 'hidden')}>
+                    <TodayView {...todayProps} active={active && showToday} onShowNow={() => setSegment('now')} />
+                  </div>
                 )}
-              </div>
-              <div className={cn('flex min-w-0 flex-col', compact ? 'gap-5' : 'gap-7')}>
-                {agentsSection}
-                {sinceSection}
-              </div>
-            </div>
-            {handled.length > 0 && (
-              <div className={cn('attention-grid', compact ? 'pb-4' : 'pb-6')}>
-                <HandledList receipts={handled} compact={compact} />
-              </div>
+                <div data-testid="attention-now-pane" className={cn('flex flex-1 flex-col', showToday && 'hidden')}>
+                  {facadeEl}
+                  <div className="attention-grid flex-1 items-start pb-4">
+                    <div className="flex min-w-0 flex-col gap-5">
+                      {allClear ? allClearBlock : (
+                        <>
+                          {failingSection}
+                          {decideSection}
+                        </>
+                      )}
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-5">
+                      {sinceSection()}
+                    </div>
+                  </div>
+                  {handledList && <div className="attention-grid pb-4">{handledList}</div>}
+                  {askDock(!plate)}
+                </div>
+              </>
             )}
-            {/* The Ask box docks at the bottom of the work column, like the chat composer. */}
-            <div className="attention-grid pointer-events-none sticky bottom-0 z-20">
-              <div className={cn('pointer-events-auto bg-background', compact ? 'px-3 pb-3 pt-2' : 'pb-4 pt-2')}>
-                <AskBox
-                  config={replies}
-                  target={askTarget}
-                  loading={sessionsLoading && connected}
-                  compact={compact}
-                  onOpen={onOpen}
-                />
-              </div>
+            <div role="status" aria-live="polite" aria-atomic="true" data-testid="attention-announcer" className="sr-only">
+              {announcement}
             </div>
           </div>
-          <div role="status" aria-live="polite" aria-atomic="true" data-testid="attention-announcer" className="sr-only">
-            {announcement}
-          </div>
-        </div>
-      </TriageProvider>
+        </TriageProvider>
+      </div>
     </div>
   );
 }
 
-/** Now | Today: a small tab control on the heading row, not a full-width switch. */
+/** Now | Today on phones: a small tab control on the heading row, not a full-width switch. */
 function SegmentTabs({
   segment,
   onChange,
-  compact,
 }: {
   segment: AttentionSegment;
   onChange: (segment: AttentionSegment) => void;
-  compact: boolean;
 }) {
   const option = (value: AttentionSegment, label: string) => (
     <button
@@ -1210,7 +1367,7 @@ function SegmentTabs({
       aria-pressed={segment === value}
       data-active={segment === value}
       onClick={() => onChange(value)}
-      className={cn('shell-chip', compact && 'min-h-[44px]! px-3!')}
+      className="shell-chip min-h-[2.933rem]! px-3!"
     >
       {label}
     </button>
@@ -1220,6 +1377,60 @@ function SegmentTabs({
       {option('now', 'Now')}
       {option('today', 'Today')}
     </div>
+  );
+}
+
+/**
+ * The one quiet line under the heading when a source could not be read or is turned off
+ * (The Default Chrome Rule): what failed, with its own words, and where to look. A normal board
+ * has no such line, and a lost gateway is told by the board's own notice instead.
+ */
+function SourceLine({
+  sources,
+  cronRuns,
+  compact,
+  onOpen,
+}: {
+  sources: AttentionSources;
+  cronRuns: SourceStatus;
+  compact: boolean;
+  onOpen: (target: OpenTarget) => void;
+}) {
+  const unreadable = (['tasks', 'proposals', 'crons', 'approvals', 'asks'] as AttentionSource[])
+    .map((source) => ({ source, status: statusOf(sources, source) }))
+    .filter(({ status }) => status.state === 'error' && status.error !== NOT_CONNECTED);
+  const named = unreadable.map(({ source, status }) => ({ name: SOURCE_NAMES[source], error: status.error?.trim() }));
+  // Run history is read only when the cron list was; without it, the Crons words speak for both.
+  if (cronRuns.state === 'error' && sources.crons.state === 'live' && cronRuns.error !== NOT_CONNECTED) {
+    named.push({ name: 'Cron runs', error: cronRuns.error?.trim() });
+  }
+  const tasksOff = sources.tasks.state === 'off';
+  if (named.length === 0 && !tasksOff) return null;
+  const words = named.map(({ name, error }, index) => {
+    const lead = index === 0 ? name : name.toLowerCase();
+    return error ? `${lead} (${error})` : lead;
+  });
+  const sentence = named.length > 0
+    ? `${joinWords(words)} could not be read, so this may be incomplete.`
+    : '';
+  const panels = [...new Set(unreadable.map(({ source }) => (
+    source === 'crons' ? 'crons' : source === 'tasks' || source === 'proposals' ? 'tasks' : null
+  )).filter((panel): panel is 'crons' | 'tasks' => panel !== null))];
+  if (named.some(({ name }) => name === 'Cron runs') && !panels.includes('crons')) panels.push('crons');
+  return (
+    <p data-testid="attention-source-line" className="m-0 flex max-w-[90ch] flex-wrap items-center gap-x-2 text-[0.8rem] leading-normal text-muted-foreground">
+      <span>{[sentence, tasksOff ? 'Tasks are turned off.' : ''].filter(Boolean).join(' ')}</span>
+      {panels.map((panel) => (
+        <button
+          key={panel}
+          type="button"
+          onClick={() => onOpen({ type: 'source', source: panel })}
+          className={cn(variantClass('text', compact), 'text-[0.8rem]')}
+        >
+          {panel === 'crons' ? 'Open Crons' : 'Open Tasks'}
+        </button>
+      ))}
+    </p>
   );
 }
 
@@ -1275,57 +1486,28 @@ function hasNotes(sources: AttentionSources, section: SectionId): boolean {
   });
 }
 
+/**
+ * What a section is still waiting for. A source that could not be read or is turned off is said
+ * once, in the board's line under the heading (SourceLine); the section then shows what it has.
+ */
 function SectionNotes({
   sources,
   relevant,
-  showOff,
   compact,
-  onOpen,
 }: {
   sources: AttentionSources;
   relevant: AttentionSource[];
-  showOff: boolean;
   compact: boolean;
-  onOpen: (target: OpenTarget) => void;
 }) {
   const tasksOff = sources.tasks.state === 'off';
-  const errors = relevant.filter((source) => {
-    const status = statusOf(sources, source);
-    return status.state === 'error' && status.error !== NOT_CONNECTED;
-  });
   const loading = relevant.filter((source) => (
     statusOf(sources, source).state === 'loading' && !(source === 'proposals' && tasksOff)
   ));
-  const off = showOff && tasksOff;
-  if (errors.length === 0 && loading.length === 0 && !off) return null;
-
+  if (loading.length === 0) return null;
   return (
-    <div className={cn('flex flex-col gap-1 text-[0.867rem] text-muted-foreground', compact && 'px-4')}>
-      {errors.map((source) => {
-        const error = statusOf(sources, source).error?.trim();
-        const panel = source === 'crons' ? 'crons' : source === 'tasks' || source === 'proposals' ? 'tasks' : null;
-        return (
-          <p key={source} className="m-0 flex flex-wrap items-center gap-x-2">
-            <span className="text-foreground">
-              {error ? `${SOURCE_NAMES[source]} could not be read (${error}).` : `${SOURCE_NAMES[source]} could not be read.`}
-            </span>
-            {panel && (
-              <button
-                type="button"
-                onClick={() => onOpen({ type: 'source', source: panel })}
-                className={variantClass('text', compact)}
-              >
-                {panel === 'crons' ? 'Open Crons' : 'Open Tasks'}
-              </button>
-            )}
-          </p>
-        );
-      })}
-      {loading.length > 0 && (
-        <p className="m-0">{`Loading ${joinWords(loading.map((source) => SOURCE_NAMES[source].toLowerCase()))}.`}</p>
-      )}
-      {off && <p className="m-0">Tasks are turned off.</p>}
-    </div>
+    <p className={cn('m-0 text-[0.867rem] text-muted-foreground', compact && 'px-4')}>
+      {`Loading ${joinWords(loading.map((source) => SOURCE_NAMES[source].toLowerCase()))}.`}
+    </p>
   );
 }
 

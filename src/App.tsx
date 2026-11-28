@@ -50,7 +50,7 @@ import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig } from '@/feat
 import { FileTreePanel, TabbedContentArea, useOpenFiles, type FileTreeChangeEvent } from '@/features/file-browser';
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
 import { AttentionView, type OpenTarget } from '@/features/attention';
-import { setAttentionSegment } from '@/features/attention/attentionSegment';
+import { jumpAttention } from '@/features/attention/attentionSegment';
 import { consumeIntroFlag } from '@/features/attention/attentionStorage';
 import { getInitialViewMode } from '@/features/attention/initialViewMode';
 import type { TabId } from '@/features/workspace/WorkspaceTabs';
@@ -607,7 +607,7 @@ export default function App({ onLogout }: AppProps) {
   const openSpawnDialog = useCallback(() => setSpawnDialogOpen(true), []);
 
   const openToday = useCallback(() => {
-    setAttentionSegment('today');
+    jumpAttention('today');
     chooseViewMode('attention');
   }, [chooseViewMode]);
 
@@ -840,12 +840,13 @@ export default function App({ onLogout }: AppProps) {
   const handleAttentionScroll = useCallback((event: ReactUIEvent<HTMLDivElement>) => {
     const scroller = event.target;
     // A hidden scroller has no height; whatever it reports then is not the operator's place
-    if (scroller !== event.currentTarget.firstElementChild || !(scroller instanceof HTMLElement) || scroller.clientHeight === 0) return;
+    if (!(scroller instanceof HTMLElement) || !scroller.classList.contains('attention-board') || scroller.clientHeight === 0) return;
     attentionScrollRef.current = scroller.scrollTop;
   }, []);
   useLayoutEffect(() => {
     if (viewMode !== 'attention') return;
-    const scroller = attentionWrapRef.current?.firstElementChild;
+    // The board scrolls inside its room plate.
+    const scroller = attentionWrapRef.current?.querySelector('.attention-board');
     if (scroller instanceof HTMLElement && attentionScrollRef.current > 0) {
       scroller.scrollTop = attentionScrollRef.current;
     }

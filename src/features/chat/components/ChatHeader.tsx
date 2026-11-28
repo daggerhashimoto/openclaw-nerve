@@ -1,5 +1,5 @@
 import { nameHueStyle } from '@/lib/agentColors';
-import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, RotateCcw, Square } from 'lucide-react';
+import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, Phone, RotateCcw, Square } from 'lucide-react';
 import type { ProcessingStage } from '@/contexts/ChatContext';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Pane } from '@/components/ui/Pane';
@@ -30,6 +30,8 @@ interface ChatHeaderProps {
   onToggleMobileTopBar?: () => void;
   /** Whether the mobile top bar is currently hidden. */
   isMobileTopBarHidden?: boolean;
+  /** Open a realtime voice call with this session's agent. */
+  onCall?: () => void;
 }
 
 /** Compact outline button used for Stop and Reset in the session header. */
@@ -63,6 +65,7 @@ export function ChatHeader({
   isFileBrowserCollapsed = true,
   onToggleMobileTopBar,
   isMobileTopBarHidden = false,
+  onCall,
 }: ChatHeaderProps) {
   const {
     modelOptions,
@@ -218,6 +221,20 @@ export function ChatHeader({
             <span className="text-muted-foreground @max-[40rem]:sr-only">Idle</span>
           )}
         </div>
+
+        {onCall && (
+          <button
+            type="button"
+            onClick={onCall}
+            title="Call the agent"
+            aria-label="Call the agent"
+            className={`${headerButtonClass} min-w-11 justify-center`}
+            data-testid="chat-call-button"
+          >
+            <Phone size={12} aria-hidden="true" />
+            <span className="hidden @min-[40rem]:inline">Call</span>
+          </button>
+        )}
 
         {onReset && (
           <button

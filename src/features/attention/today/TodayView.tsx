@@ -560,7 +560,7 @@ export function TodayView({
                   className={cn(
                     TEXT_BUTTON,
                     'decoration-transparent hover:decoration-operator',
-                    compact && 'inline-block min-h-[2.933rem] leading-[2.933rem]',
+                    compact && 'inline-block min-h-[2.933rem] min-w-[2.933rem] leading-[2.933rem]',
                     filter === fact.id && 'text-foreground decoration-foreground',
                   )}
                 >

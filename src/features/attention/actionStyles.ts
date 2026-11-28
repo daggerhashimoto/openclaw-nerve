@@ -24,6 +24,7 @@ export function variantClass(variant: Variant, compact: boolean): string {
       // `.shell-chip` sits outside the Tailwind layers, so the phone height needs `!` to win.
       return cn(CHIP_BUTTON, compact && 'min-h-[44px]!');
     case 'text':
-      return cn(TEXT_BUTTON, compact && 'min-h-[2.933rem]');
+      // On phones a short word ("Later", "Reject") still gets a 44px-wide target, text centred.
+      return cn(TEXT_BUTTON, compact && 'min-h-[2.933rem] min-w-[2.933rem]');
   }
 }

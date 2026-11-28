@@ -171,7 +171,7 @@ export function AskBox({
               // At rest one line; while the operator is in it the box opens to about three.
               'focus:min-h-[4.6rem]',
               // Phones get 16px so focusing the box does not zoom the page.
-              compact ? 'text-[16px]' : 'text-[0.867rem]',
+              compact ? 'min-h-[2.933rem] text-[16px]' : 'text-[0.867rem]',
             )}
           />
           <span className="mb-1 flex shrink-0 items-center gap-2">

@@ -827,6 +827,9 @@ html[data-theme="light"] .plate-operator {
 }
 .plate-operator {
   --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+  /* Tailwind's colour utilities are registered `@theme inline`, so `text-muted-foreground`
+     reads the base variable; set it too or the tint never reaches the text. */
+  --muted-foreground: var(--color-muted-foreground);
 }
 /* Red text on the board holds 4.5:1 on the grounds it meets there. The theme red alone measures
    4.16:1 on Workbench Night's warm plate and 4.48:1 on Workbench Paper's hovered row, so it is

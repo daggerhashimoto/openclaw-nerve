@@ -18,6 +18,7 @@ import { config, validateConfig, printStartupBanner, probeGateway } from './lib/
 import { setupWebSocketProxy, closeAllWebSockets } from './lib/ws-proxy.js';
 import { startFileWatcher, stopFileWatcher } from './lib/file-watcher.js';
 import { httpsListenerEnabled } from './lib/https-listener.js';
+import { getCallRequestStore } from './lib/call-requests.js';
 
 // ── Startup banner + validation ──────────────────────────────────────
 
@@ -31,6 +32,14 @@ validateConfig();
 // ── Start file watchers ──────────────────────────────────────────────
 
 startFileWatcher();
+
+// Load call requests now so a request that was ringing across a restart is
+// expired (or re-armed) without waiting for the first API call.
+try {
+  getCallRequestStore();
+} catch (err) {
+  console.warn('[calls] Could not load call requests:', (err as Error).message);
+}
 
 // ── HTTP server ──────────────────────────────────────────────────────
 

@@ -119,6 +119,8 @@ interface TopBarProps {
   activity?: PaneState;
   /** The fleet in numbers, printed in words beside the wordmark. */
   fleet?: FleetCounts;
+  /** Extra controls placed before Settings (for example, missed calls). */
+  extraActions?: ReactNode;
 }
 
 const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
@@ -151,6 +153,7 @@ export function TopBar({
   showKanbanView = true,
   activity = "off",
   fleet,
+  extraActions,
 }: TopBarProps) {
   const [activePanel, setActivePanel] = useState<PanelId>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -405,6 +408,8 @@ export function TopBar({
               </span>
             )}
           </button>
+
+          {extraActions}
 
           {/* Settings button */}
           <button

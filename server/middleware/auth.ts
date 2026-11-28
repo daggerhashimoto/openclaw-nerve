@@ -11,6 +11,7 @@ import { createMiddleware } from 'hono/factory';
 import { getCookie } from 'hono/cookie';
 import { config, SESSION_COOKIE_NAME } from '../lib/config.js';
 import { verifySession } from '../lib/session.js';
+import { isCallsApiPath, readBearerToken, verifyCallsToken } from '../lib/calls-auth.js';
 
 /** Routes that don't require authentication */
 const PUBLIC_ROUTES = [
@@ -36,6 +37,17 @@ export const authMiddleware = createMiddleware(async (c, next) => {
 
   // Public API routes — always accessible
   if (PUBLIC_ROUTES.some(route => c.req.path === route)) return next();
+
+  // Agent/plugin callers of /api/calls present NERVE_CALLS_TOKEN instead of a
+  // session cookie. The route still decides which endpoints a token may use.
+  if (isCallsApiPath(c.req.path)) {
+    const bearer = readBearerToken(c.req.header('authorization'));
+    if (bearer !== null) {
+      return verifyCallsToken(bearer)
+        ? next()
+        : c.json({ error: 'Invalid calls token', code: 'unauthorized' }, 401);
+    }
+  }
 
   // Check session cookie
   const token = getCookie(c, SESSION_COOKIE_NAME);

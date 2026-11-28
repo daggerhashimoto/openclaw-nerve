@@ -1,0 +1,69 @@
+/**
+ * Call deep links: `/?call=<id>&action=answer|decline`.
+ *
+ * A push notification's click opens this URL. When a Nerve window is already
+ * open, the service worker may instead post `{ type: 'nerve:call-action',
+ * callId, action }` to it; both routes end in the same handler.
+ */
+
+import type { CallDeepLink, CallDeepLinkAction } from './types';
+
+const CALL_ID_RE = /^call_[A-Za-z0-9_-]{8,64}$/;
+export const CALL_ACTION_MESSAGE_TYPE = 'nerve:call-action';
+
+function toAction(value: unknown): CallDeepLinkAction | null {
+  return value === 'answer' || value === 'decline' ? value : null;
+}
+
+/** Parse a call deep link from a URL search string. */
+export function parseCallDeepLink(search: string): CallDeepLink | null {
+  const params = new URLSearchParams(search);
+  const callId = params.get('call');
+  const action = toAction(params.get('action'));
+  if (!callId || !CALL_ID_RE.test(callId) || !action) return null;
+  return { callId, action };
+}
+
+/** Parse a service-worker message. */
+export function parseCallActionMessage(data: unknown): CallDeepLink | null {
+  if (!data || typeof data !== 'object') return null;
+  const record = data as { type?: unknown; callId?: unknown; action?: unknown };
+  if (record.type !== CALL_ACTION_MESSAGE_TYPE) return null;
+  const action = toAction(record.action);
+  if (typeof record.callId !== 'string' || !CALL_ID_RE.test(record.callId) || !action) return null;
+  return { callId: record.callId, action };
+}
+
+/**
+ * Read and remove the call deep link from the current URL so a reload or a
+ * shared link never answers twice. Other query parameters are kept.
+ */
+export function takeCallDeepLink(win: Window = window): CallDeepLink | null {
+  const link = parseCallDeepLink(win.location.search);
+  const params = new URLSearchParams(win.location.search);
+  if (!params.has('call') && !params.has('action')) return link;
+  params.delete('call');
+  params.delete('action');
+  const query = params.toString();
+  const next = `${win.location.pathname}${query ? `?${query}` : ''}${win.location.hash}`;
+  try {
+    win.history.replaceState(win.history.state, '', next);
+  } catch {
+    // Some embedded browsers refuse replaceState; the action still runs once.
+  }
+  return link;
+}
+
+/** Listen for call actions posted by the service worker. Returns an unsubscribe. */
+export function subscribeToCallActionMessages(
+  handler: (link: CallDeepLink) => void,
+  container: ServiceWorkerContainer | undefined = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined,
+): () => void {
+  if (!container?.addEventListener) return () => undefined;
+  const onMessage = (event: MessageEvent) => {
+    const link = parseCallActionMessage(event.data);
+    if (link) handler(link);
+  };
+  container.addEventListener('message', onMessage);
+  return () => container.removeEventListener('message', onMessage);
+}

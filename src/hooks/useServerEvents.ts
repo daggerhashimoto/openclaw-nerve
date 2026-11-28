@@ -9,6 +9,7 @@
  * - ping: Keep-alive (every 30s)
  * - memory.changed: Memory file was modified
  * - file.changed: Workspace file was modified
+ * - call.incoming / call.updated: an agent call request rang or changed
  */
 
 import { useEffect, useRef, useCallback, useState } from 'react';
@@ -110,6 +111,8 @@ export function useServerEvents(
     es.addEventListener('ping', handleEvent);
     es.addEventListener('memory.changed', handleEvent);
     es.addEventListener('file.changed', handleEvent);
+    es.addEventListener('call.incoming', handleEvent);
+    es.addEventListener('call.updated', handleEvent);
 
     // Also handle generic message events (fallback)
     es.onmessage = handleEvent;

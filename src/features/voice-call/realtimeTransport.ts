@@ -90,6 +90,27 @@ export function buildConsultOutput(result: {
   return { error: result.error || 'The OpenClaw agent finished without a spoken answer.' };
 }
 
+/**
+ * Data-channel events that hand the realtime model a text note and ask it to
+ * respond. Same pair OpenClaw's Control UI sends for spoken control messages
+ * (`conversation.item.create` with a `user` `input_text` item, then
+ * `response.create`); the Gateway owns the session instructions, so the note
+ * adds context without replacing them.
+ */
+export function buildContextMessageEvents(text: string): [Record<string, unknown>, Record<string, unknown>] {
+  return [
+    {
+      type: 'conversation.item.create',
+      item: {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text }],
+      },
+    },
+    { type: 'response.create' },
+  ];
+}
+
 export class RealtimeCallTransport {
   private readonly options: RealtimeCallOptions;
   private peer: RTCPeerConnection | null = null;
@@ -410,6 +431,20 @@ export class RealtimeCallTransport {
         this.options.callbacks.onStatus('listening');
       }
     }
+  }
+
+  /**
+   * Give the model context it should act on now, such as why the agent placed
+   * this call, and let it speak first. Needs an open data channel.
+   */
+  sendContextMessage(text: string): boolean {
+    const trimmed = text.trim();
+    if (!trimmed || this.closed || this.channel?.readyState !== 'open') return false;
+    const [item] = buildContextMessageEvents(trimmed);
+    if (this.responseState === 'active') this.send({ type: 'response.cancel' });
+    this.send(item);
+    this.requestResponseCreate();
+    return true;
   }
 
   private submitToolResult(callId: string, output: unknown): void {

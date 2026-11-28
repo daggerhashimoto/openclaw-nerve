@@ -14,6 +14,38 @@ import type { ChatMsg } from '@/features/chat/types';
 export const DEFAULT_VISIBLE_COUNT = 50;
 const LOAD_MORE_BATCH = 30;
 
+/** Messages in a full history read: what scrolling back can reach without asking again. */
+export const HISTORY_LIMIT = 500;
+/**
+ * The first read of a room with nothing on screen yet. It fills the screen at a
+ * fifth of a full read's size, so the room shows sooner; the full read follows.
+ */
+export const FIRST_PAGE_LIMIT = 100;
+/** Rows kept for each room left: one screen's worth, shown at once when it opens again. */
+const CACHED_ROWS = DEFAULT_VISIBLE_COUNT;
+/** Rooms kept; the one left longest ago goes first. */
+const CACHED_ROOMS = 12;
+/** A room read this recently (by a hover) is not read again before it opens. */
+const PREFETCH_FRESH_MS = 30_000;
+
+/** A row worth showing again when its room reopens: not a prompt still sending, a live stream or a local notice. */
+function isSettledRow(msg: ChatMsg): boolean {
+  if (isUnsentPrompt(msg) || msg.streaming) return false;
+  return !(msg.role === 'system' && transcriptRowId(msg) === null);
+}
+
+interface HistoryPage {
+  rows: ChatMsg[];
+  /** The read holds the whole transcript. */
+  complete: boolean;
+  heartbeatAt: number | null;
+}
+
+interface CachedRoom {
+  rows: ChatMsg[];
+  at: number;
+}
+
 // ─── Pure helpers (exported for testing / reuse) ────────────────────────────────
 
 export function normalizeComparableText(text: string): string {
@@ -155,6 +187,36 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
   const visibleCountRef = useRef(DEFAULT_VISIBLE_COUNT);
   // Identity of the latest history request; a reset or a newer load makes earlier completions stale
   const historyRequestRef = useRef(0);
+  // The room whose rows are in the buffer
+  const bufferRoomRef = useRef<string | null>(null);
+  // The last screen of each room left (or read by a hover), shown at once when it opens again
+  const roomCacheRef = useRef(new Map<string, CachedRoom>());
+  // First-page reads a hover started, by room; the room's load uses one still out
+  const prefetchesRef = useRef(new Map<string, Promise<HistoryPage | null>>());
+
+  const readHistory = useCallback(async (sessionKey: string, limit: number): Promise<HistoryPage> => {
+    let complete = false;
+    let heartbeatAt: number | null = null;
+    const rows = await loadChatHistory({
+      rpc,
+      sessionKey,
+      limit,
+      onComplete: (value) => { complete = value; },
+      onLatestHeartbeat: (at) => { heartbeatAt = at; },
+    });
+    return { rows, complete, heartbeatAt };
+  }, [rpc]);
+
+  /** Keep the last screen of `room`'s rows, or forget the room when none is worth keeping (after a reset). */
+  const rememberRoom = useCallback((room: string | null, rows: ChatMsg[]) => {
+    if (!room) return;
+    const cache = roomCacheRef.current;
+    cache.delete(room);
+    const settled = rows.filter(isSettledRow).slice(-CACHED_ROWS);
+    if (settled.length === 0) return;
+    cache.set(room, { rows: settled, at: Date.now() });
+    while (cache.size > CACHED_ROOMS) cache.delete(cache.keys().next().value as string);
+  }, []);
 
   /** Apply the windowed view of messages to React state. */
   const applyMessageWindow = useCallback((all: ChatMsg[], resetVisibleWindow = false) => {
@@ -176,25 +238,39 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     setMessages(all.slice(-currentVisible));
   }, []);
 
-  /** Load chat history from the gateway. */
+  /**
+   * Load chat history from the gateway. A room with nothing on screen reads a
+   * short first page, shows it, then reads the full window; rows already on
+   * screen (kept from an earlier visit, or live) stay up while the full read is out.
+   */
   const loadHistory = useCallback(async (session?: string) => {
     const sk = session || currentSessionRef.current;
     const requestId = ++historyRequestRef.current;
     const isCurrent = () => historyRequestRef.current === requestId;
-    try {
-      const result = await loadChatHistory({
-        rpc,
-        sessionKey: sk,
-        limit: 500,
-        onLatestHeartbeat: (at) => {
-          if (isCurrent() && sk === currentSessionRef.current) onLatestHeartbeat?.(at);
-        },
-      });
-      if (!isCurrent()) return;
+    let onScreen = bufferRoomRef.current === sk && allMessagesRef.current.length > 0;
+    const apply = (page: HistoryPage) => {
+      if (sk === currentSessionRef.current) onLatestHeartbeat?.(page.heartbeatAt);
       // Prompts still sending or that failed to send are not in history; keep them
       // (read now, so one sent while the request was out is kept too).
       const sameRoom = sk === currentSessionRef.current;
-      applyMessageWindow(sameRoom ? keepUnsentMessages(allMessagesRef.current, result) : result, true);
+      // Rows on screen keep their place: the reader may have started scrolling back.
+      applyMessageWindow(sameRoom ? keepUnsentMessages(allMessagesRef.current, page.rows) : page.rows, !onScreen);
+      bufferRoomRef.current = sk;
+      onScreen = true;
+    };
+    try {
+      // A hover may have started this room's first page already
+      const pending = prefetchesRef.current.get(sk);
+      const first = pending ? await pending : onScreen ? null : await readHistory(sk, FIRST_PAGE_LIMIT);
+      if (!isCurrent()) return;
+      if (first) {
+        apply(first);
+        setHistoryLoaded(true);
+        if (first.complete) return;
+      }
+      const full = await readHistory(sk, HISTORY_LIMIT);
+      if (!isCurrent()) return;
+      apply(full);
     } catch (e) {
       if (!isCurrent()) return;
       const errMsg = e instanceof Error ? e.message : String(e);
@@ -204,7 +280,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     } finally {
       if (isCurrent()) setHistoryLoaded(true);
     }
-  }, [applyMessageWindow, currentSessionRef, onLatestHeartbeat, rpc]);
+  }, [applyMessageWindow, currentSessionRef, onLatestHeartbeat, readHistory]);
 
   /** Load more (older) messages — returns true if there are still more to show. */
   const loadMore = useCallback(() => {
@@ -232,16 +308,47 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     allMessagesRef.current = typeof updater === 'function' ? updater(allMessagesRef.current) : updater;
   }, []);
 
-  /** Reset message state (for session switch). */
-  const resetMessageState = useCallback(() => {
+  /**
+   * Reset message state for a session switch. The room being left keeps its
+   * last screen; `room`, the room opening, shows its own kept screen at once
+   * when it has one, and the history load brings it up to date.
+   */
+  const resetMessageState = useCallback((room?: string) => {
+    rememberRoom(bufferRoomRef.current, allMessagesRef.current);
+    historyRequestRef.current += 1;
+    bufferRoomRef.current = room ?? null;
+    setHistoryLoaded(false);
+    const kept = room ? roomCacheRef.current.get(room) : undefined;
+    if (kept) {
+      applyMessageWindow(kept.rows, true);
+      return;
+    }
     setMessages([]);
     setVisibleCount(DEFAULT_VISIBLE_COUNT);
     visibleCountRef.current = DEFAULT_VISIBLE_COUNT;
     setHasMore(false);
-    setHistoryLoaded(false);
-    historyRequestRef.current += 1;
     allMessagesRef.current = [];
-  }, []);
+  }, [applyMessageWindow, rememberRoom]);
+
+  /**
+   * Read a room's first page before it opens (the pointer is on its row), so
+   * opening it shows rows at once or sooner. Rooms on screen, kept recently or
+   * already being read are left alone.
+   */
+  const prefetchHistory = useCallback((room: string) => {
+    if (!room || room === currentSessionRef.current || prefetchesRef.current.has(room)) return;
+    const kept = roomCacheRef.current.get(room);
+    if (kept && Date.now() - kept.at < PREFETCH_FRESH_MS) return;
+    const read = readHistory(room, FIRST_PAGE_LIMIT)
+      .then((page) => {
+        // The room may have opened meanwhile; its load takes this page, and its rows are on screen
+        if (bufferRoomRef.current !== room) rememberRoom(room, page.rows);
+        return page;
+      })
+      .catch(() => null)
+      .finally(() => { prefetchesRef.current.delete(room); });
+    prefetchesRef.current.set(room, read);
+  }, [currentSessionRef, readHistory, rememberRoom]);
 
   return useMemo(() => ({
     messages,
@@ -254,6 +361,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     getAllMessages,
     setAllMessages,
     resetMessageState,
+    prefetchHistory,
   }), [
     messages,
     hasMore,
@@ -265,5 +373,6 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     getAllMessages,
     setAllMessages,
     resetMessageState,
+    prefetchHistory,
   ]);
 }

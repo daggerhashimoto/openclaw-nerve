@@ -51,6 +51,8 @@ interface ChatPanelProps {
   hasMore?: boolean;
   /** True once this room's history has been fetched; an empty room says so only then */
   historyLoaded?: boolean;
+  /** The open room; a new one opens at its latest message. */
+  roomKey?: string;
   /** Performance mode freezes cosmetic live visuals such as the horizon. */
   performanceMode?: boolean;
   /** Mobile file browser toggle handler */
@@ -107,7 +109,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   processingStage,
   lastEventTimestamp = 0, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
-  loadMore, hasMore = false, historyLoaded = false, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
+  loadMore, hasMore = false, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath,
   pathLinkPrefixes,
@@ -247,6 +249,30 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   }, [autoScroll]);
 
   useEffect(scrollToBottom, [messages, stream.html, scrollToBottom]);
+  // The same before the frame paints, so rows that replace the room's (a room
+  // opening, history arriving) never show from the top for a frame first.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !autoScroll) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTop.current = el.scrollTop;
+  }, [messages, autoScroll]);
+
+  // A room opens at its latest message, wherever the last room was scrolled to: a
+  // room shown from what was kept of it replaces the rows without emptying the view
+  // first, so nothing else brings the view back down.
+  const roomRef = useRef(roomKey);
+  useLayoutEffect(() => {
+    if (roomRef.current === roomKey) return;
+    roomRef.current = roomKey;
+    followingRef.current = true;
+    setAutoScroll(true);
+    setUnreadCount(0);
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTop.current = el.scrollTop;
+  }, [roomKey]);
 
   // Content that grows after it rendered (a lazy chart, an image that loads, an embed)
   // changes no message, so follow it here while the chat follows the conversation.

@@ -93,6 +93,8 @@ interface ChatContextValue {
   handleAbort: () => Promise<void>;
   handleReset: () => void;
   loadHistory: (session?: string) => Promise<void>;
+  /** Start reading a room's history before it opens (the pointer is on its row) */
+  prefetchHistory: (sessionKey: string) => void;
   /** Load more (older) messages — returns true if there are still more to show */
   loadMore: () => boolean;
   /** Whether there are older messages available to load */
@@ -271,7 +273,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     voiceRunRef.current = null;
     setLastHeartbeatAt(null);
     ttsHook.trackVoiceMessage('');
-    msgHook.resetMessageState();
+    msgHook.resetMessageState(currentSession);
     streamHook.resetStreamState();
     recoveryHook.resetRecoveryState();
     runsRef.current.clear();
@@ -978,6 +980,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     handleAbort,
     handleReset,
     loadHistory: loadHistory,
+    prefetchHistory: msgHook.prefetchHistory,
     loadMore: msgHook.loadMore,
     hasMore: msgHook.hasMore,
     historyLoaded: msgHook.historyLoaded,
@@ -997,6 +1000,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     handleAbort,
     handleReset,
     loadHistory,
+    msgHook.prefetchHistory,
     msgHook.loadMore,
     msgHook.hasMore,
     msgHook.historyLoaded,

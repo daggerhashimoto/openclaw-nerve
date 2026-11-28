@@ -198,3 +198,40 @@ describe('leaving the operator where they are once they have scrolled up', () =>
     expect(scrollToBottomButton()).not.toBeNull();
   });
 });
+
+describe('opening a room', () => {
+  const panel = (messages: ChatMsg[], roomKey: string) => (
+    <ChatPanel messages={messages} onSend={vi.fn()} onAbort={vi.fn()} isGenerating={false}
+      stream={{ html: '', text: '' } as never} historyLoaded roomKey={roomKey} />
+  );
+  const otherQuestion: ChatMsg = { ...question, msgId: 'u-2', rawText: 'And silver?' };
+  const otherReply: ChatMsg = { ...reply, msgId: 'a-2', rawText: 'Up a third.' };
+
+  it('shows the latest message of the room opened, wherever the last room was scrolled to', () => {
+    const { rerender } = render(panel([question, reply], 'room-a'));
+    const list = screen.getByRole('log', { name: 'Chat messages' });
+    layOut(list);
+    nextFrame();
+    fireEvent.scroll(list);
+    list.scrollTop = 200;
+    fireEvent.scroll(list);
+    expect(scrollToBottomButton()).not.toBeNull();
+
+    // The room opens with rows kept from an earlier visit, so the list is never emptied first
+    rerender(panel([otherQuestion, otherReply], 'room-b'));
+
+    // Before the next frame: the rows never show from where the last room was
+    expect(list.scrollTop).toBe(CONTENT - VIEWPORT);
+    expect(scrollToBottomButton()).toBeNull();
+  });
+
+  it('shows rows that arrive while following at the end before the frame paints', () => {
+    const { rerender } = render(panel([], 'room-a'));
+    const list = screen.getByRole('log', { name: 'Chat messages' });
+    layOut(list);
+
+    rerender(panel([question, reply], 'room-a'));
+
+    expect(list.scrollTop).toBe(CONTENT - VIEWPORT);
+  });
+});

@@ -7,13 +7,14 @@
 import { timeAgo } from '@/lib/formatting';
 import type { AttentionBrief, AttentionItem, AttentionSource } from './types';
 
-const SOURCE_ORDER: AttentionSource[] = ['tasks', 'proposals', 'approvals', 'crons', 'sessions'];
+const SOURCE_ORDER: AttentionSource[] = ['tasks', 'proposals', 'approvals', 'asks', 'crons', 'sessions'];
 const SOURCE_NAMES: Record<AttentionSource, string> = {
   tasks: 'Tasks',
   proposals: 'Proposals',
   crons: 'Crons',
   sessions: 'Sessions',
   approvals: 'Approvals',
+  asks: 'Chats',
 };
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -63,10 +64,11 @@ function nameList(sources: AttentionSource[], capitalizeFirst = true): string {
   return capitalizeFirst ? capitalize(text) : text;
 }
 
-/** Proposals live on the task board, so they are off whenever tasks are. Approvals missing are off. */
+/** Proposals live on the task board, so they are off whenever tasks are. Approvals and asks missing are off. */
 function stateOf(brief: AttentionBrief, source: AttentionSource): SourceState {
   if (source === 'proposals' && brief.sources.tasks.state === 'off') return 'off';
   if (source === 'approvals') return brief.sources.approvals?.state ?? 'off';
+  if (source === 'asks') return brief.sources.asks?.state ?? 'off';
   return brief.sources[source].state;
 }
 
@@ -76,7 +78,7 @@ function sourcesIn(brief: AttentionBrief, state: SourceState, among = SOURCE_ORD
 
 /** Off sources worth naming: proposals fold into "Tasks are turned off", and approvals a gateway lacks are not news. */
 function offSources(brief: AttentionBrief): AttentionSource[] {
-  const off = sourcesIn(brief, 'off').filter((source) => source !== 'approvals');
+  const off = sourcesIn(brief, 'off').filter((source) => source !== 'approvals' && source !== 'asks');
   return brief.sources.tasks.state === 'off' ? off.filter((source) => source !== 'proposals') : off;
 }
 
@@ -107,17 +109,24 @@ export function failingItems(items: AttentionItem[]): AttentionItem[] {
 }
 
 /**
- * The board's heading in counts: failing, to decide, working. Only counts above zero are named.
- * With none, the heading says nothing needs the operator only when the brief is all clear.
+ * The board's heading in counts: failing, waiting on you, working. Only counts above zero are
+ * named. With none, the heading says nothing needs the operator only when the board is all clear.
  */
-export function headline(brief: AttentionBrief, working: number): { parts: HeadlinePart[]; text: string } {
+export function headlineFor(
+  counts: { failing: number; waiting: number; working: number },
+  allClear: boolean,
+): { parts: HeadlinePart[]; text: string } {
   const parts: HeadlinePart[] = [];
-  const failing = failingItems(brief.blocked).length;
-  if (failing > 0) parts.push({ n: failing, word: 'failing', tone: 'error' });
-  if (brief.decide.length > 0) parts.push({ n: brief.decide.length, word: 'to decide', tone: 'operator' });
-  if (working > 0) parts.push({ n: working, word: 'working', tone: 'live' });
+  if (counts.failing > 0) parts.push({ n: counts.failing, word: 'failing', tone: 'error' });
+  if (counts.waiting > 0) parts.push({ n: counts.waiting, word: 'waiting on you', tone: 'operator' });
+  if (counts.working > 0) parts.push({ n: counts.working, word: 'working', tone: 'live' });
   if (parts.length > 0) return { parts, text: parts.map((part) => `${part.n} ${part.word}`).join(' · ') };
-  return { parts, text: brief.allClear ? 'Nothing needs you' : 'Nothing to show' };
+  return { parts, text: allClear ? 'Nothing needs you' : 'Nothing to show' };
+}
+
+/** {@link headlineFor} from a brief and the agents at work. */
+export function headline(brief: AttentionBrief, working: number): { parts: HeadlinePart[]; text: string } {
+  return headlineFor({ failing: failingItems(brief.blocked).length, waiting: brief.decide.length, working }, brief.allClear);
 }
 
 /** What keeps the board from being complete, in words; empty when every source is live. */
@@ -138,10 +147,12 @@ export function kindWord(item: AttentionItem): string {
   switch (item.kind) {
     case 'approval':
       return 'Approval';
+    case 'ask':
+      return 'Question';
     case 'review':
       return 'Review';
     case 'proposal':
-      return item.detail.proposalChange ? `Proposal, changes ${item.detail.proposalChange}` : 'Proposal';
+      return item.detail.proposalChange ? 'Change proposal' : 'Proposal';
     case 'task-failed':
       return 'Run failed';
     case 'cron-failed':
@@ -160,17 +171,20 @@ export function kindWord(item: AttentionItem): string {
   }
 }
 
-export function reasonFor(item: AttentionItem, now: number, ownerName?: string): string {
+/** When and why an item is here, in words; the plate prints it after the kind. */
+export function reasonFor(item: AttentionItem, now: number): string {
   switch (item.kind) {
     case 'approval': {
       const expires = item.detail.expiresAt;
       const asked = `Asked ${ago(item.updatedAt, now)}`;
       return expires !== undefined && expires > now ? `${asked} · expires ${atDayClock(expires, now)}` : asked;
     }
+    case 'ask':
+      return ago(item.updatedAt, now);
     case 'review':
-      return `Ready ${ago(item.updatedAt, now)} · ${ownerName ? `${ownerName} says done` : 'Waiting for your review'}`;
+      return `Ready ${ago(item.updatedAt, now)}`;
     case 'proposal':
-      return `${ownerName ?? 'An agent'} proposes this`;
+      return ago(item.updatedAt, now);
     case 'task-failed':
       return `Run failed ${ago(item.updatedAt, now)}`;
     case 'gone-quiet':

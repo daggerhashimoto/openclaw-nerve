@@ -1,0 +1,249 @@
+/**
+ * The Attention board: the one derivation both tabs read, so Now and Today can never disagree
+ * about what is failing, what waits on the operator and who is working.
+ *
+ * Everything on the board sits in one lane by its light (DESIGN.md, The Light Temperature Rule):
+ * failing (red), waiting on you (cantaloupe), working (blue) and done (dark). Now is the lanes as
+ * an urgency board (`brief`, from {@link buildAttention}); Today reads each chat's turn from
+ * `chats` and its Failing group from `lanes.failing`; the headings, Today's facts, the day
+ * paragraph and the top bar all count from `counts`. Slice 2's desk board renders `entries`,
+ * which carry the agent, session and time each one belongs to.
+ *
+ * Waiting has one signal. A decision (an exec approval, a review, a proposal) waits on the
+ * operator. A chat waits only when its newest message is the agent's and the model that wrote
+ * its summary returned the question it asks (the ask, judged once with the summary). A chat with
+ * any working subagent under it is working, not waiting, and a subagent's thread never waits on
+ * the operator, since its "user" is the agent that spawned it.
+ *
+ * Pure: every time comes from `input.now`.
+ */
+
+import { getSessionAgentId, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
+import { isSessionLive } from '@/lib/paneState';
+import { getSessionKey, type Session } from '@/types';
+import { buildAttention } from './buildAttention';
+import { buildAgents, type AgentLine } from './buildAgents';
+import { failingItems } from './briefCopy';
+import { KIND_WORD } from './itemPresentation';
+import { sessionDisplayName } from './sessionNames';
+import { isChatSession, isSpawnedSession, parentKeyOf, sessionActivity, startOfLocalDay } from './today/buildDay';
+import type { AttentionBrief, AttentionInput, AttentionItem, SourceStatus } from './types';
+import type { ThreadSummary } from './useAttentionSummaries';
+
+export type Lane = 'failing' | 'waiting' | 'working' | 'done';
+export const LANES: Lane[] = ['failing', 'waiting', 'working', 'done'];
+
+/** One thing on the board, in its lane, with who and when. */
+export interface BoardEntry {
+  key: string;
+  lane: Lane;
+  item: AttentionItem;
+  /** The agent family it belongs to. */
+  agentId?: string;
+  sessionKey?: string;
+  /** The session that spawned its session, when it was spawned. */
+  parentKey?: string;
+  /** When the event that put it here happened. */
+  at: number;
+}
+
+/** Whose turn a chat is, as the board sees it. */
+export interface ChatState {
+  lane: Exclude<Lane, 'done'> | null;
+  /** The question its agent put to the operator, when that is why it waits. */
+  ask?: string;
+  /** The kind of the decision that holds it ("Review", "Approval"), when one does. */
+  why?: string;
+}
+
+export interface BoardCounts {
+  /** Failing items, by their latest state. */
+  failing: number;
+  /** Decisions and chat asks. */
+  waiting: number;
+  /** Agents at work. */
+  working: number;
+  /** Agents on the board. */
+  agents: number;
+}
+
+export interface Board {
+  /** Now's projection: Failing, Waiting on you, progress and Since you looked. */
+  brief: AttentionBrief;
+  /** Failing items the operator has not marked seen; the counts count these. */
+  lanes: Record<Lane, AttentionItem[]>;
+  /** Everything failing by its latest state, marked seen or not: Today's Failing section. */
+  failingNow: AttentionItem[];
+  entries: BoardEntry[];
+  /** Every session's turn, by key; sessions with nothing to say are absent. */
+  chats: ReadonlyMap<string, ChatState>;
+  /** One line per agent: what it is doing. */
+  agents: AgentLine[];
+  counts: BoardCounts;
+}
+
+export interface BoardInput extends Omit<AttentionInput, 'asks'> {
+  /** Thread summaries by session key, with the ask judged with each. */
+  summaries: Record<string, ThreadSummary>;
+  /** The summaries are left from an earlier look and have not answered since: asks read as loading. */
+  summariesStale?: boolean;
+  agentNames: ReadonlyMap<string, string>;
+}
+
+/** The chats active today, the board's and the Today digest's: every one is summarized. */
+export function chatKeysToday(sessions: readonly Session[], now: number): string[] {
+  const dayStart = startOfLocalDay(now);
+  const keys: string[] = [];
+  for (const session of sessions) {
+    const key = getSessionKey(session);
+    if (!key || !isChatSession(key)) continue;
+    const activity = sessionActivity(session);
+    if (activity !== undefined && activity >= dayStart && activity <= now + 60_000) keys.push(key);
+  }
+  return keys;
+}
+
+/** A summary that has settled whether its chat asks the operator something. */
+function askSettled(summary: ThreadSummary): boolean {
+  return summary.status === 'empty' || summary.lastSpeaker === 'operator' || summary.judged === true;
+}
+
+function agentName(agentId: string | null, names: ReadonlyMap<string, string>, sessions: readonly Session[]): string | undefined {
+  if (!agentId) return undefined;
+  const known = names.get(agentId)
+    ?? sessions.find((session) => getSessionKey(session) === `agent:${agentId}:main`)?.identityName?.trim();
+  return known && !isPlaceholderIdentityName(known) ? known : agentId;
+}
+
+export function buildBoard(input: BoardInput): Board {
+  const { now, sessions, summaries, agentNames, busyState, agentStatus } = input;
+
+  const byKey = new Map<string, Session>();
+  for (const session of sessions) {
+    const key = getSessionKey(session);
+    if (key) byKey.set(key, session);
+  }
+  const live = new Set([...byKey].filter(([, session]) => isSessionLive(session, busyState, agentStatus)).map(([key]) => key));
+  // Spawned sessions under each session: a chat with a working one under it is working.
+  const spawnedUnder = new Map<string, string[]>();
+  for (const [key, session] of byKey) {
+    if (!isSpawnedSession(session)) continue;
+    const parent = parentKeyOf(session);
+    if (parent) spawnedUnder.set(parent, [...(spawnedUnder.get(parent) ?? []), key]);
+  }
+  const workingBelow = (key: string, seen = new Set<string>()): boolean => {
+    for (const child of spawnedUnder.get(key) ?? []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      if (live.has(child) || workingBelow(child, seen)) return true;
+    }
+    return false;
+  };
+
+  // Chat asks: today's chats the operator talks in, not working, not failed, judged as asking.
+  const sessionsStatus = input.sources.sessions;
+  const asks: AttentionItem[] = [];
+  let loading = false;
+  let unreadable = false;
+  for (const key of chatKeysToday(sessions, now)) {
+    const session = byKey.get(key)!;
+    if (isSpawnedSession(session) || live.has(key) || workingBelow(key)) continue;
+    if (agentStatus[key]?.status === 'ERROR') continue;
+    const summary = input.summariesStale ? undefined : summaries[key];
+    if (!summary) {
+      loading = true;
+      continue;
+    }
+    if (!askSettled(summary)) {
+      if (summary.status === 'error' || summary.status === 'ready') unreadable = true;
+      else loading = true;
+      continue;
+    }
+    if (!summary.judged || summary.lastSpeaker !== 'agent' || !summary.ask) continue;
+    const agentId = getSessionAgentId(key);
+    const name = agentName(agentId, agentNames, sessions) ?? 'Agent';
+    const askedAt = summary.lastAt ?? sessionActivity(session) ?? now;
+    asks.push({
+      // The asking message names the item, so a new question is a new item.
+      key: `asks:${key}:ask:${askedAt}`,
+      source: 'asks',
+      sourceId: key,
+      kind: 'ask',
+      section: 'decide',
+      title: name,
+      ownerId: agentId ?? undefined,
+      updatedAt: askedAt,
+      priority: 'normal',
+      freshness: 'live',
+      open: { type: 'session', key },
+      detail: {
+        ask: summary.ask,
+        sessionKey: key,
+        ...(isTopLevelAgentSessionKey(key) ? {} : { chatName: sessionDisplayName(key, { tasks: input.tasks, crons: input.crons, sessions, agentNames }) }),
+      },
+    });
+  }
+  // Asks can only be judged once the sessions are known; until then they share their status.
+  const asksStatus: SourceStatus = sessionsStatus.state !== 'live'
+    ? sessionsStatus
+    : loading ? { state: 'loading' } : unreadable ? { state: 'error' } : { state: 'live', checkedAt: now };
+
+  const brief = buildAttention({ ...input, asks, sources: { ...input.sources, asks: asksStatus } });
+
+  const quiet = [...brief.blocked, ...brief.seen.blocked].filter((item) => item.kind === 'gone-quiet');
+  const lanes: Record<Lane, AttentionItem[]> = {
+    failing: failingItems(brief.blocked),
+    waiting: brief.decide,
+    working: [...brief.progress, ...quiet],
+    done: brief.finished,
+  };
+
+  // Each chat's turn: failing, held by a decision, working (itself or a subagent under it), or asking.
+  const chats = new Map<string, ChatState>();
+  const set = (key: string | undefined, state: ChatState) => {
+    if (key && !chats.has(key)) chats.set(key, state);
+  };
+  const failingNow = failingItems([...brief.blocked, ...brief.seen.blocked]);
+  for (const item of failingNow) set(item.detail.sessionKey, { lane: 'failing' });
+  for (const item of lanes.waiting) {
+    if (item.kind !== 'ask') set(item.detail.sessionKey, { lane: 'waiting', why: KIND_WORD[item.kind] });
+  }
+  for (const key of byKey.keys()) {
+    if (live.has(key) || workingBelow(key)) set(key, { lane: 'working' });
+  }
+  for (const item of asks) set(item.detail.sessionKey, { lane: 'waiting', ask: item.detail.ask });
+
+  const agents = buildAgents({ brief, sessions, agentStatus, busyState, agentNames, now });
+
+  const entries: BoardEntry[] = [];
+  for (const lane of LANES) {
+    for (const item of lanes[lane]) {
+      const sessionKey = item.detail.sessionKey;
+      const session = sessionKey ? byKey.get(sessionKey) : undefined;
+      entries.push({
+        key: item.key,
+        lane,
+        item,
+        agentId: item.ownerId ?? (sessionKey ? getSessionAgentId(sessionKey) ?? undefined : undefined),
+        sessionKey,
+        parentKey: session && isSpawnedSession(session) ? parentKeyOf(session) : undefined,
+        at: item.updatedAt,
+      });
+    }
+  }
+
+  return {
+    brief,
+    lanes,
+    failingNow,
+    entries,
+    chats,
+    agents,
+    counts: {
+      failing: lanes.failing.length,
+      waiting: lanes.waiting.length,
+      working: agents.filter((line) => line.state !== 'idle').length,
+      agents: new Set(agents.map((line) => line.agentId).filter(Boolean)).size,
+    },
+  };
+}

@@ -12,6 +12,10 @@ import { createInlineReplies } from '../useInlineReplies';
 import type { AttentionActionsConfig } from '../useAttentionActions';
 import { TodayView, type TodayViewProps } from './TodayView';
 import { TODAY_SECTIONS_KEY } from './todaySections';
+import { buildBoard, chatKeysToday } from '../buildBoard';
+import { useAttentionSummaries } from '../useAttentionSummaries';
+import { useCronRuns } from './useCronRuns';
+import { startOfLocalDay } from './buildDay';
 
 const NOW = new Date(2026, 10, 28, 15, 0).getTime();
 const HOUR = 3_600_000;
@@ -183,8 +187,10 @@ function blockOf(row: HTMLElement) {
 const NAMES = new Map([['main', 'Kim'], ['forge', 'Forge'], ['linus', 'Linus']]);
 const LIVE_SOURCES = { tasks: live(), crons: live(), sessions: live() };
 
-/** Today on its own, as the Attention view hands it its data. */
-function Harness(props: Partial<TodayViewProps>) {
+type HarnessProps = Partial<Omit<TodayViewProps, 'board' | 'counts' | 'summaries' | 'cronRuns'>>;
+
+/** Today on its own, as the Attention view hands it its data: the board, its summaries and runs. */
+function Harness(props: HarnessProps) {
   const [store] = useState(() => createInlineReplies({ rpc, subscribe } as unknown as Parameters<typeof createInlineReplies>[0]));
   const replies = {
     store,
@@ -192,18 +198,34 @@ function Harness(props: Partial<TodayViewProps>) {
     connecting: false,
     nameOf: (key: string) => NAMES.get(key.split(':')[1]) ?? key.split(':')[1],
   };
+  const tasks = props.tasks ?? [];
+  const crons = props.crons ?? [];
+  const sessions = props.sessions ?? [];
+  const sources = props.sources ?? LIVE_SOURCES;
+  const agentStatus = props.agentStatus ?? {};
+  const busyState = props.busyState ?? {};
+  const cronRuns = useCronRuns({ active: true, crons, cronsStatus: sources.crons, dayStart: startOfLocalDay(NOW) });
+  const summaries = useAttentionSummaries({ active: true, sessionKeys: chatKeysToday(sessions, NOW), signal: '0' });
+  const board = buildBoard({
+    now: NOW,
+    lastLook: null,
+    seen: new Set(),
+    tasks,
+    proposals: [],
+    crons,
+    cronRuns: cronRuns.runs,
+    sessions,
+    agentStatus,
+    busyState,
+    sources: { tasks: sources.tasks, proposals: sources.tasks, crons: sources.crons, sessions: sources.sessions },
+    summaries,
+    agentNames: NAMES,
+  });
   return (
     <TodayView
       active
       compact={false}
       now={NOW}
-      tasks={[]}
-      crons={[]}
-      sources={LIVE_SOURCES}
-      sessions={[]}
-      agentStatus={{}}
-      busyState={{}}
-      needsReply={new Map()}
       agentNames={NAMES}
       replies={replies}
       disconnectedSince={null}
@@ -211,16 +233,26 @@ function Harness(props: Partial<TodayViewProps>) {
       onRefresh={() => {}}
       refreshSignal={0}
       {...props}
+      tasks={tasks}
+      crons={crons}
+      sessions={sessions}
+      sources={sources}
+      agentStatus={agentStatus}
+      busyState={busyState}
+      board={board}
+      counts={{ failing: board.counts.failing, waiting: board.counts.waiting }}
+      summaries={summaries}
+      cronRuns={cronRuns}
     />
   );
 }
 
-function renderToday(props: Partial<TodayViewProps> = {}) {
+function renderToday(props: HarnessProps = {}) {
   const onOpen = vi.fn<(target: OpenTarget) => void>();
   const onRefresh = vi.fn();
   const all = { onOpen, onRefresh, ...props };
   const utils = render(<Harness {...all} />);
-  return { ...utils, onOpen, onRefresh, rerenderToday: (next: Partial<TodayViewProps>) => utils.rerender(<Harness {...all} {...next} />) };
+  return { ...utils, onOpen, onRefresh, rerenderToday: (next: HarnessProps) => utils.rerender(<Harness {...all} {...next} />) };
 }
 
 const summaries = (map: Record<string, ThreadSummary>) => (args: SummariesArgs) => (
@@ -307,16 +339,18 @@ describe('Today: facts and paragraph', () => {
     });
 
     const facts = screen.getByTestId('today-facts');
-    await waitFor(() => expect(facts).toHaveTextContent('1 chat·2 done·1 merged·1 failing'));
+    // What fails leads; the counts are the board's.
+    await waitFor(() => expect(facts).toHaveTextContent('1 failing·1 chat·2 done·1 merged'));
     expect(facts).not.toHaveTextContent('cron');
     expect(await screen.findByTestId('today-paragraph')).toHaveTextContent('The nightly backup is failing.');
     // No checked time on a normal day.
     expect(screen.queryByText(/Checked/)).toBeNull();
 
     const dayCall = fetchMock.mock.calls.find(([url]) => url === '/api/attention/day-summary');
-    const body = JSON.parse(String((dayCall as unknown as [string, RequestInit])[1].body)) as { facts: { day: string; counts: unknown; done: string[] } };
+    const body = JSON.parse(String((dayCall as unknown as [string, RequestInit])[1].body)) as { facts: { day: string; counts: unknown; done: string[]; failing: string[]; waiting: string[] } };
     expect(body.facts.counts).toEqual({ sessions: 1, done: 2, merged: 1, cronFailed: 1 });
-    expect(body.facts.done[0]).toBe('13:00 Cron Nightly backup failed');
+    expect(body.facts.failing).toEqual(['Cron Nightly backup is failing: Timeout']);
+    expect(body.facts.waiting).toEqual([]);
     expect(body.facts.done).toContain('14:20 PR #458 merged (Ship notes)');
     expect(body.facts.done.join('\n')).not.toContain('Morning brief');
   });
@@ -337,7 +371,7 @@ describe('Today: facts and paragraph', () => {
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/attention/day-summary')).toBe(false);
   });
 
-  it('filters Done to what a fact counts, and the same fact clears it', async () => {
+  it('filters Done to what a fact counts, the same fact clears it, and failing jumps to Failing', async () => {
     stubFetch({ runs: { c2: [{ ts: at(13), status: 'error', error: 'Timeout' }] } });
     renderToday({
       sessions: [FORGE_MAIN],
@@ -352,20 +386,20 @@ describe('Today: facts and paragraph', () => {
     expect(merged).toHaveAttribute('aria-pressed', 'true');
     expect(titles()).toEqual([expect.stringContaining('Ship notes')]);
 
-    fireEvent.click(screen.getByTestId('today-fact-failing'));
-    expect(titles()).toEqual([expect.stringContaining('Nightly backup')]);
-    expect(screen.getByTestId('today-fact-failing')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(merged);
     expect(merged).toHaveAttribute('aria-pressed', 'false');
+    expect(titles()).toHaveLength(2);
 
-    fireEvent.click(screen.getByTestId('today-fact-failing'));
-    expect(titles()).toHaveLength(3);
+    // Failing is its own section, never inside Done; its fact is not a filter.
+    expect(within(section('Failing')).getAllByTestId('today-row')).toEqual([expect.objectContaining({ textContent: expect.stringContaining('Nightly backup') })]);
+    expect(screen.getByTestId('today-fact-failing')).not.toHaveAttribute('aria-pressed');
 
     fireEvent.click(screen.getByTestId('today-fact-done'));
     expect(titles()).toEqual([expect.stringContaining('Ship notes'), expect.stringContaining('Fix the flaky retry test')]);
     // Chats are never hidden by a Done filter.
     expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
     fireEvent.click(within(section('Done today')).getByRole('button', { name: 'Show all' }));
-    expect(titles()).toHaveLength(3);
+    expect(titles()).toHaveLength(2);
   });
 
   it('the chats fact opens Chats today and jumps to it', () => {
@@ -445,41 +479,46 @@ describe('Today: chats', () => {
 
   it('asks every chat\'s summary in one call', () => {
     renderToday({ sessions: [KIM, FORGE_MAIN, SUBAGENT, TUNA] });
-    const keys = summariesMock.mock.calls.at(-1)![0].sessionKeys;
-    expect([...keys].sort()).toEqual(['agent:forge:main', 'agent:forge:subagent:fix', 'agent:main:main', 'agent:main:telegram:tuna:direct:42']);
+    const all = ['agent:forge:main', 'agent:forge:subagent:fix', 'agent:main:main', 'agent:main:telegram:tuna:direct:42'];
+    expect(summariesMock.mock.calls.some(([args]) => [...args.sessionKeys].sort().join() === all.join())).toBe(true);
   });
 
   it('says what each chat is about in its first whole sentence, and whose turn it is', () => {
     const long = `Kim rewrote the deploy script for v1.6.0, moved the health check behind the restart and tested it on staging twice, so the rollback path is covered. ${'It also cleaned the logs. '.repeat(10)}Should it ship to production now?`;
     summariesMock.mockImplementation(summaries({
-      'agent:main:main': { status: 'ready', text: long, lastSpeaker: 'agent', asksOperator: true },
-      'agent:forge:main': { status: 'ready', text: 'Forge is fixing the retry test. It is still running.', lastSpeaker: 'operator', asksOperator: false },
-      'agent:forge:subagent:fix': { status: 'ready', text: 'Patched the backoff. Want me to also bump the timeout?', lastSpeaker: 'agent', asksOperator: true },
-      'agent:main:telegram:tuna:direct:42': { status: 'ready', text: 'Tuna asked about dinner. Kim answered.', lastSpeaker: 'agent', asksOperator: false },
+      'agent:main:main': { status: 'ready', text: 'Kim rewrote the deploy script. Should it ship?', lastSpeaker: 'agent', judged: true, ask: 'Should I ship the deploy script to production now?' },
+      'agent:forge:main': { status: 'ready', text: 'Forge is fixing the retry test. It is still running.', lastSpeaker: 'operator', judged: true },
+      'agent:forge:subagent:fix': { status: 'ready', text: 'Patched the backoff. Want me to also bump the timeout?', lastSpeaker: 'agent', judged: true, ask: 'Want me to also bump the timeout?' },
+      'agent:main:telegram:tuna:direct:42': { status: 'ready', text: long, lastSpeaker: 'agent', judged: true },
     }));
     renderToday({
       sessions: [KIM, { ...FORGE_MAIN, hasActiveRun: true }, SUBAGENT, TUNA],
     });
     const chat = (text: string) => rowFor(text);
 
+    // A chat that waits says what its agent asks.
     const kim = chat('Kim');
-    expect(within(kim).getByTestId('today-gist')).toHaveTextContent(/^Kim rewrote the deploy script for v1\.6\.0, .* so the rollback path is covered\.$/);
+    expect(within(kim).getByTestId('today-gist')).toHaveTextContent('Should I ship the deploy script to production now?');
     expect(within(kim).getByTestId('today-turn')).toHaveTextContent('Waiting on you');
     expect(within(kim).getByText('telegram')).toBeInTheDocument();
 
     expect(within(chat('Forge')).getByTestId('today-turn')).toHaveTextContent('Working');
-    // A subagent's question is to its parent agent, and it has ended.
+    // The agent answered without asking anything: the first sentence of what happened, whole, and no marker.
+    const tuna = chat('Kim on telegram');
+    expect(within(tuna).getByTestId('today-gist')).toHaveTextContent(/^Kim rewrote the deploy script for v1\.6\.0, .* so the rollback path is covered\.$/);
+    expect(within(tuna).queryByTestId('today-turn')).toBeNull();
+    // A subagent's question is to its parent agent: it never waits, and having finished it folds away.
+    fireEvent.click(screen.getByRole('button', { name: '1 run finished 13:40' }));
     const sub = chat('fix-retry');
     expect(within(sub).queryByTestId('today-turn')).toBeNull();
     expect(sub).toHaveTextContent('Finished 13:40');
-    // The agent answered without asking anything: no marker.
-    const tuna = chat('Tuna asked about dinner.');
-    expect(tuna).toHaveTextContent('Kim on telegram');
-    expect(within(tuna).queryByTestId('today-turn')).toBeNull();
   });
 
   it('marks a chat the Now board holds as waiting, naming why, without a row of its own', () => {
-    renderToday({ sessions: [FORGE_MAIN], needsReply: new Map([['agent:forge:main', 'Review']]) });
+    renderToday({
+      sessions: [FORGE_MAIN],
+      tasks: [task({ status: 'review', run: { sessionKey: 'agent:forge:main', startedAt: at(13), endedAt: at(14), status: 'done' } })],
+    });
     const row = rowFor('Forge');
     expect(within(row).getByTestId('today-turn')).toHaveTextContent('Waiting on you');
     expect(row).toHaveTextContent('Review on Now');
@@ -489,7 +528,7 @@ describe('Today: chats', () => {
 
   it('opens to the whole summary, and Reply on a waiting chat sends into it', async () => {
     const text = 'Kim drafted the release notes. It wants a yes before posting them. Should it post?';
-    summariesMock.mockImplementation(summaries({ 'agent:main:main': { status: 'ready', text, lastSpeaker: 'agent', asksOperator: true } }));
+    summariesMock.mockImplementation(summaries({ 'agent:main:main': { status: 'ready', text, lastSpeaker: 'agent', judged: true, ask: 'Should it post?' } }));
     const { onOpen } = renderToday({ sessions: [KIM] });
     const block = blockOf(rowFor('Kim'));
     fireEvent.click(within(block).getByRole('button', { name: 'Reply' }));
@@ -509,8 +548,12 @@ describe('Today: chats', () => {
     expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:main:main' });
   });
 
-  it('nests a finished subagent under its parent, asks the parent, and never repeats it in Done', async () => {
+  it('folds a finished subagent under its parent, asks the parent, and never repeats it in Done', async () => {
     renderToday({ sessions: [FORGE_MAIN, SUBAGENT] });
+    expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
+    const fold = screen.getByRole('button', { name: '1 run finished 13:40' });
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(fold);
     const chats = within(section('Chats today')).getAllByTestId('today-chat');
     expect(chats.map((row) => row.textContent)).toEqual([expect.stringContaining('Forge'), expect.stringContaining('fix-retry')]);
     expect(within(section('Done today')).queryAllByTestId('today-row')).toHaveLength(0);
@@ -542,9 +585,12 @@ describe('Today: done', () => {
       actions,
     });
     const failing = await screen.findByTestId('today-failing');
-    const rows = within(section('Done today')).getAllByTestId('today-row');
+    // Still failing: its own Failing section above Done, never inside it.
+    const rows = within(section('Failing')).getAllByTestId('today-row');
     expect(rows[0]).toHaveTextContent('Nightly backup');
     expect(rows[0]).toHaveTextContent('Failed 13:00');
+    expect(within(section('Done today')).queryByText('Nightly backup')).toBeNull();
+    expect(section('Failing').compareDocumentPosition(section('Done today')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(within(failing).getByRole('button', { name: 'Run now' }));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ kind: 'cron-failed', sourceId: 'c2' }), 'run-cron'));
@@ -556,6 +602,8 @@ describe('Today: done', () => {
     expect(detail).toHaveTextContent('Gave up after 3 tries');
     expect(detail).toHaveTextContent('Last run 13:00 · took 1m 5s · next 16:00');
     expect(within(detail).getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    // Run now keeps its slot on the row while it is open.
+    expect(within(failing).getAllByRole('button', { name: /Run now|Started|Starting/ })).toHaveLength(1);
   });
 
   it('without actions from the view, Run now refreshes Today when it lands', async () => {
@@ -699,8 +747,8 @@ describe('Today with the gateway lost', () => {
 });
 
 describe('Today: failing on a phone', () => {
-  it('the failing fact opens both sections when a cron and a chat are failing', async () => {
-    localStorage.setItem(TODAY_SECTIONS_KEY, JSON.stringify({ phone: { chats: false } }));
+  it('counts what the board fails, and the failing fact opens the Failing section', async () => {
+    localStorage.setItem(TODAY_SECTIONS_KEY, JSON.stringify({ phone: { failing: false } }));
     stubFetch({ runs: { c2: [{ ts: at(13), status: 'error' }] } });
     renderToday({
       compact: true,
@@ -710,9 +758,13 @@ describe('Today: failing on a phone', () => {
     });
     const failing = screen.getByTestId('today-fact-failing');
     expect(failing).toHaveTextContent('2 failing');
+    expect(within(section('Failing')).queryAllByTestId('today-row')).toHaveLength(0);
     fireEvent.click(failing);
-    expect(within(section('Done today')).getAllByTestId('today-row')).toHaveLength(1);
-    // The failing chat shows under its parent.
+    expect(within(section('Failing')).getAllByTestId('today-row').map((row) => row.textContent)).toEqual([
+      expect.stringContaining('fix-retry'),
+      expect.stringContaining('Nightly backup'),
+    ]);
+    // The failing chat shows under its parent, red, and lifts its family.
     expect(within(section('Chats today')).getAllByTestId('today-chat').map((row) => row.textContent)).toEqual([
       expect.stringContaining('Forge'),
       expect.stringContaining('fix-retry'),

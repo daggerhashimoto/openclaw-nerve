@@ -4,12 +4,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  asksOperator,
   buildAgentParams,
   buildPrompt,
   buildTranscript,
   cleanSummary,
   createAttentionSummaries,
+  parseSummaryOutput,
   readAgentOutput,
   type RpcCall,
 } from './attention-summaries.js';
@@ -48,7 +48,7 @@ function fakeGateway() {
 }
 
 async function flush() {
-  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
 }
 
 describe('buildTranscript', () => {
@@ -62,7 +62,7 @@ describe('buildTranscript', () => {
       { role: 'custom', content: [{ type: 'text', text: 'internal' }] },
     ]);
     expect(transcript?.text).toBe('User: Fix the login bug\nAgent used tools: exec, read\nAgent: Fixed it and opened a PR.');
-    expect(transcript?.fingerprint).toBe('v4:e:25');
+    expect(transcript?.fingerprint).toBe('v5:e:25');
   });
 
   it('does not change the fingerprint for tool-only activity after the last text', () => {
@@ -82,47 +82,105 @@ describe('buildTranscript', () => {
 });
 
 describe('whose turn it is', () => {
-  it('says the agent spoke last, when, and whether it asked the operator something', () => {
+  it('says who spoke last and when, and keeps the newest message whole for the ask', () => {
     const asked = buildTranscript([
       { ...msg('user', 'Can you clean up the deploy script?', 'a'), timestamp: 1_000 },
       { ...msg('assistant', `${'I rewrote the script and checked it on staging. '.repeat(20)}Should I ship it to production now?`, 'b'), timestamp: 1_764_300_000_000 },
     ]);
+    expect(asked?.turn).toEqual({ lastSpeaker: 'agent', lastAt: 1_764_300_000_000 });
     // The question sits past the 500 characters the transcript keeps of a message.
-    expect(asked?.turn).toEqual({ lastSpeaker: 'agent', lastAt: 1_764_300_000_000, asksOperator: true });
-
-    const told = buildTranscript([msg('user', 'Ship it', 'a'), msg('assistant', 'Shipped as v1.6.1.', 'b')]);
-    expect(told?.turn).toEqual({ lastSpeaker: 'agent', asksOperator: false });
+    expect(asked?.text).not.toContain('Should I ship it');
+    expect(asked?.newest.endsWith('Should I ship it to production now?')).toBe(true);
 
     const waiting = buildTranscript([msg('assistant', 'Want me to retry?', 'a'), { ...msg('user', 'Yes, retry once', 'b'), timestamp: '2026-11-28T10:00:00Z' }]);
-    expect(waiting?.turn).toEqual({ lastSpeaker: 'operator', lastAt: Date.parse('2026-11-28T10:00:00Z'), asksOperator: false });
+    expect(waiting?.turn).toEqual({ lastSpeaker: 'operator', lastAt: Date.parse('2026-11-28T10:00:00Z') });
+    expect(waiting?.newest).toBe('Yes, retry once');
   });
 
-  it('reads a request without a question mark, and ignores question marks in code and links', () => {
-    expect(asksOperator('Two options are ready. Let me know which one to merge.')).toBe(true);
-    expect(asksOperator('Draft is up. Please review the copy before I send it.')).toBe(true);
-    expect(asksOperator('Fixed. The query was `SELECT * FROM t WHERE a = ?`')).toBe(false);
-    expect(asksOperator('Done, see https://example.com/search?q=1')).toBe(false);
-    expect(asksOperator('Asked the API "is it up?" and it said yes. All green.')).toBe(false);
-    expect(asksOperator('All tests pass. Merged #458.')).toBe(false);
+  it('keeps the end of a very long newest message, where its question is', () => {
+    const transcript = buildTranscript([msg('assistant', `${'Lots of detail here. '.repeat(200)}Which branch should I merge?`, 'a')]);
+    expect(transcript!.newest.length).toBeLessThan(1_600);
+    expect(transcript!.newest.startsWith('...')).toBe(true);
+    expect(transcript!.newest.endsWith('Which branch should I merge?')).toBe(true);
   });
 
-  it('answers the turn with every status, read fresh while the text is cached', async () => {
+  it('asks for the summary and the ask in two labelled lines, with the newest message whole', () => {
+    const prompt = buildPrompt('User: hi\nAgent: Should I go?', { speaker: 'agent', text: 'Should I go?' });
+    expect(prompt).toContain('The first sentence is shown alone in a list');
+    expect(prompt).toContain('SUMMARY: <the summary>\nASK: <one sentence, or NONE>');
+    expect(prompt).toContain('Newest message, from the agent, whole:\nShould I go?');
+    expect(buildPrompt('User: go', { speaker: 'operator', text: 'go' })).toContain('from the user, so the ask is NONE');
+  });
+
+  it('answers judged only for the newest message, and the ask only while the agent spoke last', async () => {
     const gw = fakeGateway();
-    gw.histories.set('k', [msg('user', 'Do it', '1'), msg('assistant', 'Did it. Anything else?', '2')]);
+    gw.histories.set('k', [msg('user', 'Do it', '1'), msg('assistant', 'Did it. Should I also tag the release?', '2')]);
     const service = createAttentionSummaries({ rpc: gw.rpc });
-    expect((await service.get(['k'])).k).toMatchObject({ status: 'pending', lastSpeaker: 'agent', asksOperator: true });
+    const first = (await service.get(['k'])).k;
+    expect(first).toMatchObject({ status: 'pending', lastSpeaker: 'agent' });
+    expect(first.judged).toBeUndefined();
     await flush();
-    gw.runs[0].deferred.resolve(final('It did it and asked for more.'));
+    gw.runs[0].deferred.resolve(final('SUMMARY: Did it and offered to tag.\nASK: Should I also tag the release?'));
     await service.whenIdle();
-    expect((await service.get(['k'])).k).toMatchObject({ status: 'ready', asksOperator: true });
+    expect((await service.get(['k'])).k).toMatchObject({
+      status: 'ready', judged: true, text: 'Did it and offered to tag.', ask: 'Should I also tag the release?',
+    });
 
-    // The operator answers; the turn moves at once even though the summary is not redone yet.
-    gw.histories.set('k', [msg('user', 'Do it', '1'), msg('assistant', 'Did it. Anything else?', '2'), msg('user', 'No, thanks', '3')]);
-    expect((await service.get(['k'])).k).toMatchObject({ lastSpeaker: 'operator', asksOperator: false, text: 'It did it and asked for more.' });
+    // The operator answers: the old ask never stands for the new message.
+    gw.histories.set('k', [msg('user', 'Do it', '1'), msg('assistant', 'Did it. Should I also tag the release?', '2'), msg('user', 'Yes', '3')]);
+    const answered = (await service.get(['k'])).k;
+    expect(answered).toMatchObject({ lastSpeaker: 'operator', text: 'Did it and offered to tag.' });
+    expect(answered.ask).toBeUndefined();
+    expect(answered.judged).toBeUndefined();
+  });
+});
+
+describe('parseSummaryOutput', () => {
+  it('reads the two labelled parts, and NONE as no ask', () => {
+    expect(parseSummaryOutput('SUMMARY: Fixed the build. It is green.\nASK: Should I merge #460?')).toEqual({
+      summary: 'Fixed the build. It is green.', ask: 'Should I merge #460?',
+    });
+    expect(parseSummaryOutput('SUMMARY: Shipped v1.6.1.\nASK: NONE')).toEqual({ summary: 'Shipped v1.6.1.' });
+    expect(parseSummaryOutput('SUMMARY: Shipped.\nASK: None.')).toEqual({ summary: 'Shipped.' });
   });
 
-  it('asks the model for a first sentence that stands alone', () => {
-    expect(buildPrompt('User: hi')).toContain('The first sentence is shown alone in a list');
+  it('tolerates markdown labels, lower case, a summary over several lines and quotes', () => {
+    expect(parseSummaryOutput('**Summary:** Opened the PR.\nChecks are running.\n\n**Ask:** "which reviewer do you want?"')).toEqual({
+      summary: 'Opened the PR. Checks are running.', ask: 'Which reviewer do you want?',
+    });
+    expect(parseSummaryOutput('```\nsummary: Done.\nask: none\n```')).toEqual({ summary: 'Done.' });
+  });
+
+  it('reads a reply without labels as a summary with no ask, and an ask with no summary as none', () => {
+    expect(parseSummaryOutput('Fixed the login bug and opened a PR.')).toEqual({ summary: 'Fixed the login bug and opened a PR.' });
+    expect(parseSummaryOutput('ASK: Should I go?')).toEqual({ summary: '', ask: 'Should I go?' });
+    expect(parseSummaryOutput('')).toEqual({ summary: '' });
+  });
+
+  it('takes text before the labels as the summary when the summary label is missing', () => {
+    expect(parseSummaryOutput('Rewrote the deploy script.\nASK: Should it go to production?')).toEqual({
+      summary: 'Rewrote the deploy script.', ask: 'Should it go to production?',
+    });
+  });
+
+  it('makes dashes commas and keeps a long ask whole, never cut', () => {
+    expect(parseSummaryOutput('SUMMARY: Done.\nASK: You are near the park \u2014 should I label it?').ask).toBe('You are near the park, should I label it?');
+    const long = parseSummaryOutput(`SUMMARY: Done.\nASK: ${'very '.repeat(80)}long?`).ask!;
+    expect(long.endsWith('very long?')).toBe(true);
+    expect(long).not.toContain('...');
+  });
+
+  it('a run that returns only an ask is a failure, not a summary', async () => {
+    const gw = fakeGateway();
+    gw.histories.set('k', [msg('assistant', 'Go?', '1')]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const service = createAttentionSummaries({ rpc: gw.rpc });
+    await service.get(['k']);
+    await flush();
+    gw.runs[0].deferred.resolve(final('ASK: Go?'));
+    await service.whenIdle();
+    expect((await service.get(['k'])).k).toMatchObject({ status: 'error' });
+    warn.mockRestore();
   });
 });
 
@@ -199,7 +257,7 @@ describe('createAttentionSummaries', () => {
     const service = createAttentionSummaries({ rpc: gw.rpc, model: () => 'opencode-go/deepseek-v4.1-flash' });
 
     expect(await service.get(['agent:main:a'])).toEqual({
-      'agent:main:a': { status: 'pending', lastSpeaker: 'agent', asksOperator: false },
+      'agent:main:a': { status: 'pending', lastSpeaker: 'agent' },
     });
     await flush();
     expect(gw.runs).toHaveLength(1);

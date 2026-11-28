@@ -42,19 +42,33 @@ function fakeGateway() {
 const ok = (text: string) => ({ status: 'ok', result: { payloads: [{ text }] } });
 
 describe('buildDayPrompt', () => {
-  it('lists the counts, the lines and what was not read, and forbids guessing', () => {
-    const prompt = buildDayPrompt(facts({ missing: ['cron runs'] }));
+  it('leads with what waits and what fails, states no counts, and forbids guessing', () => {
+    const prompt = buildDayPrompt(facts({
+      missing: ['cron runs'],
+      waiting: ['Kim asks: Should I post the release notes?'],
+      failing: ['Cron Morning brief is failing: model timeout'],
+    }));
     expect(prompt).toContain('at most three short plain sentences');
-    expect(prompt).toContain('failures first');
+    expect(prompt).toContain('Lead with what waits on the operator (name who asks what), then what is failing, then what got done');
+    expect(prompt).toContain('Do not state counts or totals');
     expect(prompt).toContain('do not say anything is open or waiting unless the facts show it');
     expect(prompt).toContain('Do not add names, numbers or events that are not listed');
     expect(prompt).toContain('No markdown');
-    expect(prompt).toContain('3 sessions active, 2 things done, 1 pull requests merged, 0 cron jobs failing');
+    // The counts ride along in the facts for the cache, but the prompt does not carry them.
+    expect(prompt).not.toContain('3 sessions active');
     expect(prompt).not.toContain('cron runs ok');
     expect(prompt).toContain('do not mention cron jobs that ran fine or that recovered');
+    expect(prompt).toContain('Waiting on the operator:\nKim asks: Should I post the release notes?');
+    expect(prompt).toContain('Failing now:\nCron Morning brief is failing: model timeout');
     expect(prompt).toContain('14:56 PR #458 merged (Render flow cards)');
     expect(prompt).toContain('Kim, telegram, needs reply (Review)');
     expect(prompt).toContain('Not read: cron runs.');
+  });
+
+  it('says nothing waits or fails when the facts have none, as older pages send them', () => {
+    const prompt = buildDayPrompt(facts());
+    expect(prompt).toContain('Waiting on the operator:\n(nothing)');
+    expect(prompt).toContain('Failing now:\n(nothing)');
   });
 });
 
@@ -62,6 +76,7 @@ describe('fingerprintFacts', () => {
   it('is stable for the same facts and changes with any line', () => {
     expect(fingerprintFacts(facts())).toBe(fingerprintFacts(facts()));
     expect(fingerprintFacts(facts({ done: ['13:05 Task done: Write the brief'] }))).not.toBe(fingerprintFacts(facts()));
+    expect(fingerprintFacts(facts({ waiting: ['Kim asks: Go?'] }))).not.toBe(fingerprintFacts(facts()));
   });
 });
 
@@ -160,6 +175,13 @@ describe('createDaySummary', () => {
     expect((await service.get(failed)).status).toBe('pending');
     expect(runs).toHaveLength(3);
     runs[2].resolve(ok('One cron failed.'));
+    await service.whenIdle();
+
+    // A chat that starts waiting on the operator rewrites at once too.
+    clock += 60_000;
+    expect((await service.get({ ...failed, waiting: ['Kim asks: Should I post it?'] })).status).toBe('pending');
+    expect(runs).toHaveLength(4);
+    runs[3].resolve(ok('Kim asks whether to post it.'));
     await service.whenIdle();
   });
 

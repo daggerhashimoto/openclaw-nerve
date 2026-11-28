@@ -21,6 +21,8 @@ export interface CommandTarget {
   reply?: { enabled: boolean; openField: () => void };
   /** Allow waits until the whole command shows: the first a opens the row instead. */
   hidePrimary?: boolean;
+  /** An agent's question: its main action is Reply, so a opens the reply field. */
+  replyIsMain?: boolean;
 }
 
 export function runItemCommand(command: ItemCommand, target: CommandTarget): boolean {
@@ -50,6 +52,11 @@ export function runItemCommand(command: ItemCommand, target: CommandTarget): boo
       target.reply.openField();
       return true;
     case 'primary': {
+      if (!primary && target.replyIsMain && target.reply?.enabled) {
+        openFirst();
+        target.reply.openField();
+        return true;
+      }
       if (!primary || primary === 'stop') return false;
       if (target.hidePrimary && !open) {
         toggle?.();

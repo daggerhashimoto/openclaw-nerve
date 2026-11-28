@@ -3,9 +3,10 @@
  *
  * POST /api/attention/summaries  { sessionKeys: string[] }
  *   -> { summaries: { [sessionKey]: { status: 'ready' | 'pending' | 'error' | 'empty', text?, updatedAt?,
- *        lastSpeaker?: 'operator' | 'agent', lastAt?, asksOperator? } } }
+ *        lastSpeaker?: 'operator' | 'agent', lastAt?, judged?: boolean, ask? } } }
  *
- * "What happened" for the board's cards and Today's chats, with whose turn it is. Cached
+ * "What happened" for the board's cards and Today's chats, who spoke last, and the question the
+ * agent's newest message puts to the operator (`ask`), judged with the summary. Cached
  * answers are cheap; a thread with new messages comes back `pending` while it is summarized in
  * the background, so the client polls.
  * See {@link createAttentionSummaries}.
@@ -53,6 +54,8 @@ const factsSchema = z.object({
     cronOk: count.optional(),
     cronFailed: count,
   }),
+  waiting: z.array(line).max(40).optional(),
+  failing: z.array(line).max(40).optional(),
   done: z.array(line).max(60),
   chats: z.array(line).max(60),
   missing: z.array(z.string().trim().max(40)).max(8),

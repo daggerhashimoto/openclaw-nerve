@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { ReplyButton, ReplyField, ReplyPanel, type ReplyConfig } from './AttentionReply';
+import type { Variant } from './actionStyles';
 import { useComposerField } from './triage';
 import { KeyHint } from './KeyHint';
 import { useInlineReply } from './useInlineReplies';
@@ -41,13 +42,17 @@ export function useItemReply(
     fieldOpen: enabled && open,
     /** Opens the field (the keyboard's r); focus comes back to what has it now. */
     openField: () => setOpen(true),
-    button: (compact: boolean, hints = false) => (replies && sessionKey ? (
+    button: (compact: boolean, hints = false, variant: Variant = 'text', onOpenField?: () => void) => (replies && sessionKey ? (
       <ReplyButton
         config={replies}
         sessionKey={sessionKey}
         compact={compact}
         expanded={managed ? open : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          onOpenField?.();
+          setOpen(!open);
+        }}
+        variant={variant}
         hint={<KeyHint show={hints && !compact} k="r" />}
       />
     ) : null),

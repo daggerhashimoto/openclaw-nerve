@@ -72,12 +72,23 @@ describe('useAttentionSummaries', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('is quiet when the endpoint fails: no summaries and no retry loop', async () => {
+  it('marks every key not read when the endpoint fails, with no retry loop', async () => {
     fetchMock.mockResolvedValue(respond(404, { error: 'Not found' }));
     const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(result.current).toEqual({});
+    // The board holds its all-clear and says the chats could not be read.
+    expect(result.current).toEqual({ a: { status: 'error' } });
+  });
+
+  it('marks a key still pending when its polls run out as not read, keeping its text', async () => {
+    fetchMock.mockImplementation(async () => respond(200, { summaries: { a: { status: 'pending', text: 'Old.' } } }));
+    const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60_000); });
+    expect(result.current.a).toEqual({ status: 'error', text: 'Old.' });
+    const calls = fetchMock.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+    expect(fetchMock.mock.calls.length).toBe(calls);
   });
 
   it('ignores malformed entries', async () => {
@@ -87,15 +98,15 @@ describe('useAttentionSummaries', () => {
     expect(result.current).toEqual({});
   });
 
-  it('passes whose turn it is through, and drops malformed turn fields', async () => {
+  it('passes who spoke last and the judged ask through, and drops malformed fields', async () => {
     fetchMock.mockResolvedValue(respond(200, { summaries: {
-      a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, asksOperator: true },
-      b: { status: 'ready', text: 'B.', lastSpeaker: 'robot', lastAt: 'soon', asksOperator: 'yes' },
+      a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Should I merge it?' },
+      b: { status: 'ready', text: 'B.', lastSpeaker: 'robot', lastAt: 'soon', judged: 'yes', ask: 3 },
     } }));
     const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a', 'b'], signal: '1' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current).toEqual({
-      a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, asksOperator: true },
+      a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Should I merge it?' },
       b: { status: 'ready', text: 'B.' },
     });
   });

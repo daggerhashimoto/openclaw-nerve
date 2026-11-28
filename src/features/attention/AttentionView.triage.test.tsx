@@ -172,7 +172,7 @@ describe('deferred sends with undo', () => {
     fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Approve' }));
     const receipt = screen.getByTestId('attention-receipt');
     expect(receipt).toHaveTextContent('Approved ‘Second review’');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 to decide');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
 
     fireEvent.click(within(receipt).getByRole('button', { name: 'Undo' }));
     const rows = screen.getAllByTestId('attention-row-title').map((node) => node.textContent);

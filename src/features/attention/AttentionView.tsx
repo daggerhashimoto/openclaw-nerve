@@ -33,12 +33,14 @@ import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionAgentId, getTopLevelAgentSessions, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { useAgentHues } from '@/lib/agentColors';
+import { isSessionLive } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
 import { getSessionKey } from '@/types';
 import { addSeen, readLastLook, readSeen, writeLastLook } from './attentionStorage';
-import { buildAttention, FIRST_RUN_WINDOW_MS } from './buildAttention';
-import { buildAgents } from './buildAgents';
-import { checkedAt as checkedAtOf, failingItems, formatClock, gapSentences, headline, kindWord, NOT_CONNECTED, reasonFor } from './briefCopy';
+import { FIRST_RUN_WINDOW_MS } from './buildAttention';
+import { buildBoard, chatKeysToday } from './buildBoard';
+import { publishBoardFleet } from './boardFleet';
+import { checkedAt as checkedAtOf, failingItems, formatClock, gapSentences, headlineFor, kindWord, NOT_CONNECTED, reasonFor } from './briefCopy';
 import { StartHerePlate } from './AttentionCard';
 import { AttentionRow } from './AttentionRow';
 import { AgentsStrip } from './AgentsStrip';
@@ -61,8 +63,8 @@ import { useInlineReplies, type InlineReply } from './useInlineReplies';
 import { useAttentionSummaries } from './useAttentionSummaries';
 import { useAttentionSegment, type AttentionSegment } from './attentionSegment';
 import { useExecApprovals } from './execApprovals';
-import { KIND_WORD } from './itemPresentation';
 import { TodayView } from './today/TodayView';
+import { startOfLocalDay } from './today/buildDay';
 import { dayHeading } from './today/dayHeading';
 import { useCronRuns } from './today/useCronRuns';
 import type { AttentionItem, AttentionSource, AttentionSources, OpenTarget, SourceStatus } from './types';
@@ -77,8 +79,10 @@ const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 /** A socket-fed source during a known outage; the outage notice already speaks for it. */
 const DISCONNECTED: SourceStatus = { state: 'error', error: NOT_CONNECTED };
 const RANKED = 'Ranked: approvals first, then deadlines, priority and age';
-/** The summaries route answers this many keys per request. */
-const MAX_SUMMARY_KEYS = 12;
+/** The summaries route answers this many keys per request: the shown items, then today's chats. */
+const MAX_SUMMARY_KEYS = 50;
+/** Chats are asked again when their activity moves past a minute, not on every update. */
+const ACTIVITY_STEP_MS = 60_000;
 
 const SOURCE_NAMES: Record<AttentionSource, string> = {
   tasks: 'Tasks',
@@ -86,6 +90,7 @@ const SOURCE_NAMES: Record<AttentionSource, string> = {
   crons: 'Crons',
   sessions: 'Sessions',
   approvals: 'Approvals',
+  asks: 'Chats',
 };
 
 type SectionId = 'failing' | 'decide' | 'agents' | 'finished';
@@ -93,7 +98,7 @@ type SectionId = 'failing' | 'decide' | 'agents' | 'finished';
 /** Which sources feed each section, for its loading and error notes. */
 const SECTION_SOURCES: Record<SectionId, AttentionSource[]> = {
   failing: ['tasks', 'crons', 'sessions'],
-  decide: ['tasks', 'proposals', 'approvals'],
+  decide: ['tasks', 'proposals', 'approvals', 'asks'],
   agents: ['sessions'],
   finished: ['tasks', 'crons'],
 };
@@ -155,7 +160,7 @@ function joinWords(words: string[]): string {
 }
 
 function statusOf(sources: AttentionSources, source: AttentionSource): SourceStatus {
-  return (source === 'approvals' ? sources.approvals : sources[source]) ?? { state: 'off' };
+  return (source === 'approvals' ? sources.approvals : source === 'asks' ? sources.asks : sources[source]) ?? { state: 'off' };
 }
 
 /**
@@ -268,8 +273,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [connectionState]);
 
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
-  // Run history only serves Now (failing crons that recovered); Today reads its own.
-  const cronRuns = useCronRuns({ active: active && !showToday, crons, cronsStatus: polled.crons, dayStart: runWindow });
+  // One run history for both tabs: since the last look for Now, since midnight for Today.
+  const dayStart = startOfLocalDay(tick);
+  const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
 
   // While waiting, a source that has not answered since the gate was armed reads as loading,
   // so its old data is shown as stale and the brief can never read as clear.
@@ -290,7 +296,65 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // Ages stay current with the tick and with the newest answer; ranking is frozen per epoch anyway.
   const now = Math.max(tick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
 
-  const brief = useMemo(() => buildAttention({
+  // Owners: agent ids, named by their main session's identity when it has one.
+  const agentNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const session of sessions) {
+      const key = getSessionKey(session);
+      if (!key || !isTopLevelAgentSessionKey(key)) continue;
+      const id = getSessionAgentId(key);
+      if (id && session.identityName && !isPlaceholderIdentityName(session.identityName)) {
+        names.set(id, session.identityName.trim());
+      }
+    }
+    return names;
+  }, [sessions]);
+
+  // Summaries, and the ask judged with each, for every chat active today (the board's waiting
+  // signal and Today's rows) and the items shown open on Now, in one request.
+  const replyStore = useInlineReplies();
+  const chatKeys = useMemo(() => chatKeysToday(sessions, now), [sessions, now]);
+  const [itemSummaryId, setItemSummaryId] = useState('');
+  const summaryKeys = useMemo(() => {
+    const items = itemSummaryId ? itemSummaryId.split('\n').map((entry) => entry.slice(0, entry.lastIndexOf('@'))) : [];
+    // The chats an ask can come from first, so a long day never leaves one unread.
+    const asking = chatKeys.filter((key) => !key.includes(':subagent:'));
+    return [...new Set([...items, ...asking, ...chatKeys])].slice(0, MAX_SUMMARY_KEYS);
+  }, [itemSummaryId, chatKeys]);
+  const repliesEnded = useSyncExternalStore(
+    replyStore.subscribe,
+    () => summaryKeys.map((key) => replyStore.get(key)?.endedAt ?? '').join('|'),
+  );
+  const chatsSignal = useMemo(() => {
+    const byKey = new Map(sessions.map((session) => [getSessionKey(session), session] as const));
+    return chatKeys.map((key) => {
+      const session = byKey.get(key);
+      const at = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0);
+      return `${key}:${Math.floor(at / ACTIVITY_STEP_MS)}:${session && isSessionLive(session, busyState, agentStatus) ? 1 : 0}`;
+    }).join('|');
+  }, [chatKeys, sessions, busyState, agentStatus]);
+  const summaries = useAttentionSummaries({
+    active,
+    sessionKeys: summaryKeys,
+    signal: `${currentEpoch}|${refreshSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
+  });
+
+  // On activation and Refresh the answers kept from the last look do not judge the asks: they
+  // read as loading until the summaries have answered again.
+  const [summariesPrevActive, setSummariesPrevActive] = useState(active);
+  const [staleSummaries, setStaleSummaries] = useState<typeof summaries | null>(null);
+  let stale = staleSummaries;
+  if (active !== summariesPrevActive) {
+    setSummariesPrevActive(active);
+    stale = active ? summaries : null;
+    setStaleSummaries(stale);
+  } else if (stale !== null && summaries !== stale) {
+    stale = null;
+    setStaleSummaries(null);
+  }
+  const summariesStale = stale !== null && summaries === stale;
+
+  const board = useMemo(() => buildBoard({
     now,
     lastLook,
     seen,
@@ -303,17 +367,28 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     agentStatus,
     busyState,
     sources: effectiveSources,
-  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources]);
+    summaries,
+    summariesStale,
+    agentNames,
+  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, agentNames]);
+  const brief = board.brief;
+  const boardSources = brief.sources;
 
   // Approvals hold an agent, so they stay first even when they arrive mid-epoch. Their first
   // answer lands just after the polled sources on a cold load; it joins the baseline (no New,
   // and the plate may still move to it) instead of reading as an arrival.
   const approvalsSettled = approvals.status.state !== 'loading' || !connected;
+  // Chat asks land once their summaries do, after the polled sources; like approvals, their
+  // first answer in an epoch joins the baseline instead of waiting behind the pill. A later
+  // pending summary does not reopen it, so the order holds for the rest of the epoch.
+  const [asksSettledIn, setAsksSettledIn] = useState<number | null>(null);
+  if (boardSources.asks?.state !== 'loading' && asksSettledIn !== currentEpoch) setAsksSettledIn(currentEpoch);
+  const asksSettled = asksSettledIn === currentEpoch || boardSources.asks?.state !== 'loading';
   const approvalItems = useMemo(() => brief.decide.filter((item) => item.kind === 'approval'), [brief]);
   const otherDecisions = useMemo(() => brief.decide.filter((item) => item.kind !== 'approval'), [brief]);
-  const decideEpoch = `${currentEpoch}:${approvalsSettled ? 'settled' : 'loading'}`;
+  const decideEpoch = `${currentEpoch}:${approvalsSettled ? 'settled' : 'loading'}:${asksSettled ? 'settled' : 'loading'}`;
   const approvalOrder = useStableOrder(approvalItems, decideEpoch);
-  const decisionOrder = useStableOrder(otherDecisions, currentEpoch);
+  const decisionOrder = useStableOrder(otherDecisions, `${currentEpoch}:${asksSettled ? 'settled' : 'loading'}`);
   const decideNew = useMemo(() => new Set([...approvalOrder.newKeys, ...decisionOrder.newKeys]), [approvalOrder, decisionOrder]);
   const blocked = useStableOrder(brief.blocked, currentEpoch);
   const finished = useStableOrder(brief.finished, currentEpoch);
@@ -329,7 +404,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const pendingOf = (item: AttentionItem) => deferred.pendingOf(item.key);
 
   const statusFor = (source: AttentionSource): SourceStatus => (
-    source === 'approvals' ? approvals.status : source === 'sessions' ? SESSIONS_LIVE : polled[source]
+    source === 'approvals' ? approvals.status
+      : source === 'sessions' ? SESSIONS_LIVE
+        : source === 'asks' ? boardSources.asks ?? SESSIONS_LIVE
+          : polled[source]
   );
   // Sent items stay out of sight until their source answers again.
   const isHidden = (item: AttentionItem) => {
@@ -378,25 +456,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [preferPlate, setPreferPlate] = useState<string | null>(null);
   const plateKey = usePlateKey(actionable(decide).map((item) => item.key), decideEpoch, preferPlate);
 
-  // Owners: agent ids, named by their main session's identity when it has one.
-  const agentNames = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const session of sessions) {
-      const key = getSessionKey(session);
-      if (!key || !isTopLevelAgentSessionKey(key)) continue;
-      const id = getSessionAgentId(key);
-      if (id && session.identityName && !isPlaceholderIdentityName(session.identityName)) {
-        names.set(id, session.identityName.trim());
-      }
-    }
-    return names;
-  }, [sessions]);
-
-  const agents = useMemo(
-    () => buildAgents({ brief, sessions, agentStatus, busyState, agentNames, now }),
-    [brief, sessions, agentStatus, busyState, agentNames, now],
-  );
-  const working = agents.filter((line) => line.state !== 'idle').length;
+  const agents = board.agents;
+  const working = board.counts.working;
 
   // The box talks to the agent Chat opens by default: the first top-level agent, main first.
   const mainSession = useMemo(() => getTopLevelAgentSessions(sessions)[0], [sessions]);
@@ -425,7 +486,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       ? (knownName && !isPlaceholderIdentityName(knownName) ? knownName : item.ownerId)
       : undefined;
     return {
-      reason: reasonFor(item, now, ownerName),
+      reason: reasonFor(item, now),
       ownerName,
       hue: item.ownerId ? hueFor(item.ownerId) : undefined,
       // Nothing is "New" until the epoch has a real baseline.
@@ -524,7 +585,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     onCommit: (item, action) => announce(`${receiptText(action, item.title)}. Undo with u.`),
   };
 
-  const replyStore = useInlineReplies();
   const connecting = connectionState === 'connecting' || connectionState === 'reconnecting';
   const nameOfSession = useCallback((key: string) => {
     const id = getSessionAgentId(key);
@@ -583,19 +643,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const onRefresh = () => {
     setGate({ armed: true, baseline: polled, awaitSessions: false });
+    setStaleSummaries(summaries);
     setRefreshSignal((n) => n + 1);
     refresh();
   };
-
-  // What the brief holds against each session, for Today's chat rows.
-  const needsReply = useMemo(() => {
-    const out = new Map<string, string>();
-    for (const item of [...brief.decide, ...brief.blocked]) {
-      const key = item.detail.sessionKey;
-      if (key && !out.has(key)) out.set(key, KIND_WORD[item.kind]);
-    }
-    return out;
-  }, [brief]);
 
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
@@ -613,26 +664,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     markSeen([item]);
   };
 
-  // Summaries for the plate and every open row, read lazily. Asked again on Refresh, when an
-  // item's event changes, and when a reply in one of the sessions finishes.
+  // The plate's and every open row's session join the summaries request, and ask again when
+  // the item's event changes. Read in this render, asked from the next.
   const summaryEntries: string[] = [];
   for (const item of [plate, ...[...failing, ...rows, ...finishedItems, ...brief.seen.finished, ...seenFailing].filter((entry) => expanded.has(entry.key))]) {
     if (item?.detail.sessionKey) summaryEntries.push(`${item.detail.sessionKey}@${item.updatedAt}`);
   }
-  const summaryId = [...new Set(summaryEntries)].slice(0, MAX_SUMMARY_KEYS).join('\n');
-  const summaryKeys = useMemo(
-    () => (summaryId ? summaryId.split('\n').map((entry) => entry.slice(0, entry.lastIndexOf('@'))) : []),
-    [summaryId],
-  );
-  const repliesEnded = useSyncExternalStore(
-    replyStore.subscribe,
-    () => summaryKeys.map((key) => replyStore.get(key)?.endedAt ?? '').join('|'),
-  );
-  const summaries = useAttentionSummaries({
-    active: active && !showToday,
-    sessionKeys: summaryKeys,
-    signal: `${currentEpoch}|${summaryId}|${repliesEnded}`,
-  });
+  const nextItemSummaryId = [...new Set(summaryEntries)].slice(0, MAX_SUMMARY_KEYS).join('\n');
+  if (nextItemSummaryId !== itemSummaryId) setItemSummaryId(nextItemSummaryId);
   const summaryOf = (item: AttentionItem) => (item.detail.sessionKey ? summaries[item.detail.sessionKey] : undefined);
 
   // Keyboard: which item the keys act on, and whether its keycaps show.
@@ -824,7 +863,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const notes = (section: SectionId) => (
     <SectionNotes
-      sources={effectiveSources}
+      sources={boardSources}
       relevant={SECTION_SOURCES[section]}
       showOff={section === 'decide'}
       compact={compact}
@@ -833,7 +872,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   );
 
   const failingLive = actionable(failing);
-  const failingSection = (failing.length > 0 || seenFailing.length > 0 || hasNotes(effectiveSources, 'failing')) && (
+  const failingSection = (failing.length > 0 || seenFailing.length > 0 || hasNotes(boardSources, 'failing')) && (
     <Section
       id="attention-failing"
       title="Failing"
@@ -891,7 +930,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         {rowItems.length > 0 && renderRows(rowItems, { newKeys: decideNew }, { nav: true })}
       </div>
       {decide.length === 0 && (
-        <EmptyLine compact={compact} hidden={hasNotes(effectiveSources, 'decide')}>Nothing to decide.</EmptyLine>
+        <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'decide')}>Nothing waits on you.</EmptyLine>
       )}
     </Section>
   );
@@ -899,7 +938,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const allClearBlock = (
     <section aria-label="Nothing needs you" className="flex flex-col gap-1 border-y border-border py-4">
       <p className={cn('m-0 text-[1rem] text-foreground', compact && 'px-4')}>
-        <Clocked text={`Nothing needs you. Checked tasks, proposals and crons at ${checkedClock}.`} />
+        <Clocked text={`Nothing needs you. Checked tasks, proposals, crons and chats at ${checkedClock}.`} />
       </p>
       {/* Failures marked seen stay visible as a collapsed count; they are not gone. */}
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
@@ -912,7 +951,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       {agents.length > 0 ? (
         <AgentsStrip lines={agents} now={now} compact={compact} hueFor={hueFor} onOpen={onOpen} actions={actions} />
       ) : (
-        <EmptyLine compact={compact} hidden={hasNotes(effectiveSources, 'agents') || sessionsLoading}>No agents yet.</EmptyLine>
+        <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'agents') || sessionsLoading}>No agents yet.</EmptyLine>
       )}
     </Section>
   );
@@ -939,7 +978,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           </button>
         ) : (
           <span className="text-[0.8rem] text-muted-foreground">
-            {hasNotes(effectiveSources, 'finished') ? '' : 'Nothing new'}
+            {hasNotes(boardSources, 'finished') ? '' : 'Nothing new'}
           </span>
         )}
         <span className="flex-1" />
@@ -962,7 +1001,26 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // The heading counts what still waits: an item in its undo window, or sent and not yet
   // re-read, is not counted. Arrivals behind the pill are, since they are real.
   const counted = (items: AttentionItem[]) => items.filter((item) => !pendingOf(item) && !isHidden(item));
-  const { parts, text: headlineText } = headline({ ...brief, decide: counted(brief.decide), blocked: counted(brief.blocked) }, working);
+  const counts = {
+    failing: counted(board.lanes.failing).length,
+    waiting: counted(board.lanes.waiting).length,
+    working,
+  };
+  const { parts, text: headlineText } = headlineFor(counts, brief.allClear);
+  // The top bar says what the heading says while the board is on screen.
+  const fleet = active
+    ? { total: board.counts.agents, running: counts.working, waiting: counts.waiting, failed: counts.failing }
+    : null;
+  const fleetId = fleet ? `${fleet.total}:${fleet.running}:${fleet.waiting}:${fleet.failed}` : '';
+  useEffect(() => {
+    if (!fleetId) return;
+    const [total, running, waiting, failed] = fleetId.split(':').map(Number);
+    publishBoardFleet({ total, running, waiting, failed });
+  }, [fleetId]);
+  useEffect(() => {
+    if (!active) return;
+    return () => publishBoardFleet(null);
+  }, [active]);
   // Today shares the header row: its date takes the place of Now's counts.
   const todayHeadlineEl = (
     <h1 className={cn('m-0 min-w-0 flex-1 font-semibold leading-tight text-foreground', compact ? 'text-[1.133rem]' : 'text-[1.2rem]')}>
@@ -1078,7 +1136,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
                 sessions={sessions}
                 agentStatus={agentStatus}
                 busyState={busyState}
-                needsReply={needsReply}
+                board={board}
+                counts={counts}
+                summaries={summaries}
+                cronRuns={cronRuns}
+                onShowNow={() => setSegment('now')}
                 agentNames={agentNames}
                 replies={replies}
                 disconnectedSince={disconnectedSince}
@@ -1208,7 +1270,7 @@ function EmptyLine({ compact, hidden, children }: { compact: boolean; hidden: bo
 function hasNotes(sources: AttentionSources, section: SectionId): boolean {
   return SECTION_SOURCES[section].some((source) => {
     const status = statusOf(sources, source);
-    if (source === 'approvals' && status.state === 'off') return false;
+    if ((source === 'approvals' || source === 'asks') && status.state === 'off') return false;
     return status.state === 'loading' || status.state === 'error' || (section === 'decide' && status.state === 'off');
   });
 }

@@ -6,13 +6,16 @@
  * `NERVE_ATTENTION_SUMMARY_MODEL` (`provider/model`), or the thread's agent default when unset.
  *
  * Each thread is read with `chat.history` on every request; its fingerprint is the id of the
- * newest user or assistant text message. Every answer read from the history also says whose turn
- * it is: who spoke last, when, and whether the agent's last message asks the operator something
- * (see {@link asksOperator}). These are read fresh each time, never cached with the text. A
- * cached summary for that fingerprint is returned as is. Otherwise a generation is queued (one
- * per thread at a time, at most two at once) and the caller gets `pending` with the previous
- * text, if any, until it lands. A failed or timed-out generation is recorded and retried only
- * after a back-off, not on every poll.
+ * newest user or assistant text message. Every answer read from the history also says who spoke
+ * last and when; that is read fresh each time, never cached. The same model run that writes the
+ * summary also judges the ask: the question the agent's newest message puts to the operator, in
+ * one sentence, or none (see {@link buildPrompt} and {@link parseSummaryOutput}). Both are cached
+ * together under the fingerprint, and an answer is `judged` only when its cached entry is for the
+ * newest message, so a stale ask never stands for a new message. A cached summary for that
+ * fingerprint is returned as is. Otherwise a generation is queued (one per thread at a time, at
+ * most two at once) and the caller gets `pending` with the previous text, if any, until it lands.
+ * A failed or timed-out generation is recorded and retried only after a back-off, not on every
+ * poll.
  *
  * Ready summaries live in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
  * @module
@@ -33,8 +36,13 @@ export interface SummaryResult {
   lastSpeaker?: 'operator' | 'agent';
   /** When that message was written, in ms, when the history says. */
   lastAt?: number;
-  /** The newest text message is the agent's and asks the operator something. */
-  asksOperator?: boolean;
+  /**
+   * The summary and ask were written for the thread's newest message. Without it the text may be
+   * older than the thread, and no ask can be read from it.
+   */
+  judged?: boolean;
+  /** When judged and the agent spoke last: the question it put to the operator, in one sentence. */
+  ask?: string;
 }
 
 export type RpcCall = (
@@ -74,9 +82,12 @@ export const SUMMARY_CONCURRENCY = 2;
 export const SUMMARY_TARGET_CHARS = 450;
 export const SUMMARY_MAX_CHARS = 600;
 /** Bumped when the prompt changes, so summaries written under the old one are redone. */
-const SUMMARY_VERSION = 'v4';
+const SUMMARY_VERSION = 'v5';
 const HISTORY_TIMEOUT_MS = 10_000;
 const MESSAGE_MAX_CHARS = 500;
+/** The newest message is given whole up to this length (its end kept), since a question closes it. */
+const NEWEST_MAX_CHARS = 1_500;
+
 const TRANSCRIPT_MAX_CHARS = 6_000;
 const MAX_STORED = 200;
 
@@ -99,15 +110,16 @@ interface HistoryMessage {
 export interface Turn {
   lastSpeaker: 'operator' | 'agent';
   lastAt?: number;
-  asksOperator: boolean;
 }
 
 export interface Transcript {
   text: string;
   /** Changes when a new user or assistant text message arrives; tool-only activity does not. */
   fingerprint: string;
-  /** Whose turn it is, from the newest text message. */
+  /** Who spoke last, from the newest text message. */
   turn: Turn;
+  /** The newest text message, whole up to a cap with its end kept, for the ask. */
+  newest: string;
 }
 
 const TOOL_CALL_TYPES = new Set(['toolCall', 'tool_use', 'toolUse', 'functionCall']);
@@ -144,29 +156,6 @@ function timestampMs(value: HistoryMessage['timestamp']): number | undefined {
   return undefined;
 }
 
-/** Phrases that hand the turn to the operator even without a question mark. */
-const REQUEST_RE = /\b(let me know|please (confirm|review|approve|decide|choose|advise|check)|(should|shall) i\b|do you want|would you like|want me to|your call|up to you|waiting (for|on) (you|your)|need(s)? your (input|answer|approval|decision|go-ahead)|which (one|option) (do|would|should) you)/i;
-
-/**
- * Whether an agent message asks the operator something: one of its last three sentences ends
- * with a question mark, or its closing lines make an explicit request ("let me know", "should
- * I", "want me to"). Code, quotes and links are ignored, so a `?` inside them does not count.
- */
-export function asksOperator(text: string): boolean {
-  const prose = text
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`]*`/g, ' ')
-    .replace(/^\s*>.*$/gm, ' ')
-    .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!prose) return false;
-  const tail = prose.slice(-600);
-  const sentences = tail.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
-  if (sentences.slice(-3).some((sentence) => /\?["')\]]*$/.test(sentence))) return true;
-  return REQUEST_RE.test(sentences.slice(-3).join(' '));
-}
-
 function markerOf(message: HistoryMessage, index: number): string {
   const meta = message.__openclaw;
   if (meta?.id) return meta.id;
@@ -184,7 +173,7 @@ export function buildTranscript(messages: unknown): Transcript | null {
   if (!Array.isArray(messages)) return null;
   const lines: string[] = [];
   let pendingTools: string[] = [];
-  let lastText: { marker: string; length: number; turn: Turn } | null = null;
+  let lastText: { marker: string; length: number; turn: Turn; raw: string } | null = null;
 
   const flushTools = () => {
     if (pendingTools.length === 0) return;
@@ -208,13 +197,13 @@ export function buildTranscript(messages: unknown): Transcript | null {
     lastText = {
       marker: markerOf(message, index),
       length: text.length,
-      // Read from the whole message: the question usually closes it, past the transcript cut.
-      turn: { lastSpeaker: agent ? 'agent' : 'operator', lastAt: timestampMs(message.timestamp), asksOperator: agent && asksOperator(raw) },
+      turn: { lastSpeaker: agent ? 'agent' : 'operator', lastAt: timestampMs(message.timestamp) },
+      raw,
     };
   });
   flushTools();
 
-  const newest = lastText as { marker: string; length: number; turn: Turn } | null;
+  const newest = lastText as { marker: string; length: number; turn: Turn; raw: string } | null;
   if (!newest) return null;
 
   // Keep the newest lines that fit.
@@ -226,25 +215,95 @@ export function buildTranscript(messages: unknown): Transcript | null {
     kept.unshift(line);
     size += line.length + 1;
   }
-  const turn: Turn = { lastSpeaker: newest.turn.lastSpeaker, asksOperator: newest.turn.asksOperator };
+  const turn: Turn = { lastSpeaker: newest.turn.lastSpeaker };
   if (newest.turn.lastAt !== undefined) turn.lastAt = newest.turn.lastAt;
-  return { text: kept.join('\n'), fingerprint: `${SUMMARY_VERSION}:${newest.marker}:${newest.length}`, turn };
+  // Read from the whole message: the question usually closes it, past the transcript's cut.
+  const flat = newest.raw.replace(/\s+/g, ' ').trim();
+  const whole = flat.length > NEWEST_MAX_CHARS ? `...${flat.slice(-NEWEST_MAX_CHARS).trimStart()}` : flat;
+  return { text: kept.join('\n'), fingerprint: `${SUMMARY_VERSION}:${newest.marker}:${newest.length}`, turn, newest: whole };
 }
 
 // ── Model run ────────────────────────────────────────────────────────
 
-export function buildPrompt(transcript: string): string {
-  return [
-    'You summarize an agent chat thread for its operator, who has not read it.',
-    `Write a complete summary in at most ${SUMMARY_TARGET_CHARS} characters, as two to four plain sentences: what was asked, what the agent did, and where it stands now, including anything waiting on the operator.`,
+/**
+ * One run, two parts: the summary, and the ask the agent's newest message puts to the operator.
+ * The format is two labelled lines so a cheap model keeps to it; {@link parseSummaryOutput}
+ * tolerates deviations. `newest` is the newest text message, given whole; the ask is judged only
+ * when it is the agent's.
+ */
+export function buildPrompt(transcript: string, newest?: { speaker: 'operator' | 'agent'; text: string }): string {
+  const lines = [
+    'You read an agent chat thread for its operator, who has not read it, and answer in two labelled parts.',
+    '',
+    `SUMMARY: two to four plain sentences, at most ${SUMMARY_TARGET_CHARS} characters in all: what was asked, what the agent did, and where it stands now.`,
     'The first sentence is shown alone in a list, so it must stand on its own: say what happened and where it stands.',
     'Lead with the substance. Never open with framing such as "The thread", "This thread", "The task was", "The conversation" or "The operator asked"; write like a colleague\'s status note (for example: "Opened a private repo for the reporter and closed the Kanban task.").',
-    'Every sentence must be finished; fit the limit by choosing what matters, not by trailing off.',
-    'No markdown, no lists, no preamble, and do not quote the transcript.',
+    'Every sentence must be finished; fit the limit by choosing what matters, not by trailing off. No markdown, no lists, and do not quote the transcript.',
     '',
-    'Transcript, oldest first:',
+    'ASK: the question the agent\'s newest message puts to the operator, as one sentence in the agent\'s voice, speaking to the operator as "you": its own words when the question is one sentence, else a tight paraphrase that keeps what must be answered. A request for a decision, a yes or no, a choice or missing information counts even without a question mark.',
+    'Write NONE when the newest message only reports, informs or says what the agent will do next, when it offers help only in passing ("let me know if you need anything"), when its question is rhetorical, or when the newest message is not the agent\'s.',
+    '',
+    'Answer with exactly these two lines and nothing else:',
+    'SUMMARY: <the summary>',
+    'ASK: <one sentence, or NONE>',
+    '',
+    'Transcript, oldest first ("User" is whoever wrote to the agent; "Agent" is the agent):',
     transcript,
-  ].join('\n');
+  ];
+  if (newest) {
+    lines.push('', newest.speaker === 'agent' ? 'Newest message, from the agent, whole:' : 'Newest message, from the user, so the ask is NONE:', newest.text);
+  }
+  return lines.join('\n');
+}
+
+const NONE_RE = /^(none|no|n\/a|nothing|-+|no question|no ask)\.?$/i;
+const LABEL_RE = /^[\s*_#>`"']*(summary|ask)[\s*_`"']*:\s*/i;
+
+/** A label line: `SUMMARY:` or `ASK:`, with any markdown a model wraps around it. */
+function labelOf(line: string): { label: 'summary' | 'ask'; rest: string } | null {
+  const match = LABEL_RE.exec(line);
+  if (!match) return null;
+  return { label: match[1].toLowerCase() as 'summary' | 'ask', rest: line.slice(match[0].length) };
+}
+
+/** One sentence for a row, whole: quotes and markdown off, dashes made commas. */
+export function cleanAsk(raw: string): string | undefined {
+  const text = stripMarks(raw)
+    .replace(/\s*[\u2013\u2014]\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^["'\u201c\u2018]+|["'\u201d\u2019]+$/g, '')
+    .trim();
+  if (!text || NONE_RE.test(text)) return undefined;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * The run's two parts. Lines under `SUMMARY:` are the summary and lines under `ASK:` the ask; a
+ * reply with no labels at all is read as a summary with no ask, and an `ASK:` line with nothing
+ * usable, or NONE, is no ask. A reply that is only an ask has no summary.
+ */
+export function parseSummaryOutput(raw: string): { summary: string; ask?: string } {
+  const parts: Record<'summary' | 'ask', string[]> = { summary: [], ask: [] };
+  let current: 'summary' | 'ask' | null = null;
+  let labelled = false;
+  const loose: string[] = [];
+  for (const line of raw.replace(/```[a-z]*\n?/gi, '').split(/\r?\n/)) {
+    const label = labelOf(line);
+    if (label) {
+      labelled = true;
+      current = label.label;
+      if (label.rest.trim()) parts[current].push(label.rest);
+      continue;
+    }
+    if (current) parts[current].push(line);
+    else loose.push(line);
+  }
+  if (!labelled) return { summary: cleanSummary(raw) };
+  // Text before the first label is taken as summary when the summary label is missing.
+  const summaryText = parts.summary.length > 0 ? parts.summary.join(' ') : loose.join(' ');
+  const ask = parts.ask.length > 0 ? cleanAsk(parts.ask.join(' ')) : undefined;
+  return { summary: cleanSummary(summaryText), ...(ask ? { ask } : {}) };
 }
 
 /** `provider/model` split at the first slash; anything else means no override. */
@@ -305,11 +364,20 @@ export function readAgentOutput(response: unknown): string {
     .join('\n');
 }
 
+/**
+ * Markdown marks off: emphasis, code ticks, heading and quote marks at a line's start. A `#`
+ * inside a line ("PR #460") and underscores inside names (`snake_case`) stay.
+ */
+function stripMarks(text: string): string {
+  return text
+    .replace(/[*`]+/g, '')
+    .replace(/(^|\s)_+|_+(?=\s|[.,;:!?]|$)/g, '$1')
+    .replace(/^[ \t]*(?:#+|>+)[ \t]*/gm, '');
+}
+
 /** Plain text for the card: markdown marks and labels removed, dashes made commas, length capped. */
 export function cleanSummary(raw: string, maxChars = SUMMARY_MAX_CHARS): string {
-  let text = raw
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/[*_`#>]+/g, '')
+  let text = stripMarks(raw.replace(/```[\s\S]*?```/g, ' '))
     .replace(/^\s*(summary|what happened)\s*:\s*/i, '')
     .replace(/\s*[–—]\s*/g, ', ')
     .replace(/\s+/g, ' ')
@@ -329,17 +397,16 @@ export function cleanSummary(raw: string, maxChars = SUMMARY_MAX_CHARS): string 
 }
 
 /**
- * One one-shot model run as `sessionKey`'s agent, raced against `timeoutMs`: the cleaned text,
- * or a thrown error for a failed, empty or timed-out run.
+ * One one-shot model run as `sessionKey`'s agent, raced against `timeoutMs`: the model's raw
+ * text, or a thrown error for a failed or timed-out run.
  */
-export async function runOneShot(
+export async function runModel(
   rpc: RpcCall,
-  { sessionKey, prompt, modelRef, timeoutMs, maxChars = SUMMARY_MAX_CHARS, what = 'Summary' }: {
+  { sessionKey, prompt, modelRef, timeoutMs, what = 'Summary' }: {
     sessionKey: string;
     prompt: string;
     modelRef: string | undefined;
     timeoutMs: number;
-    maxChars?: number;
     what?: string;
   },
 ): Promise<string> {
@@ -353,12 +420,27 @@ export async function runOneShot(
       rpc('agent', params, timeoutMs + 5_000, { expectFinal: true }),
       timeout,
     ]);
-    const text = cleanSummary(readAgentOutput(response), maxChars);
-    if (!text) throw new Error('The model returned no text');
-    return text;
+    return readAgentOutput(response);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** {@link runModel}, cleaned to plain text; an empty answer is an error. */
+export async function runOneShot(
+  rpc: RpcCall,
+  options: {
+    sessionKey: string;
+    prompt: string;
+    modelRef: string | undefined;
+    timeoutMs: number;
+    maxChars?: number;
+    what?: string;
+  },
+): Promise<string> {
+  const text = cleanSummary(await runModel(rpc, options), options.maxChars ?? SUMMARY_MAX_CHARS);
+  if (!text) throw new Error('The model returned no text');
+  return text;
 }
 
 // ── Service ──────────────────────────────────────────────────────────
@@ -366,6 +448,8 @@ export async function runOneShot(
 interface CacheEntry {
   fingerprint: string;
   text: string;
+  /** The ask judged with the text, for the same fingerprint; absent for none. */
+  ask?: string;
   updatedAt: number;
 }
 
@@ -377,7 +461,7 @@ interface ErrorEntry {
 interface Job {
   sessionKey: string;
   fingerprint: string;
-  transcript: string;
+  prompt: string;
 }
 
 export function defaultSummariesPath(): string {
@@ -414,7 +498,12 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
           const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { entries?: Record<string, CacheEntry> };
           for (const [key, entry] of Object.entries(raw.entries ?? {})) {
             if (entry && typeof entry.fingerprint === 'string' && typeof entry.text === 'string' && typeof entry.updatedAt === 'number') {
-              cache.set(key, entry);
+              cache.set(key, {
+                fingerprint: entry.fingerprint,
+                text: entry.text,
+                updatedAt: entry.updatedAt,
+                ...(typeof entry.ask === 'string' && entry.ask ? { ask: entry.ask } : {}),
+              });
             }
           }
         } catch {
@@ -451,20 +540,21 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
     for (const resolve of waiters) resolve();
   };
 
-  const generate = (job: Job): Promise<string> => runOneShot(rpc, {
-    sessionKey: job.sessionKey,
-    prompt: buildPrompt(job.transcript),
-    modelRef: model(),
-    timeoutMs,
-  });
+  /** The summary and the ask from one run; a run with no summary is a failure. */
+  const generate = async (job: Job): Promise<{ text: string; ask?: string }> => {
+    const raw = await runModel(rpc, { sessionKey: job.sessionKey, prompt: job.prompt, modelRef: model(), timeoutMs });
+    const { summary, ask } = parseSummaryOutput(raw);
+    if (!summary) throw new Error('The model returned no summary');
+    return { text: summary, ...(ask ? { ask } : {}) };
+  };
 
   const pump = () => {
     while (running < concurrency && queue.length > 0) {
       const job = queue.shift()!;
       running += 1;
       void generate(job)
-        .then((text) => {
-          cache.set(job.sessionKey, { fingerprint: job.fingerprint, text, updatedAt: now() });
+        .then(({ text, ask }) => {
+          cache.set(job.sessionKey, { fingerprint: job.fingerprint, text, ...(ask ? { ask } : {}), updatedAt: now() });
           errors.delete(job.sessionKey);
           persist();
         })
@@ -494,9 +584,13 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
       return cached ? { status: 'ready', ...previous } : { status: 'error' };
     }
     if (!transcript) return { status: 'empty' };
-    // Whose turn it is comes from this read, whatever the state of the text.
+    // Who spoke last comes from this read, whatever the state of the text.
     const known = { ...previous, ...transcript.turn };
-    if (cached?.fingerprint === transcript.fingerprint) return { status: 'ready', ...known };
+    if (cached?.fingerprint === transcript.fingerprint) {
+      // The ask is the agent's question to the operator, so only an agent's newest message has one.
+      const ask = transcript.turn.lastSpeaker === 'agent' ? cached.ask : undefined;
+      return { status: 'ready', ...known, judged: true, ...(ask ? { ask } : {}) };
+    }
     if (inFlight.has(sessionKey)) return { status: 'pending', ...known };
 
     const failed = errors.get(sessionKey);
@@ -505,7 +599,11 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
     if (cached && now() - cached.updatedAt < minIntervalMs) return { status: 'pending', ...known };
 
     inFlight.add(sessionKey);
-    queue.push({ sessionKey, fingerprint: transcript.fingerprint, transcript: transcript.text });
+    queue.push({
+      sessionKey,
+      fingerprint: transcript.fingerprint,
+      prompt: buildPrompt(transcript.text, { speaker: transcript.turn.lastSpeaker, text: transcript.newest }),
+    });
     pump();
     return { status: 'pending', ...known };
   };

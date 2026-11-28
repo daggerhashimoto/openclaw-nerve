@@ -4,7 +4,7 @@ import { nameHueStyle } from '@/lib/agentColors';
 import { timeAgo } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 import { kindWord } from './briefCopy';
-import { freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
+import { decidingLine, freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
 import { ActionButton, ActionError, ActionStrip, StopConfirm } from './AttentionActions';
 import { CommandBlock, Evidence, ItemDetail, WhatHappened } from './AttentionCard';
 import { variantClass } from './actionStyles';
@@ -63,7 +63,7 @@ export function MarkItemSeenButton({
   );
 }
 
-/** The line under a row's title: the failure in one line, or agent, age and kind. */
+/** The line under a row's title: the failure in one line, or agent, age and kind, and its one measure. */
 function MetaLine({ item, view, now, open }: { item: AttentionItem; view: ItemView; now: number; open: boolean }) {
   const stale = freshnessNote(item);
   // An open row shows the whole error below, so the line under the title says when instead.
@@ -71,8 +71,17 @@ function MetaLine({ item, view, now, open }: { item: AttentionItem; view: ItemVi
     if (item.detail.error) return <ItemDetail item={item} />;
   }
   const age = timeAgo(item.updatedAt, now);
+  const ageWords = age === 'now' ? 'just now' : age;
+  // An agent's question is titled with its name already: the line says where and when.
+  if (item.kind === 'ask') {
+    return (
+      <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">
+        <Clocked text={[item.detail.chatName, ageWords].filter(Boolean).join(' · ')} />
+      </span>
+    );
+  }
   const reasonFirst = item.kind === 'cron-recovered' || item.kind === 'cron-failed' || item.kind === 'session-failed' || item.kind === 'task-failed';
-  const parts = reasonFirst ? [view.reason] : [age === 'now' ? 'just now' : age, kindWord(item)];
+  const parts = reasonFirst ? [view.reason] : [ageWords, kindWord(item)];
   return (
     <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">
       {view.ownerName && (
@@ -84,6 +93,7 @@ function MetaLine({ item, view, now, open }: { item: AttentionItem; view: ItemVi
         </>
       )}
       <Clocked text={parts.join(' · ')} />
+      {item.detail.measure && <span className="font-mono tabular text-foreground">{` · ${item.detail.measure}`}</span>}
       {stale && <span className="text-foreground">{` · ${stale}`}</span>}
     </span>
   );
@@ -114,9 +124,12 @@ export interface AttentionRowProps {
 }
 
 /**
- * One item as a two-line row: title, then agent, age and kind (or the failure in one line), with
- * its main action as an outline button. Clicking the row opens it in place (what happened, the
- * evidence, every action, Reply and an explicit Open); only Open navigates away.
+ * One item as a row: its title, the line its decision rests on (an agent's question, an update's
+ * changes, the deciding sentence) shown whole, then agent, age, kind and one measure (or the
+ * failure in one line). Its main action is an outline button that keeps its slot at the right
+ * whether the row is open or not; for an agent's question that is Reply. Clicking the row opens
+ * it in place (the evidence whole, what happened, the other actions and an explicit Open); only
+ * Open navigates away.
  */
 export function AttentionRow({
   item,
@@ -144,6 +157,9 @@ export function AttentionRow({
   const hidePrimary = item.kind === 'approval' && item.detail.command !== item.title;
   const target = item.open;
   const detailId = `attention-row-${item.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const replyMain = item.kind === 'ask' && reply.enabled;
+  // Open, the row shows the evidence whole, so the line goes; an agent's question stays.
+  const line = open && item.kind !== 'ask' ? undefined : decidingLine(item);
 
   const hints = useHints(nav ? item.key : undefined) && !compact;
 
@@ -155,6 +171,7 @@ export function AttentionRow({
     markSeen: onMarkSeen ? () => onMarkSeen(item) : undefined,
     reply,
     hidePrimary,
+    replyIsMain: replyMain,
   }));
 
   const openButton = target && (
@@ -194,13 +211,24 @@ export function AttentionRow({
             <span className="flex min-w-0 items-center gap-2">
               <span
                 data-testid="attention-row-title"
-                // Phones give the title two lines; the desk keeps one.
-                className={cn('min-w-0 flex-1 text-foreground', compact ? 'line-clamp-2 text-[1rem] leading-snug' : 'truncate text-[0.867rem]', item.kind === 'approval' && 'font-mono text-[0.8rem]')}
+                // Phones give the title two lines; the desk keeps one. A question is titled with its agent's name.
+                className={cn(
+                  'min-w-0 flex-1',
+                  compact ? 'line-clamp-2 text-[1rem] leading-snug' : 'truncate text-[0.867rem]',
+                  item.kind === 'approval' && 'font-mono text-[0.8rem]',
+                  item.kind === 'ask' ? cn('font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground') : 'text-foreground',
+                )}
+                style={item.kind === 'ask' ? nameHueStyle(view.hue) : undefined}
               >
                 {item.title}
               </span>
               {view.isNew && <NewTag />}
             </span>
+            {line && (
+              <span data-testid="attention-row-text" className={cn('min-w-0 leading-snug text-foreground', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')}>
+                {line}
+              </span>
+            )}
             <MetaLine item={item} view={view} now={now} open={open} />
           </span>
           {/* The whole row opens on a phone, so the chevron gives its width back to the title. */}
@@ -212,9 +240,13 @@ export function AttentionRow({
             />
           )}
         </button>
-        {primary && !confirmingStop && !open && !hidePrimary && (
+        {/* The main action keeps this slot open or closed; Allow waits for the open row's full command. */}
+        {primary && !confirmingStop && !(hidePrimary && !open) && (
           <ActionButton state={state} action={primary} variant="outline" compact={compact} />
         )}
+        {replyMain && reply.button(compact, hints, 'outline', () => {
+          if (!open) onToggle(item);
+        })}
         {failing && !open && !compact && openButton}
         {onMarkSeen && markSeenPlacement === 'row' && !open && (
           <MarkItemSeenButton item={item} compact={compact} onMarkSeen={onMarkSeen} reveal={!compact && !hints} hint={hints} />
@@ -229,14 +261,15 @@ export function AttentionRow({
         >
           {item.kind === 'approval' && <CommandBlock item={item} />}
           <ItemDetail item={item} full />
-          <WhatHappened summary={summary} />
           <Evidence item={item} compact={compact} onOpen={onOpen} />
+          <WhatHappened summary={summary} />
           <ActionStrip
             state={state}
             compact={compact}
+            omitPrimary
             extra={(
               <>
-                {reply.button(compact, hints)}
+                {!replyMain && reply.button(compact, hints)}
                 {openButton}
               </>
             )}

@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+import type { KanbanTask } from '@/features/kanban/types';
+import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import type { Session } from '@/types';
+import { buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
+import { headlineFor } from './briefCopy';
+import type { ThreadSummary } from './useAttentionSummaries';
+
+const NOW = new Date(2026, 10, 28, 15, 0).getTime();
+const at = (h: number, m = 0) => new Date(2026, 10, 28, h, m).getTime();
+const HOUR = 3_600_000;
+
+const LIVE = { state: 'live' as const, checkedAt: NOW };
+
+function input(overrides: Partial<BoardInput> = {}): BoardInput {
+  return {
+    now: NOW,
+    lastLook: null,
+    seen: new Set(),
+    tasks: [],
+    proposals: [],
+    crons: [],
+    sessions: [],
+    agentStatus: {},
+    busyState: {},
+    sources: { tasks: LIVE, proposals: LIVE, crons: LIVE, sessions: LIVE },
+    summaries: {},
+    agentNames: new Map([['main', 'Kim'], ['linus', 'Linus'], ['lifestyle', 'Tuna']]),
+    ...overrides,
+  };
+}
+
+function review(overrides: Partial<KanbanTask> = {}): KanbanTask {
+  return {
+    id: 'r1',
+    title: 'Fix the flaky retry test',
+    status: 'review',
+    priority: 'normal',
+    assignee: 'agent:main',
+    createdBy: 'operator',
+    createdAt: at(8),
+    updatedAt: at(13),
+    version: 1,
+    labels: [],
+    columnOrder: 0,
+    feedback: [],
+    result: 'Patched the retry backoff. All 212 tests passed on CI.',
+    resultAt: at(13),
+    ...overrides,
+  };
+}
+
+const asked = (ask: string, lastAt = at(14)): ThreadSummary => ({ status: 'ready', text: 'Did the work.', lastSpeaker: 'agent', lastAt, judged: true, ask });
+
+const LINUS: Session = { key: 'agent:linus:main', updatedAt: at(14, 30) };
+const LINUS_RUN_A: Session = { key: 'agent:linus:subagent:a', spawnedBy: 'agent:linus:main', status: 'running', updatedAt: at(14, 20) };
+const LINUS_RUN_B: Session = { key: 'agent:linus:subagent:b', spawnedBy: 'agent:linus:main', status: 'done', endedAt: at(14), updatedAt: at(14) };
+const TUNA: Session = { key: 'agent:lifestyle:telegram:tuna:direct:42', channel: 'telegram', updatedAt: at(12, 40) };
+
+describe('buildBoard: one waiting signal', () => {
+  it('a chat waits only when its newest message is the agent\'s and the model returned an ask', () => {
+    const board = buildBoard(input({
+      sessions: [TUNA, { key: 'agent:main:main', updatedAt: at(14) }, { key: 'agent:linus:main', updatedAt: at(13) }],
+      summaries: {
+        [TUNA.key]: asked('What is this place near the park, and should I label it?', at(12, 40)),
+        'agent:main:main': { status: 'ready', text: 'Shipped it.', lastSpeaker: 'agent', judged: true },
+        // The operator spoke last: whatever the old text said, nothing waits.
+        'agent:linus:main': { status: 'ready', text: 'Asked whether to merge.', lastSpeaker: 'operator', judged: true },
+      },
+    }));
+    expect(board.lanes.waiting.map((item) => [item.kind, item.title, item.detail.ask])).toEqual([
+      ['ask', 'Tuna', 'What is this place near the park, and should I label it?'],
+    ]);
+    const tuna = board.lanes.waiting[0];
+    expect(tuna).toMatchObject({
+      key: `asks:${TUNA.key}:ask:${at(12, 40)}`,
+      source: 'asks',
+      ownerId: 'lifestyle',
+      open: { type: 'session', key: TUNA.key },
+      detail: { sessionKey: TUNA.key, chatName: 'Tuna on telegram' },
+    });
+    expect(board.chats.get(TUNA.key)).toEqual({ lane: 'waiting', ask: 'What is this place near the park, and should I label it?' });
+    expect(board.chats.get('agent:main:main')).toBeUndefined();
+    expect(board.counts.waiting).toBe(1);
+  });
+
+  it('a new question from the same chat is a new item', () => {
+    const first = buildBoard(input({ sessions: [TUNA], summaries: { [TUNA.key]: asked('Label it?', at(12)) } }));
+    const second = buildBoard(input({ sessions: [TUNA], summaries: { [TUNA.key]: asked('And this one?', at(12, 40)) } }));
+    expect(first.lanes.waiting[0].key).not.toBe(second.lanes.waiting[0].key);
+  });
+
+  it('a parent with a working subagent is working, not waiting, even when its summary asks', () => {
+    const board = buildBoard(input({
+      sessions: [LINUS, LINUS_RUN_A, LINUS_RUN_B],
+      summaries: { [LINUS.key]: asked('Should I switch the voice setting once the branch is ready, or wait for your review?') },
+    }));
+    expect(board.lanes.waiting).toEqual([]);
+    expect(board.chats.get(LINUS.key)).toEqual({ lane: 'working' });
+    expect(board.chats.get(LINUS_RUN_A.key)).toEqual({ lane: 'working' });
+    expect(board.chats.get(LINUS_RUN_B.key)).toBeUndefined();
+    expect(board.counts).toMatchObject({ waiting: 0, working: 1 });
+    // Once both runs end, the same ask makes it wait.
+    const after = buildBoard(input({
+      sessions: [LINUS, { ...LINUS_RUN_A, status: 'done', endedAt: at(14, 40) }, LINUS_RUN_B],
+      summaries: { [LINUS.key]: asked('Should I open the PRs?') },
+    }));
+    expect(after.chats.get(LINUS.key)).toEqual({ lane: 'waiting', ask: 'Should I open the PRs?' });
+  });
+
+  it('a subagent\'s thread never waits on the operator: its user is the agent that spawned it', () => {
+    const run: Session = { key: 'agent:main:subagent:x', spawnedBy: 'agent:main:main', status: 'done', endedAt: at(14), updatedAt: at(14) };
+    const board = buildBoard(input({
+      sessions: [{ key: 'agent:main:main', updatedAt: at(14, 10) }, run],
+      summaries: { [run.key]: asked('Want me to also bump the timeout?') },
+    }));
+    expect(board.lanes.waiting).toEqual([]);
+    expect(board.chats.get(run.key)).toBeUndefined();
+  });
+
+  it('decisions wait too, approvals first, then asks and reviews by age', () => {
+    const board = buildBoard(input({
+      tasks: [review({ updatedAt: at(10), resultAt: at(10) })],
+      approvals: [{ id: 'a1', command: 'rm -rf build', agentId: 'main', sessionKey: 'agent:main:main', decisions: ['allow-once', 'deny'], createdAt: at(14, 50) }],
+      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE, sessions: LIVE, approvals: LIVE },
+      sessions: [TUNA, { key: 'agent:main:main', updatedAt: at(14, 50), status: 'running' }],
+      summaries: { [TUNA.key]: asked('Label it?', at(12, 40)) },
+    }));
+    expect(board.lanes.waiting.map((item) => item.kind)).toEqual(['approval', 'review', 'ask']);
+    // The chat an approval holds waits on the operator, even while its run is held open.
+    expect(board.chats.get('agent:main:main')).toEqual({ lane: 'waiting', why: 'Approval' });
+    expect(board.counts.waiting).toBe(3);
+  });
+});
+
+describe('buildBoard: lanes and counts', () => {
+  it('puts everything in one lane by its light, and counts agents, not sessions', () => {
+    const failingCron: CronJob = { id: 'c1', name: 'location-watch', enabled: true, scheduleKind: 'cron', payloadKind: 'agentTurn', lastStatus: 'error', lastRun: new Date(at(14, 42)).toISOString(), lastError: 'model timeout' };
+    const board = buildBoard(input({
+      crons: [failingCron],
+      tasks: [review()],
+      sessions: [LINUS, LINUS_RUN_A, { key: 'agent:main:main', updatedAt: at(9) }, { key: 'agent:main:subagent:old', spawnedBy: 'agent:main:main', status: 'done', updatedAt: at(9) }, TUNA, { key: 'agent:lifestyle:main', updatedAt: at(8) }],
+      summaries: { [TUNA.key]: asked('Label it?') },
+    }));
+    expect(board.lanes.failing.map((item) => item.kind)).toEqual(['cron-failed']);
+    expect(board.lanes.waiting.map((item) => item.kind).sort()).toEqual(['ask', 'review']);
+    expect(board.lanes.working.map((item) => item.kind)).toEqual(['session-running']);
+    expect(board.counts).toEqual({ failing: 1, waiting: 2, working: 1, agents: 3 });
+    expect(new Set(board.entries.map((entry) => entry.lane))).toEqual(new Set(['failing', 'waiting', 'working']));
+    expect(board.entries.find((entry) => entry.lane === 'working')).toMatchObject({ agentId: 'linus', sessionKey: LINUS_RUN_A.key, parentKey: LINUS.key });
+    expect(headlineFor(board.counts, board.brief.allClear).text).toBe('1 failing · 2 waiting on you · 1 working');
+  });
+
+  it('carries a review\'s result as its evidence, with one measure', () => {
+    const board = buildBoard(input({ tasks: [review({ result: 'Opened PR #460 with the fix. Checks are green.' })] }));
+    expect(board.lanes.waiting[0].detail).toMatchObject({ evidence: 'Opened PR #460 with the fix. Checks are green.', measure: 'PR #460' });
+  });
+});
+
+describe('buildBoard: the asks source and the all-clear', () => {
+  const quiet = (summaries: Record<string, ThreadSummary>) => buildBoard(input({ sessions: [TUNA], summaries }));
+
+  it('holds the all-clear while a chat\'s summary has not answered or is being written', () => {
+    expect(quiet({}).brief.sources.asks).toEqual({ state: 'loading' });
+    expect(quiet({}).brief.allClear).toBe(false);
+    expect(quiet({ [TUNA.key]: { status: 'pending', text: 'Old text.', lastSpeaker: 'agent' } }).brief.allClear).toBe(false);
+  });
+
+  it('says the chats could not be read when a summary errored, and still holds the all-clear', () => {
+    const board = quiet({ [TUNA.key]: { status: 'error' } });
+    expect(board.brief.sources.asks).toEqual({ state: 'error' });
+    expect(board.brief.allClear).toBe(false);
+    // Stale text kept through a back-off is not a judgement either.
+    expect(quiet({ [TUNA.key]: { status: 'ready', text: 'Old.', lastSpeaker: 'agent' } }).brief.sources.asks).toEqual({ state: 'error' });
+  });
+
+  it('is clear once every chat is judged, empty, or last spoken to by the operator', () => {
+    expect(quiet({ [TUNA.key]: { status: 'ready', text: 'Told the weather.', lastSpeaker: 'agent', judged: true } }).brief.allClear).toBe(true);
+    expect(quiet({ [TUNA.key]: { status: 'empty' } }).brief.allClear).toBe(true);
+    expect(quiet({ [TUNA.key]: { status: 'pending', lastSpeaker: 'operator' } }).brief.allClear).toBe(true);
+  });
+
+  it('needs no summary for a chat that is working, spawned, or from before today', () => {
+    const board = buildBoard(input({
+      sessions: [LINUS, LINUS_RUN_A, { key: 'agent:main:main', updatedAt: at(9) - 24 * HOUR }],
+    }));
+    expect(board.brief.sources.asks?.state).toBe('live');
+  });
+
+  it('follows the sessions while they load', () => {
+    const board = buildBoard(input({ sources: { tasks: LIVE, proposals: LIVE, crons: LIVE, sessions: { state: 'loading' } } }));
+    expect(board.brief.sources.asks).toEqual({ state: 'loading' });
+  });
+
+  it('lists today\'s chats for the summaries, never crons or summary runs', () => {
+    expect(chatKeysToday([
+      TUNA,
+      { key: 'agent:main:cron:job', updatedAt: at(14) },
+      { key: 'agent:main:explicit:model-run-1', updatedAt: at(14) },
+      { key: 'agent:main:main', updatedAt: at(9) - 24 * HOUR },
+    ], NOW)).toEqual([TUNA.key]);
+  });
+});

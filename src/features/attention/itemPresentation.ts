@@ -2,9 +2,11 @@
 
 import type { PaneState } from '@/lib/paneState';
 import type { AttentionItem, AttentionKind } from './types';
+import { firstSentence } from './today/buildDay';
 
 export const KIND_WORD: Record<AttentionKind, string> = {
   approval: 'Approval',
+  ask: 'Question',
   review: 'Review',
   proposal: 'Proposal',
   'task-failed': 'Run failed',
@@ -21,6 +23,7 @@ export const KIND_WORD: Record<AttentionKind, string> = {
 export function paneFor(kind: AttentionKind): { state: PaneState; label: string } {
   switch (kind) {
     case 'approval':
+    case 'ask':
     case 'review':
     case 'proposal':
       return { state: 'operator', label: 'Waiting on you' };
@@ -66,4 +69,15 @@ export interface ItemView {
   ownerName?: string;
   hue?: string;
   isNew: boolean;
+}
+
+/**
+ * The deciding line a row shows under its title, whole: the agent's question, an update's
+ * changes, else the first sentence of what the decision rests on.
+ */
+export function decidingLine(item: AttentionItem): string | undefined {
+  const { ask, changes, evidence } = item.detail;
+  if (item.kind === 'ask') return ask;
+  if (changes && changes.length > 0) return changes.join(', ');
+  return evidence ? firstSentence(evidence) : undefined;
 }

@@ -6,6 +6,7 @@ import {
   formatDayClock,
   gapSentences,
   headline,
+  kindWord,
   NOT_CONNECTED,
   reasonFor,
 } from './briefCopy';
@@ -119,12 +120,12 @@ describe('formatDayClock', () => {
 });
 
 describe('headline', () => {
-  it('counts failing, to decide and working, naming only counts above zero', () => {
+  it('counts failing, waiting on you and working, naming only counts above zero', () => {
     expect(headline(brief({
       decide: many(5),
       blocked: many(2, { kind: 'task-failed', section: 'blocked' }),
-    }), 3).text).toBe('2 failing · 5 to decide · 3 working');
-    expect(headline(brief({ decide: many(1) }), 0).text).toBe('1 to decide');
+    }), 3).text).toBe('2 failing · 5 waiting on you · 3 working');
+    expect(headline(brief({ decide: many(1) }), 0).text).toBe('1 waiting on you');
     expect(headline(brief({ decide: many(1) }), 2).parts.map((part) => part.tone)).toEqual(['operator', 'live']);
   });
 
@@ -187,17 +188,19 @@ describe('checkedAt', () => {
 });
 
 describe('reasonFor', () => {
-  it('review: age and who says it is done', () => {
-    expect(reasonFor(item({ updatedAt: NOW - HOUR }), NOW, 'Kim')).toBe('Ready 1h ago · Kim says done');
-    expect(reasonFor(item({ updatedAt: NOW - 2 * HOUR }), NOW, 'Kim')).toBe('Ready 2h ago · Kim says done');
-    expect(reasonFor(item({ updatedAt: NOW - 20_000 }), NOW, 'Kim')).toBe('Ready just now · Kim says done');
-    expect(reasonFor(item({ updatedAt: NOW - 2 * HOUR }), NOW)).toBe('Ready 2h ago · Waiting for your review');
+  it('review: its age; the agent is named beside it already', () => {
+    expect(reasonFor(item({ updatedAt: NOW - HOUR }), NOW)).toBe('Ready 1h ago');
+    expect(reasonFor(item({ updatedAt: NOW - 20_000 }), NOW)).toBe('Ready just now');
   });
 
-  it('proposal: who proposes it', () => {
-    const proposal = item({ kind: 'proposal', source: 'proposals', key: 'proposals:p1:proposal' });
-    expect(reasonFor(proposal, NOW, 'Kim')).toBe('Kim proposes this');
-    expect(reasonFor(proposal, NOW)).toBe('An agent proposes this');
+  it('proposal and an agent question: their age, after the kind', () => {
+    const proposal = item({ kind: 'proposal', source: 'proposals', key: 'proposals:p1:proposal', updatedAt: NOW - HOUR });
+    expect(reasonFor(proposal, NOW)).toBe('1h ago');
+    expect(kindWord(proposal)).toBe('Proposal');
+    expect(kindWord({ ...proposal, detail: { proposalChange: 'priority' } })).toBe('Change proposal');
+    const ask = item({ kind: 'ask', source: 'asks', key: 'asks:agent:kim:main:ask:1', updatedAt: NOW - 5 * 60_000 });
+    expect(reasonFor(ask, NOW)).toBe('5m ago');
+    expect(kindWord(ask)).toBe('Question');
   });
 
   it('failures carry their age', () => {

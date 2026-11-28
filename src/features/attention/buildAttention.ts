@@ -72,6 +72,57 @@ function taskLinks(task: KanbanTask): EvidenceLink[] | undefined {
   return links.length > 0 ? links : undefined;
 }
 
+const CHECKS_RE = /\b(?:checks?|ci)\b[^.\n]{0,40}?\b(pass(?:ed|ing|es)?|green|fail(?:ed|ing|s)?|red)\b/i;
+const COUNT_RE = /\b(\d+)\s+(tests?|files?|commits?|cards?|issues?|errors?|warnings?|jobs?)\b(?:\s+(passed|passing|failed|failing|changed|fixed|merged))?/i;
+
+/**
+ * One measure a decision's text carries, for a mono line: a pull request, the checks, or a count.
+ * The first that the text names, in that order; none when it names none.
+ */
+export function measureOf(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const pr = prMentions(text)[0];
+  if (pr) return `PR #${pr.number}`;
+  const checks = CHECKS_RE.exec(text);
+  if (checks) return /^(pass|green)/i.test(checks[1]) ? 'checks passing' : 'checks failing';
+  const count = COUNT_RE.exec(text);
+  if (count) return [count[1], count[2].toLowerCase(), count[3]?.toLowerCase()].filter(Boolean).join(' ');
+  return undefined;
+}
+
+const FIELD_WORDS: Record<string, string> = {
+  title: 'Title',
+  status: 'Status',
+  priority: 'Priority',
+  assignee: 'Assignee',
+  labels: 'Labels',
+};
+
+function valueWords(field: string, value: unknown): string {
+  if (Array.isArray(value)) return value.length > 0 ? value.map(String).join(', ') : 'none';
+  if (value === undefined || value === null || value === '') return 'none';
+  const text = String(value);
+  if (field === 'assignee') return text.startsWith('agent:') ? text.slice('agent:'.length) : text;
+  if (field === 'status') return text.replace(/-/g, ' ');
+  if (field === 'title') return `"${text}"`;
+  return text;
+}
+
+/** An update proposal's changes against the task as it stands: "Priority high to critical". */
+function proposalChanges(payload: Record<string, unknown>, target: KanbanTask | undefined): string[] {
+  const out: string[] = [];
+  for (const field of Object.keys(FIELD_WORDS)) {
+    if (!(field in payload)) continue;
+    const after = payload[field];
+    const before = target ? (target as unknown as Record<string, unknown>)[field] : undefined;
+    if (target && JSON.stringify(before) === JSON.stringify(after)) continue;
+    out.push(target
+      ? `${FIELD_WORDS[field]} ${valueWords(field, before)} to ${valueWords(field, after)}`
+      : `${FIELD_WORDS[field]} to ${valueWords(field, after)}`);
+  }
+  return out;
+}
+
 /** An errored source still contributes the data the hook kept, shown as stale; only off does not. */
 function contributes(status: SourceStatus): boolean {
   return status.state !== 'off';
@@ -119,7 +170,15 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
         kind: 'review',
         section: 'decide',
         updatedAt: task.resultAt ?? run?.endedAt ?? task.updatedAt,
-        detail: { result: task.result, runStatus: run?.status, runEndedAt: run?.endedAt, sessionKey: linkedKey, links: taskLinks(task) },
+        detail: {
+          result: task.result,
+          evidence: task.result?.trim() || undefined,
+          measure: measureOf(task.result),
+          runStatus: run?.status,
+          runEndedAt: run?.endedAt,
+          sessionKey: linkedKey,
+          links: taskLinks(task),
+        },
       });
       continue;
     }
@@ -176,6 +235,8 @@ function proposalItem(proposal: KanbanProposal, tasks: KanbanTask[], status: Sou
   let title = payloadTitle ?? 'New task';
   let priority: TaskPriority = isTaskPriority(payload.priority) ? payload.priority : 'normal';
   let proposalChange: string | undefined;
+  let changes: string[] | undefined;
+  const description = typeof payload.description === 'string' && payload.description.trim() ? payload.description.trim() : undefined;
 
   if (proposal.type === 'update') {
     const target = tasks.find((t) => t.id === payload.id);
@@ -184,7 +245,11 @@ function proposalItem(proposal: KanbanProposal, tasks: KanbanTask[], status: Sou
     if (!isTaskPriority(payload.priority)) priority = target?.priority ?? 'normal';
     const changed = UPDATE_FIELDS.filter((field) => field in payload);
     proposalChange = changed.length > 0 ? changed.join(', ') : undefined;
+    const listed = proposalChanges(payload, target);
+    changes = listed.length > 0 ? listed : undefined;
   }
+  // A new task's description, or the description an update would write.
+  const evidence = description ?? (typeof payload.result === 'string' && payload.result.trim() ? payload.result.trim() : undefined);
 
   return {
     key: `proposals:${proposal.id}:proposal`,
@@ -198,7 +263,12 @@ function proposalItem(proposal: KanbanProposal, tasks: KanbanTask[], status: Sou
     priority,
     freshness: freshnessOf(status),
     open: { type: 'proposal', id: proposal.id },
-    detail: { proposedBy: proposal.proposedBy, proposalChange },
+    detail: {
+      proposedBy: proposal.proposedBy,
+      proposalChange,
+      ...(changes ? { changes } : {}),
+      ...(evidence ? { evidence, measure: measureOf(evidence) } : {}),
+    },
   };
 }
 
@@ -347,7 +417,7 @@ function sinceOf(input: AttentionInput): number {
 
 export function buildAttention(input: AttentionInput): AttentionBrief {
   const { now, seen } = input;
-  const sources = { ...input.sources, approvals: input.sources.approvals ?? OFF };
+  const sources = { ...input.sources, approvals: input.sources.approvals ?? OFF, asks: input.sources.asks ?? OFF };
   const since = sinceOf(input);
   const tasksOn = contributes(sources.tasks);
   // Proposals live on the task board, so tasks turned off hides them too.
@@ -382,6 +452,7 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
     ...(contributes(sources.crons) ? cronItems(input.crons, input.cronRuns, since, now, sources.crons) : []),
     ...(contributes(sources.approvals) ? approvalItems(input.approvals ?? [], input, sources.approvals) : []),
     ...(contributes(sources.sessions) ? sessionItems(input, linkedKeys) : []),
+    ...(contributes(sources.asks) ? input.asks ?? [] : []),
   ];
 
   const decide = [
@@ -395,9 +466,10 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
     .filter((i) => i.section === 'finished' && !decideIds.has(`${i.source}:${i.sourceId}`))
     .sort((a, b) => b.updatedAt - a.updatedAt || a.key.localeCompare(b.key));
 
-  // A gateway without exec approvals has nothing to hold back; every other source must be live.
+  // A gateway without exec approvals, or a caller that reads no chat asks, has nothing to hold
+  // back; every other source must be live.
   const allLive = (Object.keys(sources) as AttentionSource[]).every((s) => (
-    sources[s].state === 'live' || (s === 'approvals' && sources[s].state === 'off')
+    sources[s].state === 'live' || ((s === 'approvals' || s === 'asks') && sources[s].state === 'off')
   ));
 
   const blocked = blockedAll.filter((i) => !seen.has(i.key));

@@ -9,6 +9,8 @@ import type { OpenTarget, SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
 import { AttentionView } from './AttentionView';
 import { UNDO_WINDOW_MS } from './deferredActions';
+import { useBoardFleet } from './boardFleet';
+import { fleetWords, type FleetCounts } from '@/lib/paneState';
 
 const NOW = Date.UTC(2026, 10, 27, 8, 22);
 const MINUTE = 60_000;
@@ -261,7 +263,7 @@ describe('AttentionView', () => {
     });
     renderView();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 to decide · 1 working');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working');
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
     expect(headings).toEqual(['Failing', 'Waiting on you', 'Agents', 'Since you looked']);
     // Now | Today sits on the heading row, with the checked time and Refresh.
@@ -558,7 +560,9 @@ describe('AttentionView', () => {
     const detail = within(itemOf('Second review')).getByTestId('attention-row-detail');
     expect(within(detail).getByText('Forge tidied the changelog.')).toBeInTheDocument();
     expect(within(detail).getByText('Tidied the changelog.')).toBeInTheDocument();
-    expect(within(detail).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    // The main action keeps its slot on the row; the others sit under the evidence.
+    expect(within(detail).queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(within(itemOf('Second review')).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
     expect(within(detail).getByRole('button', { name: 'Request changes' })).toBeInTheDocument();
     expect(within(detail).getByRole('button', { name: 'Reply' })).toBeInTheDocument();
     fireEvent.click(within(detail).getByRole('button', { name: 'Open review' }));
@@ -594,7 +598,7 @@ describe('AttentionView', () => {
     setSources();
     const { unmount } = renderView();
     expect(
-      screen.getByText(hasText(`Nothing needs you. Checked tasks, proposals and crons at ${formatClock(NOW)}.`)),
+      screen.getByText(hasText(`Nothing needs you. Checked tasks, proposals, crons and chats at ${formatClock(NOW)}.`)),
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
     unmount();
@@ -868,7 +872,7 @@ describe('AttentionView', () => {
     expect(decideTitles()).toEqual(['First review']);
     expect(screen.getByTestId('attention-new-pill')).toHaveTextContent('1 new · Show');
     // The heading counts it: it is real, only held back.
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 to decide');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
 
     fireEvent.click(screen.getByTestId('attention-new-pill'));
     expect(decideTitles()).toEqual(['First review', 'Earlier review']);
@@ -1273,7 +1277,7 @@ describe('AttentionView', () => {
       expect(within(start).getByRole('button', { name: 'Deny' })).toBeInTheDocument();
       expect(within(start).getByRole('button', { name: 'Allow always' })).toBeInTheDocument();
       expect(decideTitles()).toEqual(['rm -rf build', 'Fix the flaky retry test']);
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 to decide');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
     });
 
     it('Allow and Deny resolve with the right decision over the socket once the window closes', async () => {
@@ -1688,5 +1692,187 @@ describe('What happened summaries', () => {
     setSources();
     renderView();
     expect(lastKeys()).toEqual([]);
+  });
+});
+
+describe('agent questions and evidence', () => {
+  const KIM_TELEGRAM = { key: 'agent:kim:telegram:bot:direct:42', channel: 'telegram', updatedAt: NOW - 20 * MINUTE };
+  const asked = (ask: string, lastAt = NOW - 20 * MINUTE): ThreadSummary => ({ status: 'ready', text: 'Drafted the notes.', lastSpeaker: 'agent', lastAt, judged: true, ask });
+  const reply = (map: Record<string, ThreadSummary>) => (args: SummariesArgs) => Object.fromEntries(
+    args.sessionKeys.map((key) => [key, map[key] ?? { status: 'empty' }]),
+  );
+
+  it('lists a chat whose agent asked the operator something, with Reply as its main action', () => {
+    sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked('Should I post the release notes to the channel?') }));
+    setSources({ tasks: [task()] });
+    const { onOpen } = renderView();
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
+    // The review is older, so it leads; the question is a row titled with its agent.
+    expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
+    const row = itemOf('Kim');
+    expect(within(row).getByTestId('attention-row-title').className).toContain('font-display');
+    expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(/^Should I post the release notes to the channel\?$/);
+    expect(row).toHaveTextContent('Kim on telegram · 20m');
+    expect(row).not.toHaveTextContent(/Question:|Asks:/);
+    const main = within(row).getByRole('button', { name: 'Reply' });
+    expect(main.className).toContain('border-input');
+
+    fireEvent.click(main);
+    const detail = within(row).getByTestId('attention-row-detail');
+    expect(within(detail).getByRole('textbox', { name: /Reply to Kim/ })).toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole('button', { name: 'Open in chat' }));
+    expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: KIM_TELEGRAM.key });
+  });
+
+  it('puts an agent question on the Start here plate with Reply as the one warm button', () => {
+    sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked('Should I post the release notes?') }));
+    setSources();
+    renderView();
+    const start = screen.getByRole('region', { name: 'Start here' });
+    expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent('Should I post the release notes?');
+    expect(within(start).getByText('Kim')).toHaveClass('font-display');
+    expect(start).toHaveTextContent(/Question\s*·\s*20m ago\s*·\s*Kim on telegram/);
+    const warm = within(start).getByRole('button', { name: 'Reply' });
+    expect(warm.className).toContain('bg-primary');
+    expect(screen.getAllByRole('button').filter((button) => button.className.includes('bg-primary'))).toEqual([warm]);
+  });
+
+  it('never lists a chat whose subagent still works, nor a subagent\'s own question', () => {
+    sessionMock.mockReturnValue({
+      sessions: [
+        ...FLEET,
+        { key: 'agent:forge:subagent:run', spawnedBy: 'agent:forge:main', updatedAt: NOW - 5 * MINUTE },
+        { key: 'agent:kim:subagent:done', spawnedBy: 'agent:kim:main', status: 'done', updatedAt: NOW - 5 * MINUTE },
+      ],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: { 'agent:forge:subagent:run': true },
+    } as never);
+    summariesMock.mockImplementation(reply({
+      'agent:forge:main': asked('Should I merge both once they finish?'),
+      'agent:kim:subagent:done': asked('Want me to bump the timeout too?'),
+    }));
+    setSources();
+    renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
+    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+  });
+
+  it('holds the all-clear while today\'s chats are being read, and says so only then', () => {
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'pending', text: 'Old.', lastSpeaker: 'agent' } }));
+    setSources();
+    const { unmount } = renderView();
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName('Nothing needs you');
+    expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Waiting on you' })).getByText('Loading chats.')).toBeInTheDocument();
+    unmount();
+
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'error' } }));
+    const second = renderView();
+    expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
+    expect(screen.queryByText('Loading chats.')).toBeNull();
+    expect(screen.getByText('Chats could not be read, so this may be incomplete.')).toBeInTheDocument();
+    second.unmount();
+
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'ready', text: 'Shipped.', lastSpeaker: 'agent', judged: true } }));
+    renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.queryByText('Loading chats.')).toBeNull();
+  });
+
+  it('asks one summaries request for today\'s chats as well as the shown items', () => {
+    sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task()] });
+    renderView();
+    const keys = summariesMock.mock.calls.at(-1)![0].sessionKeys;
+    expect(keys).toEqual(expect.arrayContaining(['agent:forge:subagent:fix', ...FLEET.map((session) => session.key), KIM_TELEGRAM.key]));
+  });
+
+  it('carries a proposal\'s change before and after, and its description, onto the plate', () => {
+    setSources({
+      tasks: [task({ id: 'x1', title: 'Rotate the API keys', status: 'todo', priority: 'high', result: undefined, run: undefined })],
+      proposals: [proposal({
+        type: 'update',
+        payload: { id: 'x1', priority: 'critical', description: 'The old keys leaked in a public log on Tuesday. Rotating them closes it.' },
+      })],
+    });
+    renderView();
+    const start = screen.getByRole('region', { name: 'Start here' });
+    expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
+    expect(within(start).getByText('Priority high to critical')).toBeInTheDocument();
+    expect(within(start).getByText('The old keys leaked in a public log on Tuesday. Rotating them closes it.')).toBeInTheDocument();
+    // Age and kind, not "Kim proposes this": the name is on the plate already.
+    expect(start).toHaveTextContent(/Change proposal\s*·\s*3h ago/);
+    expect(start).not.toHaveTextContent('proposes this');
+  });
+
+  it('shows a decision\'s deciding sentence whole on its row with one mono measure, and the whole text on the plate', () => {
+    const long = `Opened PR #460 with the fix and all 212 tests pass. ${'It also rewrote the retry docs and the changelog entry for the release. '.repeat(8)}`;
+    setSources({
+      tasks: [
+        task({ result: long.trim() }),
+        task({ id: 't2', title: 'Second review', resultAt: NOW - 20 * MINUTE, result: 'Checks are green on the branch. Nothing else changed.' }),
+      ],
+    });
+    renderView();
+    const row = itemOf('Second review');
+    expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(/^Checks are green on the branch\.$/);
+    expect(within(row).getByText('· checks passing')).toHaveClass('font-mono');
+
+    const start = screen.getByRole('region', { name: 'Start here' });
+    expect(within(start).getByText('· PR #460')).toHaveClass('font-mono');
+    // Long evidence is clamped in place, never cut with an ellipsis.
+    const text = within(start).getByText(/^Opened PR #460 with the fix/);
+    expect(text.textContent).toBe(long.trim());
+    expect(text.className).toContain('line-clamp-6');
+    fireEvent.click(within(start).getByRole('button', { name: 'Show all' }));
+    expect(text.className).not.toContain('line-clamp-6');
+  });
+
+  it('gives the top bar the counts its heading shows while it is on screen, and takes them back after', () => {
+    const seen: Array<FleetCounts | null> = [];
+    function Probe() {
+      seen.push(useBoardFleet());
+      return null;
+    }
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({}));
+    setSources({ tasks: [task(), failedTask()] });
+    const onOpen = vi.fn();
+    const { rerender } = render(<><AttentionView active compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing · 1 waiting on you');
+    expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
+    expect(fleetWords(seen.at(-1)!)).toBe('1 waiting on you, 1 failing');
+    rerender(<><AttentionView active={false} compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
+    expect(seen.at(-1)).toBeNull();
+  });
+});
+
+describe('asks after a reopen', () => {
+  it('does not judge the asks from the last look\'s summaries until they answer again', () => {
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    const quiet = Object.fromEntries(FLEET.map((session) => [session.key, { status: 'ready', text: 'Done.', lastSpeaker: 'agent', judged: true } as ThreadSummary]));
+    summariesMock.mockImplementation(() => quiet);
+    setSources();
+    const { rerenderWith } = renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+
+    rerenderWith({ active: false });
+    rerenderWith({ active: true });
+    // The polled sources answer again; the summaries are still the ones from the last look.
+    setSources({ sources: answered() });
+    rerenderWith({ active: true });
+    expect(screen.queryByText(/^Loading (tasks|proposals|crons)/)).toBeNull();
+    // The same answers as before: not yet read again, so no all-clear on them.
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName('Nothing needs you');
+
+    const fresh = { ...quiet, 'agent:kim:main': { status: 'ready', text: 'Drafted it.', lastSpeaker: 'agent', lastAt: NOW, judged: true, ask: 'Should I send it?' } as ThreadSummary };
+    summariesMock.mockImplementation(() => fresh);
+    rerenderWith({ active: true });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
   });
 });

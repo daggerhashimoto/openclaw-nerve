@@ -5,10 +5,11 @@ import type { GranularAgentState, Session } from '@/types';
 import type { CronRunEntry } from './today/buildDay';
 import type { ExecApproval } from './execApprovals';
 
-export type AttentionSource = 'tasks' | 'proposals' | 'crons' | 'sessions' | 'approvals';
+/** `asks`: the questions agents put to the operator in their chats, judged with each chat's summary. */
+export type AttentionSource = 'tasks' | 'proposals' | 'crons' | 'sessions' | 'approvals' | 'asks';
 export type AttentionSection = 'decide' | 'blocked' | 'progress' | 'finished';
 export type AttentionKind =
-  | 'approval' | 'review' | 'proposal' | 'task-failed' | 'gone-quiet' | 'cron-failed'
+  | 'approval' | 'ask' | 'review' | 'proposal' | 'task-failed' | 'gone-quiet' | 'cron-failed'
   | 'session-failed' | 'task-running' | 'session-running' | 'task-finished' | 'cron-recovered';
 
 export type OpenTarget =
@@ -26,11 +27,12 @@ export interface SourceStatus {
 }
 
 /**
- * Every source's status. Exec approvals are optional: a gateway without the approval methods
- * (or a caller that does not read them) leaves them out, which reads as off.
+ * Every source's status. Exec approvals and chat asks are optional: a gateway without the
+ * approval methods, or a caller that reads neither, leaves them out, which reads as off.
  */
-export type AttentionSources = Record<Exclude<AttentionSource, 'approvals'>, SourceStatus> & {
+export type AttentionSources = Record<Exclude<AttentionSource, 'approvals' | 'asks'>, SourceStatus> & {
   approvals?: SourceStatus;
+  asks?: SourceStatus;
 };
 
 /** A link the item's own data carries: a pull request named in its result or notes. */
@@ -48,7 +50,21 @@ export interface AttentionItemDetail {
   nextRun?: number;
   quietSince?: number;
   proposedBy?: string;
+  /** The fields an update proposal changes, in words ("priority, title"). */
   proposalChange?: string;
+  /**
+   * What the decision rests on, whole: a proposal's description, a review's result. Rows show its
+   * deciding sentence, the plate all of it.
+   */
+  evidence?: string;
+  /** An update proposal's changes, before and after ("Priority high to critical"). */
+  changes?: string[];
+  /** One measure the evidence carries, set in mono: a pull request, checks, a count. */
+  measure?: string;
+  /** A chat ask: the question the agent put to the operator, in one sentence. */
+  ask?: string;
+  /** A chat ask from a chat other than the agent's main one: that chat in words. */
+  chatName?: string;
   /** Pull request links found in a task's result and notes. */
   links?: EvidenceLink[];
   /** A recovered cron: when the failed run ran. The recovery time is `updatedAt`. */
@@ -97,6 +113,8 @@ export interface AttentionInput {
   cronRuns?: Record<string, CronRunEntry[]>;
   /** Pending exec approvals from the gateway. */
   approvals?: ExecApproval[];
+  /** Questions agents put to the operator in their chats, built by the board (buildBoard). */
+  asks?: AttentionItem[];
   sessions: Session[];
   agentStatus: Record<string, GranularAgentState>;
   busyState: Record<string, boolean>;
@@ -104,7 +122,7 @@ export interface AttentionInput {
 }
 
 export interface AttentionBrief {
-  /** Approvals first (they hold an agent), then reviews and proposals, ranked. */
+  /** Approvals first (they hold an agent), then chat asks, reviews and proposals, ranked. */
   decide: AttentionItem[];
   /** Failures, and running tasks that went quiet. */
   blocked: AttentionItem[];

@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { renderMarkdown } from '@/utils/helpers';
 import { formatClock } from './briefCopy';
 import { ActionError } from './AttentionActions';
-import { TEXT_BUTTON, variantClass } from './actionStyles';
+import { TEXT_BUTTON, variantClass, type Variant } from './actionStyles';
 import { useEscapeWithin } from './triage';
 import {
   useInlineReply,
@@ -190,6 +190,7 @@ export function ReplyButton({
   label = 'Reply',
   expanded,
   hint,
+  variant = 'text',
 }: {
   config: ReplyConfig;
   sessionKey: string;
@@ -201,6 +202,8 @@ export function ReplyButton({
   expanded?: boolean;
   /** A keycap hint after the label. */
   hint?: React.ReactNode;
+  /** Text by default; the main action of an agent's question is an outline button, or the warm one on the plate. */
+  variant?: Variant;
 }) {
   const busy = useReplyBusy(config.store, sessionKey);
   return (
@@ -212,7 +215,7 @@ export function ReplyButton({
         event.stopPropagation();
         onClick();
       }}
-      className={variantClass('text', compact)}
+      className={variantClass(variant, compact)}
     >
       {label}
       {hint}

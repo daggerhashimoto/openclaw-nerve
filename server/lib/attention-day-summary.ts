@@ -39,6 +39,10 @@ export interface DayFacts {
     /** Cron jobs whose latest run failed; a failure a later run recovered is not counted. */
     cronFailed: number;
   };
+  /** What waits on the operator: a chat's question, a decision. Older pages leave it out. */
+  waiting?: string[];
+  /** What is failing now, with its error. Older pages put failures in `done`. */
+  failing?: string[];
   /** Newest first, one short line each. */
   done: string[];
   /** One short line per session active today. */
@@ -69,19 +73,22 @@ const RUN_AS = 'agent:main:main';
 const DAYS_KEPT = 14;
 
 export function buildDayPrompt(facts: DayFacts): string {
-  const { counts } = facts;
+  const waiting = facts.waiting ?? [];
+  const failing = facts.failing ?? [];
   const lines = [
     'You write a short note for the operator of a team of AI agents about their day so far.',
     'Write at most three short plain sentences, under 60 words in all.',
-    'Lead with what needs the operator (failures first), then what got done. Only cron jobs still failing are listed; do not mention cron jobs that ran fine or that recovered.',
-    'Leave out anything that is zero; do not say that nothing was done or merged.',
+    'Lead with what waits on the operator (name who asks what), then what is failing, then what got done. Only cron jobs still failing are listed; do not mention cron jobs that ran fine or that recovered.',
+    'Do not state counts or totals of chats, sessions, tasks or pull requests: the page already shows them. Name the things instead.',
+    'Leave out anything that is empty; do not say that nothing was done, merged or failing.',
     'Use only the facts below. Do not add names, numbers or events that are not listed, and do not say anything is open or waiting unless the facts show it. If a source was not read, do not guess about it.',
     'No markdown, no lists, no headings and no preamble.',
     '',
     `Day: ${facts.day}`,
-    `Counts: ${counts.sessions} sessions active, ${counts.done} things done, ${counts.merged} pull requests merged, ${counts.cronFailed} cron jobs failing.`,
   ];
   if (facts.missing.length > 0) lines.push(`Not read: ${facts.missing.join(', ')}.`);
+  lines.push('', 'Waiting on the operator:', ...(waiting.length > 0 ? waiting : ['(nothing)']));
+  lines.push('', 'Failing now:', ...(failing.length > 0 ? failing : ['(nothing)']));
   lines.push('', 'Done today, newest first:', ...(facts.done.length > 0 ? facts.done : ['(nothing)']));
   lines.push('', 'Chats today:', ...(facts.chats.length > 0 ? facts.chats : ['(none)']));
   return lines.join('\n');
@@ -95,13 +102,20 @@ export function fingerprintFacts(facts: DayFacts): string {
 }
 
 /**
- * The facts a paragraph must never contradict: what got done, merged or failed, and which
- * sources were unread. A change here rewrites the paragraph at once; anything else (cron run
- * counts, chat times) waits for the minimum interval.
+ * The facts a paragraph must never contradict: what waits on the operator, what is failing, what
+ * got done or merged, and which sources were unread. A change here rewrites the paragraph at
+ * once; anything else (chat lines) waits for the minimum interval.
  */
 export function majorFingerprintFacts(facts: DayFacts): string {
   const { counts } = facts;
-  const major = { done: counts.done, merged: counts.merged, cronFailed: counts.cronFailed, missing: facts.missing };
+  const major = {
+    done: counts.done,
+    merged: counts.merged,
+    cronFailed: counts.cronFailed,
+    missing: facts.missing,
+    waiting: facts.waiting ?? [],
+    failing: facts.failing ?? [],
+  };
   return createHash('sha256').update(JSON.stringify(major)).digest('hex').slice(0, 32);
 }
 

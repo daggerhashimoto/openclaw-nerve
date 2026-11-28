@@ -155,6 +155,7 @@ export function ActionError({ message, className }: { message: string; className
  * second and any further ones as text, `extra` (Reply, Open) after them and `trailing` (Mark
  * seen) at the right. Stop's confirm takes the strip's place; the Request changes note and
  * `field` (an open Reply) sit under it, so the item's actions stay in sight while writing.
+ * `omitPrimary`: the row keeps its main action in its own slot, so the strip leaves it out.
  */
 export function ActionStrip({
   state,
@@ -162,12 +163,14 @@ export function ActionStrip({
   extra,
   trailing,
   field,
+  omitPrimary = false,
 }: {
   state: ItemActionsState;
   compact: boolean;
   extra?: React.ReactNode;
   trailing?: React.ReactNode;
   field?: React.ReactNode;
+  omitPrimary?: boolean;
 }) {
   const { primary, secondary, more = [] } = state.actions;
   const confirmingStop = primary === 'stop' && state.confirming;
@@ -177,7 +180,7 @@ export function ActionStrip({
         {confirmingStop && <StopConfirm state={state} compact={compact} />}
         {!confirmingStop && (
           <>
-            {primary && <ActionButton state={state} action={primary} variant="outline" compact={compact} />}
+            {primary && !omitPrimary && <ActionButton state={state} action={primary} variant="outline" compact={compact} />}
             {secondary && <ActionButton state={state} action={secondary} variant="text" compact={compact} />}
             {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
             {extra}

@@ -4,6 +4,8 @@ import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
 import type { SourceStatus } from '../types';
 import { buildAttention } from '../buildAttention';
+import { buildBoard, type Board } from '../buildBoard';
+import type { ThreadSummary } from '../useAttentionSummaries';
 import {
   CRON_RUNS_LIMIT,
   buildDay,
@@ -73,8 +75,35 @@ function live(): Record<DaySource, SourceStatus> {
   };
 }
 
-function input(overrides: Partial<DayInput> = {}): DayInput {
+const NAMES = new Map([['main', 'Kim'], ['forge', 'Forge']]);
+
+/** The board on the same data, as the Attention view builds it for both tabs. */
+function boardFor(day: Omit<DayInput, 'chatStates' | 'failingItems'>, summaries: Record<string, ThreadSummary> = {}): Board {
+  return buildBoard(boardInputOf(day, summaries));
+}
+
+function boardInputOf(day: Omit<DayInput, 'chatStates' | 'failingItems'>, summaries: Record<string, ThreadSummary> = {}): Parameters<typeof buildBoard>[0] {
+  const on = (source: DaySource) => day.sources[source];
   return {
+    now: day.now,
+    lastLook: null,
+    seen: new Set(),
+    tasks: day.tasks,
+    proposals: [],
+    crons: day.crons,
+    cronRuns: day.cronRuns,
+    sessions: day.sessions,
+    agentStatus: day.agentStatus,
+    busyState: day.busyState,
+    sources: { tasks: on('tasks'), proposals: on('tasks'), crons: on('crons'), sessions: on('sessions') },
+    summaries,
+    agentNames: day.agentNames,
+  };
+}
+
+/** A day built as the view builds it: whose turn and what fails come from the board. */
+function input(overrides: Partial<DayInput> = {}, summaries: Record<string, ThreadSummary> = {}): DayInput {
+  const base = {
     now: NOW,
     tasks: [],
     crons: [],
@@ -82,11 +111,13 @@ function input(overrides: Partial<DayInput> = {}): DayInput {
     sessions: [],
     agentStatus: {},
     busyState: {},
-    needsReply: new Map(),
-    agentNames: new Map([['main', 'Kim'], ['forge', 'Forge']]),
+    agentNames: NAMES,
     sources: live(),
+    summaries,
     ...overrides,
   };
+  const board = boardFor(base, summaries);
+  return { chatStates: board.chats, failingItems: board.failingNow, ...base };
 }
 
 const run = (atMs: number, status = 'ok', extra: Partial<CronRunEntry> = {}): CronRunEntry => ({ at: atMs, status, ...extra });
@@ -279,7 +310,7 @@ describe('cron runs', () => {
     expect(day.done).toHaveLength(1);
     expect(day.done[0]).toMatchObject({ kind: 'cron', at: at(12, 3), failed: false, cron: { failing: false, failedAt: [at(9)], recoveredAt: at(12, 3), error: 'AccessDenied' } });
     expect(day.stats).toMatchObject({ cronFailed: 0, failing: 0, cronOk: 2 });
-    expect(dayFacts(day, []).done).toEqual([]);
+    expect(dayFacts(day, [], [], NAMES).done).toEqual([]);
   });
 
   it('uses the job\'s own last status when its history is not newer, as Now does', () => {
@@ -387,7 +418,7 @@ describe('sessions that ended', () => {
       .toEqual({ at: at(14), status: 'failed', failed: true });
   });
 
-  it('nests ended subagents under their parent chat with how they ended, never in Done', () => {
+  it('nests ended subagents under their parent chat with how they ended, the fine ones folded, never in Done', () => {
     const day = buildDay(input({
       sessions: [
         { key: 'agent:forge:main', updatedAt: at(14) },
@@ -397,14 +428,17 @@ describe('sessions that ended', () => {
       ],
     }));
     expect(day.done).toEqual([]);
-    const children = day.chats[0].children;
+    // A run that ended badly stays a row; one that finished fine folds into the quiet line.
+    const { children, finished } = day.chats[0];
     expect(children.map((row) => [row.title, row.end])).toEqual([
-      ['fix-retry', { at: at(13, 40), status: 'done' }],
       ['docs', { at: at(12), status: 'killed', error: 'Stopped by operator' }],
     ]);
-    expect(children[0].target).toMatchObject({ sessionKey: 'agent:forge:main', ask: true });
-    expect(children[0].target.context).toContain('the subagent "fix-retry" (agent:forge:subagent:fix), which finished at');
-    expect(children.every((row) => row.spawned && row.ended)).toBe(true);
+    expect(finished.map((row) => [row.title, row.end])).toEqual([
+      ['fix-retry', { at: at(13, 40), status: 'done' }],
+    ]);
+    expect(finished[0].target).toMatchObject({ sessionKey: 'agent:forge:main', ask: true });
+    expect(finished[0].target.context).toContain('the subagent "fix-retry" (agent:forge:subagent:fix), which finished at');
+    expect([...children, ...finished].every((row) => row.spawned && row.ended)).toBe(true);
     // Done counts tasks only.
     expect(day.stats.done).toBe(0);
   });
@@ -420,8 +454,9 @@ describe('sessions that ended', () => {
 });
 
 describe('chats today', () => {
-  it('lists sessions active today, top-level first, subagents under their parent', () => {
+  it('lists sessions active today, subagents under their parent, with what Now holds against them', () => {
     const day = buildDay(input({
+      tasks: [task({ id: 'r', status: 'review', title: 'Review me', run: { sessionKey: 'agent:main:main', startedAt: at(13), endedAt: at(14), status: 'done' } })],
       sessions: [
         { key: 'agent:main:main', channel: 'telegram', displayName: 'Shaun (@shaunfi)', updatedAt: at(14, 50) },
         { key: 'agent:forge:main', label: 'Forge', updatedAt: at(10), participants: [{ identity: { type: 'observation', pluginId: null, id: 'cli' } }] },
@@ -431,32 +466,63 @@ describe('chats today', () => {
         { key: 'agent:main:explicit:model-run-123', updatedAt: at(14) },
         { key: 'agent:quiet:main', updatedAt: MIDNIGHT - HOUR },
       ],
-      needsReply: new Map([['agent:main:main', 'Review']]),
     }));
     expect(day.chats.map((row) => [row.key, row.title, row.channel, row.topLevel])).toEqual([
       ['agent:main:main', 'Kim', 'telegram', true],
       ['agent:forge:main', 'Forge', 'cli', true],
       ['agent:lifestyle:telegram:tuna:direct:42', 'lifestyle on telegram', 'telegram', false],
     ]);
-    expect(day.chats[0].needs).toBe('Review');
-    expect(day.chats[1].children.map((row) => [row.key, row.ended])).toEqual([['agent:forge:subagent:fix', true]]);
-    expect(day.chats[1].children[0].target).toMatchObject({ sessionKey: 'agent:forge:main', ask: true });
+    expect(day.chats[0]).toMatchObject({ needs: 'Review', turn: 'waiting' });
+    expect(day.chats[1].finished.map((row) => [row.key, row.ended])).toEqual([['agent:forge:subagent:fix', true]]);
+    expect(day.chats[1].finished[0].target).toMatchObject({ sessionKey: 'agent:forge:main', ask: true });
     expect(day.chats[0].target).toEqual({ sessionKey: 'agent:main:main', ask: false, context: undefined });
     expect(day.stats.sessions).toBe(4);
   });
 
-  it('names kanban runs after their task and never shows a raw key or kb label', () => {
+  it('never names a run with its parent agent\'s bare name: task, label, summary, then its start', () => {
     const day = buildDay(input({
       tasks: [task({ id: 'attention-test-check-the-backu', title: 'Check the backup log', status: 'review' })],
       sessions: [
         { key: 'agent:forge:main', label: 'Forge', updatedAt: at(10) },
         { key: 'agent:forge:subagent:q1', label: 'kb-attention-test-check-the-backu-1795864537734', spawnedBy: 'agent:forge:main', status: 'done', endedAt: at(13), updatedAt: at(13) },
-        { key: 'agent:forge:subagent:q2', label: 'kb-gone-task-1795864537734', spawnedBy: 'agent:forge:main', status: 'running', updatedAt: at(14) },
+        // Kanban runs whose tasks were deleted: no task, no usable label.
+        { key: 'agent:forge:subagent:q2', label: 'kb-gone-task-1795864537734', spawnedBy: 'agent:forge:main', status: 'running', startedAt: at(13, 50), updatedAt: at(14) },
+        { key: 'agent:forge:subagent:q3', label: 'kb-gone-too-1795864537735', spawnedBy: 'agent:forge:main', status: 'done', endedAt: at(12), updatedAt: at(12) },
+        { key: 'agent:forge:subagent:q4', label: 'docs-pass', spawnedBy: 'agent:forge:main', status: 'done', endedAt: at(11), updatedAt: at(11) },
       ],
+    }, {
+      'agent:forge:subagent:q3': { status: 'ready', text: 'Renewed the staging certificate and checked the expiry date on both hosts today. Nothing else.' },
     }));
     const titles = flattenChats(day.chats).map((row) => row.title);
-    expect(titles).toEqual(['Forge', 'Forge', 'Check the backup log']);
+    expect(titles).toEqual(['Forge', 'Run at 13:50', 'Check the backup log', 'Renewed the staging certificate and checked the expiry', 'docs-pass']);
     for (const title of [...titles, ...day.done.map((row) => row.title)]) expect(title).not.toMatch(/agent:|kb-/);
+    expect(titles.slice(1)).not.toContain('Forge');
+  });
+
+  it('orders chats by turn: waiting, then working, then by recency, a family lifted by its child', () => {
+    const day = buildDay(input({
+      sessions: [
+        { key: 'agent:main:main', updatedAt: at(14, 50) },
+        { key: 'agent:forge:main', updatedAt: at(9) },
+        { key: 'agent:forge:subagent:run', spawnedBy: 'agent:forge:main', status: 'running', updatedAt: at(9, 30) },
+        { key: 'agent:linus:main', updatedAt: at(8) },
+        { key: 'agent:quiet:main', updatedAt: at(14, 55) },
+      ],
+    }, {
+      'agent:linus:main': { status: 'ready', text: 'Drafted the notes.', lastSpeaker: 'agent', judged: true, ask: 'Should I post them?' },
+      'agent:main:main': { status: 'ready', text: 'Done.', lastSpeaker: 'agent', judged: true },
+      'agent:quiet:main': { status: 'ready', text: 'Done.', lastSpeaker: 'operator' },
+      'agent:forge:main': { status: 'ready', text: 'Busy.', lastSpeaker: 'agent', judged: true, ask: 'Ignored while it works?' },
+    }));
+    expect(day.chats.map((row) => [row.key, row.turn])).toEqual([
+      ['agent:linus:main', 'waiting'],
+      // A chat with a working subagent is working, not waiting, whatever its summary asks.
+      ['agent:forge:main', 'working'],
+      ['agent:quiet:main', null],
+      ['agent:main:main', null],
+    ]);
+    expect(day.chats[0].ask).toBe('Should I post them?');
+    expect(day.chats[1].ask).toBeUndefined();
   });
 
   it('names a channel from the row, its last channel or its participants', () => {
@@ -467,13 +533,36 @@ describe('chats today', () => {
 });
 
 describe('ordering, sources and facts', () => {
-  it('puts tasks first, newest first, then cron lines', () => {
+  it('orders Done strictly by time, newest first, tasks and cron lines together', () => {
     const day = buildDay(input({
-      tasks: [task({ id: 'a', updatedAt: at(9) }), task({ id: 'b', updatedAt: at(8) })],
+      tasks: [task({ id: 'a', updatedAt: at(9) }), task({ id: 'b', updatedAt: at(8) }), task({ id: 'c', updatedAt: at(12, 3) })],
       crons: [cron({ lastRun: new Date(at(11)).toISOString() })],
       cronRuns: { c1: [run(at(11)), run(at(10), 'error')] },
     }));
-    expect(day.done.map((row) => row.key)).toEqual(['task:a', 'task:b', 'cron:c1:failed']);
+    expect(day.done.map((row) => row.key)).toEqual(['task:c', 'cron:c1:failed', 'task:a', 'task:b']);
+    expect(day.done.map((row) => row.at)).toEqual([...day.done.map((row) => row.at)].sort((x, y) => y - x));
+  });
+
+  it('keeps a cron that is still failing out of Done and in Failing, with the board\'s item', () => {
+    const day = buildDay(input({
+      tasks: [task({ id: 'a', updatedAt: at(9) })],
+      crons: [cron({ id: 'watch', name: 'location-watch', lastStatus: 'error', lastRun: new Date(at(14, 42)).toISOString() })],
+      cronRuns: { watch: [run(at(14, 42), 'error', { error: 'model timeout' })] },
+    }));
+    expect(day.done.map((row) => row.key)).toEqual(['task:a']);
+    expect(day.failing.map((row) => [row.cronId, row.item?.kind])).toEqual([['watch', 'cron-failed']]);
+  });
+
+  it('keeps a failing cron the operator marked seen on Now out of Done too', () => {
+    const crons = [cron({ id: 'watch', name: 'location-watch', lastStatus: 'error', lastRun: new Date(at(14, 42)).toISOString() })];
+    const cronRuns = { watch: [run(at(14, 42), 'error', { error: 'model timeout' })] };
+    const base = { now: NOW, tasks: [], crons, cronRuns, sessions: [], agentStatus: {}, busyState: {}, agentNames: NAMES, sources: live() };
+    const key = boardFor(base).lanes.failing[0].key;
+    const board = buildBoard({ ...boardInputOf(base), seen: new Set([key]) });
+    expect(board.counts.failing).toBe(0);
+    const day = buildDay({ ...base, chatStates: board.chats, failingItems: board.failingNow });
+    expect(day.done).toEqual([]);
+    expect(day.failing.map((row) => row.cronId)).toEqual(['watch']);
   });
 
   it('leaves out what an off source would have given', () => {
@@ -487,17 +576,19 @@ describe('ordering, sources and facts', () => {
       tasks: [task({ title: 'Ship it', updatedAt: at(14, 12), feedback: [{ at: at(14, 10), by: 'agent:forge', note: 'Merged #458 as 5edad4f.' }] })],
       sessions: [{ key: 'agent:main:main', updatedAt: at(14) }],
     }));
-    const facts = dayFacts(day, ['cron runs']);
+    const facts = dayFacts(day, ['cron runs'], [], NAMES);
     expect(facts).toMatchObject({
       day: '2026-11-28',
       counts: { sessions: 1, done: 1, merged: 1, cronFailed: 0 },
+      waiting: [],
+      failing: [],
       chats: ['Kim'],
       missing: ['cron runs'],
     });
     expect(facts.done).toEqual(['14:12 Task done: Ship it', '14:10 PR #458 merged (Ship it)']);
   });
 
-  it('tells the paragraph only about crons still failing, first', () => {
+  it('tells the paragraph what waits and what fails apart from what got done, never crons that recovered', () => {
     const day = buildDay(input({
       tasks: [task({ title: 'Ship it', updatedAt: at(14) })],
       crons: [cron({ id: 'c1', name: 'Nightly backup' }), cron({ id: 'c2', name: 'Morning brief' })],
@@ -506,8 +597,11 @@ describe('ordering, sources and facts', () => {
         c2: [run(at(12)), run(at(8), 'error')],
       },
     }));
-    const facts = dayFacts(day, []);
-    expect(facts.done).toEqual(['13:00 Cron Nightly backup failed', '14:00 Task done: Ship it']);
+    const ask = { key: 'asks:agent:main:main:ask:1', source: 'asks' as const, sourceId: 'agent:main:main', kind: 'ask' as const, section: 'decide' as const, title: 'Kim', ownerId: 'main', updatedAt: at(14), priority: 'normal' as const, freshness: 'live' as const, open: null, detail: { ask: 'Should I post the notes?' } };
+    const facts = dayFacts(day, [], [ask], NAMES);
+    expect(facts.waiting).toEqual(['Kim asks: Should I post the notes?']);
+    expect(facts.failing).toEqual(['Cron Nightly backup is failing: AccessDenied']);
+    expect(facts.done).toEqual(['14:00 Task done: Ship it']);
     expect(facts.counts).not.toHaveProperty('cronOk');
     expect(facts.counts.cronFailed).toBe(1);
   });

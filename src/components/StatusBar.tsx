@@ -3,7 +3,7 @@ import { ContextMeter } from './ContextMeter';
 import { UpdateBadge } from './UpdateBadge';
 import { useGateway } from '@/contexts/GatewayContext';
 import { Pane } from '@/components/ui/Pane';
-import { fleetCounts } from '@/lib/paneState';
+import { sessionCounts } from '@/lib/paneState';
 import { timeAgo } from '@/lib/formatting';
 import type { GranularAgentState, Session } from '@/types';
 
@@ -67,7 +67,7 @@ export function StatusBar({
 
   // The same reading the top bar uses, so the two never disagree about who is working.
   const fleet = useMemo(
-    () => (sessions ? fleetCounts({ sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey }) : null),
+    () => (sessions ? sessionCounts({ sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey }) : null),
     [sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey],
   );
 

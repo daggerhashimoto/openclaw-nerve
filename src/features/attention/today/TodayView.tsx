@@ -1,18 +1,21 @@
 /**
  * Today: the operator's day so far, beside the Now board in the Attention view. A heading, one
- * quiet line of facts that filter or jump to their rows, and a short model-written paragraph;
- * then the board's grid: Chats today in the wide column and Done today in the rail.
+ * quiet line of facts that filter or jump to their rows, and a short model-written paragraph
+ * that leads with what waits and what failed; then the board's grid: Chats today in the wide
+ * column, and Failing and Done today in the rail.
  *
- * Chats today come first. Each chat row says what it is about (the first sentence of its "What
- * happened", whole) and whose turn it is: Waiting on you when the Now board holds the session
- * against the operator or its agent's last message asks them something, Working while a run is
- * active. Subagents sit under their parent with how they ended. Every chat's summary is asked in
- * one request; the server answers cached ones cheaply.
+ * Today is a projection of the board (buildBoard), the same derivation Now reads: whose turn
+ * each chat is, what is failing and every count come from it, and so do the summaries.
  *
- * Done today is a timeline: crons still failing pinned on top with Run now, then tasks (with the
- * pull requests they merged), then cron failures that recovered as one line each, then every
- * successful cron run folded into one quiet line. Finished rows keep a dark pane; the agent's
- * hue is on its name only.
+ * Chats today come by turn: waiting on the operator first, then working, then by recency, a
+ * family in its most urgent member's place. Each row says what it is about (the question its
+ * agent asked, or the first sentence of its "What happened", whole) and whose turn it is.
+ * Subagents sit under their parent; the runs that finished fine fold into one quiet line.
+ *
+ * Failing holds the board's failing lane, each with its main action. Done today is a timeline,
+ * strictly newest first: tasks (with the pull requests they merged) and cron failures that
+ * recovered, then every successful cron run folded into one quiet line. Finished rows keep a
+ * dark pane; the agent's hue is on its name only.
  *
  * Writes are the operator's own: Run now and Pause through Now's item actions, and Reply, Nudge
  * or Ask into a session through the board's reply store. Sources fail on their own and are
@@ -36,24 +39,24 @@ import { WhatHappened } from '../AttentionCard';
 import { ActionButton, ActionError, ActionStrip } from '../AttentionActions';
 import { ReplyButton, ReplyField, ReplyPanel, type ReplyConfig } from '../AttentionReply';
 import { TEXT_BUTTON, variantClass } from '../actionStyles';
+import { openLabel } from '../itemPresentation';
 import { useInlineReply } from '../useInlineReplies';
 import { useAttentionSummaries, type ThreadSummary } from '../useAttentionSummaries';
 import { useItemActions, type AttentionActionsConfig } from '../useAttentionActions';
 import { useStableOrder } from '../useStableOrder';
 import type { AttentionItem, OpenTarget, SourceStatus } from '../types';
+import type { Board } from '../buildBoard';
 import {
   buildDay,
   dayFacts,
   firstSentence,
   flattenChats,
-  startOfLocalDay,
-  turnOf,
   type ChatRow,
+  type CronRunEntry,
   type DayRow,
   type DaySource,
   type ReplyTarget,
 } from './buildDay';
-import { useCronRuns } from './useCronRuns';
 import { useDaySummary } from './useDaySummary';
 import { useTodaySections, type TodaySection } from './todaySections';
 
@@ -64,6 +67,7 @@ const SOURCE_NAMES: Record<DaySource, string> = {
   sessions: 'Sessions',
 };
 const SECTION_SOURCES: Record<TodaySection, DaySource[]> = {
+  failing: [],
   done: ['tasks', 'crons', 'cronRuns'],
   chats: ['sessions'],
 };
@@ -71,15 +75,13 @@ const SECTION_SOURCES: Record<TodaySection, DaySource[]> = {
 export const MAX_SUMMARY_KEYS = 50;
 /** The paragraph is asked again this often while the view is open; cached answers are cheap. */
 const SUMMARY_REASK_MS = 5 * 60_000;
-/** Chats are asked again when their activity moves past a minute, not on every update. */
-const ACTIVITY_STEP_MS = 60_000;
 
 /** Pane width, and the row gaps at the desk and on phones, for detail that lines up with titles. */
 const PANE_REM = 0.667;
 const GAP_REM = { desk: 0.625, phone: 0.75 };
 const TIME_REM = 2.75;
 
-export type TodayFilter = 'done' | 'merged' | 'failing' | null;
+export type TodayFilter = 'done' | 'merged' | null;
 
 export interface TodayViewProps {
   active: boolean;
@@ -93,8 +95,16 @@ export interface TodayViewProps {
   sessions: Session[];
   agentStatus: Record<string, GranularAgentState>;
   busyState: Record<string, boolean>;
-  /** Session keys the Now brief holds against the operator, with the kind word. */
-  needsReply: ReadonlyMap<string, string>;
+  /** The board both tabs read: each chat's turn, the failing lane. */
+  board: Board;
+  /** The counts Now's heading shows, so the facts say the same. */
+  counts: { failing: number; waiting: number };
+  /** Thread summaries for every chat today, from the board's one request. */
+  summaries: Record<string, ThreadSummary>;
+  /** Cron run history since midnight (or earlier), from the board's one read. */
+  cronRuns: { runs: Record<string, CronRunEntry[]>; status: SourceStatus };
+  /** Shows Now, where what waits on the operator is. */
+  onShowNow?: () => void;
   agentNames: ReadonlyMap<string, string>;
   replies: ReplyConfig;
   /** Now's item actions; without them Run now refreshes the view when it lands. */
@@ -149,7 +159,11 @@ export function TodayView({
   sessions,
   agentStatus,
   busyState,
-  needsReply,
+  board,
+  counts,
+  summaries: boardSummaries,
+  cronRuns,
+  onShowNow,
   agentNames,
   replies,
   actions,
@@ -158,8 +172,6 @@ export function TodayView({
   onRefresh,
   refreshSignal,
 }: TodayViewProps) {
-  const dayStart = startOfLocalDay(now);
-  const cronRuns = useCronRuns({ active, crons, cronsStatus: sources.crons, dayStart });
   const daySources = useMemo<Record<DaySource, SourceStatus>>(() => ({
     tasks: sources.tasks,
     crons: sources.crons,
@@ -175,10 +187,12 @@ export function TodayView({
     sessions,
     agentStatus,
     busyState,
-    needsReply,
+    chatStates: board.chats,
+    failingItems: board.failingNow,
+    summaries: boardSummaries,
     agentNames,
     sources: daySources,
-  }), [now, tasks, crons, cronRuns.runs, sessions, agentStatus, busyState, needsReply, agentNames, daySources]);
+  }), [now, tasks, crons, cronRuns.runs, sessions, agentStatus, busyState, board, boardSummaries, agentNames, daySources]);
 
   // Without the cron list its runs cannot be asked; the Crons note speaks for both. A lost
   // gateway is told by the view's own notice.
@@ -203,7 +217,7 @@ export function TodayView({
   const missing = (Object.keys(daySources) as DaySource[])
     .filter((source) => daySources[source].state === 'error')
     .map((source) => SOURCE_NAMES[source].toLowerCase());
-  const facts = allAnswered ? dayFacts(day, missing) : null;
+  const facts = allAnswered ? dayFacts(day, missing, board.lanes.waiting, agentNames) : null;
   const summary = useDaySummary({
     active,
     facts,
@@ -245,23 +259,25 @@ export function TodayView({
   const [sentFrom, setSentFrom] = useState<Record<string, string>>({});
   const markSent = (sessionKey: string, rowKey: string) => setSentFrom((prev) => ({ ...prev, [sessionKey]: rowKey }));
 
-  // Every chat's summary and turn, plus open task rows' threads, in one request.
+  // Chats' summaries come with the board; an open task row's thread that is not a chat today
+  // is asked on its own.
   const summaryKeys = useMemo(() => {
     const keys: string[] = [];
-    for (const row of day.done) if (expanded.has(`done:${row.key}`) && row.sessionKey) keys.push(row.sessionKey);
-    for (const row of allChats) keys.push(row.key);
+    for (const row of [...day.done, ...day.failing]) {
+      if (expanded.has(`done:${row.key}`) && row.sessionKey && !boardSummaries[row.sessionKey]) keys.push(row.sessionKey);
+    }
     return [...new Set(keys)].slice(0, MAX_SUMMARY_KEYS);
-  }, [day.done, allChats, expanded]);
-  const chatsSignal = allChats.map((row) => `${row.key}:${Math.floor(row.lastActivity / ACTIVITY_STEP_MS)}:${row.running ? 1 : 0}`).join('|');
+  }, [day.done, day.failing, expanded, boardSummaries]);
   const repliesEnded = useSyncExternalStore(
     replies.store.subscribe,
     () => summaryKeys.map((key) => replies.store.get(key)?.endedAt ?? '').join('|'),
   );
-  const threadSummaries = useAttentionSummaries({
+  const openRowSummaries = useAttentionSummaries({
     active,
     sessionKeys: summaryKeys,
-    signal: `${refreshSignal}|${repliesEnded}|${chatsSignal}`,
+    signal: `${refreshSignal}|${repliesEnded}`,
   });
+  const threadSummaries = useMemo(() => ({ ...openRowSummaries, ...boardSummaries }), [openRowSummaries, boardSummaries]);
 
   // Run now and Pause go through Now's actions; alone, Today refreshes once one lands.
   const kanbanEnabled = sources.tasks.state !== 'off';
@@ -271,13 +287,8 @@ export function TodayView({
   const gaps = gapSentences(daySources, hiddenNote);
   const rowProps: RowCommon = { compact, now, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions };
 
-  // Filters narrow the rows to what a fact counts.
-  // Chats matter most: only the failing filter narrows them.
-  const shownChats = filter === 'failing' ? pruneChats(chats.items, (row) => row.failing) : chats.items;
-  const shownFailing = filter === null || filter === 'failing' ? day.failing : [];
-  const shownDone = filter === 'failing'
-    ? []
-    : done.items.filter((row) => filter === null || (row.kind === 'task' && (filter === 'done' || (row.prs?.length ?? 0) > 0)));
+  // Filters narrow Done to what a fact counts; Chats and Failing are never narrowed.
+  const shownDone = done.items.filter((row) => filter === null || (row.kind === 'task' && (filter === 'done' || (row.prs?.length ?? 0) > 0)));
   const showOk = filter === null && day.cronsOk.length > 0;
 
   const jump = (section: TodaySection) => {
@@ -285,24 +296,27 @@ export function TodayView({
     // After the section renders open.
     requestAnimationFrame(() => document.getElementById(`today-${section}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
   };
-  const applyFilter = (next: TodayFilter) => {
+  const applyFilter = (next: Exclude<TodayFilter, null>) => {
     const value = filter === next ? null : next;
     setFilter(value);
-    if (value === 'failing') {
-      if (day.failing.length > 0) jump('done');
-      if (day.stats.failing > day.failing.length) sections.set('chats', true);
-    } else if (value) {
-      jump('done');
-    }
+    if (value) jump('done');
   };
 
+  // The counts are the board's, as Now's heading shows them.
   const { stats } = day;
-  const factItems: Array<{ id: 'chats' | Exclude<TodayFilter, null>; n: number; word: string; tone?: 'error' }> = [
+  type FactId = 'chats' | 'waiting' | 'failing' | Exclude<TodayFilter, null>;
+  const factItems: Array<{ id: FactId; n: number; word: string; tone?: 'error' | 'operator' }> = [
+    ...(counts.waiting > 0 ? [{ id: 'waiting' as const, n: counts.waiting, word: 'waiting on you', tone: 'operator' as const }] : []),
+    ...(counts.failing > 0 ? [{ id: 'failing' as const, n: counts.failing, word: 'failing', tone: 'error' as const }] : []),
     { id: 'chats', n: stats.sessions, word: stats.sessions === 1 ? 'chat' : 'chats' },
     { id: 'done', n: stats.done, word: 'done' },
     ...(stats.merged > 0 ? [{ id: 'merged' as const, n: stats.merged, word: 'merged' }] : []),
-    ...(stats.failing > 0 ? [{ id: 'failing' as const, n: stats.failing, word: 'failing', tone: 'error' as const }] : []),
   ];
+  const onFact = (id: FactId) => {
+    if (id === 'chats' || id === 'failing') jump(id);
+    else if (id === 'waiting') onShowNow?.();
+    else applyFilter(id);
+  };
 
   const clearFilter = filter && (
     <button type="button" onClick={() => setFilter(null)} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
@@ -318,12 +332,11 @@ export function TodayView({
       open={sections.open.chats}
       onToggle={() => sections.toggle('chats')}
       compact={compact}
-      trailing={filter === 'failing' ? clearFilter : null}
     >
       <TodayNotes sources={daySources} relevant={SECTION_SOURCES.chats} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
-      {shownChats.length > 0 ? (
+      {chats.items.length > 0 ? (
         <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
-          {shownChats.map((row) => (
+          {chats.items.map((row) => (
             <ChatRowView
               key={row.key}
               row={row}
@@ -337,15 +350,38 @@ export function TodayView({
             />
           ))}
         </div>
-      ) : filter === null ? (
-        <Empty compact={compact} hidden={hasNotes(daySources, 'chats', hiddenNote)}>No chats yet today.</Empty>
       ) : (
-        <Empty compact={compact} hidden={false}>No chat is failing.</Empty>
+        <Empty compact={compact} hidden={hasNotes(daySources, 'chats', hiddenNote)}>No chats yet today.</Empty>
       )}
     </DaySection>
   );
 
-  const doneCount = day.failing.length + day.done.length;
+  // What is failing now, by the board: never under Done.
+  const failingSection = day.failing.length > 0 && (
+    <DaySection
+      id="today-failing"
+      title="Failing"
+      count={day.failing.length}
+      open={sections.open.failing}
+      onToggle={() => sections.toggle('failing')}
+      compact={compact}
+    >
+      <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+        {day.failing.map((row) => (
+          <FailingRow
+            key={row.key}
+            row={row}
+            item={row.item!}
+            open={expanded.has(`done:${row.key}`)}
+            onToggle={() => toggle(`done:${row.key}`)}
+            {...rowProps}
+          />
+        ))}
+      </div>
+    </DaySection>
+  );
+
+  const doneCount = day.done.length;
   const nothingDone = doneCount === 0 && day.cronsOk.length === 0;
   const doneSection = (
     <DaySection
@@ -355,23 +391,13 @@ export function TodayView({
       open={sections.open.done}
       onToggle={() => sections.toggle('done')}
       compact={compact}
-      trailing={filter && filter !== 'failing' ? clearFilter : filter === 'failing' && day.failing.length > 0 ? clearFilter : null}
+      trailing={filter ? clearFilter : null}
     >
       <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
       {nothingDone ? (
         <Empty compact={compact} hidden={hasNotes(daySources, 'done', hiddenNote)}>Nothing has finished yet today.</Empty>
       ) : (
         <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
-          {shownFailing.map((row) => (
-            <FailingCronRow
-              key={row.key}
-              row={row}
-              item={row.item!}
-              open={expanded.has(`done:${row.key}`)}
-              onToggle={() => toggle(`done:${row.key}`)}
-              {...rowProps}
-            />
-          ))}
           {shownDone.map((row, index) => (
             <DoneRowView
               key={row.key}
@@ -396,9 +422,9 @@ export function TodayView({
               common={rowProps}
             />
           )}
-          {filter !== null && shownFailing.length === 0 && shownDone.length === 0 && (
+          {filter !== null && shownDone.length === 0 && (
             <Empty compact={compact} hidden={false}>
-              {filter === 'failing' ? 'No cron is failing.' : filter === 'merged' ? 'Nothing merged yet today.' : 'No task done yet today.'}
+              {filter === 'merged' ? 'Nothing merged yet today.' : 'No task done yet today.'}
             </Empty>
           )}
         </div>
@@ -427,8 +453,8 @@ export function TodayView({
               <button
                 type="button"
                 data-testid={`today-fact-${fact.id}`}
-                aria-pressed={fact.id === 'chats' ? undefined : filter === fact.id}
-                onClick={() => (fact.id === 'chats' ? jump('chats') : applyFilter(fact.id))}
+                aria-pressed={fact.id === 'done' || fact.id === 'merged' ? filter === fact.id : undefined}
+                onClick={() => onFact(fact.id)}
                 className={cn(
                   TEXT_BUTTON,
                   'decoration-transparent hover:decoration-operator',
@@ -436,7 +462,7 @@ export function TodayView({
                   filter === fact.id && 'text-foreground decoration-foreground',
                 )}
               >
-                <span className={cn('font-mono tabular', fact.tone === 'error' ? 'text-destructive' : 'text-foreground')}>{fact.n}</span>
+                <span className={cn('font-mono tabular', fact.tone === 'error' ? 'text-destructive' : fact.tone === 'operator' ? 'text-operator-text' : 'text-foreground')}>{fact.n}</span>
                 {` ${fact.word}`}
               </button>
             </span>
@@ -457,18 +483,13 @@ export function TodayView({
       {/* The board's grid: Chats in the wide column, Done in the rail; one column on phones. */}
       <div className={cn('attention-grid items-start', compact && 'gap-y-2!')}>
         <div className="flex min-w-0 flex-col">{chatsSection}</div>
-        <div className="flex min-w-0 flex-col">{doneSection}</div>
+        <div className={cn('flex min-w-0 flex-col', compact ? 'gap-2' : 'gap-6')}>
+          {failingSection}
+          {doneSection}
+        </div>
       </div>
     </div>
   );
-}
-
-/** Rows that match, with the parents that lead to them. */
-function pruneChats(rows: ChatRow[], match: (row: ChatRow) => boolean): ChatRow[] {
-  return rows.flatMap((row) => {
-    const children = pruneChats(row.children, match);
-    return match(row) || children.length > 0 ? [{ ...row, children }] : [];
-  });
 }
 
 function hasNotes(sources: Record<DaySource, SourceStatus>, section: TodaySection, hidden: (source: DaySource) => boolean): boolean {
@@ -755,7 +776,12 @@ function CronFacts({ row, now }: { row: DayRow; now: number }) {
   );
 }
 
-function FailingCronRow({
+/**
+ * One failing item: the time it failed, a red pane, the title and what failed. Its main action
+ * (Run now, Retry) keeps its slot at the right whether the row is open or closed; open, the
+ * row shows the error whole and the other actions under it.
+ */
+function FailingRow({
   row,
   item,
   open,
@@ -770,9 +796,11 @@ function FailingCronRow({
     `Failed ${formatDayClock(row.at, now)}`,
     failures > 1 ? `${failures} times today` : undefined,
   ].filter(Boolean).join(' · ');
-  const openCron = (
-    <button type="button" onClick={() => onOpen({ type: 'cron', id: row.cronId! })} className={variantClass('text', compact)}>Open cron</button>
+  const target = item.open;
+  const openSource = target && (
+    <button type="button" onClick={() => onOpen(target)} className={variantClass('text', compact)}>{openLabel(item)}</button>
   );
+  const error = item.detail.error;
 
   return (
     <div data-testid="today-failing" className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
@@ -793,12 +821,14 @@ function FailingCronRow({
           </span>
           <Chevron open={open} compact={compact} />
         </button>
-        {primary && !open && <ActionButton state={state} action={primary} variant="outline" compact={compact} />}
+        {primary && <ActionButton state={state} action={primary} variant="outline" compact={compact} />}
       </div>
       {open && (
         <Detail inset={titleInset(compact, { time: true })} compact={compact}>
-          <CronFacts row={row} now={now} />
-          <ActionStrip state={state} compact={compact} extra={openCron} />
+          {row.cron ? <CronFacts row={row} now={now} /> : error && (
+            <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{error}</p>
+          )}
+          <ActionStrip state={state} compact={compact} omitPrimary extra={openSource} />
         </Detail>
       )}
       {!open && state.error && (
@@ -1021,16 +1051,18 @@ function ChatRowView({
   const rowKey = `chat:${row.key}`;
   const open = expanded.has(rowKey);
   const summary = summaries[row.key];
-  const turn = turnOf(row, summary);
+  // Whose turn it is comes from the board, the same answer Now gives.
+  const turn = row.turn;
   const inset = titleInset(compact, { time: false, depth });
 
   let pane: { state: 'operator' | 'live' | 'error' | 'off'; label: string };
-  if (row.running) pane = { state: 'live', label: 'Running' };
-  else if (row.failed) pane = { state: 'error', label: 'Failed' };
+  if (turn === 'failing' || row.failed) pane = { state: 'error', label: 'Failed' };
+  else if (turn === 'working') pane = { state: 'live', label: 'Working' };
   else if (turn === 'waiting') pane = { state: 'operator', label: 'Waiting on you' };
   else pane = { state: 'off', label: row.ended ? 'Finished' : 'Idle' };
 
-  const gist = summary?.text ? firstSentence(summary.text) : undefined;
+  // A waiting chat says what it asks; any other says what it is about.
+  const gist = row.ask ?? (summary?.text ? firstSentence(summary.text) : undefined);
   // An ended subagent says how it ended; anything else says when it last moved.
   const endLine = row.end ? `${endWord(row.end.status)} ${formatDayClock(row.end.at, now)}` : undefined;
   // The desk prints the time beside the name; a phone says the age here instead.
@@ -1076,7 +1108,7 @@ function ChatRowView({
                   )}
                   {newKeys.has(row.key) && <NewTag />}
                 </span>
-                {turn && (
+                {(turn === 'waiting' || turn === 'working') && (
                   <span data-testid="today-turn" className={cn('shrink-0 text-[0.8rem]', waiting ? 'text-operator-text' : 'text-live-text')}>
                     {waiting ? 'Waiting on you' : 'Working'}
                   </span>
@@ -1104,20 +1136,23 @@ function ChatRowView({
             </span>
             <Chevron open={open} compact={compact} />
           </button>
-          {replyFirst && !open && (
+          {/* Reply keeps its slot at the right whether the row is open or not. */}
+          {replyFirst && !(open && composing) && (
             <button type="button" onClick={startReply} className={variantClass('outline', compact)}>Reply</button>
           )}
         </div>
         {open && (
           <Detail inset={inset} compact={compact}>
             {row.end?.error && <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{row.end.error}</p>}
+            {row.ask && (
+              <p data-testid="today-ask" className="m-0 max-w-[72ch] text-[0.933rem] leading-relaxed text-foreground">{row.ask}</p>
+            )}
             <WhatHappened summary={summary} />
             {composing ? (
               <Composer rowKey={rowKey} target={row.target} waiting={waiting} composing setComposing={setComposing} common={common} />
             ) : (
-              // Reply leads when the chat waits on the operator; otherwise Open in chat, then Nudge or Ask.
+              // Open in chat, then Nudge or Ask; Reply, when it leads, is in the row's slot.
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                {replyFirst && <Composer rowKey={rowKey} target={row.target} waiting composing={false} setComposing={setComposing} common={common} />}
                 <button type="button" onClick={() => onOpen({ type: 'session', key: row.key })} className={variantClass('text', compact)}>
                   Open in chat
                 </button>
@@ -1133,6 +1168,72 @@ function ChatRowView({
           key={child.key}
           row={child}
           depth={depth + 1}
+          newKeys={newKeys}
+          expanded={expanded}
+          onToggle={onToggle}
+          setOpen={setOpen}
+          summaries={summaries}
+          {...common}
+        />
+      ))}
+      {row.finished.length > 0 && (
+        <FinishedRuns
+          row={row}
+          depth={depth + 1}
+          newKeys={newKeys}
+          expanded={expanded}
+          onToggle={onToggle}
+          setOpen={setOpen}
+          summaries={summaries}
+          {...common}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Runs under a chat that finished fine, as one quiet line ("3 runs finished 17:10") that opens to their rows. */
+function FinishedRuns({
+  row,
+  depth,
+  newKeys,
+  expanded,
+  onToggle,
+  setOpen,
+  summaries,
+  ...common
+}: RowCommon & {
+  row: ChatRow;
+  depth: number;
+  newKeys: ReadonlySet<string>;
+  expanded: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  setOpen: (key: string, open: boolean) => void;
+  summaries: Record<string, ThreadSummary>;
+}) {
+  const { compact } = common;
+  const lineKey = `runs:${row.key}`;
+  const open = expanded.has(lineKey);
+  const runs = row.finished;
+  const last = runs[0].end?.at ?? runs[0].lastActivity;
+  const label = `${runs.length} ${runs.length === 1 ? 'run' : 'runs'} finished ${formatClock(last)}`;
+  return (
+    <div data-testid="today-finished-runs" className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => onToggle(lineKey)}
+        className={cn(ROW_BUTTON, 'items-center text-[0.8rem] text-muted-foreground', compact ? 'min-h-11 gap-3 pr-4' : 'min-h-7 gap-2.5 rounded-[3px] pr-1')}
+        style={{ paddingLeft: `${titleInset(compact, { time: false, depth })}rem` }}
+      >
+        <span className="min-w-0 flex-1"><Clocked text={label} /></span>
+        <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms]', open && 'rotate-90')} />
+      </button>
+      {open && runs.map((run) => (
+        <ChatRowView
+          key={run.key}
+          row={run}
+          depth={depth}
           newKeys={newKeys}
           expanded={expanded}
           onToggle={onToggle}

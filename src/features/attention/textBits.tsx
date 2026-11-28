@@ -34,6 +34,7 @@ export function ReasonText({ text, ownerName, hue }: { text: string; ownerName?:
   );
 }
 
+/** Arrived since the board was ranked. Quiet mono: cantaloupe is for what waits on the operator. */
 export function NewTag() {
-  return <span className="shrink-0 font-mono text-[0.733rem] text-operator-text">New</span>;
+  return <span className="shrink-0 font-mono text-[0.733rem] text-muted-foreground">New</span>;
 }

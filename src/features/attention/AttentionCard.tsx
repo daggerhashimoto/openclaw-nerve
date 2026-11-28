@@ -4,6 +4,7 @@
  * data carries.
  */
 
+import { useState } from 'react';
 import { Pane } from '@/components/ui/Pane';
 import { nameHueStyle } from '@/lib/agentColors';
 import { cn } from '@/lib/utils';
@@ -23,10 +24,31 @@ import type { ThreadSummary } from './useAttentionSummaries';
 
 /** Long unbroken tokens (ids, paths) wrap instead of pushing the plate wider than the screen. */
 const WRAP = '[overflow-wrap:anywhere]';
+/** Evidence longer than this is clamped to a few lines with Show all in place, never cut. */
+const CLAMP_CHARS = 420;
 
-function excerpt(text: string, max: number): string {
-  const trimmed = text.trim();
-  return trimmed.length > max ? `${trimmed.slice(0, max).trimEnd()}...` : trimmed;
+/** Text shown whole, or clamped to six lines with an in-place Show all when it is long. */
+export function ClampedText({ text, className }: { text: string; className?: string }) {
+  const [all, setAll] = useState(false);
+  const long = text.length > CLAMP_CHARS || text.split('\n').length > 6;
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      <p className={cn('m-0 whitespace-pre-wrap', long && !all && 'line-clamp-6', className)}>{text}</p>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={all}
+          onClick={(event) => {
+            event.stopPropagation();
+            setAll((value) => !value);
+          }}
+          className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
+        >
+          {all ? 'Show less' : 'Show all'}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** "Run finished at 06:52", in words that never claim the work was checked. */
@@ -79,32 +101,37 @@ export function CommandBlock({ item }: { item: AttentionItem }) {
 }
 
 /**
- * The item's own evidence: the result text, pull request links in its result and notes, the run
- * line and its run session. Nothing at all when it carries none.
+ * The item's own evidence, whole: an update proposal's changes, what the decision rests on (a
+ * proposal's description, a review's result), pull request links in its result and notes, the
+ * run line and its run session. Long text is clamped with Show all, never cut. Nothing at all
+ * when it carries none.
  */
 export function Evidence({
   item,
   compact,
   onOpen,
-  max = 600,
 }: {
   item: AttentionItem;
   compact: boolean;
   onOpen: (target: OpenTarget) => void;
-  max?: number;
 }) {
   const { detail } = item;
   const run = runLine(item);
   const sessionKey = item.kind !== 'approval' && item.open?.type !== 'session' ? detail.sessionKey : undefined;
   const links = detail.links ?? [];
   const linkClass = cn(TEXT_BUTTON, compact && 'inline-flex min-h-11 items-center');
-  if (!detail.result && links.length === 0 && !run && !sessionKey) return null;
+  const text = detail.evidence ?? detail.result?.trim();
+  const changes = detail.changes ?? [];
+  if (!text && changes.length === 0 && links.length === 0 && !run && !sessionKey) return null;
   return (
     <div data-testid="attention-evidence" className={cn('flex min-w-0 flex-col gap-1.5', WRAP)}>
-      {detail.result && (
-        <p className="m-0 max-w-[72ch] whitespace-pre-wrap border-l-2 border-border pl-3 text-[0.867rem] leading-relaxed text-muted-foreground">
-          {excerpt(detail.result, max)}
-        </p>
+      {changes.length > 0 && (
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-[0.867rem] text-foreground">
+          {changes.map((change) => <li key={change}>{change}</li>)}
+        </ul>
+      )}
+      {text && (
+        <ClampedText text={text} className="max-w-[72ch] text-[0.933rem] leading-relaxed text-foreground" />
       )}
       {(links.length > 0 || run || sessionKey) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -164,7 +191,9 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
   const { primary, secondary, more = [] } = state.actions;
   const reply = useItemReply(item, view, replies, onOpen);
   const hints = useHints(item.key) && !compact;
-  const replyButton = reply.button(compact, hints);
+  // An agent's question is answered by replying: Reply is the warm decision.
+  const replyMain = item.kind === 'ask' && reply.enabled;
+  const replyButton = reply.button(compact, hints, replyMain ? 'primary' : 'text');
   const open = item.open;
   const stale = freshnessNote(item);
   const pane = paneFor(item.kind);
@@ -175,13 +204,14 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     open: true,
     openSource: open ? () => onOpen(open) : undefined,
     reply,
+    replyIsMain: replyMain,
   }));
 
   const openButton = open && (
     <button
       type="button"
       onClick={() => onOpen(open)}
-      className={primary ? variantClass('text', compact) : cn(PRIMARY_BUTTON, compact ? 'min-h-11 w-full' : 'min-h-8')}
+      className={primary || replyMain ? variantClass('text', compact) : cn(PRIMARY_BUTTON, compact ? 'min-h-11 w-full' : 'min-h-8')}
     >
       {openLabel(item)}
       <KeyHint show={hints} k="o" />
@@ -202,7 +232,8 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
       <div className="flex min-w-0 items-start gap-3">
         <Pane state={pane.state} label={pane.label} className="mt-[0.3rem] shrink-0" />
         <h3 className={cn('m-0 min-w-0 flex-1 font-semibold leading-snug text-foreground', compact ? 'text-[1.067rem]' : 'text-[1.133rem]', item.kind === 'approval' && 'font-mono text-[0.933rem]')}>
-          {item.title}
+          {/* An agent's question is the decision itself; its name is beside it. */}
+          {item.kind === 'ask' ? item.detail.ask : item.title}
         </h3>
         {view.ownerName && (
           <span
@@ -217,14 +248,17 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
         <span>{kindWord(item)}</span>
         <span aria-hidden="true">·</span>
         <Clocked text={view.reason} />
+        {item.detail.chatName && <span>· {item.detail.chatName}</span>}
+        {item.detail.measure && <span className="font-mono tabular text-foreground">· {item.detail.measure}</span>}
         {stale && <span className="text-foreground">· {stale}</span>}
         {view.isNew && <NewTag />}
       </p>
 
       {item.kind === 'approval' && <CommandBlock item={item} />}
       <ItemDetail item={item} full />
+      {/* What the decision rests on comes first; the thread's story follows. */}
+      <Evidence item={item} compact={compact} onOpen={onOpen} />
       <WhatHappened summary={summary} />
-      <Evidence item={item} compact={compact} onOpen={onOpen} max={480} />
 
       <div className="mt-0.5 flex flex-col gap-2">
         {/* The decision stays in sight while a note or reply is written under it. */}
@@ -232,13 +266,13 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
           <StopConfirm state={state} compact={compact} />
         ) : (
           <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-2', compact && 'flex-col items-stretch')}>
-            {primary ? <ActionButton state={state} action={primary} variant="primary" compact={compact} /> : openButton}
-            {(secondary || more.length > 0 || replyButton || (primary && openButton)) && (
+            {primary ? <ActionButton state={state} action={primary} variant="primary" compact={compact} /> : replyMain ? replyButton : openButton}
+            {(secondary || more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton)) && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 {secondary && <ActionButton state={state} action={secondary} variant="text" compact={compact} />}
                 {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
-                {replyButton}
-                {primary && openButton}
+                {!replyMain && replyButton}
+                {(primary || replyMain) && openButton}
               </div>
             )}
           </div>

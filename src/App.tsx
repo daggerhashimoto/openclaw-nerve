@@ -39,7 +39,8 @@ import { ResizablePanels } from '@/components/ResizablePanels';
 import { Pane } from '@/components/ui/Pane';
 import { getContextLimit } from '@/lib/constants';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
-import { fleetActivity, fleetCounts, sessionPaneState } from '@/lib/paneState';
+import { fleetCounts, fleetPane, sessionPaneState } from '@/lib/paneState';
+import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
 import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
 import { createCommands, createSessionCommands } from '@/features/command-palette/commands';
@@ -139,15 +140,16 @@ export default function App({ onLogout }: AppProps) {
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
 
-  // The whole fleet in one pane: drives the brand pane and the animated logo in the top bar.
-  const shellActivity = useMemo(
-    () => fleetActivity({ sessions, busyState, unreadSessions, agentStatus, generating: isGenerating, currentSessionKey: currentSession }),
-    [sessions, busyState, unreadSessions, agentStatus, isGenerating, currentSession],
-  );
-  const shellFleet = useMemo(
+  // The fleet by agent for the top bar's words and its pane; while the Attention view is on
+  // screen it gives the counts its heading shows, so the two read the same.
+  const agentFleet = useMemo(
     () => fleetCounts({ sessions, busyState, unreadSessions, agentStatus, generating: isGenerating, currentSessionKey: currentSession }),
     [sessions, busyState, unreadSessions, agentStatus, isGenerating, currentSession],
   );
+  const boardFleet = useBoardFleet();
+  const shellFleet = boardFleet ?? agentFleet;
+  // The whole fleet in one pane: drives the brand pane and the animated logo in the top bar.
+  const shellActivity = fleetPane(shellFleet);
 
   // Who speaks in the open room and what the session is called when that is not the agent
   // (a Telegram peer, a Discord channel, a cron job). The rule lives in getChatRoomNames.

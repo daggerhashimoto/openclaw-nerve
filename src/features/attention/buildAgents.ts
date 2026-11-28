@@ -9,7 +9,7 @@
  */
 
 import { getSessionAgentId, getTopLevelAgentSessions, isPlaceholderIdentityName } from '@/features/sessions/sessionKeys';
-import { isGranularLive, isSessionRunning } from '@/lib/paneState';
+import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { getSessionKey, type GranularAgentState, type Session } from '@/types';
 import { channelOf } from './sessionNames';
 import type { AttentionBrief, AttentionItem, OpenTarget } from './types';
@@ -42,21 +42,13 @@ export interface AgentsInput {
   now: number;
 }
 
-/**
- * A session is working as the rest of the app counts it (the top bar's fleet words): its live
- * state when the gateway sent one, else the busy flag or the list's own run fields
- * (`status: "running"`, `hasActiveRun`). A failed session never counts.
- */
+/** A session is working as the rest of the app counts it: the shared test in paneState. */
 export function isSessionWorking(
   session: Session,
   busyState: Record<string, boolean>,
   agentStatus: Record<string, GranularAgentState>,
 ): boolean {
-  const key = getSessionKey(session);
-  const granular = agentStatus[key];
-  if (granular?.status === 'ERROR') return false;
-  if (granular && isGranularLive(granular)) return true;
-  return isSessionRunning(session, Boolean(busyState[key])) || Boolean(session.hasActiveRun);
+  return isSessionLive(session, busyState, agentStatus);
 }
 
 function capitalize(text: string): string {

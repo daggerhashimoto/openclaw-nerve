@@ -1,0 +1,12 @@
+{
+  "comment": "Shared by server/lib/native-push/crypto.test.ts and the app's PayloadCryptoTest. Key bytes 0..31, nonce bytes 0xa0..0xab.",
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "deviceId": "dev_TESTDEVICE01",
+  "plaintext": "{\"v\":1,\"type\":\"call\",\"id\":\"call_TESTVECTOR01\",\"agentId\":\"linus\",\"agentName\":\"Linus\",\"reason\":\"Déploiement bloqué — need you ☎\",\"urgency\":\"critical\",\"createdAt\":1795900000000,\"ringUntil\":1795900045000,\"sentAt\":1795900000120,\"answerPath\":\"/?call=call_TESTVECTOR01&action=answer\",\"declinePath\":\"/api/calls/call_TESTVECTOR01/decline\"}",
+  "data": {
+    "nerve": "1",
+    "d": "dev_TESTDEVICE01",
+    "n": "oKGio6Slpqeoqaqr",
+    "c": "nToKD3_6Lp0WHPe2JUDivRHANTK-lSsIvjQE5R7HGV6GMxSr-WcQaRDONPkrVqGYIH4oPCu0OERjMmIw0QOnnJbd4gpe0aqBmYfdIq2CpdS4eImI57P8G50aULiLuAlXJvRHxGrL4v7wryYy6eecXef5QUxeobtSSqq6hM06h20niT5d_2D1ZVA8kOhraKv066vEH9ezm-Df4Z-W3aJVX6N8XsWUUHEhuz8SEl_ihtFHFs20IBTHUOXXGE017j1tBQF1_Fnhi93HaHD_eQgQxjeHkKlLQeKJ2vht3G326ldYYAARlU-4UbPLJy0SajQXKYfgELYxEesHkM4LCV93xlJsndGqj_avNJNmowZYGLpXfzcx1cm0T4pFOviG1edB8iYj8kF2Fe_fT2FNg8apPbl7siYkBaLPHv856MbZ40aWilyCzkQac_a7B2D5YfbaFR1OpEpYNv-oLByFAQb7-g"
+  }
+}

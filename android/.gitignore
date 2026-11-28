@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+captures/
+.idea/
+*.iml
+# Signing material and Firebase files never belong in the repository.
+*.jks
+*.keystore
+google-services.json
+*.apk
+*.aab

@@ -1,0 +1,416 @@
+package io.github.daggerhashimoto.nerve
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import io.github.daggerhashimoto.nerve.call.OngoingCallService
+import io.github.daggerhashimoto.nerve.push.PushRegistrar
+import java.util.UUID
+
+/**
+ * Nerve in a WebView. The web app (chat, the PR #463 voice call, login) runs
+ * unchanged; this activity adds what a browser tab would otherwise provide:
+ * microphone grants for the Nerve origin only, file uploads and downloads,
+ * external links, and a microphone foreground service during calls.
+ */
+class MainActivity : ComponentActivity() {
+    companion object {
+        const val ACTION_SETUP = "io.github.daggerhashimoto.nerve.SETUP"
+        private const val EXTRA_PATH = "path"
+        private const val EXTRA_TOKEN = "token"
+        private const val TAILSCALE_PACKAGE = "com.tailscale.ipn"
+
+        /** Only intents built in this process may open an app path (the activity is exported). */
+        private val internalToken = UUID.randomUUID().toString()
+
+        /** Open a Nerve path, e.g. the answer deep link `/?call=<id>&action=answer`. */
+        fun openPathIntent(context: Context, path: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_PATH, path)
+                .putExtra(EXTRA_TOKEN, internalToken)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var webView: WebView
+    private lateinit var errorPanel: View
+    private lateinit var errorText: TextView
+    private lateinit var audioManager: AudioManager
+    private var origin = ""
+    private var failedUrl: String? = null
+    private var webViewGone = false
+
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingAudioRequest: PermissionRequest? = null
+
+    // ── Call lifecycle (microphone foreground service) ───────────────
+    private var inCall = false
+    private var sawRecording = false
+    private val endIfSilent = Runnable { if (audioManager.activeRecordingConfigurations.isEmpty()) endCall() }
+    private val endIfNeverStarted = Runnable {
+        if (!sawRecording && audioManager.activeRecordingConfigurations.isEmpty()) endCall()
+    }
+    private val forceHangUp = Runnable {
+        if (inCall) {
+            // The page didn't end the call: leaving the page tears down WebRTC,
+            // and the web call closes its server session on pagehide.
+            webView.loadUrl("$origin/")
+            endCall()
+        }
+    }
+    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+            if (configs.isNotEmpty()) {
+                sawRecording = true
+                handler.removeCallbacks(endIfSilent)
+            } else if (sawRecording) {
+                handler.removeCallbacks(endIfSilent)
+                handler.postDelayed(endIfSilent, 4_000)
+            }
+        }
+    }
+    private val hangUpListener: () -> Unit = { handler.post { hangUp() } }
+
+    private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        fileCallback = null
+    }
+
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val request = pendingAudioRequest
+        pendingAudioRequest = null
+        if (request != null) {
+            if (granted) grantAudio(request) else request.deny()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        val prefs = Prefs(this)
+        val configured = prefs.origin
+        if (configured == null || !prefs.setupSeen) {
+            startActivity(Intent(this, SetupActivity::class.java))
+            if (configured == null) {
+                finish()
+                return
+            }
+        }
+        origin = configured
+        audioManager = getSystemService(AudioManager::class.java)
+
+        setContentView(R.layout.activity_main)
+        val root = findViewById<View>(R.id.main_root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            // Edge-to-edge is enforced from Android 15: pad for the system bars,
+            // the cutout, and the keyboard (adjustResize no longer applies).
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            WindowInsetsCompat.CONSUMED
+        }
+        webView = findViewById(R.id.web_view)
+        errorPanel = findViewById(R.id.error_panel)
+        errorText = findViewById(R.id.error_text)
+        findViewById<View>(R.id.error_retry).setOnClickListener { load(failedUrl ?: "$origin/") }
+        findViewById<View>(R.id.error_tailscale).setOnClickListener { openTailscale() }
+        findViewById<View>(R.id.error_settings).setOnClickListener {
+            startActivity(Intent(this, SetupActivity::class.java))
+        }
+
+        configureWebView()
+        onBackPressedDispatcher.addCallback(this) {
+            if (webView.canGoBack()) {
+                webView.goBack()
+            } else {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
+        }
+        OngoingCallService.addHangUpListener(hangUpListener)
+
+        if (savedInstanceState != null) webView.restoreState(savedInstanceState)
+        if (webView.url == null) load(pathFrom(intent) ?: "$origin/")
+        if (intent.action == ACTION_SETUP) startActivity(Intent(this, SetupActivity::class.java))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_SETUP) {
+            startActivity(Intent(this, SetupActivity::class.java))
+            return
+        }
+        // A new origin from the setup screen, or a deep link (answering a call).
+        val prefs = Prefs(this)
+        val configured = prefs.origin
+        if (configured != null && configured != origin) {
+            origin = configured
+            load("$origin/")
+            return
+        }
+        pathFrom(intent)?.let { load(it) }
+    }
+
+    private fun pathFrom(intent: Intent): String? {
+        val path = intent.getStringExtra(EXTRA_PATH) ?: return null
+        if (intent.getStringExtra(EXTRA_TOKEN) != internalToken) return null
+        return NerveOrigin.resolve(origin, path)
+    }
+
+    private fun load(url: String) {
+        failedUrl = null
+        errorPanel.visibility = View.GONE
+        webView.visibility = View.VISIBLE
+        webView.loadUrl(url)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView() {
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, false)
+        }
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            // The operator tapped Answer on a native screen, not in the page:
+            // let the agent's audio start without a second tap.
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            userAgentString = "$userAgentString NerveAndroid/${BuildConfig.VERSION_NAME}"
+        }
+        webView.webViewClient = ShellClient()
+        webView.webChromeClient = ShellChrome()
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            download(url, userAgent, contentDisposition, mimeType)
+        }
+    }
+
+    private inner class ShellClient : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (NerveOrigin.isSameOrigin(origin, request.url.toString())) return false
+            openExternally(request.url)
+            return true
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (!NerveOrigin.isSameOrigin(origin, url)) return
+            CookieManager.getInstance().flush()
+            // Registers this phone after login, and refreshes it now and then.
+            PushRegistrar.refresh(this@MainActivity)
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (!request.isForMainFrame) return
+            failedUrl = request.url.toString()
+            errorText.text = getString(R.string.error_unreachable, error.description ?: "")
+            errorPanel.visibility = View.VISIBLE
+            webView.visibility = View.INVISIBLE
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+            // Start over with a fresh WebView instead of crashing the app.
+            webViewGone = true
+            endCall()
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.destroy()
+            recreate()
+            return true
+        }
+    }
+
+    private inner class ShellChrome : WebChromeClient() {
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val fromNerve = NerveOrigin.isSameOrigin(origin, request.origin?.toString())
+            val wantsAudio = PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
+            if (!fromNerve || !wantsAudio) {
+                request.deny()
+                return
+            }
+            if (hasMicPermission()) {
+                grantAudio(request)
+            } else {
+                pendingAudioRequest?.deny()
+                pendingAudioRequest = request
+                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            if (pendingAudioRequest == request) pendingAudioRequest = null
+        }
+
+        override fun onShowFileChooser(
+            webView: WebView,
+            callback: ValueCallback<Array<Uri>>,
+            params: FileChooserParams,
+        ): Boolean {
+            fileCallback?.onReceiveValue(null)
+            fileCallback = callback
+            return try {
+                fileChooser.launch(params.createIntent())
+                true
+            } catch (_: ActivityNotFoundException) {
+                fileCallback = null
+                false
+            }
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) {
+            callback.invoke(origin, false, false)
+        }
+    }
+
+    private fun hasMicPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** Grant the microphone (only) and keep it alive in the background. */
+    private fun grantAudio(request: PermissionRequest) {
+        request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        startCall()
+    }
+
+    private fun startCall() {
+        if (inCall) return
+        inCall = true
+        sawRecording = false
+        audioManager.registerAudioRecordingCallback(recordingCallback, handler)
+        OngoingCallService.start(this)
+        // getUserMedia may be refused or abandoned after the grant.
+        handler.postDelayed(endIfNeverStarted, 20_000)
+    }
+
+    private fun endCall() {
+        if (!inCall) return
+        inCall = false
+        handler.removeCallbacks(endIfSilent)
+        handler.removeCallbacks(endIfNeverStarted)
+        handler.removeCallbacks(forceHangUp)
+        audioManager.unregisterAudioRecordingCallback(recordingCallback)
+        OngoingCallService.stop(this)
+    }
+
+    /** Hang up from the ongoing-call notification. */
+    private fun hangUp() {
+        if (!inCall) {
+            OngoingCallService.stop(this)
+            return
+        }
+        // The web call can listen for this and end itself cleanly.
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('nerve-android:hangup'))", null)
+        handler.removeCallbacks(forceHangUp)
+        handler.postDelayed(forceHangUp, 3_000)
+    }
+
+    private fun openExternally(uri: Uri) {
+        if (uri.scheme !in setOf("http", "https", "mailto", "tel")) return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.no_app_for_link, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openTailscale() {
+        val launch = packageManager.getLaunchIntentForPackage(TAILSCALE_PACKAGE)
+        if (launch != null) {
+            startActivity(launch)
+        } else {
+            openExternally(Uri.parse("https://play.google.com/store/apps/details?id=$TAILSCALE_PACKAGE"))
+        }
+    }
+
+    private fun download(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+        val uri = Uri.parse(url)
+        if (!NerveOrigin.isSameOrigin(origin, url)) {
+            openExternally(uri)
+            return
+        }
+        try {
+            val request = DownloadManager.Request(uri)
+                .setMimeType(mimeType)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS,
+                    URLUtil.guessFileName(url, contentDisposition, mimeType),
+                )
+            userAgent?.let { request.addRequestHeader("User-Agent", it) }
+            CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+            getSystemService(DownloadManager::class.java).enqueue(request)
+            Toast.makeText(this, R.string.download_started, Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.download_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::webView.isInitialized && !webViewGone) {
+            webView.resumeTimers()
+            webView.onResume()
+        }
+    }
+
+    override fun onStop() {
+        // Save battery in the background, except during a call.
+        if (::webView.isInitialized && !webViewGone && !inCall) {
+            webView.onPause()
+            webView.pauseTimers()
+        }
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::webView.isInitialized && !webViewGone) webView.saveState(outState)
+    }
+
+    override fun onDestroy() {
+        OngoingCallService.removeHangUpListener(hangUpListener)
+        if (::webView.isInitialized) {
+            endCall()
+            if (!webViewGone) webView.destroy()
+        }
+        super.onDestroy()
+    }
+}

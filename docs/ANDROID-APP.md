@@ -262,22 +262,32 @@ normal auth middleware, off unless `NERVE_NATIVE_PUSH=fcm`:
 - `delivery.ts`: `NativePushDelivery.sendToAll(message)` and
   `createNativeCallNotifier(delivery)`, which returns a `CallRequestNotifier`
   (`onIncomingCall`, `onCallRequestEnded`) for the incoming-calls store.
+- `index.ts`: `registerNativeCallNotifier(addCallRequestNotifier)`, which
+  registers that notifier and returns the unregister function, or does
+  nothing and returns `null` while native push is off.
 - `server/routes/native.ts`: the HTTP API.
 
-Wiring into the call-request store is one line wherever the store's other
-notifiers are registered (the incoming-calls work registers the SSE notifier
-in `server/routes/calls.ts`):
+This branch is based on `master`, which doesn't have the call-request store
+yet, so nothing calls `registerNativeCallNotifier` here. Once the
+incoming-calls work (PR #467) is merged, wiring it in is one line in
+`server/routes/calls.ts`, next to the SSE notifier that file already
+registers:
 
 ```ts
-import { getNativePushDelivery, createNativeCallNotifier } from '../lib/native-push/index.js';
+import { registerNativeCallNotifier } from '../lib/native-push/index.js';
 
-const nativeDelivery = getNativePushDelivery();
-if (nativeDelivery) addCallRequestNotifier(createNativeCallNotifier(nativeDelivery));
+// After the SSE `addCallRequestNotifier({ ... })` block:
+registerNativeCallNotifier(addCallRequestNotifier);
 ```
 
-The notifier depends only on the request fields it reads (`id`, `agentId`,
-`reason`, `urgency`, `createdAt`, `ringUntil`, `state`, `endedAt`), so it works
-with the store as specified without importing it.
+`NERVE_NATIVE_PUSH` is the feature flag. While it is unset, the call does
+nothing, so the wiring can merge before any Firebase project exists. The
+notifier only reads the request fields it needs (`id`, `agentId`, `reason`,
+`urgency`, `createdAt`, `ringUntil`, `state`, `endedAt`), so the store's
+`addCallRequestNotifier` fits as is and native-push doesn't import the store.
+`server/lib/native-push/index.test.ts` checks this against a copy of the
+store's notifier types. The store's `emit` already catches and logs
+rejected notifier promises, so a failed push never affects the call.
 
 FCM message rules:
 

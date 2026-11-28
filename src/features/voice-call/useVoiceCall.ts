@@ -18,7 +18,7 @@ import {
 } from './callMachine';
 import { resolveRealtimeReadiness } from './readiness';
 import { RealtimeCallTransport } from './realtimeTransport';
-import type { CreateVoiceCallResponse, VoiceTranscriptLine } from './types';
+import type { VoiceTranscriptLine } from './types';
 
 export interface VoiceCallTarget {
   /** Agent-scoped session key, e.g. agent:linus:main. */
@@ -32,7 +32,10 @@ interface ActiveSession {
   sessionKey: string;
   voiceSessionId: string;
   callToken: string;
+  /** Set only once the Gateway confirmed the close. */
   closed: boolean;
+  /** In-flight close, so duplicates wait on it instead of sending another. */
+  closing: Promise<void> | null;
 }
 
 export interface UseVoiceCallResult {
@@ -69,62 +72,54 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
   const startingRef = useRef(false);
   const endingRef = useRef(false);
   const mutedRef = useRef(false);
-  const ttlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const targetRef = useRef(target);
   targetRef.current = target;
-
-  const clearTtlTimer = useCallback(() => {
-    if (ttlTimerRef.current) {
-      clearTimeout(ttlTimerRef.current);
-      ttlTimerRef.current = null;
-    }
-  }, []);
 
   const releaseMedia = useCallback(() => {
     stopTracks(streamRef.current);
     streamRef.current = null;
   }, []);
 
-  const closeCurrentSession = useCallback(async (): Promise<void> => {
-    const session = sessionRef.current;
-    if (!session || session.closed) return;
-    session.closed = true;
-    try {
-      await voiceCallApi.close({
+  /**
+   * Close one specific session. A failed close leaves it eligible for another
+   * attempt (retry startup, hardClose); a close that is already in flight is
+   * shared rather than sent twice.
+   */
+  const closeSession = useCallback((session: ActiveSession): Promise<void> => {
+    if (session.closed) return Promise.resolve();
+    if (session.closing) return session.closing;
+    const closing = Promise.resolve()
+      .then(() => voiceCallApi.close({
         sessionKey: session.sessionKey,
         voiceSessionId: session.voiceSessionId,
         callToken: session.callToken,
+      }))
+      .then(() => {
+        session.closed = true;
+      })
+      .catch((error) => {
+        console.warn('[voice-call] close failed:', error);
+      })
+      .finally(() => {
+        session.closing = null;
       });
-    } catch (error) {
-      console.warn('[voice-call] close failed:', error);
-    }
+    session.closing = closing;
+    return closing;
   }, []);
+
+  const closeCurrentSession = useCallback(async (): Promise<void> => {
+    const session = sessionRef.current;
+    if (session) await closeSession(session);
+  }, [closeSession]);
 
   const failCall = useCallback((code: VoiceCallErrorCode, message: string) => {
     startingRef.current = false;
-    clearTtlTimer();
     transportRef.current?.stop();
     transportRef.current = null;
     releaseMedia();
     void closeCurrentSession();
     dispatch({ type: 'FAIL', code, message });
-  }, [clearTtlTimer, closeCurrentSession, releaseMedia]);
-
-  const scheduleTtl = useCallback((created: CreateVoiceCallResponse) => {
-    clearTtlTimer();
-    if (!created.expiresAt) return;
-    // Providers report expiry in seconds or milliseconds depending on the
-    // provider; normalize before scheduling the friendly 30-minute ending.
-    const expiresAtMs = created.expiresAt < 1_000_000_000_000
-      ? created.expiresAt * 1_000
-      : created.expiresAt;
-    const delay = expiresAtMs - Date.now();
-    if (delay <= 0) return;
-    ttlTimerRef.current = setTimeout(() => {
-      ttlTimerRef.current = null;
-      failCall('gateway_limit', 'This call reached the Gateway 30-minute limit.');
-    }, delay);
-  }, [clearTtlTimer, failCall]);
+  }, [closeCurrentSession, releaseMedia]);
 
   const start = useCallback(async (): Promise<void> => {
     const activeTarget = targetRef.current;
@@ -195,13 +190,17 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
         voiceSessionId: created.voiceSessionId,
         callToken: created.callToken,
         closed: false,
+        closing: null,
       };
-      sessionRef.current = session;
 
+      // The user may have ended this call (and started another) while create
+      // was in flight. Close this result's own session; never publish it to
+      // sessionRef, which now belongs to the newer call.
       if (!isCurrent()) {
-        await closeCurrentSession();
+        await closeSession(session);
         return;
       }
+      sessionRef.current = session;
       dispatch({ type: 'SESSION_CREATED' });
 
       const transport = new RealtimeCallTransport({
@@ -236,20 +235,20 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
 
       await transport.connect();
       if (!isCurrent()) {
+        // Stale: tear down only this call's resources, not the newer call's.
         transport.stop();
-        releaseMedia();
-        await closeCurrentSession();
+        stopTracks(stream);
+        await closeSession(session);
         return;
       }
 
       dispatch({ type: 'CONNECTED' });
-      scheduleTtl(created);
     } catch (error) {
       if (!isCurrent()) return;
       const callError = toVoiceCallError(error);
       failCall(callError.code, callError.message);
     }
-  }, [closeCurrentSession, failCall, releaseMedia, scheduleTtl]);
+  }, [closeCurrentSession, closeSession, failCall, releaseMedia]);
 
   const end = useCallback(async (): Promise<void> => {
     const phase = stateRef.current.phase;
@@ -257,7 +256,6 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     endingRef.current = true;
     startingRef.current = false;
     generationRef.current += 1;
-    clearTtlTimer();
     dispatch({ type: 'END' });
 
     transportRef.current?.stop();
@@ -265,7 +263,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     releaseMedia();
     await closeCurrentSession();
     dispatch({ type: 'CLOSED' });
-  }, [clearTtlTimer, closeCurrentSession, releaseMedia]);
+  }, [closeCurrentSession, releaseMedia]);
 
   const toggleMute = useCallback(() => {
     if (stateRef.current.phase !== 'connected') return;
@@ -288,12 +286,13 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
   const hardClose = useCallback(() => {
     startingRef.current = false;
     generationRef.current += 1;
-    clearTtlTimer();
     transportRef.current?.stop();
     transportRef.current = null;
     releaseMedia();
     const session = sessionRef.current;
     if (session && !session.closed) {
+      // Page teardown can cancel an in-flight close, so send the keepalive
+      // close even when one is pending; a duplicate's result is ignored.
       session.closed = true;
       closeVoiceCallKeepalive({
         sessionKey: session.sessionKey,
@@ -301,7 +300,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
         callToken: session.callToken,
       });
     }
-  }, [clearTtlTimer, releaseMedia]);
+  }, [releaseMedia]);
 
   // The call button tap mounts this hook; ask for the microphone immediately.
   useEffect(() => {
@@ -332,7 +331,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
 
 /** Save one finalized speech item into the agent session with a stable id. */
 function persistTranscript(session: ActiveSession, line: VoiceTranscriptLine): void {
-  if (session.closed) return;
+  if (session.closed || session.closing) return;
   void voiceCallApi.transcript({
     sessionKey: session.sessionKey,
     voiceSessionId: session.voiceSessionId,

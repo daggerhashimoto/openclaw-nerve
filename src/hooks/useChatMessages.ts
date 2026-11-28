@@ -195,6 +195,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
   const prefetchesRef = useRef(new Map<string, Promise<HistoryPage | null>>());
   // Bumped when kept rooms are forgotten, so a read started before cannot keep one again
   const keptEpochRef = useRef(0);
+  // How many times each room has opened: a hover read keeps its answer only for a room
+  // not opened since it started (the room may have been reset meanwhile)
+  const roomOpensRef = useRef(new Map<string, number>());
 
   const readHistory = useCallback(async (sessionKey: string, limit: number): Promise<HistoryPage> => {
     let complete = false;
@@ -322,6 +325,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     rememberRoom(bufferRoomRef.current, allMessagesRef.current);
     historyRequestRef.current += 1;
     bufferRoomRef.current = room ?? null;
+    if (room) roomOpensRef.current.set(room, (roomOpensRef.current.get(room) ?? 0) + 1);
     setHistoryLoaded(false);
     const kept = room ? roomCacheRef.current.get(room) : undefined;
     if (kept) {
@@ -345,10 +349,11 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     const kept = roomCacheRef.current.get(room);
     if (kept && Date.now() - kept.at < PREFETCH_FRESH_MS) return;
     const epoch = keptEpochRef.current;
+    const opens = roomOpensRef.current.get(room) ?? 0;
     const read = readHistory(room, FIRST_PAGE_LIMIT)
       .then((page) => {
-        // The room may have opened meanwhile; its load takes this page, and its rows are on screen
-        if (epoch === keptEpochRef.current && bufferRoomRef.current !== room) rememberRoom(room, page.rows);
+        // A room opened meanwhile takes this page through its load, and keeps what it shows when left
+        if (epoch === keptEpochRef.current && opens === (roomOpensRef.current.get(room) ?? 0)) rememberRoom(room, page.rows);
         return page;
       })
       .catch(() => null)

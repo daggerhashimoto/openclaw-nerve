@@ -50,6 +50,7 @@ import uploadConfigRoutes from './routes/upload-config.js';
 import uploadReferenceRoutes from './routes/upload-reference.js';
 import kanbanRoutes from './routes/kanban.js';
 import beadsRoutes from './routes/beads.js';
+import pushRoutes from './routes/push.js';
 import voiceCallRoutes from './routes/voice-call.js';
 import callsRoutes from './routes/calls.js';
 // activity routes removed — tab dropped from workspace panel
@@ -95,6 +96,7 @@ const routes = [
   gatewayRoutes, connectDefaultsRoutes,
   workspaceRoutes, cronsRoutes, sessionsRoutes, chatMediaRoutes, skillsRoutes, filesRoutes, apiKeysRoutes,
   voicePhrasesRoutes, fileBrowserRoutes, uploadConfigRoutes, uploadReferenceRoutes, channelsRoutes, kanbanRoutes, beadsRoutes,
+  pushRoutes,
   voiceCallRoutes, callsRoutes,
 ];
 for (const route of routes) app.route('/', route);

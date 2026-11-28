@@ -15,6 +15,7 @@ Nerve is a **local-first** web cockpit for an AI agent. Its security model assum
 - [File serving](#file-serving)
 - [Gateway media](#gateway-media)
 - [Embedded content](#embedded-content)
+- [Web push](#web-push)
 - [WebSocket proxy security](#websocket-proxy-security)
 - [Body size limits](#body-size-limits)
 - [Path traversal prevention](#path-traversal-prevention)
@@ -313,6 +314,19 @@ Serves an image that `chat.history` left out of a message. The client sends a se
 
 ---
 
+## Web push
+
+Push adds an outbound request path (the server POSTs to a push service) and a signing key. Both are scoped narrowly.
+
+- **VAPID private key.** Kept in `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (mode `600`, directory `700`) or `NERVE_VAPID_PRIVATE_KEY`. It never leaves the server; `GET /api/push/public-key` returns only the public key. Whoever holds it can send notifications to your subscribed devices. A corrupt key file is reported, never silently regenerated, because regenerating would orphan every subscription.
+- **Endpoint validation (SSRF).** A subscription's `endpoint` is client-supplied and the server later POSTs to it, so `POST /api/push/subscribe` accepts only `https://` URLs on the default port with a public hostname. IP literals (including `169.254.169.254`), `localhost`, `.local`, `.internal`, single-label names and embedded credentials are refused. Redirects are not followed. The check is syntactic: a public hostname that resolves to a private address is not caught, so with `NERVE_AUTH=false` anyone who can reach the API can register such an endpoint. Run with auth (required anyway for non-loopback binds) if the API is reachable by anyone you do not trust.
+- **Auth.** The `/api/push/*` routes sit behind the normal session check. `POST /api/push/test` is rate limited to 5 per minute; the others use the general limit.
+- **Payloads.** The worker only opens same-origin URLs from a notification, and `sendPush` rejects a `url` that is not a path starting with a single `/`. Payload text is plain text rendered by the OS, never HTML. Notification text is visible on a lock screen, so agents should not put secrets in `title` or `body`.
+- **Sign-out.** Signing out starts the browser unsubscribe straight away and asks the server to forget the device, waiting at most three seconds for both before the session ends. A shared phone normally stops receiving the previous operator's notifications. If the unsubscribe has not finished in that time, sign-out still completes and the device can keep receiving them until it does (it is not cancelled).
+- **Failure reports.** `sendPush` failures name the push service host and status, never the endpoint path (the path is a capability URL).
+
+---
+
 ## WebSocket proxy security
 
 The browser reaches the gateway through Nerve's WebSocket proxy at `/ws?target=<gateway URL>`.
@@ -426,6 +440,7 @@ certs/key.pem     # Private key
 | `OPENAI_API_KEY`, `REPLICATE_API_TOKEN`, `MIMO_API_KEY` | `.env` | Server side only. `GET /api/keys` reports only whether each is set. `PUT /api/keys` (Settings, Audio) writes them to `.env`. |
 | `NERVE_PASSWORD_HASH`, `NERVE_SESSION_SECRET` | `.env` | Server side only |
 | Device identity private key | `${NERVE_DATA_DIR:-~/.nerve}/device-identity.json` (mode `600`) | Server side only |
+| VAPID private key (web push) | `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (mode `600`) or `NERVE_VAPID_PRIVATE_KEY` | Server side only. Only the public key is served. |
 | Gateway URL and optional manual token | Browser `localStorage` (`oc-config`) | Used for reconnects. With server-side injection the token is empty; a manually entered token stays until cleared. |
 
 The setup wizard sets `.env` and its backups to mode `600`. Keys saved from Settings update `.env` in place without changing its mode.

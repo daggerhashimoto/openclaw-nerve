@@ -34,6 +34,8 @@ import type { TTSProvider } from '@/features/tts/useTTS';
 import type { ViewMode } from '@/features/command-palette/commands';
 import { ResizablePanels } from '@/components/ResizablePanels';
 import { Pane } from '@/components/ui/Pane';
+import { UpdateNotice } from '@/pwa/UpdateNotice';
+import { PushSubscriptionSync } from '@/push/PushSubscriptionSync';
 import { getContextLimit } from '@/lib/constants';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { fleetActivity, fleetCounts, sessionPaneState } from '@/lib/paneState';
@@ -1110,6 +1112,9 @@ export default function App({ onLogout }: AppProps) {
       >
         Skip to chat
       </a>
+      {/* Service worker update: prompt, never an automatic reload (docs/PWA.md). */}
+      <UpdateNotice />
+      <PushSubscriptionSync />
       <ConnectDialog
         open={dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting'}
         onConnect={handleConnect}

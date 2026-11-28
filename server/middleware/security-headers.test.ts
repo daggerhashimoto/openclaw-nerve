@@ -30,8 +30,20 @@ describe('securityHeaders middleware', () => {
     expect(csp).toBeTruthy();
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("worker-src 'self'");
     expect(csp).toContain("frame-ancestors 'self'");
     expect(csp).toMatch(/frame-src [^;]*https:\/\/www\.google\.com/);
+  });
+
+  it('allows the root-scoped service worker', async () => {
+    const { securityHeaders } = await import('./security-headers.js');
+    const app = new Hono();
+    app.use('*', securityHeaders);
+    app.get('/sw.js', (c) => c.body('worker'));
+
+    const res = await app.request('/sw.js');
+
+    expect(res.headers.get('Service-Worker-Allowed')).toBe('/');
   });
 
   it('sets X-Frame-Options to SAMEORIGIN', async () => {

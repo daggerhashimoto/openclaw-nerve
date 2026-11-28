@@ -1,7 +1,7 @@
 /**
  * Cache-Control middleware for static assets.
  *
- * - API routes and `/health`: `no-cache`
+ * - API routes, `/health` and the service worker: `no-cache`
  * - Vite-hashed assets (e.g. `index-Pbmes8jg.js`): immutable, 1-year max-age
  * - Other static files: `must-revalidate`
  * @module
@@ -22,7 +22,9 @@ export const cacheHeaders: MiddlewareHandler = async (c, next) => {
   const path = c.req.path;
   const routeCacheControl = c.res.headers.get('Cache-Control');
   const isApiRoute = path.startsWith('/api/') || path === '/api';
-  const isNoCacheRoute = isApiRoute || path === '/health';
+  // `sw.js` must revalidate on every update check, or a deploy could be
+  // hidden behind a cached worker script (docs/PWA.md).
+  const isNoCacheRoute = isApiRoute || path === '/health' || path === '/sw.js';
 
   // Keep a route's own Cache-Control header when it set one explicitly. API
   // responses may be auth-protected, so never let a route mark them public:
@@ -31,7 +33,7 @@ export const cacheHeaders: MiddlewareHandler = async (c, next) => {
     return;
   }
 
-  // API routes and /health — no caching
+  // API routes, /health and sw.js — no caching
   if (isNoCacheRoute) {
     c.header('Cache-Control', 'no-cache');
     return;

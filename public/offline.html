@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nerve — gateway unreachable</title>
+    <meta name="theme-color" content="#111318" />
+    <meta name="robots" content="noindex" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --ground: #111318;
+        --raised: #191c22;
+        --line: #2a2f38;
+        --ink: #e7e9ee;
+        --muted: #969caa;
+        --signal: #f2a03d;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: var(--ground);
+        color: var(--ink);
+        font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        width: min(100%, 30rem);
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        background: var(--raised);
+        padding: 28px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+      }
+      .mark {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 22px;
+        font-size: 13px;
+        letter-spacing: 0.34em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .pane {
+        width: 10px;
+        height: 10px;
+        border: 1px solid var(--signal);
+        box-shadow: inset 0 0 0 2px var(--ground), inset 0 0 0 3px var(--signal);
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 18px;
+        line-height: 1.35;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 22px;
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 34px;
+        padding: 0 14px;
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        color: var(--ink);
+        text-decoration: none;
+        font-size: 13px;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+      a:hover, a:focus-visible {
+        background: #222730;
+        border-color: #3a414d;
+        outline: none;
+      }
+      .hint {
+        margin: 18px 0 0;
+        font-size: 11px;
+        color: #6f7582;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="mark"><span class="pane" aria-hidden="true"></span> nerve</div>
+      <h1>Nerve can’t reach the gateway.</h1>
+      <p>
+        You’re seeing this page because the app is offline and your OpenClaw
+        gateway is unreachable. The chat is not loaded: no conversation is
+        shown while the gateway is down.
+      </p>
+      <a href="/">Try again</a>
+      <p class="hint">Check that the Nerve server is running and this device is on the network.</p>
+    </main>
+  </body>
+</html>

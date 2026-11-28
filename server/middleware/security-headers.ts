@@ -22,6 +22,7 @@ import type { MiddlewareHandler } from 'hono';
  * - connect-src: Allow self and WebSocket connections to localhost
  * - img-src: Allow self, data URIs, and blob URLs (for generated images)
  * - frame-ancestors 'none': Prevent framing (like X-Frame-Options: DENY)
+ * - worker-src 'self': The PWA service worker and any workers it spawns
  */
 // Build connect-src dynamically: always include localhost, plus any extra CSP sources
 const baseConnectSrc = "'self' ws://localhost:* wss://localhost:* http://localhost:* https://localhost:* ws://127.0.0.1:* wss://127.0.0.1:* http://127.0.0.1:* https://127.0.0.1:*";
@@ -57,6 +58,7 @@ function getCspDirectives(): string {
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",  // Allow blob: URLs for TTS audio playback
     "frame-src 'self' https://s3.tradingview.com https://www.tradingview.com https://www.tradingview-widget.com https://s.tradingview.com https://www.google.com",
+    "worker-src 'self'",
     "frame-ancestors 'self'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -79,6 +81,12 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
 
   // Prevent MIME type sniffing
   c.header('X-Content-Type-Options', 'nosniff');
+
+  // The worker lives at the site root, so it may control the whole origin.
+  // Explicit even though `/sw.js` already sits at the root scope.
+  if (c.req.path === '/sw.js') {
+    c.header('Service-Worker-Allowed', '/');
+  }
 
   // Enable legacy XSS filter (mostly for older browsers)
   c.header('X-XSS-Protection', '1; mode=block');

@@ -51,6 +51,8 @@ interface ChatPanelProps {
   hasMore?: boolean;
   /** True once this room's history has been fetched; an empty room says so only then */
   historyLoaded?: boolean;
+  /** The open room; a new one opens at its latest message. */
+  roomKey?: string;
   /** Performance mode freezes cosmetic live visuals such as the horizon. */
   performanceMode?: boolean;
   /** Mobile file browser toggle handler */
@@ -73,6 +75,8 @@ interface ChatPanelProps {
   showCommandPaletteButton?: boolean;
   /** Open the command palette from the compact composer launcher. */
   onOpenCommandPalette?: () => void;
+  /** Open a realtime voice call with this session's agent. */
+  onCall?: () => void;
 }
 
 export interface ChatPanelHandle {
@@ -107,7 +111,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   processingStage,
   lastEventTimestamp = 0, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
-  loadMore, hasMore = false, historyLoaded = false, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
+  loadMore, hasMore = false, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath,
   pathLinkPrefixes,
@@ -115,6 +119,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   onOpenBeadId,
   showCommandPaletteButton = false,
   onOpenCommandPalette,
+  onCall,
 }, ref) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -133,6 +138,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const prevMessageCount = useRef(0);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const isLoadingMore = useRef(false);
+  // The room on screen, as of the last commit
+  const roomRef = useRef(roomKey);
   const loadMoreRef = useRef(loadMore);
   const hasMoreRef = useRef(hasMore);
 
@@ -155,6 +162,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         // Preserve scroll position: record distance from bottom before prepend
         const prevScrollHeight = container.scrollHeight;
         const prevScrollTop = container.scrollTop;
+        const room = roomRef.current;
 
         loadMoreRef.current();
 
@@ -162,10 +170,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         // Double-rAF ensures we run after React's commit + browser layout.
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
+            isLoadingMore.current = false;
+            // A room opened meanwhile starts at its own latest message, not at this one's place
+            if (roomRef.current !== room) return;
             const newScrollHeight = container.scrollHeight;
             const delta = newScrollHeight - prevScrollHeight;
             container.scrollTop = prevScrollTop + delta;
-            isLoadingMore.current = false;
           });
         });
       },
@@ -247,6 +257,29 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   }, [autoScroll]);
 
   useEffect(scrollToBottom, [messages, stream.html, scrollToBottom]);
+  // The same before the frame paints, so rows that replace the room's (a room
+  // opening, history arriving) never show from the top for a frame first.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !autoScroll) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTop.current = el.scrollTop;
+  }, [messages, autoScroll]);
+
+  // A room opens at its latest message, wherever the last room was scrolled to: a
+  // room shown from what was kept of it replaces the rows without emptying the view
+  // first, so nothing else brings the view back down.
+  useLayoutEffect(() => {
+    if (roomRef.current === roomKey) return;
+    roomRef.current = roomKey;
+    followingRef.current = true;
+    setAutoScroll(true);
+    setUnreadCount(0);
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTop.current = el.scrollTop;
+  }, [roomKey]);
 
   // Content that grows after it rendered (a lazy chart, an image that loads, an embed)
   // changes no message, so follow it here while the chat follows the conversation.
@@ -497,6 +530,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         isFileBrowserCollapsed={isFileBrowserCollapsed}
         onToggleMobileTopBar={onToggleMobileTopBar}
         isMobileTopBarHidden={isMobileTopBarHidden}
+        onCall={onCall}
       />
 
       {/* Search Bar */}

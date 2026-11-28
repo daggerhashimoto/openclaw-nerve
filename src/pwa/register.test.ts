@@ -49,12 +49,15 @@ interface FakeWaitingWorker {
 }
 
 const fakes = vi.hoisted(() => ({
+  reload: vi.fn(),
   instances: [] as Array<{
     listeners: Map<string, Listener>;
     messageSkipWaiting: () => void;
     registration: { waiting: unknown; update: () => Promise<void> };
   }>,
 }));
+
+vi.mock('./reload', () => ({ reloadPage: fakes.reload }));
 
 vi.mock('workbox-window', () => ({
   Workbox: class {
@@ -89,7 +92,7 @@ function makeWaitingWorker(): FakeWaitingWorker {
 }
 
 describe('update flow', () => {
-  const reload = vi.fn();
+  const reload = fakes.reload;
   // Each test loads a fresh module; drop its window listener so earlier
   // instances (and their `buildReplaced` state) cannot answer later events.
   const preloadListeners: EventListener[] = [];
@@ -108,7 +111,6 @@ describe('update flow', () => {
     reload.mockClear();
     vi.resetModules();
     vi.stubEnv('PROD', true);
-    vi.stubGlobal('location', { ...window.location, reload });
     Object.defineProperty(navigator, 'serviceWorker', {
       value: { controller: { scriptURL: '/sw.js' } },
       configurable: true,

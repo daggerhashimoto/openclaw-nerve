@@ -8,6 +8,7 @@
  */
 
 import { Workbox } from 'workbox-window';
+import { reloadPage } from './reload';
 
 export type ServiceWorkerStatus = 'idle' | 'update-available' | 'applying';
 
@@ -60,7 +61,7 @@ export function shouldRegisterServiceWorker(env: ServiceWorkerEnvironment): bool
  * triggers a reload, and the flag resets with the reload, so it cannot loop.
  */
 function recoverFromMissingChunk(): void {
-  if (buildReplaced) window.location.reload();
+  if (buildReplaced) reloadPage();
 }
 
 /**
@@ -92,7 +93,7 @@ export function registerServiceWorker(): void {
     if (status === 'applying') {
       // One reload after the new worker takes control. The page that reloads
       // is served by the new precache, so shell and chunks stay in one build.
-      window.location.reload();
+      reloadPage();
     } else {
       // Another window accepted the update. Keep offering Reload here; it
       // reloads directly because no worker is left waiting.
@@ -139,14 +140,14 @@ export function applyServiceWorkerUpdate(): void {
   if (!waiting) {
     // Another window already activated the update, so there is nothing to
     // skip. The reload picks up the new worker's shell and chunks.
-    window.location.reload();
+    reloadPage();
     return;
   }
 
   setStatus('applying');
   if (!navigator.serviceWorker.controller) {
     waiting.addEventListener('statechange', () => {
-      if (waiting.state === 'activated') window.location.reload();
+      if (waiting.state === 'activated') reloadPage();
     });
   }
   workbox.messageSkipWaiting();

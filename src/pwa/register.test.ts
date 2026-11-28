@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getServiceWorkerStatus,
   registerServiceWorker,
@@ -37,5 +37,172 @@ describe('registerServiceWorker', () => {
 
     expect(register).not.toHaveBeenCalled();
     expect(getServiceWorkerStatus()).toBe('idle');
+  });
+});
+
+type Listener = (event: Record<string, unknown>) => void;
+
+interface FakeWaitingWorker {
+  state: string;
+  addEventListener: ReturnType<typeof vi.fn>;
+  fireState: (state: string) => void;
+}
+
+const fakes = vi.hoisted(() => ({
+  instances: [] as Array<{
+    listeners: Map<string, Listener>;
+    messageSkipWaiting: () => void;
+    registration: { waiting: unknown; update: () => Promise<void> };
+  }>,
+}));
+
+vi.mock('workbox-window', () => ({
+  Workbox: class {
+    listeners = new Map<string, Listener>();
+    messageSkipWaiting = vi.fn();
+    registration = { waiting: null as unknown, update: vi.fn().mockResolvedValue(undefined) };
+    constructor() {
+      fakes.instances.push(this);
+    }
+    addEventListener(type: string, listener: Listener) {
+      this.listeners.set(type, listener);
+    }
+    register() {
+      return Promise.resolve(this.registration);
+    }
+  },
+}));
+
+function makeWaitingWorker(): FakeWaitingWorker {
+  let handler: (() => void) | null = null;
+  const worker: FakeWaitingWorker = {
+    state: 'installed',
+    addEventListener: vi.fn((_type: string, listener: () => void) => {
+      handler = listener;
+    }),
+    fireState(state: string) {
+      worker.state = state;
+      handler?.();
+    },
+  };
+  return worker;
+}
+
+describe('update flow', () => {
+  const reload = vi.fn();
+  // Each test loads a fresh module; drop its window listener so earlier
+  // instances (and their `buildReplaced` state) cannot answer later events.
+  const preloadListeners: EventListener[] = [];
+
+  beforeEach(() => {
+    fakes.instances.length = 0;
+    const addEventListener = window.addEventListener.bind(window);
+    vi.spyOn(window, 'addEventListener').mockImplementation(((
+      type: string,
+      listener: EventListener,
+      options?: boolean | AddEventListenerOptions,
+    ) => {
+      if (type === 'vite:preloadError') preloadListeners.push(listener);
+      addEventListener(type, listener, options);
+    }) as typeof window.addEventListener);
+    reload.mockClear();
+    vi.resetModules();
+    vi.stubEnv('PROD', true);
+    vi.stubGlobal('location', { ...window.location, reload });
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: { controller: { scriptURL: '/sw.js' } },
+      configurable: true,
+    });
+  });
+
+  afterEach(() => {
+    preloadListeners.splice(0).forEach((listener) =>
+      window.removeEventListener('vite:preloadError', listener),
+    );
+    vi.unstubAllEnvs();
+  });
+
+  async function boot() {
+    const mod = await import('./register');
+    mod.registerServiceWorker();
+    const wb = fakes.instances[0];
+    await Promise.resolve();
+    await Promise.resolve();
+    return { mod, wb };
+  }
+
+  it('reloads once when the operator accepts and the new worker takes control', async () => {
+    const { mod, wb } = await boot();
+    wb.registration.waiting = makeWaitingWorker();
+    wb.listeners.get('waiting')?.({});
+    expect(mod.getServiceWorkerStatus()).toBe('update-available');
+
+    mod.applyServiceWorkerUpdate();
+    expect(mod.getServiceWorkerStatus()).toBe('applying');
+    expect(wb.messageSkipWaiting).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+
+    wb.listeners.get('controlling')?.({ isUpdate: true });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Reload working after another window activated the update', async () => {
+    const { mod, wb } = await boot();
+    wb.registration.waiting = makeWaitingWorker();
+    wb.listeners.get('waiting')?.({});
+
+    // Another window accepted: the new worker now controls this tab and no
+    // worker is waiting any more. This tab must not reload on its own.
+    wb.registration.waiting = null;
+    wb.listeners.get('controlling')?.({ isUpdate: true });
+    expect(reload).not.toHaveBeenCalled();
+    expect(mod.getServiceWorkerStatus()).toBe('update-available');
+
+    mod.applyServiceWorkerUpdate();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(wb.messageSkipWaiting).not.toHaveBeenCalled();
+  });
+
+  it('reloads an uncontrolled page when the accepted worker activates', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: { controller: null },
+      configurable: true,
+    });
+    const { mod, wb } = await boot();
+    const waiting = makeWaitingWorker();
+    wb.registration.waiting = waiting;
+    wb.listeners.get('waiting')?.({});
+
+    mod.applyServiceWorkerUpdate();
+    expect(wb.messageSkipWaiting).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+
+    waiting.fireState('activating');
+    expect(reload).not.toHaveBeenCalled();
+    waiting.fireState('activated');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not watch the worker on a controlled page, which reloads on controlling', async () => {
+    const { mod, wb } = await boot();
+    const waiting = makeWaitingWorker();
+    wb.registration.waiting = waiting;
+    wb.listeners.get('waiting')?.({});
+
+    mod.applyServiceWorkerUpdate();
+    expect(waiting.addEventListener).not.toHaveBeenCalled();
+  });
+
+  it('reloads on a missing chunk only after the new worker replaced this build', async () => {
+    const { wb } = await boot();
+
+    // Offline or flaky chunk fetch while the build is current: no reload.
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(reload).not.toHaveBeenCalled();
+
+    wb.registration.waiting = null;
+    wb.listeners.get('controlling')?.({ isUpdate: true });
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

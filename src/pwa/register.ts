@@ -15,6 +15,11 @@ const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 let status: ServiceWorkerStatus = 'idle';
 let workbox: Workbox | null = null;
+let registration: ServiceWorkerRegistration | null = null;
+// True once a newer worker took control of this tab without the operator
+// pressing Reload here (another window accepted the update). The page still
+// runs the previous build, whose precache the new worker has dropped.
+let buildReplaced = false;
 
 const listeners = new Set<() => void>();
 
@@ -49,6 +54,16 @@ export function shouldRegisterServiceWorker(env: ServiceWorkerEnvironment): bool
 }
 
 /**
+ * A lazy chunk of the previous build can 404 once another window activated
+ * the new worker (docs/PWA.md). Reload once so this window moves to the new
+ * build. Gated on `buildReplaced` so an offline or flaky chunk fetch never
+ * triggers a reload, and the flag resets with the reload, so it cannot loop.
+ */
+function recoverFromMissingChunk(): void {
+  if (buildReplaced) window.location.reload();
+}
+
+/**
  * Registers `/sw.js` at scope `/` in production. Safe to call more than once.
  */
 export function registerServiceWorker(): void {
@@ -62,29 +77,38 @@ export function registerServiceWorker(): void {
 
   const instance = new Workbox('/sw.js', { scope: '/' });
   workbox = instance;
+  window.addEventListener('vite:preloadError', recoverFromMissingChunk);
 
   instance.addEventListener('waiting', () => setStatus('update-available'));
 
   instance.addEventListener('controlling', (event) => {
+    if (!event.isUpdate) {
+      setStatus('idle');
+      return;
+    }
     // Only the operator's Reload may replace a running page. A plain load can
     // also report `isUpdate` when an active worker already controls the tab;
     // reloading there would loop.
-    if (event.isUpdate && status === 'applying') {
+    if (status === 'applying') {
       // One reload after the new worker takes control. The page that reloads
       // is served by the new precache, so shell and chunks stay in one build.
       window.location.reload();
-    } else if (!event.isUpdate) {
-      setStatus('idle');
+    } else {
+      // Another window accepted the update. Keep offering Reload here; it
+      // reloads directly because no worker is left waiting.
+      buildReplaced = true;
+      setStatus('update-available');
     }
   });
 
   instance
     .register()
-    .then((registration) => {
-      if (!registration) return;
+    .then((reg) => {
+      if (!reg) return;
+      registration = reg;
 
       const checkForUpdate = () => {
-        registration.update().catch(() => {
+        reg.update().catch(() => {
           // Offline or the server is restarting; the next check will retry.
         });
       };
@@ -97,14 +121,33 @@ export function registerServiceWorker(): void {
     .catch(() => {
       // A failed registration (insecure context, blocked storage) must not
       // break the app; it simply runs without offline support.
+      window.removeEventListener('vite:preloadError', recoverFromMissingChunk);
       workbox = null;
       setStatus('idle');
     });
 }
 
-/** Apply a waiting update: the page reloads on the worker's `controlling`. */
+/**
+ * Apply an update on the operator's Reload. A controlled page reloads on the
+ * worker's `controlling`; an uncontrolled one never sees that event, so it
+ * reloads when the waiting worker activates.
+ */
 export function applyServiceWorkerUpdate(): void {
   if (!workbox) return;
+
+  const waiting = registration?.waiting ?? null;
+  if (!waiting) {
+    // Another window already activated the update, so there is nothing to
+    // skip. The reload picks up the new worker's shell and chunks.
+    window.location.reload();
+    return;
+  }
+
   setStatus('applying');
+  if (!navigator.serviceWorker.controller) {
+    waiting.addEventListener('statechange', () => {
+      if (waiting.state === 'activated') window.location.reload();
+    });
+  }
   workbox.messageSkipWaiting();
 }

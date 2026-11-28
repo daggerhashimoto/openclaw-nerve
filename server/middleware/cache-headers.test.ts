@@ -29,6 +29,16 @@ describe('cacheHeaders', () => {
     }
   });
 
+  it('serves sw.js with no-cache so every update check revalidates it', async () => {
+    const app = new Hono();
+    app.use('*', cacheHeaders);
+    app.get('/sw.js', (c) => c.body('worker'));
+
+    const res = await app.request('/sw.js');
+
+    expect(res.headers.get('Cache-Control')).toBe('no-cache');
+  });
+
   it('does not cache missing hashed assets as immutable', async () => {
     const app = new Hono();
     app.use('*', cacheHeaders);

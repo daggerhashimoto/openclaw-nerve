@@ -12,10 +12,17 @@ import './index.css'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { AuthGate } from '@/features/auth'
 import { applyTheme, loadStoredTheme } from '@/lib/themes'
+import { initInstallPrompt } from '@/pwa/install'
+import { registerServiceWorker } from '@/pwa/register'
 
 // Apply the stored theme before anything renders: the login page sits outside
 // SettingsProvider, and the first frame should already be in the operator's theme.
 applyTheme(loadStoredTheme())
+
+// Capture beforeinstallprompt from the first paint and register the production
+// service worker (a no-op in dev and tests). See docs/PWA.md.
+initInstallPrompt()
+registerServiceWorker()
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

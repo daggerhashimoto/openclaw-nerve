@@ -10,6 +10,12 @@ const ignored = [
   '.claude/worktrees/**',
 ];
 
+// With one worker, Vitest hands every file of the VM pool to a single task that
+// shares modules between files, and tests start seeing each other's leftovers
+// (Testing Library's cleanup is set up for the first file only). So a run with
+// --no-file-parallelism gives each web file its own process instead.
+const singleWorker = process.argv.includes('--no-file-parallelism');
+
 // Tests that run on Node rather than in a browser-like DOM: the server, the
 // install and setup scripts, and parse-time guards that mark themselves
 // `@vitest-environment node`.
@@ -25,10 +31,7 @@ export default defineConfig({
     globals: true,
     testTimeout: 15_000,
     exclude: ignored,
-    // At least two workers. With one, Vitest hands every file of the VM pool to
-    // a single task that shares modules between files, and tests start seeing
-    // each other's leftovers (Testing Library's cleanup is set up for the first
-    // file only). Passing --maxWorkers=1 brings that back.
+    // At least two workers on small machines, for the same reason.
     maxWorkers: Math.max(2, os.availableParallelism() - 1),
     // Vitest queues projects in name order: `node` files go first, slowest
     // first, then `web` files. Keeping each project's files together lets a
@@ -53,7 +56,7 @@ export default defineConfig({
           environment: 'jsdom',
           // One jsdom per worker and a fresh VM context per file, instead of a
           // new process per file: starting jsdom was over half the suite's time.
-          pool: 'vmThreads',
+          pool: singleWorker ? 'forks' : 'vmThreads',
           setupFiles: ['./src/test/setup.ts'],
         },
       },

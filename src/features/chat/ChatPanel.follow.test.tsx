@@ -225,6 +225,35 @@ describe('opening a room', () => {
     expect(scrollToBottomButton()).toBeNull();
   });
 
+  it('keeps the room opened at its latest message when an older room was loading earlier rows', () => {
+    let reachTop: IntersectionObserverCallback = () => {};
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: IntersectionObserverCallback) { reachTop = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const withMore = (messages: ChatMsg[], roomKey: string) => (
+      <ChatPanel messages={messages} onSend={vi.fn()} onAbort={vi.fn()} isGenerating={false}
+        stream={{ html: '', text: '' } as never} historyLoaded roomKey={roomKey} loadMore={() => true} hasMore />
+    );
+    const { rerender } = render(withMore([question, reply], 'room-a'));
+    const list = screen.getByRole('log', { name: 'Chat messages' });
+    layOut(list);
+    nextFrame();
+    fireEvent.scroll(list);
+    // The reader scrolls to the top of room A, which starts loading its earlier rows
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    act(() => { reachTop([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver); });
+
+    // Room B opens before room A's scroll position is put back
+    rerender(withMore([otherQuestion, otherReply], 'room-b'));
+    nextFrame();
+    nextFrame();
+
+    expect(list.scrollTop).toBe(CONTENT - VIEWPORT);
+  });
+
   it('shows rows that arrive while following at the end before the frame paints', () => {
     const { rerender } = render(panel([], 'room-a'));
     const list = screen.getByRole('log', { name: 'Chat messages' });

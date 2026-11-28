@@ -241,6 +241,17 @@ describe('voice call routes', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('resolves a relative offer URL against a ws(s) Gateway URL', async () => {
+    mockConfig.gatewayUrl = 'wss://gateway.test:9999';
+    await buildApp();
+    const { resolveOfferUrl } = await import('./voice-call.js');
+
+    expect(resolveOfferUrl('/voice/offer').href).toBe('https://gateway.test:9999/voice/offer');
+    mockConfig.gatewayUrl = 'ws://gateway.test:9999';
+    expect(resolveOfferUrl('/voice/offer').href).toBe('http://gateway.test:9999/voice/offer');
+    expect(() => resolveOfferUrl('https://evil.example/collect')).toThrow(/untrusted/);
+  });
+
   it('proxies consult, wait, steer, transcript and close with exact identifiers', async () => {
     const { app, gatewayRpcCall } = await buildApp();
     gatewayRpcCall.mockImplementation(async (method: string) => {

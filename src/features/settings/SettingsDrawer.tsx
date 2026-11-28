@@ -3,6 +3,8 @@ import { X, LogOut } from 'lucide-react';
 import { ConnectionSettings } from './ConnectionSettings';
 import { AudioSettings } from './AudioSettings';
 import { AppearanceSettings } from './AppearanceSettings';
+import { InstallAppRow } from '@/pwa/InstallAppRow';
+import { useInstallState } from '@/pwa/install';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 
@@ -44,7 +46,7 @@ interface SettingsDrawerProps {
   gatewayRestarting?: boolean;
 }
 
-type SettingsCategory = 'advanced' | 'audio' | 'appearance';
+type SettingsCategory = 'advanced' | 'audio' | 'appearance' | 'app';
 type LegacySettingsCategory = SettingsCategory | 'audio-input' | 'voice-output';
 
 const SETTINGS_CATEGORY_KEY = 'nerve:settings-category';
@@ -53,7 +55,7 @@ function normalizeSavedCategory(value: string | null): SettingsCategory | null {
   const raw = value as LegacySettingsCategory | null;
   if (!raw) return null;
   if (raw === 'audio-input' || raw === 'voice-output') return 'audio';
-  if (raw === 'advanced' || raw === 'audio' || raw === 'appearance') return raw;
+  if (raw === 'advanced' || raw === 'audio' || raw === 'appearance' || raw === 'app') return raw;
   return null;
 }
 
@@ -61,6 +63,7 @@ const SETTINGS_CATEGORIES = [
   { key: 'advanced', label: 'Connection' },
   { key: 'audio', label: 'Audio' },
   { key: 'appearance', label: 'Appearance' },
+  { key: 'app', label: 'App' },
 ] as const satisfies ReadonlyArray<{ key: SettingsCategory; label: string }>;
 
 /**
@@ -104,6 +107,13 @@ export function SettingsDrawer({
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const isConnected = connectionState === 'connected' || connectionState === 'reconnecting';
+  const installState = useInstallState();
+  // A tab with nothing in it is worse than no tab: show App only when the
+  // browser can install (prompt) or iOS needs the manual instructions.
+  const showInstallCategory = installState.mode === 'prompt' || installState.mode === 'ios-guidance';
+  const categories = SETTINGS_CATEGORIES.filter(
+    (category) => category.key !== 'app' || showInstallCategory,
+  );
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(() => {
     try {
       return normalizeSavedCategory(localStorage.getItem(SETTINGS_CATEGORY_KEY)) || 'advanced';
@@ -111,7 +121,12 @@ export function SettingsDrawer({
       return 'advanced';
     }
   });
-  const currentCategory: SettingsCategory = isConnected ? activeCategory : 'advanced';
+  const activeCategoryAvailable = categories.some((category) => category.key === activeCategory);
+  const currentCategory: SettingsCategory = !activeCategoryAvailable
+    ? 'advanced'
+    : isConnected || activeCategory === 'app'
+      ? activeCategory
+      : 'advanced';
 
   // Persist the user's preferred category once connected.
   useEffect(() => {
@@ -201,9 +216,9 @@ export function SettingsDrawer({
           role="tablist"
           aria-label="Settings categories"
         >
-          {SETTINGS_CATEGORIES.map((category) => {
+          {categories.map((category) => {
             const isActive = currentCategory === category.key;
-            const disabled = !isConnected && category.key !== 'advanced';
+            const disabled = !isConnected && category.key !== 'advanced' && category.key !== 'app';
             return (
               <button
                 key={category.key}
@@ -252,6 +267,8 @@ export function SettingsDrawer({
           )}
 
           {currentCategory === 'appearance' && <AppearanceSettings />}
+
+          {currentCategory === 'app' && <InstallAppRow />}
 
           {currentCategory === 'advanced' && (
             <ConnectionSettings

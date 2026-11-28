@@ -6,6 +6,7 @@
  */
 
 import { useState, useCallback, useSyncExternalStore } from 'react';
+import { clearClientSessionState } from '@/pwa/session';
 
 export type AuthState = 'loading' | 'authenticated' | 'login';
 
@@ -81,6 +82,9 @@ export function useAuth() {
     } catch {
       // Ignore errors — clear local state regardless
     }
+    // Drop caches and locally persisted conversation text before showing the
+    // login page, so a shared/installed device keeps nothing from this user.
+    await clearClientSessionState();
     setAuthSnapshot('login');
   }, []);
 

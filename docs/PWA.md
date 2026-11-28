@@ -40,12 +40,14 @@ API responses are `no-cache`, and error responses are `no-store`.
 
 The worker keeps that contract instead of weakening it:
 
-1. **Navigation is network-first.** HTML is never served cache-first while
+1. **Navigation is network-only.** HTML is never served cache-first while
    the network is reachable, so an online client always receives the new
-   `index.html` that references the new content hashes. The precached shell
-   is used only when the network fails.
-2. **The navigation fallback is gated to navigations.** `offline.html` (and
-   the cached shell) are returned only for `request.mode === 'navigate'`.
+   `index.html` that references the new content hashes. The precached
+   `index.html` is kept as part of the offline build but is never used as a
+   navigation fallback; offline navigations get the explicit `offline.html`
+   page instead of booting a gateway-less chat UI.
+2. **The navigation fallback is gated to navigations.** `offline.html` is
+   returned only for `request.mode === 'navigate'` and never for `/api/*`.
    Asset requests are never answered with HTML, so the browser cannot be
    handed `index.html` where it expects a `.js`/`.css` payload. A hash that
    is not in the current precache manifest goes to the network, where the
@@ -76,8 +78,8 @@ and content-hashed; it does not extend their lifetime on the network.
 - **Runtime, fonts:** `/fonts/*` and `fonts.gstatic.com` are
   cache-first with a bounded store (30 entries / 1 year) because font files
   are immutable.
-- **Runtime, images:** `/icons/*`, favicons and other same-origin images are
-  stale-while-revalidate with a bounded store (60 entries / 30 days).
+- **Runtime, images:** `/icons/*` and the favicons are stale-while-revalidate
+  with a bounded store (60 entries / 30 days).
 - **Runtime, Google Fonts CSS:** stale-while-revalidate, 10 entries / 30 days.
 
 Every runtime cache is bounded by entry count and age; Workbox expires old
@@ -106,8 +108,9 @@ opening the installed app while the cookie is valid keeps the session.
 ## Offline behavior
 
 When a navigation fails because the network is down, the worker returns the
-precached `offline.html`. That page states that the gateway is unreachable
-and offers Retry; it does not render the chat shell with an empty or stale
+precached `offline.html` (looked up with Workbox's revision-aware
+`matchPrecache`). That page states that the gateway is unreachable and
+offers Retry; it does not render the chat shell with an empty or stale
 conversation. When connectivity returns, Retry performs a normal navigation
 and the app loads from the network.
 
@@ -126,7 +129,7 @@ The CSP allows workers from the same origin (`worker-src 'self'`).
 ## Extension point for push
 
 The worker is built with `vite-plugin-pwa`'s **injectManifest** strategy: a
-hand-written entry (`src/sw/service-worker.ts`) imports the caching policy
+hand-written entry (`src/sw/sw.ts`) imports the caching policy
 from `src/sw/caching.ts`, and Workbox injects the build's precache manifest
 into the bundle at build time. The caching policy is a single exported
 function (`registerCachingRoutes()`), independent of lifecycle and message

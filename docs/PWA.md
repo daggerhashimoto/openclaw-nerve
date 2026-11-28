@@ -1,0 +1,141 @@
+# PWA — install, service worker, and offline behavior
+
+Nerve ships a web app manifest, icons and a service worker so it can be
+installed on Android, iOS and desktop. This document is the normative policy
+for the worker: what it caches, how a new deploy reaches installed clients,
+and which extension points exist for push.
+
+## Update policy (normative)
+
+**Update policy: prompt.**
+
+A deploy publishes a new `sw.js` whose precache manifest carries
+content-hashed revisions of that build's static files. The browser installs
+the new worker into the *waiting* state. The worker does **not** call
+`skipWaiting()` during install and does **not** claim clients
+(`clientsClaim: false`). Nerve shows an "Update available — Reload" notice;
+only when the operator chooses Reload does the page post `SKIP_WAITING` to
+the waiting worker. The worker then activates, Workbox deletes the precache
+entries belonging to the previous build, and the page reloads exactly once
+on `controllerchange`.
+
+Registration re-checks for a new worker hourly and whenever the tab becomes
+visible again, so a long-lived installed window still learns about a deploy.
+
+**Why prompt and not `autoUpdate`.** Auto-activating mid-session swaps the
+precache under a running bundle. A lazy route or editor chunk from the old
+build can then be evicted and its URL requested after the server no longer
+serves that hash. Prompting bounds the switch to a reload, when no old code
+is executing. It also avoids interrupting an active chat, dictation or TTS
+session with a forced reload.
+
+## Why this cannot reintroduce the stale-bundle-after-deploy problem
+
+`server/app.ts` deliberately serves `index.html` only for extensionless app
+routes and returns a real 404 for a missing hashed asset. Its comment names
+the failure it prevents: after a deploy, a stale bundle must not load
+`index.html` as JavaScript. `server/middleware/cache-headers.ts` supports the
+same contract — hashed assets are `immutable`, non-hashed files revalidate,
+API responses are `no-cache`, and error responses are `no-store`.
+
+The worker keeps that contract instead of weakening it:
+
+1. **Navigation is network-first.** HTML is never served cache-first while
+   the network is reachable, so an online client always receives the new
+   `index.html` that references the new content hashes. The precached shell
+   is used only when the network fails.
+2. **The navigation fallback is gated to navigations.** `offline.html` (and
+   the cached shell) are returned only for `request.mode === 'navigate'`.
+   Asset requests are never answered with HTML, so the browser cannot be
+   handed `index.html` where it expects a `.js`/`.css` payload. A hash that
+   is not in the current precache manifest goes to the network, where the
+   server's extension-aware fallback in `server/app.ts` 404s it.
+3. **One build's files are cached together.** The precache manifest is
+   generated from the build output and revised by content hash. The shell
+   and its hashed chunks always belong to the same build; there is no path
+   that mixes an old `index.html` with new (or missing) chunk names.
+4. **The cache only changes at activation, and activation follows a reload.**
+   `skipWaiting`/`clientsClaim` are off during install, so an old page never
+   keeps loading chunks from a cache that was silently replaced. At
+   activation, outdated precaches from the previous build are removed, so a
+   subsequent failure cannot fall back to files from an older release.
+5. **`sw.js` itself is served `no-cache`.** The update check can never be
+   satisfied from a stale HTTP cache; the browser revalidates the worker
+   script on every check.
+
+The server's `Cache-Control` policy remains the source of truth for HTTP
+caching. The worker adds an offline copy of files that were already public
+and content-hashed; it does not extend their lifetime on the network.
+
+## What the worker caches
+
+- **Precache (install time):** the build output — `index.html`,
+  `offline.html`, hashed JS/CSS chunks, self-hosted fonts, icons, the
+  manifest and highlight.js themes. Each entry is revised by content hash
+  and any single file above 4 MB is skipped with a build warning.
+- **Runtime, fonts:** `/fonts/*` and `fonts.gstatic.com` are
+  cache-first with a bounded store (30 entries / 1 year) because font files
+  are immutable.
+- **Runtime, images:** `/icons/*`, favicons and other same-origin images are
+  stale-while-revalidate with a bounded store (60 entries / 30 days).
+- **Runtime, Google Fonts CSS:** stale-while-revalidate, 10 entries / 30 days.
+
+Every runtime cache is bounded by entry count and age; Workbox expires old
+entries on use.
+
+## What the worker must never cache
+
+The following are excluded from both precache and runtime caching, and are
+also asserted by unit tests over the exported route policy:
+
+- `/api/*` — including `/api/auth/*`, chat history, sessions, files, media
+  and every other gateway-backed response. API responses are per-session and
+  must only come from the network.
+- `/health` and any WebSocket upgrade (`/ws`, `ws:`/`wss:` schemes). The
+  worker does not intercept WebSocket traffic; the browser handles it
+  directly and it is never cached.
+- Any non-GET request (login, logout, sends, mutations).
+
+Because no API response is ever stored, a shared or installed client cannot
+serve another user's chat or auth data from a cache. In addition, signing out
+deletes all service-worker caches and clears locally persisted sensitive
+state (input history, drafts), so a handed-over device does not retain the
+previous session's text. The HTTP session cookie is untouched by the worker:
+opening the installed app while the cookie is valid keeps the session.
+
+## Offline behavior
+
+When a navigation fails because the network is down, the worker returns the
+precached `offline.html`. That page states that the gateway is unreachable
+and offers Retry; it does not render the chat shell with an empty or stale
+conversation. When connectivity returns, Retry performs a normal navigation
+and the app loads from the network.
+
+`/api/*` requests are not answered from cache while offline; the app sees a
+network error and its existing disconnected state, rather than fabricated
+data.
+
+## Registration
+
+The worker is registered in production builds only (`import.meta.env.PROD`).
+The Vite dev server and unit tests never register it, so HMR and tests are
+unaffected. `sw.js` is served from the site root with
+`Service-Worker-Allowed: /` and `Cache-Control: no-cache`; its scope is `/`.
+The CSP allows workers from the same origin (`worker-src 'self'`).
+
+## Extension point for push
+
+The worker is built with `vite-plugin-pwa`'s **injectManifest** strategy: a
+hand-written entry (`src/sw/service-worker.ts`) imports the caching policy
+from `src/sw/caching.ts`, and Workbox injects the build's precache manifest
+into the bundle at build time. The caching policy is a single exported
+function (`registerCachingRoutes()`), independent of lifecycle and message
+handlers.
+
+A later task adds web push (incoming agent voice calls) by creating
+`src/sw/push.ts` that exports `registerPushHandlers()` and calling it from
+the entry next to `registerCachingRoutes()`. It adds `push` and
+`notificationclick` listeners; it does not modify routes, strategies,
+precache configuration or the update policy. This is why `injectManifest` was
+chosen over `generateSW`: the latter owns the whole worker file and would
+force either a second worker or regenerating caching logic when push lands.

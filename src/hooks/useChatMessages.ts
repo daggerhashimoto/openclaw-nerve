@@ -364,6 +364,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     keptEpochRef.current += 1;
     roomCacheRef.current.clear();
     prefetchesRef.current.clear();
+    // The rows on screen came from the last connection too: leaving them keeps nothing
+    // until a read on this one has replaced them
+    bufferRoomRef.current = null;
   }, []);
 
   return useMemo(() => ({

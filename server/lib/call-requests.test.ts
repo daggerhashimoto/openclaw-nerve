@@ -171,6 +171,66 @@ describe('CallRequestStore', () => {
     expect(store.create(CALL).ok).toBe(true);
   });
 
+  it('keeps counting accepted calls after the display history is pruned', async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerve-calls-'));
+    const limit = 205; // more than the 200 requests the store keeps for display
+    const open = policy({ maxPerHour: limit, quietHours: null });
+    const store = makeStore({ dataDir: tmpDir, policy: open });
+    for (let i = 0; i < limit; i += 1) {
+      const result = store.create(CALL);
+      if (!result.ok) throw new Error(`call ${i} refused: ${result.code}`);
+      store.cancel(result.request.id);
+      vi.advanceTimersByTime(1_000);
+    }
+    expect(store.create(CALL)).toMatchObject({ ok: false, code: 'rate_limited' });
+
+    // The limit also holds across a restart.
+    await store.flush();
+    const restarted = makeStore({ dataDir: tmpDir, policy: open });
+    expect(restarted.create(CALL)).toMatchObject({ ok: false, code: 'rate_limited' });
+  });
+
+  it('ends an overdue request as missed instead of accepting a late answer', () => {
+    const notifier = spyNotifier();
+    const store = makeStore();
+    const created = store.create(CALL);
+    if (!created.ok) throw new Error('expected a request');
+    // The ring timer has not fired (a stalled event loop), but the window is over.
+    const late = NOON_UTC + 45_000 + 1_000;
+
+    expect(store.answer(created.request.id, late)).toMatchObject({
+      ok: false,
+      code: 'not_ringing',
+      request: { state: 'missed' },
+    });
+    expect(store.get(created.request.id)?.state).toBe('missed');
+    expect(notifier.onCallRequestEnded).toHaveBeenCalledTimes(1);
+    expect(notifier.onCallRequestEnded).toHaveBeenCalledWith(expect.objectContaining({ state: 'missed' }));
+    expect(store.listMissed(late).map((entry) => entry.id)).toEqual([created.request.id]);
+  });
+
+  it('accepts an answer received before the deadline', () => {
+    const store = makeStore();
+    const created = store.create(CALL);
+    if (!created.ok) throw new Error('expected a request');
+    expect(store.answer(created.request.id, NOON_UTC + 44_999)).toMatchObject({
+      ok: true,
+      request: { state: 'answered' },
+    });
+  });
+
+  it('stops reporting an overdue request as the active call', () => {
+    const store = makeStore();
+    const created = store.create(CALL);
+    if (!created.ok) throw new Error('expected a request');
+    // Move the clock past the window without running the ring timer.
+    vi.setSystemTime(NOON_UTC + 50_000);
+
+    expect(store.getActive()).toBeNull();
+    expect(store.get(created.request.id)?.state).toBe('missed');
+    expect(store.create({ agentId: 'tess', sessionKey: 'agent:tess:main', reason: 'Hi' }).ok).toBe(true);
+  });
+
   it('refuses normal calls in quiet hours but lets critical ones ring', () => {
     vi.setSystemTime(LATE_UTC);
     const store = makeStore();

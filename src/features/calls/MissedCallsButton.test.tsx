@@ -78,4 +78,26 @@ describe('formatCallTime', () => {
     expect(formatCallTime(NOW - 3 * 3_600_000, NOW)).toBe('3 h ago');
     expect(formatCallTime(NOW - 3 * 86_400_000, NOW)).not.toMatch(/ago/);
   });
+
+  it('stays closed when a new missed call arrives after the list was emptied', () => {
+    const props = {
+      onOpen: vi.fn(),
+      onCallBack: vi.fn(),
+      onDismiss: vi.fn(),
+    };
+    const ui = (list: CallRequest[], unseen: number) => (
+      <MissedCallsButton missed={list} unseenMissed={unseen} describeAgent={describeAgent} now={() => NOW} {...props} />
+    );
+    const { rerender } = render(ui([missed('call_one1234567')], 1));
+    fireEvent.click(screen.getByTestId('missed-calls-button'));
+    expect(props.onOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('missed-calls-button')).toHaveAttribute('aria-expanded', 'true');
+
+    rerender(ui([], 0));
+    expect(screen.queryByTestId('missed-calls-button')).not.toBeInTheDocument();
+
+    rerender(ui([missed('call_two1234567')], 1));
+    expect(screen.getByTestId('missed-calls-button')).toHaveAttribute('aria-expanded', 'false');
+    expect(props.onOpen).toHaveBeenCalledTimes(1);
+  });
 });

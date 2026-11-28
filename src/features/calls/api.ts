@@ -16,12 +16,12 @@ export class CallsApiError extends Error {
   }
 }
 
-async function call<T>(method: 'GET' | 'POST', path: string): Promise<T> {
+async function call<T>(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<T> {
   const response = await fetch(`/api/calls${path}`, {
     method,
     credentials: 'include',
     headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
-    body: method === 'POST' ? '{}' : undefined,
+    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
     signal: AbortSignal.timeout(15_000),
   });
   let payload: unknown = null;
@@ -48,11 +48,15 @@ export const callsApi = {
   list(): Promise<CallsSnapshot> {
     return call('GET', '');
   },
-  answer(id: string): Promise<{ request: CallRequest }> {
-    return call('POST', `/${encodeURIComponent(id)}/answer`);
+  get(id: string): Promise<{ request: CallRequest }> {
+    return call('GET', `/${encodeURIComponent(id)}`);
   },
-  decline(id: string): Promise<{ request: CallRequest }> {
-    return call('POST', `/${encodeURIComponent(id)}/decline`);
+  /** `clientId` marks this client as the one that answered, so it can recognise its own answer later. */
+  answer(id: string, clientId?: string): Promise<{ request: CallRequest }> {
+    return call('POST', `/${encodeURIComponent(id)}/answer`, clientId ? { clientId } : undefined);
+  },
+  decline(id: string, clientId?: string): Promise<{ request: CallRequest }> {
+    return call('POST', `/${encodeURIComponent(id)}/decline`, clientId ? { clientId } : undefined);
   },
   markSeen(): Promise<{ ok: boolean; unseenMissed: number }> {
     return call('POST', '/seen');

@@ -213,4 +213,237 @@ describe('useIncomingCalls', () => {
     });
     expect(result.current.missed).toEqual([]);
   });
+
+  describe('races and recovery', () => {
+    const OTHER = 'call_ZyXwVu987654';
+
+    /** A fetch whose handler can reject, delay or answer each request. */
+    function scriptedFetch(handler: (method: string, path: string, body: unknown) => Promise<Response> | Response) {
+      const log: Array<{ method: string; path: string; body: unknown }> = [];
+      const fetchMock = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET';
+        const path = String(input);
+        const body = typeof init.body === 'string' && init.body ? JSON.parse(init.body) : undefined;
+        log.push({ method, path, body });
+        return handler(method, path, body);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      return log;
+    }
+
+    const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+    it('opens the call when an answer whose response was lost shows up on the event stream', async () => {
+      let answerBody: { clientId?: string } = {};
+      scriptedFetch((method, path, body) => {
+        if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req() });
+        if (path === `/api/calls/${ID}/answer`) {
+          answerBody = body as { clientId?: string };
+          throw new TypeError('network error');
+        }
+        return reply(500, {});
+      });
+      const onAnswered = vi.fn();
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered }));
+      await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+      await act(async () => {
+        await result.current.answer(ID);
+      });
+      expect(answerBody.clientId).toMatch(/^op_[A-Za-z0-9_-]+$/);
+      // The sheet is still up and can be retried.
+      expect(result.current.incoming).toMatchObject({ pending: null, notice: null });
+      expect(onAnswered).not.toHaveBeenCalled();
+
+      act(() => {
+        result.current.handleServerEvent({
+          event: 'call.updated',
+          data: { request: req({ state: 'answered', resolvedBy: answerBody.clientId }) },
+        });
+      });
+      expect(onAnswered).toHaveBeenCalledTimes(1);
+      expect(onAnswered).toHaveBeenCalledWith(expect.objectContaining({ id: ID, state: 'answered' }));
+      expect(result.current.incoming).toBeNull();
+    });
+
+    it('opens the call when a retried answer finds its own committed answer', async () => {
+      let attempts = 0;
+      let clientId = '';
+      scriptedFetch((method, path, body) => {
+        if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req() });
+        if (path === `/api/calls/${ID}/answer`) {
+          attempts += 1;
+          clientId = (body as { clientId: string }).clientId;
+          if (attempts === 1) throw new TypeError('network error');
+          return reply(409, {
+            code: 'not_ringing',
+            error: 'no longer ringing',
+            request: req({ state: 'answered', resolvedBy: clientId }),
+          });
+        }
+        return reply(500, {});
+      });
+      const onAnswered = vi.fn();
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered }));
+      await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+      await act(async () => {
+        await result.current.answer(ID);
+      });
+      await act(async () => {
+        await result.current.answer(ID);
+      });
+      expect(onAnswered).toHaveBeenCalledTimes(1);
+      expect(result.current.incoming).toBeNull();
+    });
+
+    it('does not open a call that another device answered', async () => {
+      scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req() });
+        if (path === `/api/calls/${ID}/answer`) {
+          return reply(409, {
+            code: 'not_ringing',
+            error: 'no longer ringing',
+            request: req({ state: 'answered', resolvedBy: 'op_someone-else' }),
+          });
+        }
+        return reply(500, {});
+      });
+      const onAnswered = vi.fn();
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered }));
+      await waitFor(() => expect(result.current.incoming).not.toBeNull());
+      await act(async () => {
+        await result.current.answer(ID);
+      });
+      expect(onAnswered).not.toHaveBeenCalled();
+      expect(result.current.incoming?.notice).toBe('Answered on another device');
+    });
+
+    it('does not report a call as missed when it was answered elsewhere during a disconnect', async () => {
+      let listCalls = 0;
+      scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') {
+          listCalls += 1;
+          return reply(200, listCalls === 1 ? { ...EMPTY, active: req() } : EMPTY);
+        }
+        if (method === 'GET' && path === `/api/calls/${ID}`) {
+          return reply(200, { request: req({ state: 'answered', resolvedBy: 'op_someone-else' }) });
+        }
+        return reply(500, {});
+      });
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+      await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+      act(() => {
+        result.current.handleServerEvent({ event: 'connected', data: {} });
+      });
+      await waitFor(() => expect(result.current.incoming?.notice).toBe('Answered on another device'));
+      expect(result.current.missed).toEqual([]);
+      expect(result.current.unseenMissed).toBe(0);
+    });
+
+    it('closes a stale sheet without a missed entry when the call cannot be found', async () => {
+      let listCalls = 0;
+      scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') {
+          listCalls += 1;
+          return reply(200, listCalls === 1 ? { ...EMPTY, active: req() } : EMPTY);
+        }
+        return reply(404, { code: 'not_found', error: 'gone' });
+      });
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+      await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+      act(() => {
+        result.current.handleServerEvent({ event: 'connected', data: {} });
+      });
+      await waitFor(() => expect(result.current.incoming).toBeNull());
+      expect(result.current.missed).toEqual([]);
+    });
+
+    it('keeps a ringing call on screen when an old deep link answers an ended one', async () => {
+      scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req({ id: OTHER }) });
+        if (path === `/api/calls/${ID}/answer`) {
+          return reply(409, { code: 'not_ringing', error: 'no longer ringing', request: req({ state: 'missed' }) });
+        }
+        return reply(500, {});
+      });
+      const onAnswered = vi.fn();
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered }));
+      await waitFor(() => expect(result.current.incoming?.request.id).toBe(OTHER));
+
+      vi.useFakeTimers();
+      await act(async () => {
+        await result.current.answer(ID);
+      });
+      expect(result.current.incoming).toMatchObject({ notice: null, request: { id: OTHER, state: 'ringing' } });
+      act(() => {
+        vi.advanceTimersByTime(ENDED_FLASH_MS * 2);
+      });
+      expect(result.current.incoming?.request.id).toBe(OTHER);
+      expect(onAnswered).not.toHaveBeenCalled();
+    });
+
+    it('does not let a snapshot older than an SSE event overwrite it', async () => {
+      let listCalls = 0;
+      let releaseStale: (response: Response) => void = () => undefined;
+      scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') {
+          listCalls += 1;
+          if (listCalls === 1) return reply(200, { ...EMPTY, active: req() });
+          if (listCalls === 2) return new Promise<Response>((resolve) => { releaseStale = resolve; });
+          return reply(200, { ...EMPTY, missed: [req({ state: 'missed' })], unseenMissed: 1 });
+        }
+        return reply(500, {});
+      });
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+      await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+      act(() => {
+        result.current.handleServerEvent({ event: 'connected', data: {} });
+      });
+      await waitFor(() => expect(listCalls).toBe(2));
+      act(() => {
+        result.current.handleServerEvent({ event: 'call.updated', data: { request: req({ state: 'missed' }) } });
+      });
+      expect(result.current.incoming?.notice).toBe('Missed call');
+
+      // The slow response still shows the call ringing: it predates the event.
+      await act(async () => {
+        releaseStale(reply(200, { ...EMPTY, active: req() }));
+      });
+      await waitFor(() => expect(listCalls).toBe(3));
+      expect(result.current.incoming?.notice).toBe('Missed call');
+      expect(result.current.incoming?.request.state).toBe('missed');
+    });
+
+    it('reloads the list when marking seen or dismissing fails', async () => {
+      let listCalls = 0;
+      const log = scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') {
+          listCalls += 1;
+          return reply(200, { ...EMPTY, missed: [req({ state: 'missed' })], unseenMissed: 1 });
+        }
+        return reply(500, { error: 'boom' });
+      });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+      await waitFor(() => expect(result.current.unseenMissed).toBe(1));
+
+      await act(async () => {
+        await result.current.markMissedSeen();
+      });
+      expect(listCalls).toBe(2);
+      expect(result.current.unseenMissed).toBe(1);
+
+      await act(async () => {
+        await result.current.dismissMissed(ID);
+      });
+      expect(listCalls).toBe(3);
+      expect(result.current.missed.map((entry) => entry.id)).toEqual([ID]);
+      expect(log.filter((entry) => entry.method === 'POST')).toHaveLength(2);
+      warn.mockRestore();
+    });
+  });
 });

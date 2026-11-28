@@ -174,6 +174,9 @@ describe('/api/calls', () => {
   });
 
   it('refuses normal calls during quiet hours', async () => {
+    // The window ends at 23:59, so pin the clock inside it.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-15T12:00:00Z'));
     mockConfig.calls.quietHours = '00:00-23:59';
     const { app } = await setup();
     const quiet = await request(app, 'POST', '/api/calls', CALL, BEARER);
@@ -181,6 +184,25 @@ describe('/api/calls', () => {
     expect(await quiet.json()).toMatchObject({ code: 'quiet_hours' });
     const critical = await request(app, 'POST', '/api/calls', { ...CALL, urgency: 'critical' }, BEARER);
     expect(critical.status).toBe(201);
+  });
+
+  it('records which operator client answered or declined', async () => {
+    const { app } = await setup();
+    const first = await (await request(app, 'POST', '/api/calls', CALL, BEARER)).json() as { request: { id: string } };
+    const answered = await request(app, 'POST', `/api/calls/${first.request.id}/answer`, { clientId: 'op_abcdef123456' }, COOKIE);
+    expect(answered.status).toBe(200);
+    expect(await answered.json()).toMatchObject({ request: { state: 'answered', resolvedBy: 'op_abcdef123456' } });
+    // A retry from the same window sees its own answer on the 409.
+    const retried = await request(app, 'POST', `/api/calls/${first.request.id}/answer`, { clientId: 'op_abcdef123456' }, COOKIE);
+    expect(retried.status).toBe(409);
+    expect(await retried.json()).toMatchObject({ code: 'not_ringing', request: { resolvedBy: 'op_abcdef123456' } });
+
+    const second = await (await request(app, 'POST', '/api/calls', CALL, BEARER)).json() as { request: { id: string } };
+    const declined = await request(app, 'POST', `/api/calls/${second.request.id}/decline`, { clientId: 'not valid!' }, COOKIE);
+    expect(declined.status).toBe(200);
+    const body = await declined.json() as { request: { state: string; resolvedBy?: string } };
+    expect(body.request.state).toBe('declined');
+    expect(body.request.resolvedBy).toBeUndefined();
   });
 
   it('long-polls a ringing request until the operator answers', async () => {

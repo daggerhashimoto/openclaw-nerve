@@ -6,9 +6,14 @@
  * dialogs, drawers and the call screen. Rings with a
  * WebAudio ringtone and vibrates where supported while the request is
  * ringing; both stop the moment it is answered, declined, silenced or ends.
+ *
+ * It is not modal, but it has to stay reachable while a modal dialog is open:
+ * focus may move into the sheet without the dialog's focus trap pulling it
+ * back, and its live region keeps assistive technology from hiding it the way
+ * it hides other content behind a modal.
  */
 
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, BellOff, Loader2, Phone, PhoneOff } from 'lucide-react';
 import { createTonePlayer, RINGTONE, startRingVibration } from './tones';
@@ -32,6 +37,7 @@ export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecli
   const critical = request.urgency === 'critical';
   const initial = agentName.trim().charAt(0).toUpperCase() || 'A';
   const player = useMemo(() => createTonePlayer(RINGTONE), []);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!shouldRing) return;
@@ -44,20 +50,47 @@ export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecli
   }, [player, shouldRing]);
 
   // Escape silences the ringer without declining, like a phone's side button.
+  // Capture phase, so a shortcut or dialog that handles Escape first cannot swallow it.
   useEffect(() => {
     if (!isRinging) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setSilencedId(request.id);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
   }, [isRinging, request.id]);
+
+  // A modal dialog traps focus: it listens for focus moving outside itself and
+  // sends it back. Focus entering or leaving this sheet is not a reason to do
+  // that, so hide those events from the dialog (window capture runs before the
+  // document-level listeners that implement the trap). Focus moving anywhere
+  // else is still trapped.
+  useEffect(() => {
+    const involvesSheet = (event: FocusEvent) => {
+      const root = rootRef.current;
+      if (!root) return false;
+      const { target, relatedTarget } = event;
+      return (target instanceof Node && root.contains(target))
+        || (relatedTarget instanceof Node && root.contains(relatedTarget));
+    };
+    const onFocusChange = (event: FocusEvent) => {
+      if (involvesSheet(event)) event.stopPropagation();
+    };
+    window.addEventListener('focusin', onFocusChange, { capture: true });
+    window.addEventListener('focusout', onFocusChange, { capture: true });
+    return () => {
+      window.removeEventListener('focusin', onFocusChange, { capture: true });
+      window.removeEventListener('focusout', onFocusChange, { capture: true });
+    };
+  }, []);
 
   return createPortal(
     <div
+      ref={rootRef}
       className="pointer-events-none fixed inset-x-0 bottom-0 z-[1200] flex justify-center sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-4"
       data-testid="incoming-call-sheet"
       data-state={notice ? 'ended' : request.state}
+      aria-live="polite"
     >
       <div
         role="alertdialog"

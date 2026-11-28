@@ -51,6 +51,12 @@ export interface CallRequest {
   updatedAt: number;
   /** When the request left `ringing`. */
   endedAt?: number;
+  /**
+   * Which operator client answered or declined it: the opaque `clientId` that
+   * client sent with the action. Lets a client tell its own answer, even one
+   * whose response it never received, from another device's.
+   */
+  resolvedBy?: string;
   /** Missed-call bookkeeping: the operator saw it in the missed list. */
   seenAt?: number;
   /** Missed-call bookkeeping: the operator removed it from the missed list. */
@@ -123,6 +129,9 @@ const MAX_RECENT = 50;
 const STORE_VERSION = 1;
 
 export const CALL_ID_RE = /^call_[A-Za-z0-9_-]{8,64}$/;
+
+/** An operator client's opaque id, sent with answer and decline. */
+export const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** Parse `HH:MM-HH:MM`. `off`, `none`, empty or an equal start and end disable quiet hours. */
 export function parseQuietHours(value: string | undefined): QuietHours | null {
@@ -230,9 +239,16 @@ function emit(hook: keyof CallRequestNotifier, request: CallRequest): void {
 
 // ── Store ────────────────────────────────────────────────────────────
 
+/** One accepted call, kept for the rolling-hour rate limit independent of the display history. */
+interface RateEntry {
+  agentId: string;
+  at: number;
+}
+
 interface StoreFile {
   version: number;
   requests: CallRequest[];
+  rateLog?: RateEntry[];
 }
 
 export interface CallRequestStoreOptions {
@@ -253,6 +269,8 @@ export class CallRequestStore {
   private readonly filePath: string | null;
   private policy: CallPolicy;
   private readonly requests = new Map<string, CallRequest>();
+  /** Accepted calls in the last hour. `prune` trims `requests`, so the limit counts these instead. */
+  private rateLog: RateEntry[] = [];
   private ringTimer: ReturnType<typeof setTimeout> | null = null;
   private ringTimerId: string | null = null;
   private readonly waiters = new Map<string, Set<(request: CallRequest) => void>>();
@@ -276,12 +294,14 @@ export class CallRequestStore {
   // ── Queries ────────────────────────────────────────────────────────
 
   get(id: string): CallRequest | null {
+    this.reconcileOverdue(Date.now());
     const request = this.requests.get(id);
     return request ? { ...request } : null;
   }
 
   /** The request ringing now, if any. */
-  getActive(): CallRequest | null {
+  getActive(now = Date.now()): CallRequest | null {
+    this.reconcileOverdue(now);
     for (const request of this.requests.values()) {
       if (request.state === 'ringing') return { ...request };
     }
@@ -290,6 +310,7 @@ export class CallRequestStore {
 
   /** Missed calls for the operator's list, newest first. */
   listMissed(now = Date.now()): CallRequest[] {
+    this.reconcileOverdue(now);
     return [...this.requests.values()]
       .filter((request) => (request.state === 'missed' || request.state === 'expired')
         && !request.dismissedAt
@@ -322,7 +343,7 @@ export class CallRequestStore {
       };
     }
 
-    const active = this.getActive();
+    const active = this.getActive(now);
     if (active) {
       return {
         ok: false,
@@ -335,16 +356,17 @@ export class CallRequestStore {
     }
 
     const windowStart = now - HOUR_MS;
-    const recentFromAgent = [...this.requests.values()]
-      .filter((request) => request.agentId === input.agentId && request.createdAt > windowStart)
-      .sort((a, b) => a.createdAt - b.createdAt);
+    this.rateLog = this.rateLog.filter((entry) => entry.at > windowStart);
+    const recentFromAgent = this.rateLog
+      .filter((entry) => entry.agentId === input.agentId)
+      .sort((a, b) => a.at - b.at);
     if (recentFromAgent.length >= policy.maxPerHour) {
       const oldest = recentFromAgent[0];
       return {
         ok: false,
         code: 'rate_limited',
         message: `You already called ${recentFromAgent.length} times in the last hour. Send a message instead.`,
-        retryAfterMs: Math.max(1000, oldest.createdAt + HOUR_MS - now),
+        retryAfterMs: Math.max(1000, oldest.at + HOUR_MS - now),
       };
     }
 
@@ -360,6 +382,7 @@ export class CallRequestStore {
       updatedAt: now,
     };
     this.requests.set(request.id, request);
+    this.rateLog.push({ agentId: input.agentId, at: now });
     this.prune(now);
     this.armRingTimer(request);
     this.persist();
@@ -369,12 +392,12 @@ export class CallRequestStore {
 
   // ── Transitions ────────────────────────────────────────────────────
 
-  answer(id: string, now = Date.now()): TransitionResult {
-    return this.endRinging(id, 'answered', now);
+  answer(id: string, now = Date.now(), resolvedBy?: string): TransitionResult {
+    return this.endRinging(id, 'answered', now, resolvedBy);
   }
 
-  decline(id: string, now = Date.now()): TransitionResult {
-    return this.endRinging(id, 'declined', now);
+  decline(id: string, now = Date.now(), resolvedBy?: string): TransitionResult {
+    return this.endRinging(id, 'declined', now, resolvedBy);
   }
 
   cancel(id: string, now = Date.now()): TransitionResult {
@@ -418,6 +441,7 @@ export class CallRequestStore {
    * `timeoutMs`. Resolves `null` for an unknown id.
    */
   waitForResolution(id: string, timeoutMs: number): Promise<CallRequest | null> {
+    this.reconcileOverdue(Date.now());
     const request = this.requests.get(id);
     if (!request) return Promise.resolve(null);
     if (isTerminal(request.state) || timeoutMs <= 0) return Promise.resolve({ ...request });
@@ -445,12 +469,41 @@ export class CallRequestStore {
     });
   }
 
-  private endRinging(id: string, state: Exclude<CallRequestState, 'ringing'>, now: number): TransitionResult {
+  private endRinging(
+    id: string,
+    state: Exclude<CallRequestState, 'ringing'>,
+    now: number,
+    resolvedBy?: string,
+  ): TransitionResult {
     const request = this.requests.get(id);
     if (!request) return { ok: false, code: 'not_found' };
     if (request.state !== 'ringing') return { ok: false, code: 'not_ringing', request: { ...request } };
+    if (state !== 'missed' && now > request.ringUntil) {
+      // The ring window closed before this action arrived (a late timer): the
+      // call was missed, and an answer sent after the deadline does not count.
+      this.settle(request, 'missed', now);
+      return { ok: false, code: 'not_ringing', request: { ...request } };
+    }
+    return { ok: true, request: this.settle(request, state, now, resolvedBy) };
+  }
 
+  /** End every ringing request whose window has closed, even if its timer has not fired yet. */
+  private reconcileOverdue(now: number): void {
+    for (const request of this.requests.values()) {
+      if (request.state === 'ringing' && now > request.ringUntil) this.settle(request, 'missed', now);
+    }
+  }
+
+  /** Move a ringing request to `state`, persist it and notify. */
+  private settle(
+    request: CallRequest,
+    state: Exclude<CallRequestState, 'ringing'>,
+    now: number,
+    resolvedBy?: string,
+  ): CallRequest {
+    const id = request.id;
     request.state = state;
+    if (resolvedBy) request.resolvedBy = resolvedBy;
     request.endedAt = now;
     request.updatedAt = now;
     if (this.ringTimerId === id) this.clearRingTimer();
@@ -462,7 +515,7 @@ export class CallRequestStore {
       for (const resolve of waiting) resolve({ ...snapshot });
     }
     emit('onCallRequestEnded', snapshot);
-    return { ok: true, request: snapshot };
+    return snapshot;
   }
 
   // ── Ring timer ─────────────────────────────────────────────────────
@@ -529,6 +582,13 @@ export class CallRequestStore {
       }
       this.requests.set(request.id, request);
     }
+    this.rateLog = Array.isArray(parsed?.rateLog)
+      ? parsed.rateLog.filter((entry) => entry && typeof entry.agentId === 'string' && Number.isFinite(entry.at))
+      // A file written before the rate log existed: rebuild it from the requests.
+      : loaded
+        .filter((entry) => entry && typeof entry.agentId === 'string' && Number.isFinite(entry.createdAt))
+        .map((entry) => ({ agentId: entry.agentId, at: entry.createdAt }));
+    this.rateLog = this.rateLog.filter((entry) => entry.at > now - HOUR_MS);
     this.prune(now);
     if (ringing) this.armRingTimer(ringing);
     if (expired.length) {
@@ -557,6 +617,7 @@ export class CallRequestStore {
     const data: StoreFile = {
       version: STORE_VERSION,
       requests: [...this.requests.values()].sort((a, b) => a.createdAt - b.createdAt),
+      rateLog: this.rateLog,
     };
     const body = JSON.stringify(data, null, 2);
     this.writeChain = this.writeChain

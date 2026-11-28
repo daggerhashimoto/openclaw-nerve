@@ -46,7 +46,7 @@ You need Nerve with this feature, OpenClaw `2026.5.17` or newer, and Node 24.16+
 3. **Install it into the Gateway:**
 
    ```bash
-   openclaw plugins install ./integrations/openclaw-call-operator
+   openclaw plugins install .
    ```
 
    Use `--link` instead to load it from this checkout while you develop.

@@ -51,7 +51,9 @@ export function MissedCallsButton({
     };
   }, [open]);
 
-  // Close an empty panel once the last missed call is dismissed.
+  // Close the panel once the last missed call is gone. Otherwise it would
+  // reopen on its own, without marking anything seen, when the next one arrives.
+  if (open && missed.length === 0) setOpen(false);
   const visible = open && missed.length > 0;
 
   if (missed.length === 0) return null;

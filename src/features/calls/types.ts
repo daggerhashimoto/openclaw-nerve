@@ -22,6 +22,8 @@ export interface CallRequest {
   state: CallRequestState;
   updatedAt: number;
   endedAt?: number;
+  /** The operator client (its `clientId`) that answered or declined it. */
+  resolvedBy?: string;
   seenAt?: number;
   dismissedAt?: number;
 }

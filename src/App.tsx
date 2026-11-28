@@ -211,6 +211,7 @@ export default function App({ onLogout }: AppProps) {
     void dismissMissed(request.id);
   }, [dismissMissed, startCallForRequest]);
   const incomingCall = incomingCalls.incoming;
+  const incomingRinging = incomingCall?.request.state === 'ringing' && !incomingCall.notice;
   const incomingCaller = incomingCall ? describeCallingAgent(incomingCall.request.agentId) : null;
   const describeMissedCaller = useCallback(
     (request: CallRequest) => describeCallingAgent(request.agentId),
@@ -689,10 +690,11 @@ export default function App({ onLogout }: AppProps) {
     { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
     { key: 'f', meta: true, handler: toggleSearch, skipInEditor: true },  // Cmd+F → chat search (yields to CodeMirror search in editor)
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
-    // While a voice call is open, Escape belongs to the call sheet. This hook
-    // listens in the capture phase and stops propagation, so leaving the key
-    // registered would swallow it before the overlay can end the call.
-    ...(voiceCallTarget ? [] : [{ key: 'Escape', handler: handleEscape, skipInEditor: true }]),
+    // While a voice call is open or a call is ringing, Escape belongs to that
+    // sheet. This hook listens in the capture phase and stops propagation, so
+    // leaving the key registered would swallow it before the overlay can end
+    // the call or the ringing sheet can silence the ringer.
+    ...(voiceCallTarget || incomingRinging ? [] : [{ key: 'Escape', handler: handleEscape, skipInEditor: true }]),
   ]);
 
   // Get current session's context usage for StatusBar

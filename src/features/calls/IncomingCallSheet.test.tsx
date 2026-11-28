@@ -1,6 +1,7 @@
 /** Tests for the incoming call sheet: states, actions, ringtone and vibration. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { IncomingCallSheet } from './IncomingCallSheet';
 import type { IncomingCallView } from './useIncomingCalls';
 import type { CallRequest } from './types';
@@ -108,6 +109,101 @@ describe('IncomingCallSheet', () => {
     renderSheet(view());
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(player.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('silences on Escape even when another handler stops the event first', () => {
+    // Like the app's global shortcuts: capture phase, stops propagation.
+    const swallow = (event: KeyboardEvent) => event.stopPropagation();
+    document.addEventListener('keydown', swallow, { capture: true });
+    try {
+      renderSheet(view());
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(player.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener('keydown', swallow, { capture: true });
+    }
+  });
+
+  describe('over an open modal dialog', () => {
+    function focusReaches(dialogFirst: boolean) {
+      const dialog = (
+        <Dialog open>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>Unsaved edits</DialogTitle>
+            <DialogDescription>Switch anyway?</DialogDescription>
+            <button type="button">Stay</button>
+          </DialogContent>
+        </Dialog>
+      );
+      const sheet = (
+        <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+      );
+      render(dialogFirst ? <>{dialog}{sheet}</> : <>{sheet}{dialog}</>);
+
+      const stay = screen.getByRole('button', { name: 'Stay' });
+      stay.focus();
+      expect(document.activeElement).toBe(stay);
+      const answer = screen.getByTestId('incoming-call-answer');
+      answer.focus();
+      // The dialog's focus trap would pull focus back to its own button.
+      expect(document.activeElement).toBe(answer);
+      const decline = screen.getByTestId('incoming-call-decline');
+      decline.focus();
+      expect(document.activeElement).toBe(decline);
+      // Focus can return to the dialog, which still traps everything else.
+      stay.focus();
+      expect(document.activeElement).toBe(stay);
+    }
+
+    it('lets keyboard focus reach Answer and Decline when the call rings over the dialog', () => {
+      focusReaches(true);
+    });
+
+    it('lets keyboard focus reach Answer and Decline when the dialog opens over the call', () => {
+      focusReaches(false);
+    });
+
+    it('still traps focus that moves anywhere else', () => {
+      render(
+        <>
+          <button type="button">Outside</button>
+          <Dialog open>
+            <DialogContent showCloseButton={false}>
+              <DialogTitle>Unsaved edits</DialogTitle>
+              <DialogDescription>Switch anyway?</DialogDescription>
+              <button type="button">Stay</button>
+            </DialogContent>
+          </Dialog>
+          <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+        </>,
+      );
+      const stay = screen.getByRole('button', { name: 'Stay' });
+      stay.focus();
+      screen.getByText('Outside').focus();
+      expect(document.activeElement).toBe(stay);
+    });
+
+    it('stays exposed to assistive technology when the dialog hides the rest of the page', () => {
+      const ui = (dialogOpen: boolean) => (
+        <>
+          <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+          {dialogOpen ? (
+            <Dialog open>
+              <DialogContent showCloseButton={false}>
+                <DialogTitle>Unsaved edits</DialogTitle>
+                <DialogDescription>Switch anyway?</DialogDescription>
+              </DialogContent>
+            </Dialog>
+          ) : null}
+        </>
+      );
+      const { rerender } = render(ui(false));
+      // The modal opens after the call is already ringing.
+      rerender(ui(true));
+      expect(screen.getByRole('dialog', { name: 'Unsaved edits' })).toBeInTheDocument();
+      expect(screen.getByRole('alertdialog', { name: 'Linus' })).toBeInTheDocument();
+      expect(screen.getByTestId('incoming-call-answer').closest('[aria-hidden="true"]')).toBeNull();
+    });
   });
 
   it('marks a critical call', () => {

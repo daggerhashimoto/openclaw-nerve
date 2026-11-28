@@ -54,8 +54,8 @@ function mockNerve(script: {
   return { fetch: fetchMock as unknown as typeof fetch, calls };
 }
 
-const RINGING = (ringUntil = Date.now() + 45_000) => json(201, {
-  request: { id: 'call_test1234', state: 'ringing', ringUntil },
+const RINGING = (ringUntil = Date.now() + 45_000, createdAt = ringUntil - 45_000) => json(201, {
+  request: { id: 'call_test1234', state: 'ringing', createdAt, ringUntil },
 });
 
 describe('placeOperatorCall', () => {
@@ -154,19 +154,56 @@ describe('placeOperatorCall', () => {
     expect(cancel).toMatchObject({ method: 'POST', url: 'http://127.0.0.1:3196/api/calls/call_test1234/cancel' });
   });
 
-  it('retries a dropped poll and hangs up once the window passes', async () => {
+  it('retries a dropped poll and hangs up once the local budget is spent', async () => {
     const nerve = mockNerve({
-      create: RINGING(Date.now() - 14_990),
+      create: RINGING(),
       polls: [new Error('ECONNREFUSED'), json(503, {})],
     });
     const result = await placeOperatorCall({ reason: 'Hi' }, CONTEXT, CONFIG, {
       fetch: nerve.fetch,
       retryDelayMs: 1,
       pollWaitMs: 1,
+      maxWaitMs: 30,
     });
     expect(result.outcome).toBe('missed');
     expect(nerve.calls.some((call) => call.url.endsWith('/cancel'))).toBe(true);
   });
+
+  it('keeps polling when Nerve\'s clock is far behind the Gateway\'s', async () => {
+    // Nerve stamped this call ten minutes ago by the Gateway's clock.
+    const createdAt = Date.now() - 10 * 60_000;
+    const nerve = mockNerve({
+      create: RINGING(createdAt + 45_000, createdAt),
+      polls: [
+        json(200, { request: { id: 'call_test1234', state: 'ringing' } }),
+        json(200, { request: { id: 'call_test1234', state: 'answered' } }),
+      ],
+    });
+    const result = await placeOperatorCall({ reason: 'Hi' }, CONTEXT, CONFIG, {
+      fetch: nerve.fetch,
+      retryDelayMs: 1,
+      pollWaitMs: 1,
+    });
+    expect(result.outcome).toBe('answered');
+    expect(nerve.calls.some((call) => call.url.endsWith('/cancel'))).toBe(false);
+  });
+
+  it('abandons a poll that never answers once the budget is spent', async () => {
+    const nerve = mockNerve({
+      create: RINGING(),
+      polls: [(signal) => new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      })],
+    });
+    const result = await placeOperatorCall({ reason: 'Hi' }, CONTEXT, CONFIG, {
+      fetch: nerve.fetch,
+      retryDelayMs: 1,
+      pollWaitMs: 1,
+      maxWaitMs: 20,
+    });
+    expect(result.outcome).toBe('missed');
+    expect(nerve.calls.some((call) => call.url.endsWith('/cancel'))).toBe(true);
+  }, 10_000);
 });
 
 describe('call_operator context and config', () => {

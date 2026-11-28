@@ -73,6 +73,14 @@ function readRequest(data: unknown): CallRequest | null {
   return typeof record.id === 'string' && typeof record.state === 'string' ? request as CallRequest : null;
 }
 
+/** An opaque id for this page load, sent with answer and decline so the server can attribute them. */
+function newClientId(): string {
+  const random = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  return `op_${random}`.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+}
+
 function upsertMissed(list: CallRequest[], request: CallRequest): CallRequest[] {
   const isMissed = (request.state === 'missed' || request.state === 'expired') && !request.dismissedAt;
   const without = list.filter((entry) => entry.id !== request.id);
@@ -83,6 +91,7 @@ function upsertMissed(list: CallRequest[], request: CallRequest): CallRequest[] 
 export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCallsOptions): UseIncomingCallsResult {
   const [incoming, setIncoming] = useState<IncomingCallView | null>(null);
   const [missed, setMissed] = useState<CallRequest[]>([]);
+  const [clientId] = useState(newClientId);
   // Mirrors `incoming`; every write goes through both so callbacks read the latest view.
   const incomingRef = useRef<IncomingCallView | null>(null);
   const onAnsweredRef = useRef(onAnswered);
@@ -91,6 +100,10 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   }, [onAnswered]);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const actedHereRef = useRef(new Set<string>());
+  // Requests whose answer already opened the call screen, so it opens once.
+  const answerHandledRef = useRef(new Set<string>());
+  // Advances on every change to call state, so a slower snapshot cannot overwrite a newer one.
+  const generationRef = useRef(0);
   const pendingLinkRef = useRef<CallDeepLink | null>(null);
   const loadedRef = useRef(false);
 
@@ -99,12 +112,22 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     flashTimerRef.current = null;
   }, []);
 
+  /**
+   * Whether this window answered or declined the request. The server echoes
+   * the `clientId` it was sent, so this still holds when the response to our
+   * own action was lost.
+   */
+  const actedHere = useCallback(
+    (request: CallRequest) => actedHereRef.current.has(request.id) || request.resolvedBy === clientId,
+    [clientId],
+  );
+
   /** Show how a request ended for a moment, then close the sheet. */
   const flashEnded = useCallback((request: CallRequest) => {
     const next: IncomingCallView = {
       request,
       pending: null,
-      notice: endedNotice(request, actedHereRef.current.has(request.id)),
+      notice: endedNotice(request, actedHere(request)),
     };
     incomingRef.current = next;
     setIncoming(next);
@@ -116,10 +139,11 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
         setIncoming(null);
       }
     }, ENDED_FLASH_MS);
-  }, [clearFlash]);
+  }, [actedHere, clearFlash]);
 
   /** Apply any server copy of a request to local state. */
   const applyRequest = useCallback((request: CallRequest) => {
+    generationRef.current += 1;
     setMissed((list) => upsertMissed(list, request));
     const current = incomingRef.current;
     if (request.state === 'ringing') {
@@ -133,17 +157,40 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       setIncoming(next);
       return;
     }
-    if (current?.request.id !== request.id) return;
-    if (request.state === 'answered' && actedHereRef.current.has(request.id)) {
-      // Answered here: the call screen takes over at once.
-      clearFlash();
-      incomingRef.current = null;
-      setIncoming(null);
+    if (request.state === 'answered' && actedHere(request)) {
+      // Answered here: the call screen takes over at once, once, whichever of
+      // the response, the SSE event or a later lookup reports it first.
+      if (current?.request.id === request.id) {
+        clearFlash();
+        incomingRef.current = null;
+        setIncoming(null);
+      }
+      if (!answerHandledRef.current.has(request.id)) {
+        answerHandledRef.current.add(request.id);
+        onAnsweredRef.current(request);
+      }
       return;
     }
+    if (current?.request.id !== request.id) return;
     if (current.notice && current.request.state === request.state) return;
     flashEnded(request);
-  }, [clearFlash, flashEnded]);
+  }, [actedHere, clearFlash, flashEnded]);
+
+  /** A ringing sheet whose request is missing from a fresh snapshot: ask the server how it ended. */
+  const settleUnknown = useCallback(async (id: string) => {
+    try {
+      const { request } = await callsApi.get(id);
+      applyRequest(request);
+    } catch {
+      // Unknown state: close the stale sheet rather than invent a missed call.
+      const shown = incomingRef.current;
+      if (shown?.request.id === id && shown.request.state === 'ringing' && !shown.pending) {
+        clearFlash();
+        incomingRef.current = null;
+        setIncoming(null);
+      }
+    }
+  }, [applyRequest, clearFlash]);
 
   const applySnapshot = useCallback((snapshot: CallsSnapshot) => {
     setMissed(Array.isArray(snapshot.missed) ? snapshot.missed : []);
@@ -153,9 +200,10 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     } else if (current && current.request.state === 'ringing' && !current.pending) {
       // It stopped ringing while we were disconnected.
       const ended = snapshot.missed.find((entry) => entry.id === current.request.id);
-      applyRequest(ended ?? { ...current.request, state: 'missed' });
+      if (ended) applyRequest(ended);
+      else void settleUnknown(current.request.id);
     }
-  }, [applyRequest]);
+  }, [applyRequest, settleUnknown]);
 
   const act = useCallback(async (id: string, action: 'answer' | 'decline') => {
     const current = incomingRef.current;
@@ -167,15 +215,21 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     }
     actedHereRef.current.add(id);
     try {
-      const result = action === 'answer' ? await callsApi.answer(id) : await callsApi.decline(id);
+      const result = action === 'answer'
+        ? await callsApi.answer(id, clientId)
+        : await callsApi.decline(id, clientId);
+      // An answer opens the call screen from here (see applyRequest).
       applyRequest(result.request);
-      if (action === 'answer') onAnsweredRef.current(result.request);
     } catch (error) {
       actedHereRef.current.delete(id);
       if (error instanceof CallsApiError && error.request) {
+        const shownBefore = incomingRef.current;
         applyRequest(error.request);
-        // A deep link for a call that already ended still gets a visible answer.
-        if (incomingRef.current?.request.id !== id) flashEnded(error.request);
+        // A deep link for a call that already ended still gets a visible answer,
+        // but never over another call that is on screen.
+        if (!shownBefore && !incomingRef.current && !(error.request.state === 'answered' && actedHere(error.request))) {
+          flashEnded(error.request);
+        }
         return;
       }
       console.warn(`[calls] ${action} failed:`, error);
@@ -186,15 +240,22 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
         setIncoming(next);
       }
     }
-  }, [applyRequest, flashEnded]);
+  }, [actedHere, applyRequest, clientId, flashEnded]);
 
   const answer = useCallback((id: string) => act(id, 'answer'), [act]);
   const decline = useCallback((id: string) => act(id, 'decline'), [act]);
 
   const refresh = useCallback(async () => {
     try {
-      const snapshot = await callsApi.list();
-      applySnapshot(snapshot);
+      // A call event that lands while the list is loading is newer than the
+      // list: fetch again instead of letting the stale copy overwrite it.
+      let snapshot: CallsSnapshot | null = null;
+      for (let attempt = 0; attempt < 3 && !snapshot; attempt += 1) {
+        const generation = generationRef.current;
+        const fetched = await callsApi.list();
+        if (generation === generationRef.current) snapshot = fetched;
+      }
+      if (snapshot) applySnapshot(snapshot);
       loadedRef.current = true;
       const link = pendingLinkRef.current;
       if (link) {
@@ -207,22 +268,27 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   }, [act, applySnapshot]);
 
   const markMissedSeen = useCallback(async () => {
+    generationRef.current += 1;
     setMissed((list) => list.map((entry) => (entry.seenAt ? entry : { ...entry, seenAt: Date.now() })));
     try {
       await callsApi.markSeen();
     } catch (error) {
       console.warn('[calls] could not mark missed calls seen:', error);
+      // The server did not take the change: reload so the list matches it.
+      await refresh();
     }
-  }, []);
+  }, [refresh]);
 
   const dismissMissed = useCallback(async (id: string) => {
+    generationRef.current += 1;
     setMissed((list) => list.filter((entry) => entry.id !== id));
     try {
       await callsApi.dismiss(id);
     } catch (error) {
       console.warn('[calls] could not dismiss missed call:', error);
+      await refresh();
     }
-  }, []);
+  }, [refresh]);
 
   const handleServerEvent = useCallback((event: ServerEventLike) => {
     if (!enabled) return;

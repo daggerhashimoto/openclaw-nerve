@@ -59,12 +59,20 @@ export interface CallOperatorDeps {
   pollWaitMs?: number;
   /** Delay before retrying a failed poll. */
   retryDelayMs?: number;
+  /**
+   * Local wait budget in ms, measured on this host's clock. Defaults to the
+   * ring window plus a grace period, capped below the tool timeout.
+   */
+  maxWaitMs?: number;
 }
 
 export const DEFAULT_NERVE_URL = 'http://127.0.0.1:3080';
 /** Longest ring window Nerve allows (120 s) plus polling slack. */
 export const TOOL_TIMEOUT_MS = 180_000;
 const RESOLVE_GRACE_MS = 15_000;
+/** Extra time a poll may take past its own wait before it is abandoned. */
+const POLL_SLACK_MS = 2_000;
+const DEFAULT_RING_MS = 45_000;
 const MAX_REASON_CHARS = 500;
 
 export const CALL_OPERATOR_DESCRIPTION = [
@@ -99,6 +107,7 @@ const NOT_PLACED_MESSAGES: Record<NotPlacedCode, string> = {
 interface NerveCallRequest {
   id: string;
   state: string;
+  createdAt?: number;
   ringUntil?: number;
 }
 
@@ -252,8 +261,15 @@ export async function placeOperatorCall(
   const callId = request.id;
   deps.onRinging?.(callId);
 
-  const ringUntil = typeof request.ringUntil === 'number' ? request.ringUntil : Date.now() + 45_000;
-  const deadline = Math.min(ringUntil + RESOLVE_GRACE_MS, Date.now() + TOOL_TIMEOUT_MS - 5_000);
+  // The ring window is the difference of two Nerve timestamps, so a Gateway
+  // clock that is ahead of or behind Nerve's cannot shorten or stretch it.
+  // Nerve enforces `ringUntil` itself; this is only the tool's local budget.
+  const ringMs = typeof request.ringUntil === 'number' && typeof request.createdAt === 'number'
+    && request.ringUntil > request.createdAt
+    ? request.ringUntil - request.createdAt
+    : DEFAULT_RING_MS;
+  const budgetMs = Math.max(0, Math.min(deps.maxWaitMs ?? ringMs + RESOLVE_GRACE_MS, TOOL_TIMEOUT_MS - 5_000));
+  const deadline = Date.now() + budgetMs;
 
   const hangUp = async () => {
     try {
@@ -274,12 +290,17 @@ export async function placeOperatorCall(
 
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
-      const waitMs = Math.max(0, Math.min(pollWaitMs, deadline - Date.now()));
+      const remainingMs = Math.max(0, deadline - Date.now());
+      const waitMs = Math.min(pollWaitMs, remainingMs);
       const startedAt = Date.now();
+      // Bound the request and its body read by the remaining budget, so a hung
+      // connection cannot keep the loop from reaching its own timeout.
+      const pollTimeout = AbortSignal.timeout(remainingMs + POLL_SLACK_MS);
+      const pollSignal = signal ? AbortSignal.any([signal, pollTimeout]) : pollTimeout;
       try {
         const response = await fetchImpl(
           `${base}/api/calls/${encodeURIComponent(callId)}?waitMs=${waitMs}`,
-          { method: 'GET', headers, signal },
+          { method: 'GET', headers, signal: pollSignal },
         );
         if (response.status === 404) {
           throw new Error('Nerve no longer knows this call.');

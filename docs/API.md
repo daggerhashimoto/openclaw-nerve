@@ -3394,12 +3394,13 @@ An agent rings the operator through the `call_operator` OpenClaw tool ([plugin](
   "state": "ringing",
   "updatedAt": 1764360000000,
   "endedAt": 1764360012000,
+  "resolvedBy": "op_3f2a9c1e",
   "seenAt": 1764360100000,
   "dismissedAt": 1764360200000
 }
 ```
 
-`state` is `ringing`, `answered`, `declined`, `missed` (the window passed), `cancelled` (the agent hung up) or `expired` (it was ringing when Nerve stopped and the window passed meanwhile). `endedAt`, `seenAt` and `dismissedAt` appear once set.
+`state` is `ringing`, `answered`, `declined`, `missed` (the window passed), `cancelled` (the agent hung up) or `expired` (it was ringing when Nerve stopped and the window passed meanwhile). `endedAt`, `resolvedBy`, `seenAt` and `dismissedAt` appear once set. `resolvedBy` is the `clientId` the operator window sent when it answered or declined, so a window can recognise its own action even if it never received the response. A request still ringing after its `ringUntil` is treated as `missed` the moment it is read or acted on, even if the ring timer has not fired yet.
 
 | Method | Path | Caller | Result |
 |--------|------|--------|--------|
@@ -3407,8 +3408,8 @@ An agent rings the operator through the `call_operator` OpenClaw tool ([plugin](
 | `GET` | `/api/calls/:id?waitMs=N` | agent, operator | `{ request }`. With `waitMs` (up to 55000) a ringing request long-polls until it leaves `ringing` or the wait ends. |
 | `POST` | `/api/calls/:id/cancel` | agent, operator | `ringing` → `cancelled`. |
 | `GET` | `/api/calls` | operator | `{ active, missed, unseenMissed }`: the ringing request (or `null`) and missed/expired calls from the last 7 days that were not dismissed, newest first. |
-| `POST` | `/api/calls/:id/answer` | operator | `ringing` → `answered`. |
-| `POST` | `/api/calls/:id/decline` | operator | `ringing` → `declined`. |
+| `POST` | `/api/calls/:id/answer` | operator | `ringing` → `answered`. Optional body `{ clientId }` (8 to 64 characters of `A-Za-z0-9_-`) is stored as `resolvedBy`. |
+| `POST` | `/api/calls/:id/decline` | operator | `ringing` → `declined`. Optional body `{ clientId }`, as for answer. |
 | `POST` | `/api/calls/seen` | operator | Mark every missed call seen: `{ ok, changed, unseenMissed }`. |
 | `POST` | `/api/calls/:id/dismiss` | operator | Remove a missed call from the list. `409 still_ringing` while it rings. |
 

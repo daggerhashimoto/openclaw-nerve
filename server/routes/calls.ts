@@ -25,6 +25,7 @@ import { resolveCallsCaller, type CallsCaller } from '../lib/calls-auth.js';
 import {
   addCallRequestNotifier,
   CALL_ID_RE,
+  CLIENT_ID_RE,
   getCallRequestStore,
   type TransitionResult,
 } from '../lib/call-requests.js';
@@ -75,6 +76,16 @@ function requireCaller(c: Context, allowed: readonly CallsCaller[]): CallsCaller
 function readId(c: Context): string | null {
   const id = c.req.param('id') ?? '';
   return CALL_ID_RE.test(id) ? id : null;
+}
+
+/** The optional `clientId` an operator client sends with answer and decline. */
+async function readClientId(c: Context): Promise<string | undefined> {
+  try {
+    const body = await c.req.json() as { clientId?: unknown };
+    return typeof body.clientId === 'string' && CLIENT_ID_RE.test(body.clientId) ? body.clientId : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function transitionResponse(c: Context, result: TransitionResult): Response {
@@ -152,20 +163,20 @@ app.get('/api/calls/:id', rateLimitGeneral, async (c) => {
   return c.json({ request: request });
 });
 
-app.post('/api/calls/:id/answer', rateLimitGeneral, (c) => {
+app.post('/api/calls/:id/answer', rateLimitGeneral, async (c) => {
   const caller = requireCaller(c, ['operator']);
   if (caller instanceof Response) return caller;
   const id = readId(c);
   if (!id) return c.json({ error: 'Invalid call id', code: 'invalid_request' }, 400);
-  return transitionResponse(c, getCallRequestStore().answer(id));
+  return transitionResponse(c, getCallRequestStore().answer(id, Date.now(), await readClientId(c)));
 });
 
-app.post('/api/calls/:id/decline', rateLimitGeneral, (c) => {
+app.post('/api/calls/:id/decline', rateLimitGeneral, async (c) => {
   const caller = requireCaller(c, ['operator']);
   if (caller instanceof Response) return caller;
   const id = readId(c);
   if (!id) return c.json({ error: 'Invalid call id', code: 'invalid_request' }, 400);
-  return transitionResponse(c, getCallRequestStore().decline(id));
+  return transitionResponse(c, getCallRequestStore().decline(id, Date.now(), await readClientId(c)));
 });
 
 app.post('/api/calls/:id/cancel', rateLimitGeneral, (c) => {

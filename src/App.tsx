@@ -633,7 +633,10 @@ export default function App({ onLogout }: AppProps) {
     { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
     { key: 'f', meta: true, handler: toggleSearch, skipInEditor: true },  // Cmd+F → chat search (yields to CodeMirror search in editor)
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
-    { key: 'Escape', handler: handleEscape, skipInEditor: true },
+    // While a voice call is open, Escape belongs to the call sheet. This hook
+    // listens in the capture phase and stops propagation, so leaving the key
+    // registered would swallow it before the overlay can end the call.
+    ...(voiceCallTarget ? [] : [{ key: 'Escape', handler: handleEscape, skipInEditor: true }]),
   ]);
 
   // Get current session's context usage for StatusBar

@@ -1,6 +1,107 @@
 /** Tests for the consult tool result mapping (no WebRTC required). */
-import { describe, it, expect } from 'vitest';
-import { buildConsultOutput } from './realtimeTransport';
+import { describe, it, expect, vi } from 'vitest';
+import { voiceCallApi } from './api';
+import { buildConsultOutput, RealtimeCallTransport, type RealtimeCallCallbacks } from './realtimeTransport';
+
+vi.mock('./api', () => ({
+  voiceCallApi: {
+    toolCall: vi.fn(),
+    waitAgent: vi.fn(),
+    steer: vi.fn(),
+  },
+}));
+
+function makeTransport() {
+  const callbacks = {
+    onTranscript: vi.fn(),
+    onAgentWorking: vi.fn(),
+    onStatus: vi.fn(),
+    onNotice: vi.fn(),
+    onPlaybackBlocked: vi.fn(),
+    onFatal: vi.fn(),
+    onProviderClosed: vi.fn(),
+  } satisfies RealtimeCallCallbacks;
+  const transport = new RealtimeCallTransport({
+    sessionKey: 'agent:linus:main',
+    voiceSessionId: 'voice-1',
+    callToken: 'token',
+    stream: {} as MediaStream,
+    callbacks,
+  });
+  const receive = (event: unknown) =>
+    (transport as unknown as { handleRawMessage(data: string): void }).handleRawMessage(JSON.stringify(event));
+  return { transport, callbacks, receive };
+}
+
+const consultCall = (callId: string) => ({
+  type: 'response.done',
+  response: {
+    status: 'completed',
+    output: [{ type: 'function_call', name: 'openclaw_agent_consult', call_id: callId, arguments: '{"question":"status"}' }],
+  },
+});
+
+describe('RealtimeCallTransport transcripts', () => {
+  it('accumulates deltas per item and lets the final transcript replace them', () => {
+    const { callbacks, receive } = makeTransport();
+    receive({ type: 'response.audio_transcript.delta', item_id: 'a1', delta: 'Hello' });
+    receive({ type: 'response.audio_transcript.delta', item_id: 'a1', delta: ' world' });
+    receive({ type: 'response.audio_transcript.delta', item_id: 'a2', delta: 'Other' });
+    receive({ type: 'response.audio_transcript.done', item_id: 'a1', transcript: 'Hello, world.' });
+
+    expect(callbacks.onTranscript.mock.calls.map(([line]) => [line.id, line.text, line.final])).toEqual([
+      ['a1', 'Hello', false],
+      ['a1', 'Hello world', false],
+      ['a2', 'Other', false],
+      ['a1', 'Hello, world.', true],
+    ]);
+  });
+});
+
+describe('RealtimeCallTransport consult indicator', () => {
+  it('keeps the working indicator until the last overlapping consult finishes', async () => {
+    const { callbacks, receive } = makeTransport();
+    const resolvers: Array<() => void> = [];
+    vi.mocked(voiceCallApi.toolCall).mockImplementation(async (body: { callId: string }) => ({ runId: `run-${body.callId}` }) as never);
+    vi.mocked(voiceCallApi.waitAgent).mockImplementation(() => new Promise((resolve) => {
+      resolvers.push(() => resolve({ status: 'ok', terminalReply: { disposition: 'visible', text: 'done' } } as never));
+    }));
+
+    receive(consultCall('call-1'));
+    receive(consultCall('call-2'));
+    await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+    expect(callbacks.onAgentWorking).toHaveBeenCalledTimes(2);
+    expect(callbacks.onAgentWorking).toHaveBeenLastCalledWith(true);
+
+    resolvers[0]();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(callbacks.onAgentWorking).not.toHaveBeenCalledWith(false);
+
+    resolvers[1]();
+    await vi.waitFor(() => expect(callbacks.onAgentWorking).toHaveBeenLastCalledWith(false));
+  });
+
+  it('does not clear the indicator when an unrelated tool call finishes first', async () => {
+    const { callbacks, receive } = makeTransport();
+    let finish: () => void = () => undefined;
+    vi.mocked(voiceCallApi.toolCall).mockResolvedValue({ runId: 'run-1' } as never);
+    vi.mocked(voiceCallApi.waitAgent).mockImplementation(() => new Promise((resolve) => {
+      finish = () => resolve({ status: 'ok', terminalReply: { disposition: 'visible', text: 'done' } } as never);
+    }));
+
+    receive(consultCall('call-1'));
+    await vi.waitFor(() => expect(voiceCallApi.waitAgent).toHaveBeenCalled());
+    receive({
+      type: 'response.done',
+      response: { status: 'completed', output: [{ type: 'function_call', name: 'mystery_tool', call_id: 'call-2', arguments: '{}' }] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(callbacks.onAgentWorking).not.toHaveBeenCalledWith(false);
+
+    finish();
+    await vi.waitFor(() => expect(callbacks.onAgentWorking).toHaveBeenLastCalledWith(false));
+  });
+});
 
 describe('buildConsultOutput', () => {
   it('returns the visible terminal reply to the realtime model', () => {

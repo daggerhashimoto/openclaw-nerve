@@ -101,6 +101,10 @@ export class RealtimeCallTransport {
   private responseState: ResponseState = 'idle';
   private pendingResponseCreate = false;
   private readonly completedToolCalls = new Set<string>();
+  /** Consult calls still waiting on the agent; drives the working indicator. */
+  private readonly pendingConsults = new Set<string>();
+  /** Cumulative partial text per transcript item (deltas arrive as fragments). */
+  private readonly partialTranscripts = new Map<string, string>();
   private lastUserItemId: string | undefined;
   private activeAssistantItemId: string | undefined;
   private fallbackSequence = 0;
@@ -272,7 +276,16 @@ export class RealtimeCallTransport {
       switch (event.kind) {
         case 'transcript': {
           const id = this.resolveTranscriptId(event.role, event.id, event.final);
-          this.options.callbacks.onTranscript({ id, role: event.role, text: event.text, final: event.final });
+          // Deltas are fragments: show the running text, not the last piece.
+          // A final transcript replaces whatever was accumulated.
+          let text = event.text;
+          if (event.final) {
+            this.partialTranscripts.delete(id);
+          } else {
+            text = (this.partialTranscripts.get(id) ?? '') + event.text;
+            this.partialTranscripts.set(id, text);
+          }
+          this.options.callbacks.onTranscript({ id, role: event.role, text, final: event.final });
           break;
         }
         case 'tool-calls':
@@ -352,6 +365,7 @@ export class RealtimeCallTransport {
 
     try {
       if (call.name === 'openclaw_agent_consult') {
+        this.pendingConsults.add(call.callId);
         this.options.callbacks.onAgentWorking(true);
         this.options.callbacks.onStatus('thinking');
         const args = parseToolArgs(call.args);
@@ -405,7 +419,10 @@ export class RealtimeCallTransport {
         this.options.callbacks.onNotice(`OpenClaw agent call failed: ${message}`);
       }
     } finally {
-      if (!this.closed) {
+      this.pendingConsults.delete(call.callId);
+      // Only the last consult to finish clears the indicator; control and
+      // unknown-tool calls never set it, so they must not clear it either.
+      if (!this.closed && this.pendingConsults.size === 0) {
         this.options.callbacks.onAgentWorking(false);
         this.options.callbacks.onStatus('listening');
       }
@@ -467,6 +484,8 @@ export class RealtimeCallTransport {
     }
 
     this.completedToolCalls.clear();
+    this.pendingConsults.clear();
+    this.partialTranscripts.clear();
   }
 
   get startupFailure(): Error | null {

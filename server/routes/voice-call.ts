@@ -270,7 +270,8 @@ function badRequest(c: { json: (body: unknown, status: number) => Response }, me
  * endpoint are accepted.
  */
 export function resolveOfferUrl(offerUrl: string): URL {
-  const base = new URL(config.gatewayUrl);
+  // GATEWAY_URL may use the ws:/wss: form; resolve relative offers against its http(s) twin.
+  const base = new URL(config.gatewayUrl.replace(/^ws(s?):/, 'http$1:'));
   const resolved = new URL(offerUrl || OPENAI_REALTIME_CALLS_URL, base);
   if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
     throw new Error('Voice provider returned an unsupported offer URL');

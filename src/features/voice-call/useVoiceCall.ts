@@ -145,6 +145,9 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     transportRef.current = null;
     releaseMedia();
     await closeCurrentSession();
+    // The user may have ended the call while this retry waited for the earlier
+    // session to close. Do not prompt for the microphone for a cancelled start.
+    if (!isCurrent()) return;
 
     try {
       if (!window.isSecureContext) {

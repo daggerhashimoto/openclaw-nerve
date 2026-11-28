@@ -1,0 +1,103 @@
+/** Tests for the missed calls badge and panel. */
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MissedCallsButton } from './MissedCallsButton';
+import { formatCallTime } from './format';
+import type { CallRequest } from './types';
+
+const NOW = Date.UTC(2026, 10, 28, 12);
+
+function missed(id: string, overrides: Partial<CallRequest> = {}): CallRequest {
+  return {
+    id,
+    agentId: 'linus',
+    sessionKey: 'agent:linus:main',
+    reason: `Reason for ${id}`,
+    urgency: 'normal',
+    createdAt: NOW - 5 * 60_000,
+    ringUntil: NOW,
+    state: 'missed',
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+const describeAgent = (request: CallRequest) => ({ name: request.agentId === 'linus' ? 'Linus' : 'Tess', hue: '#abcdef' });
+
+function renderButton(list: CallRequest[], unseen: number) {
+  const props = {
+    onOpen: vi.fn(),
+    onCallBack: vi.fn(),
+    onDismiss: vi.fn(),
+  };
+  render(
+    <MissedCallsButton missed={list} unseenMissed={unseen} describeAgent={describeAgent} now={() => NOW} {...props} />,
+  );
+  return props;
+}
+
+describe('MissedCallsButton', () => {
+  it('renders nothing without missed calls', () => {
+    renderButton([], 0);
+    expect(screen.queryByTestId('missed-calls-button')).not.toBeInTheDocument();
+  });
+
+  it('badges unseen calls and marks them seen when opened', () => {
+    const props = renderButton([missed('call_one1234567'), missed('call_two1234567', { agentId: 'tess', urgency: 'critical' })], 2);
+    expect(screen.getByTestId('missed-calls-badge')).toHaveTextContent('2');
+    expect(screen.getByRole('button', { name: 'Missed calls, 2 new' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('missed-calls-button'));
+    expect(props.onOpen).toHaveBeenCalledTimes(1);
+    const panel = screen.getByTestId('missed-calls-panel');
+    expect(panel).toHaveTextContent('Linus');
+    expect(panel).toHaveTextContent('Reason for call_one1234567');
+    expect(panel).toHaveTextContent('5 min ago');
+    expect(panel).toHaveTextContent('critical');
+  });
+
+  it('calls back and dismisses', () => {
+    const list = [missed('call_one1234567')];
+    const props = renderButton(list, 0);
+    fireEvent.click(screen.getByTestId('missed-calls-button'));
+    expect(props.onOpen).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove missed call from Linus' }));
+    expect(props.onDismiss).toHaveBeenCalledWith('call_one1234567');
+
+    fireEvent.click(screen.getByTestId('missed-call-back'));
+    expect(props.onCallBack).toHaveBeenCalledWith(list[0]);
+    expect(screen.queryByTestId('missed-calls-panel')).not.toBeInTheDocument();
+  });
+});
+
+describe('formatCallTime', () => {
+  it('reads like a phone log', () => {
+    expect(formatCallTime(NOW - 10_000, NOW)).toBe('just now');
+    expect(formatCallTime(NOW - 12 * 60_000, NOW)).toBe('12 min ago');
+    expect(formatCallTime(NOW - 3 * 3_600_000, NOW)).toBe('3 h ago');
+    expect(formatCallTime(NOW - 3 * 86_400_000, NOW)).not.toMatch(/ago/);
+  });
+
+  it('stays closed when a new missed call arrives after the list was emptied', () => {
+    const props = {
+      onOpen: vi.fn(),
+      onCallBack: vi.fn(),
+      onDismiss: vi.fn(),
+    };
+    const ui = (list: CallRequest[], unseen: number) => (
+      <MissedCallsButton missed={list} unseenMissed={unseen} describeAgent={describeAgent} now={() => NOW} {...props} />
+    );
+    const { rerender } = render(ui([missed('call_one1234567')], 1));
+    fireEvent.click(screen.getByTestId('missed-calls-button'));
+    expect(props.onOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('missed-calls-button')).toHaveAttribute('aria-expanded', 'true');
+
+    rerender(ui([], 0));
+    expect(screen.queryByTestId('missed-calls-button')).not.toBeInTheDocument();
+
+    rerender(ui([missed('call_two1234567')], 1));
+    expect(screen.getByTestId('missed-calls-button')).toHaveAttribute('aria-expanded', 'false');
+    expect(props.onOpen).toHaveBeenCalledTimes(1);
+  });
+});

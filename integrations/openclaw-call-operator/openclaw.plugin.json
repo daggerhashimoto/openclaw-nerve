@@ -1,0 +1,28 @@
+{
+  "id": "nerve-call-operator",
+  "name": "Nerve Call Operator",
+  "description": "Lets an agent ring the operator in Nerve for a live voice call when talking beats a message.",
+  "version": "0.1.0",
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "nerveUrl": {
+        "type": "string",
+        "description": "Nerve origin reachable from the Gateway host. Default http://127.0.0.1:3080 (or the NERVE_URL environment variable)."
+      },
+      "token": {
+        "type": "string",
+        "description": "The NERVE_CALLS_TOKEN value from Nerve's .env. Falls back to the NERVE_CALLS_TOKEN environment variable of the Gateway process."
+      }
+    },
+    "additionalProperties": false
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "call_operator"
+    ]
+  }
+}

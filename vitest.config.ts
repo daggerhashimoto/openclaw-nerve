@@ -17,11 +17,13 @@ const ignored = [
 const singleWorker = process.argv.includes('--no-file-parallelism');
 
 // Tests that run on Node rather than in a browser-like DOM: the server, the
-// install and setup scripts, and parse-time guards that mark themselves
+// install and setup scripts, the bundled OpenClaw plugins under integrations/,
+// and parse-time guards that mark themselves
 // `@vitest-environment node`.
 const nodeTests = [
   'server/**/*.test.ts',
   'scripts/**/*.test.ts',
+  'integrations/**/*.test.ts',
   'src/**/*.perf.test.ts',
 ];
 

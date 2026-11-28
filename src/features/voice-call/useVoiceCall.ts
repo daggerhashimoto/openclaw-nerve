@@ -26,6 +26,15 @@ export interface VoiceCallTarget {
   agentId: string;
   agentName: string;
   agentHue?: string;
+  /**
+   * `outgoing` (default): the operator dialled, so the call rings back while it
+   * connects. `incoming`: the operator answered an agent's call request.
+   */
+  direction?: 'outgoing' | 'incoming';
+  /** Context the agent opens the call with, e.g. why it called. */
+  openingContext?: string;
+  /** The agent call request this call answers or returns. */
+  callRequestId?: string;
 }
 
 interface ActiveSession {
@@ -246,6 +255,11 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
       }
 
       dispatch({ type: 'CONNECTED' });
+      // An answered agent call (or a call back) opens with the agent's reason,
+      // so the agent speaks first instead of waiting for "hello".
+      if (activeTarget.openingContext && !transport.sendContextMessage(activeTarget.openingContext)) {
+        console.warn('[voice-call] could not send the opening context');
+      }
     } catch (error) {
       if (!isCurrent()) return;
       const callError = toVoiceCallError(error);

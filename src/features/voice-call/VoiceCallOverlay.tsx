@@ -19,8 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAgentHues, shadeFor } from '@/lib/agentColors';
+import { CONNECT_BLIP, createTonePlayer, playToneOnce, RINGBACK } from '@/features/calls/tones';
 import { useVoiceCall, type VoiceCallTarget } from './useVoiceCall';
-import type { VoiceCallPhase } from './callMachine';
+import { PICKED_UP_MS, statusLabel } from './callStatus';
 
 interface VoiceCallOverlayProps {
   target: VoiceCallTarget;
@@ -34,28 +35,6 @@ function formatDuration(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
 }
 
-function statusLabel(phase: VoiceCallPhase, agentWorking: boolean, muted: boolean): string {
-  switch (phase) {
-    case 'requesting-mic':
-      return 'Waiting for microphone permission…';
-    case 'creating':
-      return 'Preparing the call…';
-    case 'connecting':
-      return 'Connecting…';
-    case 'connected':
-      if (agentWorking) return 'Agent is working…';
-      return muted ? 'Connected — microphone muted' : 'Connected';
-    case 'ending':
-      return 'Ending call…';
-    case 'ended':
-      return 'Call ended';
-    case 'error':
-      return 'Call failed';
-    default:
-      return 'Ready';
-  }
-}
-
 const controlButtonClass =
   'inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-border bg-card px-5 text-sm font-medium text-foreground transition-colors hover:bg-raised disabled:pointer-events-none disabled:opacity-40';
 
@@ -67,6 +46,30 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
   const { hueFor } = useAgentHues(rootIds);
   const hue = target.agentHue ?? shadeFor(hueFor(target.agentId), 0);
   const initial = target.agentName.trim().charAt(0).toUpperCase() || 'A';
+  const incoming = target.direction === 'incoming';
+
+  // Outgoing calls ring back while the line is really being set up (no added
+  // delay), then mark the connect with a blip and a short "picked up" moment.
+  const ringbackPlayer = useMemo(() => createTonePlayer(RINGBACK), []);
+  const ringingBack = !incoming && (state.phase === 'creating' || state.phase === 'connecting');
+  useEffect(() => {
+    if (!ringingBack) return;
+    ringbackPlayer.start();
+    return () => ringbackPlayer.stop();
+  }, [ringbackPlayer, ringingBack]);
+
+  const [pickedUpShownFor, setPickedUpShownFor] = useState<number | null>(null);
+  useEffect(() => {
+    if (incoming || state.phase !== 'connected' || state.startedAt === null) return;
+    const startedAt = state.startedAt;
+    playToneOnce(CONNECT_BLIP);
+    const timer = setTimeout(() => setPickedUpShownFor(startedAt), PICKED_UP_MS);
+    return () => clearTimeout(timer);
+  }, [incoming, state.phase, state.startedAt]);
+  const pickedUp = !incoming
+    && state.phase === 'connected'
+    && state.startedAt !== null
+    && pickedUpShownFor !== state.startedAt;
 
   const active = state.phase === 'requesting-mic'
     || state.phase === 'creating'
@@ -138,7 +141,13 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-base font-semibold" style={{ color: hue }}>{target.agentName}</h2>
             <p className="truncate text-xs text-muted-foreground" data-testid="voice-call-status">
-              {statusLabel(state.phase, state.agentWorking, state.muted)}
+              {statusLabel(state.phase, {
+                agentWorking: state.agentWorking,
+                muted: state.muted,
+                incoming,
+                pickedUp,
+                agentName: target.agentName,
+              })}
               {state.phase === 'connected' || state.phase === 'ended' ? ` · ${formatDuration(elapsedSeconds)}` : ''}
             </p>
           </div>
@@ -200,10 +209,24 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
         >
           {state.transcript.length === 0 ? (
             <div className="flex h-full min-h-32 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
-              {state.phase === 'connected' ? (
+              {state.phase === 'connected' && pickedUp ? (
+                <div className="flex flex-col items-center gap-2" data-testid="voice-call-picked-up">
+                  <span
+                    className="flex size-14 items-center justify-center rounded-full border text-xl font-semibold"
+                    style={{
+                      color: hue,
+                      borderColor: `color-mix(in srgb, ${hue} 55%, transparent)`,
+                      backgroundColor: `color-mix(in srgb, ${hue} 18%, transparent)`,
+                    }}
+                  >
+                    {initial}
+                  </span>
+                  <p className="text-base font-medium" style={{ color: hue }}>{target.agentName} picked up</p>
+                </div>
+              ) : state.phase === 'connected' ? (
                 <>
                   <Phone size={20} style={{ color: hue }} />
-                  <p>Listening — say hello to {target.agentName}.</p>
+                  <p>{incoming ? `${target.agentName} is on the line…` : `Listening — say hello to ${target.agentName}.`}</p>
                 </>
               ) : state.phase === 'ended' ? (
                 <>
@@ -222,8 +245,12 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
                 </>
               ) : (
                 <>
-                  <Loader2 size={20} className="animate-spin" style={{ color: hue }} />
-                  <p>Opening a live voice line…</p>
+                  {ringingBack ? (
+                    <Phone size={20} className="animate-pulse" style={{ color: hue }} />
+                  ) : (
+                    <Loader2 size={20} className="animate-spin" style={{ color: hue }} />
+                  )}
+                  <p>{ringingBack ? `Calling ${target.agentName}…` : 'Opening a live voice line…'}</p>
                 </>
               )}
             </div>

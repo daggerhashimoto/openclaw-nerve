@@ -26,6 +26,8 @@ export interface DashboardDataOptions {
   agentId?: string;
   /** Called when a file.changed SSE event arrives */
   onFileChanged?: FileChangedHandler;
+  /** Called for every SSE event, so other features share this one connection. */
+  onServerEvent?: (event: ServerEvent) => void;
 }
 
 export interface DashboardDataState {
@@ -58,6 +60,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const refreshMemoriesRef = useRef<((signal?: AbortSignal) => Promise<void>) | undefined>(undefined);
   const refreshTokensRef = useRef<((signal?: AbortSignal) => Promise<void>) | undefined>(undefined);
   const onFileChangedRef = useRef(options.onFileChanged);
+  const onServerEventRef = useRef(options.onServerEvent);
   const agentIdRef = useRef(activeAgentId);
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
@@ -99,6 +102,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   refreshMemoriesRef.current = refreshMemories;
   refreshTokensRef.current = refreshTokens;
   onFileChangedRef.current = options.onFileChanged;
+  onServerEventRef.current = options.onServerEvent;
   agentIdRef.current = activeAgentId;
 
   useEffect(() => {
@@ -125,6 +129,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
         onFileChangedRef.current?.(data.path, eventAgentId);
       }
     }
+    onServerEventRef.current?.(event);
   }, []);
 
   // Subscribe to SSE events from the backend

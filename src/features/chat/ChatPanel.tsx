@@ -73,6 +73,8 @@ interface ChatPanelProps {
   showCommandPaletteButton?: boolean;
   /** Open the command palette from the compact composer launcher. */
   onOpenCommandPalette?: () => void;
+  /** Open a realtime voice call with this session's agent. */
+  onCall?: () => void;
 }
 
 export interface ChatPanelHandle {
@@ -115,6 +117,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   onOpenBeadId,
   showCommandPaletteButton = false,
   onOpenCommandPalette,
+  onCall,
 }, ref) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -497,6 +500,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         isFileBrowserCollapsed={isFileBrowserCollapsed}
         onToggleMobileTopBar={onToggleMobileTopBar}
         isMobileTopBarHidden={isMobileTopBarHidden}
+        onCall={onCall}
       />
 
       {/* Search Bar */}

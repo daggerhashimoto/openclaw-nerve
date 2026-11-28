@@ -50,6 +50,7 @@ import { isImageFile } from '@/features/file-browser/utils/fileTypes';
 import { buildAgentRootSessionKey, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
 import { getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
+import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
 
 // Lazy-loaded features (not needed in initial bundle)
 const SettingsDrawer = lazy(() => import('@/features/settings/SettingsDrawer').then(m => ({ default: m.SettingsDrawer })));
@@ -61,6 +62,7 @@ const WorkspacePanel = lazy(() => import('@/features/workspace/WorkspacePanel').
 
 // Lazy-loaded view modes
 const KanbanPanel = lazy(() => import('@/features/kanban/KanbanPanel').then(m => ({ default: m.KanbanPanel })));
+const VoiceCallOverlay = lazy(() => import('@/features/voice-call/VoiceCallOverlay').then(m => ({ default: m.VoiceCallOverlay })));
 
 interface AppProps {
   onLogout?: () => void;
@@ -145,6 +147,25 @@ export default function App({ onLogout }: AppProps) {
   const currentAgentHue = currentRootAgentId
     ? shadeFor(hueFor(currentRootAgentId), isSubagentSessionKey(currentSession) ? 1 : 0)
     : undefined;
+
+  // A call targets the agent's own main session, so speech, transcripts and
+  // consult work land in the same conversation the agent uses everywhere else.
+  const [voiceCallTarget, setVoiceCallTarget] = useState<VoiceCallTarget | null>(null);
+  const handleCallAgent = useCallback(() => {
+    if (!currentRootAgentId) return;
+    const rootKey = `agent:${currentRootAgentId}:main`;
+    const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
+    const callName = rootSession
+      ? getSessionDisplayLabel(rootSession, agentName)
+      : chatRoomNames.agentName || agentName || currentRootAgentId;
+    setVoiceCallTarget({
+      sessionKey: rootKey,
+      agentId: currentRootAgentId,
+      agentName: callName,
+      agentHue: hueFor(currentRootAgentId),
+    });
+  }, [agentName, chatRoomNames.agentName, currentRootAgentId, hueFor, sessions]);
+  const closeVoiceCall = useCallback(() => setVoiceCallTarget(null), []);
 
   // Settings state
   const {
@@ -903,6 +924,7 @@ export default function App({ onLogout }: AppProps) {
             onOpenBeadId={openBeadId}
             showCommandPaletteButton={commandPaletteButtonVisible && !paletteOpen && !settingsOpen && viewMode === 'chat'}
             onOpenCommandPalette={handleOpenPalette}
+            onCall={currentRootAgentId ? handleCallAgent : undefined}
           />
         </PanelErrorBoundary>
       }
@@ -1281,6 +1303,16 @@ export default function App({ onLogout }: AppProps) {
         onOpenChange={setSpawnDialogOpen}
         onSpawn={handleSpawnSession}
       />
+
+      {voiceCallTarget && (
+        <Suspense fallback={null}>
+          <VoiceCallOverlay
+            key={voiceCallTarget.sessionKey}
+            target={voiceCallTarget}
+            onClose={closeVoiceCall}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

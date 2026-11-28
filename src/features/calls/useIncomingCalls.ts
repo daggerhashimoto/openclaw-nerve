@@ -115,10 +115,14 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   /**
    * Whether this window answered or declined the request. The server echoes
    * the `clientId` it was sent, so this still holds when the response to our
-   * own action was lost.
+   * own action was lost. When the server names who resolved it, that wins: two
+   * windows can both be mid-request, and only one of them was accepted. Local
+   * knowledge is the fallback while the request carries no attribution.
    */
   const actedHere = useCallback(
-    (request: CallRequest) => actedHereRef.current.has(request.id) || request.resolvedBy === clientId,
+    (request: CallRequest) => (
+      request.resolvedBy ? request.resolvedBy === clientId : actedHereRef.current.has(request.id)
+    ),
     [clientId],
   );
 

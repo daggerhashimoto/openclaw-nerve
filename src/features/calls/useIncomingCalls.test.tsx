@@ -297,6 +297,50 @@ describe('useIncomingCalls', () => {
       expect(result.current.incoming).toBeNull();
     });
 
+    it('does not open a second call when another window wins while this answer is still in flight', async () => {
+      let settleAnswer: (response: Response) => void = () => {};
+      scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req() });
+        if (path === `/api/calls/${ID}/answer`) {
+          return new Promise<Response>((resolve) => {
+            settleAnswer = resolve;
+          });
+        }
+        return reply(500, {});
+      });
+      const onAnswered = vi.fn();
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered }));
+      await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+      // This window presses Answer; its request has not been answered yet.
+      let answering: Promise<void> = Promise.resolve();
+      act(() => {
+        answering = result.current.answer(ID);
+      });
+      await waitFor(() => expect(result.current.incoming?.pending).toBe('answer'));
+
+      // Meanwhile the server accepted another window's answer and broadcast it.
+      act(() => {
+        result.current.handleServerEvent({
+          event: 'call.updated',
+          data: { request: req({ state: 'answered', resolvedBy: 'op_other-window' }) },
+        });
+      });
+      expect(onAnswered).not.toHaveBeenCalled();
+      expect(result.current.incoming?.notice).toBe('Answered on another device');
+
+      // This window's own answer then loses with a 409.
+      await act(async () => {
+        settleAnswer(reply(409, {
+          code: 'not_ringing',
+          error: 'no longer ringing',
+          request: req({ state: 'answered', resolvedBy: 'op_other-window' }),
+        }));
+        await answering;
+      });
+      expect(onAnswered).not.toHaveBeenCalled();
+    });
+
     it('does not open a call that another device answered', async () => {
       scriptedFetch((method, path) => {
         if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req() });

@@ -33,6 +33,9 @@ export default defineConfig({
       registerType: 'prompt',
       injectRegister: false,
       manifest: false,
+      // vite-plugin-pwa 2 turns the oversized-file warning into a build error
+      // unless this is set; the limit below must only skip the file.
+      showMaximumFileSizeToCacheInBytesWarning: true,
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}'],
         // A single large file must not fail the build; it is skipped with a warning.

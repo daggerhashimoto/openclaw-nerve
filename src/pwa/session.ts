@@ -14,6 +14,15 @@ const SENSITIVE_STORAGE_PREFIXES = [
   'nerve:workspace:',
 ] as const;
 
+/**
+ * Keys under a sensitive prefix that hold device preferences, not
+ * conversation text. Everything else under `nerve:workspace:` is
+ * agent-scoped (`nerve:workspace:<agent>:<kind>`) and is cleared.
+ */
+const PRESERVED_STORAGE_KEYS: ReadonlySet<string> = new Set([
+  'nerve:workspace:kanban-visible',
+]);
+
 function getLocalStorage(): Storage | null {
   try {
     return typeof localStorage === 'undefined' ? null : localStorage;
@@ -34,9 +43,9 @@ export function clearLocalSensitiveState(storage: Storage | null = getLocalStora
     for (let index = storage.length - 1; index >= 0; index -= 1) {
       const key = storage.key(index);
       if (!key) continue;
-      const sensitive = SENSITIVE_STORAGE_PREFIXES.some(
-        (prefix) => key === prefix || key.startsWith(prefix),
-      );
+      const sensitive =
+        !PRESERVED_STORAGE_KEYS.has(key) &&
+        SENSITIVE_STORAGE_PREFIXES.some((prefix) => key === prefix || key.startsWith(prefix));
       if (sensitive) {
         storage.removeItem(key);
         removed.push(key);
@@ -71,4 +80,7 @@ export async function clearClientSessionState(): Promise<void> {
   } catch {
     // A cache API failure must not block sign-out.
   }
+  // The signed-in UI stays editable while the caches are deleted, so a draft
+  // can land after the first sweep. Sweep again before the login snapshot.
+  clearLocalSensitiveState();
 }

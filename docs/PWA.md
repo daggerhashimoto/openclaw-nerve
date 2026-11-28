@@ -17,7 +17,8 @@ the new worker into the *waiting* state. The worker does **not** call
 only when the operator chooses Reload does the page post `SKIP_WAITING` to
 the waiting worker. The worker then activates, Workbox deletes the precache
 entries belonging to the previous build, and the page reloads exactly once
-on `controllerchange`.
+on `controllerchange` (a page the worker never controlled reloads when the
+worker reports `activated`, because it gets no `controllerchange`).
 
 Registration re-checks for a new worker hourly and whenever the tab becomes
 visible again, so a long-lived installed window still learns about a deploy.
@@ -56,11 +57,22 @@ The worker keeps that contract instead of weakening it:
    generated from the build output and revised by content hash. The shell
    and its hashed chunks always belong to the same build; there is no path
    that mixes an old `index.html` with new (or missing) chunk names.
-4. **The cache only changes at activation, and activation follows a reload.**
-   `skipWaiting`/`clientsClaim` are off during install, so an old page never
-   keeps loading chunks from a cache that was silently replaced. At
+4. **The cache only changes at activation, and activation follows the
+   operator's Reload in one window.** `skipWaiting`/`clientsClaim` are off
+   during install, so activation never happens under a page by itself. At
    activation, outdated precaches from the previous build are removed, so a
    subsequent failure cannot fall back to files from an older release.
+   Activation is per registration, not per window: a second window that did
+   not press Reload keeps running the old build under the new worker, and a
+   lazy chunk it has not loaded yet is gone from the precache and from the
+   server (a 404, never HTML). The app recovers instead of staying broken:
+   the window keeps showing the update notice (Reload reloads it directly),
+   and when such a window hits a missing chunk (`vite:preloadError`) it
+   reloads once into the new build. This applies only after the new worker
+   took control of that window, so an offline or flaky chunk fetch never
+   triggers a reload. A window the worker never controlled (the very first
+   page load, before any reload) does not receive that signal and needs a
+   manual reload after a deploy, as any single-page app does.
 5. **`sw.js` itself is served `no-cache`.** The update check can never be
    satisfied from a stale HTTP cache; the browser revalidates the worker
    script on every check.

@@ -29,7 +29,7 @@ import {
   type PushKind,
   type PushMessage,
 } from '../push/contract';
-import { urlBase64ToUint8Array } from '../push/encoding';
+import { uint8ArrayToUrlBase64, urlBase64ToUint8Array } from '../push/encoding';
 
 export const NOTIFICATION_ICON = '/icons/icon-192.png';
 /** Long enough to be noticed in a pocket, short enough to stay polite. */
@@ -308,12 +308,15 @@ async function handleSubscriptionChange(
       });
     }
 
+    // Name the key the browser used so the server can refuse a stale one.
+    const usedKey = subscription.options?.applicationServerKey;
     await fetch('/api/push/subscribe', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         subscription: subscription.toJSON(),
+        ...(usedKey ? { applicationServerKey: uint8ArrayToUrlBase64(usedKey) } : {}),
         ...(previous?.endpoint ? { oldEndpoint: previous.endpoint } : {}),
       }),
     });

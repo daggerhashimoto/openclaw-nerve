@@ -31,6 +31,13 @@ const rateLimitPushTest = rateLimit({ maxRequests: 5, windowMs: 60 * 1000 });
 
 const subscribeSchema = z.object({
   subscription: pushSubscriptionSchema,
+  /**
+   * The application server key the browser subscribed with (it is not part of
+   * `subscription.toJSON()`). When present it must equal the server's current
+   * VAPID key, so a rotation between the key fetch and this call is refused
+   * instead of recording a subscription the push service will reject.
+   */
+  applicationServerKey: z.string().min(1).max(256).optional(),
   /** Set by the worker's `pushsubscriptionchange` to retire the replaced endpoint. */
   oldEndpoint: z.string().min(1).max(2048).optional(),
 });
@@ -43,6 +50,20 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<u
     return await c.req.json();
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * Like {@link readJson}, but a body that is missing or not parseable is an
+ * error rather than `undefined`, so a route can tell "no body" from `{}`.
+ */
+async function readJsonStrict(c: {
+  req: { text: () => Promise<string> };
+}): Promise<{ ok: true; value: unknown } | { ok: false }> {
+  try {
+    return { ok: true, value: JSON.parse(await c.req.text()) };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -65,12 +86,16 @@ app.post('/api/push/subscribe', rateLimitGeneral, async (c) => {
   const parsed = subscribeSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: 'Invalid subscription' }, 400);
 
-  const { subscription, oldEndpoint } = parsed.data;
+  const { subscription, oldEndpoint, applicationServerKey } = parsed.data;
   const endpointProblem = validatePushEndpoint(subscription.endpoint);
   if (endpointProblem) return c.json({ error: `Invalid subscription: ${endpointProblem}` }, 400);
 
   const { config, error } = vapidOrNull();
   if (!config) return c.json({ error: `Push is not configured: ${error}` }, 503);
+
+  if (applicationServerKey !== undefined && applicationServerKey !== config.publicKey) {
+    return c.json({ error: 'The push key changed. Fetch the public key and subscribe again.' }, 409);
+  }
 
   const store = getSubscriptionStore();
   const result = await store.upsert(subscription, {
@@ -92,7 +117,11 @@ app.post('/api/push/unsubscribe', rateLimitGeneral, async (c) => {
 });
 
 app.post('/api/push/test', rateLimitPushTest, async (c) => {
-  const parsed = testSchema.safeParse((await readJson(c)) ?? {});
+  // A truncated or `null` body must not fall through to "notify every device".
+  // Broadcasting takes an explicit `{}`.
+  const body = await readJsonStrict(c);
+  if (!body.ok) return c.json({ error: 'Invalid request: send a JSON object (use {} to notify every device)' }, 400);
+  const parsed = testSchema.safeParse(body.value);
   if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
 
   const { config, error } = vapidOrNull();

@@ -139,6 +139,7 @@ describe('validatePushEndpoint', () => {
     'https://updates.push.services.mozilla.com/wpush/v2/abc',
     'https://web.push.apple.com/QGx',
     'https://wns2-par02p.notify.windows.com/w/?token=abc',
+    'https://fcm.googleapis.com./fcm/send/abc',
   ])('accepts a public push service endpoint: %s', (endpoint) => {
     expect(validatePushEndpoint(endpoint)).toBeNull();
   });
@@ -152,6 +153,11 @@ describe('validatePushEndpoint', () => {
     ['https://localhost/x', 'public'],
     ['https://nerve.local/x', 'public'],
     ['https://metadata.internal/x', 'public'],
+    ['https://localhost./x', 'public'],
+    ['https://metadata.internal./x', 'public'],
+    ['https://nerve.local../x', 'public'],
+    ['https://intranet./x', 'public'],
+    ['https://127.0.0.1./x', 'IP'],
     ['https://intranet/x', 'public'],
     ['https://fcm.googleapis.com:8443/x', 'port'],
     ['https://user:pw@fcm.googleapis.com/x', 'credentials'],

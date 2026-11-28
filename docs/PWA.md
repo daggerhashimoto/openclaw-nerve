@@ -284,8 +284,11 @@ yet, so it is left to the incoming-call task.
 ### Subscriptions and rotation
 
 - The browser subscribes with the server's VAPID public key
-  (`GET /api/push/public-key`). The server records that key with each
-  subscription. If the key changes (new env keys, or `vapid.json` replaced),
+  (`GET /api/push/public-key`) and names that key when it registers
+  (`applicationServerKey`); the server refuses the registration with `409` if
+  it has rotated in between. The server records the key with each
+  subscription. The key is read once per process, so a change (new env keys, or
+  `vapid.json` replaced) takes effect after a **server restart**. From then on
   the next send removes subscriptions made under the old key, and a device with
   notifications on repairs itself the next time the app opens
   (`PushSubscriptionSync`) without prompting.
@@ -297,10 +300,13 @@ yet, so it is left to the incoming-call task.
 
 ### Sign-out
 
-Signing out unsubscribes this device first, on the server and in the browser,
-**before** the session cookie is cleared (the unsubscribe route is
-authenticated), and with a short timeout so sign-out never hangs. A
-handed-over phone therefore stops receiving the previous operator's calls.
+Signing out unsubscribes this device first, **before** the session cookie is
+cleared (the unsubscribe route is authenticated). The browser unsubscribe starts
+immediately and does not wait for the server; the server request is cut off
+after three seconds so sign-out never hangs. A handed-over phone therefore
+stops receiving the previous operator's calls, with one caveat: if the browser
+unsubscribe has not finished within the three seconds, sign-out completes
+anyway and the unsubscribe can still land afterwards.
 
 ### Platform notes
 

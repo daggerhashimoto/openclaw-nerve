@@ -363,8 +363,12 @@ describe('pushsubscriptionchange', () => {
     vi.unstubAllGlobals();
   });
 
-  function newSubscription(endpoint: string) {
-    return { endpoint, toJSON: () => ({ endpoint, keys: { p256dh: 'p', auth: 'a' } }) };
+  function newSubscription(endpoint: string, key?: Uint8Array) {
+    return {
+      endpoint,
+      ...(key ? { options: { applicationServerKey: key.buffer.slice(0) as ArrayBuffer } } : {}),
+      toJSON: () => ({ endpoint, keys: { p256dh: 'p', auth: 'a' } }),
+    };
   }
 
   it('re-subscribes with the server key and reports it, replacing the old endpoint', async () => {
@@ -407,6 +411,20 @@ describe('pushsubscriptionchange', () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body.subscription.endpoint).toBe('https://fcm.googleapis.com/fcm/send/fresh');
     expect(body.oldEndpoint).toBeUndefined();
+  });
+
+  it('names the key the browser subscribed with so the server can refuse a stale one', async () => {
+    const { dispatch } = createScope();
+    const key = new Uint8Array(65).fill(7);
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+
+    await dispatch('pushsubscriptionchange', {
+      oldSubscription: null,
+      newSubscription: newSubscription('https://fcm.googleapis.com/fcm/send/fresh', key),
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.applicationServerKey).toBe(uint8ArrayToUrlBase64(key));
   });
 
   it('swallows network failures so the event never rejects', async () => {

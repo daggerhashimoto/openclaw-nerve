@@ -107,6 +107,32 @@ describe('POST /api/push/subscribe', () => {
     expect(stored.userAgent).toBe('TestBrowser/1.0');
   });
 
+  it('accepts a registration made under the current key', async () => {
+    const app = await buildApp();
+    const { publicKey } = await (await app.request('/api/push/public-key')).json();
+
+    const response = await post(app, '/api/push/subscribe', {
+      subscription: sub(1),
+      applicationServerKey: publicKey,
+    });
+
+    expect(response.status).toBe(201);
+    expect(await storedEndpoints()).toEqual([sub(1).endpoint]);
+  });
+
+  it('refuses a registration made under a key the server has since rotated', async () => {
+    const app = await buildApp();
+
+    const response = await post(app, '/api/push/subscribe', {
+      subscription: sub(1),
+      applicationServerKey: 'BOldKeyFromBeforeRotation',
+    });
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/subscribe again/i);
+    expect(await storedEndpoints()).toEqual([]);
+  });
+
   it('retires the replaced endpoint when pushsubscriptionchange reports oldEndpoint', async () => {
     const app = await buildApp();
     await post(app, '/api/push/subscribe', { subscription: sub('old') });
@@ -189,6 +215,41 @@ describe('POST /api/push/test', () => {
 
     expect(sendPushMock.mock.calls[0][1].endpoint).toBeUndefined();
     expect((await response.json()).ok).toBe(false);
+  });
+
+  it.each([
+    ['truncated JSON', '{"endpoint":"https://fcm.googleapis.com/fcm/se'],
+    ['JSON null', 'null'],
+    ['a JSON array', '[]'],
+    ['a JSON string', '"all"'],
+    ['an empty body', ''],
+    ['not JSON', 'notify everyone'],
+  ])('never broadcasts for %s', async (_name, raw) => {
+    const app = await buildApp();
+    await post(app, '/api/push/subscribe', { subscription: sub(1) });
+
+    const response = await post(app, '/api/push/test', raw, true);
+
+    expect(response.status).toBe(400);
+    expect(sendPushMock).not.toHaveBeenCalled();
+  });
+
+  it('passes the store failure report through with the delivery counts', async () => {
+    const app = await buildApp();
+    await post(app, '/api/push/subscribe', { subscription: sub(1) });
+    sendPushMock.mockResolvedValue({
+      attempted: 1,
+      delivered: 1,
+      pruned: 0,
+      failed: 0,
+      failures: [],
+      storeError: 'Notifications were sent, but the subscription store could not be updated (record delivery results, ENOSPC).',
+    });
+
+    const body = await (await post(app, '/api/push/test', { endpoint: sub(1).endpoint })).json();
+
+    expect(body).toMatchObject({ ok: true, delivered: 1 });
+    expect(body.storeError).toMatch(/store could not be updated/);
   });
 
   it('answers 404 for a device the server does not know', async () => {

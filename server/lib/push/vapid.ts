@@ -150,11 +150,60 @@ function parseVapidFile(filePath: string, raw: string): VapidFile {
   };
 }
 
+/** How long a creation lock may sit before it is treated as left by a crashed process. */
+const CREATE_LOCK_STALE_MS = 10_000;
+const CREATE_LOCK_WAIT_MS = 5_000;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Publish `tmp` as `filePath` on a filesystem without hard links. Exactly one
+ * process wins: a lock directory (`mkdir` is atomic everywhere) serialises the
+ * creators, and the winner `rename`s the complete temp file into place, so a
+ * reader never sees a partial file and an existing key is never replaced.
+ */
+function publishWithLock(tmp: string, filePath: string): void {
+  const lockPath = `${filePath}.lock`;
+  const deadline = Date.now() + CREATE_LOCK_WAIT_MS;
+
+  for (;;) {
+    try {
+      fs.mkdirSync(lockPath);
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    // Another process is creating the key; its result is ours to use.
+    if (fs.existsSync(filePath)) return;
+    try {
+      if (Date.now() - fs.statSync(lockPath).mtimeMs > CREATE_LOCK_STALE_MS) {
+        fs.rmdirSync(lockPath);
+        continue;
+      }
+    } catch {
+      continue; // the lock vanished between the checks; try to take it again
+    }
+    if (Date.now() > deadline) {
+      throw new VapidConfigError(`Timed out waiting for ${lockPath}. Remove it if no other Nerve process is starting.`);
+    }
+    sleepSync(25);
+  }
+
+  try {
+    if (!fs.existsSync(filePath)) fs.renameSync(tmp, filePath);
+  } finally {
+    fs.rmSync(lockPath, { recursive: true, force: true });
+  }
+}
+
 /**
  * Create `vapid.json` only if it does not exist yet. The keypair is written to
  * a temp file and hard-linked into place, so two processes racing on first use
  * cannot both win and a reader never sees a half-written file. Filesystems
- * without hard links fall back to an exclusive create.
+ * without hard links publish the same complete temp file under a creation lock
+ * (see {@link publishWithLock}).
  */
 function createVapidFileIfAbsent(filePath: string): void {
   ensurePushDir(path.dirname(filePath));
@@ -170,10 +219,8 @@ function createVapidFileIfAbsent(filePath: string): void {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'EEXIST') return;
       if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'EXDEV' && code !== 'ENOSYS') throw err;
-      fs.writeFileSync(filePath, contents, { mode: 0o600, flag: 'wx' });
+      publishWithLock(tmp, filePath);
     }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
   } finally {
     fs.rmSync(tmp, { force: true });
   }
@@ -195,7 +242,8 @@ function readOrCreateFileConfig(env: NodeJS.ProcessEnv, dir: string): VapidConfi
   return {
     publicKey: file.publicKey,
     privateKey: file.privateKey,
-    subject: defaultSubject(env),
+    // readEnvConfig has already validated an explicit subject when no keys are set.
+    subject: env.NERVE_VAPID_SUBJECT?.trim() || defaultSubject(env),
     source: 'file',
   };
 }

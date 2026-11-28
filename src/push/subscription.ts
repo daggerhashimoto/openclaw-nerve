@@ -116,16 +116,69 @@ function subscriptionKey(subscription: PushSubscription): string | null {
   return key ? uint8ArrayToUrlBase64(key) : null;
 }
 
+/**
+ * Register a subscription with the server, naming the key the browser really
+ * subscribed with so the server can refuse a subscription made under a VAPID
+ * key it has since rotated (409). `fallbackKey` is used only when the browser
+ * does not expose the key on the subscription.
+ */
 async function registerWithServer(
   subscription: PushSubscription,
+  fallbackKey: string,
 ): Promise<{ ok: true } | { ok: false; status: number }> {
   const response = await fetch('/api/push/subscribe', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscription: subscription.toJSON() }),
+    body: JSON.stringify({
+      subscription: subscription.toJSON(),
+      applicationServerKey: subscriptionKey(subscription) ?? fallbackKey,
+    }),
   });
   return response.ok ? { ok: true } : { ok: false, status: response.status };
+}
+
+/** Longest the server may delay removing a subscription before we stop waiting for it. */
+const SERVER_UNSUBSCRIBE_TIMEOUT_MS = 5000;
+
+/** Tell the server to forget `endpoint`. Never rejects and never outlasts `timeoutMs`. */
+async function removeFromServer(endpoint: string, timeoutMs: number): Promise<void> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve();
+    }, timeoutMs);
+  });
+  const request = fetch('/api/push/unsubscribe', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint }),
+    signal: controller.signal,
+  }).then(
+    () => undefined,
+    () => undefined, // Offline or aborted: the browser-side unsubscribe still stops delivery.
+  );
+  try {
+    await Promise.race([request, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Drop a subscription in the browser and on the server. The two run side by
+ * side, so a server that never answers cannot keep the browser subscribed; the
+ * browser-side result decides success because it is what stops delivery.
+ */
+async function dropSubscription(subscription: PushSubscription, serverTimeoutMs: number): Promise<void> {
+  const [, local] = await Promise.allSettled([
+    removeFromServer(subscription.endpoint, serverTimeoutMs),
+    subscription.unsubscribe(),
+  ]);
+  if (local.status === 'rejected') throw local.reason;
 }
 
 /**
@@ -164,9 +217,12 @@ export async function loadPushSnapshot(): Promise<PushSnapshot> {
         applicationServerKey: urlBase64ToUint8Array(key.publicKey),
       });
     }
-    await registerWithServer(subscription);
+    await registerWithServer(subscription, key.publicKey);
   } catch {
-    // Repair is best effort; the switch still reflects the browser subscription.
+    // Repair is best effort, but a half-done repair may have removed the
+    // subscription: report what the browser holds now, not the removed one.
+    const current = await registration.pushManager.getSubscription().catch(() => null);
+    return current ? { status: 'enabled', endpoint: current.endpoint } : { status: 'disabled' };
   }
   return { status: 'enabled', endpoint: subscription.endpoint };
 }
@@ -253,7 +309,7 @@ export async function enablePush(): Promise<EnablePushResult> {
   }
 
   try {
-    const registered = await registerWithServer(subscription);
+    const registered = await registerWithServer(subscription, key.publicKey);
     if (!registered.ok) {
       if (created) await subscription.unsubscribe().catch(() => false);
       return failure('server', 'The server rejected this device. Try again.');
@@ -268,7 +324,8 @@ export async function enablePush(): Promise<EnablePushResult> {
 
 /**
  * Turn notifications off for this device. The browser subscription is always
- * dropped, even if the server is unreachable; the server prunes the orphaned
+ * dropped, even if the server is unreachable or slow (it gets
+ * {@link SERVER_UNSUBSCRIBE_TIMEOUT_MS}); the server prunes the orphaned
  * endpoint on its next 404/410.
  */
 export async function disablePush(): Promise<void> {
@@ -276,17 +333,7 @@ export async function disablePush(): Promise<void> {
   const subscription = await registration.pushManager.getSubscription();
   if (!subscription) return;
 
-  try {
-    await fetch('/api/push/unsubscribe', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoint: subscription.endpoint }),
-    });
-  } catch {
-    // Offline: still unsubscribe locally below.
-  }
-  await subscription.unsubscribe();
+  await dropSubscription(subscription, SERVER_UNSUBSCRIBE_TIMEOUT_MS);
 }
 
 export interface TestPushResult {
@@ -319,8 +366,11 @@ export async function sendTestPush(endpoint: string): Promise<TestPushResult> {
 /**
  * Sign-out step: unsubscribe this device so a handed-over phone stops getting
  * the previous operator's calls. Runs BEFORE the session cookie is cleared
- * because the unsubscribe route is authenticated. Bounded by a timeout and
- * never throws: sign-out must not hang on a slow network.
+ * because the unsubscribe route is authenticated. The browser unsubscribe
+ * starts at once and does not wait for the server, whose request is itself
+ * cut off at the timeout. Bounded by that timeout and never throws: sign-out
+ * must not hang on a slow network, so a browser unsubscribe that is still
+ * pending when it expires can outlast sign-out.
  */
 export async function releasePushForSignOut(timeoutMs = 3000): Promise<void> {
   if (detectPushSupport().kind !== 'supported') return;
@@ -329,17 +379,7 @@ export async function releasePushForSignOut(timeoutMs = 3000): Promise<void> {
     const registration = await navigator.serviceWorker.getRegistration('/');
     const subscription = await registration?.pushManager.getSubscription();
     if (!subscription) return;
-    try {
-      await fetch('/api/push/unsubscribe', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint: subscription.endpoint }),
-      });
-    } catch {
-      // The browser-side unsubscribe below still stops delivery.
-    }
-    await subscription.unsubscribe();
+    await dropSubscription(subscription, timeoutMs);
   })();
 
   let timer: ReturnType<typeof setTimeout> | undefined;

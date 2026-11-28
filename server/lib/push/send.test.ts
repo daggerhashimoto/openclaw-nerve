@@ -176,6 +176,57 @@ describe('sendPushWith', () => {
     expect((await store.list()).map((entry) => entry.endpoint)).toEqual([endpoint('current')]);
   });
 
+  it('keeps the delivery counts when the store cannot be updated after sending', async () => {
+    await subscribe(1);
+    await subscribe(2);
+    await subscribe(3);
+    send.mockImplementation(async (target: { endpoint: string }) => {
+      if (target.endpoint === endpoint(2)) throw pushError(410);
+      return { statusCode: 201 };
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const diskFull = Object.assign(new Error(`ENOSPC: no space left on device, write '${dir}/push/x.tmp'`), {
+      code: 'ENOSPC',
+    });
+    vi.spyOn(store, 'removeMany').mockRejectedValue(diskFull);
+    vi.spyOn(store, 'recordResults').mockRejectedValue(diskFull);
+
+    const result = await sendPushWith(deps(), call);
+
+    expect(result).toMatchObject({ attempted: 3, delivered: 2, pruned: 0, failed: 0 });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(result.storeError).toMatch(/sent, but the subscription store could not be updated/i);
+    expect(result.storeError).toContain('ENOSPC');
+    // The client-visible message names no path.
+    expect(result.storeError).not.toContain(dir);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
+  it('still records results when only pruning fails', async () => {
+    await subscribe(1);
+    await subscribe(2);
+    send.mockImplementation(async (target: { endpoint: string }) => {
+      if (target.endpoint === endpoint(2)) throw pushError(410);
+      return { statusCode: 201 };
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(store, 'removeMany').mockRejectedValue(new Error('read-only'));
+    const record = vi.spyOn(store, 'recordResults');
+
+    const result = await sendPushWith(deps(), call);
+
+    expect(result.delivered).toBe(1);
+    expect(result.storeError).toMatch(/prune gone subscriptions/);
+    expect(record).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('leaves storeError unset when bookkeeping succeeds', async () => {
+    await subscribe(1);
+    expect((await sendPushWith(deps(), call)).storeError).toBeUndefined();
+  });
+
   it('resolves with zero attempts when nobody is subscribed', async () => {
     expect(await sendPushWith(deps(), call)).toEqual({
       attempted: 0,

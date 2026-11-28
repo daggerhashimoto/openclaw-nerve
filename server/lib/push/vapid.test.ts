@@ -1,5 +1,5 @@
 /** Tests for VAPID key resolution, persistence and validation. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -84,6 +84,68 @@ describe('generated keypair', () => {
   });
 });
 
+describe('generated keypair without hard links', () => {
+  const noHardLinks = () =>
+    vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+    });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('publishes the complete file and leaves no temp or lock files behind', () => {
+    noHardLinks();
+
+    const config = getVapidConfig({});
+
+    expect(JSON.parse(fs.readFileSync(vapidFile(), 'utf8'))).toMatchObject({ publicKey: config.publicKey });
+    expect(fs.statSync(vapidFile()).mode & 0o777).toBe(0o600);
+    expect(fs.readdirSync(path.join(dataDir, 'push'))).toEqual(['vapid.json']);
+  });
+
+  it('never writes the final path in place, so a reader cannot see partial JSON', () => {
+    noHardLinks();
+    const writes: string[] = [];
+    const realWrite = fs.writeFileSync;
+    vi.spyOn(fs, 'writeFileSync').mockImplementation(((target: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      writes.push(String(target));
+      return (realWrite as (...args: unknown[]) => void)(target, ...rest);
+    }) as typeof fs.writeFileSync);
+
+    getVapidConfig({});
+
+    expect(writes.length).toBeGreaterThan(0);
+    expect(writes.every((target) => target !== vapidFile())).toBe(true);
+  });
+
+  it('keeps a keypair another process published first', () => {
+    const winner = generateVAPIDKeys();
+    vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      // The racing process wins between our read and our publish.
+      fs.writeFileSync(vapidFile(), JSON.stringify({ ...winner, createdAt: 1 }), { mode: 0o600 });
+      throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+    });
+
+    expect(getVapidConfig({}).publicKey).toBe(winner.publicKey);
+    expect(fs.readdirSync(path.join(dataDir, 'push'))).toEqual(['vapid.json']);
+  });
+
+  it('takes over a creation lock left by a crashed process', () => {
+    noHardLinks();
+    fs.mkdirSync(path.join(dataDir, 'push'), { recursive: true });
+    const lock = `${vapidFile()}.lock`;
+    fs.mkdirSync(lock);
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lock, old, old);
+
+    const config = getVapidConfig({});
+
+    expect(JSON.parse(fs.readFileSync(vapidFile(), 'utf8')).publicKey).toBe(config.publicKey);
+    expect(fs.existsSync(lock)).toBe(false);
+  });
+});
+
 describe('environment keys', () => {
   it('takes keys from the environment and writes nothing to disk', () => {
     const keys = generateVAPIDKeys();
@@ -141,6 +203,24 @@ describe('subject', () => {
 
   it('ignores a non-https public origin', () => {
     expect(getVapidConfig({ NERVE_PUBLIC_ORIGIN: 'http://nerve.local' }).subject).toBe(DEFAULT_VAPID_SUBJECT);
+  });
+
+  it('applies an explicit subject to the generated keypair too', () => {
+    expect(getVapidConfig({ NERVE_VAPID_SUBJECT: 'mailto:ops@example.com' }).subject).toBe('mailto:ops@example.com');
+
+    // And to a keypair that already exists on disk.
+    resetVapidConfigCache();
+    const again = getVapidConfig({ NERVE_VAPID_SUBJECT: 'https://ops.example.com' });
+    expect(again.source).toBe('file');
+    expect(again.subject).toBe('https://ops.example.com');
+  });
+
+  it('prefers an explicit subject over the public origin', () => {
+    const config = getVapidConfig({
+      NERVE_VAPID_SUBJECT: 'mailto:ops@example.com',
+      NERVE_PUBLIC_ORIGIN: 'https://nerve.example.com',
+    });
+    expect(config.subject).toBe('mailto:ops@example.com');
   });
 
   it('accepts only https: and mailto: subjects', () => {

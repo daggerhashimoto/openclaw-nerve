@@ -72,7 +72,10 @@ export function validatePushEndpoint(endpoint: string): string | null {
   if (url.username || url.password) return 'endpoint must not contain credentials';
   if (url.port && url.port !== '443') return 'endpoint must use the default https port';
 
-  const host = url.hostname;
+  // Drop the root-label dot: `localhost.` and `metadata.internal.` name the
+  // same hosts as without it and must not slip past the checks below. Only the
+  // validation uses this form; the stored endpoint string is unchanged.
+  const host = url.hostname.replace(/\.+$/, '');
   // IPv6 literal (URL keeps the brackets) or any IPv4 literal.
   if (host.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || /^\d+$/.test(host)) {
     return 'endpoint must use a hostname, not an IP address';

@@ -3397,17 +3397,19 @@ Registers or refreshes this device. Deduped by `endpoint`.
     "expirationTime": null,
     "keys": { "p256dh": "...", "auth": "..." }
   },
+  "applicationServerKey": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
   "oldEndpoint": "https://fcm.googleapis.com/fcm/send/..."
 }
 ```
 
-`subscription` is the output of `PushSubscription.toJSON()`. `oldEndpoint` is optional; the worker sets it on `pushsubscriptionchange` to retire the replaced endpoint.
+`subscription` is the output of `PushSubscription.toJSON()`. `applicationServerKey` is optional: the key the browser subscribed with (it is not part of `toJSON()`). When present it must equal the server's current VAPID public key, otherwise the server answers `409` and stores nothing. The app and the worker always send it. `oldEndpoint` is optional; the worker sets it on `pushsubscriptionchange` to retire the replaced endpoint.
 
 | Status | Body |
 |--------|------|
 | `201` | `{ "ok": true, "created": true }` |
 | `200` | `{ "ok": true, "created": false }` (already known; record refreshed) |
 | `400` | `{ "error": "Invalid subscription..." }` |
+| `409` | `applicationServerKey` is not the server's current key; fetch `/api/push/public-key` and subscribe again |
 | `503` | Push is not configured |
 
 The endpoint must be an `https://` URL on the default port with a public hostname (no IP literals, `localhost`, `.local`, `.internal` or credentials), because the server later POSTs to it. At most 50 subscriptions are kept; the least recently refreshed one is dropped when a new one arrives.
@@ -3428,13 +3430,13 @@ Sends a test `notice` ("Nerve notifications are on"). Rate limited to 5 per minu
 { "endpoint": "https://fcm.googleapis.com/fcm/send/..." }
 ```
 
-`endpoint` is optional: with it, only that device is notified (`404` if the server does not know it); without it, every subscribed device is.
+`endpoint` is optional: with it, only that device is notified (`404` if the server does not know it); without it, every subscribed device is. Notifying every device takes an explicit `{}`: an empty, truncated or non-object body (`null`, an array) is rejected with `400` rather than treated as a broadcast.
 
 ```json
 { "ok": true, "attempted": 1, "delivered": 1, "pruned": 0, "failed": 0, "failures": [] }
 ```
 
-`ok` is `true` when at least one device accepted the notification. `failures` lists the push service host and status for failed sends (never the endpoint path). A `pruned` count means the push service reported the subscription gone (404/410) and the server removed it.
+`ok` is `true` when at least one device accepted the notification. `failures` lists the push service host and status for failed sends (never the endpoint path). A `pruned` count means the push service reported the subscription gone (404/410) and the server removed it. `storeError` appears only when the notifications went out but the subscription store could not be updated afterwards (for example a full disk); the counts are still accurate, but pruning and the per-device delivery record were not saved.
 
 ---
 

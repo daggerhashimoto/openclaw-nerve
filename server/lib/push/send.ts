@@ -39,6 +39,12 @@ export interface SendPushResult {
   /** Attempts that failed for a reason that does not remove the subscription. */
   failed: number;
   failures: PushDeliveryFailure[];
+  /**
+   * Set when the sends went out but the subscription store could not be
+   * updated afterwards (disk full, permissions). The counts above are still
+   * accurate; only pruning and the per-device delivery record were lost.
+   */
+  storeError?: string;
 }
 
 /** Injection points so tests can drive the sender without network or disk. */
@@ -136,9 +142,30 @@ export async function sendPushWith(
     }
   }
 
-  if (doomed.length > 0) result.pruned = await deps.store.removeMany(doomed);
-  await deps.store.recordResults(records);
+  // The notifications are already out. A store failure after this point must
+  // not reject the call (callers would treat the send as unattempted and may
+  // retry it), so each bookkeeping step is reported on the result instead.
+  if (doomed.length > 0) {
+    try {
+      result.pruned = await deps.store.removeMany(doomed);
+    } catch (err) {
+      noteStoreFailure(result, 'prune gone subscriptions', err);
+    }
+  }
+  try {
+    await deps.store.recordResults(records);
+  } catch (err) {
+    noteStoreFailure(result, 'record delivery results', err);
+  }
   return result;
+}
+
+function noteStoreFailure(result: SendPushResult, step: string, err: unknown): void {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  const detail = err instanceof Error ? err.message : String(err);
+  console.warn(`[push] Sent, but could not ${step}:`, detail);
+  // The response is client-visible: name the step and error code, not paths.
+  result.storeError ??= `Notifications were sent, but the subscription store could not be updated (${step}${code ? `, ${code}` : ''}).`;
 }
 
 /**

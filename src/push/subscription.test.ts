@@ -168,7 +168,23 @@ describe('enablePush', () => {
     expect([...pushManager.subscribe.mock.calls[0][0].applicationServerKey]).toEqual([...KEY_BYTES]);
     const [, init] = calls('/api/push/subscribe')[0];
     expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body)).toEqual({ subscription: created.toJSON() });
+    expect(JSON.parse(init.body)).toEqual({ subscription: created.toJSON(), applicationServerKey: SERVER_KEY });
+  });
+
+  it('names the key the browser actually used, falling back to the fetched key', async () => {
+    installBrowser({ permission: 'granted', subscribeResult: fakeSubscription(null) });
+    await enablePush();
+    expect(JSON.parse(calls('/api/push/subscribe')[0][1].body).applicationServerKey).toBe(SERVER_KEY);
+  });
+
+  it('drops the new browser subscription when the server says the key was rotated (409)', async () => {
+    const { created } = installBrowser({ permission: 'granted' });
+    serverRoutes({ '/api/push/subscribe': () => ({ ok: false, status: 409, json: async () => ({}) }) });
+
+    const result = await enablePush();
+
+    expect(result).toMatchObject({ ok: false, reason: 'server' });
+    expect(created.unsubscribe).toHaveBeenCalled();
   });
 
   it('is the only place that prompts: the permission prompt precedes any network call', async () => {
@@ -262,7 +278,7 @@ describe('enablePush', () => {
 });
 
 describe('disablePush', () => {
-  it('unsubscribes on the server, then in the browser', async () => {
+  it('unsubscribes on the server and in the browser', async () => {
     const existing = fakeSubscription();
     installBrowser({ permission: 'granted', existing });
 
@@ -281,6 +297,34 @@ describe('disablePush', () => {
     await disablePush();
 
     expect(existing.unsubscribe).toHaveBeenCalled();
+  });
+
+  it('does not wait on a server that never answers before unsubscribing in the browser', async () => {
+    vi.useFakeTimers();
+    try {
+      const existing = fakeSubscription();
+      installBrowser({ permission: 'granted', existing });
+      fetchMock.mockImplementation(() => new Promise(() => {}));
+
+      const done = disablePush();
+      await vi.advanceTimersByTimeAsync(0);
+      // The browser unsubscribe has already happened; the server request is still pending.
+      expect(existing.unsubscribe).toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(5000);
+      await done;
+      expect(calls('/api/push/unsubscribe')[0][1].signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a failure of the browser unsubscribe', async () => {
+    const existing = fakeSubscription();
+    existing.unsubscribe.mockRejectedValue(new Error('push service unreachable'));
+    installBrowser({ permission: 'granted', existing });
+
+    await expect(disablePush()).rejects.toThrow('push service unreachable');
   });
 });
 
@@ -332,6 +376,30 @@ describe('loadPushSnapshot', () => {
     expect(pushManager.subscribe).toHaveBeenCalled();
     expect(requestPermission).not.toHaveBeenCalled();
     expect(OTHER_KEY).not.toBe(SERVER_KEY);
+  });
+
+  it('reports disabled when a failed repair leaves the browser without a subscription', async () => {
+    const stale = fakeSubscription(new Uint8Array(65).fill(9));
+    installBrowser({ permission: 'granted', existing: stale, subscribeError: new Error('push service down') });
+    let current: FakeSubscription | null = stale;
+    stale.unsubscribe.mockImplementation(async () => {
+      current = null;
+      return true;
+    });
+    pushManager.getSubscription.mockImplementation(async () => current);
+
+    expect(await loadPushSnapshot()).toEqual({ status: 'disabled' });
+  });
+
+  it('keeps reporting enabled with the current endpoint when only the server registration fails', async () => {
+    installBrowser({ permission: 'granted', existing: fakeSubscription() });
+    serverRoutes({
+      '/api/push/subscribe': () => {
+        throw new Error('offline');
+      },
+    });
+
+    expect(await loadPushSnapshot()).toEqual({ status: 'enabled', endpoint: ENDPOINT });
   });
 
   it('keeps reporting enabled from local state when the server is unreachable', async () => {
@@ -396,6 +464,18 @@ describe('releasePushForSignOut', () => {
     await releasePushForSignOut();
 
     expect(existing.unsubscribe).toHaveBeenCalled();
+  });
+
+  it('unsubscribes the browser at once, without waiting for a server that never answers', async () => {
+    const existing = fakeSubscription();
+    installBrowser({ permission: 'granted', existing });
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+
+    await releasePushForSignOut(50);
+
+    expect(existing.unsubscribe).toHaveBeenCalled();
+    // The abandoned request is cancelled on its own timer, just after sign-out moves on.
+    await vi.waitFor(() => expect(calls('/api/push/unsubscribe')[0][1].signal.aborted).toBe(true));
   });
 
   it('does nothing when this device is not subscribed or push is unsupported', async () => {

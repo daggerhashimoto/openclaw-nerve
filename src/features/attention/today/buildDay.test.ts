@@ -20,6 +20,9 @@ import {
   sessionEnd,
   splitDeskChats,
   startOfLocalDay,
+  startOfWorkingDay,
+  isLateNight,
+  workingDayKey,
   taskAgent,
   type CronRunEntry,
   type DayInput,
@@ -124,20 +127,48 @@ function input(overrides: Partial<DayInput> = {}, summaries: Record<string, Thre
 const run = (atMs: number, status = 'ok', extra: Partial<CronRunEntry> = {}): CronRunEntry => ({ at: atMs, status, ...extra });
 
 describe('day boundary', () => {
-  it('starts at local midnight and keys the local date', () => {
+  const FOUR = new Date(2026, 10, 28, 4, 0).getTime();
+
+  it('starts the working day at 04:00 local, and before 04:00 it is still the day before', () => {
     expect(startOfLocalDay(NOW)).toBe(MIDNIGHT);
-    expect(localDayKey(NOW)).toBe('2026-11-28');
+    expect(startOfWorkingDay(NOW)).toBe(FOUR);
+    expect(workingDayKey(NOW)).toBe('2026-11-28');
+    // 01:30 on Sunday is still Saturday's working day.
+    const lateNight = new Date(2026, 10, 29, 1, 30).getTime();
+    expect(startOfWorkingDay(lateNight)).toBe(FOUR);
+    expect(workingDayKey(lateNight)).toBe('2026-11-28');
+    expect(isLateNight(lateNight)).toBe(true);
+    // From 04:00 Sunday is its own day.
+    const sunday = new Date(2026, 10, 29, 4, 0).getTime();
+    expect(startOfWorkingDay(sunday)).toBe(FOUR + 24 * HOUR);
+    expect(workingDayKey(sunday)).toBe('2026-11-29');
+    expect(isLateNight(sunday)).toBe(false);
     expect(localDayKey(MIDNIGHT - 1)).toBe('2026-11-27');
   });
 
-  it('keeps what finished after midnight and drops what finished before it', () => {
+  it('keeps what finished after 04:00 and drops what finished before it', () => {
     const day = buildDay(input({
       tasks: [
-        task({ id: 'late', title: 'Late last night', updatedAt: MIDNIGHT - MINUTE }),
-        task({ id: 'early', title: 'Just after midnight', updatedAt: MIDNIGHT + MINUTE }),
+        task({ id: 'late', title: 'Late last night', updatedAt: FOUR - MINUTE }),
+        task({ id: 'early', title: 'Just after four', updatedAt: FOUR + MINUTE }),
       ],
     }));
-    expect(day.done.map((row) => row.title)).toEqual(['Just after midnight']);
+    expect(day.done.map((row) => row.title)).toEqual(['Just after four']);
+    expect(day.dayStart).toBe(FOUR);
+    expect(day.dayKey).toBe('2026-11-28');
+  });
+
+  it('working past midnight keeps the day: at 01:30 the board still holds Saturday', () => {
+    const lateNight = new Date(2026, 10, 29, 1, 30).getTime();
+    const day = buildDay(input({
+      now: lateNight,
+      tasks: [
+        task({ id: 'evening', title: 'Done in the evening', updatedAt: new Date(2026, 10, 28, 21, 0).getTime() }),
+        task({ id: 'night', title: 'Done after midnight', updatedAt: new Date(2026, 10, 29, 0, 40).getTime() }),
+      ],
+    }));
+    expect(day.done.map((row) => row.title)).toEqual(['Done after midnight', 'Done in the evening']);
+    // The paragraph's cache key stays Saturday's.
     expect(day.dayKey).toBe('2026-11-28');
   });
 });

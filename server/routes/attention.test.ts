@@ -1,4 +1,4 @@
-/** Tests for POST /api/attention/summaries, POST /api/attention/day-summary and GET /api/attention/activity. */
+/** Tests for POST /api/attention/summaries, POST /api/attention/day-summary, GET /api/attention/activity and /api/attention/later. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
 import fs from 'node:fs/promises';
@@ -196,6 +196,50 @@ describe('attention routes', () => {
       const res = await getActivity(app, `?start=${START}`);
       expect(res.status).toBe(502);
       expect(await res.json()).toEqual({ error: 'gateway down' });
+    });
+  });
+
+  describe('later', () => {
+    function postLater(app: Hono, body: unknown) {
+      return app.request('/api/attention/later', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
+
+    it('parks by time and by change, lists them, and brings one back', async () => {
+      const app = await buildApp();
+      const until = Date.now() + 3_600_000;
+      const byTime = await postLater(app, { key: 'tasks:t1:review', wake: 'time', until });
+      expect(byTime.status).toBe(200);
+      expect(await byTime.json()).toMatchObject({ entry: { key: 'tasks:t1:review', wake: 'time', until } });
+      expect((await postLater(app, { key: 'crons:c1:cron-failed:9', wake: 'change', stamp: 9 })).status).toBe(200);
+
+      const listed = await (await app.request('/api/attention/later')).json() as { later: Array<{ key: string; wake: string }> };
+      expect(listed.later.map((entry) => [entry.key, entry.wake])).toEqual([
+        ['tasks:t1:review', 'time'],
+        ['crons:c1:cron-failed:9', 'change'],
+      ]);
+
+      const removed = await app.request(`/api/attention/later?key=${encodeURIComponent('tasks:t1:review')}`, { method: 'DELETE' });
+      expect(await removed.json()).toEqual({ ok: true, removed: true });
+      const after = await (await app.request('/api/attention/later')).json() as { later: Array<{ key: string }> };
+      expect(after.later.map((entry) => entry.key)).toEqual(['crons:c1:cron-failed:9']);
+
+      // Kept in the Nerve data dir, beside the other attention files.
+      await idle?.();
+      const file = JSON.parse(await fs.readFile(path.join(tmpDir, 'attention', 'later.json'), 'utf-8')) as { entries: Array<{ key: string }> };
+      expect(file.entries.map((entry) => entry.key)).toEqual(['crons:c1:cron-failed:9']);
+    });
+
+    it('rejects a time in the past, a wake it does not know, and a delete without a key', async () => {
+      const app = await buildApp();
+      expect((await postLater(app, { key: 'a', wake: 'time', until: Date.now() - 1 })).status).toBe(400);
+      expect((await postLater(app, { key: 'a', wake: 'time' })).status).toBe(400);
+      expect((await postLater(app, { key: 'a', wake: 'tomorrow' })).status).toBe(400);
+      expect((await postLater(app, { wake: 'change' })).status).toBe(400);
+      expect((await app.request('/api/attention/later', { method: 'DELETE' })).status).toBe(400);
     });
   });
 });

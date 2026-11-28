@@ -24,7 +24,7 @@
  */
 
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { dayHeading } from './dayHeading';
+import { dayHeading, dayWord } from './dayHeading';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import type { KanbanTask } from '@/features/kanban/types';
@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils';
 import type { GranularAgentState, Session } from '@/types';
 import { formatClock, formatDayClock } from '../briefCopy';
 import { Clocked, NewTag } from '../textBits';
-import { WhatHappened } from '../AttentionCard';
+import { ClampedText, WhatHappened } from '../AttentionCard';
 import { ActionButton, ActionError, ActionStrip } from '../AttentionActions';
 import { ReplyButton, ReplyField, ReplyPanel, type ReplyConfig } from '../AttentionReply';
 import { TEXT_BUTTON, variantClass } from '../actionStyles';
@@ -82,6 +82,8 @@ const SUMMARY_REASK_MS = 5 * 60_000;
 const PANE_REM = 0.667;
 const GAP_REM = { desk: 0.625, phone: 0.75 };
 const TIME_REM = 2.75;
+/** About six lines of an open Done row's detail in the rail, where there is no layout to measure. */
+const DONE_DETAIL_CHARS = 200;
 
 export type TodayFilter = 'done' | 'merged' | null;
 
@@ -323,8 +325,11 @@ export function TodayView({
   const fallbackActions = useMemo<AttentionActionsConfig>(() => ({ kanbanEnabled, onDone: () => onRefresh() }), [kanbanEnabled, onRefresh]);
   const itemActions = actions ?? fallbackActions;
 
+  // "today" from 04:00; before it the working day is still yesterday's, named by its weekday.
+  const word = dayWord(now);
+  const yet = word.lower === 'today' ? 'yet today' : `on ${word.title}`;
   const gaps = sourceNotes ? gapSentences(daySources, hiddenNote) : [];
-  const rowProps: RowCommon = { compact, now, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions };
+  const rowProps: RowCommon = { compact, now, dayLower: word.lower, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions };
 
   // Filters narrow Done to what a fact counts; Chats and Failing are never narrowed.
   const shownDone = done.items.filter((row) => filter === null || (row.kind === 'task' && (filter === 'done' || (row.prs?.length ?? 0) > 0)));
@@ -366,7 +371,7 @@ export function TodayView({
   const chatsSection = (
     <DaySection
       id="today-chats"
-      title="Chats today"
+      title={`Chats ${word.lower}`}
       count={stats.sessions}
       open={sections.open.chats}
       onToggle={() => sections.toggle('chats')}
@@ -390,7 +395,7 @@ export function TodayView({
           ))}
         </div>
       ) : (
-        <Empty compact={compact} hidden={hasNotes(daySources, 'chats', gateHidden)}>No chats yet today.</Empty>
+        <Empty compact={compact} hidden={hasNotes(daySources, 'chats', gateHidden)}>{`No chats ${yet}.`}</Empty>
       )}
     </DaySection>
   );
@@ -428,7 +433,7 @@ export function TodayView({
   const earlierSection = earlierCount > 0 && (
     <DaySection
       id="today-earlier"
-      title="Earlier today"
+      title={`Earlier ${word.lower}`}
       count={earlierCount}
       open={sections.open.earlier}
       onToggle={() => sections.toggle('earlier')}
@@ -468,7 +473,7 @@ export function TodayView({
   const doneSection = (
     <DaySection
       id="today-done"
-      title="Done today"
+      title={`Done ${word.lower}`}
       count={doneCount}
       open={sections.open.done}
       onToggle={() => sections.toggle('done')}
@@ -477,7 +482,7 @@ export function TodayView({
     >
       <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
       {nothingDone ? (
-        <Empty compact={compact} hidden={hasNotes(daySources, 'done', gateHidden)}>Nothing has finished yet today.</Empty>
+        <Empty compact={compact} hidden={hasNotes(daySources, 'done', gateHidden)}>{`Nothing has finished ${yet}.`}</Empty>
       ) : (
         <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
           {shownDone.map((row, index) => (
@@ -506,7 +511,7 @@ export function TodayView({
           )}
           {filter !== null && shownDone.length === 0 && (
             <Empty compact={compact} hidden={false}>
-              {filter === 'merged' ? 'Nothing merged yet today.' : 'No task done yet today.'}
+              {filter === 'merged' ? `Nothing merged ${yet}.` : `No task done ${yet}.`}
             </Empty>
           )}
         </div>
@@ -695,6 +700,8 @@ function TodayNotes({
 interface RowCommon {
   compact: boolean;
   now: number;
+  /** "today", or the working day's weekday before 04:00. */
+  dayLower: string;
   replies: ReplyConfig;
   onOpen: (target: OpenTarget) => void;
   hueFor: (agentId: string) => string;
@@ -884,7 +891,7 @@ function FailingRow({
   const failures = row.cron?.failedAt.length ?? 0;
   const sub = [
     `Failed ${formatDayClock(row.at, now)}`,
-    failures > 1 ? `${failures} times today` : undefined,
+    failures > 1 ? `${failures} times ${common.dayLower}` : undefined,
   ].filter(Boolean).join(' · ');
   const target = item.open;
   const openSource = target && (
@@ -970,7 +977,13 @@ function DoneRowView({
   const inset = titleInset(compact, { time: true });
 
   return (
-    <div data-agent={row.agentId} data-at={row.at} className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
+    <div
+      data-agent={row.agentId}
+      data-at={row.at}
+      // Since you looked jumps here by the item it stands for.
+      data-jump={row.taskId ? `tasks:${row.taskId}` : row.cronId ? `crons:${row.cronId}` : undefined}
+      className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}
+    >
       <button
         type="button"
         data-testid="today-row"
@@ -997,8 +1010,9 @@ function DoneRowView({
       {open && (
         <Detail inset={inset} compact={compact}>
           {row.kind === 'cron' && <CronFacts row={row} now={now} />}
+          {/* Six lines in the rail at most; the rest opens in place. */}
           {row.detail && (
-            <p className="m-0 max-w-[72ch] whitespace-pre-wrap text-[0.867rem] leading-relaxed text-foreground">{row.detail}</p>
+            <ClampedText text={row.detail} chars={DONE_DETAIL_CHARS} measure className="max-w-[72ch] text-[0.867rem] leading-relaxed text-foreground" />
           )}
           <WhatHappened summary={summary} />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

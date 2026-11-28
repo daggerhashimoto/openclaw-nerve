@@ -18,13 +18,26 @@
  * Same facts, same text; new facts are written in the background at most every ten minutes.
  * See {@link createDaySummary}.
  *
- * GET /api/attention/activity?start=<local midnight, ms>
+ * GET /api/attention/activity?start=<the working day's start, ms>
  *   -> { agents: { agentId, hours: number[24], coveredFrom: number | null }[] }
  *
  * The facade's data: per agent, how many assistant and tool transcript entries fall in each
- * hour of the day from `start`. `coveredFrom` (ms) is set when a transcript was cut off or could
+ * of the 24 hours from `start`. The page sends the start of the operator's working day (04:00
+ * local, or 04:00 yesterday before that), which only the browser knows. `coveredFrom` (ms) is set when a transcript was cut off or could
  * not be read, and says the hours before it are unknown. Counts only, never message content.
  * See {@link createAttentionActivity}.
+ *
+ * GET /api/attention/later
+ *   -> { later: { key, wake: 'time' | 'change', until?, stamp?, parkedAt }[] }
+ * POST /api/attention/later  { key, wake: 'time' | 'change', until?, stamp? }
+ *   -> { entry }
+ * DELETE /api/attention/later?key=<item key>
+ *   -> { ok: true, removed: boolean }
+ *
+ * Items the operator parked with Later, kept here so a Later set on the phone also holds at the
+ * desk. A time entry needs `until` in the future; a change entry may carry `stamp`, the item's
+ * newest activity when it was parked. Entries expire on their own.
+ * See {@link createAttentionLater}.
  * @module
  */
 
@@ -43,6 +56,12 @@ import {
   defaultDaySummaryPath,
   type DaySummary,
 } from '../lib/attention-day-summary.js';
+import {
+  createAttentionLater,
+  defaultLaterPath,
+  LATER_MAX_AHEAD_MS,
+  type AttentionLater,
+} from '../lib/attention-later.js';
 
 /** Keys answered per request: every chat Today lists, plus the open rows. */
 export const MAX_SUMMARY_KEYS = 50;
@@ -71,9 +90,16 @@ const factsSchema = z.object({
 });
 const dayBodySchema = z.object({ facts: factsSchema });
 
+const laterKey = z.string().trim().min(1).max(1024);
+const laterSchema = z.discriminatedUnion('wake', [
+  z.object({ key: laterKey, wake: z.literal('time'), until: z.number().int().positive() }),
+  z.object({ key: laterKey, wake: z.literal('change'), stamp: z.number().int().nonnegative().optional() }),
+]);
+
 let service: AttentionSummaries | null = null;
 let daySummary: DaySummary | null = null;
 let activity: AttentionActivity | null = null;
+let later: AttentionLater | null = null;
 
 function getService(): AttentionSummaries {
   service ??= createAttentionSummaries({
@@ -93,6 +119,11 @@ function getDaySummary(): DaySummary {
   return daySummary;
 }
 
+function getLater(): AttentionLater {
+  later ??= createAttentionLater({ filePath: defaultLaterPath() });
+  return later;
+}
+
 function getActivity(): AttentionActivity {
   activity ??= createAttentionActivity({ rpc: gatewayRpcCall });
   return activity;
@@ -100,7 +131,7 @@ function getActivity(): AttentionActivity {
 
 /** Resolves once background summaries and their writes have finished (tests). */
 export async function whenSummariesIdle(): Promise<void> {
-  await Promise.all([service?.whenIdle(), daySummary?.whenIdle()]);
+  await Promise.all([service?.whenIdle(), daySummary?.whenIdle(), later?.whenIdle()]);
 }
 
 const app = new Hono();
@@ -125,13 +156,36 @@ app.post('/api/attention/day-summary', rateLimitGeneral, async (c) => {
 app.get('/api/attention/activity', rateLimitGeneral, async (c) => {
   const start = Number(c.req.query('start'));
   if (!Number.isFinite(start) || start <= 0) {
-    return c.json({ error: 'Expected ?start=<local midnight in ms>' }, 400);
+    return c.json({ error: 'Expected ?start=<the working day start in ms>' }, 400);
   }
   try {
     return c.json(await getActivity().get(start));
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Could not list sessions' }, 502);
   }
+});
+
+app.get('/api/attention/later', rateLimitGeneral, async (c) => {
+  return c.json({ later: await getLater().list() });
+});
+
+app.post('/api/attention/later', rateLimitGeneral, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = laterSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: "Expected { key, wake: 'time', until } or { key, wake: 'change', stamp? }" }, 400);
+  const request = parsed.data;
+  if (request.wake === 'time') {
+    const now = Date.now();
+    if (request.until <= now) return c.json({ error: 'until must be in the future' }, 400);
+    if (request.until > now + LATER_MAX_AHEAD_MS) return c.json({ error: 'until must be within a week' }, 400);
+  }
+  return c.json({ entry: await getLater().park(request) });
+});
+
+app.delete('/api/attention/later', rateLimitGeneral, async (c) => {
+  const key = laterKey.safeParse(c.req.query('key'));
+  if (!key.success) return c.json({ error: 'Expected ?key=<item key>' }, 400);
+  return c.json({ ok: true, removed: await getLater().remove(key.data) });
 });
 
 export default app;

@@ -136,3 +136,58 @@ describe('deferred actions', () => {
     expect(inits[1]).not.toHaveProperty('keepalive');
   });
 });
+
+describe('deferred actions: Later and groups', () => {
+  it('a Later carries its choice to the sender and its own receipt words', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    const later = { key: 't1', wake: 'time' as const, until: Date.now() + 3_600_000 };
+    store.commit(item('t1'), 'later', undefined, { later, receipt: 'Later until 10:00' });
+    expect(store.pendingOf('t1')?.receipt).toBe('Later until 10:00');
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ key: 't1' }), 'later', undefined, { keepalive: false, later });
+    expect(store.handled()[0]).toMatchObject({ outcome: 'done', text: 'Later until 10:00' });
+  });
+
+  it('a group is one entry with one receipt, its items wait in it, and each is sent when the window closes', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const onSent = vi.fn();
+    const store = createDeferredActions({ send });
+    store.setEvents({ onSent });
+    const members = [item('a', 'A'), item('b', 'B'), item('c', 'C')];
+    store.commit(item('fold:linus:review', '3 from Linus'), 'approve', undefined, { batch: { members, who: 'Linus' }, receipt: 'Approved 3 from Linus' });
+
+    expect(store.pendingOf('b')?.key).toBe('fold:linus:review');
+    // An item already in a group cannot be committed again on its own.
+    expect(store.commit(item('b'), 'approve')).toBeNull();
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send.mock.calls.map(([sent]) => sent.key)).toEqual(['a', 'b', 'c']);
+    expect(store.pendingOf('a')).toBeUndefined();
+    expect(['a', 'b', 'c'].map((key) => store.sentOf(key)?.action)).toEqual(['approve', 'approve', 'approve']);
+    expect(store.handled()).toEqual([expect.objectContaining({ outcome: 'done', text: 'Approved 3 from Linus' })]);
+    expect(onSent).toHaveBeenCalledWith(expect.objectContaining({ key: 'fold:linus:review' }), members);
+  });
+
+  it('a failure in a group restores that one item with its error; Undo takes the whole group back', async () => {
+    const send = vi.fn<ActionSender>(async (sent) => {
+      if (sent.key === 'b') throw new Error('Task changed');
+    });
+    const onFailed = vi.fn();
+    const store = createDeferredActions({ send });
+    store.setEvents({ onFailed });
+    const members = [item('a', 'A'), item('b', 'B'), item('c', 'C')];
+    store.commit(item('fold', '3 from Linus'), 'approve', undefined, { batch: { members, who: 'Linus' } });
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(store.errorOf('b')).toBe('Could not approve: Task changed');
+    expect(store.sentOf('b')).toBeUndefined();
+    expect(store.sentOf('a')).toBeDefined();
+    expect(onFailed).toHaveBeenCalledWith(expect.objectContaining({ key: 'b' }), 'Could not approve: Task changed');
+    expect(store.handled().map((receipt) => receipt.text ?? receipt.title)).toEqual(['B', 'Approved 2 from Linus']);
+
+    store.commit(item('fold2', '2 from Kim'), 'approve', undefined, { batch: { members: [item('x'), item('y')], who: 'Kim' } });
+    expect(store.undo('fold2')?.key).toBe('fold2');
+    expect(store.pendingOf('x')).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send.mock.calls.map(([sent]) => sent.key)).not.toContain('x');
+  });
+});

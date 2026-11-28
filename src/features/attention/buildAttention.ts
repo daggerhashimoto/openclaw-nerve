@@ -19,6 +19,7 @@ import type {
   AttentionInput,
   AttentionItem,
   AttentionSource,
+  AttentionSources,
   EvidenceLink,
   SourceStatus,
 } from './types';
@@ -413,6 +414,17 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
   return items;
 }
 
+/**
+ * Every source has answered live, so an empty board can say nothing needs the operator. A
+ * gateway without exec approvals, or a caller that reads no chat asks, has nothing to hold back.
+ */
+export function sourcesAllLive(sources: AttentionSources): boolean {
+  return (Object.keys(sources) as AttentionSource[]).every((s) => {
+    const status = s === 'approvals' ? sources.approvals : s === 'asks' ? sources.asks : sources[s];
+    return status === undefined ? (s === 'approvals' || s === 'asks') : status.state === 'live' || ((s === 'approvals' || s === 'asks') && status.state === 'off');
+  });
+}
+
 function sinceOf(input: AttentionInput): number {
   return input.lastLook ?? input.now - FIRST_RUN_WINDOW_MS;
 }
@@ -468,11 +480,7 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
     .filter((i) => i.section === 'finished' && !decideIds.has(`${i.source}:${i.sourceId}`))
     .sort((a, b) => b.updatedAt - a.updatedAt || a.key.localeCompare(b.key));
 
-  // A gateway without exec approvals, or a caller that reads no chat asks, has nothing to hold
-  // back; every other source must be live.
-  const allLive = (Object.keys(sources) as AttentionSource[]).every((s) => (
-    sources[s].state === 'live' || ((s === 'approvals' || s === 'asks') && sources[s].state === 'off')
-  ));
+  const allLive = sourcesAllLive(sources);
 
   const blocked = blockedAll.filter((i) => !seen.has(i.key));
 

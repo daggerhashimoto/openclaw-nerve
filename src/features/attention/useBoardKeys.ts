@@ -35,6 +35,7 @@ const ITEM_KEYS: Record<string, ItemCommand> = {
   r: 'reply',
   s: 'stop',
   e: 'seen',
+  h: 'later',
 };
 
 /** Text fields own their keys. */
@@ -74,6 +75,8 @@ export function useBoardKeys({
       const target = event.target instanceof Element ? event.target : null;
       if (isTypingTarget(target) || isTypingTarget(document.activeElement)) return;
       const root = rootRef.current;
+      // An open menu (Later) owns its keys: the arrows move in it, Escape closes it.
+      if (target?.closest('[role="menu"]')) return;
       // Only the board and the bare page; never the palette, a drawer or a dialog.
       const onBoard = !target || target === document.body || target === document.documentElement || Boolean(root?.contains(target));
       if (!root || !onBoard) return;

@@ -51,7 +51,14 @@ import { StartHerePlate } from './AttentionCard';
 import { AttentionRow } from './AttentionRow';
 import { agentNavKey } from './itemCommands';
 import { placeArrivals } from './arrivals';
-import { receiptText, useDeferredActions, type ActionSender, type PendingAction } from './deferredActions';
+import { batchReceiptText, receiptText, useDeferredActions, type ActionSender, type PendingAction } from './deferredActions';
+import { laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } from './later';
+import { useLater } from './useLater';
+import { LaterGroup, type LaterControl } from './LaterMenu';
+import { FoldRow } from './FoldRow';
+import { foldAction, foldRows, type Fold } from './folds';
+import { composeSinceLine, type SinceClause } from './sinceLine';
+import type { SwipeConfig } from './SwipeRow';
 import { HandledList, ReceiptLine } from './Receipts';
 import { ShortcutsPanel } from './ShortcutsPanel';
 import { createComposer, findNavItem, focusNavItem, TriageProvider, type CommandHandler, type ItemCommand, type Triage } from './triage';
@@ -59,11 +66,11 @@ import { KeyHint } from './KeyHint';
 import { useBoardKeys } from './useBoardKeys';
 import { Clocked } from './textBits';
 import { AskBox, type AskTarget, type ReplyConfig } from './AttentionReply';
-import { variantClass } from './actionStyles';
+import { TEXT_BUTTON, variantClass } from './actionStyles';
 import type { ItemView } from './itemPresentation';
 import { useAttentionSources } from './useAttentionSources';
 import { useStableOrder, type StableOrder } from './useStableOrder';
-import { postAction, type ActionId, type AttentionActionsConfig } from './useAttentionActions';
+import { ACTION_COPY, actionsFor, postAction, type ActionId, type AttentionActionsConfig } from './useAttentionActions';
 import { useInlineReplies, type InlineReply } from './useInlineReplies';
 import { useAttentionSummaries } from './useAttentionSummaries';
 import { useAttentionJump, useAttentionSegment, type AttentionSegment } from './attentionSegment';
@@ -73,7 +80,7 @@ import { useAgentActivity } from './facade/useAgentActivity';
 import { useExecApprovals } from './execApprovals';
 import { TodayView, type TodayParts } from './today/TodayView';
 import type { TodaySection } from './today/todaySections';
-import { startOfLocalDay } from './today/buildDay';
+import { startOfWorkingDay } from './today/buildDay';
 import { dayHeading } from './today/dayHeading';
 import { useCronRuns } from './today/useCronRuns';
 import type { AttentionItem, AttentionSource, AttentionSources, OpenTarget, SourceStatus } from './types';
@@ -88,6 +95,8 @@ const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 /** A socket-fed source during a known outage; the outage notice already speaks for it. */
 const DISCONNECTED: SourceStatus = { state: 'error', error: NOT_CONNECTED };
 const RANKED = 'Ranked: approvals first, then deadlines, priority and age';
+/** The main actions a swipe may take; never Reject, Deny, Stop or Pause. */
+const SWIPE_ACTIONS = new Set<ActionId>(['approve', 'approve-proposal', 'allow-once', 'retry', 'run-cron']);
 /** How long rows a facade cell jumped to hold their highlight. */
 const HIT_MS = 1_600;
 /** The summaries route answers this many keys per request: the shown items, then today's chats. */
@@ -105,6 +114,16 @@ const SOURCE_NAMES: Record<AttentionSource, string> = {
 };
 
 type SectionId = 'failing' | 'decide' | 'agents' | 'finished';
+
+/** How a row is shown: Mark seen and where, history (dark panes), keys, Later and swipe. */
+interface RowOptions {
+  seen?: boolean;
+  placement?: 'row' | 'detail';
+  history?: boolean;
+  nav?: boolean;
+  later?: boolean;
+  swipe?: boolean;
+}
 
 /** Which sources feed each section, for its loading and error notes. */
 const SECTION_SOURCES: Record<SectionId, AttentionSource[]> = {
@@ -219,6 +238,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [epoch, setEpoch] = useState(0);
   // Read once per page session: hopping to a source and back must not reset "since you looked".
   const [lastLook] = useState(() => readLastLook());
+  // When this look began, for Since you looked: being away is judged once, not as the clock runs.
+  const [lookStart] = useState(() => Date.now());
   // The window cron run history is read for; fixed for the page session so a tick does not re-read it.
   const [runWindow] = useState(() => lastLook ?? Date.now() - FIRST_RUN_WINDOW_MS);
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => readSeen());
@@ -287,11 +308,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [connectionState]);
 
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
-  // One run history for both tabs: since the last look for Now, since midnight for Today.
-  const dayStart = startOfLocalDay(tick);
+  // One run history for both tabs: since the last look for Now, since the working day began
+  // (04:00, so a late night still shows the day it belongs to) for Today and the facade.
+  const dayStart = startOfWorkingDay(tick);
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
   // The facade's hours, asked every two minutes while the board is on screen.
   const activity = useAgentActivity({ active, dayStart });
+  // Later lives on the server, so a Later set on the phone also holds at the desk.
+  const laterList = useLater({ active, signal: refreshSignal });
 
   // While waiting, a source that has not answered since the gate was armed reads as loading,
   // so its old data is shown as stale and the brief can never read as clear.
@@ -386,7 +410,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     summaries,
     summariesStale,
     agentNames,
-  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, agentNames]);
+    later: laterList.entries,
+  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, agentNames, laterList.entries]);
   const brief = board.brief;
   const boardSources = brief.sources;
 
@@ -411,9 +436,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   // Deferred sends. The sender always uses the current socket.
   const rpc = gateway.rpc;
+  const putLater = laterList.put;
   const sendAction = useCallback<ActionSender>(
-    (item, action, note, { keepalive }) => postAction(item, action, note, rpc, { keepalive }),
-    [rpc],
+    async (item, action, note, { keepalive, later }) => {
+      // Later is stored by Nerve itself; the item moves to the Later group as soon as it lands.
+      if (action === 'later') {
+        if (!later) throw new Error('No Later time');
+        putLater(await postLater(later, keepalive));
+        return;
+      }
+      return postAction(item, action, note, rpc, { keepalive });
+    },
+    [rpc, putLater],
   );
   const deferred = useDeferredActions(sendAction);
   useSyncExternalStore(deferred.subscribe, deferred.version);
@@ -425,10 +459,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         : source === 'asks' ? boardSources.asks ?? SESSIONS_LIVE
           : polled[source]
   );
-  // Sent items stay out of sight until their source answers again.
+  // Sent items stay out of sight until their source answers again. A sent Later is not hidden:
+  // the board has already moved it to the Later group, and Bring back must show it at once.
   const isHidden = (item: AttentionItem) => {
     const sent = deferred.sentOf(item.key);
-    return Boolean(sent) && !answeredSince(statusFor(item.source), sent!.at);
+    return Boolean(sent) && sent!.action !== 'later' && !answeredSince(statusFor(item.source), sent!.at);
   };
 
   // New arrivals wait behind the pill until shown, except in a section with nothing else in it.
@@ -516,6 +551,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   // Focus moves after the render that changed the board: to an item by key, else a heading.
   const rootRef = useRef<HTMLDivElement>(null);
+  // The commands each item on the board answers (keys, and a phone row's swipe), by item key.
+  const registry = useRef(new Map<string, CommandHandler>());
+  const register = useCallback((key: string, handler: CommandHandler) => {
+    registry.current.set(key, handler);
+    return () => {
+      if (registry.current.get(key) === handler) registry.current.delete(key);
+    };
+  }, []);
   // `leaving`: the item that is going; the one after it (in the last render's order) takes focus.
   const focusRequest = useRef<{ key?: string; leaving?: string; fallback: string[] } | null>(null);
   const renderedWork = useRef<string[]>([]);
@@ -537,14 +580,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const forgetApproval = approvals.forget;
   useEffect(() => {
     deferred.setEvents({
-      onSent: (entry) => {
+      onSent: (entry, items) => {
         dropPlateCommit(entry.key);
-        if (entry.item.kind === 'approval') {
-          forgetApproval(entry.item.sourceId);
-          reloadApprovals();
-        } else {
-          refresh();
-        }
+        // A Later is in the Later list already; nothing at the source changed.
+        if (entry.action === 'later') return;
+        const answered = items.filter((item) => item.kind === 'approval');
+        for (const item of answered) forgetApproval(item.sourceId);
+        if (answered.length > 0) reloadApprovals();
+        if (answered.length < items.length) refresh();
       },
       onFailed: (entry, error) => {
         dropPlateCommit(entry.key);
@@ -556,17 +599,23 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // Board order for the keys: Failing, then Waiting on you, then the Agents strip.
   const workItems = [...actionable(failing), ...actionable(decide)];
 
+  // Since you looked gives way to the day paragraph once the operator acts.
+  const [sinceDone, setSinceDone] = useState(false);
+
   // An action entered its undo window: focus goes to the next item and the region says so.
-  const commitNow = (item: AttentionItem, action: ActionId) => {
+  // `spoken` is what the region says it did, when that is not "Approved ‘title’".
+  const commitNow = (item: AttentionItem, action: ActionId, said?: string) => {
+    const spoken = said ?? receiptText(action, item.title);
     const root = rootRef.current;
     const current = document.activeElement instanceof Element ? document.activeElement.closest<HTMLElement>('[data-nav-key]') : null;
+    setSinceDone(true);
     if (plateKey === item.key) setPlateCommitted((prev) => new Set([...prev, item.key]));
     // An earlier Undo's claim on the plate ends with the next action.
     setPreferPlate(null);
     // An agent line stays when its run is stopped; focus stays on it.
     if (current && current.dataset.navKey !== item.key && current.dataset.navKey?.startsWith('agent:')) {
       focusRequest.current = { key: current.dataset.navKey, fallback: [] };
-      announce(`${receiptText(action, item.title)}. Undo with u.`);
+      announce(`${spoken}. Undo with u.`);
       return;
     }
     const keys = navKeysIn(root, '[data-nav-group="work"]');
@@ -574,12 +623,63 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     const nextKey = index >= 0 ? keys.slice(index + 1)[0] : undefined;
     const section = item.section === 'blocked' ? 'attention-failing' : 'attention-decide';
     focusRequest.current = { key: nextKey, fallback: [section, 'attention-headline'] };
-    const left = workItems.filter((other) => other.key !== item.key);
+    // A group's items wait in its entry, so they are not left either.
+    const left = workItems.filter((other) => other.key !== item.key && deferred.pendingOf(other.key)?.key !== item.key);
     const next = nextKey ? left.find((other) => other.key === nextKey) : left[0];
     const rest = next
       ? `${left.length} left, next: ${kindWord(next)}, ${next.title}.`
       : 'Nothing else waiting.';
-    announce(`${receiptText(action, item.title)}. ${rest}`);
+    announce(`${spoken}. ${rest}`);
+  };
+
+  // Later: parked through the same undo window, then kept on the server.
+  const [laterOpenKey, setLaterOpenKey] = useState<string | null>(null);
+  const parkLater = (item: AttentionItem, choice: LaterChoice) => {
+    // The board's clock (at most a tick behind) is close enough for an hour or an evening.
+    const request = laterRequest(laterKeyOf(item), choice, now, board.stampOf(item));
+    const receipt = laterReceipt(request, now);
+    if (!deferred.commit(item, 'later', undefined, { later: request, receipt })) return;
+    commitNow(item, 'later', `${receipt}: ‘${item.title}’`);
+  };
+  const laterFor = (item: AttentionItem): LaterControl => ({
+    open: laterOpenKey === item.key,
+    setOpen: (open) => setLaterOpenKey(open ? item.key : null),
+    choose: (choice) => parkLater(item, choice),
+    now,
+  });
+  /** Brings a parked item back by its board key; Later keeps it under its own key. */
+  const bringBack = (key: string) => {
+    const parked = board.later.find((entry) => entry.item.key === key);
+    laterList.bringBack(parked?.entry.key ?? key);
+    focusRequest.current = { key, fallback: ['attention-decide', 'attention-headline'] };
+    if (parked) announce(`‘${parked.item.title}’ is back.`);
+  };
+
+  // A fold's Approve all: one entry, one receipt, every item sent when the window closes.
+  const approveAll = (fold: Fold, who: string) => {
+    const action = foldAction(fold);
+    const members = fold.items.filter((item) => !pendingOf(item));
+    if (members.length === 0) return;
+    const receipt = batchReceiptText(action, members.length, who);
+    const group: AttentionItem = { ...members[0], key: fold.key, title: `${members.length} from ${who}` };
+    if (!deferred.commit(group, action, undefined, { batch: { members, who }, receipt })) return;
+    commitNow(group, action, receipt);
+  };
+
+  // Phones: swipe right for the row's main action, left for Later in an hour. Never a reject,
+  // deny, stop or pause: only these main actions, and an agent's question opens its Reply.
+  const swipeFor = (item: AttentionItem): SwipeConfig | undefined => {
+    if (!compact) return undefined;
+    const runPrimary = () => { registry.current.get(item.key)?.('primary'); };
+    const { primary } = actionsFor(item, kanbanEnabled);
+    // Allow waits for the whole command: until the row shows it, the swipe opens the row.
+    const commandHidden = item.kind === 'approval' && item.detail.command !== item.title;
+    const right = item.kind === 'ask'
+      ? { label: 'Reply', run: runPrimary }
+      : primary && SWIPE_ACTIONS.has(primary)
+        ? { label: commandHidden && !expanded.has(item.key) ? 'Show command' : ACTION_COPY[primary].label, run: runPrimary }
+        : null;
+    return { right, left: { label: 'Later in 1 hour', run: () => parkLater(item, 'hour') } };
   };
   // Not memoized: every item re-renders with the board anyway, and the handlers read the latest board.
   const actions: AttentionActionsConfig = {
@@ -648,14 +748,15 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     setSeen(addSeen(items.map((item) => item.key)));
   }, []);
 
-  const toggle = useCallback((item: AttentionItem) => {
+  const toggleKey = useCallback((key: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
-      if (next.has(item.key)) next.delete(item.key);
-      else next.add(item.key);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   }, []);
+  const toggle = useCallback((item: AttentionItem) => toggleKey(item.key), [toggleKey]);
 
   const onRefresh = () => {
     setGate({ armed: true, baseline: polled, awaitSessions: false });
@@ -695,13 +796,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [keyboardMode, setKeyboardMode] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const hintKey = keyboardMode && !compact ? navKey : null;
-  const registry = useRef(new Map<string, CommandHandler>());
-  const register = useCallback((key: string, handler: CommandHandler) => {
-    registry.current.set(key, handler);
-    return () => {
-      if (registry.current.get(key) === handler) registry.current.delete(key);
-    };
-  }, []);
   const [composer] = useState(() => createComposer((key) => { focusNavItem(document, key); }));
 
   const undo = (key?: string) => {
@@ -920,38 +1014,90 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     <ReceiptLine key={`receipt:${entry.key}`} entry={entry} compact={compact} onUndo={undo} hints={keyboardMode && !compact} className={className} />
   );
 
+  const renderRow = (
+    item: AttentionItem,
+    order: StableOrder | { newKeys: ReadonlySet<string> } | undefined,
+    // `seen`: per-row Mark seen; on board items it also moves focus on. `later` and `swipe`:
+    // Waiting and Failing rows only.
+    options: RowOptions = {},
+  ) => {
+    const entry = options.nav ? pendingOf(item) : undefined;
+    if (entry) return receiptFor(entry);
+    return (
+      <AttentionRow
+        key={item.key}
+        item={item}
+        view={viewOf(item, order?.newKeys)}
+        now={now}
+        compact={compact}
+        open={expanded.has(item.key)}
+        onToggle={toggle}
+        onOpen={onOpen}
+        onMarkSeen={options.seen ? (options.nav ? markOneSeen : markSeenItem) : undefined}
+        markSeenPlacement={options.placement}
+        actions={actions}
+        replies={replies}
+        summary={expanded.has(item.key) ? summaryOf(item) : undefined}
+        history={options.history}
+        nav={options.nav}
+        later={options.later ? laterFor(item) : undefined}
+        swipe={options.swipe ? swipeFor(item) : undefined}
+      />
+    );
+  };
   const renderRows = (
     items: AttentionItem[],
     order: StableOrder | { newKeys: ReadonlySet<string> } | undefined,
-    // `seen`: per-row Mark seen; on board items it also moves focus on.
-    options: { seen?: boolean; placement?: 'row' | 'detail'; history?: boolean; nav?: boolean } = {},
+    options: RowOptions = {},
   ) => (
     <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
-      {items.map((item) => {
-        const entry = options.nav ? pendingOf(item) : undefined;
-        if (entry) return receiptFor(entry);
-        return (
-          <AttentionRow
-            key={item.key}
-            item={item}
-            view={viewOf(item, order?.newKeys)}
-            now={now}
-            compact={compact}
-            open={expanded.has(item.key)}
-            onToggle={toggle}
-            onOpen={onOpen}
-            onMarkSeen={options.seen ? (options.nav ? markOneSeen : markSeenItem) : undefined}
-            markSeenPlacement={options.placement}
-            actions={actions}
-            replies={replies}
-            summary={expanded.has(item.key) ? summaryOf(item) : undefined}
-            history={options.history}
-            nav={options.nav}
-          />
-        );
-      })}
+      {items.map((item) => renderRow(item, order, options))}
     </div>
   );
+
+  // Waiting on you under the plate: three or more of one kind from one agent fold into one row.
+  // An item already waiting in its own undo window keeps its own receipt in its place.
+  const agentName = (agentId: string) => {
+    const name = agentNames.get(agentId);
+    return name && !isPlaceholderIdentityName(name) ? name : agentId;
+  };
+  const renderDecideRows = (items: AttentionItem[], order: { newKeys: ReadonlySet<string> }) => {
+    const rowOptions: RowOptions = { nav: true, later: true, swipe: true };
+    const canFold = (item: AttentionItem) => {
+      const entry = pendingOf(item);
+      return !entry || Boolean(entry.batch);
+    };
+    return (
+      <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+        {foldRows(items, canFold).map((row) => {
+          if (row.type === 'item') return renderRow(row.item, order, rowOptions);
+          const { fold } = row;
+          const batch = deferred.pendingOf(fold.key);
+          if (batch) return receiptFor(batch);
+          const who = agentName(fold.agentId);
+          const action = foldAction(fold);
+          const able = actionsFor(fold.items[0], kanbanEnabled).primary === action && !(fold.kind === 'approval' && !connected);
+          return (
+            <FoldRow
+              key={fold.key}
+              fold={fold}
+              who={who}
+              hue={hueFor(fold.agentId)}
+              compact={compact}
+              open={expanded.has(fold.key)}
+              onToggle={() => toggleKey(fold.key)}
+              onAll={able ? () => approveAll(fold, who) : undefined}
+            >
+              {fold.items.map((item) => renderRow(item, order, rowOptions))}
+            </FoldRow>
+          );
+        })}
+      </div>
+    );
+  };
+
+  // Parked items, folded to their count at the end of Waiting on you (or of the all-clear block).
+  const laterGroup = <LaterGroup items={board.later} now={now} compact={compact} onBringBack={bringBack} />;
 
   const notes = (section: SectionId) => (
     <SectionNotes
@@ -969,7 +1115,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       count={failingLive.length}
       compact={compact}
       aside={failingLive.length > 1 ? (
-        <button type="button" onClick={() => markSeen(failingLive)} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
+        <button type="button" onClick={() => { setSinceDone(true); markSeen(failingLive); }} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
           Mark all seen
         </button>
       ) : undefined}
@@ -977,7 +1123,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       {notes('failing')}
       {failing.length > 0 && (
         <div data-nav-group="work">
-          {renderRows(failing, blocked, { seen: true, placement: compact ? 'detail' : 'row', nav: true })}
+          {renderRows(failing, blocked, { seen: true, placement: compact ? 'detail' : 'row', nav: true, later: true, swipe: true })}
         </div>
       )}
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
@@ -1029,14 +1175,16 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               actions={actions}
               replies={replies}
               summary={summaryOf(plate)}
+              later={laterFor(plate)}
             />
           </div>
         )}
-        {rowItems.length > 0 && renderRows(rowItems, { newKeys: decideNew }, { nav: true })}
+        {rowItems.length > 0 && renderDecideRows(rowItems, { newKeys: decideNew })}
       </div>
       {decide.length === 0 && (
         <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'decide')}>Nothing waits on you.</EmptyLine>
       )}
+      {laterGroup}
     </Section>
   );
 
@@ -1048,6 +1196,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       </p>
       {/* Failures marked seen stay visible as a collapsed count; they are not gone. */}
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
+      {/* Parked items are not gone either: they wait in Later. */}
+      {laterGroup}
     </section>
   );
 
@@ -1086,7 +1236,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           )}
           <span className="flex-1" />
           {count > 0 && (
-            <button type="button" onClick={() => markSeen(items)} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
+            <button type="button" onClick={() => { setSinceDone(true); markSeen(items); }} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
               Mark all seen
             </button>
           )}
@@ -1110,7 +1260,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     waiting: counted(board.lanes.waiting).length,
     working,
   };
-  const { parts, text: headlineText } = headlineFor(counts, brief.allClear);
+  // Parked items close the heading quietly; they are never counted as waiting.
+  const { parts, text: headlineText, lead: headlineLead } = headlineFor({ ...counts, later: board.later.length }, brief.allClear);
   // The top bar says what the heading says while the board is on screen.
   const fleet = active
     ? { total: board.counts.agents, running: counts.working, waiting: counts.waiting, failed: counts.failing }
@@ -1147,6 +1298,69 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     </div>
   );
 
+  // Since you looked, as one line: back after being away, what changed, each clause a jump to its
+  // rows. It gives way to the day paragraph once the operator acts, marks all seen or says Done.
+  const sinceLine = !hideNew && !sinceDone ? composeSinceLine({
+    lastLook,
+    now,
+    lookStart,
+    waiting: board.lanes.waiting,
+    failing: board.lanes.failing,
+    done: brief.finished,
+    nameOf: agentName,
+  }) : null;
+  const jumpToClause = (clause: SinceClause) => {
+    const find = () => {
+      const root = rootRef.current;
+      if (!root) return;
+      const hits = [...root.querySelectorAll<HTMLElement>('[data-jump]')]
+        .filter((el) => (el.dataset.jump ?? '').split(' ').some((id) => clause.ids.includes(id)));
+      if (hits.length === 0) {
+        announce('Those rows are no longer on the board.');
+        return;
+      }
+      hits[0].scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      for (const el of hits) {
+        el.classList.add('facade-hit');
+        window.setTimeout(() => el.classList.remove('facade-hit'), HIT_MS);
+      }
+      announce(`${clause.text}: ${hits.length === 1 ? '1 row' : `${hits.length} rows`}.`);
+    };
+    if (clause.lane !== 'done') {
+      find();
+      return;
+    }
+    // What finished sits in Done (the desk) and Since you looked; open them first.
+    setSinceOpen(true);
+    openToday('done');
+    requestAnimationFrame(find);
+  };
+  const sinceEl = sinceLine && (
+    <p data-testid="attention-since-line" className={cn('m-0 mt-2 max-w-[72ch] text-[1rem] leading-relaxed text-foreground [text-wrap:pretty]', compact && 'text-[0.933rem]')}>
+      <Clocked text={`${sinceLine.lead}: `} />
+      {sinceLine.clauses.map((clause, index) => (
+        <span key={clause.text}>
+          {index > 0 && ', '}
+          <button
+            type="button"
+            onClick={() => jumpToClause(clause)}
+            className={cn(TEXT_BUTTON, 'text-[length:inherit] text-foreground', compact && 'inline min-h-0')}
+          >
+            {clause.text}
+          </button>
+        </span>
+      ))}
+      {'. '}
+      <button
+        type="button"
+        onClick={() => setSinceDone(true)}
+        className={cn(variantClass('text', compact), 'ml-1 text-[0.8rem]', compact && 'inline-flex items-center align-middle')}
+      >
+        Done
+      </button>
+    </p>
+  );
+
   // Phones: Today shares the header row, its date in the place of Now's counts.
   const todayHeadlineEl = (
     <h1 className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground">
@@ -1162,15 +1376,19 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       aria-label={headlineText}
       className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground outline-none [text-wrap:balance]"
     >
+      {/* Each count stays whole; the line breaks between counts, never inside one. */}
+      {headlineLead}
       {parts.length > 0 ? parts.map((part, index) => (
-        <span key={part.word} className="whitespace-nowrap">
-          {index > 0 && <span aria-hidden="true" className="px-1.5 font-normal text-muted-foreground">·</span>}
-          <span className={cn('font-mono tabular', part.tone === 'error' ? 'text-destructive' : part.tone === 'operator' ? 'text-operator-text' : 'text-live-text')}>
-            {part.n}
+        <span key={part.word}>
+          {(index > 0 || headlineLead) && <span aria-hidden="true" className="px-1.5 font-normal text-muted-foreground">{'· '}</span>}
+          <span className={cn('whitespace-nowrap', part.tone === 'quiet' && 'font-normal text-muted-foreground')}>
+            <span className={cn('font-mono tabular', part.tone === 'error' ? 'text-destructive' : part.tone === 'operator' ? 'text-operator-text' : part.tone === 'live' ? 'text-live-text' : 'text-muted-foreground')}>
+              {part.n}
+            </span>
+            {` ${part.word}`}
           </span>
-          {` ${part.word}`}
         </span>
-      )) : headlineText}
+      )) : !headlineLead && headlineText}
     </h1>
   );
   const handled = deferred.handled();
@@ -1243,7 +1461,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // One board by light at the desk: the day, the facade, then the work column and the rail.
   const deskBoard = (today: TodayParts) => (
     <>
-      {today.paragraph && <div className="pb-5">{today.paragraph}</div>}
+      {!sinceEl && today.paragraph && <div className="pb-5">{today.paragraph}</div>}
       {facadeEl}
       <div className="attention-grid flex-1 items-start pb-6">
         <div className="flex min-w-0 flex-col gap-7">
@@ -1309,7 +1527,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
                   <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
                 </p>
               )}
-              {/* Slice 3 sets the since-you-looked line here, under the heading. */}
+              {/* Since you looked, as one line, in place of the day paragraph. */}
+              {!showToday && sinceEl}
             </header>
 
             {desk ? (
@@ -1323,22 +1542,23 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
                     <TodayView {...todayProps} active={active && showToday} onShowNow={() => setSegment('now')} />
                   </div>
                 )}
-                <div data-testid="attention-now-pane" className={cn('flex flex-1 flex-col', showToday && 'hidden')}>
-                  {facadeEl}
-                  <div className="attention-grid flex-1 items-start pb-4">
-                    <div className="flex min-w-0 flex-col gap-5">
-                      {allClear ? allClearBlock : (
-                        <>
-                          {failingSection}
-                          {decideSection}
-                        </>
-                      )}
-                    </div>
-                    <div className="flex min-w-0 flex-col gap-5">
-                      {sinceSection()}
-                    </div>
-                  </div>
-                  {handledList && <div className="attention-grid pb-4">{handledList}</div>}
+                {/* The first screen holds the first decision: Failing and Waiting on you lead, the
+                    facade follows as the Agents section, then Since you looked. */}
+                <div data-testid="attention-now-pane" className={cn('flex flex-1 flex-col gap-5 pb-4', showToday && 'hidden')}>
+                  {allClear ? allClearBlock : (
+                    <>
+                      {failingSection}
+                      {decideSection}
+                    </>
+                  )}
+                  {(facade.rows.length > 0 || agents.length === 0) && (
+                    <Section id="attention-agents" title="Agents" compact={compact}>
+                      {facadeEl}
+                    </Section>
+                  )}
+                  {sinceSection()}
+                  {handledList}
+                  <span className="flex-1" />
                   {askDock(!plate)}
                 </div>
               </>

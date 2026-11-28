@@ -4,7 +4,12 @@
  * now in words. The row's end is the agent's line: it opens the agent's chat, carries Stop for a
  * task run (with its confirm and undo receipt) and the board's `agent:` keys.
  *
- * A cell is a 10x14 pane inside a hit target (24x28 at the desk, 44x44 on phones): a dark pane
+ * At the desk the name column is fixed, the hour cells share the work column's width (the pane
+ * centred in each) and the words sit in a fixed column at the row's end, in line with the rail
+ * below, so every row aligns. On a phone a row is one line (name, then the last six hours) and the
+ * words take a second, muted line only while the agent works.
+ *
+ * A cell is a 10x14 pane inside a hit target (the row unit tall at the desk, 44px tall on phones): a dark pane
  * where the agent worked, nothing but the ruler's tick where nothing ran, a dotted node where
  * there is no data, red where something still failing arose, Cantaloupe where something still
  * waiting on the operator arose, and the live blue on the current hour while the agent works.
@@ -70,12 +75,12 @@ const PLACEHOLDER: AttentionItem = {
 };
 
 /** What an agent is doing now, whole: "Native Android app: real ringing and 2 more", with how long. */
-function Doing({ line, now }: { line: AgentLine; now: number }) {
+function Doing({ line, now, muted = false }: { line: AgentLine; now: number; muted?: boolean }) {
   const age = since(line.since, now);
   const quietFor = line.quietSince !== undefined ? timeAgo(line.quietSince, now) : null;
   if (line.state === 'idle') return <span className="text-muted-foreground">idle</span>;
   return (
-    <span className="min-w-0 text-foreground">
+    <span className={cn('min-w-0', muted ? 'text-muted-foreground' : 'text-foreground')}>
       {line.activity}
       {line.more > 0 && <span className="text-muted-foreground">{` and ${line.more} more`}</span>}
       {line.state === 'working' && age && <span className="pl-1.5 font-mono tabular text-live-text">{age}</span>}
@@ -105,6 +110,7 @@ function LineEnd({
   hints: boolean;
 }) {
   const navKey = agentNavKey(line);
+  // Phones give the words their own muted line under the cells.
   // A line without a task run still answers o; its stop state is never shown.
   const actionState = useItemActions(line.stopItem ?? PLACEHOLDER, line.stopItem ? actions : undefined);
   // The keycaps and the board's commands follow the line, not the run behind it.
@@ -120,7 +126,7 @@ function LineEnd({
   });
   const target = line.open;
   return (
-    <span className="flex min-w-0 items-center gap-2">
+    <span className={cn('facade-end flex min-w-0 items-center gap-2', compact && 'facade-doing')}>
       <button
         type="button"
         data-nav-head=""
@@ -132,7 +138,7 @@ function LineEnd({
           compact ? 'min-h-[2.933rem] px-1 py-1.5' : 'min-h-[var(--row-unit)] px-1.5 py-1',
         )}
       >
-        <Doing line={line} now={now} />
+        <Doing line={line} now={now} muted={compact} />
         <KeyHint show={hints && Boolean(target)} k="o" />
       </button>
       {line.stopItem && (
@@ -258,9 +264,12 @@ function RowView({
       className={cn('facade-row group', hints && 'rounded-[3px] outline-1 outline-offset-1 outline-border')}
     >
       {compact ? (
+        // One line on a phone: the name, then the hours. What the agent is doing takes a second,
+        // muted line only while it works.
         <>
-          <span className="facade-head">{name}{end}</span>
+          {name}
           <Cells row={row} onCell={onCell} />
+          {line && line.state !== 'idle' && end}
         </>
       ) : (
         <>
@@ -292,7 +301,6 @@ export function Facade({
 }) {
   if (facade.rows.length === 0) return null;
   const style = { '--facade-cells': facade.hours.length } as React.CSSProperties;
-  const first = facade.hours[0] ?? 0;
   return (
     <section
       aria-label="Agents today"
@@ -302,7 +310,7 @@ export function Facade({
       style={style}
     >
       <div className="facade-ruler" aria-hidden="true">
-        {!compact && <span />}
+        <span />
         <span className="facade-cells facade-marks">
           {facade.hours.map((hour) => {
             const label = facade.labels.find((entry) => entry.hour === hour);
@@ -324,7 +332,7 @@ export function Facade({
           <RowView key={row.key} row={row} now={now} compact={compact} hueFor={hueFor} onOpen={onOpen} actions={actions} onCell={onCell} />
         ))}
       </ul>
-      <span className="sr-only">{`Hours from ${String(first).padStart(2, '0')}:00 to now.`}</span>
+      <span className="sr-only">{`Hours from ${facade.firstClock} to now.`}</span>
     </section>
   );
 }

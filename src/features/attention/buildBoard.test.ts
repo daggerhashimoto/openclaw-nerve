@@ -4,6 +4,7 @@ import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
 import { buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
+import { laterKeyOf } from './later';
 import type { ThreadSummary } from './useAttentionSummaries';
 
 const NOW = new Date(2026, 10, 28, 15, 0).getTime();
@@ -199,5 +200,102 @@ describe('buildBoard: the asks source and the all-clear', () => {
       { key: 'agent:main:explicit:model-run-1', updatedAt: at(14) },
       { key: 'agent:main:main', updatedAt: at(9) - 24 * HOUR },
     ], NOW)).toEqual([TUNA.key]);
+  });
+});
+
+describe('buildBoard: Later', () => {
+  const failingCron: CronJob = {
+    id: 'c1',
+    name: 'location-watch',
+    enabled: true,
+    scheduleKind: 'cron',
+    schedule: '*/10 * * * *',
+    payloadKind: 'agentTurn',
+    lastStatus: 'error',
+    lastError: 'timed out',
+    lastRun: new Date(at(14, 50)).toISOString(),
+  };
+
+  it('a parked item leaves its lane: not waiting, not counted, not on the facade, and listed as Later', () => {
+    const plain = buildBoard(input({ tasks: [review(), review({ id: 'r2', title: 'Second review' })] }));
+    const key = plain.lanes.waiting[0].key;
+    const board = buildBoard(input({
+      tasks: [review(), review({ id: 'r2', title: 'Second review' })],
+      later: new Map([[key, { key, wake: 'time', until: at(18), parkedAt: at(14) }]]),
+    }));
+    expect(board.lanes.waiting.map((item) => item.key)).not.toContain(key);
+    expect(board.counts.waiting).toBe(1);
+    expect(board.entries.map((entry) => entry.key)).not.toContain(key);
+    expect(board.later).toEqual([expect.objectContaining({ item: expect.objectContaining({ key }), lane: 'waiting' })]);
+  });
+
+  it('when parked items are all that is left the board is all clear, and the heading says how many wait later', () => {
+    const plain = buildBoard(input({ tasks: [review()] }));
+    const key = plain.lanes.waiting[0].key;
+    const board = buildBoard(input({ tasks: [review()], later: new Map([[key, { key, wake: 'change', parkedAt: at(14) }]]) }));
+    expect(board.brief.allClear).toBe(true);
+    expect(headlineFor({ ...board.counts, later: board.later.length }, board.brief.allClear).text).toBe('Nothing needs you now · 1 later');
+    // Not all clear while a source has not answered: no false all clear.
+    const loading = buildBoard(input({
+      tasks: [review()],
+      later: new Map([[key, { key, wake: 'change', parkedAt: at(14) }]]),
+      sources: { tasks: LIVE, proposals: { state: 'loading' }, crons: LIVE, sessions: LIVE },
+    }));
+    expect(loading.brief.allClear).toBe(false);
+    expect(headlineFor({ ...loading.counts, later: 1 }, loading.brief.allClear).text).toBe('1 later');
+  });
+
+  it('a failing item parks too, out of Failing and Today\'s failing', () => {
+    const plain = buildBoard(input({ crons: [failingCron] }));
+    // Later keeps the job, not the one failing run.
+    const key = laterKeyOf(plain.lanes.failing[0]);
+    expect(key).toBe('crons:c1:cron-failed');
+    const board = buildBoard(input({ crons: [failingCron], later: new Map([[key, { key, wake: 'time', until: at(16), parkedAt: at(14, 55) }]]) }));
+    expect(board.lanes.failing).toEqual([]);
+    expect(board.failingNow).toEqual([]);
+    expect(board.counts.failing).toBe(0);
+    expect(board.later[0]).toMatchObject({ lane: 'failing' });
+  });
+
+  it('a failure parked for an hour holds across a newer failing run; one parked until it changes comes back', () => {
+    const plain = buildBoard(input({ crons: [failingCron] }));
+    const item = plain.lanes.failing[0];
+    const key = laterKeyOf(item);
+    const rerun = { ...failingCron, lastRun: new Date(at(14, 58)).toISOString() };
+    const byTime = buildBoard(input({ crons: [rerun], later: new Map([[key, { key, wake: 'time' as const, until: at(16), parkedAt: at(14, 55) }]]) }));
+    expect(byTime.lanes.failing).toEqual([]);
+    expect(byTime.later[0].item.key).not.toBe(item.key);
+    const byChange = buildBoard(input({ crons: [rerun], later: new Map([[key, { key, wake: 'change' as const, stamp: plain.stampOf(item), parkedAt: at(14, 55) }]]) }));
+    expect(byChange.lanes.failing).toHaveLength(1);
+    expect(byChange.later).toEqual([]);
+  });
+
+  it('wakes by time once the time has come', () => {
+    const plain = buildBoard(input({ tasks: [review()] }));
+    const key = plain.lanes.waiting[0].key;
+    const later = new Map([[key, { key, wake: 'time' as const, until: NOW, parkedAt: at(14) }]]);
+    expect(buildBoard(input({ tasks: [review()], later })).lanes.waiting.map((item) => item.key)).toEqual([key]);
+  });
+
+  it('wakes by change once the task or its thread moves past what it was when parked', () => {
+    const plain = buildBoard(input({ tasks: [review()] }));
+    const key = plain.lanes.waiting[0].key;
+    const stamp = plain.stampOf(plain.lanes.waiting[0]);
+    expect(stamp).toBe(at(13));
+    const later = new Map([[key, { key, wake: 'change' as const, stamp, parkedAt: at(14) }]]);
+    expect(buildBoard(input({ tasks: [review()], later })).later).toHaveLength(1);
+    // The task was updated after it was parked: back on the board.
+    const moved = buildBoard(input({ tasks: [review({ updatedAt: at(14, 30) })], later }));
+    expect(moved.later).toEqual([]);
+    expect(moved.lanes.waiting.map((item) => item.key)).toEqual([key]);
+  });
+
+  it('a parked agent question does not mark its chat waiting', () => {
+    const summaries = { [TUNA.key]: asked('Should I label it?', at(12, 40)) };
+    const plain = buildBoard(input({ sessions: [TUNA], summaries }));
+    const key = plain.lanes.waiting[0].key;
+    const board = buildBoard(input({ sessions: [TUNA], summaries, later: new Map([[key, { key, wake: 'change', stamp: at(12, 40), parkedAt: at(14) }]]) }));
+    expect(board.lanes.waiting).toEqual([]);
+    expect(board.chats.get(TUNA.key)?.lane).not.toBe('waiting');
   });
 });

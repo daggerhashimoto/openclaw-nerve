@@ -1,0 +1,123 @@
+/**
+ * Folding same-kind requests on Waiting on you. Three or more waiting items from one agent of one
+ * kind (reviews, proposals, exec approvals of the same command family) fold into one row,
+ * "Linus · 6 reviews ready", whose main action takes them all at once ("Approve all 6", "Allow
+ * all 3"). A fold never offers Reject, Deny or Stop as its main action, and the Start here
+ * plate's item is never inside one (the caller folds only the rows under the plate). Pure.
+ */
+
+import type { ActionId } from './useAttentionActions';
+import type { AttentionItem } from './types';
+
+/** Fewest items that fold. */
+export const FOLD_MIN = 3;
+
+type FoldKind = 'review' | 'proposal' | 'approval';
+
+export interface Fold {
+  /** `fold:<agent>:<kind>[:<family>]`: stable while its items wait, and the group's undo key. */
+  key: string;
+  agentId: string;
+  kind: FoldKind;
+  /** An approval fold's command family ("git"). */
+  family?: string;
+  /** In board order. */
+  items: AttentionItem[];
+}
+
+export type FoldedRow = { type: 'item'; item: AttentionItem } | { type: 'fold'; fold: Fold };
+
+const FOLD_ACTION: Record<FoldKind, ActionId> = {
+  review: 'approve',
+  proposal: 'approve-proposal',
+  approval: 'allow-once',
+};
+
+/**
+ * The program a command runs, as its family: env assignments, sudo and env are skipped and a
+ * path is cut to its name ("FOO=1 sudo /usr/bin/git push" is "git").
+ */
+export function commandFamily(command: string): string {
+  const words = command.trim().split(/\s+/);
+  let index = 0;
+  while (index < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index]) || words[index] === 'sudo' || words[index] === 'env')) index += 1;
+  const program = words[index] ?? '';
+  return (program.split('/').pop() ?? program).replace(/^["']|["']$/g, '').toLowerCase();
+}
+
+function foldIdOf(item: AttentionItem): { agentId: string; kind: FoldKind; family?: string } | null {
+  if (!item.ownerId) return null;
+  switch (item.kind) {
+    case 'review':
+    case 'proposal':
+      return { agentId: item.ownerId, kind: item.kind };
+    case 'approval': {
+      const family = commandFamily(item.detail.command ?? item.title);
+      return family ? { agentId: item.ownerId, kind: 'approval', family } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * The rows in board order, with each group of three or more in its first item's place. Items
+ * `canFold` turns down stay rows of their own (one already waiting in its own undo window).
+ */
+export function foldRows(items: readonly AttentionItem[], canFold: (item: AttentionItem) => boolean = () => true): FoldedRow[] {
+  const groups = new Map<string, Fold>();
+  for (const item of items) {
+    const id = canFold(item) ? foldIdOf(item) : null;
+    if (!id) continue;
+    const key = ['fold', id.agentId, id.kind, ...(id.family ? [id.family] : [])].join(':');
+    const fold = groups.get(key) ?? { key, ...id, items: [] };
+    fold.items.push(item);
+    groups.set(key, fold);
+  }
+  const folded = new Map<string, Fold>();
+  for (const fold of groups.values()) {
+    if (fold.items.length >= FOLD_MIN) for (const item of fold.items) folded.set(item.key, fold);
+  }
+  const rows: FoldedRow[] = [];
+  const placed = new Set<string>();
+  for (const item of items) {
+    const fold = folded.get(item.key);
+    if (!fold) {
+      rows.push({ type: 'item', item });
+    } else if (!placed.has(fold.key)) {
+      placed.add(fold.key);
+      rows.push({ type: 'fold', fold });
+    }
+  }
+  return rows;
+}
+
+/** The fold's one action for all its items. */
+export function foldAction(fold: Pick<Fold, 'kind'>): ActionId {
+  return FOLD_ACTION[fold.kind];
+}
+
+/** "6 reviews ready", "3 proposals", "3 git commands to allow". */
+export function foldWords(fold: Pick<Fold, 'kind' | 'family'>, count: number): string {
+  switch (fold.kind) {
+    case 'review':
+      return `${count} ${count === 1 ? 'review' : 'reviews'} ready`;
+    case 'proposal':
+      return `${count} ${count === 1 ? 'proposal' : 'proposals'}`;
+    case 'approval':
+      return `${count} ${fold.family} ${count === 1 ? 'command' : 'commands'} to allow`;
+  }
+}
+
+/** "Approve all 6", "Allow all 3". */
+export function foldActionLabel(fold: Pick<Fold, 'kind'>, count: number): string {
+  return `${fold.kind === 'approval' ? 'Allow' : 'Approve'} all ${count}`;
+}
+
+/** The newest titles, newest first, for the fold's one muted line. */
+export function foldTitles(fold: Pick<Fold, 'items'>): string {
+  return [...fold.items]
+    .sort((a, b) => b.updatedAt - a.updatedAt || a.key.localeCompare(b.key))
+    .map((item) => item.title)
+    .join(', ');
+}

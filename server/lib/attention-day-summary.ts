@@ -1,5 +1,5 @@
 /**
- * The Today digest's paragraph: two or three sentences about the operator's day so far, written
+ * The Today digest's paragraph: at most two sentences about the operator's day so far, written
  * by the same cheap one-shot model run as the thread summaries (see {@link runOneShot}).
  *
  * The client sends the day's compact facts (counts and short lines, already bounded by the
@@ -67,7 +67,14 @@ export interface DaySummary {
 }
 
 export const DAY_SUMMARY_MIN_INTERVAL_MS = 10 * 60_000;
-export const DAY_SUMMARY_MAX_CHARS = 640;
+export const DAY_SUMMARY_MAX_CHARS = 360;
+/** Words the paragraph may use; the prompt asks for no more. */
+export const DAY_SUMMARY_MAX_WORDS = 45;
+/**
+ * Changes whenever the prompt does, so text written to an older prompt is written again rather
+ * than served from the cache for the rest of the day.
+ */
+export const DAY_PROMPT_VERSION = 2;
 /** The run goes out as the main agent; the explicit session keeps it off the main thread. */
 const RUN_AS = 'agent:main:main';
 const DAYS_KEPT = 14;
@@ -77,8 +84,9 @@ export function buildDayPrompt(facts: DayFacts): string {
   const failing = facts.failing ?? [];
   const lines = [
     'You write a short note for the operator of a team of AI agents about their day so far.',
-    'Write at most three short plain sentences, under 60 words in all.',
-    'Lead with what waits on the operator (name who asks what), then what is failing, then what got done. Only cron jobs still failing are listed; do not mention cron jobs that ran fine or that recovered.',
+    `Write at most two short plain sentences, ${DAY_SUMMARY_MAX_WORDS} words at most in all.`,
+    'First what waits on the operator (name who asks what) and what is failing; what got done comes last, in a few words. Only cron jobs still failing are listed; do not mention cron jobs that ran fine or that recovered.',
+    'When there is more than fits, name the most important few and leave the rest out.',
     'Do not state counts or totals of chats, sessions, tasks or pull requests: the page already shows them. Name the things instead.',
     'Leave out anything that is empty; do not say that nothing was done, merged or failing.',
     'Use only the facts below. Do not add names, numbers or events that are not listed, and do not say anything is open or waiting unless the facts show it. If a source was not read, do not guess about it.',
@@ -98,7 +106,7 @@ export function fingerprintFacts(facts: DayFacts): string {
   // Successful cron runs are not part of the paragraph, so they must not trigger a rewrite.
   const counts = { ...facts.counts };
   delete counts.cronOk;
-  return createHash('sha256').update(JSON.stringify({ ...facts, counts })).digest('hex').slice(0, 32);
+  return createHash('sha256').update(JSON.stringify({ prompt: DAY_PROMPT_VERSION, ...facts, counts })).digest('hex').slice(0, 32);
 }
 
 /**
@@ -109,6 +117,7 @@ export function fingerprintFacts(facts: DayFacts): string {
 export function majorFingerprintFacts(facts: DayFacts): string {
   const { counts } = facts;
   const major = {
+    prompt: DAY_PROMPT_VERSION,
     done: counts.done,
     merged: counts.merged,
     cronFailed: counts.cronFailed,

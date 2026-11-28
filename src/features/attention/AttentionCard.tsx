@@ -4,7 +4,7 @@
  * data carries.
  */
 
-import { useState } from 'react';
+import { useState, useLayoutEffect, useRef } from 'react';
 import { Pane } from '@/components/ui/Pane';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { nameHueStyle } from '@/lib/agentColors';
@@ -20,6 +20,7 @@ import { useItemActions, type AttentionActionsConfig } from './useAttentionActio
 import { runItemCommand } from './itemCommands';
 import { useHints, useItemCommands } from './triage';
 import { KeyHint } from './KeyHint';
+import { LaterMenu, type LaterControl } from './LaterMenu';
 import type { AttentionItem, OpenTarget } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
 
@@ -28,13 +29,37 @@ const WRAP = '[overflow-wrap:anywhere]';
 /** Evidence longer than this is clamped to a few lines with Show all in place, never cut. */
 const CLAMP_CHARS = 420;
 
-/** Text shown whole, or clamped to six lines with an in-place Show all when it is long. */
-export function ClampedText({ text, className }: { text: string; className?: string }) {
+/**
+ * Text shown whole, or clamped to six lines with an in-place Show all when it is long. `chars`
+ * is how much fits in six lines where it sits: the rail holds far fewer than the work column.
+ */
+export function ClampedText({
+  text,
+  className,
+  chars = CLAMP_CHARS,
+  measure = false,
+}: {
+  text: string;
+  className?: string;
+  chars?: number;
+  /** Always clamp to six lines and offer Show all only when the text overflows them (the rail). */
+  measure?: boolean;
+}) {
   const [all, setAll] = useState(false);
-  const long = text.length > CLAMP_CHARS || text.split('\n').length > 6;
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [overflows, setOverflows] = useState<boolean | null>(null);
+  const byLength = text.length > chars || text.split('\n').length > 6;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    // Without layout (no height) the length stands in.
+    if (!measure || all || !el || el.clientHeight === 0) return;
+    setOverflows(el.scrollHeight > el.clientHeight + 1);
+  }, [measure, all, text]);
+  const long = measure ? overflows ?? byLength : byLength;
+  const clamped = measure ? !all : long && !all;
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
-      <p className={cn('m-0 whitespace-pre-wrap', long && !all && 'line-clamp-6', className)}>{text}</p>
+      <p ref={ref} className={cn('m-0 whitespace-pre-wrap', clamped && 'line-clamp-6', className)}>{text}</p>
       {long && (
         <button
           type="button"
@@ -180,8 +205,8 @@ interface StartHereProps {
   /** Turns on Reply when the item has a session. */
   replies?: ReplyConfig;
   summary?: ThreadSummary;
-  /** The Later action's slot, beside the decision's other actions (snoozing lands here next). */
-  later?: React.ReactNode;
+  /** Later: muted text beside the decision's other actions. */
+  later?: LaterControl;
 }
 
 /**
@@ -208,6 +233,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     openSource: open ? () => onOpen(open) : undefined,
     reply,
     replyIsMain: replyMain,
+    later: later ? () => later.setOpen(true) : undefined,
   }));
 
   const openButton = open && (
@@ -227,6 +253,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
       data-nav-key={item.key}
       data-agent={item.ownerId ?? (item.detail.sessionKey ? getSessionAgentId(item.detail.sessionKey) ?? undefined : undefined)}
       data-at={item.updatedAt}
+      data-jump={`${item.source}:${item.sourceId}`}
       data-nav-head=""
       tabIndex={-1}
       className={cn(
@@ -272,13 +299,13 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
         ) : (
           <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-2', compact && 'flex-col items-stretch')}>
             {primary ? <ActionButton state={state} action={primary} variant="primary" compact={compact} /> : replyMain ? replyButton : openButton}
-            {(secondary || more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton)) && (
+            {(secondary || more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton) || later) && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 {secondary && <ActionButton state={state} action={secondary} variant="text" compact={compact} />}
                 {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
                 {!replyMain && replyButton}
                 {(primary || replyMain) && openButton}
-                {later}
+                {later && <LaterMenu control={later} compact={compact} hint={hints} />}
               </div>
             )}
           </div>

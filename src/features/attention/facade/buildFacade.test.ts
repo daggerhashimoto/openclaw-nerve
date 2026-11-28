@@ -49,8 +49,27 @@ describe('buildFacade', () => {
     expect(early.hours[0]).toBe(2);
   });
 
-  it('shows the last eight hours on a phone', () => {
-    expect(build({ span: 'phone' }).hours).toEqual([8, 9, 10, 11, 12, 13, 14, 15]);
+  it('shows the last six hours on a phone, so a row fits on one line', () => {
+    expect(build({ span: 'phone' }).hours).toEqual([10, 11, 12, 13, 14, 15]);
+  });
+
+  it('starts the working day at 04:00: the desk still opens at 06:00, and a late night keeps the day', () => {
+    const start = new Date(2026, 10, 28, 4, 0).getTime();
+    const hour = (clock: number) => (clock - 4 + 24) % 24;
+    const day = build({ dayStart: start, now: start + 11 * HOUR_MS + 20 * 60_000 });
+    expect(day.hours[0]).toBe(hour(6));
+    expect(day.firstClock).toBe('06:00');
+    expect(day.labels.map((label) => label.text)).toEqual(['06', '09', '12', '15']);
+
+    // 01:30 the next night: still Saturday's facade, from 06:00 to the 01:00 cell.
+    const late = build({ dayStart: start, now: start + 21 * HOUR_MS + 30 * 60_000 });
+    expect(late.hours[0]).toBe(hour(6));
+    expect(late.hours.at(-1)).toBe(hour(1));
+    expect(late.labels.map((label) => label.text)).toEqual(['06', '09', '12', '15', '18', '21', '00']);
+
+    // An agent at work at 05:00 opens the desk at that hour.
+    const early = build({ dayStart: start, now: start + 8 * HOUR_MS, activity: [{ agentId: 'linus', hours: hours({ 1: 2 }), coveredFrom: null }] });
+    expect(early.firstClock).toBe('05:00');
   });
 
   it('marks worked hours dark and quiet hours with nothing but the tick', () => {
@@ -103,7 +122,7 @@ describe('buildFacade', () => {
       entries: [entry('waiting', 'kim', at(3)), entry('failing', undefined, at(14))],
       counts: { failing: 1, waiting: 1 },
     });
-    expect(states(facade, 'kim')[8]).toBe('waiting');
+    expect(states(facade, 'kim')[10]).toBe('waiting');
     const unassigned = facade.rows.find((row) => row.name === 'Unassigned')!;
     expect(unassigned.cells.find((cell) => cell.hour === 14)!.state).toBe('failing');
   });
@@ -130,7 +149,7 @@ describe('buildFacade', () => {
 
   it('notches the ruler where the operator last looked, only when that is in view', () => {
     expect(build({ lastLook: at(13, 30) }).notch).toEqual({ cells: 7.5, at: at(13, 30) });
-    expect(build({ lastLook: at(13, 30), span: 'phone' }).notch).toEqual({ cells: 5.5, at: at(13, 30) });
+    expect(build({ lastLook: at(13, 30), span: 'phone' }).notch).toEqual({ cells: 3.5, at: at(13, 30) });
     expect(build({ lastLook: at(2) }).notch).toBeNull();
     expect(build({ lastLook: null }).notch).toBeNull();
   });

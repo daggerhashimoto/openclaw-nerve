@@ -829,62 +829,72 @@ html[data-theme="light"] .plate-operator {
   --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
 }
 
-/* The Attention board: the work column and a 22rem rail with a 24px gap once the room is wide
-   enough, one column below that and always on phones (left column first, then the rail). Today
-   can share the same grid. */
+/* The Attention board: the work column and the rail (22rem to 28rem with the viewport) with a 24px
+   gap once the room is wide enough, one column below that and always on phones (left column
+   first, then the rail). Today can share the same grid. */
 .attention-board {
   container-type: inline-size;
+  --attention-rail: clamp(22rem, 26vw, 28rem);
+  --attention-gap: 24px;
 }
 .attention-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
+  gap: var(--attention-gap);
 }
 @container (min-width: 54rem) {
   .attention-grid {
-    grid-template-columns: minmax(0, 1fr) 22rem;
+    grid-template-columns: minmax(0, 1fr) var(--attention-rail);
   }
 }
 .attention-board[data-compact="true"] .attention-grid {
   grid-template-columns: minmax(0, 1fr);
 }
 /* The facade: one row per agent, one cell per hour on a mono ruler, what it does now at the end.
-   Cells are 24x28 hit targets at the desk and 44x44 on phones, each holding a 10x14 pane. */
+   At the desk the name column is fixed, the cells share the work column's width with the pane
+   centred in each, and the words sit in a fixed column at the row's end, in line with the rail
+   below. On phones a row is one line (the name, then six 44px tall cells) and the words take a
+   second line only while the agent works. */
 .facade {
   --facade-name: 7.5rem;
-  --facade-cell: 1.6rem;
+  --facade-end: 14rem;
   --facade-cell-h: var(--row-unit);
   display: flex;
   flex-direction: column;
 }
+@container (min-width: 54rem) {
+  .facade {
+    --facade-end: var(--attention-rail);
+  }
+}
 .facade-phone {
-  --facade-cell: 2.933rem;
+  --facade-name: 5.25rem;
   --facade-cell-h: 2.933rem;
 }
 .facade-ruler,
 .facade-row {
   display: grid;
-  grid-template-columns: var(--facade-name) calc(var(--facade-cells) * var(--facade-cell)) minmax(0, 1fr);
-  column-gap: 12px;
+  grid-template-columns: var(--facade-name) minmax(0, 1fr) calc(var(--facade-end) + var(--attention-gap));
   align-items: center;
+}
+.facade-row > .facade-name {
+  padding-right: 12px;
+}
+.facade-row > .facade-end {
+  padding-left: var(--attention-gap);
 }
 .facade-phone .facade-ruler,
 .facade-phone .facade-row {
-  grid-template-columns: minmax(0, 1fr);
-  column-gap: 0;
+  grid-template-columns: var(--facade-name) minmax(0, 1fr);
+}
+.facade-phone .facade-row > .facade-end {
+  grid-column: 1 / -1;
+  padding-left: 0;
+  margin-top: -4px;
+  padding-bottom: 4px;
 }
 .facade-phone .facade-row + .facade-row {
   border-top: 1px solid var(--color-border);
-}
-.facade-head {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-.facade-phone .facade-head .facade-name {
-  flex: none;
-  max-width: 8rem;
 }
 .facade-name {
   font-size: 0.867rem;
@@ -892,17 +902,7 @@ html[data-theme="light"] .plate-operator {
 .facade-cells {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(var(--facade-cells), var(--facade-cell));
-}
-/* Phones: eight 44px cells, which give up a pixel or two each on the narrowest screens rather
-   than run past the room's edge. */
-.facade-phone .facade-cells {
-  grid-template-columns: repeat(var(--facade-cells), minmax(0, var(--facade-cell)));
-  width: 100%;
-  max-width: calc(var(--facade-cells) * var(--facade-cell));
-}
-.facade-phone .facade-cell {
-  width: 100%;
+  grid-template-columns: repeat(var(--facade-cells), minmax(0, 1fr));
 }
 .facade-label {
   text-align: center;
@@ -917,7 +917,7 @@ html[data-theme="light"] .plate-operator {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--facade-cell);
+  width: 100%;
   height: var(--facade-cell-h);
   border-radius: 2px;
   background: transparent;

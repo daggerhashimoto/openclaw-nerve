@@ -10,7 +10,7 @@ import { formatClock } from './briefCopy';
 import { variantClass } from './actionStyles';
 import { KeyHint } from './KeyHint';
 import { ACTION_COPY } from './useAttentionActions';
-import { receiptText, type HandledReceipt, type PendingAction } from './deferredActions';
+import { entryReceipt, receiptText, type HandledReceipt, type PendingAction } from './deferredActions';
 
 /** Whole seconds left in the window, ticking down while it is open. */
 function Countdown({ deadline }: { deadline: number }) {
@@ -54,7 +54,9 @@ export function ReceiptLine({
       )}
     >
       <span className={cn('min-w-0 truncate', sending ? 'text-muted-foreground' : 'text-foreground')}>
-        {sending ? `${ACTION_COPY[entry.action].pending.replace(/\.\.\.$/, '')} ‘${entry.item.title}’...` : receiptText(entry.action, entry.item.title)}
+        {sending && !entry.receipt && !entry.batch
+          ? `${ACTION_COPY[entry.action].pending.replace(/\.\.\.$/, '')} ‘${entry.item.title}’...`
+          : entryReceipt(entry)}
       </span>
       {!sending && (
         <>
@@ -101,7 +103,7 @@ export function HandledList({ receipts, compact }: { receipts: HandledReceipt[];
             <li key={receipt.id} data-testid="handled-receipt" className="flex min-h-7 min-w-0 items-baseline gap-x-2.5 py-0.5 text-[0.867rem]">
               <span className="shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground">{formatClock(receipt.at)}</span>
               {receipt.outcome === 'done' ? (
-                <span className="min-w-0 truncate text-foreground">{receiptText(receipt.action, receipt.title)}</span>
+                <span className="min-w-0 truncate text-foreground">{receipt.text ?? receiptText(receipt.action, receipt.title)}</span>
               ) : (
                 <span className="flex min-w-0 flex-col">
                   <span className="text-destructive">{`Could not ${ACTION_COPY[receipt.action].verb} ‘${receipt.title}’`}</span>

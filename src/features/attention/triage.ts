@@ -10,7 +10,7 @@ import { createContext, useContext, useEffect, useRef, useSyncExternalStore } fr
 export type ComposerKind = 'note' | 'reply';
 
 /** What a keyboard command asks of the focused item. */
-export type ItemCommand = 'primary' | 'reject' | 'changes' | 'pause' | 'reply' | 'stop' | 'seen' | 'open' | 'toggle';
+export type ItemCommand = 'primary' | 'reject' | 'changes' | 'pause' | 'reply' | 'stop' | 'seen' | 'open' | 'toggle' | 'later';
 
 /** Answers a command; false when the item has nothing for it. */
 export type CommandHandler = (command: ItemCommand) => boolean;

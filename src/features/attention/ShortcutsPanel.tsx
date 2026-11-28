@@ -16,6 +16,7 @@ const SHORTCUTS: Array<{ keys: string[]; label: string; then?: boolean }> = [
   { keys: ['s'], label: 'Stop (s again to confirm)' },
   { keys: ['p'], label: 'Pause a cron' },
   { keys: ['e'], label: 'Mark seen' },
+  { keys: ['h'], label: 'Later' },
   { keys: ['o'], label: 'Open the source' },
   { keys: ['u'], label: 'Undo the last action' },
   { keys: ['n'], label: 'Show new items' },

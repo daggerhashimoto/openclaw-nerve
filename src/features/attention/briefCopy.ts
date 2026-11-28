@@ -100,7 +100,8 @@ export function checkedAt(brief: AttentionBrief, now: number): number {
 export interface HeadlinePart {
   n: number;
   word: string;
-  tone: 'error' | 'operator' | 'live';
+  /** `quiet`: items parked with Later, in the secondary ink; they never read as waiting. */
+  tone: 'error' | 'operator' | 'live' | 'quiet';
 }
 
 /** Failures that need the operator: everything blocked except runs that only went quiet. */
@@ -113,13 +114,20 @@ export function failingItems(items: AttentionItem[]): AttentionItem[] {
  * named. With none, the heading says nothing needs the operator only when the board is all clear.
  */
 export function headlineFor(
-  counts: { failing: number; waiting: number; working: number },
+  counts: { failing: number; waiting: number; working: number; later?: number },
   allClear: boolean,
-): { parts: HeadlinePart[]; text: string } {
+): { parts: HeadlinePart[]; text: string; lead?: string } {
   const parts: HeadlinePart[] = [];
   if (counts.failing > 0) parts.push({ n: counts.failing, word: 'failing', tone: 'error' });
   if (counts.waiting > 0) parts.push({ n: counts.waiting, word: 'waiting on you', tone: 'operator' });
   if (counts.working > 0) parts.push({ n: counts.working, word: 'working', tone: 'live' });
+  const later = counts.later ?? 0;
+  // Parked items close the line, quietly: they are not waiting, and the board says how many.
+  if (parts.length === 0 && later > 0 && allClear) {
+    const lead = 'Nothing needs you now';
+    return { lead, parts: [{ n: later, word: 'later', tone: 'quiet' }], text: `${lead} · ${later} later` };
+  }
+  if (later > 0) parts.push({ n: later, word: 'later', tone: 'quiet' });
   if (parts.length > 0) return { parts, text: parts.map((part) => `${part.n} ${part.word}`).join(' · ') };
   return { parts, text: allClear ? 'Nothing needs you' : 'Nothing to show' };
 }

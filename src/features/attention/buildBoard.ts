@@ -15,18 +15,24 @@
  * any working subagent under it is working, not waiting, and a subagent's thread never waits on
  * the operator, since its "user" is the agent that spawned it.
  *
+ * Later: an item the operator parked (a server-kept entry, see ./later) leaves its lane while
+ * the entry holds it, so it counts as neither waiting nor failing and never lights the facade;
+ * `later` lists those items for the Later group. The board is all clear when parked items are
+ * all that is left.
+ *
  * Pure: every time comes from `input.now`.
  */
 
 import { getSessionAgentId, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { isSessionLive } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
-import { buildAttention } from './buildAttention';
+import { buildAttention, sourcesAllLive } from './buildAttention';
+import { changeStamp, isParked, laterKeyOf, type LaterEntry } from './later';
 import { buildAgents, type AgentLine } from './buildAgents';
 import { failingItems } from './briefCopy';
 import { KIND_WORD } from './itemPresentation';
 import { sessionDisplayName } from './sessionNames';
-import { isChatSession, isSpawnedSession, parentKeyOf, sessionActivity, startOfLocalDay } from './today/buildDay';
+import { isChatSession, isSpawnedSession, parentKeyOf, sessionActivity, startOfWorkingDay } from './today/buildDay';
 import type { AttentionBrief, AttentionInput, AttentionItem, SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
 
@@ -67,6 +73,13 @@ export interface BoardCounts {
   agents: number;
 }
 
+/** An item parked with Later, out of its lane until its entry lets go. */
+export interface ParkedItem {
+  item: AttentionItem;
+  entry: LaterEntry;
+  lane: 'waiting' | 'failing';
+}
+
 export interface Board {
   /** Now's projection: Failing, Waiting on you, progress and Since you looked. */
   brief: AttentionBrief;
@@ -80,6 +93,10 @@ export interface Board {
   /** One line per agent: what it is doing. */
   agents: AgentLine[];
   counts: BoardCounts;
+  /** Items parked with Later, oldest parked first. */
+  later: ParkedItem[];
+  /** An item's newest activity, which a Later "when it changes" compares against. */
+  stampOf: (item: AttentionItem) => number;
 }
 
 export interface BoardInput extends Omit<AttentionInput, 'asks'> {
@@ -88,11 +105,13 @@ export interface BoardInput extends Omit<AttentionInput, 'asks'> {
   /** The summaries are left from an earlier look and have not answered since: asks read as loading. */
   summariesStale?: boolean;
   agentNames: ReadonlyMap<string, string>;
+  /** Later's entries by their key (see laterKeyOf); without them nothing is parked. */
+  later?: ReadonlyMap<string, LaterEntry>;
 }
 
-/** The chats active today, the board's and the Today digest's: every one is summarized. */
+/** The chats active this working day (from 04:00), the board's and the Today digest's: every one is summarized. */
 export function chatKeysToday(sessions: readonly Session[], now: number): string[] {
-  const dayStart = startOfLocalDay(now);
+  const dayStart = startOfWorkingDay(now);
   const keys: string[] = [];
   for (const session of sessions) {
     const key = getSessionKey(session);
@@ -188,7 +207,28 @@ export function buildBoard(input: BoardInput): Board {
     ? sessionsStatus
     : loading ? { state: 'loading' } : unreadable ? { state: 'error' } : { state: 'live', checkedAt: now };
 
-  const brief = buildAttention({ ...input, asks, sources: { ...input.sources, asks: asksStatus } });
+  const built = buildAttention({ ...input, asks, sources: { ...input.sources, asks: asksStatus } });
+
+  // Later: parked decisions and failures leave their lanes while their entries hold them.
+  const tasksById = new Map(input.tasks.map((task) => [task.id, task] as const));
+  const stampOf = (item: AttentionItem) => changeStamp(item, byKey, tasksById);
+  const later: ParkedItem[] = [];
+  const parkedIn = (lane: ParkedItem['lane']) => (item: AttentionItem) => {
+    const entry = input.later?.get(laterKeyOf(item));
+    if (!entry || !isParked(entry, stampOf(item), now)) return true;
+    later.push({ item, entry, lane });
+    return false;
+  };
+  const decide = built.decide.filter(parkedIn('waiting'));
+  const blocked = built.blocked.filter((item) => item.kind === 'gone-quiet' || parkedIn('failing')(item));
+  later.sort((a, b) => a.entry.parkedAt - b.entry.parkedAt || a.item.key.localeCompare(b.item.key));
+  const brief = later.length === 0 ? built : {
+    ...built,
+    decide,
+    blocked,
+    allClear: built.allClear || (sourcesAllLive(built.sources) && decide.length === 0 && blocked.length === 0 && built.progress.length === 0),
+  };
+  const parkedKeys = new Set(later.map((entry) => entry.item.key));
 
   const quiet = [...brief.blocked, ...brief.seen.blocked].filter((item) => item.kind === 'gone-quiet');
   const lanes: Record<Lane, AttentionItem[]> = {
@@ -203,7 +243,7 @@ export function buildBoard(input: BoardInput): Board {
   const set = (key: string | undefined, state: ChatState) => {
     if (key && !chats.has(key)) chats.set(key, state);
   };
-  const failingNow = failingItems([...brief.blocked, ...brief.seen.blocked]);
+  const failingNow = failingItems([...brief.blocked, ...brief.seen.blocked]).filter((item) => !parkedKeys.has(item.key));
   for (const item of failingNow) set(item.detail.sessionKey, { lane: 'failing' });
   for (const item of lanes.waiting) {
     if (item.kind !== 'ask') set(item.detail.sessionKey, { lane: 'waiting', why: KIND_WORD[item.kind] });
@@ -211,7 +251,9 @@ export function buildBoard(input: BoardInput): Board {
   for (const key of byKey.keys()) {
     if (live.has(key) || workingBelow(key)) set(key, { lane: 'working' });
   }
-  for (const item of asks) set(item.detail.sessionKey, { lane: 'waiting', ask: item.detail.ask });
+  for (const item of asks) {
+    if (!parkedKeys.has(item.key)) set(item.detail.sessionKey, { lane: 'waiting', ask: item.detail.ask });
+  }
 
   const agents = buildAgents({ brief, sessions, agentStatus, busyState, agentNames, now });
 
@@ -245,5 +287,7 @@ export function buildBoard(input: BoardInput): Board {
       working: agents.filter((line) => line.state !== 'idle').length,
       agents: new Set(agents.map((line) => line.agentId).filter(Boolean)).size,
     },
+    later,
+    stampOf,
   };
 }

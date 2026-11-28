@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
@@ -749,6 +749,45 @@ describe('Today: done', () => {
     expect(titles()[1]).toContain('New');
     fireEvent.click(rowFor('Older task'));
     expect(titles()[0]).toContain('Newer task');
+  });
+});
+
+describe('Today: the working day and the rail', () => {
+  it('an open Done row shows six lines of its detail at most, with Show all in place', () => {
+    const long = Array.from({ length: 12 }, (_, index) => `Shipped part ${index + 1} of the mobile shell with its icons and theme colour.`).join(' ');
+    renderToday({ tasks: [task({ result: long })] });
+    const row = rowFor('Fix the flaky retry test');
+    fireEvent.click(row);
+    const detail = within(blockOf(row)).getByTestId('today-row-detail');
+    const text = within(detail).getByText(long);
+    expect(text.className).toContain('line-clamp-6');
+    fireEvent.click(within(detail).getByRole('button', { name: 'Show all' }));
+    expect(within(detail).getByText(long).className).not.toContain('line-clamp-6');
+    // A short detail is shown whole, with nothing to open.
+    cleanup();
+    renderToday({ tasks: [task({ result: 'Patched it.' })] });
+    fireEvent.click(rowFor('Fix the flaky retry test'));
+    expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
+  });
+
+  it('before 04:00 the day is still the one before, and says so by its weekday', () => {
+    // Saturday 01:30: the working day is Friday's.
+    const lateNight = new Date(2026, 10, 28, 1, 30).getTime();
+    renderToday({
+      now: lateNight,
+      hideHeading: false,
+      tasks: [task({ title: 'Done before midnight', updatedAt: new Date(2026, 10, 27, 23, 10).getTime() })],
+    });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Friday, 27 Nov');
+    expect(screen.getByRole('heading', { level: 2, name: /^Done Friday/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /^Chats Friday/ })).toBeInTheDocument();
+    expect(rowFor('Done before midnight')).toBeTruthy();
+  });
+
+  it('from 04:00 it is today again', () => {
+    renderToday({ hideHeading: false });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Today, Sat 28 Nov');
+    expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
   });
 });
 

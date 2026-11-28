@@ -187,8 +187,9 @@ export interface DayInput {
 }
 
 export interface Day {
+  /** When the working day started (04:00 local; see {@link startOfWorkingDay}). */
   dayStart: number;
-  /** `YYYY-MM-DD` of the viewer's local day. */
+  /** `YYYY-MM-DD` of the working day's start, the day paragraph's cache key. */
   dayKey: string;
   stats: DayStats;
   /** The board's failing lane, newest failure first; crons carry what today's runs say. */
@@ -206,10 +207,31 @@ export function startOfLocalDay(now: number): number {
   return date.getTime();
 }
 
+/** The operator's working day starts at 04:00 local, so working past midnight keeps the day. */
+export const WORKING_DAY_HOUR = 4;
+
+/** When the working day holding `now` started: 04:00 today, or 04:00 yesterday before that. */
+export function startOfWorkingDay(now: number): number {
+  const date = new Date(now);
+  if (date.getHours() < WORKING_DAY_HOUR) date.setDate(date.getDate() - 1);
+  date.setHours(WORKING_DAY_HOUR, 0, 0, 0);
+  return date.getTime();
+}
+
+/** The working day is still yesterday's (before 04:00): the board names it by its weekday. */
+export function isLateNight(now: number): boolean {
+  return new Date(now).getHours() < WORKING_DAY_HOUR;
+}
+
 export function localDayKey(now: number): string {
   const date = new Date(now);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The working day's key: the date its 04:00 start fell on. */
+export function workingDayKey(now: number): string {
+  return localDayKey(startOfWorkingDay(now));
 }
 
 function agentIdOf(actor?: TaskActor | string): string | undefined {
@@ -443,7 +465,7 @@ function newestNote(task: KanbanTask): string | undefined {
 
 export function buildDay(input: DayInput): Day {
   const { now } = input;
-  const dayStart = startOfLocalDay(now);
+  const dayStart = startOfWorkingDay(now);
   const today = (at: number | undefined): at is number => typeof at === 'number' && at >= dayStart && at <= now + 60_000;
   const sourceOn = (source: DaySource) => input.sources[source].state !== 'off';
 
@@ -671,7 +693,7 @@ export function buildDay(input: DayInput): Day {
 
   return {
     dayStart,
-    dayKey: localDayKey(now),
+    dayKey: workingDayKey(now),
     stats: {
       sessions: chatRows.size,
       done: tasks.length,

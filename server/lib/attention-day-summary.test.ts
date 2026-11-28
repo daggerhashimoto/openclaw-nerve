@@ -1,5 +1,6 @@
 /** Tests for the Today digest's day summary service. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,8 +49,10 @@ describe('buildDayPrompt', () => {
       waiting: ['Kim asks: Should I post the release notes?'],
       failing: ['Cron Morning brief is failing: model timeout'],
     }));
-    expect(prompt).toContain('at most three short plain sentences');
-    expect(prompt).toContain('Lead with what waits on the operator (name who asks what), then what is failing, then what got done');
+    expect(prompt).toContain('Write at most two short plain sentences, 45 words at most in all.');
+    expect(prompt).toContain('First what waits on the operator (name who asks what) and what is failing; what got done comes last');
+    expect(prompt.indexOf('Waiting on the operator:')).toBeLessThan(prompt.indexOf('Failing now:'));
+    expect(prompt.indexOf('Failing now:')).toBeLessThan(prompt.indexOf('Done today, newest first:'));
     expect(prompt).toContain('Do not state counts or totals');
     expect(prompt).toContain('do not say anything is open or waiting unless the facts show it');
     expect(prompt).toContain('Do not add names, numbers or events that are not listed');
@@ -230,5 +233,24 @@ describe('createDaySummary', () => {
     expect(second.runs).toHaveLength(1);
     second.runs[0].resolve(ok('Next day.'));
     await reloaded.whenIdle();
+  });
+
+  it('writes again a text cached for an older prompt, even when the facts are the same', async () => {
+    const filePath = path.join(tmpDir, 'attention', 'day-summary.json');
+    const old = facts();
+    // The fingerprint the previous prompt wrote: the facts alone, without the prompt version.
+    const counts = { ...old.counts };
+    delete counts.cronOk;
+    const fingerprint = createHash('sha256').update(JSON.stringify({ ...old, counts })).digest('hex').slice(0, 32);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, JSON.stringify({ version: 1, entries: { [old.day]: { fingerprint, text: 'Five long lines.', updatedAt: clock } } }));
+
+    const { rpc, runs } = fakeGateway();
+    const service = createDaySummary({ rpc, filePath, now: () => clock });
+    expect(await service.get(old)).toEqual({ status: 'pending', text: 'Five long lines.', updatedAt: clock });
+    expect(runs).toHaveLength(1);
+    runs[0].resolve(ok('Kim waits on your review.'));
+    await service.whenIdle();
+    expect(await service.get(old)).toMatchObject({ status: 'ready', text: 'Kim waits on your review.' });
   });
 });

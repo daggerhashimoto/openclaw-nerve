@@ -16,6 +16,8 @@ import { runItemCommand } from './itemCommands';
 import { useHints, useItemCommands } from './triage';
 import { KeyHint } from './KeyHint';
 import { Clocked, NewTag } from './textBits';
+import { LaterMenu, type LaterControl } from './LaterMenu';
+import { SwipeRow, type SwipeConfig } from './SwipeRow';
 import type { AttentionItem, OpenTarget } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
 
@@ -122,8 +124,10 @@ export interface AttentionRowProps {
   history?: boolean;
   /** The row takes part in the board's keyboard triage (Failing and Waiting on you). */
   nav?: boolean;
-  /** The Later action's slot, right after the main action (snoozing lands here next). */
-  later?: React.ReactNode;
+  /** Later, on Waiting and Failing rows: muted text after the main action (in the open row on phones). */
+  later?: LaterControl;
+  /** Phones: swipe right for the main action, left for Later in 1 hour. */
+  swipe?: SwipeConfig;
 }
 
 /**
@@ -150,6 +154,7 @@ export function AttentionRow({
   history = false,
   nav = false,
   later,
+  swipe,
 }: AttentionRowProps) {
   const pane = paneFor(item.kind);
   const state = useItemActions(item, actions);
@@ -176,6 +181,7 @@ export function AttentionRow({
     reply,
     hidePrimary,
     replyIsMain: replyMain,
+    later: later ? () => later.setOpen(true) : undefined,
   }));
 
   const openButton = target && (
@@ -185,20 +191,11 @@ export function AttentionRow({
     </button>
   );
 
-  return (
-    <div
-      data-testid="attention-item"
-      data-nav-key={nav ? item.key : undefined}
-      data-agent={item.ownerId ?? (item.detail.sessionKey ? getSessionAgentId(item.detail.sessionKey) ?? undefined : undefined)}
-      data-at={item.updatedAt}
-      data-nav-current={hints || undefined}
-      className={cn(
-        'group flex min-w-0 flex-col',
-        compact && 'border-b border-border',
-        // The item the keys act on: a quiet ring around the whole row, under the toggle's own.
-        hints && 'rounded-[3px] outline-1 outline-offset-1 outline-border',
-      )}
-    >
+  const laterMenu = (placement: 'row' | 'detail') => later && (
+    <LaterMenu control={later} compact={compact} hint={hints} reveal={placement === 'row' && !compact} />
+  );
+
+  const head = (
       <div className={cn('flex min-w-0 items-center gap-2', compact ? 'pr-3' : 'pr-1')}>
         <button
           type="button"
@@ -253,12 +250,31 @@ export function AttentionRow({
         {replyMain && reply.button(compact, hints, 'outline', () => {
           if (!open) onToggle(item);
         })}
-        {later}
         {failing && !open && !compact && openButton}
+        {/* Out of sight until hover or focus, so it trails the row's visible actions. */}
+        {!compact && laterMenu('row')}
         {onMarkSeen && markSeenPlacement === 'row' && !open && (
           <MarkItemSeenButton item={item} compact={compact} onMarkSeen={onMarkSeen} reveal={!compact && !hints} hint={hints} />
         )}
       </div>
+  );
+
+  return (
+    <div
+      data-testid="attention-item"
+      data-nav-key={nav ? item.key : undefined}
+      data-jump={`${item.source}:${item.sourceId}`}
+      data-agent={item.ownerId ?? (item.detail.sessionKey ? getSessionAgentId(item.detail.sessionKey) ?? undefined : undefined)}
+      data-at={item.updatedAt}
+      data-nav-current={hints || undefined}
+      className={cn(
+        'group flex min-w-0 flex-col',
+        compact && 'border-b border-border',
+        // The item the keys act on: a quiet ring around the whole row, under the toggle's own.
+        hints && 'rounded-[3px] outline-1 outline-offset-1 outline-border',
+      )}
+    >
+      {swipe ? <SwipeRow config={swipe}>{head}</SwipeRow> : head}
 
       {open && (
         <div
@@ -278,6 +294,7 @@ export function AttentionRow({
               <>
                 {!replyMain && reply.button(compact, hints)}
                 {openButton}
+                {compact && laterMenu('detail')}
               </>
             )}
             trailing={onMarkSeen && (

@@ -1,6 +1,6 @@
 /**
  * The facade: the fleet read as a building at night. One row per agent, one cell per hour of
- * today, and each cell lit by what that hour holds (DESIGN.md, Facade). Pure: every time comes
+ * the working day (it starts at 04:00), and each cell lit by what that hour holds (DESIGN.md, Facade). Pure: every time comes
  * from the input.
  *
  * A cell's state, strongest first:
@@ -22,10 +22,10 @@ import type { AgentLine } from '../buildAgents';
 import type { BoardEntry } from '../buildBoard';
 
 export const HOUR_MS = 3_600_000;
-/** The desk shows the day from 06:00, or from the first hour anyone worked when that is earlier. */
+/** The desk shows the day from 06:00 (a clock hour), or from the first hour anyone worked when that is earlier. */
 export const DESK_FIRST_HOUR = 6;
-/** Phones show the last eight hours. */
-export const PHONE_HOURS = 8;
+/** Phones show the last six hours, so a row fits on one line beside the agent's name. */
+export const PHONE_HOURS = 6;
 
 export type CellState = 'failing' | 'waiting' | 'live' | 'nodata' | 'worked' | 'quiet';
 
@@ -60,6 +60,8 @@ export interface FacadeRow {
 export interface Facade {
   /** The hours shown, in hours since the day started. */
   hours: number[];
+  /** The first hour shown, as a clock ("06:00"), for its spoken label. */
+  firstClock: string;
   /** Ruler labels: the clock hour of every third hour ("06", "09"). */
   labels: Array<{ hour: number; text: string }>;
   rows: FacadeRow[];
@@ -105,7 +107,9 @@ export function buildFacade(input: FacadeInput): Facade {
   if (span === 'phone') {
     first = Math.max(0, current - (PHONE_HOURS - 1));
   } else {
-    let earliest = DESK_FIRST_HOUR;
+    // The day starts at 04:00, so 06:00 is two cells in; the first hour anyone worked can be earlier.
+    const startClock = new Date(dayStart).getHours();
+    let earliest = Math.max(0, (DESK_FIRST_HOUR - startClock + 24) % 24);
     for (const row of activity ?? []) {
       const index = row.hours.findIndex((count) => count > 0);
       if (index >= 0) earliest = Math.min(earliest, index);
@@ -184,6 +188,7 @@ export function buildFacade(input: FacadeInput): Facade {
 
   return {
     hours,
+    firstClock: `${clockLabel(dayStart + first * HOUR_MS)}:00`,
     labels: hours.filter((hour) => (hour + new Date(dayStart).getHours()) % 3 === 0)
       .map((hour) => ({ hour, text: clockLabel(dayStart + hour * HOUR_MS) })),
     rows,

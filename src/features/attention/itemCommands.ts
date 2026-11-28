@@ -23,6 +23,8 @@ export interface CommandTarget {
   hidePrimary?: boolean;
   /** An agent's question: its main action is Reply, so a opens the reply field. */
   replyIsMain?: boolean;
+  /** Opens the Later menu (Waiting and Failing items). */
+  later?: () => void;
 }
 
 export function runItemCommand(command: ItemCommand, target: CommandTarget): boolean {
@@ -45,6 +47,10 @@ export function runItemCommand(command: ItemCommand, target: CommandTarget): boo
     case 'seen':
       if (!target.markSeen) return false;
       target.markSeen();
+      return true;
+    case 'later':
+      if (!target.later) return false;
+      target.later();
       return true;
     case 'reply':
       if (!target.reply?.enabled) return false;

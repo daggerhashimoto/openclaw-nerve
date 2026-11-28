@@ -13,7 +13,8 @@ import { useBoardFleet } from './boardFleet';
 import { fleetWords, type FleetCounts } from '@/lib/paneState';
 import type { AgentActivity } from './facade/buildFacade';
 
-const NOW = Date.UTC(2026, 10, 27, 8, 22);
+// Midday in most zones, so the 04:00 working day never splits the fixtures.
+const NOW = Date.UTC(2026, 10, 27, 14, 22);
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 
@@ -52,6 +53,9 @@ vi.mock('./useAttentionSummaries', () => ({
   useAttentionSummaries: (args: SummariesArgs) => summariesMock(args),
 }));
 const activityMock = vi.fn<() => AgentActivity[] | null>(() => null);
+// The Later list has its own tests (AttentionView.later.test.tsx); here nothing is parked.
+const NO_LATER = { entries: new Map(), status: { state: 'live' as const }, put: vi.fn(), bringBack: vi.fn(), reload: vi.fn() };
+vi.mock('./useLater', () => ({ useLater: () => NO_LATER }));
 vi.mock('./facade/useAgentActivity', () => ({ useAgentActivity: () => activityMock() }));
 vi.mock('./today/useDaySummary', () => ({ useDaySummary: () => undefined }));
 vi.mock('./useAttentionSources', () => ({
@@ -605,7 +609,7 @@ describe('AttentionView', () => {
     const start = screen.getByRole('region', { name: 'Start here' });
     const startButtons = within(start).getAllByRole('button');
     expect(startButtons.filter((button) => button.className.includes('bg-primary')).map((b) => b.textContent)).toEqual(['Approve']);
-    expect(startButtons.map((button) => button.textContent)).toEqual(['Run session', 'Approve', 'Request changes', 'Reply', 'Open review']);
+    expect(startButtons.map((button) => button.textContent)).toEqual(['Run session', 'Approve', 'Request changes', 'Reply', 'Open review', 'Later']);
     for (const button of startButtons) expect(button.className).toContain('min-h-[2.933rem]');
   });
 
@@ -981,7 +985,8 @@ describe('AttentionView', () => {
 
     function calls() {
       return fetchMock.mock.calls
-        .filter(([url]) => !/\/api\/crons\/[^/]+\/runs$/.test(url) && url !== '/api/attention/summaries')
+        // The Later list is read on its own; only a write to it is an action.
+        .filter(([url, init]) => !/\/api\/crons\/[^/]+\/runs$/.test(url) && url !== '/api/attention/summaries' && !(url === '/api/attention/later' && !init?.method))
         .map(([url, init]) => ({
           url,
           method: init?.method,
@@ -1236,7 +1241,8 @@ describe('AttentionView', () => {
       renderView({ kanbanEnabled: false });
 
       const start = screen.getByRole('region', { name: 'Start here' });
-      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Run session', 'Open review', 'Reply']);
+      // Later is the board's, not the item's: it stays with the tasks turned off.
+      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Run session', 'Open review', 'Reply', 'Later']);
       for (const name of ['Approve', 'Reject', 'Request changes', 'Retry', 'Stop']) {
         expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
       }
@@ -1254,7 +1260,8 @@ describe('AttentionView', () => {
       renderView();
 
       const buttons = within(itemOf('Research worker')).getAllByRole('button').map((button) => button.textContent);
-      expect(buttons).toEqual([expect.stringContaining('Research worker'), 'Open in chat', 'Mark seen']);
+      // Later is the board's, not the item's; the session itself has nothing to act on.
+      expect(buttons).toEqual([expect.stringContaining('Research worker'), 'Open in chat', 'Later', 'Mark seen']);
     });
   });
 
@@ -1776,7 +1783,9 @@ describe('agent questions and evidence', () => {
   it('a facade cell is a labelled button that jumps to that agent\'s rows from that hour and lights them for a moment', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'requestAnimationFrame'] });
     vi.setSystemTime(NOW);
-    const hour = (at: number) => Math.floor((at - new Date(new Date(NOW).setHours(0, 0, 0, 0)).getTime()) / HOUR);
+    // The facade's hours count from the working day's start, 04:00.
+    const dayStart = new Date(NOW).setHours(4, 0, 0, 0);
+    const hour = (at: number) => Math.floor((at - dayStart) / HOUR);
     const earlier = Math.max(0, hour(NOW - 20 * MINUTE) - 2);
     const worked = Array.from({ length: 24 }, (_, index) => (index === hour(NOW - 20 * MINUTE) || index === earlier ? 3 : 0));
     activityMock.mockReturnValue([{ agentId: 'kim', hours: worked, coveredFrom: null }]);
@@ -1801,7 +1810,7 @@ describe('agent questions and evidence', () => {
     expect(start).not.toHaveClass('facade-hit');
 
     // A worked hour with nothing on the board from it shows the agent's rows instead.
-    const early = `${String(new Date(new Date(NOW).setHours(earlier, 0, 0, 0)).getHours()).padStart(2, '0')}:00`;
+    const early = `${String(new Date(dayStart + earlier * HOUR).getHours()).padStart(2, '0')}:00`;
     fireEvent.click(within(facade).getByRole('button', { name: `Kim, ${early}, worked` }));
     act(() => { vi.advanceTimersByTime(20); });
     expect(start).toHaveClass('facade-hit');

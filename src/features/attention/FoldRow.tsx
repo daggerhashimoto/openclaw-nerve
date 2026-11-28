@@ -1,0 +1,116 @@
+/**
+ * A fold of same-kind requests as one Two-Line Row: the agent's name and what is waiting ("Linus
+ * · 6 reviews ready"), the newest titles as one muted line, and the outline main action that
+ * takes them all ("Approve all 6"). It opens in place to list every item as its own row with its
+ * own actions. An approvals fold offers "Allow all" only once it is open, so every command is in
+ * sight first (as a single approval's Allow waits for its full command).
+ */
+
+import { ChevronRight } from 'lucide-react';
+import { Pane } from '@/components/ui/Pane';
+import { nameHueStyle } from '@/lib/agentColors';
+import { cn } from '@/lib/utils';
+import { variantClass } from './actionStyles';
+import { foldActionLabel, foldTitles, foldWords, type Fold } from './folds';
+import { KeyHint } from './KeyHint';
+import { useHints, useItemCommands } from './triage';
+
+export function FoldRow({
+  fold,
+  who,
+  hue,
+  compact,
+  open,
+  onToggle,
+  /** Takes every item at once; absent when the items have no such action (tasks turned off). */
+  onAll,
+  children,
+}: {
+  fold: Fold;
+  who: string;
+  hue?: string;
+  compact: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onAll?: () => void;
+  /** The items, each as its own row, shown while the fold is open. */
+  children: React.ReactNode;
+}) {
+  const count = fold.items.length;
+  const hints = useHints(fold.key) && !compact;
+  const detailId = `attention-fold-${fold.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  // Allow all waits until every command shows.
+  const showAll = onAll && (fold.kind !== 'approval' || open);
+
+  useItemCommands(fold.key, (command) => {
+    if (command === 'toggle') {
+      onToggle();
+      return true;
+    }
+    if (command === 'primary') {
+      if (showAll) onAll!();
+      else onToggle();
+      return true;
+    }
+    return false;
+  });
+
+  return (
+    <div
+      data-testid="attention-fold"
+      data-nav-key={fold.key}
+      data-agent={fold.agentId}
+      data-at={Math.max(...fold.items.map((item) => item.updatedAt))}
+      data-jump={fold.items.map((item) => `${item.source}:${item.sourceId}`).join(' ')}
+      data-nav-current={hints || undefined}
+      className={cn('group flex min-w-0 flex-col', compact && 'border-b border-border', hints && 'rounded-[3px] outline-1 outline-offset-1 outline-border')}
+    >
+      <div className={cn('flex min-w-0 items-center gap-2', compact ? 'pr-3' : 'pr-1')}>
+        <button
+          type="button"
+          data-nav-head=""
+          data-testid="attention-fold-toggle"
+          aria-expanded={open}
+          aria-controls={open ? detailId : undefined}
+          onClick={onToggle}
+          className={cn(
+            'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+            compact ? 'min-h-[60px] gap-3 py-2 pl-4' : 'min-h-[44px] gap-2.5 rounded-[3px] py-1.5 pl-1 pr-1',
+          )}
+        >
+          <Pane state="operator" label="Waiting on you" />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span data-testid="attention-fold-title" className={cn('min-w-0 truncate text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>
+              <span className={cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>{who}</span>
+              {` · ${foldWords(fold, count)}`}
+            </span>
+            {!open && (
+              <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">{foldTitles(fold)}</span>
+            )}
+          </span>
+          {!compact && (
+            <ChevronRight size={16} aria-hidden="true" className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')} />
+          )}
+        </button>
+        {showAll && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onAll!();
+            }}
+            className={variantClass('outline', compact)}
+          >
+            {foldActionLabel(fold, count)}
+            <KeyHint show={hints} k="a" />
+          </button>
+        )}
+      </div>
+      {open && (
+        <div id={detailId} data-testid="attention-fold-items" className={cn('flex min-w-0 flex-col', compact ? 'pb-1' : 'gap-0.5 pb-2 pl-[1.6rem]')}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -21,7 +21,9 @@ export type ActionId =
   | 'pause-cron'
   | 'allow-once'
   | 'allow-always'
-  | 'deny';
+  | 'deny'
+  /** Parks the item on the board's Later list; never one of an item's own actions. */
+  | 'later';
 
 interface ActionCopy {
   label: string;
@@ -43,6 +45,7 @@ export const ACTION_COPY: Record<ActionId, ActionCopy> = {
   'allow-once': { label: 'Allow', pending: 'Allowing...', done: 'Allowed', verb: 'allow' },
   'allow-always': { label: 'Allow always', pending: 'Allowing...', done: 'Allowed always', verb: 'allow always' },
   deny: { label: 'Deny', pending: 'Denying...', done: 'Denied', verb: 'deny' },
+  later: { label: 'Later', pending: 'Setting Later...', done: 'Later', verb: 'set Later' },
 };
 
 /** The board's keyboard shortcut for each action, shown as a faint keycap at the desk. */
@@ -57,6 +60,7 @@ export const KEY_FOR_ACTION: Partial<Record<ActionId, string>> = {
   'request-changes': 'c',
   'pause-cron': 'p',
   stop: 's',
+  later: 'h',
 };
 
 const APPROVAL_DECISIONS: Partial<Record<ActionId, ApprovalDecision>> = {

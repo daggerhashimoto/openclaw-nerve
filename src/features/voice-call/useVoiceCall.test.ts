@@ -108,6 +108,35 @@ describe('useVoiceCall', () => {
     unmount();
   });
 
+  it('does not request the microphone when the call is ended during retry cleanup', async () => {
+    api.create.mockResolvedValue(created('voice-a'));
+    api.close.mockRejectedValueOnce(new Error('network down'));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(result.current.state.phase).toBe('connected'));
+    const getUserMedia = vi.mocked(navigator.mediaDevices.getUserMedia);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    // The first close fails, so the session survives and the retry must close it.
+    await act(async () => { await result.current.end(); });
+
+    let release: () => void = () => undefined;
+    api.close.mockImplementation(() => new Promise((resolve) => { release = () => resolve(undefined as never); }));
+    let retrying: Promise<void> = Promise.resolve();
+    act(() => { retrying = result.current.start(); });
+    await waitFor(() => expect(api.close).toHaveBeenCalledTimes(2));
+
+    // End the call while the retry still waits for the earlier session to close.
+    let ending: Promise<void> = Promise.resolve();
+    act(() => { ending = result.current.end(); });
+    release();
+    await act(async () => { await Promise.all([retrying, ending]); });
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(result.current.state.phase).toBe('ended');
+    unmount();
+  });
+
   it('closes a stale create result without touching the newer call', async () => {
     let resolveA: (value: never) => void = () => undefined;
     api.create

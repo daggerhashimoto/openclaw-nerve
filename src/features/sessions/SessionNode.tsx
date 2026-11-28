@@ -11,6 +11,9 @@ import { ChevronRight, ChevronDown, EllipsisVertical, Palette, PenLine, Pin, Pin
 import { SessionInfoPanel } from './SessionInfoPanel';
 import { AGENT_HUES } from '@/lib/agentColors';
 
+/** How long the pointer rests on a row before its room starts loading; passing over rows loads nothing. */
+const PREFETCH_HOVER_MS = 80;
+
 const GHOST_ACTION = 'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[3px] border-0 bg-transparent text-muted-foreground transition-colors duration-[120ms] hover:text-foreground';
 const GHOST_DANGER = 'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[3px] border-0 bg-transparent text-muted-foreground transition-colors duration-[120ms] hover:text-destructive';
 
@@ -42,6 +45,8 @@ interface SessionNodeProps {
   agentId?: string | null;
   onPickColor?: (agentId: string, hex: string) => void;
   onSelect: (key: string) => void;
+  /** The row is about to be chosen: its room can start loading. */
+  onPrefetch?: (key: string) => void;
   onToggleExpand: (key: string) => void;
   onDelete?: (key: string, label: string) => void;
   /** What the delete button says; top-level agent rows say "Remove agent". */
@@ -114,6 +119,7 @@ export const SessionNode = memo(function SessionNode({
   agentId,
   onPickColor,
   onSelect,
+  onPrefetch,
   onToggleExpand,
   onDelete,
   deleteLabel = 'Delete session',
@@ -130,6 +136,25 @@ export const SessionNode = memo(function SessionNode({
   const renameErrorId = useId();
 
   const handleSelect = useCallback(() => onSelect(sessionKey), [onSelect, sessionKey]);
+  // Start loading the room while the pointer or focus rests on its row, or at once when the row is pressed
+  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelPrefetch = useCallback(() => {
+    if (prefetchTimerRef.current === null) return;
+    clearTimeout(prefetchTimerRef.current);
+    prefetchTimerRef.current = null;
+  }, []);
+  const prefetchNow = useCallback(() => {
+    cancelPrefetch();
+    onPrefetch?.(sessionKey);
+  }, [cancelPrefetch, onPrefetch, sessionKey]);
+  const prefetchSoon = useCallback(() => {
+    if (!onPrefetch || prefetchTimerRef.current !== null) return;
+    prefetchTimerRef.current = setTimeout(() => {
+      prefetchTimerRef.current = null;
+      onPrefetch(sessionKey);
+    }, PREFETCH_HOVER_MS);
+  }, [onPrefetch, sessionKey]);
+  useEffect(() => cancelPrefetch, [cancelPrefetch]);
   const handleToggle = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     onToggleExpand(sessionKey);
@@ -331,6 +356,11 @@ export const SessionNode = memo(function SessionNode({
       <button
         type="button"
         onClick={handleSelect}
+        onPointerEnter={prefetchSoon}
+        onPointerLeave={cancelPrefetch}
+        onPointerDown={prefetchNow}
+        onFocus={prefetchSoon}
+        onBlur={cancelPrefetch}
         aria-current={isActive ? 'true' : undefined}
         className={cn(
           'flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch border-0 bg-transparent text-left',

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Web push notifications. An agent can notify your devices, including an incoming-call ring with Answer and Decline, even when Nerve is closed. Turn it on per device in Settings → App → Notifications, with a test button. The server generates and stores its own VAPID keypair (override with `NERVE_VAPID_PUBLIC_KEY`, `NERVE_VAPID_PRIVATE_KEY`, `NERVE_VAPID_SUBJECT`), keeps subscriptions under `~/.nerve/push/` and prunes dead ones; signing out unsubscribes the device. See docs/PWA.md
+
 ### Changed
 - The wordmark reads `nerve` in lowercase IBM Plex Mono in every theme, the same lockup as nerve.zone and the docs. The face is self-hosted, so it no longer depends on Google Fonts (PR #444)
 

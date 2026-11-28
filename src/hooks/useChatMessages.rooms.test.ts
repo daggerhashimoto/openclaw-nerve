@@ -149,6 +149,21 @@ describe('useChatMessages: opening rooms', () => {
     expect(texts()).toEqual([]);
   });
 
+  it('does not keep the answer of a hover read for a room opened since it started', async () => {
+    const { hook, reads, open, texts } = setup('a');
+    void open('a');
+    await reads[0].answer(transcript('a', 2), false);
+
+    act(() => { hook.result.current.prefetchHistory('b'); });
+    // B opens, is reset and left while the hover read is still out
+    void open('b');
+    void open('c');
+    await reads[1].answer(transcript('b', 4), false);
+
+    void open('b');
+    expect(texts()).toEqual([]);
+  });
+
   it('reads nothing more when the first page holds the whole transcript', async () => {
     const { reads, open, texts } = setup('a');
     void open('a');

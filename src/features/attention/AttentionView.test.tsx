@@ -681,7 +681,8 @@ describe('AttentionView', () => {
     renderView();
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull());
     expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Nightly backup')).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: 'Since you looked' })).queryByRole('button', { name: /finished/ })).toBeNull();
+    // With nothing else finished, the desk shows no empty Since you looked beside Done.
+    expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
   });
 
   it('Since you looked is one collapsed line with a count, Mark all seen, and per-row Mark seen', () => {
@@ -809,7 +810,8 @@ describe('AttentionView', () => {
   it('keeps the last look across leaving the view and coming back in one page session', () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 5 * HOUR));
     setSources();
-    const { rerenderWith } = renderView();
+    // On a phone the section shows even when nothing is new (at the desk Done stands beside it).
+    const { rerenderWith } = renderView({ compact: true });
 
     const since = () => screen.getByRole('heading', { level: 2, name: 'Since you looked' }).getAttribute('title');
     const before = since();

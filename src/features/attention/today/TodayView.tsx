@@ -34,7 +34,7 @@ import { timeAgo } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 import type { GranularAgentState, Session } from '@/types';
 import { formatClock, formatDayClock } from '../briefCopy';
-import { Clocked, NewTag } from '../textBits';
+import { Clocked, DotRow, NewTag } from '../textBits';
 import { ClampedText, WhatHappened } from '../AttentionCard';
 import { ActionButton, ActionError, ActionStrip } from '../AttentionActions';
 import { ReplyButton, ReplyField, ReplyPanel, type ReplyConfig } from '../AttentionReply';
@@ -547,27 +547,29 @@ export function TodayView({
             </button>
           </div>
         )}
-        <p data-testid="today-facts" className="m-0 flex flex-wrap items-center gap-x-1.5 text-[0.867rem] text-muted-foreground">
-          {factItems.map((fact, index) => (
-            <span key={fact.id} className="inline-flex items-center whitespace-nowrap">
-              {index > 0 && <span aria-hidden="true" className="pr-1.5">·</span>}
-              <button
-                type="button"
-                data-testid={`today-fact-${fact.id}`}
-                aria-pressed={fact.id === 'done' || fact.id === 'merged' ? filter === fact.id : undefined}
-                onClick={() => onFact(fact.id)}
-                className={cn(
-                  TEXT_BUTTON,
-                  'decoration-transparent hover:decoration-operator',
-                  compact && 'inline-block min-h-[2.933rem] leading-[2.933rem]',
-                  filter === fact.id && 'text-foreground decoration-foreground',
-                )}
-              >
-                <span className={cn('font-mono tabular', fact.tone === 'error' ? 'text-destructive' : fact.tone === 'operator' ? 'text-operator-text' : 'text-foreground')}>{fact.n}</span>
-                {` ${fact.word}`}
-              </button>
-            </span>
-          ))}
+        <p data-testid="today-facts" className="m-0 text-[0.867rem] text-muted-foreground">
+          <DotRow
+            items={factItems.map((fact) => ({
+              key: fact.id,
+              node: (
+                <button
+                  type="button"
+                  data-testid={`today-fact-${fact.id}`}
+                  aria-pressed={fact.id === 'done' || fact.id === 'merged' ? filter === fact.id : undefined}
+                  onClick={() => onFact(fact.id)}
+                  className={cn(
+                    TEXT_BUTTON,
+                    'decoration-transparent hover:decoration-operator',
+                    compact && 'inline-block min-h-[2.933rem] leading-[2.933rem]',
+                    filter === fact.id && 'text-foreground decoration-foreground',
+                  )}
+                >
+                  <span className={cn('font-mono tabular', fact.tone === 'error' ? 'text-destructive' : fact.tone === 'operator' ? 'text-operator-text' : 'text-foreground')}>{fact.n}</span>
+                  {` ${fact.word}`}
+                </button>
+              ),
+            }))}
+          />
         </p>
         {paragraph}
         {gaps.length > 0 && (

@@ -828,6 +828,16 @@ html[data-theme="light"] .plate-operator {
 .plate-operator {
   --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
 }
+/* Red text on the board holds 4.5:1 on the grounds it meets there. The theme red alone measures
+   4.16:1 on Workbench Night's warm plate and 4.48:1 on Workbench Paper's hovered row, so it is
+   tinted toward the foreground on the plate, and a little on light themes where rows light up
+   on hover. Only text: red markers keep the theme red. */
+.attention-board .plate-operator .text-destructive {
+  color: color-mix(in srgb, var(--color-destructive) 75%, var(--color-foreground));
+}
+html[data-theme="light"] .attention-board .text-destructive {
+  color: color-mix(in srgb, var(--color-destructive) 88%, var(--color-foreground));
+}
 
 /* The Attention board: the work column and the rail (22rem to 28rem with the viewport) with a 24px
    gap once the room is wide enough, one column below that and always on phones (left column

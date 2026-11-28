@@ -77,7 +77,8 @@ export function StatusBar({
   const sessionNoun = sessionCount === 1 ? 'session' : 'sessions';
   const sessionSummary = [
     runningCount > 0 ? `${runningCount} running` : null,
-    waitingCount > 0 ? `${waitingCount} waiting on you` : null,
+    // Sessions with replies not yet read. "Waiting on you" is the Attention board's count, a different one.
+    waitingCount > 0 ? `${waitingCount} unread` : null,
     failedCount > 0 ? `${failedCount} failed` : null,
   ].filter(Boolean).join(', ');
   const sessionText = `${sessionCount} ${sessionNoun}${sessionSummary ? `: ${sessionSummary}` : ''}`;
@@ -133,7 +134,7 @@ export function StatusBar({
           {runningCount > 0 && waitingCount > 0 && ', '}
           {waitingCount > 0 && (
             <span className="text-operator-text">
-              <span className="tabular">{waitingCount}</span> waiting on you
+              <span className="tabular">{waitingCount}</span> unread
             </span>
           )}
           {(runningCount > 0 || waitingCount > 0) && failedCount > 0 && ', '}

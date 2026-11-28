@@ -64,7 +64,7 @@ import { ShortcutsPanel } from './ShortcutsPanel';
 import { createComposer, findNavItem, focusNavItem, TriageProvider, type CommandHandler, type ItemCommand, type Triage } from './triage';
 import { KeyHint } from './KeyHint';
 import { useBoardKeys } from './useBoardKeys';
-import { Clocked } from './textBits';
+import { Clocked, DotRow } from './textBits';
 import { AskBox, type AskTarget, type ReplyConfig } from './AttentionReply';
 import { TEXT_BUTTON, variantClass } from './actionStyles';
 import type { ItemView } from './itemPresentation';
@@ -1211,6 +1211,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     );
     const items = finishedItems.filter((item) => !listed(item));
     const count = items.length;
+    // Beside Done, an empty section would read "Nothing new" under a list of finished work.
+    if (done && count === 0 && brief.seen.finished.length === 0 && !hasNotes(boardSources, 'finished')) return null;
     return (
       <section aria-labelledby="attention-since" className="flex min-w-0 flex-col gap-2">
         <div className={cn('flex flex-wrap items-center gap-x-3 border-b border-border', compact ? 'min-h-[2.933rem] px-4' : 'min-h-7')}>
@@ -1374,21 +1376,27 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       data-testid="attention-headline"
       tabIndex={-1}
       aria-label={headlineText}
-      className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground outline-none [text-wrap:balance]"
+      className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground outline-none"
     >
-      {/* Each count stays whole; the line breaks between counts, never inside one. */}
-      {headlineLead}
-      {parts.length > 0 ? parts.map((part, index) => (
-        <span key={part.word}>
-          {(index > 0 || headlineLead) && <span aria-hidden="true" className="px-1.5 font-normal text-muted-foreground">{'· '}</span>}
-          <span className={cn('whitespace-nowrap', part.tone === 'quiet' && 'font-normal text-muted-foreground')}>
-            <span className={cn('font-mono tabular', part.tone === 'error' ? 'text-destructive' : part.tone === 'operator' ? 'text-operator-text' : part.tone === 'live' ? 'text-live-text' : 'text-muted-foreground')}>
-              {part.n}
-            </span>
-            {` ${part.word}`}
-          </span>
-        </span>
-      )) : !headlineLead && headlineText}
+      {/* Each count stays whole; the line breaks between counts, never inside one or beside a dot. */}
+      {parts.length > 0 ? (
+        <DotRow
+          items={[
+            ...(headlineLead ? [{ key: 'lead', node: headlineLead }] : []),
+            ...parts.map((part) => ({
+              key: part.word,
+              node: (
+                <span className={cn(part.tone === 'quiet' && 'font-normal text-muted-foreground')}>
+                  <span className={cn('font-mono tabular', part.tone === 'error' ? 'text-destructive' : part.tone === 'operator' ? 'text-operator-text' : part.tone === 'live' ? 'text-live-text' : 'text-muted-foreground')}>
+                    {part.n}
+                  </span>
+                  {` ${part.word}`}
+                </span>
+              ),
+            })),
+          ]}
+        />
+      ) : headlineLead ?? headlineText}
     </h1>
   );
   const handled = deferred.handled();

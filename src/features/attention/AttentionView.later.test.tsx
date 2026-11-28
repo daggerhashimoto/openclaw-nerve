@@ -641,8 +641,12 @@ describe('the phone first screen', () => {
     const sections = within(now).getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
     expect(sections.slice(0, 4)).toEqual(['Failing', 'Waiting on you', 'Agents', 'Since you looked']);
     // The heading wraps between counts, never inside one.
-    const counts = [...heading().querySelectorAll('.whitespace-nowrap')].map((node) => node.textContent);
+    // Each count carries its dot in front, hidden from assistive tech and clipped at a line start.
+    const counts = [...heading().querySelectorAll('.whitespace-nowrap')].map((node) => node.textContent?.replace(/^·/, ''));
     expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working']);
+    for (const node of heading().querySelectorAll('.whitespace-nowrap')) {
+      expect(node.firstElementChild).toHaveAttribute('aria-hidden', 'true');
+    }
   });
 
   it('a facade row is one line on a phone: name, the last six hours, and the words only while the agent works', async () => {

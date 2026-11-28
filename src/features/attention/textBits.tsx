@@ -1,6 +1,6 @@
 /** Small text pieces shared by the board's rows, the plate and the Today digest. */
 
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { nameHueStyle } from '@/lib/agentColors';
 import { cn } from '@/lib/utils';
 
@@ -37,4 +37,25 @@ export function ReasonText({ text, ownerName, hue }: { text: string; ownerName?:
 /** Arrived since the board was ranked. Quiet mono: cantaloupe is for what waits on the operator. */
 export function NewTag() {
   return <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground">New</span>;
+}
+
+/**
+ * Counts in a row that wraps between items, never inside one, with a dot between them. Each
+ * item carries its dot in front, and the row sits one dot's width to the left behind a sideways
+ * clip, so whichever item starts a line hides its dot: no line starts or ends on a dot. The
+ * clip keeps a few pixels to the left so a focus ring on the first item still shows.
+ */
+export function DotRow({ items, className }: { items: { key: string; node: ReactNode }[]; className?: string }) {
+  return (
+    <span className={cn('-ml-1 block overflow-x-clip pl-1', className)}>
+      <span className="-ml-[1.5em] flex flex-wrap items-baseline">
+        {items.map(({ key, node }) => (
+          <span key={key} className="inline-flex items-baseline whitespace-nowrap">
+            <span aria-hidden="true" className="inline-block w-[1.5em] shrink-0 text-center font-normal text-muted-foreground">·</span>
+            {node}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
 }

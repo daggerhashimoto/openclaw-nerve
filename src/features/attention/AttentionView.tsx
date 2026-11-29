@@ -1469,11 +1469,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // One board by light at the desk: the day, the facade, then the work column and the rail.
   const deskBoard = (today: TodayParts) => (
     <>
-      {/* The day paragraph's lines are kept (about three at its measure) whether it is loading,
-          being written or gives way to the since-you-looked line, so the facade and the lanes
-          below never move between loads. A summary that answered with nothing gives them back. */}
+      {/* The day paragraph's lines are kept whether it is loading, being written or gives way to
+          the since-you-looked line, so the facade and the lanes below never move between loads:
+          four at its measure, as two sentences of up to 45 words take three or four. A summary
+          that answered with nothing gives them back. */}
       {(sinceEl || !today.noParagraph) && (
-        <div data-testid="attention-day-slot" className="min-h-[calc(3*1.625rem+1.25rem)] pb-5">
+        <div data-testid="attention-day-slot" className="min-h-[calc(4*1.625rem+1.25rem)] pb-5">
           {sinceEl || today.paragraph}
         </div>
       )}

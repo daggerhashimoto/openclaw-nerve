@@ -82,11 +82,23 @@ describe('mergeActivity', () => {
   });
 });
 
+describe('a run with more calls than the log shows', () => {
+  it('is still using a tool when the call out has dropped off the shown six', () => {
+    const events = [
+      ...Array.from({ length: 7 }, (_, i) => event(i, T0 + i, 'tool', { phase: 'start', name: 'exec', toolCallId: `tc-${i}` })),
+      ...Array.from({ length: 6 }, (_, i) => event(10 + i, T0 + 100 + i, 'tool', { phase: 'result', name: 'exec', toolCallId: `tc-${i + 1}` })),
+    ];
+    const run = readRunReport({ messages: [], inFlightRun: { runId: 'run-1', text: 'Partial', startedAt: T0, events } }).run!;
+    expect(run.activity.map((e) => e.phase)).toEqual(Array(6).fill('completed'));
+    expect(stageOfRun(run)).toBe('tool_use');
+  });
+});
+
 describe('stageOfRun', () => {
   it('is tool use while a call is out, then streaming once text came, else thinking', () => {
     const run = readRunReport(capture).run!;
     expect(stageOfRun(run)).toBe('tool_use');
-    expect(stageOfRun({ ...run, activity: [], text: 'Hello' })).toBe('streaming');
-    expect(stageOfRun({ ...run, activity: [] })).toBe('thinking');
+    expect(stageOfRun({ ...run, activity: [], toolRunning: false, text: 'Hello' })).toBe('streaming');
+    expect(stageOfRun({ ...run, activity: [], toolRunning: false })).toBe('thinking');
   });
 });

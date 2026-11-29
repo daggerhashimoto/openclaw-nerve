@@ -129,6 +129,11 @@ export function useChatStreaming() {
     thinkingRunIdRef.current = runId;
   }, []);
 
+  /** Carry a run's thinking clock over to the id its live frames use, without restarting it. */
+  const rebindThinking = useCallback((fromRunId: string, toRunId: string) => {
+    if (thinkingRunIdRef.current === fromRunId) thinkingRunIdRef.current = toRunId;
+  }, []);
+
   /** Capture thinking duration on first delta. Returns the duration if captured. */
   const captureThinkingDuration = useCallback(() => {
     if (thinkingStartRef.current) {
@@ -197,6 +202,7 @@ export function useChatStreaming() {
 
     // Thinking
     startThinking,
+    rebindThinking,
     captureThinkingDuration,
     getThinkingDuration,
     resetThinking,
@@ -219,6 +225,7 @@ export function useChatStreaming() {
     addActivityEntry,
     completeActivityEntry,
     startThinking,
+    rebindThinking,
     captureThinkingDuration,
     getThinkingDuration,
     resetThinking,

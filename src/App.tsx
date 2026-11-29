@@ -48,7 +48,7 @@ import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig } from '@/feat
 import { FileTreePanel, TabbedContentArea, useOpenFiles, type FileTreeChangeEvent } from '@/features/file-browser';
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
 import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/features/beads';
-import { isImageFile } from '@/features/file-browser/utils/fileTypes';
+import { isRawAssetFile } from '@/features/file-browser/utils/fileTypes';
 import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
 import { getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
@@ -628,7 +628,7 @@ export default function App({ onLogout }: AppProps) {
     setFileBrowserCollapsed(false);
     setRevealRequest({ id: Date.now(), path: data.path, kind: data.type, agentId: workspaceAgentId });
 
-    if (data.type === 'file' && (!data.binary || isImageFile(data.path))) {
+    if (data.type === 'file' && (!data.binary || isRawAssetFile(data.path))) {
       await openFile(data.path);
     }
   }, [openFile, setFileBrowserCollapsed, workspaceAgentId]);

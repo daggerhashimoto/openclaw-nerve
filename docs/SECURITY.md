@@ -166,6 +166,7 @@ What the external sources are for:
 - **Google Fonts** (`style-src`, `font-src`): the UI fonts load from Google Fonts.
 - **`https://www.google.com`** (`frame-src`): inline Google Maps embeds (see [Embedded content](#embedded-content)).
 - **`'self'` in `frame-src`**: the file browser's PDF viewer frames `/api/files/raw`.
+- **`'self'` in `media-src`**: the file browser's video and audio players stream `/api/files/raw`. `blob:` is for TTS playback.
 
 `img-src` allows no remote hosts, so remote images do not load directly; gateway-hosted chat images go through `/api/chat-media`.
 
@@ -276,7 +277,7 @@ The real paths of these prefixes are allowed too (for example `/private/tmp` on 
 - Paths that start with `..` or are absolute are rejected. `/api/files/resolve` also accepts `/workspace/...` and absolute paths under the workspace root, and converts them to relative paths first.
 - Every path segment is checked against the exclusions: `node_modules`, `.git`, `dist`, `build`, `server-dist`, `certs`, `.env` and `.env.*`, `agent-log.json`, and `*.log`. **With `FILE_BROWSER_ROOT` set, there are no exclusions**, so `.env` files and other secrets under that root can be read and edited.
 - The resolved path must stay inside the root, and its real path must stay inside the root's real path. For new files, the nearest existing parent is checked.
-- Text reads and writes are capped at 1 MB. `raw` serves images up to 10 MB and PDFs up to 50 MB. SVG responses carry a sandboxing `Content-Security-Policy` (`sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:`).
+- Text reads and writes are capped at 1 MB. `raw` serves images up to 10 MB and PDFs up to 50 MB, and video and audio with no cap, streamed in byte ranges. SVG responses carry a sandboxing `Content-Security-Policy` (`sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:`).
 - When the workspace is remote, `resolve` returns 501, `raw` returns 404, and the mutation routes return 501.
 
 ### Upload references (`POST /api/upload-reference/resolve`)
@@ -398,7 +399,7 @@ If the gateway rejects the device (`device token mismatch`, `device signature in
 | Memory section content | 50,000 characters | Zod |
 | Workspace file (`PUT /api/workspace/:key`) | 100,000 characters | Route check |
 | File browser read and write | 1 MB | Route check |
-| File browser `raw` | 10 MB (images), 50 MB (PDF) | Route check |
+| File browser `raw` | 10 MB (images), 50 MB (PDF), none (video, audio) | Route check |
 
 Exceeding the global limit returns **413 Request body too large**.
 

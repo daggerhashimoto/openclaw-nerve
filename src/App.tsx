@@ -37,6 +37,8 @@ import type { TTSProvider } from '@/features/tts/useTTS';
 import type { ViewMode } from '@/features/command-palette/commands';
 import { ResizablePanels } from '@/components/ResizablePanels';
 import { Pane } from '@/components/ui/Pane';
+import { UpdateNotice } from '@/pwa/UpdateNotice';
+import { PushSubscriptionSync } from '@/push/PushSubscriptionSync';
 import { getContextLimit } from '@/lib/constants';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { fleetCounts, fleetPane, sessionPaneState } from '@/lib/paneState';
@@ -55,10 +57,22 @@ import { consumeIntroFlag } from '@/features/attention/attentionStorage';
 import { getInitialViewMode } from '@/features/attention/initialViewMode';
 import type { TabId } from '@/features/workspace/WorkspaceTabs';
 import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/features/beads';
-import { isImageFile } from '@/features/file-browser/utils/fileTypes';
-import { buildAgentRootSessionKey, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
+import { isRawAssetFile } from '@/features/file-browser/utils/fileTypes';
+import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
 import { getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
+import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
+import { IncomingCallSheet } from '@/features/calls/IncomingCallSheet';
+import { MissedCallsButton, type AgentIdentity } from '@/features/calls/MissedCallsButton';
+import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
+import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls/opening';
+import { primeCallAudio } from '@/features/calls/tones';
+import type { CallRequest } from '@/features/calls/types';
+import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { QuestionDock } from '@/features/questions/QuestionDock';
+import { withQuestionSummaries } from '@/features/questions/questionSummaryRows';
+import { pendingForSession, resolvedForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
+import type { ImageAttachment, OutgoingUploadPayload } from '@/features/chat/types';
 
 // Lazy-loaded features (not needed in initial bundle)
 const SettingsDrawer = lazy(() => import('@/features/settings/SettingsDrawer').then(m => ({ default: m.SettingsDrawer })));
@@ -70,6 +84,7 @@ const WorkspacePanel = lazy(() => import('@/features/workspace/WorkspacePanel').
 
 // Lazy-loaded view modes
 const KanbanPanel = lazy(() => import('@/features/kanban/KanbanPanel').then(m => ({ default: m.KanbanPanel })));
+const VoiceCallOverlay = lazy(() => import('@/features/voice-call/VoiceCallOverlay').then(m => ({ default: m.VoiceCallOverlay })));
 
 interface AppProps {
   onLogout?: () => void;
@@ -116,6 +131,8 @@ function nextOpenRequestNonce(): number {
   return lastOpenRequestNonce;
 }
 
+const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
+
 export default function App({ onLogout }: AppProps) {
   // Gateway state
   const {
@@ -133,18 +150,48 @@ export default function App({ onLogout }: AppProps) {
   // Chat state
   const {
     messages, isGenerating, stream, processingStage,
-    lastEventTimestamp, activityLog, currentToolDescription,
+    lastEventTimestamp, runStartedAt, activityLog, currentToolDescription,
     lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
-    loadMore, hasMore, historyLoaded,
+    loadMore, hasMore, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
+
+  // OpenClaw ask_user questions: the dock above the composer, summaries in the transcript,
+  // and the agents column lit for every session whose agent waits on an answer.
+  const questions = useQuestionsContext();
+  const questionState = questions?.state;
+  const awaitingSessions = useMemo(
+    () => (questionState ? sessionsAwaitingAnswer(questionState) : NO_AWAITING_SESSIONS),
+    [questionState],
+  );
+  const pendingQuestions = useMemo(
+    () => (questionState ? pendingForSession(questionState, currentSession) : []),
+    [questionState, currentSession],
+  );
+  const resolvedQuestions = useMemo(
+    () => (questionState ? resolvedForSession(questionState, currentSession) : []),
+    [questionState, currentSession],
+  );
+  const chatMessages = useMemo(
+    () => withQuestionSummaries(messages, resolvedQuestions),
+    [messages, resolvedQuestions],
+  );
+  // While a question waits, a message typed into the composer is the operator's answer:
+  // it goes into the dock to check and submit, never to a chat.send the gateway would reject.
+  const routeComposerMessage = questions?.routeComposerMessage;
+  const handleChatSend = useCallback((text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => {
+    const typed = text.startsWith('[voice] ') ? text.slice('[voice] '.length) : text;
+    const plain = typed.trim() && !images?.length && !uploadPayload && !typed.trim().startsWith('/');
+    if (plain && routeComposerMessage?.(currentSession, typed)) return;
+    return handleSend(text, images, uploadPayload);
+  }, [routeComposerMessage, currentSession, handleSend]);
 
   // The fleet by agent for the top bar's words and its pane; while the Attention view is on
   // screen it gives the counts its heading shows, so the two read the same.
   const agentFleet = useMemo(
-    () => fleetCounts({ sessions, busyState, unreadSessions, agentStatus, generating: isGenerating, currentSessionKey: currentSession }),
-    [sessions, busyState, unreadSessions, agentStatus, isGenerating, currentSession],
+    () => fleetCounts({ sessions, busyState, unreadSessions, agentStatus, awaitingSessions, generating: isGenerating, currentSessionKey: currentSession }),
+    [sessions, busyState, unreadSessions, agentStatus, awaitingSessions, isGenerating, currentSession],
   );
   const boardFleet = useBoardFleet();
   const shellFleet = boardFleet ?? agentFleet;
@@ -165,6 +212,76 @@ export default function App({ onLogout }: AppProps) {
   const currentAgentHue = currentRootAgentId
     ? shadeFor(hueFor(currentRootAgentId), isSubagentSessionKey(currentSession) ? 1 : 0)
     : undefined;
+
+  // A call targets the agent's own main session, so speech, transcripts and
+  // consult work land in the same conversation the agent uses everywhere else.
+  const [voiceCallTarget, setVoiceCallTarget] = useState<VoiceCallTarget | null>(null);
+  // The missed-calls panel closes on Escape; while it is open the chat shortcuts leave Escape to it.
+  const [missedPanelOpen, setMissedPanelOpen] = useState(false);
+  const handleCallAgent = useCallback(() => {
+    if (!currentRootAgentId) return;
+    const rootKey = `agent:${currentRootAgentId}:main`;
+    const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
+    const callName = rootSession
+      ? getAgentDisplayName(rootSession, currentRootAgentId, agentName)
+      : chatRoomNames.agentName || agentName || currentRootAgentId;
+    setVoiceCallTarget({
+      sessionKey: rootKey,
+      agentId: currentRootAgentId,
+      agentName: callName,
+      agentHue: hueFor(currentRootAgentId),
+    });
+  }, [agentName, chatRoomNames.agentName, currentRootAgentId, hueFor, sessions]);
+  const closeVoiceCall = useCallback(() => setVoiceCallTarget(null), []);
+
+  // ── Agent → operator calls ──
+  // Name and hue for any agent that calls, from its main session when known.
+  const describeCallingAgent = useCallback((agentId: string): AgentIdentity => {
+    const rootKey = `agent:${agentId}:main`;
+    const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
+    return {
+      name: getAgentDisplayName(rootSession, agentId, agentName),
+      hue: hueFor(agentId),
+    };
+  }, [agentName, hueFor, sessions]);
+
+  const startCallForRequest = useCallback((request: CallRequest, mode: 'answer' | 'call-back') => {
+    const identity = describeCallingAgent(request.agentId);
+    setVoiceCallTarget({
+      sessionKey: request.sessionKey,
+      agentId: request.agentId,
+      agentName: identity.name,
+      agentHue: identity.hue,
+      direction: mode === 'answer' ? 'incoming' : 'outgoing',
+      openingContext: mode === 'answer'
+        ? buildIncomingCallOpening(request.reason)
+        : buildCallBackOpening(request.reason),
+      callRequestId: request.id,
+    });
+  }, [describeCallingAgent]);
+
+  const handleIncomingAnswered = useCallback((request: CallRequest) => {
+    startCallForRequest(request, 'answer');
+  }, [startCallForRequest]);
+
+  const incomingCalls = useIncomingCalls({ onAnswered: handleIncomingAnswered });
+  const { dismissMissed } = incomingCalls;
+  const handleCallBack = useCallback((request: CallRequest) => {
+    startCallForRequest(request, 'call-back');
+    void dismissMissed(request.id);
+  }, [dismissMissed, startCallForRequest]);
+  const incomingCall = incomingCalls.incoming;
+  const incomingRinging = incomingCall?.request.state === 'ringing' && !incomingCall.notice;
+  const incomingCaller = incomingCall ? describeCallingAgent(incomingCall.request.agentId) : null;
+  const describeMissedCaller = useCallback(
+    (request: CallRequest) => describeCallingAgent(request.agentId),
+    [describeCallingAgent],
+  );
+
+  // Browsers keep audio locked until a gesture; unlock it early so a call can ring.
+  useEffect(() => {
+    primeCallAudio();
+  }, []);
 
   // Settings state
   const {
@@ -355,6 +472,7 @@ export default function App({ onLogout }: AppProps) {
   const { memories, memoriesLoading, tokenData, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
+    onServerEvent: incomingCalls.handleServerEvent,
   });
 
   // UI state
@@ -588,7 +706,7 @@ export default function App({ onLogout }: AppProps) {
     setFileBrowserCollapsed(false);
     setRevealRequest({ id: Date.now(), path: data.path, kind: data.type, agentId: workspaceAgentId });
 
-    if (data.type === 'file' && (!data.binary || isImageFile(data.path))) {
+    if (data.type === 'file' && (!data.binary || isRawAssetFile(data.path))) {
       await openFile(data.path);
     }
   }, [openFile, setFileBrowserCollapsed, workspaceAgentId]);
@@ -659,7 +777,12 @@ export default function App({ onLogout }: AppProps) {
     { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
     { key: 'f', meta: true, handler: toggleSearch, skipInEditor: true },  // Cmd+F → chat search (yields to CodeMirror search in editor)
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
-    { key: 'Escape', handler: handleEscape, skipInEditor: true },
+    // While a voice call is open, a call is ringing or the missed-calls panel
+    // is open, Escape belongs to that surface. This hook listens in the capture
+    // phase and stops propagation, so leaving the key registered would swallow
+    // it before the overlay can end the call, the ringing sheet can silence the
+    // ringer or the panel can close (and it would abort a reply behind the panel).
+    ...(voiceCallTarget || incomingRinging || missedPanelOpen ? [] : [{ key: 'Escape', handler: handleEscape, skipInEditor: true }]),
   ]);
 
   // Get current session's context usage for StatusBar
@@ -992,18 +1115,20 @@ export default function App({ onLogout }: AppProps) {
       onOpenBeadId={openBeadId}
       pathLinkPrefixes={chatPathLinkPrefixes}
       pathLinkAliases={chatPathLinkAliases}
+      visible={viewMode !== 'kanban'}
       chatPanel={
         <PanelErrorBoundary name="Chat">
           <ChatPanel
             ref={chatPanelRef}
             id="main-chat"
-            messages={messages}
-            onSend={handleSend}
+            messages={chatMessages}
+            onSend={handleChatSend}
             onAbort={handleAbort}
             isGenerating={isGenerating}
             stream={stream}
             processingStage={processingStage}
             lastEventTimestamp={lastEventTimestamp}
+            runStartedAt={runStartedAt}
             currentToolDescription={currentToolDescription}
             activityLog={activityLog}
             onWakeWordState={handleWakeWordState}
@@ -1016,6 +1141,7 @@ export default function App({ onLogout }: AppProps) {
             loadMore={loadMore}
             hasMore={hasMore}
             historyLoaded={historyLoaded}
+            roomKey={currentSession}
             performanceMode={performanceMode}
             onToggleFileBrowser={isCompactLayout ? handleToggleFileBrowser : fileBrowserCollapsed ? handleToggleFileBrowser : undefined}
             isFileBrowserCollapsed={fileBrowserCollapsed}
@@ -1027,6 +1153,26 @@ export default function App({ onLogout }: AppProps) {
             onOpenBeadId={openBeadId}
             showCommandPaletteButton={commandPaletteButtonVisible && !paletteOpen && !settingsOpen && viewMode === 'chat'}
             onOpenCommandPalette={handleOpenPalette}
+            onCall={currentRootAgentId ? handleCallAgent : undefined}
+            questionDock={questions && pendingQuestions.length > 0 ? (
+              <QuestionDock
+                prompts={pendingQuestions}
+                drafts={questions.state.drafts}
+                steps={questions.state.steps}
+                submitting={questions.state.submitting}
+                errors={questions.state.errors}
+                notices={questions.state.notices}
+                onToggleOption={questions.toggleOption}
+                onFreeText={questions.setFreeText}
+                onStep={questions.setStep}
+                onSubmit={questions.submit}
+                onSkip={questions.skip}
+                onDismissNotice={questions.dismissNotice}
+                agentName={chatRoomNames.agentName}
+                agentHue={currentAgentHue}
+                disabled={connectionState !== 'connected'}
+              />
+            ) : undefined}
           />
         </PanelErrorBoundary>
       }
@@ -1043,9 +1189,11 @@ export default function App({ onLogout }: AppProps) {
               sessions={sessions}
               currentSession={currentSession}
               busyState={busyState}
+              awaitingSessions={awaitingSessions}
               agentStatus={agentStatus}
               unreadSessions={unreadSessions}
               onSelect={onSelect}
+              onPrefetch={prefetchHistory}
               onRefresh={refreshSessions}
               onDelete={deleteSession}
               onRemoveAgent={handleRemoveAgent}
@@ -1083,9 +1231,11 @@ export default function App({ onLogout }: AppProps) {
           sessions={sessions}
           currentSession={currentSession}
           busyState={busyState}
+          awaitingSessions={awaitingSessions}
           agentStatus={agentStatus}
           unreadSessions={unreadSessions}
           onSelect={handleSessionChange}
+          onPrefetch={prefetchHistory}
           onRefresh={refreshSessions}
           onDelete={deleteSession}
           onRemoveAgent={handleRemoveAgent}
@@ -1152,6 +1302,9 @@ export default function App({ onLogout }: AppProps) {
       >
         Skip to chat
       </a>
+      {/* Service worker update: prompt, never an automatic reload (docs/PWA.md). */}
+      <UpdateNotice />
+      <PushSubscriptionSync />
       <ConnectDialog
         open={dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting'}
         onConnect={handleConnect}
@@ -1212,6 +1365,17 @@ export default function App({ onLogout }: AppProps) {
           performanceMode={performanceMode}
           activity={shellActivity}
           fleet={shellFleet}
+          extraActions={
+            <MissedCallsButton
+              missed={incomingCalls.missed}
+              unseenMissed={incomingCalls.unseenMissed}
+              describeAgent={describeMissedCaller}
+              onOpen={() => { void incomingCalls.markMissedSeen(); }}
+              onCallBack={handleCallBack}
+              onDismiss={(id) => { void incomingCalls.dismissMissed(id); }}
+              onOpenChange={setMissedPanelOpen}
+            />
+          }
           openPanelRequest={topBarPanelRequest}
         />
       )}
@@ -1446,6 +1610,27 @@ export default function App({ onLogout }: AppProps) {
         onOpenChange={setSpawnDialogOpen}
         onSpawn={handleSpawnSession}
       />
+
+      {incomingCall && incomingCaller && (
+        <IncomingCallSheet
+          key={incomingCall.request.id}
+          view={incomingCall}
+          agentName={incomingCaller.name}
+          agentHue={incomingCaller.hue}
+          onAnswer={() => { void incomingCalls.answer(incomingCall.request.id); }}
+          onDecline={() => { void incomingCalls.decline(incomingCall.request.id); }}
+        />
+      )}
+
+      {voiceCallTarget && (
+        <Suspense fallback={null}>
+          <VoiceCallOverlay
+            key={`${voiceCallTarget.sessionKey}:${voiceCallTarget.callRequestId ?? 'dial'}`}
+            target={voiceCallTarget}
+            onClose={closeVoiceCall}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

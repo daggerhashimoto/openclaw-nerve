@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Session } from '@/types';
 import { getSessionKey } from '@/types';
 import {
+  getAgentDisplayName,
   buildAgentRootSessionKey,
   extractIdentityName,
   getAgentRegistrationName,
@@ -12,11 +13,32 @@ import {
   getSessionDisplayLabel,
   getTopLevelAgentSessions,
   inferParentSessionKey,
+  isFrameOfRoom,
   isRootChildSession,
   isTopLevelAgentSessionKey,
   pickDefaultSessionKey,
   resolveParentSessionKey,
 } from './sessionKeys';
+
+describe('isFrameOfRoom', () => {
+  const CRON = 'agent:linus:cron:job-1';
+  it('takes a frame of the room itself', () => {
+    expect(isFrameOfRoom(CRON, CRON)).toBe(true);
+    expect(isFrameOfRoom('agent:main:main', 'agent:main:main')).toBe(true);
+  });
+
+  it("takes an isolated cron run's frames into its cron's room", () => {
+    expect(isFrameOfRoom(`${CRON}:run:sess-1`, CRON)).toBe(true);
+    // A room opened on the run's own key matches it exactly.
+    expect(isFrameOfRoom(`${CRON}:run:sess-1`, `${CRON}:run:sess-1`)).toBe(true);
+  });
+
+  it("keeps out another cron's run, the agent's main room and missing keys", () => {
+    expect(isFrameOfRoom('agent:linus:cron:job-2:run:sess-1', CRON)).toBe(false);
+    expect(isFrameOfRoom(`${CRON}:run:sess-1`, 'agent:linus:main')).toBe(false);
+    expect(isFrameOfRoom(undefined, CRON)).toBe(false);
+  });
+});
 
 describe('getSessionAgentId', () => {
   it('reads the agent from any agent-scoped key, also kinds getRootAgentId does not know', () => {
@@ -273,5 +295,23 @@ describe('getChatRoomNames', () => {
     const crossSpawn = [...sessions, session('agent:ops:subagent:x', { label: 'Ops helper', parentSessionKey: 'agent:main:main' })];
 
     expect(getChatRoomNames('agent:ops:subagent:x', crossSpawn, 'Jen')).toEqual({ agentId: 'ops', agentName: 'Ops helper' });
+  });
+});
+
+describe('getAgentDisplayName', () => {
+  const main = { sessionKey: 'agent:main:main', key: 'agent:main:main', identityName: 'Kim', label: 'main' } as unknown as Session;
+  const tuna = { sessionKey: 'agent:lifestyle:main', key: 'agent:lifestyle:main', identityName: 'Tuna' } as unknown as Session;
+
+  it('names the agent by its identity, without the session suffix', () => {
+    expect(getAgentDisplayName(main, 'main', 'Agent')).toBe('Kim');
+    expect(getAgentDisplayName(tuna, 'lifestyle')).toBe('Tuna');
+  });
+
+  it('falls back to the configured name for main and to the id for others', () => {
+    expect(getAgentDisplayName(undefined, 'main', 'Kim')).toBe('Kim');
+    expect(getAgentDisplayName(undefined, 'main', '')).toBe('Agent');
+    expect(getAgentDisplayName(undefined, 'linus')).toBe('Linus');
+    const placeholder = { sessionKey: 'agent:ops:main', key: 'agent:ops:main', identityName: 'Agent' } as unknown as Session;
+    expect(getAgentDisplayName(placeholder, 'ops')).toBe('Ops');
   });
 });

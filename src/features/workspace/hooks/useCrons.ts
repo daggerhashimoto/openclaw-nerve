@@ -27,8 +27,10 @@ export interface CronJob {
   model?: string;
   sessionTarget?: 'main' | 'isolated';
   sessionKey?: string;
-  /** The agent the job runs as, when the gateway says. */
+  /** The agent the gateway runs the job under, when the job names one. An edit keeps it. */
   agentId?: string;
+  /** The agent the job actually runs as, when the gateway says (its own agent or the default). */
+  effectiveAgentId?: string;
   // Delivery
   delivery?: CronDelivery;
   // State
@@ -78,7 +80,11 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
       typeof j.sessionKey === 'string' && j.sessionKey.trim().length > 0
         ? j.sessionKey
         : undefined,
-    agentId: [j.effectiveAgentId, j.agentId].find((id): id is string => typeof id === 'string' && id.trim().length > 0),
+    agentId:
+      typeof j.agentId === 'string' && j.agentId.trim().length > 0
+        ? j.agentId
+        : undefined,
+    effectiveAgentId: [j.effectiveAgentId, j.agentId].find((id): id is string => typeof id === 'string' && id.trim().length > 0),
     // Delivery
     delivery: delivery?.mode ? delivery : undefined,
     // State
@@ -150,8 +156,15 @@ export function useCrons() {
   const runJob = useCallback(async (id: string) => {
     try {
       const res = await fetch(`/api/crons/${encodeURIComponent(id)}/run`, { method: 'POST' });
-      const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; ran?: boolean; reason?: string; error?: string } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to run');
+      // The gateway can decline to start a run (ok with ran: false). No new run
+      // began, so leave lastRun alone and tell the user why.
+      if (data.ran === false) {
+        throw new Error(data.reason === 'already-running'
+          ? 'This job is already running.'
+          : `The job was not started${data.reason ? ` (${data.reason})` : ''}.`);
+      }
       const nowIso = new Date().toISOString();
       setJobs(prev => prev.map(job => (
         job.id === id

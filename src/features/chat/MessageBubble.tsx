@@ -11,6 +11,7 @@ import { SearchHighlight } from './components/SearchHighlight';
 import { decodeHtmlEntities } from '@/lib/formatting';
 import type { ChatMsg } from './types';
 import type { BeadLinkTarget } from '@/features/beads';
+import { QuestionSummary } from '@/features/questions/QuestionSummary';
 
 // Lazy-load markdown renderer (includes highlight.js)
 const MarkdownRenderer = lazy(() => import('@/features/markdown/MarkdownRenderer').then(m => ({ default: m.MarkdownRenderer })));
@@ -83,6 +84,11 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
       console.warn('Clipboard copy failed', err);
     }
   }, [msg.rawText]);
+
+  // An ended ask_user prompt: each question beside its answer, always open and compact.
+  if (msg.questionSummary) {
+    return <div className={isCurrentMatch ? 'rounded-[3px] ring-1 ring-operator/60 ring-offset-4 ring-offset-background' : undefined}><QuestionSummary prompt={msg.questionSummary} searchQuery={searchQuery} /></div>;
+  }
 
   // System notification strip (subagent/cron completions): collapsible, not a full message.
   // It starts folded (ChatPanel's isCollapsedByDefault), and search opens it like any row.
@@ -441,6 +447,7 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   
   // System notification fields
   if (prev.msg.isSystemNotification !== next.msg.isSystemNotification) return false;
+  if (prev.msg.questionSummary !== next.msg.questionSummary) return false;
   if (prev.msg.plainText !== next.msg.plainText) return false;
   if (prev.msg.systemLabel !== next.msg.systemLabel) return false;
   

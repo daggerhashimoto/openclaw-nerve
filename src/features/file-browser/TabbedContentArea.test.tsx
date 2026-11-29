@@ -23,6 +23,15 @@ vi.mock('./ImageViewer', () => ({
   ImageViewer: () => <div data-testid="image-viewer" />,
 }));
 
+const mediaViewerSpy = vi.fn();
+
+vi.mock('./MediaViewer', () => ({
+  MediaViewer: (props: { file: OpenFile; agentId: string; active: boolean }) => {
+    mediaViewerSpy(props);
+    return <div data-testid="media-viewer">{props.file.path}</div>;
+  },
+}));
+
 vi.mock('./FileEditor', () => ({
   default: () => <div data-testid="file-editor" />,
 }));
@@ -118,5 +127,50 @@ describe('TabbedContentArea', () => {
     expect(props.onOpenWorkspacePath).toBe(onOpenWorkspacePath);
     expect(props.pathLinkPrefixes).toEqual(['/workspace/', '~/workspace/']);
     expect(props.pathLinkAliases).toEqual({ 'docs/': '/workspace/docs/' });
+  });
+
+  it('plays video and audio tabs in the media viewer, which knows whether its tab is showing', () => {
+    const media = (path: string): OpenFile => ({ ...file, path, name: path, content: '', savedContent: '' });
+
+    const { getAllByTestId } = render(
+      <TabbedContentArea
+        activeTab="clip.mp4"
+        openFiles={[media('clip.mp4'), media('memo.m4a')]}
+        workspaceAgentId="agent-1"
+        onSelectTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        onContentChange={vi.fn()}
+        onSaveFile={vi.fn()}
+        onRetryFile={vi.fn()}
+        chatPanel={<div>chat</div>}
+      />,
+    );
+
+    expect(getAllByTestId('media-viewer').map((node) => node.textContent)).toEqual(['clip.mp4', 'memo.m4a']);
+    const lastProps = (path: string) => mediaViewerSpy.mock.calls.filter(([props]) => props.file.path === path).at(-1)?.[0];
+    expect(lastProps('clip.mp4')).toMatchObject({ agentId: 'agent-1', active: true });
+    expect(lastProps('memo.m4a')).toMatchObject({ agentId: 'agent-1', active: false });
+  });
+
+  it('pauses the showing media tab while another view covers the workspace', () => {
+    mediaViewerSpy.mockClear();
+    const clip: OpenFile = { ...file, path: 'clip.mp4', name: 'clip.mp4', content: '', savedContent: '' };
+
+    render(
+      <TabbedContentArea
+        activeTab="clip.mp4"
+        openFiles={[clip]}
+        workspaceAgentId="agent-1"
+        visible={false}
+        onSelectTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        onContentChange={vi.fn()}
+        onSaveFile={vi.fn()}
+        onRetryFile={vi.fn()}
+        chatPanel={<div>chat</div>}
+      />,
+    );
+
+    expect(mediaViewerSpy.mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
   });
 });

@@ -125,6 +125,8 @@ interface TopBarProps {
   fleet?: FleetCounts;
   /** Open a compact-layout panel from outside. Each new `nonce` opens it once, as a tap on its launcher would. */
   openPanelRequest?: { panel: "workspace"; nonce: number } | null;
+  /** Extra controls placed before Settings (for example, missed calls). */
+  extraActions?: ReactNode;
 }
 
 const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
@@ -158,6 +160,7 @@ export function TopBar({
   activity = "off",
   fleet,
   openPanelRequest,
+  extraActions,
 }: TopBarProps) {
   const [activePanel, setActivePanel] = useState<PanelId>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -432,6 +435,8 @@ export function TopBar({
               </span>
             )}
           </button>
+
+          {extraActions}
 
           {/* Settings button */}
           <button

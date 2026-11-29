@@ -121,6 +121,30 @@ export const config = {
   passwordHash: process.env.NERVE_PASSWORD_HASH || '',
   sessionSecret: process.env.NERVE_SESSION_SECRET || '',
   sessionTtlMs: Number(process.env.NERVE_SESSION_TTL || 30 * 24 * 60 * 60 * 1000), // 30 days
+
+  // Agent → operator call requests (see server/lib/call-requests.ts)
+  calls: {
+    /** Bearer token for agent/plugin callers of /api/calls. Unset: only cookie callers. */
+    token: process.env.NERVE_CALLS_TOKEN || '',
+    ringSeconds: parsePositiveIntEnv(process.env.NERVE_CALLS_RING_SECONDS, 45),
+    maxPerHour: parsePositiveIntEnv(process.env.NERVE_CALLS_MAX_PER_HOUR, 3),
+    quietHours: process.env.NERVE_CALLS_QUIET_HOURS ?? '23:00-08:00',
+    timeZone: process.env.NERVE_CALLS_TZ || process.env.TZ || '',
+    dataDir: path.join(process.env.NERVE_DATA_DIR || path.join(os.homedir() || HOME, '.nerve'), 'calls'),
+  },
+
+  // Native Android app push (server/lib/native-push, docs/ANDROID-APP.md).
+  // Off unless NERVE_NATIVE_PUSH=fcm.
+  nativePush: {
+    provider: (process.env.NERVE_NATIVE_PUSH || '').trim().toLowerCase(),
+    fcmServiceAccountFile: process.env.NERVE_FCM_SERVICE_ACCOUNT || '',
+    fcmClientConfigFile: process.env.NERVE_FCM_CLIENT_CONFIG || '',
+    fcmAppId: process.env.NERVE_FCM_APP_ID || '',
+    fcmApiKey: process.env.NERVE_FCM_API_KEY || '',
+    fcmSenderId: process.env.NERVE_FCM_SENDER_ID || '',
+    androidPackage: process.env.NERVE_ANDROID_PACKAGE || 'io.github.daggerhashimoto.nerve',
+    dataDir: path.join(process.env.NERVE_DATA_DIR || path.join(HOME, '.nerve'), 'native'),
+  },
 } as const;
 
 // ─── Typed config mutation ──────────────────────────────────────────────────

@@ -317,4 +317,6 @@ export interface ChatHistoryResponse {
   sessionInfo?: { hasActiveRun?: boolean };
   /** A run still in flight at that moment, when there is one. */
   inFlightRun?: unknown;
+  /** Whether older messages exist beyond this read (OpenClaw 2026.9+). */
+  hasMore?: boolean;
 }

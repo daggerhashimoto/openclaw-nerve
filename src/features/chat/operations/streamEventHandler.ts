@@ -215,9 +215,14 @@ export function extractStreamDelta(
     return null;
   }
 
+  return { text, ...cleanStreamText(text) };
+}
+
+/** Streamed reply text as shown: TTS and chart markers taken out. */
+export function cleanStreamText(text: string): { cleaned: string; ttsText: string | null; charts: ChartData[] } {
   const { cleaned: ttsStripped, ttsText } = extractTTSMarkers(text);
   const { cleaned, charts } = extractChartMarkers(ttsStripped);
-  return { text, cleaned, ttsText, charts };
+  return { cleaned, ttsText, charts };
 }
 
 // ─── Final message extraction ──────────────────────────────────────────────────

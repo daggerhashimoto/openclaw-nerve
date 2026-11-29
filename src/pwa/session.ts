@@ -1,0 +1,86 @@
+/**
+ * Client-side session teardown for sign-out.
+ *
+ * Signing out must not leave the previous operator's text on a shared or
+ * installed device. The worker never caches API responses, so this is
+ * defense in depth: drop every cache on the origin and the local state that
+ * holds conversation text. Device preferences (theme, agent colors) stay.
+ *
+ * The HTTP session cookie is untouched here; `/api/auth/logout` clears it.
+ */
+
+const SENSITIVE_STORAGE_PREFIXES = [
+  'nerve-input-history',
+  'nerve:workspace:',
+] as const;
+
+/**
+ * Keys under a sensitive prefix that hold device preferences, not
+ * conversation text. Everything else under `nerve:workspace:` is
+ * agent-scoped (`nerve:workspace:<agent>:<kind>`) and is cleared.
+ */
+const PRESERVED_STORAGE_KEYS: ReadonlySet<string> = new Set([
+  'nerve:workspace:kanban-visible',
+]);
+
+function getLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes locally persisted conversation state: input history and workspace
+ * drafts. Returns the keys removed, for tests and diagnostics.
+ */
+export function clearLocalSensitiveState(storage: Storage | null = getLocalStorage()): string[] {
+  if (!storage) return [];
+
+  const removed: string[] = [];
+  try {
+    for (let index = storage.length - 1; index >= 0; index -= 1) {
+      const key = storage.key(index);
+      if (!key) continue;
+      const sensitive =
+        !PRESERVED_STORAGE_KEYS.has(key) &&
+        SENSITIVE_STORAGE_PREFIXES.some((prefix) => key === prefix || key.startsWith(prefix));
+      if (sensitive) {
+        storage.removeItem(key);
+        removed.push(key);
+      }
+    }
+  } catch {
+    // Storage can throw in private mode; sign-out continues regardless.
+  }
+  return removed;
+}
+
+/**
+ * Deletes every Cache Storage entry for this origin. The worker creates only
+ * its own caches, and no origin-shared cache should survive a sign-out.
+ */
+export async function clearServiceWorkerCaches(): Promise<string[]> {
+  if (typeof caches === 'undefined') return [];
+
+  const names = await caches.keys();
+  const removed: string[] = [];
+  for (const name of names) {
+    if (await caches.delete(name)) removed.push(name);
+  }
+  return removed;
+}
+
+/** Sign-out cleanup used by `useAuth.logout`. */
+export async function clearClientSessionState(): Promise<void> {
+  clearLocalSensitiveState();
+  try {
+    await clearServiceWorkerCaches();
+  } catch {
+    // A cache API failure must not block sign-out.
+  }
+  // The signed-in UI stays editable while the caches are deleted, so a draft
+  // can land after the first sweep. Sweep again before the login snapshot.
+  clearLocalSensitiveState();
+}

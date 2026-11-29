@@ -28,13 +28,13 @@ Chat, sessions, Crons and Kanban work well. Workspace features do not have full 
 |---|---|---|
 | Chat, session list, live agent status | Full | Needs the `WS_ALLOWED_HOSTS` entry, the gateway origin allowlist and device approval (steps 2 to 5) |
 | Connect without typing a token | Full on the normal path | Nerve injects the token for loopback clients and authenticated sessions. A custom gateway URL still asks for the token |
-| Crons tab | Full | Jobs are listed, created, edited, toggled and deleted, and run history is read, over gateway RPC. Nerve also logs manual runs on the Nerve host, in `~/.openclaw/cron/nerve-manual-runs`. **Run now** on an isolated agent-turn job uses the `sessions_spawn` HTTP tool, so it needs the allowlist entry |
+| Crons tab | Full | Jobs are listed, created, edited, toggled and deleted, and run history is read, over gateway RPC. **Run now** uses `cron.run`, so the gateway scheduler runs the job and no allowlist entry is needed. Nerve still shows manual runs that earlier versions logged on the Nerve host, in `~/.openclaw/cron/nerve-manual-runs` |
 | Kanban | Full with extra config | A task assigned to a worker agent (not `main`) launches over gateway RPC. An unassigned task launches with `sessions_spawn`, and a macOS Nerve host refuses it by default, so assign the task to a worker agent |
 | Config tab: workspace files (`SOUL.md`, `TOOLS.md`, `USER.md`, `AGENTS.md`, `HEARTBEAT.md`, `IDENTITY.md`) | Partial | Read and written through the gateway's agent file API |
 | File browser | Partial | Lists, reads and writes only the top-level files the gateway's agent file API serves (the agent's persona files). Writes need `NERVE_WORKSPACE_REMOTE=true` |
 | Nested directories | Not available | A subdirectory listing comes back empty |
 | Rename, move, trash, restore | Not available | These routes return `501 Not supported for remote workspaces` |
-| Raw image and PDF preview, workspace paths in chat messages | Not available | Raw files return 404 and path lookups return 501, so clicking a path does nothing |
+| Raw image and PDF preview, video and audio playback, workspace paths in chat messages | Not available | Raw files return 404 and path lookups return 501, so clicking a path does nothing |
 | Memory tab | Not available | Shows a "Sandboxed workspace" notice. Manage `MEMORY.md` and the daily files on the gateway host |
 | Skills (in the Config tab) | Reflects the Nerve host | Runs `openclaw skills list --json` on the Nerve host, so it needs the `openclaw` CLI there and shows that install's skills |
 | Model lists (model picker, new session dialog, cron dialog) | Reflect the Nerve host | Read `agents.defaults.model` and `agents.defaults.models` from `~/.openclaw/openclaw.json` on the Nerve host (or `OPENCLAW_CONFIG_PATH`). Without that file the model API answers "Could not read OpenClaw config." and the lists are empty |
@@ -168,7 +168,7 @@ openclaw gateway restart
 
 The loopback pair covers a default install. If you reach Nerve at another origin, add that exact origin too, and set `NERVE_PUBLIC_ORIGIN` to it.
 
-**Tool allowlist.** Nerve calls gateway tools over HTTP (`POST /tools/invoke`). Setup adds `sessions_spawn` to `gateway.tools.allow` for **Run now** on an isolated agent-turn cron and for unassigned Kanban tasks. Crons are otherwise managed over gateway RPC. Nerve also calls `sessions_list`, `session_status`, `sessions_history`, `subagents` and `memory_store` over HTTP; setup does not change the allowlist for those.
+**Tool allowlist.** Nerve calls gateway tools over HTTP (`POST /tools/invoke`). The `sessions_spawn` entry above is for unassigned Kanban tasks. Setup does not add it for a remote gateway, so make that edit on the gateway host yourself. Crons, including **Run now**, are managed over gateway RPC. Nerve also calls `sessions_list`, `session_status`, `sessions_history`, `subagents` and `memory_store` over HTTP, which need no entry.
 
 ### 5. Start Nerve and approve its device
 
@@ -240,9 +240,9 @@ Nerve's device has not been approved on the gateway host.
 
 **Fix:** run `openclaw devices list` and `openclaw devices approve <requestId>` there, then reload the browser.
 
-### Run now or an unassigned Kanban task fails with a tool error
+### An unassigned Kanban task fails with a tool error
 
-The gateway is missing `sessions_spawn` in `gateway.tools.allow`.
+The gateway is missing `sessions_spawn` in `gateway.tools.allow`. The Crons tab's **Run now** does not use this tool.
 
 **Fix:** add the entries from step 4 and restart the gateway.
 

@@ -289,6 +289,40 @@ NERVE_SESSION_SECRET=<output of: openssl rand -hex 32>
 - The gateway token is accepted as the password only while `NERVE_PASSWORD_HASH` is empty.
 - `POST /api/auth/login` is limited to 5 requests per minute per client.
 
+### Push notifications
+
+Web push lets Nerve notify a device when an agent needs the operator, even with the app closed. It works without any configuration: Nerve generates a VAPID keypair on first use and keeps it in `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (mode `600`, directory `700`) next to the device subscriptions in `push/subscriptions.json`. Each device opts in from **Settings → App → Notifications**. Push needs HTTPS (or `localhost`); on iPhone and iPad the app must first be added to the Home Screen. See [PWA](./PWA.md#web-push).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NERVE_VAPID_PUBLIC_KEY` | *(generated)* | VAPID public key, base64url (65 bytes). Set together with `NERVE_VAPID_PRIVATE_KEY` to manage the keypair yourself (for example to share it across hosts). Setting only one of the two is an error, never a fallback to a generated key. |
+| `NERVE_VAPID_PRIVATE_KEY` | *(generated)* | VAPID private key, base64url (32 bytes). Treat it like a password: with it anyone can send notifications to your subscribed devices. |
+| `NERVE_VAPID_SUBJECT` | `NERVE_PUBLIC_ORIGIN` if it is `https://`, else `https://github.com/daggerhashimoto/openclaw-nerve` | The `sub` claim push services use to contact the sender about abuse. An `https:` URL or a `mailto:` address. Nerve never invents an email address; set your own if you want push services to be able to reach you. |
+
+Generate a keypair with `npx web-push generate-vapid-keys`.
+
+**Changing the key.** A subscription is bound to the key it was created with. When the key changes, the server drops subscriptions made under the old key the next time it sends, and each device repairs itself the next time Nerve opens (no prompt). Until then those devices receive nothing.
+
+```bash
+# NERVE_VAPID_PUBLIC_KEY=BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U
+# NERVE_VAPID_PRIVATE_KEY=<private-key>
+# NERVE_VAPID_SUBJECT=mailto:you@example.com
+```
+
+### Agent calls
+
+Agents can ring the operator in Nerve with the `call_operator` tool (see [`integrations/openclaw-call-operator`](../integrations/openclaw-call-operator/README.md)). The ring, the missed-call list and the per-agent rate limit live in `${NERVE_DATA_DIR:-~/.nerve}/calls/requests.json`.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NERVE_CALLS_TOKEN` | *(empty)* | Bearer token the `call_operator` plugin sends. It opens only the agent side of `/api/calls` (place, read, wait, cancel), never answer/decline or the rest of the API. Unset: only token calls are disabled, so agents cannot place calls; the operator's own session still works, including answering, declining and the missed-call list. Generate one with `openssl rand -hex 32`. |
+| `NERVE_CALLS_RING_SECONDS` | `45` | How long a call rings before it is missed (10 to 120). |
+| `NERVE_CALLS_MAX_PER_HOUR` | `3` | Calls one agent may place per rolling hour, all urgencies. |
+| `NERVE_CALLS_QUIET_HOURS` | `23:00-08:00` | Local window (`HH:MM-HH:MM`, may wrap midnight) in which normal calls are refused. `critical` calls still ring. `off` disables it. |
+| `NERVE_CALLS_TZ` | `TZ`, else the server zone | IANA time zone for quiet hours, for example `Europe/Berlin`. |
+
+Only one call rings at a time; a second caller gets `busy`. That is fixed, not configurable.
+
 ### API base URLs
 
 Override these for proxies, self-hosted endpoints or compatible APIs.
@@ -311,7 +345,7 @@ REPLICATE_BASE_URL=https://api.replicate.com/v1
 | `OPENCLAW_BIN` | auto-detected | Path to the `openclaw` binary, used for gateway restart and skills. Without it, Nerve checks next to the running Node binary, Homebrew and system paths, then falls back to `openclaw` on `PATH`. |
 | `CODEX_DIR` | `.codex` | Codex CLI directory, relative to your home directory. Nerve reads `auth.json` and `sessions/` from it for the Codex usage limits display. |
 | `BD_BIN` | auto-detected | Path to the Beads `bd` binary used to show bead details. Without it, Nerve checks `~/.local/bin`, `~/.npm-global/bin`, `~/.volta/bin` and `~/.bun/bin`, then falls back to `bd` on `PATH`. |
-| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`) and the Attention board's thread summaries (`attention/summaries.json`) and Today paragraphs (`attention/day-summary.json`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
+| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`), web push state (`push/`: the generated VAPID keypair and device subscriptions), and the Attention board's thread summaries (`attention/summaries.json`) and Today paragraphs (`attention/day-summary.json`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
 | `NERVE_WORKSPACE_REMOTE` | `false` | Set to `true` to treat agent workspaces as remote: the file and config panels go through gateway RPC instead of the local disk, the Memory panel shows a "Sandboxed workspace" notice instead of its list (manage memories on the gateway host), file watching is off, and binary previews and file mutations (rename, move, trash) are unavailable. Without it, Nerve treats a workspace as remote when its directory does not exist locally. |
 
 ### File paths
@@ -377,6 +411,26 @@ The updater keeps its state in `~/.nerve/updater/`. These paths are not configur
 | `~/.nerve/updater/snapshots/<timestamp>/.env` | `.env` backups (mode `600`) |
 | `~/.nerve/updater/update.lock` | PID lock that prevents concurrent updates |
 
+### Native app push (Android)
+
+Rings the Nerve Android app like a phone call when an agent calls (see [ANDROID-APP.md](ANDROID-APP.md)). Off by default. Needs a free Firebase project; Nerve sends with the FCM HTTP v1 API.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NERVE_NATIVE_PUSH` | *(off)* | `fcm` turns the native push channel on |
+| `NERVE_FCM_SERVICE_ACCOUNT` | *(empty)* | Path to the Firebase service-account key (JSON). A secret: keep it outside the repository with mode `600` |
+| `NERVE_FCM_CLIENT_CONFIG` | *(empty)* | Path to the Android app's `google-services.json`; Nerve reads the app id, API key and sender id from it |
+| `NERVE_FCM_APP_ID`, `NERVE_FCM_API_KEY`, `NERVE_FCM_SENDER_ID` | *(empty)* | The same three values, instead of `NERVE_FCM_CLIENT_CONFIG` |
+| `NERVE_ANDROID_PACKAGE` | `io.github.daggerhashimoto.nerve` | Package name to pick from `google-services.json` |
+
+Registered phones are stored in `${NERVE_DATA_DIR:-~/.nerve}/native/devices.json` (mode `600`). With `NERVE_NATIVE_PUSH` set, Nerve checks the settings at startup and logs a misconfiguration once (also reported by `GET /api/native/config`). Agent calls ring the registered phones; nothing is sent while the variable is unset.
+
+```bash
+NERVE_NATIVE_PUSH=fcm
+NERVE_FCM_SERVICE_ACCOUNT=/home/me/.nerve/native/fcm-service-account.json
+NERVE_FCM_CLIENT_CONFIG=/home/me/.nerve/native/google-services.json
+```
+
 ### Development
 
 | Variable | Description |
@@ -397,7 +451,7 @@ PORT=3081 npm run dev          # frontend on :3080, proxies to :3081
 
 ## In-app settings
 
-The Settings drawer has three sections: **Connection**, **Audio** and **Appearance**. Most settings live in the browser's `localStorage`, so they apply per browser.
+The Settings drawer has four sections: **Connection**, **Audio**, **Appearance** and **App**. Most settings live in the browser's `localStorage`, so they apply per browser.
 
 | Setting | Where | Stored |
 |---------|-------|--------|
@@ -416,6 +470,8 @@ The Settings drawer has three sections: **Connection**, **Audio** and **Appearan
 | UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |
 | Font size, editor font size | Appearance | Browser |
 | Show events, activity log, hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
+| Install app (where the browser offers it) | App | Browser |
+| Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |
 
 Pinned sessions are also stored per browser.
 

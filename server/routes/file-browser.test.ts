@@ -1172,5 +1172,85 @@ describe('file-browser routes', () => {
         expect(res.headers.get('Content-Security-Policy')).toBeNull();
       }
     });
+
+    it('serves video and audio with their media types and byte ranges', async () => {
+      const app = await buildApp();
+      const cases = [
+        ['clip.mp4', 'video/mp4'],
+        ['clip.webm', 'video/webm'],
+        ['clip.mov', 'video/quicktime'],
+        ['song.mp3', 'audio/mpeg'],
+        ['memo.m4a', 'audio/mp4'],
+        ['take.wav', 'audio/wav'],
+      ] as const;
+      for (const [file, mime] of cases) {
+        await fs.writeFile(path.join(tmpDir, file), Buffer.from([1, 2, 3, 4]));
+        const res = await app.request(`/api/files/raw?path=${file}`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Content-Type')).toBe(mime);
+        expect(res.headers.get('Accept-Ranges')).toBe('bytes');
+        await res.body?.cancel();
+      }
+    });
+
+    it('answers a seek with 206 and only the bytes asked for', async () => {
+      await fs.writeFile(path.join(tmpDir, 'clip.mp4'), Buffer.from([10, 11, 12, 13, 14, 15]));
+      const app = await buildApp();
+      const res = await app.request('/api/files/raw?path=clip.mp4', { headers: { Range: 'bytes=2-4' } });
+      expect(res.status).toBe(206);
+      expect(res.headers.get('Content-Range')).toBe('bytes 2-4/6');
+      expect(res.headers.get('Content-Length')).toBe('3');
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(Buffer.from([12, 13, 14]));
+    });
+
+    it('reads a range that ends past the file as running to the last byte', async () => {
+      await fs.writeFile(path.join(tmpDir, 'song.mp3'), Buffer.from([1, 2, 3, 4]));
+      const app = await buildApp();
+      const res = await app.request('/api/files/raw?path=song.mp3', { headers: { Range: 'bytes=1-999' } });
+      expect(res.status).toBe(206);
+      expect(res.headers.get('Content-Range')).toBe('bytes 1-3/4');
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(Buffer.from([2, 3, 4]));
+    });
+
+    it('refuses a range that starts past the file', async () => {
+      await fs.writeFile(path.join(tmpDir, 'song.mp3'), Buffer.from([1, 2, 3, 4]));
+      const app = await buildApp();
+      const res = await app.request('/api/files/raw?path=song.mp3', { headers: { Range: 'bytes=4-' } });
+      expect(res.status).toBe(416);
+      expect(res.headers.get('Content-Range')).toBe('bytes */4');
+    });
+
+    it('serves an empty media file as an empty body and refuses ranges on it', async () => {
+      await fs.writeFile(path.join(tmpDir, 'silent.mp3'), '');
+      const app = await buildApp();
+
+      const whole = await app.request('/api/files/raw?path=silent.mp3');
+      expect(whole.status).toBe(200);
+      expect(whole.headers.get('Content-Length')).toBe('0');
+      expect((await whole.arrayBuffer()).byteLength).toBe(0);
+
+      for (const range of ['bytes=-1', 'bytes=0-']) {
+        const res = await app.request('/api/files/raw?path=silent.mp3', { headers: { Range: range } });
+        expect(res.status).toBe(416);
+        expect(res.headers.get('Content-Range')).toBe('bytes */0');
+      }
+    });
+
+    it('streams media larger than the image cap, which still holds for images', async () => {
+      const elevenMb = 11 * 1_048_576;
+      for (const file of ['long.mp4', 'huge.png']) {
+        await fs.writeFile(path.join(tmpDir, file), '');
+        await fs.truncate(path.join(tmpDir, file), elevenMb);
+      }
+      const app = await buildApp();
+
+      const video = await app.request('/api/files/raw?path=long.mp4', { headers: { Range: 'bytes=0-1' } });
+      expect(video.status).toBe(206);
+      expect(video.headers.get('Content-Range')).toBe(`bytes 0-1/${elevenMb}`);
+      await video.body?.cancel();
+
+      const image = await app.request('/api/files/raw?path=huge.png');
+      expect(image.status).toBe(413);
+    });
   });
 });

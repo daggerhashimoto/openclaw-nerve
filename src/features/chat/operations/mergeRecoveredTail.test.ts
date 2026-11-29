@@ -719,3 +719,38 @@ describe('mergeRecoveredTail', () => {
     });
   });
 });
+
+describe('gateway error notices', () => {
+  const NOTICE = "Error: The answer was not accepted: question 'glance_job' requires an answer";
+  function errorNotice(ts: number): ChatMsg {
+    return { ...makeMsg('system', NOTICE, ts), keepThroughRecovery: true };
+  }
+
+  it('keeps the notice through the recovery that follows the error', () => {
+    const existing = [historyRow('assistant', 'Three questions for you', 'a1', 1_000), localPrompt('Mornings', 'k1', 2_000, 'sent'), errorNotice(3_000)];
+    const recovered = [historyRow('assistant', 'Three questions for you', 'a1', 1_000), historyRow('user', 'Mornings', 'u1', 2_000)];
+    const merged = mergeRecoveredTail(existing, recovered);
+    expect(merged.map((m) => m.rawText)).toEqual(['Three questions for you', 'Mornings', NOTICE]);
+    expect(keepUnsentMessages(existing, recovered).map((m) => m.rawText)).toEqual(['Three questions for you', 'Mornings', NOTICE]);
+  });
+
+  it('keeps it when the recovered window replaces the transcript', () => {
+    const existing = [makeMsg('assistant', 'Older', 500), errorNotice(3_000)];
+    const recovered = [historyRow('user', 'Mornings', 'u1', 2_000)];
+    expect(mergeRecoveredTail(existing, recovered).map((m) => m.rawText)).toEqual(['Mornings', NOTICE]);
+  });
+
+  it('keeps it when an earlier reply quotes the same error', () => {
+    const quoted = "Last time the gateway said: The answer was not accepted: question 'glance_job' requires an answer";
+    const existing = [historyRow('assistant', quoted, 'a0', 500), historyRow('user', 'Mornings', 'u1', 2_000), errorNotice(3_000)];
+    const recovered = [historyRow('assistant', quoted, 'a0', 500), historyRow('user', 'Mornings', 'u1', 2_000)];
+    expect(mergeRecoveredTail(existing, recovered).map((m) => m.rawText)).toEqual([quoted, 'Mornings', NOTICE]);
+  });
+
+  it('keeps it once, with a prompt sent after it', () => {
+    const existing = [historyRow('user', 'Mornings', 'u1', 2_000), errorNotice(3_000), historyRow('user', 'Evenings', 'u2', 4_000)];
+    const recovered = [historyRow('user', 'Mornings', 'u1', 2_000), historyRow('user', 'Evenings', 'u2', 4_000)];
+    expect(mergeRecoveredTail(existing, recovered).map((m) => m.rawText)).toEqual(['Mornings', NOTICE, 'Evenings']);
+  });
+});
+

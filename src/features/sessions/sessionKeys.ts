@@ -42,6 +42,17 @@ export function isCronRunSessionKey(sessionKey: string): boolean {
   return CRON_RUN_RE.test(sessionKey);
 }
 
+/**
+ * Whether a frame reported under `frameKey` shows in the room `roomKey`. An
+ * isolated cron run reports under its own key, `<cron room>:run:<session>`, and
+ * shows in its cron's room as well as in a room opened on that key itself.
+ */
+export function isFrameOfRoom(frameKey: string | undefined, roomKey: string): frameKey is string {
+  if (!frameKey) return false;
+  if (frameKey === roomKey) return true;
+  return frameKey.match(CRON_RUN_RE)?.[1] === roomKey;
+}
+
 export function getRootAgentId(sessionKey: string): string | null {
   const rootMatch = sessionKey.match(ROOT_AGENT_RE);
   if (rootMatch) return rootMatch[1];
@@ -211,6 +222,18 @@ export function extractIdentityName(content: string): string | null {
     return name;
   }
   return null;
+}
+
+/**
+ * The name of an agent itself, for caller IDs and call screens: its identity
+ * name (`Kim`), never a session label such as `Kim (main)`. Falls back to the
+ * configured agent name for `main` and to a name made from the id otherwise.
+ */
+export function getAgentDisplayName(rootSession: Session | undefined, agentId: string, agentName = 'Agent'): string {
+  const identityName = rootSession?.identityName;
+  if (identityName && !isPlaceholderIdentityName(identityName)) return identityName.trim();
+  if (agentId === 'main') return agentName || 'Agent';
+  return agentId ? agentId.charAt(0).toUpperCase() + agentId.slice(1) : 'Agent';
 }
 
 export function getSessionDisplayLabel(session: Session, agentName = 'Agent'): string {

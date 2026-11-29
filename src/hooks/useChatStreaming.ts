@@ -122,10 +122,16 @@ export function useChatStreaming() {
 
   // ─── Thinking duration tracking ───────────────────────────────────────────────
 
-  const startThinking = useCallback((runId: string) => {
-    thinkingStartRef.current = Date.now();
+  /** Start timing a run's thinking, from `at` when it began before the room opened. */
+  const startThinking = useCallback((runId: string, at: number = Date.now()) => {
+    thinkingStartRef.current = at;
     thinkingDurationRef.current = null;
     thinkingRunIdRef.current = runId;
+  }, []);
+
+  /** Carry a run's thinking clock over to the id its live frames use, without restarting it. */
+  const rebindThinking = useCallback((fromRunId: string, toRunId: string) => {
+    if (thinkingRunIdRef.current === fromRunId) thinkingRunIdRef.current = toRunId;
   }, []);
 
   /** Capture thinking duration on first delta. Returns the duration if captured. */
@@ -196,6 +202,7 @@ export function useChatStreaming() {
 
     // Thinking
     startThinking,
+    rebindThinking,
     captureThinkingDuration,
     getThinkingDuration,
     resetThinking,
@@ -218,6 +225,7 @@ export function useChatStreaming() {
     addActivityEntry,
     completeActivityEntry,
     startThinking,
+    rebindThinking,
     captureThinkingDuration,
     getThinkingDuration,
     resetThinking,

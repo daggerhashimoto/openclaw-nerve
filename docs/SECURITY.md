@@ -15,6 +15,7 @@ Nerve is a **local-first** web cockpit for an AI agent. Its security model assum
 - [File serving](#file-serving)
 - [Gateway media](#gateway-media)
 - [Embedded content](#embedded-content)
+- [Web push](#web-push)
 - [WebSocket proxy security](#websocket-proxy-security)
 - [Body size limits](#body-size-limits)
 - [Path traversal prevention](#path-traversal-prevention)
@@ -165,6 +166,7 @@ What the external sources are for:
 - **Google Fonts** (`style-src`, `font-src`): the UI fonts load from Google Fonts.
 - **`https://www.google.com`** (`frame-src`): inline Google Maps embeds (see [Embedded content](#embedded-content)).
 - **`'self'` in `frame-src`**: the file browser's PDF viewer frames `/api/files/raw`.
+- **`'self'` in `media-src`**: the file browser's video and audio players stream `/api/files/raw`. `blob:` is for TTS playback.
 
 `img-src` allows no remote hosts, so remote images do not load directly; gateway-hosted chat images go through `/api/chat-media`.
 
@@ -275,7 +277,7 @@ The real paths of these prefixes are allowed too (for example `/private/tmp` on 
 - Paths that start with `..` or are absolute are rejected. `/api/files/resolve` also accepts `/workspace/...` and absolute paths under the workspace root, and converts them to relative paths first.
 - Every path segment is checked against the exclusions: `node_modules`, `.git`, `dist`, `build`, `server-dist`, `certs`, `.env` and `.env.*`, `agent-log.json`, and `*.log`. **With `FILE_BROWSER_ROOT` set, there are no exclusions**, so `.env` files and other secrets under that root can be read and edited.
 - The resolved path must stay inside the root, and its real path must stay inside the root's real path. For new files, the nearest existing parent is checked.
-- Text reads and writes are capped at 1 MB. `raw` serves images up to 10 MB and PDFs up to 50 MB. SVG responses carry a sandboxing `Content-Security-Policy` (`sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:`).
+- Text reads and writes are capped at 1 MB. `raw` serves images up to 10 MB and PDFs up to 50 MB, and video and audio with no cap, streamed in byte ranges. SVG responses carry a sandboxing `Content-Security-Policy` (`sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:`).
 - When the workspace is remote, `resolve` returns 501, `raw` returns 404, and the mutation routes return 501.
 
 ### Upload references (`POST /api/upload-reference/resolve`)
@@ -310,6 +312,19 @@ Serves an image that `chat.history` left out of a message. The client sends a se
 - **TradingView.** The `tv` chart type loads TradingView's widget script and frames.
 - **KaTeX.** Math renders in the browser with `trust: false` (no `\href` or other commands that create links or HTML), `maxSize: 100` and `maxExpand: 1000` to bound output and macro expansion. It loads nothing remote.
 - **Fonts.** UI fonts load from Google Fonts.
+
+---
+
+## Web push
+
+Push adds an outbound request path (the server POSTs to a push service) and a signing key. Both are scoped narrowly.
+
+- **VAPID private key.** Kept in `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (mode `600`, directory `700`) or `NERVE_VAPID_PRIVATE_KEY`. It never leaves the server; `GET /api/push/public-key` returns only the public key. Whoever holds it can send notifications to your subscribed devices. A corrupt key file is reported, never silently regenerated, because regenerating would orphan every subscription.
+- **Endpoint validation (SSRF).** A subscription's `endpoint` is client-supplied and the server later POSTs to it, so `POST /api/push/subscribe` accepts only `https://` URLs on the default port with a public hostname. IP literals (including `169.254.169.254`), `localhost`, `.local`, `.internal`, single-label names and embedded credentials are refused. Redirects are not followed. The check is syntactic: a public hostname that resolves to a private address is not caught, so with `NERVE_AUTH=false` anyone who can reach the API can register such an endpoint. Run with auth (required anyway for non-loopback binds) if the API is reachable by anyone you do not trust.
+- **Auth.** The `/api/push/*` routes sit behind the normal session check. `POST /api/push/test` is rate limited to 5 per minute; the others use the general limit.
+- **Payloads.** The worker only opens same-origin URLs from a notification, and `sendPush` rejects a `url` that is not a path starting with a single `/`. Payload text is plain text rendered by the OS, never HTML. Notification text is visible on a lock screen, so agents should not put secrets in `title` or `body`.
+- **Sign-out.** Signing out starts the browser unsubscribe straight away and asks the server to forget the device, waiting at most three seconds for both before the session ends. A shared phone normally stops receiving the previous operator's notifications. If the unsubscribe has not finished in that time, sign-out still completes and the device can keep receiving them until it does (it is not cancelled).
+- **Failure reports.** `sendPush` failures name the push service host and status, never the endpoint path (the path is a capability URL).
 
 ---
 
@@ -384,7 +399,7 @@ If the gateway rejects the device (`device token mismatch`, `device signature in
 | Memory section content | 50,000 characters | Zod |
 | Workspace file (`PUT /api/workspace/:key`) | 100,000 characters | Route check |
 | File browser read and write | 1 MB | Route check |
-| File browser `raw` | 10 MB (images), 50 MB (PDF) | Route check |
+| File browser `raw` | 10 MB (images), 50 MB (PDF), none (video, audio) | Route check |
 
 Exceeding the global limit returns **413 Request body too large**.
 
@@ -426,6 +441,7 @@ certs/key.pem     # Private key
 | `OPENAI_API_KEY`, `REPLICATE_API_TOKEN`, `MIMO_API_KEY` | `.env` | Server side only. `GET /api/keys` reports only whether each is set. `PUT /api/keys` (Settings, Audio) writes them to `.env`. |
 | `NERVE_PASSWORD_HASH`, `NERVE_SESSION_SECRET` | `.env` | Server side only |
 | Device identity private key | `${NERVE_DATA_DIR:-~/.nerve}/device-identity.json` (mode `600`) | Server side only |
+| VAPID private key (web push) | `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (mode `600`) or `NERVE_VAPID_PRIVATE_KEY` | Server side only. Only the public key is served. |
 | Gateway URL and optional manual token | Browser `localStorage` (`oc-config`) | Used for reconnects. With server-side injection the token is empty; a manually entered token stays until cleared. |
 
 The setup wizard sets `.env` and its backups to mode `600`. Keys saved from Settings update `.env` in place without changing its mode.

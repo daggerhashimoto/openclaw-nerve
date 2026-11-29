@@ -1104,6 +1104,42 @@ html[data-world="workbench"] .facade-tick {
   box-shadow: var(--bloom-operator);
 }
 
+/* The question dock: an agent's ask_user prompt docked above the composer. It waits on the
+   operator, so it carries the operator's light: a lit Cantaloupe pane in the gutter and a warm
+   edge on a Plate (a warm rule in Workbench, a printed warm hairline in Daylight). A chosen
+   option lights its own small pane and takes a warm frame. */
+.nerve-question-dock {
+  background: var(--color-plate);
+  box-shadow:
+    var(--plate-shadow),
+    inset 0 1px 0 color-mix(in srgb, var(--color-operator) 42%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 16%, transparent);
+}
+html[data-theme="light"] .nerve-question-dock {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 45%, var(--border));
+}
+html[data-world="workbench"] .nerve-question-dock {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 40%, var(--color-border));
+}
+.nerve-question-pane {
+  position: absolute;
+  left: calc(-1.5rem - 1px);
+  top: 0.55rem;
+}
+.nerve-question-option[aria-checked="true"] {
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 45%, var(--color-border));
+}
+.nerve-question-step {
+  flex-shrink: 0;
+  max-width: 12rem;
+  min-height: calc(var(--row-unit) - 4px);
+  padding: 0 8px;
+}
+.nerve-question-dock .nerve-question-other:focus-visible {
+  background: var(--color-message-user);
+}
+
 /* The room: the transcript's ground carries one ambient light from above, a cool lift that
    fades into Midnight by mid-height so the composer floats in the darkest part of the room. */
 .nerve-room {

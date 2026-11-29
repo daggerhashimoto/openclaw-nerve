@@ -1,6 +1,8 @@
 // Audio feedback using pre-recorded MP3 files served from /sounds/
 // Files are preloaded into AudioBuffers for instant, glitch-free playback.
 
+import { UI_AUDIO_CONTEXT_OPTIONS } from '@/lib/uiAudioContext';
+
 let audioCtx: AudioContext | null = null;
 let outputGain: GainNode | null = null;
 let uiSoundVolume = 1;
@@ -27,7 +29,7 @@ export function setUiSoundVolume(volume: number): void {
 
 /** The one gain node every UI sound passes through on its way to the speakers, created on first use. */
 function getOutputGain(): GainNode {
-  if (!audioCtx) audioCtx = new AudioContext();
+  if (!audioCtx) audioCtx = new AudioContext(UI_AUDIO_CONTEXT_OPTIONS);
   if (!outputGain) {
     outputGain = audioCtx.createGain();
     outputGain.gain.value = uiSoundVolume;
@@ -46,7 +48,7 @@ function preloadSound(path: string): Promise<AudioBuffer | null> {
       const resp = await fetch(path);
       if (!resp.ok) return null;
       const arrayBuffer = await resp.arrayBuffer();
-      if (!audioCtx) audioCtx = new AudioContext();
+      if (!audioCtx) audioCtx = new AudioContext(UI_AUDIO_CONTEXT_OPTIONS);
       const buffer = await audioCtx.decodeAudioData(arrayBuffer);
       bufferCache.set(path, buffer);
       return buffer;
@@ -68,7 +70,7 @@ if (typeof window !== 'undefined') {
 function playSound(path: string, playbackRate = 1): void {
   try {
     if (uiSoundVolume === 0) return;
-    if (!audioCtx) audioCtx = new AudioContext();
+    if (!audioCtx) audioCtx = new AudioContext(UI_AUDIO_CONTEXT_OPTIONS);
     if (audioCtx.state === 'suspended') audioCtx.resume();
 
     const buffer = bufferCache.get(path);
@@ -91,7 +93,7 @@ function playSound(path: string, playbackRate = 1): void {
 /** Initialize or resume the AudioContext (call on user interaction to unlock). */
 export function ensureAudioContext(): void {
   try {
-    if (!audioCtx) audioCtx = new AudioContext();
+    if (!audioCtx) audioCtx = new AudioContext(UI_AUDIO_CONTEXT_OPTIONS);
     if (audioCtx.state === 'suspended') audioCtx.resume();
     // Re-trigger preloads if they failed before context existed
     SOUND_PATHS.forEach(p => { if (!bufferCache.has(p)) preloadSound(p); });

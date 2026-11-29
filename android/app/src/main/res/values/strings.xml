@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nerve</string>
+
+    <!-- Notification channels -->
+    <string name="channel_incoming">Incoming calls</string>
+    <string name="channel_incoming_description">An agent is calling you. Nerve plays your ringtone while this rings.</string>
+    <string name="channel_incoming_fallback">Incoming calls (backup ring)</string>
+    <string name="channel_incoming_fallback_description">Used only when Android doesn\'t let Nerve run its ringing service.</string>
+    <string name="channel_ongoing">Ongoing calls</string>
+    <string name="channel_ongoing_description">Shown while a call with an agent keeps the microphone on.</string>
+    <string name="channel_missed">Missed calls</string>
+    <string name="channel_missed_description">Calls from agents you didn\'t answer.</string>
+
+    <!-- Incoming call -->
+    <string name="incoming_call_label">Nerve call</string>
+    <string name="incoming_call_urgent">Urgent Nerve call</string>
+    <string name="incoming_call_generic">Wants to talk to you</string>
+    <string name="incoming_call_answer">Answer</string>
+    <string name="incoming_call_decline">Decline</string>
+    <string name="incoming_call_unlock">Unlock to answer</string>
+    <string name="incoming_call_unlock_cancelled">Unlock the phone to answer, or decline.</string>
+    <string name="ongoing_call_title">Nerve call</string>
+    <string name="ongoing_call_text">Microphone on. Tap to return to the call.</string>
+    <string name="missed_call_title">Missed call from %1$s</string>
+    <string name="missed_call_text">Open Nerve to see why they called.</string>
+    <string name="incoming_call_gone">The call ended before the phone unlocked.</string>
+    <string name="call_checking">Checking a call…</string>
+
+    <!-- Main screen -->
+    <string name="error_unreachable">Can\'t reach Nerve (%1$s). Is Tailscale on?</string>
+    <string name="error_retry">Try again</string>
+    <string name="error_open_tailscale">Open Tailscale</string>
+    <string name="error_settings">Call setup</string>
+    <string name="no_app_for_link">No app can open this link.</string>
+    <string name="download_started">Downloading…</string>
+    <string name="download_failed">Couldn\'t download this file.</string>
+
+    <!-- Setup -->
+    <string name="setup_title">Call setup</string>
+    <string name="setup_shortcut">Call setup</string>
+    <string name="setup_intro">Nerve rings this phone like a phone call when an agent calls you, even when the phone is locked and Nerve is closed.</string>
+    <string name="setup_url_label">Nerve URL</string>
+    <string name="setup_url_hint">https://my-host.my-tailnet.ts.net</string>
+    <string name="setup_url_save">Save and open Nerve</string>
+    <string name="setup_url_invalid">Enter an https address, for example your Tailscale name.</string>
+    <string name="setup_url_saved">Saved.</string>
+    <string name="setup_permissions">To ring</string>
+    <string name="setup_notifications">Notifications</string>
+    <string name="setup_fullscreen">Full-screen calls</string>
+    <string name="setup_fullscreen_hint">Shows the call over the lock screen.</string>
+    <string name="setup_mic">Microphone</string>
+    <string name="setup_mic_hint">For talking to the agent.</string>
+    <string name="setup_battery">Battery</string>
+    <string name="setup_battery_hint">Recommended on Samsung, Xiaomi and OnePlus phones.</string>
+    <string name="setup_allow">Allow</string>
+    <string name="setup_allowed">Allowed</string>
+    <string name="setup_not_allowed">Not allowed</string>
+    <string name="setup_unrestricted">Unrestricted</string>
+    <string name="setup_optimized">Optimized</string>
+    <string name="setup_push">Push</string>
+    <string name="setup_push_unknown">Not registered yet. Open Nerve (and log in, if it asks).</string>
+    <string name="setup_push_registering">Registering…</string>
+    <string name="setup_push_register">Register</string>
+    <string name="setup_test">Test</string>
+    <string name="setup_test_server">Ring this phone (via Nerve)</string>
+    <string name="setup_test_local">Ring locally</string>
+    <string name="setup_test_hint">Lock the phone after tapping to see the full-screen ring.</string>
+    <string name="setup_test_not_registered">Register first: open Nerve (and log in, if it asks).</string>
+    <string name="setup_test_sending">Sending a test call through Nerve…</string>
+    <string name="setup_test_sent">Sent. The phone should ring within a few seconds.</string>
+    <string name="setup_test_failed">Test failed: %1$s</string>
+    <string name="setup_test_unreachable">Can\'t reach Nerve (%1$s). Is Tailscale on?</string>
+    <string name="setup_test_local_soon">Ringing in 5 seconds. Lock the phone now to see the full-screen ring.</string>
+    <string name="setup_test_local_reason">Local test ring. Nothing is sent to Nerve.</string>
+    <string name="setup_unregister">Unregister this phone</string>
+    <string name="setup_open">Open Nerve</string>
+</resources>

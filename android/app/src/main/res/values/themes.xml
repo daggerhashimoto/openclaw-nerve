@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Nerve" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nerve_background</item>
+        <item name="android:colorBackground">@color/nerve_background</item>
+        <item name="android:colorPrimary">@color/nerve_accent</item>
+        <item name="android:colorAccent">@color/nerve_accent</item>
+        <item name="android:textColorPrimary">@color/nerve_text</item>
+        <item name="android:textColorSecondary">@color/nerve_text_muted</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.Nerve.Call">
+        <item name="android:windowBackground">@color/nerve_background</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+    </style>
+
+    <style name="Nerve.Button" parent="android:Widget.Material.Button">
+        <item name="android:backgroundTint">@color/nerve_surface</item>
+        <item name="android:textColor">@color/nerve_text</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Nerve.Button.Accent">
+        <item name="android:backgroundTint">@color/nerve_accent</item>
+        <item name="android:textColor">@color/nerve_background</item>
+    </style>
+
+    <style name="Nerve.SectionTitle" parent="">
+        <item name="android:textColor">@color/nerve_accent</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:layout_marginTop">24dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+    </style>
+
+    <style name="Nerve.RowTitle" parent="">
+        <item name="android:textColor">@color/nerve_text</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="Nerve.RowHint" parent="">
+        <item name="android:textColor">@color/nerve_text_muted</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+</resources>

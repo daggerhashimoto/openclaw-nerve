@@ -11,8 +11,9 @@ import { Loader2, AlertTriangle, X } from 'lucide-react';
 import { EditorTabBar } from './EditorTabBar';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownDocumentView } from './MarkdownDocumentView';
+import { MediaViewer } from './MediaViewer';
 import { PdfViewer } from './PdfViewer';
-import { isImageFile, isMarkdownFile, isPdfFile } from './utils/fileTypes';
+import { isAudioFile, isImageFile, isMarkdownFile, isPdfFile, isVideoFile } from './utils/fileTypes';
 import type { OpenFile } from './types';
 import { BeadViewerTab, type BeadLinkTarget, type OpenBeadTab } from '@/features/beads';
 
@@ -53,6 +54,8 @@ interface TabbedContentAreaProps {
   onDismissToast?: () => void;
   /** The chat panel rendered as-is (never unmounted). */
   chatPanel: ReactNode;
+  /** False while another view, such as the task board, covers the workspace: media players pause. */
+  visible?: boolean;
 }
 
 export function TabbedContentArea({
@@ -73,6 +76,7 @@ export function TabbedContentArea({
   saveToast,
   onDismissToast,
   chatPanel,
+  visible = true,
 }: TabbedContentAreaProps) {
   const hasOpenTabs = openFiles.length > 0 || openBeads.length > 0;
   const visibleSaveToast = saveToast && (!saveToast.agentId || saveToast.agentId === workspaceAgentId)
@@ -117,6 +121,8 @@ export function TabbedContentArea({
               <ImageViewer file={file} agentId={workspaceAgentId} />
             ) : isPdfFile(file.name) ? (
               <PdfViewer file={file} agentId={workspaceAgentId} />
+            ) : isVideoFile(file.name) || isAudioFile(file.name) ? (
+              <MediaViewer file={file} agentId={workspaceAgentId} active={visible && activeTab === file.path} />
             ) : isMarkdownFile(file.name) ? (
               <MarkdownDocumentView
                 file={file}

@@ -101,6 +101,7 @@ export interface ToolGroupEntry {
 }
 
 import type { ChartData } from '@/features/charts/extractCharts';
+import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { esc } from '@/lib/formatting';
 
 let _msgIdCounter = 0;
@@ -128,6 +129,11 @@ export interface ChatMsg {
   timestamp: Date;
   streaming?: boolean;
   collapsed?: boolean;
+  /**
+   * A notice only this screen holds (the gateway's reason a turn ended in an error): history
+   * never records it, so recovery merges put it back instead of dropping it.
+   */
+  keepThroughRecovery?: boolean;
   images?: MessageImage[];
   /** Local attachment metadata for upload mode summaries/debug rendering. */
   uploadAttachments?: UploadAttachmentDescriptor[];
@@ -169,4 +175,6 @@ export interface ChatMsg {
   isSystemNotification?: boolean;
   /** Short label for system notification strip (e.g. "Subagent completed: kb-fix-auth") */
   systemLabel?: string;
+  /** An ended ask_user prompt shown as a compact question-and-answer summary (see QuestionSummary). */
+  questionSummary?: QuestionPrompt;
 }

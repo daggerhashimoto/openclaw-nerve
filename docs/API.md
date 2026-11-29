@@ -35,6 +35,9 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Codex limits](#codex-limits)
 - [Claude Code limits](#claude-code-limits)
 - [Kanban](#kanban)
+- [Web push](#web-push)
+- [Agent calls](#agent-calls)
+- [Native app push](#native-app-push)
 - [WebSocket proxy](#websocket-proxy)
 - [Error handling](#error-handling)
 - [Rate limiting](#rate-limiting)
@@ -296,6 +299,8 @@ Each client has a bounded send queue (64 messages or 256 KiB) and a 5-second wri
 | `ping` | Every 30 seconds (keep-alive) | none (only `ts`) |
 | `memory.changed` | Memory changed through the API or seen by the file watcher | `source` (`"api"` or `"file"`), `action?` (`"create"`, `"update"` or `"delete"`, API only), `section?`, `file?`, `agentId?` |
 | `file.changed` | Workspace file changed (file watcher) | `path`, `agentId` |
+| `call.incoming` | An agent call request started ringing | `request` (see [Agent calls](#agent-calls)) |
+| `call.updated` | A call request changed: answered, declined, missed, cancelled, expired, seen or dismissed | `request` |
 
 The client listens for the events in the table above.
 
@@ -1724,7 +1729,7 @@ When the write went through the gateway, the response is `{ "ok": true, "remoteW
 
 ## Cron jobs
 
-Cron routes go through the gateway's `cron.*` RPC methods (`cron.list`, `cron.get`, `cron.add`, `cron.update`, `cron.remove`, `cron.run`, `cron.runs`) over Nerve's persistent gateway WebSocket. The only exception is a manual run of an isolated agent-turn job, which starts a session with the gateway's `sessions_spawn` tool over HTTP (see `POST /api/crons/:id/run`). Job objects and gateway results are passed through as the gateway returns them; Nerve validates only the request fields listed below.
+Cron routes go through the gateway's `cron.*` RPC methods (`cron.list`, `cron.get`, `cron.add`, `cron.update`, `cron.remove`, `cron.run`, `cron.runs`) over Nerve's persistent gateway WebSocket. Job objects and gateway results are passed through as the gateway returns them; Nerve validates only the request fields listed below.
 
 **Rate limit:** General (60/min) on all endpoints.
 
@@ -1732,7 +1737,7 @@ Cron routes go through the gateway's `cron.*` RPC methods (`cron.list`, `cron.ge
 
 ### `GET /api/crons`
 
-Lists all cron jobs, including disabled ones. The gateway returns at most 200 jobs per page; Nerve follows the pages (up to 50) and returns them as one list. For jobs with a manual run newer than the gateway's `state.lastRunAtMs`, Nerve raises that timestamp.
+Lists all cron jobs, including disabled ones. The gateway returns at most 200 jobs per page; Nerve follows the pages (up to 50) and returns them as one list. For jobs with an entry in the old manual-run ledger (see `GET /api/crons/:id/runs`) newer than the gateway's `state.lastRunAtMs`, Nerve raises that timestamp.
 
 **Response:**
 
@@ -1830,8 +1835,7 @@ If the body is missing or not valid JSON, `enabled` defaults to `true`. A broken
 
 Triggers immediate execution of a cron job. Timeout: 60 seconds.
 
-- For an isolated job (`sessionTarget: "isolated"`) with an `agentTurn` payload and a non-empty message, Nerve starts the run itself with `sessions_spawn` (`mode: "run"`, the job's model, thinking level and agent, label `Cron · <name> · HH:MM`). The run shows up as its own session, and Nerve records it in `~/.openclaw/cron/nerve-manual-runs/<jobId>.jsonl` so it appears in the run history. `result` is the `sessions_spawn` tool result. Writing the history entry is best effort: if the history file cannot be written, Nerve logs a warning and still returns success, so a run that is missing from the history may still have started.
-- Any other job is run with `cron.run` in `force` mode.
+Every job is run with `cron.run` in `force` mode, so the gateway scheduler runs it exactly as a timer run: with the job's own agent, tools, timeout and run history. The gateway answers as soon as the run is enqueued, not when it finishes, and `result` is that acknowledgement (it includes the `runId`). Read the outcome from the run history.
 
 **Response:**
 
@@ -1841,7 +1845,7 @@ Triggers immediate execution of a cron job. Timeout: 60 seconds.
 
 ### `GET /api/crons/:id/runs`
 
-Returns the last 10 run history entries, newest first, merged from the gateway's `cron.runs` and Nerve's own manual-run records. If the gateway cannot return runs, only the manual entries are shown.
+Returns the last 10 run history entries, newest first, merged from the gateway's `cron.runs` and the manual-run records that earlier Nerve versions wrote to `~/.openclaw/cron/nerve-manual-runs/<jobId>.jsonl` (when a run was started as a spawned session). Nerve no longer writes those records, because manual runs now appear in the gateway's own history, but it still shows the existing ones. If the gateway cannot return runs, only the old records are shown.
 
 **Response:**
 
@@ -2432,7 +2436,7 @@ Restores an item from `.trash` to its original location, creating missing parent
 
 ### `GET /api/files/raw`
 
-Serves an image or PDF from the selected workspace for previews. The response is streamed and is not compressed.
+Serves an image, PDF, video or audio file from the selected workspace for previews and playback. The response is streamed and is not compressed.
 
 **Rate limit:** None
 
@@ -2455,10 +2459,24 @@ Serves an image or PDF from the selected workspace for previews. The response is
 | `.svg` | `image/svg+xml` | 10 MB |
 | `.ico` | `image/x-icon` | 10 MB |
 | `.pdf` | `application/pdf` | 50 MB (52,428,800 bytes) |
+| `.mp4`, `.m4v` | `video/mp4` | None |
+| `.mov` | `video/quicktime` | None |
+| `.webm` | `video/webm` | None |
+| `.ogv` | `video/ogg` | None |
+| `.mkv` | `video/x-matroska` | None |
+| `.mp3` | `audio/mpeg` | None |
+| `.m4a` | `audio/mp4` | None |
+| `.aac` | `audio/aac` | None |
+| `.wav` | `audio/wav` | None |
+| `.flac` | `audio/flac` | None |
+| `.ogg`, `.oga`, `.opus` | `audio/ogg` | None |
+| `.weba` | `audio/webm` | None |
 
-**Response:** the file bytes, with `Content-Type`, `Content-Length` and `Cache-Control: no-cache`. SVG responses also carry `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:`, which replaces the app-wide policy for that response.
+Video and audio have no size limit: players read them in byte ranges as they play and seek.
 
-For PDFs the response also has `Accept-Ranges: bytes`, and a single `Range` header of the form `bytes=<start>-<end>`, `bytes=<start>-` or `bytes=-<suffix length>` returns `206 Partial Content` with `Content-Range: bytes <start>-<end>/<size>`. A range that cannot be served returns `416` with an empty body and `Content-Range: bytes */<size>`. That includes a range whose `<end>` is at or beyond the file size: Nerve does not clamp the end, so `bytes=0-65535` on a 1,000-byte PDF gets `416` even though it overlaps the file, and `bytes=0-` or `bytes=0-999` is the form to use. It also includes a `<start>` greater than `<end>` and a suffix length of `0`. `Range` is ignored for other file types, and a malformed `Range` value is ignored (the whole file is returned).
+**Response:** the file bytes, with `Content-Type`, `Content-Length`, `Accept-Ranges: bytes` and `Cache-Control: no-cache`. SVG responses also carry `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:`, which replaces the app-wide policy for that response.
+
+A single `Range` header of the form `bytes=<start>-<end>`, `bytes=<start>-` or `bytes=-<suffix length>` returns `206 Partial Content` with `Content-Range: bytes <start>-<end>/<size>`, for every supported type. An `<end>` at or beyond the file size means the last byte, so `bytes=0-65535` on a 1,000-byte file returns bytes 0 to 999. A range that cannot be served returns `416` with an empty body and `Content-Range: bytes */<size>`: a `<start>` at or beyond the file size, a `<start>` greater than `<end>`, or a suffix length of `0`. A malformed `Range` value is ignored (the whole file is returned).
 
 **Errors:**
 
@@ -2469,9 +2487,9 @@ For PDFs the response also has `Accept-Ranges: bytes`, and a single `Range` head
 | 400 | `{ "ok": false, "error": "Not a file" }` | `path` is a directory whose name has a supported extension (the extension check runs first, so other directories get 415) |
 | 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, symlink leaving the workspace, or the path does not exist |
 | 404 | `{ "ok": false, "error": "Binary files not available for remote workspaces", "remoteWorkspace": true }` | Remote workspace |
-| 413 | `{ "ok": false, "error": "File too large (max 10MB)" }` or `(max 50MB)` for PDFs | File exceeds the size limit |
+| 413 | `{ "ok": false, "error": "File too large (max 10MB)" }` or `(max 50MB)` for PDFs | An image or PDF exceeds its size limit |
 | 415 | `{ "ok": false, "error": "Unsupported file type" }` | Extension is not in the table above |
-| 416 | Empty | Unsatisfiable PDF range |
+| 416 | Empty | Unsatisfiable range |
 | 500 | `{ "ok": false, "error": "Failed to read file" }` | Read failed |
 
 ---
@@ -3431,6 +3449,199 @@ Each column:
 | 400 | `{ "error": "validation_error", "details": "Missing required board columns: review", "statuses": ["review"] }` | A required column is missing |
 | 400 | `{ "error": "validation_error", "details": "Cannot remove columns still in use: blocked", "statuses": ["blocked"] }` | A removed column is still referenced |
 | 400 | `{ "error": "validation_error", "details": "status: Unknown status \"...\"", "allowed": [...] }` | `defaults.status` is not allowed |
+
+---
+
+## Web push
+
+Device subscriptions for the service worker's push notifications. Subscriptions are stored in `${NERVE_DATA_DIR:-~/.nerve}/push/subscriptions.json` (mode `600`). All routes require a session when `NERVE_AUTH=true`. Server code sends notifications through `sendPush` (`server/lib/push/send.ts`); there is no HTTP route that sends arbitrary content. The payload format and click behaviour are in [PWA](./PWA.md#web-push).
+
+### `GET /api/push/public-key`
+
+Returns the VAPID public key a browser passes to `pushManager.subscribe`. The key is generated on first use unless `NERVE_VAPID_PUBLIC_KEY` and `NERVE_VAPID_PRIVATE_KEY` are set.
+
+```json
+{ "publicKey": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }
+```
+
+Returns `503` with `{ "error": "Push is not configured: ..." }` when the VAPID environment is invalid.
+
+### `POST /api/push/subscribe`
+
+Registers or refreshes this device. Deduped by `endpoint`.
+
+```json
+{
+  "subscription": {
+    "endpoint": "https://fcm.googleapis.com/fcm/send/...",
+    "expirationTime": null,
+    "keys": { "p256dh": "...", "auth": "..." }
+  },
+  "applicationServerKey": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
+  "oldEndpoint": "https://fcm.googleapis.com/fcm/send/..."
+}
+```
+
+`subscription` is the output of `PushSubscription.toJSON()`. `applicationServerKey` is optional: the key the browser subscribed with (it is not part of `toJSON()`). When present it must equal the server's current VAPID public key, otherwise the server answers `409` and stores nothing. The app and the worker always send it. `oldEndpoint` is optional; the worker sets it on `pushsubscriptionchange` to retire the replaced endpoint.
+
+| Status | Body |
+|--------|------|
+| `201` | `{ "ok": true, "created": true }` |
+| `200` | `{ "ok": true, "created": false }` (already known; record refreshed) |
+| `400` | `{ "error": "Invalid subscription..." }` |
+| `409` | `applicationServerKey` is not the server's current key; fetch `/api/push/public-key` and subscribe again |
+| `503` | Push is not configured |
+
+The endpoint must be an `https://` URL on the default port with a public hostname (no IP literals, `localhost`, `.local`, `.internal` or credentials), because the server later POSTs to it. At most 50 subscriptions are kept; the least recently refreshed one is dropped when a new one arrives.
+
+### `POST /api/push/unsubscribe`
+
+```json
+{ "endpoint": "https://fcm.googleapis.com/fcm/send/..." }
+```
+
+Returns `{ "ok": true, "removed": true }`, or `"removed": false` if the server did not know the endpoint (idempotent). `400` for a body without `endpoint`.
+
+### `POST /api/push/test`
+
+Sends a test `notice` ("Nerve notifications are on"). Rate limited to 5 per minute.
+
+```json
+{ "endpoint": "https://fcm.googleapis.com/fcm/send/..." }
+```
+
+`endpoint` is optional: with it, only that device is notified (`404` if the server does not know it); without it, every subscribed device is. Notifying every device takes an explicit `{}`: an empty, truncated or non-object body (`null`, an array) is rejected with `400` rather than treated as a broadcast.
+
+```json
+{ "ok": true, "attempted": 1, "delivered": 1, "pruned": 0, "failed": 0, "failures": [] }
+```
+
+`ok` is `true` when at least one device accepted the notification. `failures` lists the push service host and status for failed sends (never the endpoint path). A `pruned` count means the push service reported the subscription gone (404/410) and the server removed it. `storeError` appears only when the notifications went out but the subscription store could not be updated afterwards (for example a full disk); the counts are still accurate, but pruning and the per-device delivery record were not saved.
+
+## Agent calls
+
+An agent rings the operator through the `call_operator` OpenClaw tool ([plugin](../integrations/openclaw-call-operator/README.md)). A request rings for `NERVE_CALLS_RING_SECONDS` (45 s), then becomes `missed`. Policy and environment variables: [Configuration, Agent calls](CONFIGURATION.md#agent-calls).
+
+**Callers.** Operator routes need the normal session cookie (or nothing when `NERVE_AUTH` is off). Agent routes also accept `Authorization: Bearer $NERVE_CALLS_TOKEN`. A request that sends a bearer token is judged on the token alone: a wrong token is `401` even with auth off. A token on an operator-only route is `403`.
+
+**Call request**
+
+```json
+{
+  "id": "call_V1StGXR8_Z5jdHi6B",
+  "agentId": "linus",
+  "sessionKey": "agent:linus:main",
+  "reason": "The deploy is blocked on a go/no-go from you.",
+  "urgency": "normal",
+  "createdAt": 1764360000000,
+  "ringUntil": 1764360045000,
+  "state": "ringing",
+  "updatedAt": 1764360000000
+}
+```
+
+`state` is `ringing`, `answered`, `declined`, `missed` (the window passed), `cancelled` (the agent hung up) or `expired` (it was ringing when Nerve stopped and the window passed meanwhile). While a request rings it has none of `endedAt`, `resolvedBy`, `seenAt` and `dismissedAt`; each appears once set (an answered request adds, for example, `"endedAt": 1764360012000` and `"resolvedBy": "op_3f2a9c1e"`). `resolvedBy` is the `clientId` the operator window sent when it answered or declined, so a window can recognise its own action even if it never received the response. A request still ringing after its `ringUntil` is treated as `missed` the moment it is read or acted on, even if the ring timer has not fired yet.
+
+| Method | Path | Caller | Result |
+|--------|------|--------|--------|
+| `POST` | `/api/calls` | agent, operator | Place a call. Body `{ sessionKey, reason, urgency?, agentId? }`; `sessionKey` must be `agent:<id>:…` and `agentId`, when sent, must match it. `201 { request }`. Refusals: `409 { code: "busy", active: { id, agentId } }`, `409 { code: "quiet_hours" }`, `429 { code: "rate_limited", retryAfterSeconds }` with `Retry-After`. |
+| `GET` | `/api/calls/:id?waitMs=N` | agent, operator | `{ request }`. With `waitMs` (up to 55000) a ringing request long-polls until it leaves `ringing` or the wait ends. |
+| `POST` | `/api/calls/:id/cancel` | agent, operator | `ringing` → `cancelled`. |
+| `GET` | `/api/calls` | operator | `{ active, missed, unseenMissed }`: the ringing request (or `null`) and missed/expired calls from the last 7 days that were not dismissed, newest first. |
+| `POST` | `/api/calls/:id/answer` | operator | `ringing` → `answered`. Optional body `{ clientId }` (8 to 64 characters of `A-Za-z0-9_-`) is stored as `resolvedBy`. |
+| `POST` | `/api/calls/:id/decline` | operator | `ringing` → `declined`. Optional body `{ clientId }`, as for answer. |
+| `POST` | `/api/calls/seen` | operator | Mark every missed call seen: `{ ok, changed, unseenMissed }`. |
+| `POST` | `/api/calls/:id/dismiss` | operator | Remove a missed call from the list. `409 still_ringing` while it rings. |
+
+A transition on a request that is no longer ringing returns `409 { code: "not_ringing", request }`; an unknown id is `404`.
+
+**Deep links.** `/?call=<id>&action=answer|decline` answers or declines on load and is removed from the URL. An open window also accepts a service-worker `postMessage({ type: "nerve:call-action", callId, action })`.
+
+**Server hooks.** Delivery is pluggable through `addCallRequestNotifier({ onIncomingCall, onCallRequestEnded, onCallRequestUpdated })` in `server/lib/call-requests.ts`; Nerve registers the SSE stream as one notifier. `onIncomingCall` fires once when a request starts ringing and `onCallRequestEnded` once when it leaves `ringing`. `buildCallDeepLink(id, action)` builds the link a notification should open.
+
+---
+
+## Native app push
+
+Device registration for the Nerve Android app, which rings like a phone call when an agent calls (see [ANDROID-APP.md](./ANDROID-APP.md)). Native push is off unless `NERVE_NATIVE_PUSH=fcm`. All routes need the session cookie when auth is on; the app sends the cookie of its own WebView login. With `NERVE_AUTH=false` they need nothing, and the app registers without a cookie. Agent calls (`POST /api/calls`) ring the registered phones, and the call's end stops them.
+
+Calls are pushed by the call-request notifier, not through an HTTP route: each registered device gets an FCM high-priority data message sealed with its own AES-256-GCM key, so Firebase sees no call details.
+
+### `GET /api/native/config`
+
+Provider status and the Firebase client settings the app starts Firebase with. The settings are public identifiers; the service-account key never leaves the server.
+
+```json
+{
+  "enabled": true,
+  "provider": "fcm",
+  "fcm": {
+    "projectId": "nerve-calls",
+    "applicationId": "1:123456789012:android:abcdef0123456789",
+    "apiKey": "AIza…",
+    "senderId": "123456789012"
+  }
+}
+```
+
+When off or misconfigured: `{ "enabled": false, "reason": "…" }` (still `200`).
+
+### `GET /api/native/devices`
+
+```json
+{
+  "devices": [
+    {
+      "id": "dev_…",
+      "platform": "android",
+      "provider": "fcm",
+      "name": "Google Pixel 9",
+      "appVersion": "0.1.0",
+      "createdAt": 1795900000000,
+      "updatedAt": 1795900000000,
+      "lastDeliveredAt": 1795900100000
+    }
+  ]
+}
+```
+
+Tokens, payload keys and installation ids are never returned. A failed delivery adds `lastError` and `lastErrorAt`.
+
+### `POST /api/native/devices`
+
+Register this installation, or refresh it (same `installationId`).
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `installationId` | `string` | Yes | The app's random install id, 8–64 of `A-Z a-z 0-9 _ -` |
+| `platform` | `"android"` | Yes | |
+| `provider` | `"fcm"` | Yes | |
+| `token` | `string` | Yes | FCM registration token |
+| `key` | `string` | Yes | 32-byte payload key, base64 or base64url |
+| `name` | `string` | No | Device name, up to 80 characters |
+| `appVersion` | `string` | No | Up to 40 characters |
+
+**Response:** `201 { "device": {…}, "created": true }` for a new device, `200` with `created: false` for a refresh. A token held by another installation moves to this one. At most 10 devices are kept; the least recently updated is dropped.
+
+| Status | Condition |
+|--------|-----------|
+| 400 | Invalid body or key |
+| 503 | Native push is off or misconfigured (`code: "native_push_disabled"`) |
+
+### `DELETE /api/native/devices/:id`
+
+Unregister a device. Idempotent: `{ "ok": true, "removed": false }` for an unknown id.
+
+### `POST /api/native/devices/:id/test`
+
+Ring that device with a 20-second test call through FCM. Limited to 5 requests per minute.
+
+| Status | Body | Condition |
+|--------|------|-----------|
+| 200 | `{ "ok": true }` | FCM accepted the message |
+| 404 | `{ "code": "not_found" }` | Unknown device |
+| 502 | `{ "ok": false, "error": "…", "removed": true }` | FCM refused it; `removed` when the token is dead and the device was dropped |
+| 503 | `{ "code": "native_push_disabled" }` | Native push is off |
 
 ---
 

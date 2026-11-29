@@ -144,3 +144,20 @@ describe('sessionPaneState', () => {
     expect(sessionPaneState(s, {})).toBe('off');
   });
 });
+
+describe('a question waiting on the operator (ask_user)', () => {
+  const blocked = { key: 'agent:lifestyle:main', sessionKey: 'agent:lifestyle:main', state: 'running' } as unknown as Session;
+  const awaitingSessions = { 'agent:lifestyle:main': true };
+
+  it('waits on you even while the run is open; a failure still wins', () => {
+    expect(paneStateFor({ running: true, awaiting: true })).toBe('operator');
+    expect(paneStateFor({ running: true, awaiting: true, error: true })).toBe('error');
+  });
+
+  it('counts the blocked agent as waiting on you, not working', () => {
+    expect(sessionPaneState(blocked, { awaitingSessions })).toBe('operator');
+    const counts = fleetCounts({ sessions: [blocked], awaitingSessions, generating: true, currentSessionKey: 'agent:lifestyle:main' });
+    expect(counts).toMatchObject({ running: 0, waiting: 1 });
+    expect(fleetWords(counts)).toBe('1 waiting on you');
+  });
+});

@@ -98,14 +98,14 @@ describe('cron routes', () => {
     });
   });
 
-  it('runs isolated agentTurn jobs through sessions_spawn', async () => {
+  it('runs isolated agentTurn jobs through cron.run, never through sessions_spawn', async () => {
     const { app, invokeGatewayTool, gatewayRpcCall, tempHome } = await buildApp();
     gatewayRpcCall.mockImplementation(async (method: string) => {
       if (method === 'cron.get') {
         return {
           id: 'job-123',
-          agentId: 'main',
-          sessionKey: 'agent:main:main',
+          agentId: 'linus',
+          sessionKey: 'agent:linus:main',
           name: 'test cron',
           sessionTarget: 'isolated',
           payload: {
@@ -116,39 +116,73 @@ describe('cron routes', () => {
           },
         };
       }
+      if (method === 'cron.run') return { ok: true, enqueued: true, runId: 'run-1' };
       return { ok: true };
     });
-    invokeGatewayTool.mockImplementation(async (tool: string) => {
-      if (tool === 'sessions_spawn') {
-        return {
-          details: {
-            status: 'accepted',
-            childSessionKey: 'agent:main:subagent:test-child',
-          },
-        };
-      }
-      return { ok: true };
-    });
+    invokeGatewayTool.mockResolvedValue({ details: { status: 'accepted' } });
 
     const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
-    const data = await res.json() as { ok: boolean };
+    const data = await res.json() as { ok: boolean; result: { runId?: string } };
 
     expect(res.status).toBe(200);
     expect(data.ok).toBe(true);
-    expect(gatewayRpcCall).toHaveBeenCalledWith('cron.get', { id: 'job-123' }, 60000);
-    expect(gatewayRpcCall).not.toHaveBeenCalledWith('cron.list', expect.anything(), expect.anything());
-    expect(invokeGatewayTool).toHaveBeenCalledWith('sessions_spawn', {
-      task: 'say hello',
-      mode: 'run',
-      label: expect.stringMatching(/^Cron · test cron · \d{2}:\d{2}$/),
-      model: 'anthropic/claude-opus-4-6',
-      thinking: 'medium',
-      agentId: 'main',
-    }, 60000);
-    const runLedger = await fs.readFile(join(tempHome, '.openclaw', 'cron', 'nerve-manual-runs', 'job-123.jsonl'), 'utf8');
-    expect(runLedger).toContain('"summary":"Manual run started in a separate cron session."');
-    expect(gatewayRpcCall).not.toHaveBeenCalledWith('cron.run', expect.anything(), expect.anything());
-    expect(invokeGatewayTool).not.toHaveBeenCalledWith('cron', expect.anything(), expect.anything());
+    expect(data.result.runId).toBe('run-1');
+    // The gateway scheduler runs the job with its own timeout, tools and history.
+    // No waitTimeoutMs: the gateway acknowledges once the run is enqueued.
+    expect(gatewayRpcCall).toHaveBeenCalledWith('cron.run', { id: 'job-123', mode: 'force' }, 60000);
+    // A spawned child would lose exec and the job's tool policy (the /tools/invoke path).
+    expect(invokeGatewayTool).not.toHaveBeenCalled();
+    // The old manual-run ledger is read-only now: a run adds no entry to it.
+    await expect(fs.access(join(tempHome, '.openclaw', 'cron', 'nerve-manual-runs', 'job-123.jsonl'))).rejects.toThrow();
+  });
+
+  it('does not look the job up before a manual run', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    gatewayRpcCall.mockResolvedValue({ ok: true, enqueued: true, runId: 'run-1' });
+
+    const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
+
+    expect(res.status).toBe(200);
+    expect(gatewayRpcCall).toHaveBeenCalledTimes(1);
+    expect(gatewayRpcCall).toHaveBeenCalledWith('cron.run', { id: 'job-123', mode: 'force' }, 60000);
+  });
+
+  it('reports a Run the gateway skipped as ran: false with its reason', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    gatewayRpcCall.mockResolvedValue({ ok: true, ran: false, reason: 'already-running' });
+
+    const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
+    const data = await res.json() as { ok: boolean; ran?: boolean; reason?: string; result: { ran?: boolean } };
+
+    expect(res.status).toBe(200);
+    expect(data.ok).toBe(true);
+    expect(data.ran).toBe(false);
+    expect(data.reason).toBe('already-running');
+    expect(data.result.ran).toBe(false);
+  });
+
+  it('leaves ran off the response when the gateway enqueued the run', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    gatewayRpcCall.mockResolvedValue({ ok: true, enqueued: true, runId: 'run-1' });
+
+    const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
+    const data = await res.json() as Record<string, unknown>;
+
+    expect(data.ok).toBe(true);
+    expect('ran' in data).toBe(false);
+    expect('reason' in data).toBe(false);
+  });
+
+  it('surfaces a cron.run failure as a 502', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    gatewayRpcCall.mockRejectedValue(new Error('unknown cron job id: job-123'));
+
+    const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
+    const data = await res.json() as { ok: boolean; error: string };
+
+    expect(res.status).toBe(502);
+    expect(data.ok).toBe(false);
+    expect(data.error).toBe('unknown cron job id: job-123');
   });
 
   it('merges manual run history entries into cron runs', async () => {
@@ -255,65 +289,15 @@ describe('cron routes', () => {
     expect(gatewayRpcCall).toHaveBeenCalledWith('cron.remove', { id: 'job-123' });
   });
 
-  it('runs non-isolated jobs natively through cron.run', async () => {
+  it('runs non-isolated jobs through cron.run too', async () => {
     const { app, invokeGatewayTool, gatewayRpcCall } = await buildApp();
-    gatewayRpcCall.mockImplementation(async (method: string) => {
-      if (method === 'cron.get') {
-        return {
-          id: 'job-123',
-          name: 'main-session cron',
-          sessionTarget: 'main',
-          payload: { kind: 'systemEvent', text: 'ping' },
-        };
-      }
-      return { ok: true, ran: true };
-    });
+    gatewayRpcCall.mockResolvedValue({ ok: true, ran: true });
 
     const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
 
     expect(res.status).toBe(200);
     expect(gatewayRpcCall).toHaveBeenCalledWith('cron.run', { id: 'job-123', mode: 'force' }, 60000);
     expect(invokeGatewayTool).not.toHaveBeenCalled();
-  });
-
-  it('still returns success when manual run history cannot be persisted', async () => {
-    const { app, invokeGatewayTool, gatewayRpcCall } = await buildApp();
-    gatewayRpcCall.mockImplementation(async (method: string) => {
-      if (method === 'cron.get') {
-        return {
-          id: 'job-123',
-          agentId: 'main',
-          sessionKey: 'agent:main:main',
-          name: 'test cron',
-          sessionTarget: 'isolated',
-          payload: {
-            kind: 'agentTurn',
-            message: 'say hello',
-          },
-        };
-      }
-      return { ok: true };
-    });
-    invokeGatewayTool.mockImplementation(async (tool: string) => {
-      if (tool === 'sessions_spawn') {
-        return {
-          details: {
-            status: 'accepted',
-            childSessionKey: 'agent:main:subagent:test-child',
-          },
-        };
-      }
-      return { ok: true };
-    });
-
-    const appendSpy = vi.spyOn(fs, 'appendFile').mockRejectedValueOnce(new Error('disk full'));
-
-    const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
-    const data = await res.json() as { ok: boolean };
-
-    expect(res.status).toBe(200);
-    expect(data.ok).toBe(true);
-    expect(appendSpy).toHaveBeenCalled();
   });
 
   it('falls back to manual history when gateway runs lookup fails', async () => {
@@ -374,31 +358,6 @@ describe('cron routes', () => {
     expect(data.result.jobs.map((job) => job.id)).toEqual(['job-1', 'job-2']);
     expect(data.result.hasMore).toBe(false);
     expect(gatewayRpcCall).toHaveBeenCalledWith('cron.list', { includeDisabled: true, limit: 200, offset: 1 }, undefined);
-  });
-
-  it('falls back to cron.list for manual runs when the gateway has no cron.get', async () => {
-    const { app, invokeGatewayTool, gatewayRpcCall } = await buildApp();
-    gatewayRpcCall.mockImplementation(async (method: string) => {
-      if (method === 'cron.get') throw new Error('unknown method: cron.get');
-      if (method === 'cron.list') {
-        return {
-          jobs: [{
-            id: 'job-123',
-            name: 'test cron',
-            sessionTarget: 'isolated',
-            payload: { kind: 'agentTurn', message: 'say hello' },
-          }],
-        };
-      }
-      return { ok: true };
-    });
-    invokeGatewayTool.mockResolvedValue({ details: { status: 'accepted' } });
-
-    const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
-
-    expect(res.status).toBe(200);
-    expect(gatewayRpcCall).toHaveBeenCalledWith('cron.list', { includeDisabled: true }, 60000);
-    expect(invokeGatewayTool).toHaveBeenCalledWith('sessions_spawn', expect.objectContaining({ task: 'say hello' }), 60000);
   });
 
   it('rejects legacy flat fields on create with a 400 instead of forwarding them', async () => {

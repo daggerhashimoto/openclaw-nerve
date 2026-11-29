@@ -13,18 +13,21 @@ interface SessionPaneInput {
   running: boolean;
   unread?: boolean;
   granularStatus?: GranularAgentState;
+  /** The agent waits on an ask_user answer from the operator. */
+  awaiting?: boolean;
 }
 
 /**
  * Pane state for a session row. Granular status is authoritative when present
  * (error beats live beats waiting-on-you); otherwise the binary running flag decides.
  */
-export function getSessionPaneState({ running, unread, granularStatus }: SessionPaneInput): PaneState {
-  if (!granularStatus) return paneStateFor({ running, unread });
+export function getSessionPaneState({ running, unread, granularStatus, awaiting }: SessionPaneInput): PaneState {
+  if (!granularStatus) return paneStateFor({ running, unread, awaiting });
   return paneStateFor({
     running: isGranularLive(granularStatus),
     unread,
     error: granularStatus.status === 'ERROR',
+    awaiting,
   });
 }
 

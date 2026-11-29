@@ -1,0 +1,326 @@
+# PWA — install, service worker, and offline behavior
+
+Nerve ships a web app manifest, icons and a service worker so it can be
+installed on Android, iOS and desktop. This document is the normative policy
+for the worker: what it caches, how a new deploy reaches installed clients,
+and which extension points exist for push.
+
+## Update policy (normative)
+
+**Update policy: prompt.**
+
+A deploy publishes a new `sw.js` whose precache manifest carries
+content-hashed revisions of that build's static files. The browser installs
+the new worker into the *waiting* state. The worker does **not** call
+`skipWaiting()` during install and does **not** claim clients
+(`clientsClaim: false`). Nerve shows an "Update available — Reload" notice;
+only when the operator chooses Reload does the page post `SKIP_WAITING` to
+the waiting worker. The worker then activates, Workbox deletes the precache
+entries belonging to the previous build, and the page reloads exactly once
+on `controllerchange` (a page the worker never controlled reloads when the
+worker reports `activated`, because it gets no `controllerchange`).
+
+Registration re-checks for a new worker hourly and whenever the tab becomes
+visible again, so a long-lived installed window still learns about a deploy.
+
+**Why prompt and not `autoUpdate`.** Auto-activating mid-session swaps the
+precache under a running bundle. A lazy route or editor chunk from the old
+build can then be evicted and its URL requested after the server no longer
+serves that hash. Prompting bounds the switch to a reload, when no old code
+is executing. It also avoids interrupting an active chat, dictation or TTS
+session with a forced reload.
+
+## Why this cannot reintroduce the stale-bundle-after-deploy problem
+
+`server/app.ts` deliberately serves `index.html` only for extensionless app
+routes and returns a real 404 for a missing hashed asset. Its comment names
+the failure it prevents: after a deploy, a stale bundle must not load
+`index.html` as JavaScript. `server/middleware/cache-headers.ts` supports the
+same contract — hashed assets are `immutable`, non-hashed files revalidate,
+API responses are `no-cache`, and error responses are `no-store`.
+
+The worker keeps that contract instead of weakening it:
+
+1. **Navigation is network-only.** HTML is never served cache-first while
+   the network is reachable, so an online client always receives the new
+   `index.html` that references the new content hashes. The precached
+   `index.html` is kept as part of the offline build but is never used as a
+   navigation fallback; offline navigations get the explicit `offline.html`
+   page instead of booting a gateway-less chat UI.
+2. **The navigation fallback is gated to navigations.** `offline.html` is
+   returned only for `request.mode === 'navigate'` and never for `/api/*`.
+   Asset requests are never answered with HTML, so the browser cannot be
+   handed `index.html` where it expects a `.js`/`.css` payload. A hash that
+   is not in the current precache manifest goes to the network, where the
+   server's extension-aware fallback in `server/app.ts` 404s it.
+3. **One build's files are cached together.** The precache manifest is
+   generated from the build output and revised by content hash. The shell
+   and its hashed chunks always belong to the same build; there is no path
+   that mixes an old `index.html` with new (or missing) chunk names.
+4. **The cache only changes at activation, and activation follows the
+   operator's Reload in one window.** `skipWaiting`/`clientsClaim` are off
+   during install, so activation never happens under a page by itself. At
+   activation, outdated precaches from the previous build are removed, so a
+   subsequent failure cannot fall back to files from an older release.
+   Activation is per registration, not per window: a second window that did
+   not press Reload keeps running the old build under the new worker, and a
+   lazy chunk it has not loaded yet is gone from the precache and from the
+   server (a 404, never HTML). The app recovers instead of staying broken:
+   the window keeps showing the update notice (Reload reloads it directly),
+   and when such a window hits a missing chunk (`vite:preloadError`) it
+   reloads once into the new build. This applies only after the new worker
+   took control of that window, so an offline or flaky chunk fetch never
+   triggers a reload. A window the worker never controlled (the very first
+   page load, before any reload) does not receive that signal and needs a
+   manual reload after a deploy, as any single-page app does.
+5. **`sw.js` itself is served `no-cache`.** The update check can never be
+   satisfied from a stale HTTP cache; the browser revalidates the worker
+   script on every check.
+
+The server's `Cache-Control` policy remains the source of truth for HTTP
+caching. The worker adds an offline copy of files that were already public
+and content-hashed; it does not extend their lifetime on the network.
+
+## What the worker caches
+
+- **Precache (install time):** the build output — `index.html`,
+  `offline.html`, hashed JS/CSS chunks, self-hosted fonts, icons, the
+  manifest and highlight.js themes. Each entry is revised by content hash
+  and any single file above 4 MB is skipped with a build warning.
+- **Runtime, fonts:** `/fonts/*` and `fonts.gstatic.com` are
+  cache-first with a bounded store (30 entries / 1 year) because font files
+  are immutable.
+- **Runtime, images:** `/icons/*` and the favicons are stale-while-revalidate
+  with a bounded store (60 entries / 30 days).
+- **Runtime, Google Fonts CSS:** stale-while-revalidate, 10 entries / 30 days.
+
+Every runtime cache is bounded by entry count and age; Workbox expires old
+entries on use.
+
+## What the worker must never cache
+
+The following are excluded from both precache and runtime caching, and are
+also asserted by unit tests over the exported route policy:
+
+- `/api/*` — including `/api/auth/*`, chat history, sessions, files, media
+  and every other gateway-backed response. API responses are per-session and
+  must only come from the network.
+- `/health` and any WebSocket upgrade (`/ws`, `ws:`/`wss:` schemes). The
+  worker does not intercept WebSocket traffic; the browser handles it
+  directly and it is never cached.
+- Any non-GET request (login, logout, sends, mutations).
+
+Because no API response is ever stored, a shared or installed client cannot
+serve another user's chat or auth data from a cache. In addition, signing out
+deletes all service-worker caches and clears locally persisted sensitive
+state (input history, drafts), so a handed-over device does not retain the
+previous session's text. The HTTP session cookie is untouched by the worker:
+opening the installed app while the cookie is valid keeps the session.
+
+## Offline behavior
+
+When a navigation fails because the network is down, the worker returns the
+precached `offline.html` (looked up with Workbox's revision-aware
+`matchPrecache`). That page states that the gateway is unreachable and
+offers Retry; it does not render the chat shell with an empty or stale
+conversation. When connectivity returns, Retry performs a normal navigation
+and the app loads from the network.
+
+`/api/*` requests are not answered from cache while offline; the app sees a
+network error and its existing disconnected state, rather than fabricated
+data.
+
+## Registration
+
+The worker is registered in production builds only (`import.meta.env.PROD`).
+The Vite dev server and unit tests never register it, so HMR and tests are
+unaffected. `sw.js` is served from the site root with
+`Service-Worker-Allowed: /` and `Cache-Control: no-cache`; its scope is `/`.
+The CSP allows workers from the same origin (`worker-src 'self'`).
+
+## Web push
+
+Nerve can wake an installed or open client with a Web Push message, so an
+agent can reach the operator when the app is closed. The first consumer is an
+incoming in-app voice call ("Linus wants to talk: <reason>" with Answer and
+Decline); the layer itself is generic.
+
+Push handlers live in `src/sw/push.ts` (`registerPushHandlers()`), called from
+the worker entry next to `registerCachingRoutes()`. They add `push`,
+`notificationclick` and `pushsubscriptionchange` listeners and do not touch
+routes, strategies, precache configuration or the update policy. This is why
+the worker is built with `injectManifest`.
+
+### Pieces
+
+| Where | What |
+|-------|------|
+| `server/lib/push/vapid.ts` | VAPID keypair: from `NERVE_VAPID_*` env, else generated on first use and kept in `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (0600) |
+| `server/lib/push/subscriptions.ts` | Durable subscription list (`push/subscriptions.json`), deduped by endpoint, capped at 50, pruned on 404/410 |
+| `server/lib/push/send.ts` | `sendPush(payload, options)`: the one call other server code makes |
+| `server/lib/push/payload.ts` | Payload validation and per-kind delivery defaults |
+| `server/routes/push.ts` | `/api/push/*` routes, behind the normal `/api` auth |
+| `src/sw/push.ts` | Worker: show, click, re-subscribe |
+| `src/push/` | Client: Settings row, subscribe flow, `subscribeToPushActions`, shared contract |
+
+Routes (all require a session when `NERVE_AUTH=true`; see [API](./API.md#web-push)):
+`GET /api/push/public-key`, `POST /api/push/subscribe`,
+`POST /api/push/unsubscribe`, `POST /api/push/test`.
+
+### Server API
+
+```ts
+import { sendPush } from './lib/push/send.js';
+
+const result = await sendPush(payload, { ttl, urgency, topic, endpoint });
+// { attempted, delivered, pruned, failed, failures }
+```
+
+`sendPush` fans out to every subscribed device (or one, with `endpoint`). It
+resolves with a delivery summary and does not throw for delivery failures. It
+rejects only for an invalid payload (`PushPayloadError`) or unusable VAPID
+configuration (`VapidConfigError`). Subscriptions the push service reports as
+gone (404/410), or that were created under a different VAPID key, are removed.
+
+### Payload contract
+
+The server sends this JSON as the push body (`PushWireMessage`); callers pass
+the same fields, minus `v` and `sentAt`, to `sendPush`.
+
+```ts
+{
+  v: 1,
+  kind: 'call' | 'notice' | 'call-cancel',
+  title: string,          // ≤ 100 chars, truncated with …
+  body: string,           // ≤ 300 chars, may be ''
+  tag: string,            // notification identity, ≤ 100 chars
+  url: string,            // same-origin path opened on click, default '/'
+  data?: object,          // opaque JSON; kind 'call' requires data.callId
+  actions?: { action: string; title: string }[],   // ≤ 2; ignored for call
+  sentAt: number,         // server ms since epoch
+}
+```
+
+The whole message must stay under 3500 bytes. `url` must be a path starting
+with a single `/`; the worker also refuses to leave its own origin.
+
+| Kind | Delivery defaults | Worker behaviour |
+|------|-------------------|------------------|
+| `call` | urgency `high`, TTL 45 s, Topic derived from `tag` | Rings: `requireInteraction`, vibration, `renotify`, actions **Answer** (`answer`) and **Decline** (`decline`). `data.callId` is required; the server adds `data.expiresAt` (server clock, ms) unless given. |
+| `call-cancel` | urgency `high`, TTL 60 s, Topic derived from `tag` | Closes every notification with that `tag`. |
+| `notice` | urgency `normal`, TTL 1 h, no Topic | A quiet notification with the payload's own actions. |
+
+`ttl`, `urgency` and `topic` can be overridden per call. A Web Push `Topic`
+lets a newer message replace a still-queued one at the push service; because
+`call` and `call-cancel` for the same `tag` share a Topic, a cancel replaces a
+ring that never reached an offline device.
+
+**One tag per call.** Use `call:<callId>` as the `tag` for both the ring and its
+cancel. A same-tag push replaces the notification already shown, and
+`call-cancel` closes by tag.
+
+**Always cancel.** The server must send `call-cancel` whenever ringing ends
+(answered, declined, timed out, withdrawn), including answered on another
+device. A notification with `requireInteraction` stays until dismissed, and the
+worker cannot close it on a timer.
+
+**Cancel shows then closes.** Browsers require every push to show a
+notification (`userVisibleOnly`), and WebKit revokes a subscription that
+receives silent pushes. So for `call-cancel` the worker first shows a silent
+notification with the same `tag` (replacing the ring), then closes everything
+under that tag. A device may therefore flash a notification for an instant.
+
+**Expiry is the server's.** `data.expiresAt` uses the server clock. The worker
+does not compare it with the device clock (a skewed phone would silently drop
+every call). The app should confirm with the server that a call is still live
+before connecting audio.
+
+### Click contract
+
+`notificationclick` always closes the notification, then:
+
+1. If a Nerve window is open (focused, then visible, then any), the worker
+   focuses it and posts one `PushActionMessage` to it. It does **not** navigate
+   or reload that window.
+2. Otherwise it opens a new window at the click URL.
+
+The click URL is the payload `url` resolved against the worker's origin. For
+`kind: 'call'` the worker adds the call to the query:
+
+| Click | URL | `PushActionMessage.action` |
+|-------|-----|----------------------------|
+| Answer button | `/?call=<callId>&action=answer` | `answer` |
+| Decline button | `/?call=<callId>&action=decline` | `decline` |
+| Notification body | `/?call=<callId>` (no action) | `default` |
+
+For other kinds the URL is the payload `url` unchanged, and the message
+carries the clicked action id (`default` for the body).
+
+```ts
+// posted to an open window (src/push/contract.ts)
+{
+  type: 'nerve:push-action',
+  action: 'answer' | 'decline' | 'default' | string,
+  kind, tag,
+  callId?: string,       // kind 'call' only
+  url: string,           // absolute URL the worker would have opened
+  data?: object,         // the payload's data
+}
+```
+
+The app side is in `src/push/actions.ts`:
+
+- `subscribeToPushActions(handler)` receives the message for an open window.
+- `readCallIntentFromLocation()` / `parseCallIntent(search)` reads `?call=&action=`
+  on a cold start; an unknown or missing `action` means "just open", never an
+  implicit Answer.
+- `clearCallIntentFromLocation()` removes the parameters once the app has
+  taken the intent, so a reload cannot answer twice.
+
+A Decline click opens the app like the others. Declining without opening the
+app (a background `fetch` from the worker) needs a call API that does not exist
+yet, so it is left to the incoming-call task.
+
+### Subscriptions and rotation
+
+- The browser subscribes with the server's VAPID public key
+  (`GET /api/push/public-key`) and names that key when it registers
+  (`applicationServerKey`); the server refuses the registration with `409` if
+  it has rotated in between. The server records the key with each
+  subscription. The key is read once per process, so a change (new env keys, or
+  `vapid.json` replaced) takes effect after a **server restart**. From then on
+  the next send removes subscriptions made under the old key, and a device with
+  notifications on repairs itself the next time the app opens
+  (`PushSubscriptionSync`) without prompting.
+- `pushsubscriptionchange` re-subscribes with the server's current key and
+  posts the new subscription with `oldEndpoint`, so the server replaces the
+  stale record. If the worker cannot reach the server (offline, signed out) the
+  app repairs it on its next start.
+- The test button sends a `notice` to this device only.
+
+### Sign-out
+
+Signing out unsubscribes this device first, **before** the session cookie is
+cleared (the unsubscribe route is authenticated). The browser unsubscribe starts
+immediately and does not wait for the server; the server request is cut off
+after three seconds so sign-out never hangs. A handed-over phone therefore
+stops receiving the previous operator's calls, with one caveat: if the browser
+unsubscribe has not finished within the three seconds, sign-out completes
+anyway and the unsubscribe can still land afterwards.
+
+### Platform notes
+
+- **Permission is requested only when the operator turns Notifications on in
+  Settings → App**, never on first paint.
+- **Secure context required.** Push needs HTTPS (or `localhost`).
+- **Android (Chrome).** Works in a tab or the installed app. Android shows a
+  generic badge until a monochrome badge asset is added.
+- **iOS / iPadOS 16.4+.** Push exists only for a web app added to the Home
+  Screen; a Safari tab reports "Add to Home Screen first" in Settings. WebKit
+  revokes a subscription that receives pushes without showing a notification,
+  which is why `call-cancel` shows then closes.
+- **Desktop.** Chrome, Edge and Firefox work. Focus-stealing and notification
+  persistence follow the OS "do not disturb" settings.
+- Notification action buttons are not shown on every platform (support
+  varies, notably on Firefox and Safari); the body click then opens the call
+  with no action, and the app shows its own Answer / Decline.

@@ -967,16 +967,38 @@ app.post('/api/files/restore', async (c) => {
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.ico']);
 
-const MIME_TYPES: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.avif': 'image/avif',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.pdf': 'application/pdf',
+const IMAGE_MAX_BYTES = 10_485_760;
+const PDF_MAX_BYTES = 52_428_800;
+
+/**
+ * The file types the raw route serves, with each one's size cap. Video and
+ * audio have none: players fetch them in byte ranges as they play and seek.
+ */
+const RAW_FILE_TYPES: Record<string, { mime: string; maxBytes?: number }> = {
+  '.png': { mime: 'image/png', maxBytes: IMAGE_MAX_BYTES },
+  '.jpg': { mime: 'image/jpeg', maxBytes: IMAGE_MAX_BYTES },
+  '.jpeg': { mime: 'image/jpeg', maxBytes: IMAGE_MAX_BYTES },
+  '.gif': { mime: 'image/gif', maxBytes: IMAGE_MAX_BYTES },
+  '.webp': { mime: 'image/webp', maxBytes: IMAGE_MAX_BYTES },
+  '.avif': { mime: 'image/avif', maxBytes: IMAGE_MAX_BYTES },
+  '.svg': { mime: 'image/svg+xml', maxBytes: IMAGE_MAX_BYTES },
+  '.ico': { mime: 'image/x-icon', maxBytes: IMAGE_MAX_BYTES },
+  '.pdf': { mime: 'application/pdf', maxBytes: PDF_MAX_BYTES },
+  '.mp4': { mime: 'video/mp4' },
+  '.m4v': { mime: 'video/mp4' },
+  '.mov': { mime: 'video/quicktime' },
+  '.webm': { mime: 'video/webm' },
+  '.ogv': { mime: 'video/ogg' },
+  '.mkv': { mime: 'video/x-matroska' },
+  '.mp3': { mime: 'audio/mpeg' },
+  '.m4a': { mime: 'audio/mp4' },
+  '.aac': { mime: 'audio/aac' },
+  '.wav': { mime: 'audio/wav' },
+  '.flac': { mime: 'audio/flac' },
+  '.ogg': { mime: 'audio/ogg' },
+  '.oga': { mime: 'audio/ogg' },
+  '.opus': { mime: 'audio/ogg' },
+  '.weba': { mime: 'audio/webm' },
 };
 
 /**
@@ -1016,30 +1038,30 @@ app.get('/api/files/raw', async (c) => {
   }
 
   const ext = path.extname(resolved).toLowerCase();
-  const mime = MIME_TYPES[ext];
-  if (!mime) {
+  const fileType = RAW_FILE_TYPES[ext];
+  if (!fileType) {
     return c.json({ ok: false, error: 'Unsupported file type' }, 415);
   }
+  const { mime, maxBytes } = fileType;
 
   try {
     const stat = await fs.stat(resolved);
     if (!stat.isFile()) {
       return c.json({ ok: false, error: 'Not a file' }, 400);
     }
-    // Cap at 10MB for images, 50 MB for PDFs (can adjust as needed)
-    const maxSize = ext === '.pdf' ? 52_428_800 : 10_485_760;
-    if (stat.size > maxSize) {
-      return c.json({ ok: false, error: `File too large (max ${ext === '.pdf' ? '50MB' : '10MB'})` }, 413);
+    if (maxBytes !== undefined && stat.size > maxBytes) {
+      return c.json({ ok: false, error: `File too large (max ${maxBytes / 1_048_576}MB)` }, 413);
     }
 
-    // Parse Range header for PDFs to support partial content requests
+    // Serve a single byte range when asked: players seek with it, and Safari
+    // will not play media without it. PDF viewers load pages with it too.
     let start = 0;
     let end = stat.size - 1;
     let statusCode = 200;
     let rangeHeader: string | undefined;
 
     const rangeHeaderValue = c.req.header('range');
-    if (rangeHeaderValue && ext === '.pdf') {
+    if (rangeHeaderValue) {
       // Match both explicit ranges (bytes=100-200) and suffix ranges (bytes=-500)
       const rangeMatch = rangeHeaderValue.match(/^bytes=(\d*)-(\d*)$/);
       if (rangeMatch) {
@@ -1053,11 +1075,13 @@ app.get('/api/files/raw', async (c) => {
           const suffixLen = parseInt(rangeMatch[2], 10);
           rangeStart = Math.max(0, stat.size - suffixLen);
           rangeEnd = stat.size - 1;
-          isValid = suffixLen > 0;
+          // An empty file has no last bytes to give
+          isValid = suffixLen > 0 && stat.size > 0;
         } else {
           rangeStart = parseInt(rangeMatch[1], 10);
-          rangeEnd = rangeMatch[2] ? parseInt(rangeMatch[2], 10) : stat.size - 1;
-          isValid = rangeStart >= 0 && rangeStart <= rangeEnd && rangeEnd < stat.size;
+          // An end past the last byte means "to the end" (RFC 9110, section 14.1.2)
+          rangeEnd = rangeMatch[2] ? Math.min(parseInt(rangeMatch[2], 10), stat.size - 1) : stat.size - 1;
+          isValid = rangeStart >= 0 && rangeStart <= rangeEnd;
         }
 
         // Validate and apply range
@@ -1078,41 +1102,38 @@ app.get('/api/files/raw', async (c) => {
       }
     }
 
-    // Stream file with optional range support
-    const fileStream = fsSync.createReadStream(resolved, { start, end });
-    fileStream.on('error', (err) => {
-      console.error(`[file-browser] Stream error for ${filePath}:`, err.message);
-    });
-
-    // Add error listener to surface stream failures for easier debugging
-    fileStream.on('error', (err) => {
-      console.error('[file-browser] fileStream error:', {
-        path: resolved,
-        rangeStart: start,
-        rangeEnd: end,
-        error: (err as Error).message,
+    // Stream file with optional range support. An empty file has nothing to
+    // stream, and createReadStream rejects its end of -1, so it gets no body.
+    let webStream: ReturnType<typeof Readable.toWeb> | null = null;
+    if (stat.size > 0) {
+      const fileStream = fsSync.createReadStream(resolved, { start, end });
+      fileStream.on('error', (err) => {
+        // Players drop requests whenever they seek or have buffered enough; that is no failure
+        if (err.name === 'AbortError') return;
+        console.error('[file-browser] fileStream error:', {
+          path: resolved,
+          rangeStart: start,
+          rangeEnd: end,
+          error: err.message,
+        });
       });
-    });
-    
-    // Convert Node.js stream to Web Stream using Node's built-in conversion
-    const webStream = Readable.toWeb(fileStream);
-    
+      // Convert Node.js stream to Web Stream using Node's built-in conversion
+      webStream = Readable.toWeb(fileStream);
+    }
+
     const responseHeaders: Record<string, string> = {
       'Content-Type': mime,
       'Content-Length': String(end - start + 1),
       'Cache-Control': 'no-cache',
+      'Accept-Ranges': 'bytes',
     };
 
     if (ext === '.svg') {
       responseHeaders['Content-Security-Policy'] = SVG_CSP;
     }
 
-    // Add Range headers for partial content responses
-    if (ext === '.pdf') {
-      responseHeaders['Accept-Ranges'] = 'bytes';
-      if (rangeHeader) {
-        responseHeaders['Content-Range'] = rangeHeader;
-      }
+    if (rangeHeader) {
+      responseHeaders['Content-Range'] = rangeHeader;
     }
 
     return new Response(webStream, {

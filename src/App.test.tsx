@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import App from './App';
+import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
 import { AGENT_HUES, resetAgentHues, shadeFor } from '@/lib/agentColors';
 
 type SaveResult = { ok: boolean; conflict?: boolean };
@@ -305,11 +306,13 @@ vi.mock('@/components/TopBar', () => ({
     showKanbanView,
     viewMode,
     onSettings,
+    extraActions,
     onViewModeChange,
   }: {
     showKanbanView?: boolean;
     viewMode?: string;
     onSettings?: () => void;
+    extraActions?: ReactNode;
     onViewModeChange?: (mode: 'attention' | 'chat' | 'kanban') => void;
   }) => {
     topBarRenderSnapshots.push({ showKanbanView, viewMode } as { showKanbanView?: boolean; viewMode?: string });
@@ -318,6 +321,7 @@ vi.mock('@/components/TopBar', () => ({
         <div data-testid="topbar-show-kanban">{String(showKanbanView ?? true)}</div>
         <div data-testid="topbar-view-mode">{viewMode ?? 'chat'}</div>
         <button type="button" onClick={() => onSettings?.()}>Open settings</button>
+        {extraActions}
         <button type="button" onClick={() => onViewModeChange?.('chat')}>Chat chip</button>
       </div>
     );
@@ -1355,6 +1359,48 @@ describe('App names the agent, not the session, in the open room', () => {
       sessionName: '',
       agentHue: shadeFor(AGENT_HUES[0].hex, 1),
     });
+  });
+});
+
+describe('App Escape shortcut ownership', () => {
+  const lastShortcuts = () => (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []) as ShortcutConfig[];
+  const hasEscape = () => lastShortcuts().some((shortcut) => shortcut.key === 'Escape');
+
+  beforeEach(() => {
+    localStorage.clear();
+    mockViewport(false);
+    const missedCall = {
+      id: 'call_AbCdEf123456',
+      agentId: 'alpha',
+      sessionKey: 'agent:alpha:main',
+      reason: 'Deploy decision',
+      urgency: 'normal',
+      createdAt: Date.now() - 60_000,
+      ringUntil: Date.now() - 15_000,
+      state: 'missed',
+      updatedAt: Date.now() - 15_000,
+    };
+    const base = global.fetch;
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/calls') {
+        return { ok: true, json: async () => ({ active: null, missed: [missedCall], unseenMissed: 1 }) } as Response;
+      }
+      return base(input, init);
+    }) as typeof fetch;
+  });
+
+  it('leaves Escape to the missed-calls panel while it is open, then gives it back to the chat shortcuts', async () => {
+    render(<App />);
+    expect(hasEscape()).toBe(true);
+
+    fireEvent.click(await screen.findByTestId('missed-calls-button'));
+    expect(screen.getByTestId('missed-calls-panel')).toBeInTheDocument();
+    await waitFor(() => expect(hasEscape()).toBe(false));
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('missed-calls-panel')).not.toBeInTheDocument());
+    await waitFor(() => expect(hasEscape()).toBe(true));
   });
 });
 

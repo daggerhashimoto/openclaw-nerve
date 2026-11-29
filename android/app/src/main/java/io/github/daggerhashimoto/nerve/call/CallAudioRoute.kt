@@ -1,0 +1,131 @@
+package io.github.daggerhashimoto.nerve.call
+
+import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import androidx.annotation.RequiresApi
+
+/**
+ * Earpiece or loudspeaker for a call, like a phone call.
+ *
+ * The WebView's WebRTC stack starts a call on the loudspeaker. While a call is
+ * up this asks for the earpiece instead (a connected headset keeps the call),
+ * switches to the loudspeaker on request, and turns the screen off while the
+ * phone is at the ear. Chromium can choose its own device again after this
+ * class did, so a change away from the chosen device is undone, a few times
+ * per choice. [stop] hands the route back to the system.
+ */
+class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -> Unit) {
+    private companion object {
+        const val MAX_REAPPLIES = 5
+        const val WAKE_LOCK_TAG = "nerve:call-proximity"
+        /** A safety cap; [stop] or the loudspeaker releases it first. */
+        const val MAX_PROXIMITY_MS = 4 * 60 * 60 * 1000L
+    }
+
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val handler = Handler(Looper.getMainLooper())
+    private var active = false
+    private var speaker = false
+    private var reapplies = 0
+    private var proximity: PowerManager.WakeLock? = null
+    private var deviceListener: Any? = null
+
+    /** True while the operator has the loudspeaker on. */
+    val isSpeaker: Boolean get() = speaker
+
+    fun start() {
+        if (active) return
+        active = true
+        speaker = false
+        reapplies = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) listenForDeviceChanges()
+        apply()
+    }
+
+    fun setSpeaker(on: Boolean) {
+        if (!active) return
+        speaker = on
+        reapplies = 0
+        apply()
+    }
+
+    fun stop() {
+        if (!active) return
+        active = false
+        speaker = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            stopListening()
+            audio.clearCommunicationDevice()
+        } else {
+            @Suppress("DEPRECATION")
+            audio.isSpeakerphoneOn = false
+        }
+        releaseProximity()
+    }
+
+    private fun apply() {
+        if (!active) return
+        val earpiece = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val devices = audio.availableCommunicationDevices
+            val type = AudioRouteRules.target(speaker, devices.map { it.type })
+            val device = type?.let { wanted -> devices.firstOrNull { it.type == wanted } }
+            if (device != null) audio.setCommunicationDevice(device) else audio.clearCommunicationDevice()
+            device?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+        } else {
+            @Suppress("DEPRECATION")
+            audio.isSpeakerphoneOn = speaker
+            !speaker
+        }
+        if (earpiece) holdProximity() else releaseProximity()
+        onRoute(speaker)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun listenForDeviceChanges() {
+        val listener = AudioManager.OnCommunicationDeviceChangedListener { device -> onDeviceChanged(device) }
+        audio.addOnCommunicationDeviceChangedListener({ handler.post(it) }, listener)
+        deviceListener = listener
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun stopListening() {
+        (deviceListener as? AudioManager.OnCommunicationDeviceChangedListener)
+            ?.let { audio.removeOnCommunicationDeviceChangedListener(it) }
+        deviceListener = null
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun onDeviceChanged(device: AudioDeviceInfo?) {
+        if (!active) return
+        val wanted = AudioRouteRules.target(speaker, audio.availableCommunicationDevices.map { it.type })
+        if (wanted == null || device?.type == wanted) {
+            // A headset took the call, or the route is already the chosen one.
+            if (device?.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) releaseProximity()
+            return
+        }
+        if (reapplies < MAX_REAPPLIES) {
+            reapplies++
+            apply()
+        }
+    }
+
+    private fun holdProximity() {
+        if (proximity?.isHeld == true) return
+        if (!power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return
+        proximity = power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, WAKE_LOCK_TAG).apply {
+            setReferenceCounted(false)
+            acquire(MAX_PROXIMITY_MS)
+        }
+    }
+
+    private fun releaseProximity() {
+        proximity?.let { if (it.isHeld) it.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY) }
+        proximity = null
+    }
+}

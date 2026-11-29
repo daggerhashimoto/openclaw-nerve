@@ -143,6 +143,36 @@ describe('VoiceCallOverlay call feel', () => {
 });
 
 describe('statusLabel', () => {
+  it('shows no speaker control in a browser', () => {
+    setState({ phase: 'connected', startedAt: Date.now() });
+    render(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+    expect(screen.queryByTestId('voice-call-speaker')).not.toBeInTheDocument();
+  });
+
+  it('inside the Android app, starts on the earpiece and switches to the speaker on request', () => {
+    const postMessage = vi.fn();
+    (window as unknown as { NerveAndroid?: unknown }).NerveAndroid = { postMessage };
+    try {
+      setState({ phase: 'connected', startedAt: Date.now() });
+      render(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+      const speaker = screen.getByTestId('voice-call-speaker');
+      expect(speaker).toHaveAttribute('aria-pressed', 'false');
+      expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ type: 'audio-route-query' }));
+
+      act(() => { speaker.click(); });
+      expect(postMessage).toHaveBeenLastCalledWith(JSON.stringify({ type: 'audio-route', speaker: true }));
+      expect(speaker).toHaveAttribute('aria-pressed', 'true');
+
+      // The app reports the route it applied (for example, back to a headset or the earpiece).
+      act(() => {
+        window.dispatchEvent(new CustomEvent('nerve-android:audio-route', { detail: { speaker: false } }));
+      });
+      expect(speaker).toHaveAttribute('aria-pressed', 'false');
+    } finally {
+      delete (window as unknown as { NerveAndroid?: unknown }).NerveAndroid;
+    }
+  });
+
   it('words each phase for both directions', () => {
     const base = { agentWorking: false, muted: false, agentName: 'Linus' };
     expect(statusLabel('creating', base)).toBe('Calling…');

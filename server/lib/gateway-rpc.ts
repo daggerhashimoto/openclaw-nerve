@@ -181,6 +181,10 @@ function ensureConnection(): void {
     connectResolve = resolve;
     connectReject = reject;
   });
+  // gatewayRpcCall awaits this, but the background reconnect after a dropped socket has no caller.
+  // If that handshake fails (a restarting gateway refuses or cuts it), the rejection would go
+  // unobserved and Node would exit the process. Awaiting callers still receive the rejection.
+  connectPromise.catch(() => {});
   const wsUrl = getGatewayWsUrl();
 
   const socket = new WebSocket(wsUrl, {

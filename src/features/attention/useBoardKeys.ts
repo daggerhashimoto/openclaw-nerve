@@ -156,6 +156,9 @@ export function useBoardKeys({
           const command = ITEM_KEYS[key];
           if (!command) return;
           handled();
+          // A held key acts once: its repeats never confirm a Stop or take an Allow the first
+          // press only opened. Moving still repeats.
+          if (event.repeat) return;
           h.command(command);
         }
       }

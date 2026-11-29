@@ -56,6 +56,7 @@ import { laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } f
 import { useLater } from './useLater';
 import { LaterGroup, type LaterControl } from './LaterMenu';
 import { FoldRow } from './FoldRow';
+import { commandInSight } from './approvalCommand';
 import { foldAction, foldRows, type Fold } from './folds';
 import { AWAY_MS, composeSinceLine, type SinceClause } from './sinceLine';
 import type { SwipeConfig } from './SwipeRow';
@@ -414,9 +415,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     sources: effectiveSources,
     summaries,
     summariesStale,
+    summariesAsked: askedSummaries,
     agentNames,
     later: laterList.entries,
-  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, agentNames, laterList.entries]);
+  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, askedSummaries, agentNames, laterList.entries]);
   const brief = board.brief;
   const boardSources = brief.sources;
 
@@ -678,7 +680,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     const runPrimary = () => { registry.current.get(item.key)?.('primary'); };
     const { primary } = actionsFor(item, kanbanEnabled);
     // Allow waits for the whole command: until the row shows it, the swipe opens the row.
-    const commandHidden = item.kind === 'approval' && item.detail.command !== item.title;
+    const commandHidden = !commandInSight(item);
     const right = item.kind === 'ask'
       ? { label: 'Reply', run: runPrimary }
       : primary && SWIPE_ACTIONS.has(primary)
@@ -762,6 +764,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     });
   }, []);
   const toggle = useCallback((item: AttentionItem) => toggleKey(item.key), [toggleKey]);
+  // Opens rows without closing any already open: a fold's a shows every command before Allow all.
+  const revealKeys = useCallback((keys: readonly string[]) => {
+    setExpanded((prev) => (keys.every((key) => prev.has(key)) ? prev : new Set([...prev, ...keys])));
+  }, []);
 
   const onRefresh = () => {
     setGate({ armed: true, baseline: polled, awaitSessions: false });
@@ -1094,7 +1100,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               hue={hueFor(fold.agentId)}
               compact={compact}
               open={expanded.has(fold.key)}
+              inSight={fold.items.every((item) => commandInSight(item) || expanded.has(item.key))}
               onToggle={() => toggleKey(fold.key)}
+              onReveal={() => revealKeys(fold.items.filter((item) => !commandInSight(item)).map((item) => item.key))}
               onAll={able ? () => approveAll(fold, who) : undefined}
             >
               {fold.items.map((item) => renderRow(item, order, rowOptions))}

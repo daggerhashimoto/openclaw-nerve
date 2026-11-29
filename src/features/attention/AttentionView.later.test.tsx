@@ -454,6 +454,44 @@ describe('folding same-kind requests', () => {
     // Deny is never the fold's action.
     expect(within(fold).queryByRole('button', { name: /^Deny all/ })).toBeNull();
   });
+
+  it("a fold with a command its row cannot show whole holds Allow all; a opens that item, then a takes them all", async () => {
+    const approval = (id: string, command: string, minutesAgo: number) => ({
+      id,
+      createdAtMs: NOW - minutesAgo * MINUTE,
+      request: { command, agentId: 'forge', allowedDecisions: ['allow-once', 'deny'] },
+    });
+    const long = `git commit -m "${'x'.repeat(240)}"`;
+    rpcMock.mockImplementation(async (method: string) => (method === 'exec.approval.list'
+      ? [approval('a1', 'git status', 9), approval('a2', long, 8), approval('a3', 'git fetch', 7), approval('a4', 'git log', 6)]
+      : {}));
+    setSources();
+    await renderView();
+    await pass(0);
+
+    const fold = screen.getByTestId('attention-fold');
+    const toggle = within(fold).getByTestId('attention-fold-toggle');
+    toggle.focus();
+    fireEvent.keyDown(toggle, { key: 'a' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    // The long command's row is collapsed, so Allow all waits and a does not close the fold.
+    expect(within(fold).queryByRole('button', { name: /^Allow all/ })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'a' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(fold).getByText(long, { selector: 'pre, code, [data-testid="attention-command"]' })).toBeInTheDocument();
+    expect(within(fold).getByRole('button', { name: 'Allow all 3' })).toBeInTheDocument();
+  });
+
+  it('a held key acts once: its repeats never take what the first press only opened', async () => {
+    setSources({ tasks: four() });
+    await renderView();
+    const toggle = within(screen.getByTestId('attention-fold')).getByTestId('attention-fold-toggle');
+    toggle.focus();
+    fireEvent.keyDown(toggle, { key: 'a' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'a', repeat: true });
+    expect(screen.queryByTestId('attention-receipt')).toBeNull();
+  });
 });
 
 describe('phone swipe', () => {

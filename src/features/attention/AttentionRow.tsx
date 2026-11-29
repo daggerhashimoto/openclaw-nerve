@@ -8,6 +8,7 @@ import { kindWord } from './briefCopy';
 import { decidingLine, freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
 import { ActionButton, ActionError, ActionStrip, StopConfirm } from './AttentionActions';
 import { CommandBlock, Evidence, ItemDetail, WhatHappened } from './AttentionCard';
+import { commandInSight } from './approvalCommand';
 import { variantClass } from './actionStyles';
 import type { ReplyConfig } from './AttentionReply';
 import { useItemReply } from './useItemReply';
@@ -163,8 +164,9 @@ export function AttentionRow({
   const confirmingStop = primary === 'stop' && state.confirming;
   const reply = useItemReply(item, view, replies, onOpen);
   const failing = pane.state === 'error';
-  // Allow waits until the operator can see the whole command: a row title is only its first line or preview.
-  const hidePrimary = item.kind === 'approval' && item.detail.command !== item.title;
+  // Allow waits until the operator can see the whole command: a row title is only its first line or
+  // preview, and a long command waits for the open row's command block.
+  const hidePrimary = !commandInSight(item);
   const target = item.open;
   const detailId = `attention-row-${item.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const replyMain = item.kind === 'ask' && reply.enabled;
@@ -219,9 +221,12 @@ export function AttentionRow({
           <span
             data-testid="attention-row-title"
             // Phones give the title two lines; the desk keeps one. A question is titled with its agent's name.
+            // An approval whose title is its whole command wraps whole, so what Allow allows is in sight.
             className={cn(
               'min-w-0 flex-1',
-              compact ? 'line-clamp-2 text-[1rem] leading-snug' : 'truncate text-[0.867rem]',
+              item.kind === 'approval' && !hidePrimary
+                ? cn('whitespace-pre-wrap [overflow-wrap:anywhere]', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')
+                : compact ? 'line-clamp-2 text-[1rem] leading-snug' : 'truncate text-[0.867rem]',
               item.kind === 'approval' && 'font-mono text-[0.8rem]',
               item.kind === 'ask' ? cn('font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground') : 'text-foreground',
             )}

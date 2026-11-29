@@ -21,7 +21,9 @@ export function FoldRow({
   hue,
   compact,
   open,
+  inSight = true,
   onToggle,
+  onReveal,
   /** Takes every item at once; absent when the items have no such action (tasks turned off). */
   onAll,
   children,
@@ -31,7 +33,11 @@ export function FoldRow({
   hue?: string;
   compact: boolean;
   open: boolean;
+  /** Every item's command is in sight (always true for folds that are not approvals). */
+  inSight?: boolean;
   onToggle: () => void;
+  /** Opens the items whose commands a collapsed row cannot show whole. */
+  onReveal?: () => void;
   onAll?: () => void;
   /** The items, each as its own row, shown while the fold is open. */
   children: React.ReactNode;
@@ -39,8 +45,9 @@ export function FoldRow({
   const count = fold.items.length;
   const hints = useHints(fold.key) && !compact;
   const detailId = `attention-fold-${fold.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-  // Allow all waits until every command shows.
-  const showAll = onAll && (fold.kind !== 'approval' || open);
+  // Allow all waits until every command shows: the fold open, and every item either short enough
+  // to show whole in its collapsed row or open on its command block.
+  const showAll = onAll && (fold.kind !== 'approval' || (open && inSight));
 
   useItemCommands(fold.key, (command) => {
     if (command === 'toggle') {
@@ -50,8 +57,11 @@ export function FoldRow({
     if (command === 'primary') {
       // Like Stop's second s: the first a opens the fold so every item is in sight, the second
       // takes them all. A tap on the button stays one tap; its receipt holds a longer undo.
-      if (!open || !showAll) onToggle();
-      else onAll!();
+      // Open with a command still out of sight, it opens those items first.
+      if (!open) onToggle();
+      else if (showAll) onAll!();
+      else if (onAll && !inSight && onReveal) onReveal();
+      else onToggle();
       return true;
     }
     return false;

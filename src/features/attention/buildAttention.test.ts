@@ -512,6 +512,22 @@ describe('buildAttention', () => {
     expect(brief.blocked.map((i) => i.kind)).toEqual(['session-failed']);
   });
 
+  it('a listed run that ended failed stays a session failure while its task still says running', () => {
+    const key = 'agent:kim:subagent:listed-fail';
+    const t = task({ status: 'in-progress', run: run({ sessionKey: key, startedAt: NOW - 30 * 60_000 }) });
+    const brief = buildAttention(input({
+      tasks: [t],
+      sessions: [session({ key, status: 'failed', startedAt: NOW - 30 * 60_000, endedAt: NOW - 5 * 60_000, updatedAt: NOW - 5 * 60_000 })],
+    }));
+    expect(brief.blocked.map((i) => i.kind)).toEqual(['session-failed']);
+  });
+
+  it('a failing cron with no run time and no history is one stable item', () => {
+    const job = cron({ lastStatus: 'error', lastError: 'boom' });
+    expect(buildAttention(input({ crons: [job] })).blocked.map((i) => i.key)).toEqual(['crons:c1:cron-failed:unknown']);
+    expect(buildAttention(input({ crons: [job], now: NOW + HOUR })).blocked.map((i) => i.key)).toEqual(['crons:c1:cron-failed:unknown']);
+  });
+
   it('uses lastLook for since and falls back to the last 24 hours', () => {
     expect(buildAttention(input({ lastLook: NOW - HOUR })).since).toBe(NOW - HOUR);
     expect(buildAttention(input({ lastLook: null })).since).toBe(NOW - DAY);

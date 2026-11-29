@@ -84,12 +84,18 @@ export function useAttentionSummaries({ active, sessionKeys, signal }: Options):
     let timer: ReturnType<typeof setTimeout> | undefined;
     let polls = 0;
 
-    // A key left without an answer, or still pending, reads as not read.
-    const giveUp = (answered: Record<string, ThreadSummary>) => setSummaries((prev) => {
+    // A key left without an answer, or still pending, reads as not read. A failed request leaves
+    // every key not read: its text stays to show, but an earlier judgment no longer counts, so a
+    // new question since cannot pass for an all-clear.
+    const giveUp = (answered: Record<string, ThreadSummary>, failed = false) => setSummaries((prev) => {
       const next = { ...prev, ...answered };
       for (const key of keys) {
         const entry = next[key];
-        if (!entry || entry.status === 'pending') next[key] = { ...entry, status: 'error' };
+        if (failed) {
+          next[key] = { status: 'error', ...(entry?.text ? { text: entry.text } : {}), ...(entry?.updatedAt !== undefined ? { updatedAt: entry.updatedAt } : {}) };
+        } else if (!entry || entry.status === 'pending') {
+          next[key] = { ...entry, status: 'error' };
+        }
       }
       return next;
     });
@@ -99,19 +105,19 @@ export function useAttentionSummaries({ active, sessionKeys, signal }: Options):
         const next = await fetchSummaries(keys, controller.signal);
         if (controller.signal.aborted) return;
         const pending = keys.some((key) => next[key]?.status === 'pending');
-        if (pending && polls >= SUMMARY_MAX_POLLS) {
+        // Done polling: a key the answer left out (or still pending) ends as not read, so its
+        // shimmer stops.
+        if (!pending || polls >= SUMMARY_MAX_POLLS) {
           giveUp(next);
           return;
         }
         setSummaries((prev) => ({ ...prev, ...next }));
-        if (pending) {
-          const delay = SUMMARY_POLL_DELAYS_MS[Math.min(polls, SUMMARY_POLL_DELAYS_MS.length - 1)];
-          polls += 1;
-          timer = setTimeout(() => { void run(); }, delay);
-        }
+        const delay = SUMMARY_POLL_DELAYS_MS[Math.min(polls, SUMMARY_POLL_DELAYS_MS.length - 1)];
+        polls += 1;
+        timer = setTimeout(() => { void run(); }, delay);
       } catch {
         // The rows simply show no summary; the board says the chats could not be read.
-        if (!controller.signal.aborted) giveUp({});
+        if (!controller.signal.aborted) giveUp({}, true);
       }
     };
     void run();

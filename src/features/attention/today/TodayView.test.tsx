@@ -204,10 +204,12 @@ function Harness(props: HarnessProps) {
   const sources = props.sources ?? LIVE_SOURCES;
   const agentStatus = props.agentStatus ?? {};
   const busyState = props.busyState ?? {};
-  const cronRuns = useCronRuns({ active: true, crons, cronsStatus: sources.crons, dayStart: startOfLocalDay(NOW) });
-  const summaries = useAttentionSummaries({ active: true, sessionKeys: chatKeysToday(sessions, NOW), signal: '0' });
+  // One clock for the view and everything handed to it.
+  const now = props.now ?? NOW;
+  const cronRuns = useCronRuns({ active: true, crons, cronsStatus: sources.crons, dayStart: startOfLocalDay(now) });
+  const summaries = useAttentionSummaries({ active: true, sessionKeys: chatKeysToday(sessions, now), signal: '0' });
   const board = buildBoard({
-    now: NOW,
+    now,
     lastLook: null,
     seen: new Set(),
     tasks,
@@ -225,14 +227,14 @@ function Harness(props: HarnessProps) {
     <TodayView
       active
       compact={false}
-      now={NOW}
+      now={now}
       agentNames={NAMES}
       replies={replies}
       disconnectedSince={null}
       onOpen={() => {}}
       onRefresh={() => {}}
       refreshSignal={0}
-      askedSummaries={new Set(chatKeysToday(sessions, NOW))}
+      askedSummaries={new Set(chatKeysToday(sessions, now))}
       {...props}
       tasks={tasks}
       crons={crons}
@@ -422,11 +424,16 @@ describe('Today: facts and paragraph', () => {
   });
 
   it('stops shimmering when the paragraph request fails', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/attention/day-summary') throw new Error('offline');
-      return { ok: true, status: 200, json: async () => ({}) };
+    let fail: ((error: Error) => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/attention/day-summary') return new Promise((_, reject) => { fail = reject; });
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
     }));
     renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
+    // The request is out and the shimmer holds the paragraph's place.
+    await waitFor(() => expect(fail).toBeDefined());
+    expect(screen.getByTestId('today-paragraph-shimmer')).toBeInTheDocument();
+    await act(async () => { fail!(new Error('offline')); });
     await waitFor(() => expect(screen.queryByTestId('today-paragraph-shimmer')).toBeNull());
     expect(screen.queryByTestId('today-paragraph')).toBeNull();
   });
@@ -890,11 +897,15 @@ describe('Today: the working day and the rail', () => {
       now: lateNight,
       hideHeading: false,
       tasks: [task({ title: 'Done before midnight', updatedAt: new Date(2026, 10, 27, 23, 10).getTime() })],
+      sessions: [{ ...FORGE_MAIN, updatedAt: new Date(2026, 10, 27, 22, 40).getTime() }],
     });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Friday, 27 Nov');
     expect(screen.getByRole('heading', { level: 2, name: /^Done Friday/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: /^Chats Friday/ })).toBeInTheDocument();
     expect(rowFor('Done before midnight')).toBeTruthy();
+    // A Friday-evening chat belongs to that day for the view and for the summaries it asks for.
+    expect(rowFor('Forge')).toBeTruthy();
+    expect(summariesMock.mock.calls.some(([args]) => args.sessionKeys.includes('agent:forge:main'))).toBe(true);
   });
 
   it('from 04:00 it is today again', () => {

@@ -59,6 +59,12 @@ describe('sessionDisplayName', () => {
     expect(name('kanban-root:kb-fix-2-1795864537794')).toBe('Fix the drag into Review');
   });
 
+  it('a label whose whole body is a task id names that task, not the one without its version', () => {
+    const withV3 = [task({ id: 'fix-2', title: 'Fix the drag into Review' }), task({ id: 'fix-2-v3', title: 'Fix the drag, third pass' })];
+    const sessions = [{ key: 'agent:kim:subagent:q4', label: 'kb-fix-2-v3-1795864537794' }];
+    expect(sessionDisplayName('agent:kim:subagent:q4', { tasks: withV3, crons: [], sessions, agentNames })).toBe('Fix the drag, third pass');
+  });
+
   it('names cron sessions and their runs after the job', () => {
     expect(name('agent:kim:cron:abc123')).toBe('factory-daily-pm-brief');
     expect(name('agent:kim:cron:abc123:run:r9')).toBe('factory-daily-pm-brief');
@@ -93,5 +99,6 @@ describe('channelName', () => {
     expect(channelName('imessage')).toBe('iMessage');
     expect(channelName('cli')).toBe('cli');
     expect(channelName('webchat')).toBe('webchat');
+    expect(channelName('constructor')).toBe('constructor');
   });
 });

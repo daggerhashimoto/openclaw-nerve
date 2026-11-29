@@ -91,11 +91,24 @@ describe('useAttentionSummaries', () => {
     expect(fetchMock.mock.calls.length).toBe(calls);
   });
 
-  it('ignores malformed entries', async () => {
-    fetchMock.mockResolvedValue(respond(200, { summaries: { a: { status: 'weird' }, b: 'nope' } }));
-    const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a', 'b'], signal: '1' }));
+  it('ignores malformed entries, and a key the final answer leaves out ends as not read', async () => {
+    fetchMock.mockResolvedValue(respond(200, { summaries: { a: { status: 'weird' }, b: 'nope', c: { status: 'ready', text: 'C.' } } }));
+    const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a', 'b', 'c'], signal: '1' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(result.current).toEqual({});
+    expect(result.current).toEqual({ a: { status: 'error' }, b: { status: 'error' }, c: { status: 'ready', text: 'C.' } });
+  });
+
+  it('a failed refresh keeps the text but drops the judgment, so an earlier all-clear cannot stand', async () => {
+    fetchMock.mockResolvedValueOnce(respond(200, { summaries: {
+      a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, updatedAt: 9 },
+    } }));
+    const { result, rerender } = renderHook(({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal }), { initialProps: { signal: '1' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toMatchObject({ status: 'ready', judged: true });
+    fetchMock.mockResolvedValueOnce(respond(503, {}));
+    rerender({ signal: '2' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current).toEqual({ a: { status: 'error', text: 'A.', updatedAt: 9 } });
   });
 
   it('passes who spoke last and the judged ask through, and drops malformed fields', async () => {

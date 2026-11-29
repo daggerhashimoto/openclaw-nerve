@@ -106,6 +106,11 @@ export interface BoardInput extends Omit<AttentionInput, 'asks'> {
   summaries: Record<string, ThreadSummary>;
   /** The summaries are left from an earlier look and have not answered since: asks read as loading. */
   summariesStale?: boolean;
+  /**
+   * The session keys the summaries were asked for. A chat outside them (a long day past the
+   * request's cap) will never answer, so it reads as not read rather than loading. Absent: all.
+   */
+  summariesAsked?: ReadonlySet<string>;
   agentNames: ReadonlyMap<string, string>;
   /** Later's entries by their key (see laterKeyOf); without them nothing is parked. */
   later?: ReadonlyMap<string, LaterEntry>;
@@ -172,7 +177,8 @@ export function buildBoard(input: BoardInput): Board {
     if (agentStatus[key]?.status === 'ERROR') continue;
     const summary = input.summariesStale ? undefined : summaries[key];
     if (!summary) {
-      loading = true;
+      if (input.summariesAsked && !input.summariesAsked.has(key)) unreadable = true;
+      else loading = true;
       continue;
     }
     if (!askSettled(summary)) {

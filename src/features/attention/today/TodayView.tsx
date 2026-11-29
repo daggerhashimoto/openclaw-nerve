@@ -1081,7 +1081,9 @@ function DoneRowView({
             )}
           </div>
           {row.target && composing && (
-            <Composer rowKey={rowKey} target={row.target} waiting={false} composing setComposing={setComposing} common={common} />
+            // Keyed by who it goes to: when a run ends and the reply moves to its parent, an open
+            // draft clears rather than reaching an agent the operator was not addressing.
+            <Composer key={row.target.sessionKey} rowKey={rowKey} target={row.target} waiting={false} composing setComposing={setComposing} common={common} />
           )}
         </Detail>
       )}
@@ -1317,7 +1319,7 @@ function ChatRowView({
             )}
             <WhatHappened summary={summary} awaiting={awaiting} />
             {composing ? (
-              <Composer rowKey={rowKey} target={row.target} waiting={waiting} composing setComposing={setComposing} common={common} />
+              <Composer key={row.target.sessionKey} rowKey={rowKey} target={row.target} waiting={waiting} composing setComposing={setComposing} common={common} />
             ) : (
               // Open in chat, then Nudge or Ask; Reply, when it leads, is in the row's slot.
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

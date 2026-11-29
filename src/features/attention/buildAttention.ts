@@ -313,7 +313,8 @@ function cronItems(
       items.push({
         ...base,
         // The job's own last run names the failure, so reading the history never re-keys it.
-        key: `crons:${job.id}:cron-failed:${job.lastRun ?? new Date(newest.at).toISOString()}`,
+        // A job that failed with no run time anywhere keeps one stable key.
+        key: `crons:${job.id}:cron-failed:${job.lastRun ?? (newest ? new Date(newest.at).toISOString() : 'unknown')}`,
         kind: 'cron-failed',
         section: 'blocked',
         updatedAt: failedAt ?? now,
@@ -478,9 +479,13 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
   if (tasksOn) {
     for (const task of input.tasks) {
       if (task.run?.status !== 'running') continue;
-      // An errored session stays out so it still shows as a session failure.
+      // A failed session stays out so it still shows as a session failure: a live error, or a
+      // listed run that ended failed while the task's snapshot still says running.
       for (const key of [task.run.sessionKey, task.run.childSessionKey]) {
-        if (key && input.agentStatus[key]?.status !== 'ERROR') linkedKeys.add(key);
+        if (!key) continue;
+        const session = sessionsByKey.get(key);
+        const failed = session ? runFailure(session, input) !== null : input.agentStatus[key]?.status === 'ERROR';
+        if (!failed) linkedKeys.add(key);
       }
     }
   }

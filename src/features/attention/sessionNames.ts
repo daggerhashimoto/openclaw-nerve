@@ -59,7 +59,8 @@ const CHANNEL_NAMES: Record<string, string> = {
 
 /** A channel in words, as the facade and Today's rows name it: "Telegram", "cli". */
 export function channelName(channel: string): string {
-  return CHANNEL_NAMES[channel.toLowerCase()] ?? channel;
+  const id = channel.toLowerCase();
+  return Object.hasOwn(CHANNEL_NAMES, id) ? CHANNEL_NAMES[id] : channel;
 }
 
 /** The text of a kanban run label between `kb-` and its timestamp, or null when it is not one. */
@@ -72,7 +73,8 @@ function kanbanLabelBody(value: string | undefined): string | null {
 /** The task a kanban run label names: the task id is the body, or ends it before `-v<n>`. */
 function taskForLabel(body: string, tasks: readonly KanbanTask[]): KanbanTask | undefined {
   const withoutVersion = body.replace(/-v\d+$/, '');
-  const exact = tasks.find((task) => task.id === withoutVersion || task.id === body);
+  // The body itself first: `fix-2-v3` is its own task when one has that id, not `fix-2`'s.
+  const exact = tasks.find((task) => task.id === body) ?? tasks.find((task) => task.id === withoutVersion);
   if (exact) return exact;
   // The longest id that ends the body wins, so `fix-2` is not read as `2`.
   let best: KanbanTask | undefined;

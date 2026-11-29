@@ -182,8 +182,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const restoredStageRef = useRef<ProcessingStage>(null);
   // The run whose thinking clock a restore started, from the run's start.
   const restoredThinkingRef = useRef<string | null>(null);
-  // The run a restore put on screen, by the snapshot's id.
+  // The run a restore put on screen, by the snapshot's id, and the other id its
+  // chat frames took it over under, when they did.
   const restoredRunIdRef = useRef<string | null>(null);
+  const restoredLiveIdRef = useRef<string | null>(null);
   const noteRunEnded = useCallback((runId: string | undefined) => {
     if (!runId) return;
     const ended = endedRunsRef.current;
@@ -329,9 +331,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (!snapshot) return;
     // A different run than the one restored before: the last one ended with no
     // frame to say so, and nothing of it carries over.
-    const otherRun = restoredRunIdRef.current !== null && restoredRunIdRef.current !== snapshot.runId;
+    const previousRun = restoredRunIdRef.current;
+    const otherRun = previousRun !== null && previousRun !== snapshot.runId;
     restoredRunIdRef.current = snapshot.runId;
     if (otherRun) {
+      // A live run that was the earlier one, under either of its ids, ended too.
+      const live = activeRunIdRef.current;
+      if (live !== null && (live === previousRun || live === restoredLiveIdRef.current)) {
+        const stale = runsRef.current.get(live);
+        if (stale) {
+          stale.finalized = true;
+          stale.bufferRaw = '';
+          stale.bufferText = '';
+        }
+        noteRunEnded(live);
+        activeRunIdRef.current = null;
+      }
+      restoredLiveIdRef.current = null;
       completedToolsRef.current.clear();
       restoredThinkingRef.current = null;
       resetThinking();
@@ -361,7 +377,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       startThinking(snapshot.runId, snapshot.startedAt);
       restoredThinkingRef.current = snapshot.runId;
     }
-  }, [getGeneration, heartbeatRuns, setLastEventTimestamp, setProcessingStage, setActivityLog, scheduleStreamingUpdate, startThinking, resetThinking, clearStreamBuffer]);
+  }, [getGeneration, heartbeatRuns, noteRunEnded, setLastEventTimestamp, setProcessingStage, setActivityLog, scheduleStreamingUpdate, startThinking, resetThinking, clearStreamBuffer]);
   useEffect(() => {
     runReadTokenRef.current = getGeneration;
     runReportRef.current = restoreRun;
@@ -377,6 +393,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     restoredStageRef.current = null;
     restoredThinkingRef.current = null;
     restoredRunIdRef.current = null;
+    restoredLiveIdRef.current = null;
     clearStreamBuffer();
   }, [isGenerating, clearStreamBuffer]);
 
@@ -389,6 +406,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     restoredStageRef.current = null;
     restoredThinkingRef.current = null;
     restoredRunIdRef.current = null;
+    restoredLiveIdRef.current = null;
     voiceSendSeqRef.current += 1;
     voiceRunRef.current = null;
     setLastHeartbeatAt(null);
@@ -844,6 +862,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
         rebindThinking(restoredId, runId);
         activeRunIdRef.current = runId;
+        restoredLiveIdRef.current = runId;
         endedRunIdRef.current = null;
       }
 

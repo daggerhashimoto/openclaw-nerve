@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Hide crons and subagents from the Agents panel: a new button next to + opens a dialog with switches for all subagents, all crons, or single crons by job name. The header counts what is hidden ("12 · 5 hidden"), the open session always stays, and Attention, Today and the Crons tab still show everything. The choice is saved per browser
 - Calls in the Nerve Android app play on the earpiece like a phone call, with a Speaker button on the call screen; the screen turns off at the ear and a connected headset keeps the call. See docs/ANDROID-APP.md
 - Agent calls ring the Nerve Android app like a phone call (full-screen, ringtone, also when the phone is locked and the app closed) once `NERVE_NATIVE_PUSH=fcm` and the Firebase settings are configured; a broken setup is logged at startup. See docs/ANDROID-APP.md
 - Web push notifications. An agent can notify your devices, including an incoming-call ring with Answer and Decline, even when Nerve is closed. Turn it on per device in Settings → App → Notifications, with a test button. The server generates and stores its own VAPID keypair (override with `NERVE_VAPID_PUBLIC_KEY`, `NERVE_VAPID_PRIVATE_KEY`, `NERVE_VAPID_SUBJECT`), keeps subscriptions under `~/.nerve/push/` and prunes dead ones; signing out unsubscribes the device. See docs/PWA.md

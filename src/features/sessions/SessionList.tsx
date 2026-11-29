@@ -19,10 +19,12 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { AlertTriangle, Plus, RefreshCw } from 'lucide-react';
+import { AlertTriangle, EyeOff, Plus, RefreshCw } from 'lucide-react';
 import { SpawnAgentDialog } from './SpawnAgentDialog';
 import { isUndeletableSessionKey } from './sessionDeletion';
 import { usePinnedSessions } from './pinnedSessions';
+import { anythingHidden, pruneHiddenRows, useHiddenRows } from './hiddenRows';
+import { HideRowsDialog, type CronRowOption } from './HideRowsDialog';
 
 interface SessionListProps {
   sessions: Session[];
@@ -123,6 +125,8 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   // Set at once on confirm, so a second click before the button re-renders disabled sends nothing.
   const removingRef = useRef(false);
   const [spawnOpen, setSpawnOpen] = useState(false);
+  const [hideOpen, setHideOpen] = useState(false);
+  const [hidden, setHidden] = useHiddenRows();
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -259,7 +263,25 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
 
   // Build tree and flatten for rendering; pinned rows lead their siblings
   const tree = useMemo(() => buildAgentSidebarTree(sessions, { pinnedKeys }), [sessions, pinnedKeys]);
-  const flatNodes = useMemo(() => flattenTree(tree, expandedState), [tree, expandedState]);
+  // The column shows the tree without the rows the operator hid; the full tree still answers
+  // what a delete takes and which crons the hide dialog lists.
+  const { visible: visibleTree, hiddenCount } = useMemo(
+    () => pruneHiddenRows(tree, hidden, currentSession),
+    [tree, hidden, currentSession],
+  );
+  const flatNodes = useMemo(() => flattenTree(visibleTree, expandedState), [visibleTree, expandedState]);
+  const cronOptions = useMemo<CronRowOption[]>(() => {
+    const options: CronRowOption[] = [];
+    const walk = (nodes: TreeNode[], agent: string) => {
+      for (const node of nodes) {
+        const label = getSessionDisplayLabel(node.session, agentName);
+        if (getSessionType(node.key) === 'cron') options.push({ key: node.key, agent, label });
+        walk(node.children, agent);
+      }
+    };
+    for (const root of tree) walk(root.children, getSessionDisplayLabel(root.session, agentName));
+    return options;
+  }, [tree, agentName]);
 
   // One identity hue per agent family, assigned on first sight and remembered; children take lighter shades.
   const rootAgentIds = useMemo(() => {
@@ -276,8 +298,8 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     return id ? shadeFor(hueFor(id), node.depth) : undefined;
   }, [hueFor]);
   const sessionCount = useMemo(
-    () => tree.reduce((total, root) => total + 1 + countDescendants(root), 0),
-    [tree],
+    () => visibleTree.reduce((total, root) => total + 1 + countDescendants(root), 0),
+    [visibleTree],
   );
 
   const handleSetDeleteTarget = useCallback((key: string, label: string) => {
@@ -308,7 +330,10 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
       <div className="panel-header">
         <span className="panel-label">Agents</span>
         {sessionCount > 0 && (
-          <span className="font-mono text-[0.8rem] tabular text-muted-foreground">{sessionCount}</span>
+          <span className="font-mono text-[0.8rem] tabular text-muted-foreground">
+            {sessionCount}
+            {hiddenCount > 0 && ` · ${hiddenCount} hidden`}
+          </span>
         )}
         <div className="ml-auto flex items-center">
           {onSpawn && (
@@ -322,6 +347,16 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               <Plus size={14} />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setHideOpen(true)}
+            aria-label="Hide crons and subagents"
+            title="Hide crons and subagents"
+            data-active={anythingHidden(hidden) ? 'true' : undefined}
+            className="shell-icon-button px-0"
+          >
+            <EyeOff size={14} aria-hidden="true" />
+          </button>
           <button
             type="button"
             onClick={onRefresh}
@@ -513,6 +548,14 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
       </Dialog>
 
       {/* Session creation dialog */}
+      <HideRowsDialog
+        open={hideOpen}
+        onOpenChange={setHideOpen}
+        crons={cronOptions}
+        hidden={hidden}
+        onChange={setHidden}
+      />
+
       {onSpawn && (
         <SpawnAgentDialog
           open={spawnOpen}

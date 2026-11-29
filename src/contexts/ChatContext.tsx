@@ -93,6 +93,8 @@ interface ChatContextValue {
   handleAbort: () => Promise<void>;
   handleReset: () => void;
   loadHistory: (session?: string) => Promise<void>;
+  /** Start reading a room's history before it opens (the pointer is on its row) */
+  prefetchHistory: (sessionKey: string) => void;
   /** Load more (older) messages — returns true if there are still more to show */
   loadMore: () => boolean;
   /** Whether there are older messages available to load */
@@ -271,7 +273,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     voiceRunRef.current = null;
     setLastHeartbeatAt(null);
     ttsHook.trackVoiceMessage('');
-    msgHook.resetMessageState();
+    msgHook.resetMessageState(currentSession);
     streamHook.resetStreamState();
     recoveryHook.resetRecoveryState();
     runsRef.current.clear();
@@ -360,6 +362,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (connectionState !== 'connected' || !currentSession) return;
     historyLoadRef.current = loadHistory(currentSession);
   }, [connectionState, currentSession, loadHistory]);
+
+  // Rooms kept for quick reopening come from this connection's gateway. A reconnect
+  // finds the same one; a new connection (another gateway or sign-in) may not.
+  const { forgetRooms } = msgHook;
+  useEffect(() => {
+    if (connectionState !== 'connected' && connectionState !== 'reconnecting') forgetRooms();
+  }, [connectionState, forgetRooms]);
 
   // ─── Subscribe to the open session ────────────────────────────────────────
   // The gateway sends a run started outside the Control UI (a Telegram or
@@ -978,6 +987,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     handleAbort,
     handleReset,
     loadHistory: loadHistory,
+    prefetchHistory: msgHook.prefetchHistory,
     loadMore: msgHook.loadMore,
     hasMore: msgHook.hasMore,
     historyLoaded: msgHook.historyLoaded,
@@ -997,6 +1007,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     handleAbort,
     handleReset,
     loadHistory,
+    msgHook.prefetchHistory,
     msgHook.loadMore,
     msgHook.hasMore,
     msgHook.historyLoaded,

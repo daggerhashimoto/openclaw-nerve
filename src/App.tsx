@@ -34,6 +34,8 @@ import type { TTSProvider } from '@/features/tts/useTTS';
 import type { ViewMode } from '@/features/command-palette/commands';
 import { ResizablePanels } from '@/components/ResizablePanels';
 import { Pane } from '@/components/ui/Pane';
+import { UpdateNotice } from '@/pwa/UpdateNotice';
+import { PushSubscriptionSync } from '@/push/PushSubscriptionSync';
 import { getContextLimit } from '@/lib/constants';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { fleetActivity, fleetCounts, sessionPaneState } from '@/lib/paneState';
@@ -50,6 +52,13 @@ import { isImageFile } from '@/features/file-browser/utils/fileTypes';
 import { buildAgentRootSessionKey, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
 import { getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
+import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
+import { IncomingCallSheet } from '@/features/calls/IncomingCallSheet';
+import { MissedCallsButton, type AgentIdentity } from '@/features/calls/MissedCallsButton';
+import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
+import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls/opening';
+import { primeCallAudio } from '@/features/calls/tones';
+import type { CallRequest } from '@/features/calls/types';
 
 // Lazy-loaded features (not needed in initial bundle)
 const SettingsDrawer = lazy(() => import('@/features/settings/SettingsDrawer').then(m => ({ default: m.SettingsDrawer })));
@@ -61,6 +70,7 @@ const WorkspacePanel = lazy(() => import('@/features/workspace/WorkspacePanel').
 
 // Lazy-loaded view modes
 const KanbanPanel = lazy(() => import('@/features/kanban/KanbanPanel').then(m => ({ default: m.KanbanPanel })));
+const VoiceCallOverlay = lazy(() => import('@/features/voice-call/VoiceCallOverlay').then(m => ({ default: m.VoiceCallOverlay })));
 
 interface AppProps {
   onLogout?: () => void;
@@ -117,7 +127,7 @@ export default function App({ onLogout }: AppProps) {
     lastEventTimestamp, activityLog, currentToolDescription,
     lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
-    loadMore, hasMore, historyLoaded,
+    loadMore, hasMore, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
 
@@ -145,6 +155,75 @@ export default function App({ onLogout }: AppProps) {
   const currentAgentHue = currentRootAgentId
     ? shadeFor(hueFor(currentRootAgentId), isSubagentSessionKey(currentSession) ? 1 : 0)
     : undefined;
+
+  // A call targets the agent's own main session, so speech, transcripts and
+  // consult work land in the same conversation the agent uses everywhere else.
+  const [voiceCallTarget, setVoiceCallTarget] = useState<VoiceCallTarget | null>(null);
+  const handleCallAgent = useCallback(() => {
+    if (!currentRootAgentId) return;
+    const rootKey = `agent:${currentRootAgentId}:main`;
+    const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
+    const callName = rootSession
+      ? getSessionDisplayLabel(rootSession, agentName)
+      : chatRoomNames.agentName || agentName || currentRootAgentId;
+    setVoiceCallTarget({
+      sessionKey: rootKey,
+      agentId: currentRootAgentId,
+      agentName: callName,
+      agentHue: hueFor(currentRootAgentId),
+    });
+  }, [agentName, chatRoomNames.agentName, currentRootAgentId, hueFor, sessions]);
+  const closeVoiceCall = useCallback(() => setVoiceCallTarget(null), []);
+
+  // ── Agent → operator calls ──
+  // Name and hue for any agent that calls, from its main session when known.
+  const describeCallingAgent = useCallback((agentId: string): AgentIdentity => {
+    const rootKey = `agent:${agentId}:main`;
+    const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
+    const fallback = agentId === 'main' ? (agentName || 'Agent') : agentId.charAt(0).toUpperCase() + agentId.slice(1);
+    return {
+      name: rootSession ? getSessionDisplayLabel(rootSession, agentName) : fallback,
+      hue: hueFor(agentId),
+    };
+  }, [agentName, hueFor, sessions]);
+
+  const startCallForRequest = useCallback((request: CallRequest, mode: 'answer' | 'call-back') => {
+    const identity = describeCallingAgent(request.agentId);
+    setVoiceCallTarget({
+      sessionKey: request.sessionKey,
+      agentId: request.agentId,
+      agentName: identity.name,
+      agentHue: identity.hue,
+      direction: mode === 'answer' ? 'incoming' : 'outgoing',
+      openingContext: mode === 'answer'
+        ? buildIncomingCallOpening(request.reason)
+        : buildCallBackOpening(request.reason),
+      callRequestId: request.id,
+    });
+  }, [describeCallingAgent]);
+
+  const handleIncomingAnswered = useCallback((request: CallRequest) => {
+    startCallForRequest(request, 'answer');
+  }, [startCallForRequest]);
+
+  const incomingCalls = useIncomingCalls({ onAnswered: handleIncomingAnswered });
+  const { dismissMissed } = incomingCalls;
+  const handleCallBack = useCallback((request: CallRequest) => {
+    startCallForRequest(request, 'call-back');
+    void dismissMissed(request.id);
+  }, [dismissMissed, startCallForRequest]);
+  const incomingCall = incomingCalls.incoming;
+  const incomingRinging = incomingCall?.request.state === 'ringing' && !incomingCall.notice;
+  const incomingCaller = incomingCall ? describeCallingAgent(incomingCall.request.agentId) : null;
+  const describeMissedCaller = useCallback(
+    (request: CallRequest) => describeCallingAgent(request.agentId),
+    [describeCallingAgent],
+  );
+
+  // Browsers keep audio locked until a gesture; unlock it early so a call can ring.
+  useEffect(() => {
+    primeCallAudio();
+  }, []);
 
   // Settings state
   const {
@@ -335,6 +414,7 @@ export default function App({ onLogout }: AppProps) {
   const { memories, memoriesLoading, tokenData, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
+    onServerEvent: incomingCalls.handleServerEvent,
   });
 
   // UI state
@@ -612,7 +692,11 @@ export default function App({ onLogout }: AppProps) {
     { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
     { key: 'f', meta: true, handler: toggleSearch, skipInEditor: true },  // Cmd+F → chat search (yields to CodeMirror search in editor)
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
-    { key: 'Escape', handler: handleEscape, skipInEditor: true },
+    // While a voice call is open or a call is ringing, Escape belongs to that
+    // sheet. This hook listens in the capture phase and stops propagation, so
+    // leaving the key registered would swallow it before the overlay can end
+    // the call or the ringing sheet can silence the ringer.
+    ...(voiceCallTarget || incomingRinging ? [] : [{ key: 'Escape', handler: handleEscape, skipInEditor: true }]),
   ]);
 
   // Get current session's context usage for StatusBar
@@ -892,6 +976,7 @@ export default function App({ onLogout }: AppProps) {
             loadMore={loadMore}
             hasMore={hasMore}
             historyLoaded={historyLoaded}
+            roomKey={currentSession}
             performanceMode={performanceMode}
             onToggleFileBrowser={isCompactLayout ? handleToggleFileBrowser : fileBrowserCollapsed ? handleToggleFileBrowser : undefined}
             isFileBrowserCollapsed={fileBrowserCollapsed}
@@ -903,6 +988,7 @@ export default function App({ onLogout }: AppProps) {
             onOpenBeadId={openBeadId}
             showCommandPaletteButton={commandPaletteButtonVisible && !paletteOpen && !settingsOpen && viewMode === 'chat'}
             onOpenCommandPalette={handleOpenPalette}
+            onCall={currentRootAgentId ? handleCallAgent : undefined}
           />
         </PanelErrorBoundary>
       }
@@ -922,6 +1008,7 @@ export default function App({ onLogout }: AppProps) {
               agentStatus={agentStatus}
               unreadSessions={unreadSessions}
               onSelect={onSelect}
+              onPrefetch={prefetchHistory}
               onRefresh={refreshSessions}
               onDelete={deleteSession}
               onRemoveAgent={handleRemoveAgent}
@@ -961,6 +1048,7 @@ export default function App({ onLogout }: AppProps) {
           agentStatus={agentStatus}
           unreadSessions={unreadSessions}
           onSelect={handleSessionChange}
+          onPrefetch={prefetchHistory}
           onRefresh={refreshSessions}
           onDelete={deleteSession}
           onRemoveAgent={handleRemoveAgent}
@@ -1024,6 +1112,9 @@ export default function App({ onLogout }: AppProps) {
       >
         Skip to chat
       </a>
+      {/* Service worker update: prompt, never an automatic reload (docs/PWA.md). */}
+      <UpdateNotice />
+      <PushSubscriptionSync />
       <ConnectDialog
         open={dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting'}
         onConnect={handleConnect}
@@ -1083,6 +1174,16 @@ export default function App({ onLogout }: AppProps) {
           performanceMode={performanceMode}
           activity={shellActivity}
           fleet={shellFleet}
+          extraActions={
+            <MissedCallsButton
+              missed={incomingCalls.missed}
+              unseenMissed={incomingCalls.unseenMissed}
+              describeAgent={describeMissedCaller}
+              onOpen={() => { void incomingCalls.markMissedSeen(); }}
+              onCallBack={handleCallBack}
+              onDismiss={(id) => { void incomingCalls.dismissMissed(id); }}
+            />
+          }
         />
       )}
 
@@ -1281,6 +1382,27 @@ export default function App({ onLogout }: AppProps) {
         onOpenChange={setSpawnDialogOpen}
         onSpawn={handleSpawnSession}
       />
+
+      {incomingCall && incomingCaller && (
+        <IncomingCallSheet
+          key={incomingCall.request.id}
+          view={incomingCall}
+          agentName={incomingCaller.name}
+          agentHue={incomingCaller.hue}
+          onAnswer={() => { void incomingCalls.answer(incomingCall.request.id); }}
+          onDecline={() => { void incomingCalls.decline(incomingCall.request.id); }}
+        />
+      )}
+
+      {voiceCallTarget && (
+        <Suspense fallback={null}>
+          <VoiceCallOverlay
+            key={`${voiceCallTarget.sessionKey}:${voiceCallTarget.callRequestId ?? 'dial'}`}
+            target={voiceCallTarget}
+            onClose={closeVoiceCall}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

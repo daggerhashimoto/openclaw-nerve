@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
 import { readFileSync, existsSync } from 'fs'
 
@@ -20,7 +21,29 @@ const port = parseInt(process.env.VITE_PORT || '3080', 10)
 const apiTarget = `http://localhost:${process.env.PORT || '3081'}`
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // injectManifest keeps the worker source in src/sw so push can be added
+    // later without touching the caching policy (docs/PWA.md).
+    VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src/sw',
+      filename: 'sw.ts',
+      registerType: 'prompt',
+      injectRegister: false,
+      manifest: false,
+      // vite-plugin-pwa 2 turns the oversized-file warning into a build error
+      // unless this is set; the limit below must only skip the file.
+      showMaximumFileSizeToCacheInBytesWarning: true,
+      injectManifest: {
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest,woff2}'],
+        // A single large file must not fail the build; it is skipped with a warning.
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+      },
+      devOptions: { enabled: false },
+    }),
+  ],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

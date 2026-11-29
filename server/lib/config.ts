@@ -122,6 +122,17 @@ export const config = {
   sessionSecret: process.env.NERVE_SESSION_SECRET || '',
   sessionTtlMs: Number(process.env.NERVE_SESSION_TTL || 30 * 24 * 60 * 60 * 1000), // 30 days
 
+  // Agent → operator call requests (see server/lib/call-requests.ts)
+  calls: {
+    /** Bearer token for agent/plugin callers of /api/calls. Unset: only cookie callers. */
+    token: process.env.NERVE_CALLS_TOKEN || '',
+    ringSeconds: parsePositiveIntEnv(process.env.NERVE_CALLS_RING_SECONDS, 45),
+    maxPerHour: parsePositiveIntEnv(process.env.NERVE_CALLS_MAX_PER_HOUR, 3),
+    quietHours: process.env.NERVE_CALLS_QUIET_HOURS ?? '23:00-08:00',
+    timeZone: process.env.NERVE_CALLS_TZ || process.env.TZ || '',
+    dataDir: path.join(process.env.NERVE_DATA_DIR || path.join(os.homedir() || HOME, '.nerve'), 'calls'),
+  },
+
   // Native Android app push (server/lib/native-push, docs/ANDROID-APP.md).
   // Off unless NERVE_NATIVE_PUSH=fcm.
   nativePush: {

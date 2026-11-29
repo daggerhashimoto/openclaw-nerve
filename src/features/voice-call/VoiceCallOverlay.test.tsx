@@ -1,0 +1,115 @@
+/** Tests for the call screen's phone feel: ringback, "picked up", incoming calls. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import { initialVoiceCallState, type VoiceCallState } from './callMachine';
+import type { UseVoiceCallResult, VoiceCallTarget } from './useVoiceCall';
+
+const hookState = vi.hoisted(() => ({ current: null as unknown as UseVoiceCallResult }));
+const ringback = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), playing: false }));
+const playToneOnce = vi.hoisted(() => vi.fn());
+
+vi.mock('./useVoiceCall', () => ({
+  useVoiceCall: () => hookState.current,
+}));
+
+vi.mock('@/features/calls/tones', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/calls/tones')>()),
+  createTonePlayer: vi.fn(() => ringback),
+  playToneOnce,
+}));
+
+const { VoiceCallOverlay } = await import('./VoiceCallOverlay');
+const { PICKED_UP_MS, statusLabel } = await import('./callStatus');
+
+const TARGET: VoiceCallTarget = { sessionKey: 'agent:linus:main', agentId: 'linus', agentName: 'Linus', agentHue: '#7aa2f7' };
+
+function setState(state: Partial<VoiceCallState>) {
+  hookState.current = {
+    state: { ...initialVoiceCallState, ...state },
+    audioBlocked: false,
+    start: vi.fn(async () => undefined),
+    end: vi.fn(async () => undefined),
+    retry: vi.fn(async () => undefined),
+    toggleMute: vi.fn(),
+    resumeAudio: vi.fn(async () => undefined),
+  };
+}
+
+describe('VoiceCallOverlay call feel', () => {
+  beforeEach(() => {
+    // jsdom has no layout, so no scrollIntoView.
+    Element.prototype.scrollIntoView = vi.fn();
+    ringback.start.mockClear();
+    ringback.stop.mockClear();
+    playToneOnce.mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('rings back while an outgoing call connects, then shows "picked up"', () => {
+    vi.useFakeTimers({ now: 10_000 });
+    setState({ phase: 'requesting-mic' });
+    const { rerender } = render(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+    expect(ringback.start).not.toHaveBeenCalled();
+
+    setState({ phase: 'creating' });
+    rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+    expect(ringback.start).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Calling…');
+
+    setState({ phase: 'connecting' });
+    rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Ringing…');
+    expect(ringback.start).toHaveBeenCalledTimes(1);
+
+    setState({ phase: 'connected', startedAt: 10_000 });
+    rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+    expect(ringback.stop).toHaveBeenCalledTimes(1);
+    expect(playToneOnce).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('voice-call-picked-up')).toHaveTextContent('Linus picked up');
+    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Linus picked up');
+
+    act(() => {
+      vi.advanceTimersByTime(PICKED_UP_MS);
+    });
+    expect(screen.queryByTestId('voice-call-picked-up')).not.toBeInTheDocument();
+    expect(screen.getByText('Listening — say hello to Linus.')).toBeInTheDocument();
+  });
+
+  it('stops the ringback when the call fails', () => {
+    setState({ phase: 'connecting' });
+    const { rerender } = render(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+    expect(ringback.start).toHaveBeenCalledTimes(1);
+    setState({ phase: 'error', error: { code: 'connection_failed', message: 'nope' } });
+    rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+    expect(ringback.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips ringback and "picked up" for an answered agent call', () => {
+    const incoming: VoiceCallTarget = { ...TARGET, direction: 'incoming', openingContext: 'why', callRequestId: 'call_x12345678' };
+    setState({ phase: 'connecting' });
+    const { rerender } = render(<VoiceCallOverlay target={incoming} onClose={vi.fn()} />);
+    expect(ringback.start).not.toHaveBeenCalled();
+    expect(screen.getByTestId('voice-call-status')).toHaveTextContent('Connecting…');
+
+    setState({ phase: 'connected', startedAt: Date.now() });
+    rerender(<VoiceCallOverlay target={incoming} onClose={vi.fn()} />);
+    expect(playToneOnce).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('voice-call-picked-up')).not.toBeInTheDocument();
+    expect(screen.getByText('Linus is on the line…')).toBeInTheDocument();
+  });
+});
+
+describe('statusLabel', () => {
+  it('words each phase for both directions', () => {
+    const base = { agentWorking: false, muted: false, agentName: 'Linus' };
+    expect(statusLabel('creating', base)).toBe('Calling…');
+    expect(statusLabel('connecting', base)).toBe('Ringing…');
+    expect(statusLabel('connecting', { ...base, incoming: true })).toBe('Connecting…');
+    expect(statusLabel('connected', { ...base, pickedUp: true })).toBe('Linus picked up');
+    expect(statusLabel('connected', { ...base, agentWorking: true })).toBe('Agent is working…');
+    expect(statusLabel('connected', { ...base, muted: true })).toBe('Connected — microphone muted');
+  });
+});

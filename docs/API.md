@@ -34,7 +34,9 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Codex limits](#codex-limits)
 - [Claude Code limits](#claude-code-limits)
 - [Kanban](#kanban)
-- [Native app](#native-app)
+- [Web push](#web-push)
+- [Agent calls](#agent-calls)
+- [Native app push](#native-app-push)
 - [WebSocket proxy](#websocket-proxy)
 - [Error handling](#error-handling)
 - [Rate limiting](#rate-limiting)
@@ -296,6 +298,8 @@ Each client has a bounded send queue (64 messages or 256 KiB) and a 5-second wri
 | `ping` | Every 30 seconds (keep-alive) | none (only `ts`) |
 | `memory.changed` | Memory changed through the API or seen by the file watcher | `source` (`"api"` or `"file"`), `action?` (`"create"`, `"update"` or `"delete"`, API only), `section?`, `file?`, `agentId?` |
 | `file.changed` | Workspace file changed (file watcher) | `path`, `agentId` |
+| `call.incoming` | An agent call request started ringing | `request` (see [Agent calls](#agent-calls)) |
+| `call.updated` | A call request changed: answered, declined, missed, cancelled, expired, seen or dismissed | `request` |
 
 The client listens for the events in the table above.
 
@@ -3372,7 +3376,120 @@ Each column:
 
 ---
 
-## Native app
+## Web push
+
+Device subscriptions for the service worker's push notifications. Subscriptions are stored in `${NERVE_DATA_DIR:-~/.nerve}/push/subscriptions.json` (mode `600`). All routes require a session when `NERVE_AUTH=true`. Server code sends notifications through `sendPush` (`server/lib/push/send.ts`); there is no HTTP route that sends arbitrary content. The payload format and click behaviour are in [PWA](./PWA.md#web-push).
+
+### `GET /api/push/public-key`
+
+Returns the VAPID public key a browser passes to `pushManager.subscribe`. The key is generated on first use unless `NERVE_VAPID_PUBLIC_KEY` and `NERVE_VAPID_PRIVATE_KEY` are set.
+
+```json
+{ "publicKey": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }
+```
+
+Returns `503` with `{ "error": "Push is not configured: ..." }` when the VAPID environment is invalid.
+
+### `POST /api/push/subscribe`
+
+Registers or refreshes this device. Deduped by `endpoint`.
+
+```json
+{
+  "subscription": {
+    "endpoint": "https://fcm.googleapis.com/fcm/send/...",
+    "expirationTime": null,
+    "keys": { "p256dh": "...", "auth": "..." }
+  },
+  "applicationServerKey": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
+  "oldEndpoint": "https://fcm.googleapis.com/fcm/send/..."
+}
+```
+
+`subscription` is the output of `PushSubscription.toJSON()`. `applicationServerKey` is optional: the key the browser subscribed with (it is not part of `toJSON()`). When present it must equal the server's current VAPID public key, otherwise the server answers `409` and stores nothing. The app and the worker always send it. `oldEndpoint` is optional; the worker sets it on `pushsubscriptionchange` to retire the replaced endpoint.
+
+| Status | Body |
+|--------|------|
+| `201` | `{ "ok": true, "created": true }` |
+| `200` | `{ "ok": true, "created": false }` (already known; record refreshed) |
+| `400` | `{ "error": "Invalid subscription..." }` |
+| `409` | `applicationServerKey` is not the server's current key; fetch `/api/push/public-key` and subscribe again |
+| `503` | Push is not configured |
+
+The endpoint must be an `https://` URL on the default port with a public hostname (no IP literals, `localhost`, `.local`, `.internal` or credentials), because the server later POSTs to it. At most 50 subscriptions are kept; the least recently refreshed one is dropped when a new one arrives.
+
+### `POST /api/push/unsubscribe`
+
+```json
+{ "endpoint": "https://fcm.googleapis.com/fcm/send/..." }
+```
+
+Returns `{ "ok": true, "removed": true }`, or `"removed": false` if the server did not know the endpoint (idempotent). `400` for a body without `endpoint`.
+
+### `POST /api/push/test`
+
+Sends a test `notice` ("Nerve notifications are on"). Rate limited to 5 per minute.
+
+```json
+{ "endpoint": "https://fcm.googleapis.com/fcm/send/..." }
+```
+
+`endpoint` is optional: with it, only that device is notified (`404` if the server does not know it); without it, every subscribed device is. Notifying every device takes an explicit `{}`: an empty, truncated or non-object body (`null`, an array) is rejected with `400` rather than treated as a broadcast.
+
+```json
+{ "ok": true, "attempted": 1, "delivered": 1, "pruned": 0, "failed": 0, "failures": [] }
+```
+
+`ok` is `true` when at least one device accepted the notification. `failures` lists the push service host and status for failed sends (never the endpoint path). A `pruned` count means the push service reported the subscription gone (404/410) and the server removed it. `storeError` appears only when the notifications went out but the subscription store could not be updated afterwards (for example a full disk); the counts are still accurate, but pruning and the per-device delivery record were not saved.
+
+## Agent calls
+
+An agent rings the operator through the `call_operator` OpenClaw tool ([plugin](../integrations/openclaw-call-operator/README.md)). A request rings for `NERVE_CALLS_RING_SECONDS` (45 s), then becomes `missed`. Policy and environment variables: [Configuration, Agent calls](CONFIGURATION.md#agent-calls).
+
+**Callers.** Operator routes need the normal session cookie (or nothing when `NERVE_AUTH` is off). Agent routes also accept `Authorization: Bearer $NERVE_CALLS_TOKEN`. A request that sends a bearer token is judged on the token alone: a wrong token is `401` even with auth off. A token on an operator-only route is `403`.
+
+**Call request**
+
+```json
+{
+  "id": "call_V1StGXR8_Z5jdHi6B",
+  "agentId": "linus",
+  "sessionKey": "agent:linus:main",
+  "reason": "The deploy is blocked on a go/no-go from you.",
+  "urgency": "normal",
+  "createdAt": 1764360000000,
+  "ringUntil": 1764360045000,
+  "state": "ringing",
+  "updatedAt": 1764360000000,
+  "endedAt": 1764360012000,
+  "resolvedBy": "op_3f2a9c1e",
+  "seenAt": 1764360100000,
+  "dismissedAt": 1764360200000
+}
+```
+
+`state` is `ringing`, `answered`, `declined`, `missed` (the window passed), `cancelled` (the agent hung up) or `expired` (it was ringing when Nerve stopped and the window passed meanwhile). `endedAt`, `resolvedBy`, `seenAt` and `dismissedAt` appear once set. `resolvedBy` is the `clientId` the operator window sent when it answered or declined, so a window can recognise its own action even if it never received the response. A request still ringing after its `ringUntil` is treated as `missed` the moment it is read or acted on, even if the ring timer has not fired yet.
+
+| Method | Path | Caller | Result |
+|--------|------|--------|--------|
+| `POST` | `/api/calls` | agent, operator | Place a call. Body `{ sessionKey, reason, urgency?, agentId? }`; `sessionKey` must be `agent:<id>:…` and `agentId`, when sent, must match it. `201 { request }`. Refusals: `409 { code: "busy", active: { id, agentId } }`, `409 { code: "quiet_hours" }`, `429 { code: "rate_limited", retryAfterSeconds }` with `Retry-After`. |
+| `GET` | `/api/calls/:id?waitMs=N` | agent, operator | `{ request }`. With `waitMs` (up to 55000) a ringing request long-polls until it leaves `ringing` or the wait ends. |
+| `POST` | `/api/calls/:id/cancel` | agent, operator | `ringing` → `cancelled`. |
+| `GET` | `/api/calls` | operator | `{ active, missed, unseenMissed }`: the ringing request (or `null`) and missed/expired calls from the last 7 days that were not dismissed, newest first. |
+| `POST` | `/api/calls/:id/answer` | operator | `ringing` → `answered`. Optional body `{ clientId }` (8 to 64 characters of `A-Za-z0-9_-`) is stored as `resolvedBy`. |
+| `POST` | `/api/calls/:id/decline` | operator | `ringing` → `declined`. Optional body `{ clientId }`, as for answer. |
+| `POST` | `/api/calls/seen` | operator | Mark every missed call seen: `{ ok, changed, unseenMissed }`. |
+| `POST` | `/api/calls/:id/dismiss` | operator | Remove a missed call from the list. `409 still_ringing` while it rings. |
+
+A transition on a request that is no longer ringing returns `409 { code: "not_ringing", request }`; an unknown id is `404`.
+
+**Deep links.** `/?call=<id>&action=answer|decline` answers or declines on load and is removed from the URL. An open window also accepts a service-worker `postMessage({ type: "nerve:call-action", callId, action })`.
+
+**Server hooks.** Delivery is pluggable through `addCallRequestNotifier({ onIncomingCall, onCallRequestEnded, onCallRequestUpdated })` in `server/lib/call-requests.ts`; Nerve registers the SSE stream as one notifier. `onIncomingCall` fires once when a request starts ringing and `onCallRequestEnded` once when it leaves `ringing`. `buildCallDeepLink(id, action)` builds the link a notification should open.
+
+---
+
+## Native app push
 
 Device registration for the Nerve Android app, which rings like a phone call when an agent calls (see [ANDROID-APP.md](./ANDROID-APP.md)). Native push is off unless `NERVE_NATIVE_PUSH=fcm`. All routes need the session cookie when auth is on; the app sends the cookie of its own WebView login.
 

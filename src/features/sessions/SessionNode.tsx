@@ -4,9 +4,10 @@ import type { GranularAgentState } from '@/types';
 import { fmtK } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 import { AnimatedNumber } from '@/components/ui/AnimatedNumber';
-import { Pane } from '@/components/ui/Pane';
-import { paneStateFor, paneStateLabel } from '@/lib/paneState';
-import { getSessionPaneState, getStatusBadgeText } from './statusUtils';
+import { MetaSwap } from '@/components/ui/MetaSwap';
+import { MorphPane } from '@/components/ui/MorphPane';
+import { paneActivity, paneActivityLabel, paneStateFor, paneStateLabel } from '@/lib/paneState';
+import { getSessionPaneState, getStatusMeta } from './statusUtils';
 import { ChevronRight, ChevronDown, EllipsisVertical, Palette, PenLine, Pin, PinOff, Square, Trash2 } from 'lucide-react';
 import { SessionInfoPanel } from './SessionInfoPanel';
 import { AGENT_HUES } from '@/lib/agentColors';
@@ -310,8 +311,11 @@ export const SessionNode = memo(function SessionNode({
     ? paneStateFor({ running, unread: isUnread, awaiting: isAwaitingAnswer })
     : getSessionPaneState({ running, unread: isUnread, granularStatus, awaiting: isAwaitingAnswer });
   const isLive = paneState === 'live';
+  // What the work is while the pane is live: thinking, writing or a tool call. Cron rows have no
+  // granular status, so they keep the plain live pane.
+  const activity = isLive && granularStatus && !(isCron || isCronRun) ? paneActivity(granularStatus) : null;
 
-  // Secondary meta: what the agent is doing while live, otherwise the kind of session or its model
+  // Secondary meta: what the agent is doing while live (the tool and what it does), otherwise the kind of session or its model
   const kindLabel = isSubagent
     ? 'subagent'
     : isCron
@@ -319,9 +323,8 @@ export const SessionNode = memo(function SessionNode({
       : isCronRun
         ? 'cron run'
         : session.model?.split('/').pop();
-  const metaText = isLive && granularStatus && !(isCron || isCronRun)
-    ? getStatusBadgeText(granularStatus)
-    : kindLabel;
+  const liveMeta = isLive && granularStatus && !(isCron || isCronRun) ? getStatusMeta(granularStatus) : null;
+  const meta = liveMeta ?? (kindLabel ? { text: kindLabel } : null);
 
   // A dark room does not announce itself: idle rows say nothing on the right, so a
   // "waiting on you" or a live token count stands out the moment it appears.
@@ -388,7 +391,16 @@ export const SessionNode = memo(function SessionNode({
           <span aria-hidden="true" className="-mr-0.5 w-3.5 shrink-0" />
         )}
 
-        <Pane state={paneState} hue={hue} label={isLive || paneState === 'off' ? paneStateLabel(paneState) : undefined} />
+        <MorphPane
+          state={paneState}
+          activity={activity}
+          toolSeq={granularStatus?.toolSeq}
+          tokens={displayTokens}
+          hue={hue}
+          label={isLive
+            ? paneActivityLabel(activity, granularStatus?.toolName)
+            : paneState === 'off' ? paneStateLabel(paneState) : undefined}
+        />
 
         {/* Label (or rename input) */}
         {isRenaming ? (
@@ -418,14 +430,16 @@ export const SessionNode = memo(function SessionNode({
               )}>
                 {label}
               </span>
-              {metaText && (
-                <span className={cn(
-                  'text-[0.8rem] text-muted-foreground',
-                  // A kind tag (cron, subagent, model) is short and stays whole; live tool text may truncate.
-                  metaText === kindLabel ? 'shrink-0' : 'min-w-0 shrink-[3] truncate',
-                )}>
-                  {metaText}
-                </span>
+              {meta && (
+                <MetaSwap
+                  name={meta.name}
+                  text={meta.text}
+                  className={cn(
+                    'text-[0.8rem] text-muted-foreground',
+                    // A kind tag (cron, subagent, model) is short and stays whole; live tool text may truncate.
+                    liveMeta ? 'min-w-0 shrink-[3]' : 'shrink-0',
+                  )}
+                />
               )}
               {/* A pinned row says so quietly after its meta: muted, no colour, nothing moves */}
               {isPinned && (
@@ -582,9 +596,9 @@ export const SessionNode = memo(function SessionNode({
         style={{ paddingLeft: `${indent + 4}px` }}
       >
         {treeGuide}
-        {/* The row's chevron gutter and pane column, held empty so the reason starts where the field does */}
+        {/* The row's chevron gutter and pane slot, held empty so the reason starts where the field does */}
         <span aria-hidden="true" className="-mr-0.5 w-3.5 shrink-0" />
-        <span aria-hidden="true" className="w-[0.667rem] shrink-0" />
+        <span aria-hidden="true" className="w-[0.933rem] shrink-0" />
         <p id={renameErrorId} role="alert" title={renameError ?? undefined} className="min-w-0 truncate text-[0.8rem] text-destructive">
           {renameError}
         </p>

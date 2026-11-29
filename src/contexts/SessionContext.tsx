@@ -10,6 +10,7 @@ import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
 import { setAgentRoster } from '@/lib/agentColors';
+import { nextGranularState } from '@/features/sessions/statusUtils';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -574,7 +575,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [fetchAuthoritativeSessions],
   );
 
-  const setGranularStatus = useCallback((sessionKey: string, state: GranularAgentState) => {
+  // runStart: this event opens a run, so the session's tool-call count starts over.
+  const setGranularStatus = useCallback((sessionKey: string, state: GranularAgentState, runStart = false) => {
     if (!sessionKey) return;
     // Cancel any pending DONE→IDLE timeout for this session
     if (doneTimeoutsRef.current[sessionKey]) {
@@ -598,10 +600,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }, 3000);
     }
     setAgentStatus(prev => {
-      const existing = prev[sessionKey];
-      // Optimization: skip update if status/tool haven't changed
-      if (existing && existing.status === state.status && existing.toolName === state.toolName) return prev;
-      return { ...prev, [sessionKey]: state };
+      // Skip the update when nothing the row shows changed. A tool start always changes the call
+      // count, so a second call to the same tool, and its description, still reaches the row.
+      const next = nextGranularState(prev[sessionKey], state, runStart);
+      return next ? { ...prev, [sessionKey]: next } : prev;
     });
   }, [markSessionUnread]);
 
@@ -926,7 +928,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (ap.stream === 'lifecycle') {
             const phase = (ap.data as Record<string, unknown> | undefined)?.phase;
             if (phase === 'start') {
-              setGranularStatus(sk, { status: 'THINKING', since: Date.now() });
+              setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
             } else if (phase === 'end') {
               setGranularStatus(sk, { status: 'DONE', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
@@ -966,7 +968,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const state = cp.state || '';
 
           if (state === 'started') {
-            setGranularStatus(sk, { status: 'THINKING', since: Date.now() });
+            setGranularStatus(sk, { status: 'THINKING', since: Date.now() }, true);
             if (isTopLevelAgentSessionKey(sk)) {
               markSessionUnread(sk);
             }

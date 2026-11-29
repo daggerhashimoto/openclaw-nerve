@@ -28,7 +28,7 @@ Chat, sessions, Crons and Kanban work well. Workspace features do not have full 
 |---|---|---|
 | Chat, session list, live agent status | Full | Needs the `WS_ALLOWED_HOSTS` entry, the gateway origin allowlist and device approval (steps 2 to 5) |
 | Connect without typing a token | Full on the normal path | Nerve injects the token for loopback clients and authenticated sessions. A custom gateway URL still asks for the token |
-| Crons tab | Full | Jobs are listed, created, edited, toggled and deleted, and run history is read, over gateway RPC. Nerve also logs manual runs on the Nerve host, in `~/.openclaw/cron/nerve-manual-runs`. **Run now** on an isolated agent-turn job uses the `sessions_spawn` HTTP tool, so it needs the allowlist entry |
+| Crons tab | Full | Jobs are listed, created, edited, toggled and deleted, and run history is read, over gateway RPC. **Run now** uses `cron.run`, so the gateway scheduler runs the job and no allowlist entry is needed. Nerve still shows manual runs that earlier versions logged on the Nerve host, in `~/.openclaw/cron/nerve-manual-runs` |
 | Kanban | Full with extra config | A task assigned to a worker agent (not `main`) launches over gateway RPC. An unassigned task launches with `sessions_spawn`, and a macOS Nerve host refuses it by default, so assign the task to a worker agent |
 | Config tab: workspace files (`SOUL.md`, `TOOLS.md`, `USER.md`, `AGENTS.md`, `HEARTBEAT.md`, `IDENTITY.md`) | Partial | Read and written through the gateway's agent file API |
 | File browser | Partial | Lists, reads and writes only the top-level files the gateway's agent file API serves (the agent's persona files). Writes need `NERVE_WORKSPACE_REMOTE=true` |

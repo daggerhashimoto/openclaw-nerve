@@ -13,11 +13,32 @@ import {
   getSessionDisplayLabel,
   getTopLevelAgentSessions,
   inferParentSessionKey,
+  isFrameOfRoom,
   isRootChildSession,
   isTopLevelAgentSessionKey,
   pickDefaultSessionKey,
   resolveParentSessionKey,
 } from './sessionKeys';
+
+describe('isFrameOfRoom', () => {
+  const CRON = 'agent:linus:cron:job-1';
+  it('takes a frame of the room itself', () => {
+    expect(isFrameOfRoom(CRON, CRON)).toBe(true);
+    expect(isFrameOfRoom('agent:main:main', 'agent:main:main')).toBe(true);
+  });
+
+  it("takes an isolated cron run's frames into its cron's room", () => {
+    expect(isFrameOfRoom(`${CRON}:run:sess-1`, CRON)).toBe(true);
+    // A room opened on the run's own key matches it exactly.
+    expect(isFrameOfRoom(`${CRON}:run:sess-1`, `${CRON}:run:sess-1`)).toBe(true);
+  });
+
+  it("keeps out another cron's run, the agent's main room and missing keys", () => {
+    expect(isFrameOfRoom('agent:linus:cron:job-2:run:sess-1', CRON)).toBe(false);
+    expect(isFrameOfRoom(`${CRON}:run:sess-1`, 'agent:linus:main')).toBe(false);
+    expect(isFrameOfRoom(undefined, CRON)).toBe(false);
+  });
+});
 
 describe('getSessionAgentId', () => {
   it('reads the agent from any agent-scoped key, also kinds getRootAgentId does not know', () => {

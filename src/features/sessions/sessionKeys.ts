@@ -42,6 +42,17 @@ export function isCronRunSessionKey(sessionKey: string): boolean {
   return CRON_RUN_RE.test(sessionKey);
 }
 
+/**
+ * Whether a frame reported under `frameKey` shows in the room `roomKey`. An
+ * isolated cron run reports under its own key, `<cron room>:run:<session>`, and
+ * shows in its cron's room as well as in a room opened on that key itself.
+ */
+export function isFrameOfRoom(frameKey: string | undefined, roomKey: string): frameKey is string {
+  if (!frameKey) return false;
+  if (frameKey === roomKey) return true;
+  return frameKey.match(CRON_RUN_RE)?.[1] === roomKey;
+}
+
 export function getRootAgentId(sessionKey: string): string | null {
   const rootMatch = sessionKey.match(ROOT_AGENT_RE);
   if (rootMatch) return rootMatch[1];

@@ -104,6 +104,9 @@
   --switch-ease: cubic-bezier(0.2, 0, 0, 1);
   /* Arrivals (drawers, menus, the chip on its track): a confident deceleration, never a bounce */
   --arrive-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  /* The live pane's springs (see .pane-morph). Without linear() support the pane takes the switch ease. */
+  --spring-x: var(--switch-ease);
+  --spring-y: var(--switch-ease);
   /* Light travels: regions set how long after the fleet pane their panes come on */
   --light-delay: 0ms;
   /* Bloom: the light a lit pane throws on the ground around it. Daylight sets these to none. */
@@ -118,6 +121,14 @@ html[data-theme="light"] {
   --bloom-live: none;
   --bloom-operator: none;
   --bloom-error: none;
+}
+/* The live pane's two springs are step responses sampled into linear(): X at damping 0.80 over 340ms
+   (overshoot 1.5%), Y at damping 0.86 over 440ms (overshoot 0.5%), so the two edges settle apart. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-x: linear(0, 0.0207, 0.0737, 0.1476, 0.2333, 0.324, 0.4147, 0.5019, 0.5831, 0.657, 0.7228, 0.7802, 0.8295, 0.8711, 0.9056, 0.9337, 0.9562, 0.9739, 0.9874, 0.9975, 1.0047, 1.0097, 1.0128, 1.0145, 1.0151, 1.015, 1.0143, 1.0133, 1.012, 1.0106, 1.0093, 1.0079, 1.0067, 1.0055, 1.0045, 1.0036, 1.0028, 1.0021, 1.0016, 1.0011, 1);
+    --spring-y: linear(0, 0.0179, 0.0639, 0.1283, 0.2034, 0.2836, 0.3647, 0.4437, 0.5185, 0.5878, 0.6509, 0.7074, 0.7573, 0.8009, 0.8385, 0.8707, 0.8978, 0.9205, 0.9393, 0.9546, 0.967, 0.9769, 0.9847, 0.9908, 0.9954, 0.9988, 1.0012, 1.0029, 1.004, 1.0047, 1.005, 1.005, 1.0049, 1.0046, 1.0043, 1.0039, 1.0035, 1.0031, 1.0027, 1.0023, 1);
+  }
 }
 
 /* Floating chrome reads its shadow from the theme, so a world can print it instead of blurring it */
@@ -178,7 +189,180 @@ html[data-theme="light"] {
 }
 
 .tabular { font-variant-numeric: tabular-nums; }
+
+/* === The live pane: one element that morphs with the work (MorphPane) ===
+   A 14x14 slot (the agents column's pane, which is 10x14 at rest, sits at its left edge). The pane is
+   one element that never cuts: width and height ride two springs, so every state change is a morph.
+     thinking   8x8, turning in quarter steps
+     writing    6px tall, 10 to 14 wide with the token rate
+     tool       6x14, a gauge that fills over each call and pops wider when the next call starts
+   Waiting on you, failed and off are the 10x14 pane. Only transform and opacity move. */
+.pane-morph {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 0.933rem;
+  height: 0.933rem;
+  /* the shape as a scale of the slot; 10x14 at rest */
+  --pane-w: 0.714286;
+  --pane-h: 1;
+}
+.pane-morph[data-activity="thinking"] {
+  --pane-w: 0.571429;
+  --pane-h: 0.571429;
+}
+.pane-morph[data-activity="streaming"] {
+  /* MorphPane writes --pane-rate (0.5 to 1) as the token total grows: 10px wide at rest, 14px at full rate */
+  --pane-w: calc(0.428571 + 0.571429 * var(--pane-rate, 0.5));
+  --pane-h: 0.428571;
+}
+.pane-morph[data-activity="tool"] {
+  --pane-w: 0.428571;
+  --pane-h: 1;
+}
+.pane-morph .pane-sx,
+.pane-morph .pane-pop,
+.pane-morph .pane-sy,
+.pane-morph .pane-turn,
+.pane-morph .pane-body,
+.pane-morph .pane-track,
+.pane-morph .pane-fill {
+  position: absolute;
+  inset: 0;
+}
+.pane-morph .pane-sx,
+.pane-morph .pane-pop,
+.pane-morph .pane-sy {
+  transform-origin: 0 50%;
+}
+.pane-morph .pane-sx {
+  transform: scaleX(var(--pane-w));
+  transition: transform 340ms var(--spring-x);
+}
+.pane-morph .pane-sy {
+  transform: scaleY(var(--pane-h));
+  transition: transform 440ms var(--spring-y);
+}
+.pane-morph .pane-body {
+  width: auto;
+  height: auto;
+  transition:
+    background-color var(--switch-duration) var(--switch-ease),
+    box-shadow var(--switch-duration) var(--switch-ease),
+    opacity 160ms var(--switch-ease);
+}
+/* Lights come on in the light's own order; the morph itself never waits */
+.pane-morph .pane-body[data-state="live"],
+.pane-morph .pane-body[data-state="operator"] {
+  transition-delay: var(--light-delay), var(--light-delay), 0s;
+}
+/* The 1px frame of an off pane is drawn 1.4px wide at the sides: the slot's 10/14 horizontal scale brings it back to 1px */
+.pane-morph .pane-body[data-state="off"] {
+  --pane-frame: var(--color-pane-edge);
+  box-shadow:
+    inset 1.4px 0 0 0 var(--pane-frame),
+    inset -1.4px 0 0 0 var(--pane-frame),
+    inset 0 1px 0 0 var(--pane-frame),
+    inset 0 -1px 0 0 var(--pane-frame);
+}
+.pane-morph .pane-body.pane-hued[data-state="off"] {
+  --pane-frame: color-mix(in srgb, var(--pane-hue) 70%, var(--color-pane-edge));
+}
+.pane-morph[data-activity="tool"] .pane-body {
+  opacity: 0;
+}
+.pane-morph .pane-track {
+  border-radius: 1px;
+  overflow: hidden;
+  opacity: 0;
+  background-color: color-mix(in srgb, var(--color-live) 32%, var(--color-pane-off));
+  box-shadow: var(--bloom-live);
+  transition: opacity 160ms var(--switch-ease);
+}
+.pane-morph[data-activity="tool"] .pane-track {
+  opacity: 1;
+}
+.pane-morph .pane-fill {
+  background-color: var(--color-live);
+  transform-origin: 50% 100%;
+  transform: scaleY(0.5);
+}
+.pane-morph[data-activity="tool"] .pane-fill {
+  animation: pane-fill 2.2s linear forwards;
+}
+.pane-morph[data-activity="thinking"] .pane-turn {
+  animation: pane-turn 1.2s var(--spring-x) infinite;
+}
+.pane-morph[data-activity="tool"] .pane-pop[data-pop="a"] {
+  animation: pane-pop-a 450ms var(--spring-x);
+}
+.pane-morph[data-activity="tool"] .pane-pop[data-pop="b"] {
+  animation: pane-pop-b 450ms var(--spring-x);
+}
+/* A quarter turn lands on the same square, so the loop has no seam */
+@keyframes pane-turn { 0% { transform: rotate(0deg); } 40%, 100% { transform: rotate(90deg); } }
+@keyframes pane-fill { from { transform: scaleY(0.08); } to { transform: scaleY(1); } }
+/* The pop widens the 6px bar to 10px and settles back; two names so the next call restarts it */
+@keyframes pane-pop-a { 0%, 100% { transform: scaleX(1); } 24% { transform: scaleX(1.666667); } }
+@keyframes pane-pop-b { 0%, 100% { transform: scaleX(1); } 24% { transform: scaleX(1.666667); } }
+
+/* A row's meta text: old words leave in 90ms (up 3px, 2px blur), new words arrive 90ms later over
+   180ms, so no frame holds both. The only filter in the app, and only for these 270ms. */
+.meta-swap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.meta-swap-line {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meta-swap-out { animation: meta-swap-out 90ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+.meta-swap-in { animation: meta-swap-in 180ms var(--arrive-ease) 90ms backwards; }
+@keyframes meta-swap-out { to { opacity: 0; transform: translateY(-3px); filter: blur(2px); } }
+@keyframes meta-swap-in { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
 } /* end @layer components (panes) */
+
+/* The live pane under reduced motion or performance mode: shapes switch at once and keep their
+   silhouettes (a square, a 10px pill, a narrow bar, the pane); the gauge holds half full; no turn,
+   no pop, no blur. The global rule below would run each animation to its end, which would leave
+   the gauge full and the square turned, so these rules take the animations away instead. */
+@media (prefers-reduced-motion: reduce) {
+  .pane-morph .pane-turn,
+  .pane-morph .pane-pop,
+  .pane-morph .pane-fill,
+  .meta-swap-in,
+  .meta-swap-out {
+    animation: none !important;
+  }
+  .pane-morph .pane-sx,
+  .pane-morph .pane-sy,
+  .pane-morph .pane-body,
+  .pane-morph .pane-track {
+    transition: none !important;
+  }
+  .pane-morph[data-activity="streaming"] { --pane-w: 0.714286; }
+  .pane-morph .pane-fill { transform: scaleY(0.5); }
+  .meta-swap-out { display: none; }
+}
+html[data-performance="on"] .pane-morph .pane-turn,
+html[data-performance="on"] .pane-morph .pane-pop,
+html[data-performance="on"] .pane-morph .pane-fill,
+html[data-performance="on"] .meta-swap-in,
+html[data-performance="on"] .meta-swap-out {
+  animation: none !important;
+}
+html[data-performance="on"] .pane-morph .pane-sx,
+html[data-performance="on"] .pane-morph .pane-sy,
+html[data-performance="on"] .pane-morph .pane-body,
+html[data-performance="on"] .pane-morph .pane-track {
+  transition: none !important;
+}
+html[data-performance="on"] .pane-morph[data-activity="streaming"] { --pane-w: 0.714286; }
+html[data-performance="on"] .pane-morph .pane-fill { transform: scaleY(0.5); }
+html[data-performance="on"] .meta-swap-out { display: none; }
 
 /* Animations: state switches, nothing pulses */
 @keyframes pulse-dot {

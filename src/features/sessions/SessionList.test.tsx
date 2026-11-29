@@ -63,7 +63,7 @@ describe('SessionList empty state', () => {
       unreadSessions: { 'agent:reviewer:main': true },
     });
 
-    expect(screen.getByRole('img', { name: 'Running' })).toHaveAttribute('data-state', 'live');
+    expect(screen.getByRole('img', { name: 'Thinking' })).toHaveAttribute('data-state', 'live');
     expect(screen.getByText('waiting on you')).toBeInTheDocument();
     // Idle rows say nothing on the right; the dark pane carries the accessible name instead
     expect(screen.queryByText('idle')).toBeNull();

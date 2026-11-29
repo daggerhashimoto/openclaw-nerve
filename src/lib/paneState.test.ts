@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fleetActivity, fleetCounts, fleetWords, isSessionRunning, paneStateFor, sessionPaneState } from './paneState';
-import type { Session } from '@/types';
+import { fleetActivity, fleetCounts, fleetWords, isSessionRunning, paneActivity, paneActivityLabel, paneStateFor, sessionPaneState } from './paneState';
+import type { GranularAgentState, Session } from '@/types';
 
 function session(overrides: Partial<Session> = {}): Session {
   return { key: 'agent:main', ...overrides } as Session;
@@ -120,5 +120,29 @@ describe('a question waiting on the operator (ask_user)', () => {
     const counts = fleetCounts({ sessions: [blocked], awaitingSessions, generating: true, currentSessionKey: 'agent:lifestyle:main' });
     expect(counts).toMatchObject({ running: 0, waiting: 1 });
     expect(fleetWords(counts)).toBe('1 waiting on you');
+  });
+});
+
+describe('paneActivity', () => {
+  const at = (state: Omit<GranularAgentState, 'since'>): GranularAgentState => ({ since: 0, ...state });
+
+  it('says what live work is doing for every status', () => {
+    expect(paneActivity(at({ status: 'THINKING' }))).toBe('thinking');
+    expect(paneActivity(at({ status: 'STREAMING' }))).toBe('streaming');
+    expect(paneActivity(at({ status: 'THINKING', toolName: 'read' }))).toBe('tool');
+    expect(paneActivity(at({ status: 'STREAMING', toolName: 'exec' }))).toBe('tool');
+    expect(paneActivity(at({ status: 'ERROR' }))).toBeNull();
+    expect(paneActivity(at({ status: 'ERROR', toolName: 'exec' }))).toBeNull();
+    expect(paneActivity(at({ status: 'DONE' }))).toBeNull();
+    expect(paneActivity(at({ status: 'IDLE' }))).toBeNull();
+    expect(paneActivity(undefined)).toBeNull();
+  });
+
+  it('names a live pane Thinking, Writing or Running <tool>', () => {
+    expect(paneActivityLabel('thinking')).toBe('Thinking');
+    expect(paneActivityLabel('streaming')).toBe('Writing');
+    expect(paneActivityLabel('tool', 'read')).toBe('Running read');
+    expect(paneActivityLabel('tool')).toBe('Running');
+    expect(paneActivityLabel(null)).toBe('Running');
   });
 });

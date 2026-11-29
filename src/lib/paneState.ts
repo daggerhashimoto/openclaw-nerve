@@ -32,6 +32,21 @@ export function isGranularLive(state: GranularAgentState): boolean {
   return Boolean(state.toolName) || state.status === 'THINKING' || state.status === 'STREAMING';
 }
 
+/** What live work is doing right now: the agent thinks, writes, or has a tool call underway. */
+export type PaneActivity = 'thinking' | 'streaming' | 'tool';
+
+/**
+ * The activity a granular state shows in a live pane. A tool call outranks the status around it;
+ * a failed, finished or idle session has none, and its pane says so by colour alone.
+ */
+export function paneActivity(state: GranularAgentState | undefined): PaneActivity | null {
+  if (!state || state.status === 'ERROR') return null;
+  if (state.toolName) return 'tool';
+  if (state.status === 'THINKING') return 'thinking';
+  if (state.status === 'STREAMING') return 'streaming';
+  return null;
+}
+
 /** Running test shared by the agents column, the status strip and the brand pane. */
 export function isSessionRunning(session: Session, busy = false): boolean {
   return busy
@@ -139,5 +154,19 @@ export function paneStateLabel(state: PaneState): string {
       return 'Failed';
     default:
       return 'Idle';
+  }
+}
+
+/** Name for a live pane that knows what the work is: Thinking, Writing or Running <tool>. */
+export function paneActivityLabel(activity: PaneActivity | null, toolName?: string): string {
+  switch (activity) {
+    case 'thinking':
+      return 'Thinking';
+    case 'streaming':
+      return 'Writing';
+    case 'tool':
+      return toolName ? `Running ${toolName}` : 'Running';
+    default:
+      return paneStateLabel('live');
   }
 }

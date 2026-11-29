@@ -2128,6 +2128,65 @@ describe('SessionContext', () => {
     expect(screen.getByTestId('main-pane')).toHaveTextContent('THINKING true live');
   });
 
+  it('counts every tool call, so a second call to the same tool, and its description, reach the row', async () => {
+    const KEY = 'agent:main:main';
+    function CallProbe() {
+      const { agentStatus } = useSessionContext();
+      const state = agentStatus[KEY];
+      return (
+        <div data-testid="call">
+          {state ? `${state.status}|${state.toolName ?? '-'}|${state.toolSeq ?? 0}|${state.toolDescription ?? '-'}` : 'NONE'}
+        </div>
+      );
+    }
+    render(
+      <SessionProvider>
+        <CallProbe />
+      </SessionProvider>,
+    );
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 });
+    });
+    const emit = (event: string, payload: Record<string, unknown>) => {
+      act(() => {
+        subscribedHandler?.({ type: 'event', event, payload });
+      });
+    };
+    const run = { sessionKey: KEY, agentId: 'main', runId: 'run-1' };
+    const toolStart = (path: string) => emit('agent', { ...run, stream: 'tool', data: { phase: 'start', name: 'read', args: { path } } });
+    const toolResult = () => emit('agent', { ...run, stream: 'tool', data: { phase: 'result', name: 'read' } });
+    const state = () => screen.getByTestId('call').textContent ?? '';
+
+    emit('agent', { ...run, stream: 'lifecycle', data: { phase: 'start' } });
+    expect(state()).toBe('THINKING|-|0|-');
+
+    toolStart('src/a.ts');
+    expect(state()).toBe('THINKING|read|1|reading src/a.ts');
+    toolResult();
+    expect(state()).toBe('THINKING|-|1|-');
+
+    // The same tool again, with the same arguments: a new call, not a repeat
+    toolStart('src/a.ts');
+    expect(state()).toBe('THINKING|read|2|reading src/a.ts');
+    // Two starts with no result between, and the second one's description
+    toolStart('src/b.ts');
+    expect(state()).toBe('THINKING|read|3|reading src/b.ts');
+    toolStart('src/b.ts');
+    expect(state()).toBe('THINKING|read|4|reading src/b.ts');
+
+    // Text after the call keeps the count; the same text again changes nothing
+    emit('chat', { sessionKey: KEY, runId: 'run-1', state: 'delta', deltaText: 'Done' });
+    expect(state()).toBe('STREAMING|-|4|-');
+    emit('chat', { sessionKey: KEY, runId: 'run-1', state: 'delta', deltaText: ' reading' });
+    expect(state()).toBe('STREAMING|-|4|-');
+
+    // A new run starts the count over
+    emit('chat', { sessionKey: KEY, runId: 'run-2', state: 'started' });
+    expect(state()).toBe('THINKING|-|0|-');
+    toolStart('src/c.ts');
+    expect(state()).toBe('THINKING|read|1|reading src/c.ts');
+  });
+
   it('drops the granular statuses held across a reconnect so the refreshed snapshot decides', async () => {
     const view = render(
       <SessionProvider>

@@ -11,7 +11,7 @@ import { nameHueStyle } from '@/lib/agentColors';
 import { cn } from '@/lib/utils';
 import { formatClock, kindWord } from './briefCopy';
 import { freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
-import { Clocked, NewTag } from './textBits';
+import { Clocked, NewTag, SummaryShimmer } from './textBits';
 import { ActionButton, ActionError, ChangesNote, StopConfirm } from './AttentionActions';
 import { PRIMARY_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
 import type { ReplyConfig } from './AttentionReply';
@@ -95,20 +95,20 @@ function runLine(item: AttentionItem): string | null {
 }
 
 /**
- * What happened in the item's thread, from the summaries endpoint, in full. Nothing shows until
- * the server has answered for the session, and nothing on an error or an empty thread. A summary
- * being refreshed keeps its old text.
+ * What happened in the item's thread, from the summaries endpoint, in full. While it is awaited
+ * (asked for, with no text yet) its lines shimmer where the text will land; nothing shows on an
+ * error or an empty thread. A summary being refreshed keeps its old text.
  */
-export function WhatHappened({ summary }: { summary?: ThreadSummary }) {
-  if (!summary) return null;
-  if (summary.text) {
-    return <p className="m-0 max-w-[72ch] text-[0.933rem] leading-relaxed text-foreground">{summary.text}</p>;
+export function WhatHappened({ summary, awaiting = false }: { summary?: ThreadSummary; awaiting?: boolean }) {
+  if (summary?.text) {
+    return <p className="m-0 max-w-[72ch] animate-fade-in text-[0.933rem] leading-relaxed text-foreground">{summary.text}</p>;
   }
-  if (summary.status !== 'pending') return null;
+  if (!(summary ? summary.status === 'pending' : awaiting)) return null;
   return (
-    <p className="m-0 text-[0.867rem] leading-relaxed text-muted-foreground" aria-busy="true">
-      Summarizing...
-    </p>
+    <div data-testid="what-happened-shimmer" className="max-w-[72ch] text-[0.933rem] leading-relaxed" aria-busy="true">
+      <span className="sr-only">Summarizing...</span>
+      <SummaryShimmer widths={['100%', '94%', '58%']} />
+    </div>
   );
 }
 
@@ -205,6 +205,8 @@ interface StartHereProps {
   /** Turns on Reply when the item has a session. */
   replies?: ReplyConfig;
   summary?: ThreadSummary;
+  /** Its summary was asked for and has no text yet: its lines shimmer. */
+  summaryAwaited?: boolean;
   /** Later: muted text beside the decision's other actions. */
   later?: LaterControl;
 }
@@ -214,7 +216,7 @@ interface StartHereProps {
  * evidence, and one warm button. The decision is the warm button; Reject, Reply and Open are
  * text beside it, so the screen has exactly one filled control.
  */
-export function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary, later }: StartHereProps) {
+export function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary, summaryAwaited = false, later }: StartHereProps) {
   const state = useItemActions(item, actions);
   const { primary, secondary, more = [] } = state.actions;
   const reply = useItemReply(item, view, replies, onOpen);
@@ -290,7 +292,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
       <ItemDetail item={item} full />
       {/* What the decision rests on comes first; the thread's story follows. */}
       <Evidence item={item} compact={compact} onOpen={onOpen} />
-      <WhatHappened summary={summary} />
+      <WhatHappened summary={summary} awaiting={summaryAwaited} />
 
       <div className="mt-0.5 flex flex-col gap-2">
         {/* The decision stays in sight while a note or reply is written under it. */}

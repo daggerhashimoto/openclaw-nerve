@@ -868,6 +868,59 @@ html[data-theme="light"] .attention-board .text-destructive {
     display: none;
   }
 }
+/* Summary shimmer (SummaryShimmer): the lines a summary will fill while a model writes it. Quiet
+   bars in the text's own line height, so the text lands without moving anything, lit by a soft
+   band of light that crosses them every 2s. Each placeholder joins one clock (--shimmer-phase),
+   so the light reads as one pass over the page. The band moves by transform only. It is the
+   third sign of live work after the mark and the live horizon, and still under reduced motion
+   and in performance mode, where the bars alone say what is coming. */
+.summary-shimmer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.summary-shimmer-line {
+  display: flex;
+  align-items: center;
+  height: 1lh;
+}
+.summary-shimmer-line > span {
+  position: relative;
+  display: block;
+  height: 0.6em;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+}
+.summary-shimmer-line > span::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 12rem;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-foreground) 13%, transparent), transparent);
+  transform: translateX(-12rem);
+  animation: summary-shimmer 2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  animation-delay: var(--shimmer-phase, 0ms);
+}
+@keyframes summary-shimmer {
+  from { transform: translateX(-12rem); }
+  to { transform: translateX(56rem); }
+}
+/* On paper the light is the page's own: the band brightens the bars toward the plate, never
+   darkens them. */
+html[data-theme="light"] .summary-shimmer-line > span::after {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-card) 85%, transparent), transparent);
+}
+.summary-shimmer-still .summary-shimmer-line > span::after {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .summary-shimmer-line > span::after {
+    display: none;
+  }
+}
 /* The rail's rows (Since you looked) are history with no main action and nothing to line up
    with, so the slot gives its width back to the title. */
 .attention-rail-column {

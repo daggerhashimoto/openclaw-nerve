@@ -232,6 +232,7 @@ function Harness(props: HarnessProps) {
       onOpen={() => {}}
       onRefresh={() => {}}
       refreshSignal={0}
+      askedSummaries={new Set(chatKeysToday(sessions, NOW))}
       {...props}
       tasks={tasks}
       crons={crons}
@@ -410,6 +411,26 @@ describe('Today: facts and paragraph', () => {
     expect(screen.getByTestId('today-paragraph-as-of')).toHaveClass('font-mono');
   });
 
+  it("shimmers the paragraph's lines at the reading measure until the first one lands", async () => {
+    stubFetch({ day: { status: 'pending' } });
+    renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
+    const shimmer = await screen.findByTestId('today-paragraph-shimmer');
+    expect(shimmer).toHaveClass('max-w-[72ch]');
+    expect(within(shimmer).getByRole('status')).toHaveTextContent('Summarizing the day...');
+    expect(within(shimmer).getByTestId('summary-shimmer').children).toHaveLength(3);
+    expect(screen.queryByTestId('today-paragraph')).toBeNull();
+  });
+
+  it('stops shimmering when the paragraph request fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/attention/day-summary') throw new Error('offline');
+      return { ok: true, status: 200, json: async () => ({}) };
+    }));
+    renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
+    await waitFor(() => expect(screen.queryByTestId('today-paragraph-shimmer')).toBeNull());
+    expect(screen.queryByTestId('today-paragraph')).toBeNull();
+  });
+
   it('shows a paragraph the server could not write again as the previous reading too', async () => {
     stubFetch({ day: { status: 'ready', stale: true, text: 'Forge fixed the retry test.', updatedAt: at(13, 5) } });
     renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
@@ -558,6 +579,31 @@ describe('Today: sections', () => {
 describe('Today: chats', () => {
   const KIM: Session = { key: 'agent:main:main', channel: 'telegram', updatedAt: at(14, 50) };
   const TUNA: Session = { key: 'agent:main:telegram:tuna:direct:42', channel: 'telegram', updatedAt: at(14, 40) };
+
+  it("shimmers a chat's gist line while its summary is written, and shows the sentence once it lands", () => {
+    summariesMock.mockImplementation(summaries({ 'agent:forge:main': { status: 'pending' } }));
+    const { rerenderToday } = renderToday({ sessions: [FORGE_MAIN, KIM] });
+    // Forge is being summarized; Kim's summary has not answered yet either: both wait in place.
+    expect(within(rowFor('Forge')).getByTestId('summary-shimmer')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(rowFor('Forge')).queryByTestId('today-gist')).toBeNull();
+    expect(within(rowFor('Kim')).getByTestId('summary-shimmer')).toBeInTheDocument();
+
+    summariesMock.mockImplementation(summaries({
+      'agent:forge:main': { status: 'ready', text: 'Forge patched the backoff. Tests pass.' },
+      'agent:main:main': { status: 'error' },
+    }));
+    rerenderToday({ sessions: [FORGE_MAIN, KIM] });
+    expect(within(rowFor('Forge')).getByTestId('today-gist')).toHaveTextContent('Forge patched the backoff.');
+    expect(within(rowFor('Forge')).queryByTestId('summary-shimmer')).toBeNull();
+    // An error never shimmers: the row simply has no gist.
+    expect(within(rowFor('Kim')).queryByTestId('summary-shimmer')).toBeNull();
+  });
+
+  it('never shimmers a chat whose summary was not asked for', () => {
+    summariesMock.mockImplementation(() => ({}));
+    renderToday({ sessions: [FORGE_MAIN], askedSummaries: new Set() });
+    expect(within(rowFor('Forge')).queryByTestId('summary-shimmer')).toBeNull();
+  });
 
   it('asks every chat\'s summary in one call', () => {
     renderToday({ sessions: [KIM, FORGE_MAIN, SUBAGENT, TUNA] });

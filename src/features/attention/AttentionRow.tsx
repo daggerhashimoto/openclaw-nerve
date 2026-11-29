@@ -118,6 +118,8 @@ export interface AttentionRowProps {
   actions?: AttentionActionsConfig;
   replies?: ReplyConfig;
   summary?: ThreadSummary;
+  /** Its summary was asked for and has no text yet: the open row's lines shimmer. */
+  summaryAwaited?: boolean;
   /** Finished history: the pane stays dark and the hue sits on the name. */
   history?: boolean;
   /** The row takes part in the board's keyboard triage (Failing and Waiting on you). */
@@ -149,6 +151,7 @@ export function AttentionRow({
   actions,
   replies,
   summary,
+  summaryAwaited = false,
   history = false,
   nav = false,
   later,
@@ -319,7 +322,7 @@ export function AttentionRow({
           {item.kind === 'approval' && <CommandBlock item={item} />}
           <ItemDetail item={item} full />
           <Evidence item={item} compact={compact} onOpen={onOpen} />
-          <WhatHappened summary={summary} />
+          <WhatHappened summary={summary} awaiting={summaryAwaited} />
           <ActionStrip
             state={state}
             compact={compact}

@@ -73,6 +73,7 @@ import { useStableOrder, type StableOrder } from './useStableOrder';
 import { ACTION_COPY, actionsFor, postAction, type ActionId, type AttentionActionsConfig } from './useAttentionActions';
 import { useInlineReplies, type InlineReply } from './useInlineReplies';
 import { useAttentionSummaries } from './useAttentionSummaries';
+import { summaryAwaited } from './summaryShimmer';
 import { useAttentionJump, useAttentionSegment, type AttentionSegment } from './attentionSegment';
 import { Facade } from './facade/Facade';
 import { buildFacade, HOUR_MS, type FacadeCell, type FacadeRow } from './facade/buildFacade';
@@ -380,6 +381,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     sessionKeys: summaryKeys,
     signal: `${currentEpoch}|${refreshSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
   });
+  // What was asked for, so a placeholder only ever waits on a summary that is coming.
+  const askedSummaries = useMemo(() => new Set(summaryKeys), [summaryKeys]);
 
   // On activation and Refresh the answers kept from the last look do not judge the asks: they
   // read as loading until the summaries have answered again.
@@ -792,6 +795,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const nextItemSummaryId = [...new Set(summaryEntries)].slice(0, MAX_SUMMARY_KEYS).join('\n');
   if (nextItemSummaryId !== itemSummaryId) setItemSummaryId(nextItemSummaryId);
   const summaryOf = (item: AttentionItem) => (item.detail.sessionKey ? summaries[item.detail.sessionKey] : undefined);
+  const summaryAwaitedOf = (item: AttentionItem) => (
+    item.detail.sessionKey ? summaryAwaited(summaries[item.detail.sessionKey], askedSummaries.has(item.detail.sessionKey)) : false
+  );
 
   // Keyboard: which item the keys act on, and whether its keycaps show.
   const [navKey, setNavKey] = useState<string | null>(null);
@@ -1040,6 +1046,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         actions={actions}
         replies={replies}
         summary={expanded.has(item.key) ? summaryOf(item) : undefined}
+        summaryAwaited={expanded.has(item.key) && summaryAwaitedOf(item)}
         history={options.history}
         nav={options.nav}
         later={options.later ? laterFor(item) : undefined}
@@ -1177,6 +1184,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               actions={actions}
               replies={replies}
               summary={summaryOf(plate)}
+              summaryAwaited={summaryAwaitedOf(plate)}
               later={laterFor(plate)}
             />
           </div>
@@ -1455,6 +1463,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     board,
     counts,
     summaries,
+    askedSummaries,
     cronRuns,
     agentNames,
     replies,
@@ -1467,6 +1476,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     sourceNotes: false,
     openSignal: todayOpen,
   };
+
+  // Back from being away while the board, its approvals or its agents' questions still load: the
+  // since-you-looked line is about to take the day slot.
+  const awayHold = awayAtOpen && !sinceDone && (hideNew || !approvalsSettled || !asksSettled);
 
   // One board by light at the desk: the day, the facade, then the work column and the rail.
   const deskBoard = (today: TodayParts) => (
@@ -1483,10 +1496,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           data-testid="attention-day-slot"
           className={cn(
             'pb-5',
-            !sinceEl && (awayAtOpen && !sinceDone && (hideNew || !approvalsSettled || !asksSettled) ? 'min-h-[calc(2*1.625rem+1.25rem)]' : 'min-h-[calc(4*1.625rem+1.25rem)]'),
+            !sinceEl && (awayHold ? 'min-h-[calc(2*1.625rem+1.25rem)]' : 'min-h-[calc(4*1.625rem+1.25rem)]'),
           )}
         >
-          {sinceEl || today.paragraph}
+          {/* Held for the since line, the slot shows no paragraph placeholder that would outgrow it. */}
+          {sinceEl || (awayHold && today.paragraphLoading ? null : today.paragraph)}
         </div>
       )}
       {facadeEl}

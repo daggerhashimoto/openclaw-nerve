@@ -1745,6 +1745,7 @@ describe('What happened summaries', () => {
     expect(screen.queryByText(/Summarizing\.\.\./)).toBeNull();
     fireEvent.click(toggleOf('Tidy the changelog'));
     expect(within(itemOf('Tidy the changelog')).getByText(/Summarizing\.\.\./)).toBeInTheDocument();
+    expect(within(itemOf('Tidy the changelog')).getByTestId('what-happened-shimmer')).toBeInTheDocument();
     fireEvent.click(toggleOf('Rebuild the index'));
     expect(within(itemOf('Rebuild the index')).queryByText(/Summarizing/)).toBeNull();
   });
@@ -1758,7 +1759,20 @@ describe('What happened summaries', () => {
     renderView();
     fireEvent.click(toggleOf('Tidy the changelog'));
     expect(screen.getByText(/Earlier summary\./)).toBeInTheDocument();
-    expect(screen.queryByText(/Summarizing/)).not.toBeInTheDocument();
+    // Neither row shimmers: one keeps its old text, the other has nothing to say.
+    expect(screen.queryByText(/Summarizing\.\.\./)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('what-happened-shimmer')).not.toBeInTheDocument();
+  });
+
+  it("shimmers where an open row's summary will land until the first answer, never for an error", () => {
+    // Nothing has answered yet for any session: the open row's summary is asked for and awaited.
+    setSources({ tasks: board() });
+    renderView();
+    fireEvent.click(toggleOf('Tidy the changelog'));
+    const shimmer = within(itemOf('Tidy the changelog')).getByTestId('what-happened-shimmer');
+    expect(shimmer).toHaveAttribute('aria-busy', 'true');
+    expect(within(shimmer).getByText('Summarizing...')).toHaveClass('sr-only');
+    expect(within(shimmer).getByTestId('summary-shimmer')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('asks for nothing when the brief is all clear', () => {

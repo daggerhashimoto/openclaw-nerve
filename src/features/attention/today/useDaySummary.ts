@@ -70,7 +70,10 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
           timer = setTimeout(() => { void run(); }, delay);
         }
       } catch {
-        // Quiet: the facts strip stands alone.
+        // Quiet: the facts strip stands alone. A day with no text yet reads as an error, so its
+        // placeholder never waits on a request that failed; text already shown stays.
+        if (controller.signal.aborted) return;
+        setState((prev) => (prev.day === body.day && prev.summary?.text ? prev : { day: body.day, summary: { status: 'error' } }));
       }
     };
     void run();

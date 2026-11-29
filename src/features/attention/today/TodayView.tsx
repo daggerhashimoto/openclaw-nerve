@@ -23,7 +23,7 @@
  * per browser. While any row is open the order is frozen (useStableOrder).
  */
 
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { dayHeading, dayWord } from './dayHeading';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
@@ -34,7 +34,7 @@ import { timeAgo } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 import type { GranularAgentState, Session } from '@/types';
 import { formatClock, formatDayClock } from '../briefCopy';
-import { Clocked, DotRow, NewTag } from '../textBits';
+import { Clocked, DotRow, NewTag, SummaryShimmer } from '../textBits';
 import { ClampedText, WhatHappened } from '../AttentionCard';
 import { ActionButton, ActionError, ActionStrip } from '../AttentionActions';
 import { ReplyButton, ReplyField, ReplyPanel, type ReplyConfig } from '../AttentionReply';
@@ -43,6 +43,7 @@ import { openLabel } from '../itemPresentation';
 import { channelName } from '../sessionNames';
 import { useInlineReply } from '../useInlineReplies';
 import { useAttentionSummaries, type ThreadSummary } from '../useAttentionSummaries';
+import { gistShimmerWidth, summaryAwaited } from '../summaryShimmer';
 import { useItemActions, type AttentionActionsConfig } from '../useAttentionActions';
 import { useStableOrder } from '../useStableOrder';
 import type { AttentionItem, OpenTarget, SourceStatus } from '../types';
@@ -96,6 +97,8 @@ export interface TodayParts {
   paragraph: ReactNode;
   /** The summary answered with no paragraph and none is being written: nothing will fill its slot. */
   noParagraph: boolean;
+  /** No paragraph yet and one is coming: `paragraph` is its shimmer. */
+  paragraphLoading: boolean;
   working: ReactNode;
   earlier: ReactNode;
   done: ReactNode;
@@ -122,6 +125,8 @@ export interface TodayViewProps {
   counts: { failing: number; waiting: number };
   /** Thread summaries for every chat today, from the board's one request. */
   summaries: Record<string, ThreadSummary>;
+  /** The sessions that request asked for: only these may shimmer while their summary is written. */
+  askedSummaries?: ReadonlySet<string>;
   /** Cron run history since midnight (or earlier), from the board's one read. */
   cronRuns: { runs: Record<string, CronRunEntry[]>; status: SourceStatus };
   /** Shows Now, where what waits on the operator is. */
@@ -192,6 +197,7 @@ export function TodayView({
   board,
   counts,
   summaries: boardSummaries,
+  askedSummaries,
   cronRuns,
   onShowNow,
   agentNames,
@@ -322,6 +328,10 @@ export function TodayView({
     signal: `${refreshSignal}|${repliesEnded}`,
   });
   const threadSummaries = useMemo(() => ({ ...openRowSummaries, ...boardSummaries }), [openRowSummaries, boardSummaries]);
+  // A summary that was asked for (by the board, or here for an open row) and has no text yet.
+  const awaitingSummary = useCallback((key: string | undefined) => (
+    key ? summaryAwaited(threadSummaries[key], Boolean(askedSummaries?.has(key)) || summaryKeys.includes(key)) : false
+  ), [threadSummaries, askedSummaries, summaryKeys]);
 
   // Run now and Pause go through Now's actions; alone, Today refreshes once one lands.
   const kanbanEnabled = sources.tasks.state !== 'off';
@@ -332,7 +342,7 @@ export function TodayView({
   const word = dayWord(now);
   const yet = word.lower === 'today' ? 'yet today' : `on ${word.title}`;
   const gaps = sourceNotes ? gapSentences(daySources, hiddenNote) : [];
-  const rowProps: RowCommon = { compact, now, dayLower: word.lower, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions };
+  const rowProps: RowCommon = { compact, now, dayLower: word.lower, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions, awaitingSummary };
 
   // Filters narrow Done to what a fact counts; Chats and Failing are never narrowed.
   const shownDone = done.items.filter((row) => filter === null || (row.kind === 'task' && (filter === 'done' || (row.prs?.length ?? 0) > 0)));
@@ -532,13 +542,15 @@ export function TodayView({
   // time sits beside its last line, never inside the text, so it adds no line and nothing below
   // moves when it comes and goes.
   const asOf = (summary?.status === 'pending' || summary?.stale) && summary.text ? summary.updatedAt ?? null : undefined;
+  // No text yet, and one is coming: the day is still being read or its paragraph written.
+  const paragraphLoading = !summary?.text && (summary === undefined || summary.status === 'pending');
   const paragraph = summary?.text ? (
     <div className="flex flex-wrap items-baseline-last gap-x-4">
       <p
         data-testid="today-paragraph"
         data-stale={asOf !== undefined || undefined}
         className={cn(
-          'm-0 max-w-[72ch] text-[1rem] leading-relaxed [text-wrap:pretty] transition-colors duration-[var(--switch-duration)] ease-[var(--switch-ease)]',
+          'm-0 max-w-[72ch] animate-fade-in text-[1rem] leading-relaxed [text-wrap:pretty] transition-colors duration-[var(--switch-duration)] ease-[var(--switch-ease)]',
           asOf !== undefined ? 'text-muted-foreground' : 'text-foreground',
         )}
       >
@@ -548,15 +560,19 @@ export function TodayView({
         <span data-testid="today-paragraph-as-of" className="whitespace-nowrap font-mono text-[0.8rem] tabular text-muted-foreground">{`as of ${formatClock(asOf)}`}</span>
       )}
     </div>
-  ) : summary?.status === 'pending' ? (
-    <p className="m-0 text-[0.867rem] text-muted-foreground" role="status">Summarizing the day...</p>
+  ) : paragraphLoading ? (
+    // Until the first paragraph lands its lines shimmer at the reading measure, so it lands in place.
+    <div data-testid="today-paragraph-shimmer" className="w-full max-w-[72ch] text-[1rem] leading-relaxed">
+      <span className="sr-only" role="status">Summarizing the day...</span>
+      <SummaryShimmer widths={compact ? ['100%', '96%', '100%', '54%'] : ['100%', '97%', '61%']} />
+    </div>
   ) : null;
 
   if (render) {
     const doneTaskIds = new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : [])));
     const doneCronIds = new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : [])));
     const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
-    return <>{render({ paragraph, noParagraph, working: workingSection, earlier: earlierSection, done: doneSection, doneTaskIds, doneCronIds })}</>;
+    return <>{render({ paragraph, noParagraph, paragraphLoading, working: workingSection, earlier: earlierSection, done: doneSection, doneTaskIds, doneCronIds })}</>;
   }
 
   return (
@@ -737,6 +753,8 @@ interface RowCommon {
   onSent: (sessionKey: string, rowKey: string) => void;
   sentFrom: Record<string, string>;
   actions: AttentionActionsConfig;
+  /** The session's summary was asked for and has no text yet: its lines shimmer. */
+  awaitingSummary: (sessionKey: string | undefined) => boolean;
 }
 
 const ROW_BUTTON = 'flex min-w-0 flex-1 cursor-pointer items-start text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
@@ -1042,7 +1060,7 @@ function DoneRowView({
           {row.detail && (
             <ClampedText text={row.detail} chars={DONE_DETAIL_CHARS} measure className="max-w-[72ch] text-[0.867rem] leading-relaxed text-foreground" />
           )}
-          <WhatHappened summary={summary} />
+          <WhatHappened summary={summary} awaiting={common.awaitingSummary(row.sessionKey)} />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             {(row.prs ?? []).filter((pr) => pr.href).map((pr) => (
               <a key={pr.number} href={pr.href} target="_blank" rel="noopener noreferrer" className={cn(linkClass, 'inline-flex items-center')}>
@@ -1195,6 +1213,8 @@ function ChatRowView({
 
   // A waiting chat says what it asks; any other says what it is about.
   const gist = row.ask ?? (summary?.text ? firstSentence(summary.text) : undefined);
+  // Its summary is still being written: the gist's line shimmers where the sentence will land.
+  const awaiting = common.awaitingSummary(row.key);
   // An ended subagent says how it ended; anything else says when it last moved.
   const endLine = row.end ? `${endWord(row.end.status)} ${formatDayClock(row.end.at, now)}` : undefined;
   // The desk prints the time beside the name; a phone says the age here instead.
@@ -1264,12 +1284,15 @@ function ChatRowView({
               </span>
               {/* The first sentence of what happened, whole; the open row shows all of it. */}
               {gist && !open && (
-                <span data-testid="today-gist" className={cn('min-w-0 leading-snug text-foreground', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')}>
+                <span data-testid="today-gist" className={cn('min-w-0 animate-fade-in leading-snug text-foreground', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')}>
                   {gist}
                 </span>
               )}
               {!gist && !open && row.end?.error && (
                 <span className="min-w-0 font-mono text-[0.8rem] text-destructive">{row.end.error}</span>
+              )}
+              {!gist && !open && !row.end?.error && awaiting && (
+                <SummaryShimmer className={cn('leading-snug', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')} widths={[gistShimmerWidth(row.key)]} />
               )}
               {meta && (
                 <span className="min-w-0 text-[0.8rem] text-muted-foreground">
@@ -1292,7 +1315,7 @@ function ChatRowView({
             {row.ask && (
               <p data-testid="today-ask" className="m-0 max-w-[72ch] text-[0.933rem] leading-relaxed text-foreground">{row.ask}</p>
             )}
-            <WhatHappened summary={summary} />
+            <WhatHappened summary={summary} awaiting={awaiting} />
             {composing ? (
               <Composer rowKey={rowKey} target={row.target} waiting={waiting} composing setComposing={setComposing} common={common} />
             ) : (

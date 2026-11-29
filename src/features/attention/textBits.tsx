@@ -1,7 +1,8 @@
 /** Small text pieces shared by the board's rows, the plate and the Today digest. */
 
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react';
 import { nameHueStyle } from '@/lib/agentColors';
+import { isPerformanceModePreferenceEnabled } from '@/lib/performanceMode';
 import { cn } from '@/lib/utils';
 
 const CLOCK = /(\b\d{1,2}:\d{2}\b)/;
@@ -56,6 +57,32 @@ export function DotRow({ items, className }: { items: { key: string; node: React
           </span>
         ))}
       </span>
+    </span>
+  );
+}
+
+/** One pass of the shimmer's light, in ms (the animation in index.css); placeholders share its clock. */
+const SHIMMER_MS = 2000;
+
+/**
+ * The lines a summary will fill while it is written: quiet bars in the text's own line height, so
+ * the text lands without moving anything, lit by a slow band of light. Every placeholder joins one
+ * clock, so the light crosses the page as one pass. Still under reduced motion and in performance
+ * mode. Decorative: callers that matter say "Summarizing..." to assistive tech.
+ */
+export function SummaryShimmer({ widths, className }: { widths: readonly string[]; className?: string }) {
+  // Joined once, on the page's clock; a later render must not restart the pass.
+  const [phase] = useState(() => -(Date.now() % SHIMMER_MS));
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="summary-shimmer"
+      className={cn('summary-shimmer', isPerformanceModePreferenceEnabled() && 'summary-shimmer-still', className)}
+      style={{ '--shimmer-phase': `${phase}ms` } as CSSProperties}
+    >
+      {widths.map((width, index) => (
+        <span key={index} className="summary-shimmer-line"><span style={{ width }} /></span>
+      ))}
     </span>
   );
 }

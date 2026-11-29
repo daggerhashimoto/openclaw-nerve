@@ -31,6 +31,11 @@ export interface AgentLine {
   stopItem?: AttentionItem;
   /** When the quiet run last showed activity. */
   quietSince?: number;
+  /**
+   * The session the line's lead work runs in, while the line is working: where its live pane reads
+   * whether the agent thinks, writes or calls a tool. Absent when quiet, idle or not tied to a session.
+   */
+  liveSessionKey?: string;
 }
 
 export interface AgentsInput {
@@ -71,6 +76,8 @@ interface Activity {
   words: string;
   since?: number;
   item?: AttentionItem;
+  /** The session the work runs in, when it is known. */
+  sessionKey?: string;
 }
 
 /** A live run outranks a quiet one; then task runs, other sessions, the main session; newest first. */
@@ -93,6 +100,7 @@ function lineFor(activities: Activity[], who: Pick<AgentLine, 'agentId' | 'name'
     more: Math.max(0, activities.length - 1),
     stopItem: quiet?.item ?? taskRun,
     quietSince: quiet?.item ? quiet.item.detail.quietSince ?? quiet.item.updatedAt : undefined,
+    ...(state === 'working' && lead?.sessionKey ? { liveSessionKey: lead.sessionKey } : {}),
   };
 }
 
@@ -119,7 +127,7 @@ export function buildAgents(input: AgentsInput): AgentLine[] {
       if (agentOf(item, byKey) !== agentId) continue;
       placed.add(item.key);
       if (item.kind === 'task-running' || item.kind === 'gone-quiet') {
-        activities.push({ rank: 0, words: item.title, since: item.updatedAt, item });
+        activities.push({ rank: 0, words: item.title, since: item.updatedAt, item, sessionKey: item.detail.sessionKey });
       } else {
         const session = item.detail.sessionKey ? byKey.get(item.detail.sessionKey) : undefined;
         const channel = session ? channelOf(session) : undefined;
@@ -127,6 +135,7 @@ export function buildAgents(input: AgentsInput): AgentLine[] {
           rank: 1,
           words: channel && !session?.spawnedBy && !session?.parentSessionKey ? `replying on ${channelName(channel)}` : item.title,
           since: item.updatedAt,
+          sessionKey: item.detail.sessionKey,
         });
       }
     }
@@ -137,6 +146,7 @@ export function buildAgents(input: AgentsInput): AgentLine[] {
         rank: 2,
         words: channel ? `replying on ${channelName(channel)}` : 'in main chat',
         since: granular && isGranularLive(granular) ? granular.since : root.startedAt ?? granular?.since,
+        sessionKey,
       });
     }
 
@@ -155,7 +165,7 @@ export function buildAgents(input: AgentsInput): AgentLine[] {
   for (const [agent, items] of byAgent) {
     const known = agent ? agentNames.get(agent) : undefined;
     const name = agent ? (known && !isPlaceholderIdentityName(known) ? known : agent) : 'Unassigned';
-    const activities = items.map((item) => ({ rank: 0, words: item.title, since: item.updatedAt, item }));
+    const activities = items.map((item) => ({ rank: 0, words: item.title, since: item.updatedAt, item, sessionKey: item.detail.sessionKey }));
     activities.sort(byLead);
     lines.push(lineFor(activities, { agentId: agent || undefined, name, open: activities[0].item.open }));
   }

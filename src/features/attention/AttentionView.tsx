@@ -37,9 +37,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { ChevronRight } from 'lucide-react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
-import { getSessionAgentId, getTopLevelAgentSessions, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
+import { getSessionAgentId, getTopLevelAgentSessions, isCronRunSessionKey, isCronSessionKey, isPlaceholderIdentityName, isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { useAgentHues } from '@/lib/agentColors';
-import { isSessionLive } from '@/lib/paneState';
+import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
 import { getSessionKey } from '@/types';
 import { addSeen, readLastLook, readSeen, writeLastLook } from './attentionStorage';
@@ -76,7 +76,7 @@ import { useInlineReplies, type InlineReply } from './useInlineReplies';
 import { useAttentionSummaries } from './useAttentionSummaries';
 import { summaryAwaited } from './summaryShimmer';
 import { useAttentionJump, useAttentionSegment, type AttentionSegment } from './attentionSegment';
-import { Facade } from './facade/Facade';
+import { Facade, type LiveWork } from './facade/Facade';
 import { buildFacade, HOUR_MS, type FacadeCell, type FacadeRow } from './facade/buildFacade';
 import { useAgentActivity } from './facade/useAgentActivity';
 import { useExecApprovals } from './execApprovals';
@@ -1297,6 +1297,17 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     return () => publishBoardFleet(null);
   }, [active]);
 
+  // What a working agent's lead session is doing now, for the facade's current hour and words: only
+  // a session whose own status is live (a busy flag alone says nothing of thinking or a tool), and
+  // never a cron session, which has no granular status (as in the agents column).
+  const sessionTokens = useMemo(() => new Map(sessions.map((session) => [getSessionKey(session), session.totalTokens ?? 0] as const)), [sessions]);
+  const liveOf = useCallback((sessionKey: string): LiveWork | null => {
+    if (isCronSessionKey(sessionKey) || isCronRunSessionKey(sessionKey)) return null;
+    const status = agentStatus[sessionKey];
+    if (!status || !isGranularLive(status)) return null;
+    return { status, tokens: sessionTokens.get(sessionKey) ?? 0 };
+  }, [agentStatus, sessionTokens]);
+
   // The facade: what is still on the board lights its hour; an item in its undo window does not.
   const facade = buildFacade({
     now,
@@ -1311,7 +1322,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   });
   const facadeEl = (
     <div className={cn(compact ? 'px-4 pb-4' : 'pb-6')}>
-      <Facade facade={facade} now={now} compact={compact} hueFor={hueFor} onOpen={onOpen} actions={actions} onCell={onCell} />
+      <Facade facade={facade} now={now} compact={compact} hueFor={hueFor} liveOf={liveOf} onOpen={onOpen} actions={actions} onCell={onCell} />
       {agents.length === 0 && (
         <EmptyLine compact={false} hidden={hasNotes(boardSources, 'agents') || sessionsLoading}>No agents yet.</EmptyLine>
       )}

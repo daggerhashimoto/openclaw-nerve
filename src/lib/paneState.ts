@@ -40,6 +40,26 @@ export function isSessionRunning(session: Session, busy = false): boolean {
     || session.status === 'busy';
 }
 
+/**
+ * The one test for "this session is working", shared by the fleet words, the Attention board,
+ * its Agents strip and the Today digest. A granular status from the gateway is authoritative:
+ * ERROR is never working, live work is, and DONE or IDLE is not even while the snapshot still
+ * says running. Without one, the session's own run fields decide (running, busy, an active or
+ * queued run).
+ */
+export function isSessionLive(
+  session: Session,
+  busyState?: Record<string, boolean>,
+  agentStatus?: Record<string, GranularAgentState>,
+): boolean {
+  const key = getSessionKey(session);
+  const granular = agentStatus?.[key];
+  if (granular) return granular.status !== 'ERROR' && isGranularLive(granular);
+  return isSessionRunning(session, Boolean(busyState?.[key]))
+    || Boolean(session.hasActiveRun)
+    || session.status === 'queued';
+}
+
 interface FleetActivityInput {
   sessions: readonly Session[];
   busyState?: Record<string, boolean>;
@@ -63,11 +83,9 @@ type SessionFlags = Pick<FleetActivityInput, 'busyState' | 'unreadSessions' | 'a
  */
 export function sessionPaneState(session: Session, { busyState, unreadSessions, agentStatus }: SessionFlags): PaneState {
   const key = getSessionKey(session);
-  const granular = agentStatus?.[key];
-  const failed = granular?.status === 'ERROR';
-  const running = granular ? isGranularLive(granular) : isSessionRunning(session, Boolean(busyState?.[key]));
+  const failed = agentStatus?.[key]?.status === 'ERROR';
   return paneStateFor({
-    running: !failed && running,
+    running: isSessionLive(session, busyState, agentStatus),
     unread: Boolean(unreadSessions?.[key]),
     error: failed,
   });
@@ -78,13 +96,17 @@ export function sessionPaneState(session: Session, { busyState, unreadSessions, 
  * agent works, operator while any finished work waits on the operator, otherwise off.
  */
 export function fleetActivity(input: FleetActivityInput): PaneState {
-  const { failed, running, waiting } = fleetCounts(input);
+  return fleetPane(fleetCounts(input));
+}
+
+/** The pane for fleet counts, from whichever source counted them. */
+export function fleetPane({ failed, running, waiting }: Pick<FleetCounts, 'failed' | 'running' | 'waiting'>): PaneState {
   if (failed > 0) return 'error';
   if (running > 0) return 'live';
   return waiting > 0 ? 'operator' : 'off';
 }
 
-/** The fleet in numbers: how many sessions exist, how many work, wait on the operator, or stand failed. */
+/** The fleet in numbers: how many agents there are, and how many work, wait on the operator, or stand failed. */
 export interface FleetCounts {
   total: number;
   running: number;
@@ -92,7 +114,49 @@ export interface FleetCounts {
   failed: number;
 }
 
+/** `agent:<id>:...` to its agent id; any other key is its own family. */
+function familyOf(key: string): string {
+  const match = /^agent:([^:]+):/.exec(key);
+  return match ? match[1] : key;
+}
+
+/**
+ * The fleet by agent, for the top bar: an agent counts once however many sessions it has. An
+ * agent with a failed run is failed, else working while any of its sessions works (the open
+ * session generating counts before the gateway says so), else waiting while any of its finished
+ * work is unread. The Attention view, while it is open, gives the top bar its own counts instead
+ * (see `useBoardFleet`), so the words match its heading.
+ */
 export function fleetCounts({ sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey }: FleetActivityInput): FleetCounts {
+  const families = new Map<string, PaneState>();
+  const rank: Record<PaneState, number> = { error: 3, live: 2, operator: 1, off: 0 };
+  const note = (family: string, state: PaneState) => {
+    const before = families.get(family);
+    if (before === undefined || rank[state] > rank[before]) families.set(family, state);
+  };
+  for (const session of sessions) {
+    const key = getSessionKey(session);
+    note(familyOf(key), sessionPaneState(session, { busyState, unreadSessions, agentStatus }));
+  }
+  if (generating) {
+    // The open session generating is its agent working, unless that agent already failed.
+    const family = currentSessionKey ? familyOf(currentSessionKey) : [...families.keys()][0];
+    if (family !== undefined && families.get(family) !== 'error') families.set(family, 'live');
+    else if (family === undefined) families.set('', 'live');
+  }
+  let running = 0;
+  let waiting = 0;
+  let failed = 0;
+  for (const state of families.values()) {
+    if (state === 'error') failed += 1;
+    else if (state === 'live') running += 1;
+    else if (state === 'operator') waiting += 1;
+  }
+  return { total: families.size, running, waiting, failed };
+}
+
+/** The fleet in sessions, for the status bar's "14 sessions: 2 running". */
+export function sessionCounts({ sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey }: FleetActivityInput): FleetCounts {
   let running = 0;
   let waiting = 0;
   let failed = 0;
@@ -110,13 +174,16 @@ export function fleetCounts({ sessions, busyState, unreadSessions, agentStatus, 
   return { total: sessions.length, running, waiting, failed };
 }
 
-/** The fleet in words for the top bar: quiet when nothing is happening. */
+/**
+ * The fleet in words for the top bar, in the board heading's urgency order (failing, waiting on
+ * you, working); quiet when nothing is happening.
+ */
 export function fleetWords({ total, running, waiting, failed }: FleetCounts): string {
   if (total === 0) return 'No agents';
   const parts: string[] = [];
-  if (running > 0) parts.push(`${running} working`);
+  if (failed > 0) parts.push(`${failed} failing`);
   if (waiting > 0) parts.push(`${waiting} waiting on you`);
-  if (failed > 0) parts.push(`${failed} failed`);
+  if (running > 0) parts.push(`${running} working`);
   if (parts.length === 0) return `${total} ${total === 1 ? 'agent' : 'agents'}, all quiet`;
   return parts.join(', ');
 }

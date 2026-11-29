@@ -151,7 +151,7 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-live': '#1F5FE0',
       '--color-live-text': '#1F5FE0',
       '--color-operator': '#FF9F55',
-      '--color-operator-text': '#B4520F',
+      '--color-operator-text': '#A04A0E',
       '--color-pane-off': '#E4E9F1',
       '--color-pane-edge': '#B9C2D0',
       '--color-raised': '#EAEEF4',
@@ -284,7 +284,7 @@ export const themes: Record<ThemeName, Theme> = {
       '--color-live': '#1348DC',
       '--color-live-text': '#1348DC',
       '--color-operator': '#FF9F55',
-      '--color-operator-text': '#B4520F',
+      '--color-operator-text': '#A04A0E',
       // An off pane is a drafting node: white with the node edge as its frame
       '--color-pane-off': '#FFFFFF',
       '--color-pane-edge': '#CBCFD4',

@@ -3,7 +3,7 @@ import { ContextMeter } from './ContextMeter';
 import { UpdateBadge } from './UpdateBadge';
 import { useGateway } from '@/contexts/GatewayContext';
 import { Pane } from '@/components/ui/Pane';
-import { fleetCounts } from '@/lib/paneState';
+import { sessionCounts } from '@/lib/paneState';
 import { timeAgo } from '@/lib/formatting';
 import type { GranularAgentState, Session } from '@/types';
 
@@ -67,7 +67,7 @@ export function StatusBar({
 
   // The same reading the top bar uses, so the two never disagree about who is working.
   const fleet = useMemo(
-    () => (sessions ? fleetCounts({ sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey }) : null),
+    () => (sessions ? sessionCounts({ sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey }) : null),
     [sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey],
   );
 
@@ -75,10 +75,12 @@ export function StatusBar({
   const waitingCount = fleet?.waiting ?? 0;
   const failedCount = fleet?.failed ?? 0;
   const sessionNoun = sessionCount === 1 ? 'session' : 'sessions';
+  // In the board's urgency order: failed, then unread, then running.
   const sessionSummary = [
-    runningCount > 0 ? `${runningCount} running` : null,
-    waitingCount > 0 ? `${waitingCount} waiting on you` : null,
     failedCount > 0 ? `${failedCount} failed` : null,
+    // Sessions with replies not yet read. "Waiting on you" is the Attention board's count, a different one.
+    waitingCount > 0 ? `${waitingCount} unread` : null,
+    runningCount > 0 ? `${runningCount} running` : null,
   ].filter(Boolean).join(', ');
   const sessionText = `${sessionCount} ${sessionNoun}${sessionSummary ? `: ${sessionSummary}` : ''}`;
 
@@ -125,21 +127,21 @@ export function StatusBar({
         <span className="min-w-0 truncate" title={sessionText}>
           <span className="tabular">{sessionCount}</span> {sessionNoun}
           {sessionSummary && ': '}
-          {runningCount > 0 && (
-            <span className="text-live-text">
-              <span className="tabular">{runningCount}</span> running
-            </span>
-          )}
-          {runningCount > 0 && waitingCount > 0 && ', '}
-          {waitingCount > 0 && (
-            <span className="text-operator-text">
-              <span className="tabular">{waitingCount}</span> waiting on you
-            </span>
-          )}
-          {(runningCount > 0 || waitingCount > 0) && failedCount > 0 && ', '}
           {failedCount > 0 && (
             <span className="text-destructive">
               <span className="tabular">{failedCount}</span> failed
+            </span>
+          )}
+          {failedCount > 0 && waitingCount > 0 && ', '}
+          {waitingCount > 0 && (
+            <span className="text-operator-text">
+              <span className="tabular">{waitingCount}</span> unread
+            </span>
+          )}
+          {(failedCount > 0 || waitingCount > 0) && runningCount > 0 && ', '}
+          {runningCount > 0 && (
+            <span className="text-live-text">
+              <span className="tabular">{runningCount}</span> running
             </span>
           )}
         </span>

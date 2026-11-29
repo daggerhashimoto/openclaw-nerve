@@ -1,0 +1,208 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { batchUndoWindowMs, createDeferredActions, UNDO_WINDOW_MS, useDeferredActions, type ActionSender } from './deferredActions';
+import { postAction } from './useAttentionActions';
+import type { AttentionItem } from './types';
+
+function item(key: string, title = 'Rotate the API keys'): AttentionItem {
+  return {
+    key,
+    source: 'tasks',
+    sourceId: key,
+    kind: 'review',
+    section: 'decide',
+    title,
+    updatedAt: 0,
+    priority: 'normal',
+    freshness: 'live',
+    open: null,
+    detail: {},
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.UTC(2026, 10, 28, 9, 0));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('deferred actions', () => {
+  it('sends when the window closes, not before', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const onSent = vi.fn();
+    const store = createDeferredActions({ send });
+    store.setEvents({ onSent });
+
+    const entry = store.commit(item('t1'), 'approve');
+    expect(entry?.deadline).toBe(Date.now() + UNDO_WINDOW_MS);
+    expect(store.pendingOf('t1')?.status).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS - 1);
+    expect(send).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ key: 't1' }), 'approve', undefined, { keepalive: false });
+    expect(store.pendingOf('t1')).toBeUndefined();
+    expect(store.sentOf('t1')?.action).toBe('approve');
+    expect(onSent).toHaveBeenCalledTimes(1);
+    expect(store.handled()).toEqual([expect.objectContaining({ key: 't1', outcome: 'done', title: 'Rotate the API keys' })]);
+  });
+
+  it('a second action on a waiting item is refused', () => {
+    const store = createDeferredActions({ send: vi.fn(async () => {}) });
+    expect(store.commit(item('t1'), 'approve')).not.toBeNull();
+    expect(store.commit(item('t1'), 'request-changes', 'No')).toBeNull();
+  });
+
+  it('undo cancels the send; without a key it takes back the latest waiting action', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    store.commit(item('t1'), 'approve');
+    await vi.advanceTimersByTimeAsync(1000);
+    store.commit(item('t2', 'Second'), 'retry');
+
+    expect(store.undo()?.key).toBe('t2');
+    expect(store.undo('t1')?.key).toBe('t1');
+    expect(store.undo()).toBeNull();
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS * 2);
+    expect(send).not.toHaveBeenCalled();
+    expect(store.handled()).toEqual([]);
+  });
+
+  it('flush sends at once with keepalive, and only once', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    store.commit(item('t1'), 'approve');
+    store.commit(item('t2'), 'deny');
+
+    store.flush({ keepalive: true });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls.every(([, , , options]) => options.keepalive)).toBe(true);
+    // Sending: no Undo any more.
+    expect(store.undo('t1')).toBeNull();
+    store.flush({ keepalive: true });
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS * 2);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed send keeps the error for the item and lists it as handled', async () => {
+    const send = vi.fn<ActionSender>(async () => { throw new Error('Task is not in review'); });
+    const onFailed = vi.fn();
+    const store = createDeferredActions({ send });
+    store.setEvents({ onFailed });
+
+    store.commit(item('t1'), 'approve');
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(store.pendingOf('t1')).toBeUndefined();
+    expect(store.errorOf('t1')).toBe('Could not approve: Task is not in review');
+    expect(store.sentOf('t1')).toBeUndefined();
+    expect(onFailed).toHaveBeenCalledWith(expect.objectContaining({ key: 't1' }), 'Could not approve: Task is not in review');
+    expect(store.handled()[0]).toEqual(expect.objectContaining({ outcome: 'failed', error: 'Could not approve: Task is not in review' }));
+
+    store.clearError('t1');
+    expect(store.errorOf('t1')).toBeUndefined();
+  });
+
+  it('the hook flushes on pagehide, on a hidden page and when the board goes away', () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const { result, unmount } = renderHook(() => useDeferredActions(send));
+
+    act(() => { result.current.commit(item('t1'), 'approve'); });
+    window.dispatchEvent(new Event('pagehide'));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ key: 't1' }), 'approve', undefined, { keepalive: true });
+
+    act(() => { result.current.commit(item('t2'), 'approve'); });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    visibility.mockRestore();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ key: 't2' }), 'approve', undefined, { keepalive: true });
+
+    act(() => { result.current.commit(item('t3'), 'approve'); });
+    unmount();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ key: 't3' }), 'approve', undefined, { keepalive: true });
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it('postAction passes keepalive to fetch only when asked', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await postAction(item('t1'), 'approve', undefined, undefined, { keepalive: true });
+    await postAction(item('t1'), 'approve');
+    const inits = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => init);
+    expect(inits[0]).toEqual(expect.objectContaining({ method: 'POST', keepalive: true }));
+    expect(inits[1]).not.toHaveProperty('keepalive');
+  });
+});
+
+describe('deferred actions: Later and groups', () => {
+  it('a Later carries its choice to the sender and its own receipt words', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const store = createDeferredActions({ send });
+    const later = { key: 't1', wake: 'time' as const, until: Date.now() + 3_600_000 };
+    store.commit(item('t1'), 'later', undefined, { later, receipt: 'Later until 10:00' });
+    expect(store.pendingOf('t1')?.receipt).toBe('Later until 10:00');
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ key: 't1' }), 'later', undefined, { keepalive: false, later });
+    expect(store.handled()[0]).toMatchObject({ outcome: 'done', text: 'Later until 10:00' });
+  });
+
+  it('a group is one entry with one receipt, its items wait in it, and each is sent when the window closes', async () => {
+    const send = vi.fn<ActionSender>(async () => {});
+    const onSent = vi.fn();
+    const store = createDeferredActions({ send });
+    store.setEvents({ onSent });
+    const members = [item('a', 'A'), item('b', 'B'), item('c', 'C')];
+    store.commit(item('fold:linus:review', '3 from Linus'), 'approve', undefined, { batch: { members, who: 'Linus' }, receipt: 'Approved 3 from Linus' });
+
+    expect(store.pendingOf('b')?.key).toBe('fold:linus:review');
+    // An item already in a group cannot be committed again on its own.
+    expect(store.commit(item('b'), 'approve')).toBeNull();
+    // A group's window is longer than one action's: 6s and 2s per item, so 12s for three.
+    expect(store.pendingOf('a')?.deadline).toBe(Date.now() + 12_000);
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(12_000 - UNDO_WINDOW_MS);
+    expect(send.mock.calls.map(([sent]) => sent.key)).toEqual(['a', 'b', 'c']);
+    expect(store.pendingOf('a')).toBeUndefined();
+    expect(['a', 'b', 'c'].map((key) => store.sentOf(key)?.action)).toEqual(['approve', 'approve', 'approve']);
+    expect(store.handled()).toEqual([expect.objectContaining({ outcome: 'done', text: 'Approved 3 from Linus' })]);
+    expect(onSent).toHaveBeenCalledWith(expect.objectContaining({ key: 'fold:linus:review' }), members);
+  });
+
+  it('a failure in a group restores that one item with its error; Undo takes the whole group back', async () => {
+    const send = vi.fn<ActionSender>(async (sent) => {
+      if (sent.key === 'b') throw new Error('Task changed');
+    });
+    const onFailed = vi.fn();
+    const store = createDeferredActions({ send });
+    store.setEvents({ onFailed });
+    const members = [item('a', 'A'), item('b', 'B'), item('c', 'C')];
+    store.commit(item('fold', '3 from Linus'), 'approve', undefined, { batch: { members, who: 'Linus' } });
+    await vi.advanceTimersByTimeAsync(batchUndoWindowMs(3));
+    expect(store.errorOf('b')).toBe('Could not approve: Task changed');
+    expect(store.sentOf('b')).toBeUndefined();
+    expect(store.sentOf('a')).toBeDefined();
+    expect(onFailed).toHaveBeenCalledWith(expect.objectContaining({ key: 'b' }), 'Could not approve: Task changed');
+    expect(store.handled().map((receipt) => receipt.text ?? receipt.title)).toEqual(['B', 'Approved 2 from Linus']);
+
+    store.commit(item('fold2', '2 from Kim'), 'approve', undefined, { batch: { members: [item('x'), item('y')], who: 'Kim' } });
+    expect(store.undo('fold2')?.key).toBe('fold2');
+    expect(store.pendingOf('x')).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(batchUndoWindowMs(2));
+    expect(send.mock.calls.map(([sent]) => sent.key)).not.toContain('x');
+  });
+
+  it('grows the window 2s per item in a group, up to 20s; one action keeps 6s', () => {
+    expect(batchUndoWindowMs(3)).toBe(12_000);
+    expect(batchUndoWindowMs(6)).toBe(18_000);
+    expect(batchUndoWindowMs(7)).toBe(20_000);
+    expect(batchUndoWindowMs(40)).toBe(20_000);
+    const store = createDeferredActions({ send: vi.fn<ActionSender>(async () => {}) });
+    expect(store.commit(item('solo'), 'approve')?.deadline).toBe(Date.now() + UNDO_WINDOW_MS);
+    const many = Array.from({ length: 9 }, (_, index) => item(`m${index}`));
+    expect(store.commit(item('fold9'), 'approve', undefined, { batch: { members: many, who: 'Linus' } })?.deadline).toBe(Date.now() + 20_000);
+  });
+});

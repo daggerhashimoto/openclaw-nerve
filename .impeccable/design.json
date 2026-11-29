@@ -382,7 +382,7 @@
       "daylight-cantaloupe-text": {
         "role": "primary",
         "displayName": "Daylight Cantaloupe Text",
-        "canonical": "oklch(55.4% 0.145 48)",
+        "canonical": "oklch(51.1% 0.131 49)",
         "tonalRamp": [
           "oklch(15.0% 0.000 48)",
           "oklch(26.4% 0.037 48)",
@@ -538,19 +538,19 @@
         ],
         "purpose": "Agent family identity hue; never a state."
       },
-      "identity-lemon": {
+      "identity-orchid": {
         "role": "tertiary",
-        "displayName": "Identity Lemon",
-        "canonical": "oklch(87.5% 0.129 94)",
+        "displayName": "Identity Orchid",
+        "canonical": "oklch(78.8% 0.135 325)",
         "tonalRamp": [
-          "oklch(15.0% 0.032 94)",
-          "oklch(26.4% 0.056 94)",
-          "oklch(37.9% 0.080 94)",
-          "oklch(49.3% 0.105 94)",
-          "oklch(60.7% 0.129 94)",
-          "oklch(72.1% 0.105 94)",
-          "oklch(83.6% 0.080 94)",
-          "oklch(95.0% 0.056 94)"
+          "oklch(15.0% 0.034 325)",
+          "oklch(26.4% 0.059 325)",
+          "oklch(37.9% 0.084 325)",
+          "oklch(49.3% 0.110 325)",
+          "oklch(60.7% 0.135 325)",
+          "oklch(72.1% 0.110 325)",
+          "oklch(83.6% 0.084 325)",
+          "oklch(95.0% 0.059 325)"
         ],
         "purpose": "Agent family identity hue; never a state."
       },

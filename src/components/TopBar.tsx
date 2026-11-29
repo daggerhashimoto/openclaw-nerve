@@ -82,6 +82,10 @@ const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
   },
 };
 
+/** The last panel request the bar applied. Module scope, so a bar that mounts afresh (it is
+ *  unmounted while the compact top bar is hidden) does not replay a request already handled. */
+let lastOpenedPanelNonce: number | null = null;
+
 /** Props for {@link TopBar}. */
 interface TopBarProps {
   /** Callback to open the settings modal. */
@@ -104,7 +108,7 @@ interface TopBarProps {
   sessionsPanel?: ReactNode;
   /** Renderable Workspace panel content (compact mode). */
   workspacePanel?: ReactNode;
-  /** Current view mode (chat or kanban). */
+  /** Current view mode (attention, chat or kanban). */
   viewMode?: ViewMode;
   /** Callback to change the view mode. */
   onViewModeChange?: (mode: ViewMode) => void;
@@ -119,6 +123,8 @@ interface TopBarProps {
   activity?: PaneState;
   /** The fleet in numbers, printed in words beside the wordmark. */
   fleet?: FleetCounts;
+  /** Open a compact-layout panel from outside. Each new `nonce` opens it once, as a tap on its launcher would. */
+  openPanelRequest?: { panel: "workspace"; nonce: number } | null;
   /** Extra controls placed before Settings (for example, missed calls). */
   extraActions?: ReactNode;
 }
@@ -153,6 +159,7 @@ export function TopBar({
   showKanbanView = true,
   activity = "off",
   fleet,
+  openPanelRequest,
   extraActions,
 }: TopBarProps) {
   const [activePanel, setActivePanel] = useState<PanelId>(null);
@@ -162,6 +169,14 @@ export function TopBar({
   const togglePanel = useCallback((panel: PanelId) => {
     setActivePanel((prev) => (prev === panel ? null : panel));
   }, []);
+
+  // Open (never toggle closed) the panel a request names, once per nonce
+  useEffect(() => {
+    if (!openPanelRequest || openPanelRequest.nonce === lastOpenedPanelNonce) return;
+    lastOpenedPanelNonce = openPanelRequest.nonce;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional one-time sync from a request prop
+    setActivePanel(openPanelRequest.panel);
+  }, [openPanelRequest]);
 
   const isPanelAvailable = useCallback(
     (panel: PanelId) => {
@@ -270,10 +285,11 @@ export function TopBar({
             label={BRAND_PANE_LABEL[activity]}
           />
         </span>
-        {/* The fleet in words: quiet when all is idle, lit text when something works or waits */}
+        {/* The fleet in words: red when a run stands failed, Cantaloupe when anything waits on you, the live
+            tone only when work runs and nothing waits, quiet when all is idle */}
         {fleet && fleet.total > 0 && (
           <span
-            className={`nerve-fleet-words mr-3 hidden md:inline-flex ${fleet.failed > 0 ? "text-destructive" : fleet.running > 0 ? "text-live-text" : fleet.waiting > 0 ? "text-operator-text" : ""}`}
+            className={`nerve-fleet-words mr-3 hidden md:inline-flex ${fleet.failed > 0 ? "text-destructive" : fleet.waiting > 0 ? "text-operator-text" : fleet.running > 0 ? "text-live-text" : ""}`}
             data-testid="fleet-words"
           >
             {fleetWords(fleet)}
@@ -282,6 +298,17 @@ export function TopBar({
         {/* View mode toggle */}
         {onViewModeChange && (
           <div className="seg-track order-3 flex w-full items-center sm:order-none sm:w-auto">
+            <button
+              onClick={() => onViewModeChange("attention")}
+              title="Attention view"
+              aria-label="Switch to attention view"
+              aria-pressed={viewMode === "attention"}
+              data-active={viewMode === "attention"}
+              style={viewMode === "attention" ? { viewTransitionName: "seg-active" } : undefined}
+              className="shell-chip flex-1 sm:flex-none"
+            >
+              Attention
+            </button>
             <button
               onClick={() => onViewModeChange("chat")}
               title="Chat view"

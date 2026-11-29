@@ -50,6 +50,7 @@ import uploadConfigRoutes from './routes/upload-config.js';
 import uploadReferenceRoutes from './routes/upload-reference.js';
 import kanbanRoutes from './routes/kanban.js';
 import beadsRoutes from './routes/beads.js';
+import attentionRoutes from './routes/attention.js';
 import pushRoutes from './routes/push.js';
 import voiceCallRoutes from './routes/voice-call.js';
 import callsRoutes from './routes/calls.js';
@@ -97,6 +98,7 @@ const routes = [
   gatewayRoutes, connectDefaultsRoutes,
   workspaceRoutes, cronsRoutes, sessionsRoutes, chatMediaRoutes, skillsRoutes, filesRoutes, apiKeysRoutes,
   voicePhrasesRoutes, fileBrowserRoutes, uploadConfigRoutes, uploadReferenceRoutes, channelsRoutes, kanbanRoutes, beadsRoutes,
+  attentionRoutes,
   pushRoutes,
   voiceCallRoutes, callsRoutes,
   nativeRoutes,

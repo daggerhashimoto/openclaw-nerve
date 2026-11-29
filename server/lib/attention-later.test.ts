@@ -1,0 +1,101 @@
+/** Tests for the Later store: park, list, bring back, expiry and the file it keeps. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createAttentionLater as createStore, LATER_CHANGE_TTL_MS, LATER_MAX_ENTRIES, type AttentionLater, type AttentionLaterOptions } from './attention-later.js';
+
+const HOUR = 3_600_000;
+
+describe('createAttentionLater', () => {
+  let tmpDir: string;
+  let filePath: string;
+  let clock: number;
+  let stores: AttentionLater[] = [];
+  /** Each store's writes settle before the directory goes. */
+  const createAttentionLater = (options: AttentionLaterOptions) => {
+    const store = createStore(options);
+    stores.push(store);
+    return store;
+  };
+
+  beforeEach(async () => {
+    stores = [];
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'attention-later-'));
+    filePath = path.join(tmpDir, 'attention', 'later.json');
+    clock = 1_800_000_000_000;
+  });
+
+  afterEach(async () => {
+    await Promise.all(stores.map((store) => store.whenIdle()));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('parks by time and by change, lists both, and a second park replaces the first', async () => {
+    const later = createAttentionLater({ filePath, now: () => clock });
+    await later.park({ key: 'tasks:t1:review', wake: 'time', until: clock + HOUR });
+    clock += 1000;
+    await later.park({ key: 'asks:agent:kim:main:ask:5', wake: 'change', stamp: 5 });
+
+    expect(await later.list()).toEqual([
+      { key: 'tasks:t1:review', wake: 'time', until: clock - 1000 + HOUR, parkedAt: clock - 1000 },
+      { key: 'asks:agent:kim:main:ask:5', wake: 'change', stamp: 5, parkedAt: clock },
+    ]);
+
+    clock += 1000;
+    await later.park({ key: 'tasks:t1:review', wake: 'change' });
+    const list = await later.list();
+    expect(list).toHaveLength(2);
+    expect(list.find((entry) => entry.key === 'tasks:t1:review')).toEqual({ key: 'tasks:t1:review', wake: 'change', parkedAt: clock });
+  });
+
+  it('wakes a time entry once its time has come, and a change entry after a week', async () => {
+    const later = createAttentionLater({ filePath, now: () => clock });
+    await later.park({ key: 'a', wake: 'time', until: clock + HOUR });
+    await later.park({ key: 'b', wake: 'change', stamp: 1 });
+
+    clock += HOUR - 1;
+    expect((await later.list()).map((entry) => entry.key)).toEqual(['a', 'b']);
+    clock += 1;
+    expect((await later.list()).map((entry) => entry.key)).toEqual(['b']);
+    clock += LATER_CHANGE_TTL_MS;
+    expect(await later.list()).toEqual([]);
+  });
+
+  it('brings an item back by key', async () => {
+    const later = createAttentionLater({ filePath, now: () => clock });
+    await later.park({ key: 'a', wake: 'time', until: clock + HOUR });
+    expect(await later.remove('a')).toBe(true);
+    expect(await later.remove('a')).toBe(false);
+    expect(await later.list()).toEqual([]);
+  });
+
+  it('keeps entries on disk, so a Later set on one device holds on another', async () => {
+    const first = createAttentionLater({ filePath, now: () => clock });
+    await first.park({ key: 'a', wake: 'time', until: clock + HOUR });
+    await first.park({ key: 'b', wake: 'change', stamp: 7 });
+    await first.remove('a');
+    await first.whenIdle();
+
+    const second = createAttentionLater({ filePath, now: () => clock });
+    expect(await second.list()).toEqual([{ key: 'b', wake: 'change', stamp: 7, parkedAt: clock }]);
+  });
+
+  it('reads a missing or broken file as nothing parked', async () => {
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, '{not json');
+    const later = createAttentionLater({ filePath, now: () => clock });
+    expect(await later.list()).toEqual([]);
+  });
+
+  it('keeps the newest entries when the cap is hit', async () => {
+    const later = createAttentionLater({ now: () => clock });
+    for (let index = 0; index <= LATER_MAX_ENTRIES; index += 1) {
+      await later.park({ key: `k${index}`, wake: 'change' });
+    }
+    const keys = (await later.list()).map((entry) => entry.key);
+    expect(keys).toHaveLength(LATER_MAX_ENTRIES);
+    expect(keys).not.toContain('k0');
+    expect(keys).toContain(`k${LATER_MAX_ENTRIES}`);
+  });
+});

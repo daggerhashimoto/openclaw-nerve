@@ -1,0 +1,835 @@
+/**
+ * The Today digest's normalizer: tasks, crons, their runs and sessions turned into the chats of
+ * the day and what got done. Pure: the day is the viewer's local day around `input.now`, and
+ * every time comes from the input.
+ *
+ * Whose turn a chat is and what is failing are not decided here: they come from the board
+ * (buildBoard), the derivation Now reads too, so the two tabs never disagree.
+ *
+ * Chats today holds every session active today, subagents nested under their parent, ordered by
+ * turn: failing, then waiting on the operator, then working, then by recency, where a family
+ * takes its most urgent member's place. Runs under a chat that finished fine fold into one quiet
+ * line under it (`finished`). Nothing in Chats is repeated in Done.
+ *
+ * - failing: the board's failing lane, newest first, each with the item Now's actions run on and,
+ *   for a cron, what its runs say today;
+ * - done: tasks that reached done today, each with the pull requests it merged today, and crons
+ *   that failed today but no longer fail ("failed 09:00, recovered 12:03"), strictly newest first;
+ * - cronsOk: successful cron runs, folded into one quiet line with a row per job.
+ */
+
+import type { KanbanTask, TaskActor } from '@/features/kanban/types';
+import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import { isFailedCronStatus, isOkCronStatus } from '@/features/workspace/cronStatus';
+import {
+  getSessionAgentId,
+  inferParentSessionKey,
+  isCronRunSessionKey,
+  isCronSessionKey,
+  isSubagentSessionKey,
+  isTopLevelAgentSessionKey,
+} from '@/features/sessions/sessionKeys';
+import { isSessionLive } from '@/lib/paneState';
+import { getSessionKey, type GranularAgentState, type Session } from '@/types';
+import { formatClock } from '../briefCopy';
+import { channelOf, sessionDisplayName } from '../sessionNames';
+import type { AttentionItem, SourceStatus } from '../types';
+import type { ThreadSummary } from '../useAttentionSummaries';
+import type { ChatState } from '../buildBoard';
+
+export { channelOf };
+
+/** `/api/crons/:id/runs` answers at most this many runs per job. */
+export const CRON_RUNS_LIMIT = 10;
+
+const ENDED_STATUSES = new Set(['done', 'failed', 'interrupted', 'killed', 'timeout']);
+/**
+ * Ends that are failures. A run stopped or interrupted (`killed`, `interrupted`, or any end with
+ * `abortedLastRun`) is finished, whatever error text it left: OpenClaw itself reads those as
+ * stopped, and the operator's own Stop must never come back as a failure.
+ */
+const FAILED_END_STATUSES = new Set(['failed', 'timeout']);
+const MODEL_RUN_RE = /:explicit:model-run-/;
+const PR_LINK_RE = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
+const PR_REF_RE = /(?:^|[^\w&/])#(\d{1,6})\b/g;
+const MERGED_RE = /\bmerged\b/i;
+
+export type DaySource = 'tasks' | 'crons' | 'cronRuns' | 'sessions';
+export type DayKind = 'task' | 'cron' | 'session';
+
+/** One cron run as `/api/crons/:id/runs` reports it, normalized. */
+export interface CronRunEntry {
+  at: number;
+  status: string;
+  error?: string;
+  summary?: string;
+  durationMs?: number;
+  sessionKey?: string;
+}
+
+/** Where a Nudge or Ask on a row goes, with a line of context for the agent. */
+export interface ReplyTarget {
+  sessionKey: string;
+  /** The row's own session has ended; this asks its parent about it. */
+  ask: boolean;
+  context?: string;
+}
+
+export interface MergedPr {
+  number: number;
+  href?: string;
+  at: number;
+}
+
+/** What a cron row knows about its job today. */
+export interface CronDay {
+  /** The latest run failed and the job is enabled: the same rule as Now's Failing. */
+  failing: boolean;
+  enabled: boolean;
+  /** Today's failed runs, oldest first. */
+  failedAt: number[];
+  /** The first good run after today's last failure, when the job is no longer failing. */
+  recoveredAt?: number;
+  /** Today's good runs, and whether the run list was cut short inside today. */
+  okRuns: number;
+  partial: boolean;
+  /** The newest run read, for the open row's output and duration. */
+  latest?: CronRunEntry;
+  nextRun?: number;
+  /** The newest failure's error. */
+  error?: string;
+}
+
+export interface DayRow {
+  key: string;
+  at: number;
+  kind: DayKind;
+  title: string;
+  /** A task's result or newest note. */
+  detail?: string;
+  /** Pull requests a done task merged today. */
+  prs?: MergedPr[];
+  /** The session whose thread the row's "What happened" reads. */
+  sessionKey?: string;
+  agentId?: string;
+  taskId?: string;
+  cronId?: string;
+  /** A failing cron: the pane is red. */
+  failed: boolean;
+  cron?: CronDay;
+  /** The item Now's actions run on (Run now, Pause), for failing crons. */
+  item?: AttentionItem;
+  target?: ReplyTarget;
+}
+
+export interface ChatRow {
+  key: string;
+  title: string;
+  agentId?: string;
+  channel?: string;
+  lastActivity: number;
+  topLevel: boolean;
+  /** Started by another session (a subagent): its "user" is the parent agent, not the operator. */
+  spawned: boolean;
+  running: boolean;
+  /** Failing now, as the board counts it. */
+  failing: boolean;
+  /**
+   * The pane is red: failing now, as the board judges it (marked seen or not), so the pane and
+   * the counts never disagree. A failed run parked with Later, or one a newer run of its task
+   * replaced, is not red; its end still says how it ended.
+   */
+  failed: boolean;
+  /** A failure parked with Later: the desk lists it only in the Later group. */
+  parked?: boolean;
+  /** A spawned session whose run ended: replies go to its parent. */
+  ended: boolean;
+  /** How and when an ended run ended; `failed` when that end was a failure. */
+  end?: { at: number; status: string; failed: boolean; error?: string };
+  /** Whose turn it is, from the board: failing, waiting on the operator, working, or none. */
+  turn: TurnMarker;
+  /** The question its agent put to the operator, when that is why it waits. */
+  ask?: string;
+  /** The decision on Now that holds it (Review, Approval). */
+  needs?: string;
+  target: ReplyTarget;
+  /** Chats and runs under it that still matter: working, waiting, failed or idle. */
+  children: ChatRow[];
+  /** Runs under it that finished fine, newest first; shown folded into one line. */
+  finished: ChatRow[];
+}
+
+export interface DayStats {
+  /** Chats active today, subagents included. */
+  sessions: number;
+  /** Of those, the chats the operator talks in (not started by another session). */
+  chats: number;
+  /** Of those, the runs other sessions started (subagents, task runs). */
+  runs: number;
+  /** Tasks that reached done today. */
+  done: number;
+  merged: number;
+  cronOk: number;
+  /** Cron jobs failing now. A failure a later run recovered is not counted. */
+  cronFailed: number;
+  /** Everything failing now, as the board counts it. */
+  failing: number;
+  /** A job's run list was cut at the limit inside today, so the ok count is at least this. */
+  cronPartial: boolean;
+}
+
+export interface DayInput {
+  now: number;
+  tasks: KanbanTask[];
+  crons: CronJob[];
+  /** Runs per job id, for the jobs that ran today. */
+  cronRuns: Record<string, CronRunEntry[]>;
+  sessions: Session[];
+  agentStatus: Record<string, GranularAgentState>;
+  busyState: Record<string, boolean>;
+  /** Each session's turn, from the board. */
+  chatStates: ReadonlyMap<string, ChatState>;
+  /** Everything the board holds failing, marked seen or not. */
+  failingItems: readonly AttentionItem[];
+  /** Thread summaries, for naming a run that has no task or label. */
+  summaries?: Record<string, ThreadSummary>;
+  /** Agent ids to display names. */
+  agentNames: ReadonlyMap<string, string>;
+  sources: Record<DaySource, SourceStatus>;
+}
+
+export interface Day {
+  /** When the working day started (04:00 local; see {@link startOfWorkingDay}). */
+  dayStart: number;
+  /** `YYYY-MM-DD` of the working day's start, the day paragraph's cache key. */
+  dayKey: string;
+  stats: DayStats;
+  /** The board's failing lane, newest failure first; crons carry what today's runs say. */
+  failing: DayRow[];
+  /** Tasks newest first, then recovered and paused cron failures newest first. */
+  done: DayRow[];
+  /** Successful cron runs, a row per job, newest first. */
+  cronsOk: DayRow[];
+  chats: ChatRow[];
+}
+
+export function startOfLocalDay(now: number): number {
+  const date = new Date(now);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
+/** The operator's working day starts at 04:00 local, so working past midnight keeps the day. */
+export const WORKING_DAY_HOUR = 4;
+
+/** When the working day holding `now` started: 04:00 today, or 04:00 yesterday before that. */
+export function startOfWorkingDay(now: number): number {
+  const date = new Date(now);
+  if (date.getHours() < WORKING_DAY_HOUR) date.setDate(date.getDate() - 1);
+  date.setHours(WORKING_DAY_HOUR, 0, 0, 0);
+  return date.getTime();
+}
+
+/** The working day is still yesterday's (before 04:00): the board names it by its weekday. */
+export function isLateNight(now: number): boolean {
+  return new Date(now).getHours() < WORKING_DAY_HOUR;
+}
+
+export function localDayKey(now: number): string {
+  const date = new Date(now);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The working day's key: the date its 04:00 start fell on. */
+export function workingDayKey(now: number): string {
+  return localDayKey(startOfWorkingDay(now));
+}
+
+function agentIdOf(actor?: TaskActor | string): string | undefined {
+  return actor?.startsWith('agent:') ? actor.slice('agent:'.length) : undefined;
+}
+
+function isoToMs(value?: string | number): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (!value) return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function flatten(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+// ── Pull requests ────────────────────────────────────────────────────
+
+export interface PrMention {
+  number: number;
+  /** `owner/repo`, when a full link named it. */
+  repo?: string;
+  href?: string;
+}
+
+/** Every pull request a text names: full GitHub pull links, and `#123` references. */
+export function prMentions(text: string): PrMention[] {
+  const found = new Map<number, PrMention>();
+  for (const match of text.matchAll(PR_LINK_RE)) {
+    const number = Number(match[2]);
+    found.set(number, { number, repo: match[1], href: `https://github.com/${match[1]}/pull/${number}` });
+  }
+  const withoutLinks = text.replace(PR_LINK_RE, ' ');
+  for (const match of withoutLinks.matchAll(PR_REF_RE)) {
+    const number = Number(match[1]);
+    if (!found.has(number)) found.set(number, { number });
+  }
+  return [...found.values()];
+}
+
+/**
+ * When a done task was finished. `updatedAt` is not used: reordering a column re-stamps every
+ * card in it, so an old card would look finished today. Cards from before `completedAt` existed
+ * fall back to their result time, then their newest note.
+ */
+export function doneTimeOf(task: KanbanTask): number | undefined {
+  if (task.completedAt !== undefined) return task.completedAt;
+  if (task.resultAt !== undefined) return task.resultAt;
+  const notes = (task.feedback ?? []).map((note) => note?.at).filter((at): at is number => typeof at === 'number');
+  return notes.length ? Math.max(...notes) : undefined;
+}
+
+/**
+ * The pull requests a done task says were merged, each at the time of the text that says so.
+ * A note counts when it says "merged" and names the PR (`Merged #456 as 8a0b787`,
+ * `Merge watch: #458 merged as ...`); a full pull link in the task's own result counts too,
+ * since the task was closed on it. Mentions without the word ("PR #456 awaiting approval") do not.
+ */
+export function mergedPrs(task: KanbanTask, doneAt: number): Array<PrMention & { at: number }> {
+  const out = new Map<number, PrMention & { at: number }>();
+  const add = (mention: PrMention, at: number) => {
+    const existing = out.get(mention.number);
+    if (!existing) out.set(mention.number, { ...mention, at });
+    else if (!existing.href && mention.href) out.set(mention.number, { ...existing, repo: mention.repo, href: mention.href });
+  };
+  const result = task.result ?? '';
+  const resultAt = task.resultAt ?? doneAt;
+  for (const mention of prMentions(result)) {
+    if (mention.href || MERGED_RE.test(result)) add(mention, resultAt);
+  }
+  for (const note of task.feedback ?? []) {
+    if (!note?.note || !MERGED_RE.test(note.note)) continue;
+    for (const mention of prMentions(note.note)) add(mention, note.at);
+  }
+  // A bare #123 takes its link from any full link to the same number elsewhere on the task.
+  const texts = [result, ...(task.feedback ?? []).map((note) => note?.note ?? '')].join('\n');
+  for (const mention of prMentions(texts)) {
+    const known = out.get(mention.number);
+    if (known && !known.href && mention.href) out.set(mention.number, { ...known, repo: mention.repo, href: mention.href });
+  }
+  return [...out.values()];
+}
+
+// ── Crons ────────────────────────────────────────────────────────────
+
+export interface CronLatest {
+  /** The latest run failed. */
+  failed: boolean;
+  ok: boolean;
+  /** When that latest run ran. */
+  at?: number;
+  /** The run history's newest run is newer than the job's own last run. */
+  fromHistory: boolean;
+  newest?: CronRunEntry;
+  error?: string;
+}
+
+/**
+ * A job's latest state, the rule Now's Failing uses: skipped runs do not count, and the run
+ * history overrides the job's own last status only when its newest run is later. A failure
+ * followed by a good run is not failing.
+ */
+export function cronLatestState(job: CronJob, runs: CronRunEntry[] | undefined): CronLatest {
+  const lastRun = isoToMs(job.lastRun);
+  const sorted = [...(runs ?? [])]
+    .filter((entry) => entry.status.toLowerCase() !== 'skipped')
+    .sort((a, b) => b.at - a.at);
+  const newest = sorted[0];
+  const fromHistory = newest !== undefined && (lastRun === undefined || newest.at > lastRun);
+  return {
+    failed: fromHistory ? isFailedCronStatus(newest.status) : isFailedCronStatus(job.lastStatus),
+    ok: fromHistory ? isOkCronStatus(newest.status) : isOkCronStatus(job.lastStatus),
+    at: fromHistory ? newest.at : lastRun,
+    fromHistory,
+    newest,
+    error: (fromHistory ? newest.error : undefined) ?? job.lastError,
+  };
+}
+
+// ── Sessions ─────────────────────────────────────────────────────────
+
+export function sessionActivity(session: Session): number | undefined {
+  const times = [session.updatedAt, session.lastActivityAt, isoToMs(session.lastActivity), session.endedAt]
+    .filter((t): t is number => typeof t === 'number' && Number.isFinite(t));
+  return times.length > 0 ? Math.max(...times) : undefined;
+}
+
+/** The session that spawned this one: spawnedBy, the explicit parent, or the parent its key implies. */
+export function parentKeyOf(session: Session): string | undefined {
+  const key = getSessionKey(session);
+  for (const candidate of [session.spawnedBy, session.parentSessionKey, session.parentId]) {
+    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+    if (trimmed && trimmed !== key) return trimmed;
+  }
+  return inferParentSessionKey(key) ?? undefined;
+}
+
+/** A session some other session started: subagent keys, or rows that name who spawned them. */
+export function isSpawnedSession(session: Session): boolean {
+  const key = getSessionKey(session);
+  if (!key || isTopLevelAgentSessionKey(key) || isCronSessionKey(key) || isCronRunSessionKey(key)) return false;
+  return isSubagentSessionKey(key)
+    || Boolean(session.spawnedBy?.trim())
+    || Boolean(session.parentSessionKey?.trim())
+    || session.createdVia === 'spawn';
+}
+
+function isRunning(session: Session, input: Pick<DayInput, 'busyState' | 'agentStatus'>): boolean {
+  return isSessionLive(session, input.busyState, input.agentStatus);
+}
+
+/**
+ * When a spawned session's run ended, and how: the row's terminal `status` (done, failed,
+ * interrupted, killed, timeout) with `endedAt`, or a failure or finish this page saw live.
+ * `failed` only for a run that failed or timed out; a stopped run is finished.
+ * Null while it runs, or when nothing says it ended.
+ */
+export function sessionEnd(
+  session: Session,
+  input: Pick<DayInput, 'busyState' | 'agentStatus'>,
+): { at: number; status: string; failed: boolean } | null {
+  if (!isSpawnedSession(session) || isRunning(session, input)) return null;
+  const status = session.status?.toLowerCase();
+  if (status && ENDED_STATUSES.has(status)) {
+    const at = session.endedAt ?? session.updatedAt ?? sessionActivity(session);
+    const failed = FAILED_END_STATUSES.has(status) && session.abortedLastRun !== true;
+    return at === undefined ? null : { at, status, failed };
+  }
+  const granular = input.agentStatus[getSessionKey(session)];
+  if (granular?.status === 'ERROR') return { at: granular.since, status: 'failed', failed: true };
+  if (granular?.status === 'DONE') return { at: granular.since, status: 'done', failed: false };
+  return null;
+}
+
+function agentName(agentId: string | undefined, input: DayInput): string | undefined {
+  return agentId ? input.agentNames.get(agentId) ?? agentId : undefined;
+}
+
+/** The first words of a summary, for naming a run: its first sentence, or its first eight words. */
+function firstWords(text: string): string {
+  const sentence = firstSentence(text).replace(/[.!?]+$/, '');
+  const words = sentence.split(' ');
+  return words.length <= 10 ? sentence : words.slice(0, 8).join(' ').replace(/[,;:]+$/, '');
+}
+
+/**
+ * A chat in words. A run is never named by its parent agent's bare name: it takes its task's
+ * title, else its own label, else the first words of its summary, else when it started.
+ */
+function sessionTitle(session: Session, input: DayInput): string {
+  const key = getSessionKey(session);
+  const agentId = getSessionAgentId(key) ?? undefined;
+  if (isTopLevelAgentSessionKey(key)) return agentName(agentId, input) ?? session.label ?? 'Agent';
+  const name = sessionDisplayName(key, input);
+  const parent = agentName(agentId, input);
+  // The agent's bare name, or its "Kim on telegram" fallback, never names a run.
+  const generic = name === parent || name === 'Session' || (parent !== undefined && name.startsWith(`${parent} on `));
+  if (!isSpawnedSession(session) || !generic) return name;
+  const summary = input.summaries?.[key]?.text;
+  if (summary) return firstWords(summary);
+  const started = session.startedAt ?? sessionActivity(session);
+  return started !== undefined ? `Run at ${formatClock(started)}` : 'Run';
+}
+
+/** Counted as a chat: anything people or agents talk in. Crons and summary runs are not. */
+export function isChatSession(key: string): boolean {
+  return Boolean(key) && !isCronSessionKey(key) && !isCronRunSessionKey(key) && !MODEL_RUN_RE.test(key);
+}
+
+// ── Builder ──────────────────────────────────────────────────────────
+
+/**
+ * The agent a done task belongs to: its assignee, the agent of its run or source session, the
+ * agent who wrote its newest note, or the agent that created it. Cards an agent works through
+ * notes alone (no assignee, no run) still get an owner to nudge.
+ */
+export function taskAgent(task: KanbanTask, runKey?: string): string | undefined {
+  const fromKey = (key?: string) => (key ? getSessionAgentId(key) ?? undefined : undefined);
+  const noteAuthor = [...(task.feedback ?? [])]
+    .filter((note) => note?.by?.startsWith('agent:'))
+    .sort((a, b) => b.at - a.at)[0]?.by;
+  return agentIdOf(task.assignee)
+    ?? fromKey(runKey)
+    ?? fromKey(task.sourceSessionKey)
+    ?? agentIdOf(noteAuthor)
+    ?? agentIdOf(task.createdBy);
+}
+
+function newestNote(task: KanbanTask): string | undefined {
+  const notes = (task.feedback ?? []).filter((note) => note?.note?.trim());
+  if (notes.length === 0) return undefined;
+  return notes.reduce((a, b) => (b.at >= a.at ? b : a)).note.trim();
+}
+
+export function buildDay(input: DayInput): Day {
+  const { now } = input;
+  const dayStart = startOfWorkingDay(now);
+  const today = (at: number | undefined): at is number => typeof at === 'number' && at >= dayStart && at <= now + 60_000;
+  const sourceOn = (source: DaySource) => input.sources[source].state !== 'off';
+
+  const sessionsByKey = new Map<string, Session>();
+  for (const session of input.sessions) {
+    const key = getSessionKey(session);
+    if (key) sessionsByKey.set(key, session);
+  }
+  const ends = new Map<string, { at: number; status: string; failed: boolean }>();
+  for (const [key, session] of sessionsByKey) {
+    const end = sessionEnd(session, input);
+    if (end) ends.set(key, end);
+  }
+
+  /** A reply to a session; one that has ended goes to its parent with a line about it. */
+  const targetFor = (key: string, context: string | undefined): ReplyTarget => {
+    const session = sessionsByKey.get(key);
+    const end = ends.get(key);
+    const parent = session ? parentKeyOf(session) : undefined;
+    if (end && parent) {
+      const title = session ? sessionTitle(session, input) : key;
+      const ended = `the subagent "${title}" (${key}), which ${end.failed ? `ended ${end.status}` : 'finished'} at ${formatClock(end.at)}`;
+      return { sessionKey: parent, ask: true, context: context ? `${context} It ran in ${ended}.` : `About ${ended}.` };
+    }
+    return { sessionKey: key, ask: false, context };
+  };
+
+  // Tasks, each with the pull requests it merged today. A PR several cards mention goes to the
+  // card whose note merged it last.
+  const tasks: DayRow[] = [];
+  let merged = 0;
+  if (sourceOn('tasks')) {
+    const prOwner = new Map<number, { taskId: string; pr: MergedPr }>();
+    const doneTasks: Array<{ task: KanbanTask; at: number }> = [];
+    for (const task of input.tasks) {
+      if (task.status !== 'done') continue;
+      const at = doneTimeOf(task);
+      if (at === undefined || !today(at)) continue;
+      doneTasks.push({ task, at });
+      for (const pr of mergedPrs(task, at)) {
+        if (!today(pr.at)) continue;
+        const existing = prOwner.get(pr.number);
+        if (existing && (existing.pr.at >= pr.at || (existing.pr.href && !pr.href))) continue;
+        prOwner.set(pr.number, { taskId: task.id, pr: { number: pr.number, href: pr.href ?? existing?.pr.href, at: pr.at } });
+      }
+    }
+    merged = prOwner.size;
+    for (const { task, at } of doneTasks) {
+      const run = task.run;
+      const runKey = run ? run.childSessionKey ?? run.sessionKey : undefined;
+      const agentId = taskAgent(task, runKey);
+      const replyKey = run?.sessionKey ?? task.sourceSessionKey ?? (agentId ? `agent:${agentId}:main` : undefined);
+      const prs = [...prOwner.values()].filter((entry) => entry.taskId === task.id).map((entry) => entry.pr).sort((a, b) => a.number - b.number);
+      tasks.push({
+        key: `task:${task.id}`,
+        at,
+        kind: 'task',
+        title: task.title,
+        detail: task.result?.trim() || newestNote(task),
+        ...(prs.length > 0 ? { prs } : {}),
+        sessionKey: runKey,
+        agentId,
+        taskId: task.id,
+        failed: false,
+        target: replyKey ? targetFor(replyKey, `About the task "${task.title}", done at ${formatClock(at)}.`) : undefined,
+      });
+    }
+  }
+  tasks.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key));
+
+  // Crons: failing ones pinned, today's other failures as one line per job, good runs folded.
+  const failing: DayRow[] = [];
+  const cronLines: DayRow[] = [];
+  const cronsOk: DayRow[] = [];
+  let cronOk = 0;
+  let cronPartial = false;
+  // The board decides what is failing; a cron there carries what today's runs say about it.
+  const failingCrons = new Map<string, AttentionItem>();
+  for (const item of input.failingItems) if (item.kind === 'cron-failed') failingCrons.set(item.sourceId, item);
+  if (sourceOn('crons')) {
+    const cronSessionOf = (jobId: string) => {
+      for (const key of sessionsByKey.keys()) {
+        if (isCronSessionKey(key) && key.endsWith(`:cron:${jobId}`)) return key;
+      }
+      return undefined;
+    };
+    for (const job of input.crons) {
+      const entries = input.cronRuns[job.id] ?? [];
+      const latest = cronLatestState(job, entries);
+      const todays = entries.filter((entry) => today(entry.at)).sort((a, b) => a.at - b.at);
+      const oldest = entries.length > 0 ? Math.min(...entries.map((entry) => entry.at)) : undefined;
+      const partial = entries.length >= CRON_RUNS_LIMIT && oldest !== undefined && oldest >= dayStart;
+      const ok = todays.filter((entry) => isOkCronStatus(entry.status));
+      const failures = todays.filter((entry) => isFailedCronStatus(entry.status) && entry.status.toLowerCase() !== 'skipped');
+      const isFailing = failingCrons.has(job.id);
+      if (!isFailing && failures.length === 0 && ok.length === 0) continue;
+
+      const sessionKey = cronSessionOf(job.id);
+      const lastFailure = failures.at(-1);
+      const recoveredAt = !latest.failed && lastFailure
+        ? ok.find((entry) => entry.at > lastFailure.at)?.at
+        : undefined;
+      const cron: CronDay = {
+        failing: isFailing,
+        enabled: job.enabled,
+        failedAt: failures.map((entry) => entry.at),
+        ...(recoveredAt !== undefined ? { recoveredAt } : {}),
+        okRuns: ok.length,
+        partial: partial && ok.length > 0,
+        latest: latest.newest,
+        nextRun: isoToMs(job.nextRun),
+        error: lastFailure?.error ?? (isFailing ? latest.error : undefined),
+      };
+      const title = job.name || job.label || job.id;
+      const base = {
+        kind: 'cron' as const,
+        title,
+        cronId: job.id,
+        agentId: sessionKey ? getSessionAgentId(sessionKey) ?? undefined : undefined,
+        sessionKey: latest.newest?.sessionKey ?? sessionKey,
+        cron,
+      };
+
+      if (isFailing) {
+        const item = failingCrons.get(job.id)!;
+        failing.push({ ...base, key: `cron:${job.id}:failing`, at: item.updatedAt, failed: true, item });
+      } else if (lastFailure) {
+        cronLines.push({ ...base, key: `cron:${job.id}:failed`, at: recoveredAt ?? lastFailure.at, failed: false });
+      }
+
+      if (ok.length > 0) {
+        cronOk += ok.length;
+        if (cron.partial) cronPartial = true;
+        cronsOk.push({ ...base, key: `cron:${job.id}:ok`, at: ok.at(-1)!.at, failed: false });
+      }
+    }
+  }
+  // Failures the board holds that are not crons: a task run, a session.
+  for (const item of input.failingItems) {
+    if (item.kind === 'cron-failed') continue;
+    failing.push({
+      key: `item:${item.key}`,
+      at: item.updatedAt,
+      kind: item.source === 'tasks' ? 'task' : 'session',
+      title: item.title,
+      sessionKey: item.detail.sessionKey,
+      agentId: item.ownerId,
+      ...(item.source === 'tasks' ? { taskId: item.sourceId } : {}),
+      failed: true,
+      item,
+    });
+  }
+  // A cron the board holds whose job the day did not read (its runs are older than today).
+  for (const [jobId, item] of failingCrons) {
+    if (failing.some((row) => row.cronId === jobId)) continue;
+    failing.push({ key: `cron:${jobId}:failing`, at: item.updatedAt, kind: 'cron', title: item.title, cronId: jobId, failed: true, item });
+  }
+  failing.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key));
+  cronLines.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key));
+  cronsOk.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key));
+
+  // Chats active today, subagents under their parent.
+  const chatRows = new Map<string, ChatRow>();
+  const parents = new Map<string, string | undefined>();
+  if (sourceOn('sessions')) {
+    for (const [key, session] of sessionsByKey) {
+      if (!isChatSession(key)) continue;
+      const activity = sessionActivity(session);
+      if (!today(activity)) continue;
+      const end = ends.get(key);
+      const running = isRunning(session, input);
+      const state = input.chatStates.get(key);
+      // A chat with no messages has nothing to say: it is not listed or counted unless it is lit.
+      if (input.summaries?.[key]?.status === 'empty' && !running && !state?.lane) continue;
+      const failingNow = state?.lane === 'failing';
+      chatRows.set(key, {
+        key,
+        title: sessionTitle(session, input),
+        agentId: getSessionAgentId(key) ?? undefined,
+        channel: channelOf(session),
+        lastActivity: activity,
+        topLevel: isTopLevelAgentSessionKey(key),
+        spawned: isSpawnedSession(session),
+        running,
+        failing: failingNow,
+        // The board judges a failed run (see buildAttention's session items), so the pane says
+        // what the counts say.
+        failed: failingNow,
+        ...(state?.parked ? { parked: true } : {}),
+        ended: Boolean(end),
+        ...(end ? { end: { at: end.at, status: end.status, failed: end.failed, ...(end.failed && session.lastRunError?.trim() ? { error: session.lastRunError.trim() } : {}) } } : {}),
+        turn: state?.lane ?? null,
+        ...(state?.ask ? { ask: state.ask } : {}),
+        ...(state?.why ? { needs: state.why } : {}),
+        target: targetFor(key, undefined),
+        children: [],
+        finished: [],
+      });
+      parents.set(key, isTopLevelAgentSessionKey(key) ? undefined : parentKeyOf(session));
+    }
+  }
+  const roots: ChatRow[] = [];
+  for (const row of chatRows.values()) {
+    const parent = parents.get(row.key);
+    const parentRow = parent ? chatRows.get(parent) : undefined;
+    if (parentRow && parentRow !== row) parentRow.children.push(row);
+    else roots.push(row);
+  }
+  // By turn: a family takes the place of its most urgent member, then the newest activity.
+  const TURN_RANK: Record<Exclude<TurnMarker, null>, number> = { failing: 0, waiting: 1, working: 2 };
+  const rankOf = (row: ChatRow): number => Math.min(
+    row.turn ? TURN_RANK[row.turn] : 3,
+    ...row.children.map(rankOf),
+  );
+  const newestOf = (row: ChatRow): number => Math.max(row.lastActivity, ...row.children.map(newestOf));
+  const byTurn = (a: ChatRow, b: ChatRow) => rankOf(a) - rankOf(b) || newestOf(b) - newestOf(a) || a.key.localeCompare(b.key);
+  const sortTree = (rows: ChatRow[]) => {
+    for (const row of rows) {
+      // Runs that finished fine fold into one line; the rest stay rows.
+      const done = row.children.filter((child) => child.ended && !child.end?.failed && !child.failed && !child.turn && child.children.length === 0);
+      row.finished = done.sort((a, b) => (b.end?.at ?? 0) - (a.end?.at ?? 0) || a.key.localeCompare(b.key));
+      row.children = row.children.filter((child) => !done.includes(child));
+      sortTree(row.children);
+    }
+    rows.sort(byTurn);
+  };
+  sortTree(roots);
+
+  return {
+    dayStart,
+    dayKey: workingDayKey(now),
+    stats: {
+      sessions: chatRows.size,
+      chats: [...chatRows.values()].filter((row) => !row.spawned).length,
+      runs: [...chatRows.values()].filter((row) => row.spawned).length,
+      done: tasks.length,
+      merged,
+      cronOk,
+      cronFailed: failingCrons.size,
+      failing: input.failingItems.length,
+      cronPartial,
+    },
+    failing,
+    // One timeline: tasks and recovered crons together, strictly newest first.
+    done: [...tasks, ...cronLines].sort((a, b) => b.at - a.at || a.key.localeCompare(b.key)),
+    cronsOk,
+    chats: roots,
+  };
+}
+
+export function flattenChats(rows: ChatRow[]): ChatRow[] {
+  return rows.flatMap((row) => [row, ...flattenChats(row.children), ...row.finished]);
+}
+
+/**
+ * Today's chats as the desk board shows them, where Failing and Waiting on you already hold the
+ * chats that fail or wait (each item appears once on the page). Those rows leave; their working
+ * or quiet subagents move up into their place. What is left splits by turn: families with work
+ * in them go to Working, the rest to Earlier today, each in Today's order.
+ */
+export function splitDeskChats(chats: readonly ChatRow[]): { working: ChatRow[]; earlier: ChatRow[] } {
+  const prune = (row: ChatRow): ChatRow[] => {
+    const children = row.children.flatMap(prune);
+    if (row.turn === 'waiting' || row.turn === 'failing' || row.parked) return children;
+    return [{ ...row, children }];
+  };
+  const works = (row: ChatRow): boolean => row.turn === 'working' || row.children.some(works);
+  const roots = chats.flatMap(prune);
+  return { working: roots.filter(works), earlier: roots.filter((row) => !works(row)) };
+}
+
+/** Whose turn a chat is: failing, waiting on the operator, working, or nothing to say. */
+export type TurnMarker = 'failing' | 'waiting' | 'working' | null;
+
+/**
+ * The first sentence of a summary, whole: it ends at `.`, `!` or `?` followed by a space and a
+ * capital (or the end of the text), so "v1.6.0", "e.g. this" and "PR #460." do not cut it.
+ */
+export function firstSentence(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const match = /^.+?[.!?]["')\]]*(?=\s+["'([]?[A-Z0-9]|$)/.exec(flat);
+  return match ? match[0] : flat;
+}
+
+/** One waiting item for the paragraph, in words: who asks what, or which decision is open. */
+function waitingLine(item: AttentionItem, agentNames: ReadonlyMap<string, string>): string {
+  const who = item.ownerId ? agentNames.get(item.ownerId) ?? item.ownerId : undefined;
+  switch (item.kind) {
+    case 'ask':
+      return `${item.title} asks: ${flatten(item.detail.ask ?? '')}`;
+    case 'approval':
+      return `${who ?? 'An agent'} waits for approval to run: ${flatten(item.title)}`;
+    case 'review':
+      return `Review: ${flatten(item.title)}${who ? ` (${who} says done)` : ''}`;
+    case 'proposal':
+      return `${who ?? 'An agent'} proposes: ${flatten(item.title)}`;
+    default:
+      return flatten(item.title);
+  }
+}
+
+/** One failing item for the paragraph, with its error when it has one. */
+function failingLine(row: DayRow): string {
+  const error = row.item?.detail.error ?? row.cron?.error;
+  const what = row.kind === 'cron' ? `Cron ${flatten(row.title)} is failing` : `${flatten(row.title)} failed`;
+  return error ? `${what}: ${flatten(error)}` : what;
+}
+
+/**
+ * The day's compact facts for the paragraph: what waits on the operator, what is failing, what
+ * got done, a short line per chat, and the sources that were not read. The counts ride along for
+ * the cache but the paragraph does not state them; the facts line on the page does. Successful
+ * and recovered cron runs are left out. Lines carry no ages, so the facts only change when
+ * something new happens.
+ */
+export function dayFacts(day: Day, missing: string[], waiting: readonly AttentionItem[], agentNames: ReadonlyMap<string, string>): {
+  day: string;
+  counts: { sessions: number; done: number; merged: number; cronFailed: number };
+  waiting: string[];
+  failing: string[];
+  done: string[];
+  chats: string[];
+  missing: string[];
+} {
+  const clip = (text: string) => (text.length > 200 ? `${text.slice(0, 197).trimEnd()}...` : text);
+  const taskLines = day.done.filter((row) => row.kind === 'task').flatMap((row) => [
+    clip(`${formatClock(row.at)} Task done: ${flatten(row.title)}`),
+    ...(row.prs ?? []).map((pr) => clip(`${formatClock(pr.at)} PR #${pr.number} merged (${flatten(row.title)})`)),
+  ]);
+  const chatLines = flattenChats(day.chats).map((row) => clip([
+    flatten(row.title),
+    row.channel,
+    row.turn === 'working' ? 'working' : undefined,
+    row.turn === 'waiting' ? 'waiting on the operator' : undefined,
+    row.failing ? 'failing' : row.ended ? (row.end?.failed ? `ended ${row.end.status}` : 'finished') : undefined,
+  ].filter(Boolean).join(', ')));
+  return {
+    day: day.dayKey,
+    counts: {
+      sessions: day.stats.sessions,
+      done: day.stats.done,
+      merged: day.stats.merged,
+      cronFailed: day.stats.cronFailed,
+    },
+    waiting: waiting.map((item) => clip(waitingLine(item, agentNames))).slice(0, 20),
+    failing: day.failing.map((row) => clip(failingLine(row))).slice(0, 20),
+    done: taskLines.slice(0, 40),
+    chats: chatLines.slice(0, 30),
+    missing,
+  };
+}

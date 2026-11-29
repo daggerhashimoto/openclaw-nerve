@@ -314,7 +314,7 @@ Agents can ring the operator in Nerve with the `call_operator` tool (see [`integ
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `NERVE_CALLS_TOKEN` | *(empty)* | Bearer token the `call_operator` plugin sends. It opens only the agent side of `/api/calls` (place, read, wait, cancel), never answer/decline or the rest of the API. Unset: agents cannot place calls. Generate one with `openssl rand -hex 32`. |
+| `NERVE_CALLS_TOKEN` | *(empty)* | Bearer token the `call_operator` plugin sends. It opens only the agent side of `/api/calls` (place, read, wait, cancel), never answer/decline or the rest of the API. Unset: only token calls are disabled, so agents cannot place calls; the operator's own session still works, including answering, declining and the missed-call list. Generate one with `openssl rand -hex 32`. |
 | `NERVE_CALLS_RING_SECONDS` | `45` | How long a call rings before it is missed (10 to 120). |
 | `NERVE_CALLS_MAX_PER_HOUR` | `3` | Calls one agent may place per rolling hour, all urgencies. |
 | `NERVE_CALLS_QUIET_HOURS` | `23:00-08:00` | Local window (`HH:MM-HH:MM`, may wrap midnight) in which normal calls are refused. `critical` calls still ring. `off` disables it. |

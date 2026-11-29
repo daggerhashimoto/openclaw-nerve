@@ -26,9 +26,10 @@ export interface InFlightRun {
  */
 export const QUIET_RUN_POLL_MS = 10_000;
 /**
- * Rows such a read asks for: the newest few and room for the snapshot. A tool
- * heavy room runs to about 5 KB a row; the run's final or recovery read brings
- * the whole tail once it is over.
+ * Rows such a read asks for. It reports only the run (its rows are not applied),
+ * and the gateway sends the snapshot with what room the rows leave; a tool heavy
+ * room runs to about 5 KB a row. The run's final or recovery read brings the
+ * rows once it is over.
  */
 export const QUIET_RUN_READ_ROWS = 10;
 

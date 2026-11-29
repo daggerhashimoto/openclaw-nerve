@@ -435,17 +435,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // last would otherwise replace a newer transcript and drop committed rows.
   const historyLoadRef = useRef<Promise<void> | null>(null);
   const historyRefreshSeqRef = useRef(0);
-  // Rows the pending refresh reads: the most any request in the burst asked for.
-  const refreshLimitRef = useRef(0);
-  const scheduleHistoryRefresh = useCallback((limit = 100) => {
-    refreshLimitRef.current = Math.max(refreshLimitRef.current, limit);
+  // Whether the pending refresh brings rows in; a quiet run's read asks only for
+  // the run, since a short window that shares no row with the screen would
+  // replace the transcript.
+  const refreshRowsRef = useRef(false);
+  const scheduleHistoryRefresh = useCallback((what: 'rows' | 'run' = 'rows') => {
+    if (what === 'rows') refreshRowsRef.current = true;
     if (historyRefreshRef.current) clearTimeout(historyRefreshRef.current);
     const capturedSession = currentSessionRef.current;
     const capturedGeneration = getGeneration();
     historyRefreshRef.current = setTimeout(async () => {
       historyRefreshRef.current = null;
-      const readLimit = refreshLimitRef.current;
-      refreshLimitRef.current = 0;
+      const withRows = refreshRowsRef.current;
+      refreshRowsRef.current = false;
       try {
         await historyLoadRef.current;
         // The read happens now, so its snapshot can speak for every run frame up
@@ -456,7 +458,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const recovered = await loadChatHistory({
           rpc,
           sessionKey: capturedSession,
-          limit: readLimit,
+          limit: withRows ? 100 : QUIET_RUN_READ_ROWS,
           onLatestHeartbeat: (at) => {
             if (capturedSession === currentSessionRef.current) recordHistoryHeartbeat(at);
           },
@@ -465,22 +467,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (seq !== historyRefreshSeqRef.current) return;
         if (capturedSession !== currentSessionRef.current) return;
         if (capturedGeneration !== getGeneration()) return;
-        if (capturedRunEpoch === getRunEpoch() && recovered.length > 0) {
+        if (withRows && capturedRunEpoch === getRunEpoch() && recovered.length > 0) {
           const merged = mergeRecoveredTail(getAllMessages(), recovered);
           applyMessageWindow(merged, false);
         }
         // A short read carries the run's whole snapshot: a long one leaves the
         // gateway little room for it. Tool calls a CLI run reports only in its
         // snapshot come in this way too, since a finished one schedules this read.
-        // The bare flag is left to the room's own reads: this one also follows a
-        // final, when the gateway may still be letting go of the run.
-        if (run.report?.run) restoreRun(capturedSession, run.report, capturedGeneration);
+        // The bare flag counts only while no run has ended on screen in this
+        // visit: this read also follows a final, when the gateway may still be
+        // letting go of the run.
+        const report = run.report;
+        if (report && (report.run || (report.active === true && endedRunsRef.current.size === 0))) {
+          restoreRun(capturedSession, report, capturedGeneration);
+        }
         // The gateway reports no run going while a run no frame reaches is on
         // screen: recovery reads again and takes it down once the reply is in. A
         // live run is taken down by its own frames, and a recovery already under
         // way decides for itself.
         else if (
-          run.report?.active === false
+          report?.active === false
           && isGeneratingRef.current
           && Date.now() - lastRunFrameAtRef.current >= QUIET_RUN_POLL_MS
           && !isRecoveryInFlight()
@@ -497,8 +503,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (!isGenerating || connectionState !== 'connected') return;
     const timer = setInterval(() => {
       if (Date.now() - lastRunFrameAtRef.current < QUIET_RUN_POLL_MS) return;
-      // A short read: enough for the newest rows and the run's whole snapshot.
-      scheduleHistoryRefresh(QUIET_RUN_READ_ROWS);
+      // A short read for the run's snapshot; its rows come with the run's end.
+      scheduleHistoryRefresh('run');
     }, QUIET_RUN_POLL_MS);
     return () => clearInterval(timer);
   }, [isGenerating, connectionState, scheduleHistoryRefresh]);

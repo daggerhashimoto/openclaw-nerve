@@ -364,6 +364,15 @@ describe('ChatContext when coming back to a room mid-run', () => {
     expect(t.getChat().stream.html).not.toContain('More');
     expect(t.getChat().runStartedAt).toBe(started2);
     expect(t.getChat().activityLog).toEqual([]);
+
+    // Later reads of the new run still carry it on: it did not end with the run before.
+    t.rooms[MAIN].inFlightRun = {
+      ...t.rooms[MAIN].inFlightRun!,
+      text: 'Second run text, and more of it',
+      events: [{ ...runEvent(3, started2 + 2_000, { phase: 'start', name: 'exec', toolCallId: 't7' }), runId: 'run-2' }],
+    };
+    await waitFor(() => expect(t.getChat().stream.html).toContain('and more of it'), { timeout: 4_000 });
+    expect(t.getChat().activityLog.map((e) => e.id)).toEqual(['t7']);
   });
 
   it('a restored run whose chat frames use another id keeps its tools and its thinking clock', async () => {

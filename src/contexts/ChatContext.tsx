@@ -339,7 +339,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // frame to say so, and nothing of it carries over.
     const previousRun = restoredRunIdRef.current;
     const otherRun = previousRun !== null && previousRun !== snapshot.runId;
-    restoredRunIdRef.current = snapshot.runId;
+    // The earlier run's ids are noted as ended below, while they still name it.
     if (otherRun) {
       // A live run that was the earlier one, under either of its ids, ended too.
       const live = activeRunIdRef.current;
@@ -359,6 +359,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       resetThinking();
       if (!activeRunIdRef.current) clearStreamBuffer();
     }
+    restoredRunIdRef.current = snapshot.runId;
     if (otherRun || snapshot.startedAt !== null) setRunStartedAt(prev => (otherRun ? snapshot.startedAt : prev ?? snapshot.startedAt));
     setActivityLog(prev => mergeActivity(otherRun ? [] : prev, snapshot.activity, completedToolsRef.current));
 

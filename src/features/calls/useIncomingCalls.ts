@@ -16,6 +16,13 @@ import type { CallDeepLink, CallRequest, CallsSnapshot } from './types';
 /** How long a call that stopped ringing stays on screen before the sheet closes. */
 export const ENDED_FLASH_MS = 1_600;
 
+/**
+ * Waits before each retry of a failed call list. The stream stays connected
+ * when only the list request fails, so nothing else would load it again, and
+ * a notification or deep-link action is queued until it has loaded.
+ */
+export const REFRESH_RETRY_DELAYS_MS = [1_000, 3_000, 8_000] as const;
+
 export interface ServerEventLike {
   event: string;
   data: unknown;
@@ -106,6 +113,13 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   const generationRef = useRef(0);
   const pendingLinkRef = useRef<CallDeepLink | null>(null);
   const loadedRef = useRef(false);
+  // Requests another window dismissed. A dismissal never undoes, so an older
+  // copy that arrives later (a slow response) must not put them back.
+  const dismissedIdsRef = useRef(new Set<string>());
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disposedRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  const loadRef = useRef<(attempt: number) => Promise<void>>(async () => undefined);
 
   const clearFlash = useCallback(() => {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
@@ -148,7 +162,11 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   /** Apply any server copy of a request to local state. */
   const applyRequest = useCallback((request: CallRequest) => {
     generationRef.current += 1;
-    setMissed((list) => upsertMissed(list, request));
+    if (request.dismissedAt) dismissedIdsRef.current.add(request.id);
+    const dismissed = dismissedIdsRef.current.has(request.id);
+    setMissed((list) => (
+      dismissed ? list.filter((entry) => entry.id !== request.id) : upsertMissed(list, request)
+    ));
     const current = incomingRef.current;
     if (request.state === 'ringing') {
       clearFlash();
@@ -180,12 +198,28 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     flashEnded(request);
   }, [actedHere, clearFlash, flashEnded]);
 
-  /** A ringing sheet whose request is missing from a fresh snapshot: ask the server how it ended. */
-  const settleUnknown = useCallback(async (id: string) => {
+  /**
+   * Ask the server for one request. An answer that a call update overtook
+   * while it was in flight is stale: it says `superseded` and must be dropped.
+   */
+  const lookUp = useCallback(async (id: string): Promise<
+    { status: 'found'; request: CallRequest } | { status: 'failed' } | { status: 'superseded' }
+  > => {
+    const generation = generationRef.current;
     try {
       const { request } = await callsApi.get(id);
-      applyRequest(request);
+      return generation === generationRef.current ? { status: 'found', request } : { status: 'superseded' };
     } catch {
+      return generation === generationRef.current ? { status: 'failed' } : { status: 'superseded' };
+    }
+  }, []);
+
+  /** A ringing sheet whose request is missing from a fresh snapshot: ask the server how it ended. */
+  const settleUnknown = useCallback(async (id: string) => {
+    const result = await lookUp(id);
+    if (result.status === 'found') {
+      applyRequest(result.request);
+    } else if (result.status === 'failed') {
       // Unknown state: close the stale sheet rather than invent a missed call.
       const shown = incomingRef.current;
       if (shown?.request.id === id && shown.request.state === 'ringing' && !shown.pending) {
@@ -194,16 +228,23 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
         setIncoming(null);
       }
     }
-  }, [applyRequest, clearFlash]);
+  }, [applyRequest, clearFlash, lookUp]);
 
   const applySnapshot = useCallback((snapshot: CallsSnapshot) => {
-    setMissed(Array.isArray(snapshot.missed) ? snapshot.missed : []);
+    // Every accepted snapshot is a change to call state, empty or not, so a
+    // slower one that started earlier cannot overwrite it.
+    generationRef.current += 1;
+    const missedList = Array.isArray(snapshot.missed) ? snapshot.missed : [];
+    for (const entry of missedList) {
+      if (entry.dismissedAt) dismissedIdsRef.current.add(entry.id);
+    }
+    setMissed(missedList.filter((entry) => !dismissedIdsRef.current.has(entry.id)));
     const current = incomingRef.current;
     if (snapshot.active) {
       applyRequest(snapshot.active);
     } else if (current && current.request.state === 'ringing' && !current.pending) {
       // It stopped ringing while we were disconnected.
-      const ended = snapshot.missed.find((entry) => entry.id === current.request.id);
+      const ended = missedList.find((entry) => entry.id === current.request.id);
       if (ended) applyRequest(ended);
       else void settleUnknown(current.request.id);
     }
@@ -218,6 +259,16 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       setIncoming(next);
     }
     actedHereRef.current.add(id);
+    /** The server's copy of a request this action found already settled. */
+    const applySettled = (request: CallRequest) => {
+      const shownBefore = incomingRef.current;
+      applyRequest(request);
+      // A deep link for a call that already ended still gets a visible answer,
+      // but never over another call that is on screen.
+      if (!shownBefore && !incomingRef.current && !(request.state === 'answered' && actedHere(request))) {
+        flashEnded(request);
+      }
+    };
     try {
       const result = action === 'answer'
         ? await callsApi.answer(id, clientId)
@@ -227,29 +278,35 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     } catch (error) {
       actedHereRef.current.delete(id);
       if (error instanceof CallsApiError && error.request) {
-        const shownBefore = incomingRef.current;
-        applyRequest(error.request);
-        // A deep link for a call that already ended still gets a visible answer,
-        // but never over another call that is on screen.
-        if (!shownBefore && !incomingRef.current && !(error.request.state === 'answered' && actedHere(error.request))) {
-          flashEnded(error.request);
-        }
+        applySettled(error.request);
         return;
       }
       console.warn(`[calls] ${action} failed:`, error);
+      // No answer from the server does not mean it did not act: the request may
+      // have been accepted with only the response lost, and the event stream may
+      // have been down (or reconnecting) when it said so. Ask before offering a retry.
+      const result = await lookUp(id);
+      if (result.status === 'found') applySettled(result.request);
       const latest = incomingRef.current;
-      if (latest?.request.id === id) {
+      if (latest?.request.id === id && latest.pending) {
         const next = { ...latest, pending: null };
         incomingRef.current = next;
         setIncoming(next);
       }
     }
-  }, [actedHere, applyRequest, clientId, flashEnded]);
+  }, [actedHere, applyRequest, clientId, flashEnded, lookUp]);
 
   const answer = useCallback((id: string) => act(id, 'answer'), [act]);
   const decline = useCallback((id: string) => act(id, 'decline'), [act]);
 
-  const refresh = useCallback(async () => {
+  const clearRetry = useCallback(() => {
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = null;
+  }, []);
+
+  /** Load the list. A failure is retried a few times, so a queued link or action still runs. */
+  const load = useCallback(async (retry: number) => {
+    clearRetry();
     try {
       // A call event that lands while the list is loading is newer than the
       // list: fetch again instead of letting the stale copy overwrite it.
@@ -268,8 +325,19 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       }
     } catch (error) {
       console.warn('[calls] could not load call requests:', error);
+      const delay = REFRESH_RETRY_DELAYS_MS[retry];
+      if (delay !== undefined && !disposedRef.current && enabledRef.current) {
+        retryTimerRef.current = setTimeout(() => {
+          retryTimerRef.current = null;
+          void loadRef.current(retry + 1);
+        }, delay);
+      }
     }
-  }, [act, applySnapshot]);
+  }, [act, applySnapshot, clearRetry]);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+  const refresh = useCallback(() => load(0), [load]);
 
   const markMissedSeen = useCallback(async () => {
     generationRef.current += 1;
@@ -285,11 +353,14 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
 
   const dismissMissed = useCallback(async (id: string) => {
     generationRef.current += 1;
+    dismissedIdsRef.current.add(id);
     setMissed((list) => list.filter((entry) => entry.id !== id));
     try {
       await callsApi.dismiss(id);
     } catch (error) {
       console.warn('[calls] could not dismiss missed call:', error);
+      // The server did not take it, so the call is still on its list.
+      dismissedIdsRef.current.delete(id);
       await refresh();
     }
   }, [refresh]);
@@ -319,7 +390,6 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (!enabled) return;
     const link = takeCallDeepLink();
     if (link) pendingLinkRef.current = link;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the initial fetch sets state only after the request resolves
     void refresh();
   }, [enabled, refresh]);
 
@@ -330,6 +400,19 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   }, [enabled, runLink]);
 
   useEffect(() => clearFlash, [clearFlash]);
+
+  // Stop retrying a list that failed once the hook goes away or is switched off.
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => {
+      disposedRef.current = true;
+      clearRetry();
+    };
+  }, [clearRetry]);
+  useEffect(() => {
+    enabledRef.current = enabled;
+    if (!enabled) clearRetry();
+  }, [enabled, clearRetry]);
 
   const unseenMissed = missed.filter((entry) => !entry.seenAt).length;
 

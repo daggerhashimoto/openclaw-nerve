@@ -7,8 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioManager
-import android.media.AudioRecordingConfiguration
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -36,6 +35,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import io.github.daggerhashimoto.nerve.call.AppRecordingWatcher
 import io.github.daggerhashimoto.nerve.call.OngoingCallService
 import io.github.daggerhashimoto.nerve.push.PushRegistrar
 import java.util.UUID
@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var errorPanel: View
     private lateinit var errorText: TextView
-    private lateinit var audioManager: AudioManager
+    private lateinit var recording: AppRecordingWatcher
     private var origin = ""
     private var failedUrl: String? = null
     private var webViewGone = false
@@ -79,11 +79,14 @@ class MainActivity : ComponentActivity() {
     private var pendingAudioRequest: PermissionRequest? = null
 
     // ── Call lifecycle (microphone foreground service) ───────────────
+    // Ends with this app's own recording (AppRecordingWatcher, Android 11+), and
+    // on every Android version when the page navigates, on Hang up, or when the
+    // activity closes: the WebView's own state, which is all Android 10 offers.
     private var inCall = false
     private var sawRecording = false
-    private val endIfSilent = Runnable { if (audioManager.activeRecordingConfigurations.isEmpty()) endCall() }
+    private val endIfSilent = Runnable { if (recording.isRecording() != true) endCall() }
     private val endIfNeverStarted = Runnable {
-        if (!sawRecording && audioManager.activeRecordingConfigurations.isEmpty()) endCall()
+        if (!sawRecording && recording.isRecording() == false) endCall()
     }
     private val forceHangUp = Runnable {
         if (inCall) {
@@ -93,15 +96,14 @@ class MainActivity : ComponentActivity() {
             endCall()
         }
     }
-    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
-        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
-            if (configs.isNotEmpty()) {
-                sawRecording = true
-                handler.removeCallbacks(endIfSilent)
-            } else if (sawRecording) {
-                handler.removeCallbacks(endIfSilent)
-                handler.postDelayed(endIfSilent, 4_000)
-            }
+    private fun onRecordingChanged(active: Boolean) {
+        if (!inCall) return
+        if (active) {
+            sawRecording = true
+            handler.removeCallbacks(endIfSilent)
+        } else if (sawRecording) {
+            handler.removeCallbacks(endIfSilent)
+            handler.postDelayed(endIfSilent, 4_000)
         }
     }
 
@@ -151,7 +153,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         origin = configured
-        audioManager = getSystemService(AudioManager::class.java)
+        recording = AppRecordingWatcher(this, ::onRecordingChanged)
 
         setContentView(R.layout.activity_main)
         val root = findViewById<View>(R.id.main_root)
@@ -254,6 +256,11 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            // A new page tears down the old one's WebRTC call and microphone.
+            endCall()
+        }
+
         override fun onPageFinished(view: WebView, url: String?) {
             if (!NerveOrigin.isSameOrigin(origin, url)) return
             CookieManager.getInstance().flush()
@@ -335,10 +342,12 @@ class MainActivity : ComponentActivity() {
         if (inCall) return
         inCall = true
         sawRecording = false
-        audioManager.registerAudioRecordingCallback(recordingCallback, handler)
+        recording.start()
         OngoingCallService.start(this)
-        // getUserMedia may be refused or abandoned after the grant.
-        handler.postDelayed(endIfNeverStarted, 20_000)
+        // getUserMedia may be refused or abandoned after the grant. Without a
+        // per-app signal (Android 10) this can't be told, so the call ends with
+        // the page instead.
+        if (recording.supported) handler.postDelayed(endIfNeverStarted, 20_000)
     }
 
     private fun endCall() {
@@ -347,7 +356,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(endIfSilent)
         handler.removeCallbacks(endIfNeverStarted)
         handler.removeCallbacks(forceHangUp)
-        audioManager.unregisterAudioRecordingCallback(recordingCallback)
+        recording.stop()
         OngoingCallService.stop(this)
     }
 

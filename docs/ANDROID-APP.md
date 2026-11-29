@@ -98,6 +98,8 @@ A small Kotlin app with one `WebView` that loads the configured Nerve origin.
   Nerve, and only a `401` means "log in first". Logging in doesn't load a new
   page (the web app swaps views), so after a `401` the app watches its cookie
   jar for a few minutes and registers as soon as the session cookie appears.
+  It compares against the cookie the request went out with, so a login that
+  finishes while that request is in flight registers right away.
 - **Bridge.** Native code can inject a listener for the Nerve origin only
   (`WebViewCompat.addWebMessageListener`), unlike `addJavascriptInterface`,
   which is exposed to every frame. v1 doesn't need any web changes; see
@@ -211,9 +213,17 @@ buttons and cellular-call interplay. Details:
   Android reports only the caller's uid, and the WebView records under the
   app's uid). `AudioManager` recording callbacks are not used: they list every
   app's recordings, anonymised, so another app recording kept the call
-  "running". Android 10 has no per-app signal for a regular app, so there the
-  service ends with the WebView's own state: a page navigation (which tears
-  down WebRTC), Hang up, or the app closing.
+  "running". The signal only ends the call once it has shown the app
+  recording; it then ends the call after four seconds without recording.
+  If it doesn't show the app recording within 20 seconds of the microphone
+  grant (no app-op event, every poll false or unknown), the app treats it as
+  unavailable on this phone for that call. Android 10 has no per-app signal
+  for a regular app at all. In both cases the service ends with the WebView's
+  own state: a page navigation (which tears down WebRTC), Hang up, or the app
+  closing. A live call is never cut off because a phone didn't report the
+  app-op. The cost: if the page never starts recording after the grant (the
+  web call failed), the in-call notification stays until one of those
+  happens.
 - A new page load always ends the call, on every Android version.
 - Hang up in the notification dispatches a `nerve-android:hangup` DOM event.
   If the page doesn't end the recording within a few seconds, the app reloads
@@ -451,7 +461,7 @@ than two minutes from arrival. Worst cases, with the default 45-second ring:
 | Session cookie expired | Push still rings (the FCM token stays registered); Answer lands on the Nerve login, and registration refresh reports "not signed in" on the setup screen. |
 | FCM token rotated | `onNewToken` re-registers (unless the phone was unregistered); Nerve also drops tokens FCM rejects, but only while the device still holds the rejected token, so a re-registration that raced the failed send survives. |
 | Unregister on the setup screen | Remembered across restarts: page loads and token rotation don't register again, and the phone ignores call pushes. If Nerve couldn't be told, the app tells it again on the next page load. Only **Register** undoes it. |
-| Nerve URL changed | The app removes its device from the old server (best effort), makes a new payload key so the old server's pushes no longer open, and registers with the new one. |
+| Nerve URL changed | The app removes its device from the old server (best effort), makes a new payload key so the old server's pushes no longer open, and registers with the new one. A registration answer that arrives after the key changed (even after switching away and back) is ignored, and the stored fingerprint covers a digest of the key, so the next refresh registers the current key. |
 | Call ends while unlocking to answer | The answer link doesn't open; a short message says the call ended. |
 | Ringer silent or vibrate | Respected. |
 | Do Not Disturb | Silenced unless the channel may override DND. |
@@ -475,7 +485,8 @@ real phone, check:
 - Decline, cancel by the agent, server-side timeout, and a call answered on
   another device each stopping the ring;
 - the in-call notification going away a few seconds after the web call hangs
-  up (the `RECORD_AUDIO` app-op signal), also while another app records;
+  up (the `RECORD_AUDIO` app-op signal), also while another app records, and
+  staying for a whole long call (the signal must not end a live call);
 - registration right after logging in (no page load), and with
   `NERVE_AUTH=false`;
 - OEM battery managers (Samsung, Xiaomi, OnePlus) not delaying FCM.

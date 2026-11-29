@@ -1,0 +1,445 @@
+# Nerve for Android: incoming calls that ring like a phone
+
+Status: design plus a first build. The app and the server module are in this
+repository; the server side is off unless `NERVE_NATIVE_PUSH=fcm`.
+
+## Goal
+
+When an OpenClaw agent calls the operator (the `call_operator` tool and the
+call-request store from the incoming-calls work), the operator's Android phone
+rings like a phone call:
+
+- a full-screen incoming-call screen, also on the lock screen;
+- a looping ringtone and vibration until the call is answered, declined,
+  cancelled by the agent, or times out;
+- it works when the phone is locked, asleep, and Nerve is not open.
+
+Answering opens the existing web voice call (PR #463: OpenClaw `talk.client.*`,
+OpenAI WebRTC, agent consult) inside the app. The app does not reimplement
+WebRTC or the realtime protocol.
+
+Nerve is reached over Tailscale (`https://<node>.<tailnet>.ts.net`, tailnet
+only). Push services are on the public internet. The design keeps those two
+paths separate: the push only wakes the phone and says "ring"; everything else
+goes to Nerve over the tailnet.
+
+## Summary of decisions
+
+| Question | Decision |
+|---|---|
+| Shell | Plain native Kotlin app with an Android System WebView for Nerve. No Capacitor, no TWA. |
+| Ringing | Phone-call foreground service (`phoneCall` type) that plays the ringtone and posts a `CallStyle` notification with a full-screen intent. No Telecom `ConnectionService` in v1. |
+| Wake-up | Firebase Cloud Messaging (FCM) high-priority data messages, sent by Nerve with the FCM HTTP v1 API. Payload encrypted end to end with a per-device key. UnifiedPush stays possible behind the same provider interface. |
+| Distribution | Sideloaded APK. Debug build first, then a release build signed with the operator's own key. Play only if wanted later. |
+| Code location | `android/` in this repository, next to the server contract it depends on. |
+
+The sections below give the reasons.
+
+## 1. Shell: WebView app, not Capacitor or a TWA
+
+The app needs two things at once: native code for the ringing (service,
+notification, lock-screen activity) and the existing web call running with a
+working microphone, WebRTC and the Nerve session cookie.
+
+### Trusted Web Activity (Bubblewrap): rejected
+
+- A TWA only hides the URL bar after Chrome verifies Digital Asset Links. Chrome
+  checks the `/.well-known/assetlinks.json` statement through Google's
+  Digital Asset Links service, which has to fetch it from the public internet.
+  A tailnet-only origin can't be verified, so the app would open as a Custom
+  Tab with a URL bar.
+- The page runs in Chrome, with Chrome's cookie jar. Native code in the app
+  can't read the Nerve session, so it can't register the device or decline a
+  call without a second credential.
+- There is no JavaScript bridge between the page and the app, which the call
+  lifecycle (microphone foreground service, hang-up) needs.
+
+The one TWA advantage, reusing the Chrome PWA's login, is not worth those
+costs.
+
+### Capacitor: not needed
+
+Capacitor is also a System WebView with a plugin bridge. Its value is a
+plugin ecosystem and an iOS project. Neither helps here:
+
+- the ringing, the call screen and the foreground services are custom native
+  code either way;
+- `@capacitor/push-notifications` shows ordinary notifications, not call-style
+  ringing, and needs `google-services.json` at build time;
+- loading a remote `server.url` is a supported but discouraged Capacitor mode;
+- iOS would need CallKit and PushKit with an Apple Developer Program account,
+  which is out of scope.
+
+Capacitor would add an npm toolchain and a sync step to the Android build for
+no gain.
+
+### WebView app: chosen
+
+A small Kotlin app with one `WebView` that loads the configured Nerve origin.
+
+- **Microphone and WebRTC.** System WebView supports `getUserMedia` and
+  `RTCPeerConnection`. The app holds `RECORD_AUDIO` and
+  `MODIFY_AUDIO_SETTINGS`, and `WebChromeClient.onPermissionRequest` grants
+  `RESOURCE_AUDIO_CAPTURE` only to the Nerve origin. Camera and other
+  resources are denied.
+- **Audio without a page gesture.** The operator taps Answer on a native
+  screen, not in the page. `mediaPlaybackRequiresUserGesture = false` lets the
+  agent's audio start without a second tap in the page (otherwise the web call
+  would show its "tap to hear audio" state).
+- **Session cookie.** The operator logs in once inside the app. The cookie
+  (`HttpOnly`, `SameSite=Strict`, 30-day TTL) lives in the WebView's
+  `CookieManager`, which native code can read. Native requests to Nerve
+  (device registration, decline) send the same cookie, so there is one login
+  and no extra secret. The cookie jar is separate from Chrome's; logging in
+  to the Chrome PWA doesn't log in the app.
+- **Bridge.** Native code can inject a listener for the Nerve origin only
+  (`WebViewCompat.addWebMessageListener`), unlike `addJavascriptInterface`,
+  which is exposed to every frame. v1 doesn't need any web changes; see
+  [Call lifecycle](#call-lifecycle-inside-the-app).
+- **Background microphone.** Android silences microphone capture for apps in
+  the background (Android 9+). During a call the app runs a foreground service
+  of type `microphone`, started while the app is in the foreground (required
+  on Android 14+), so the call keeps working with the screen off.
+- **What a WebView lacks.** Web Push and the Notifications API don't exist in
+  WebView. Feature detection already hides web-push controls there, and the
+  native push replaces them. `beforeinstallprompt` never fires. The service
+  worker from PR #464 works in WebView.
+
+### Answer hand-off
+
+```
+FCM data message ─► NervePushService ─► IncomingCallService (rings)
+                                               │
+                       full-screen intent ─► IncomingCallActivity
+                                               │ Answer
+                                               ▼
+                      KeyguardManager.requestDismissKeyguard (unlock)
+                                               │
+                                               ▼
+       MainActivity loads https://<nerve>/?call=<id>&action=answer
+                                               │
+           web app (incoming-calls work) posts /api/calls/<id>/answer
+           and opens the PR #463 voice call, which asks for the mic
+                                               │
+     onPermissionRequest(audio) ─► grant ─► OngoingCallService (mic FGS)
+```
+
+- The deep link is the contract from the incoming-calls work
+  (`buildCallDeepLink(id, 'answer')`). The push payload carries it as a path,
+  and the app only accepts a relative path, which it resolves against the
+  configured origin.
+- Answering from the lock screen asks the operator to unlock first. A real
+  phone call can be talked through on the lock screen, but the WebView is the
+  whole Nerve UI, and showing it over the keyguard would hand the agent
+  console to anyone holding the phone. A call-only locked view can come later.
+- Decline (screen button or notification action) stops the ringing at once and
+  posts `/api/calls/<id>/decline` with the session cookie. If Nerve is
+  unreachable, the request times out to `missed` on the server.
+
+## 2. Ringing: call-style notification plus a phone-call service
+
+Options:
+
+1. **Self-managed `ConnectionService` (Telecom, `MANAGE_OWN_CALLS`)** or the
+   Jetpack `core-telecom` wrapper. The system knows a call is ringing:
+   Bluetooth headset and car buttons, Wear OS, and correct behaviour when a
+   cellular call is already active.
+2. **`CallStyle` notification with a full-screen intent**, with the ringtone
+   played by the app's own foreground service.
+
+A self-managed Telecom app still has to draw its own incoming-call UI, which in
+practice is the same `CallStyle` full-screen notification, so option 1 is
+option 2 plus Telecom. Telecom adds failure modes that are hard to debug on a
+single sideloaded install: `addNewIncomingCall` refusals, a disabled phone
+account, and OEM-specific bugs (Signal, for example, keeps Telecom behind a
+device allowlist). It also ties the in-call audio to Telecom's state while the
+audio actually belongs to WebRTC in the WebView.
+
+**Decision: option 2 for v1, with Telecom as a later addition** for headset
+buttons and cellular-call interplay. Details:
+
+- **`IncomingCallService`**, foreground service type `phoneCall`.
+  `FOREGROUND_SERVICE_PHONE_CALL` needs `MANAGE_OWN_CALLS` in the manifest (an
+  install-time permission), which the app declares. A high-priority FCM message
+  lets an app start a foreground service from the background (Android 12+).
+- **Notification**: `NotificationCompat.CallStyle.forIncomingCall` with Answer
+  and Decline actions, category `CALL`, ongoing, and a full-screen intent to
+  `IncomingCallActivity`. When the phone is locked or the screen is off, the
+  full-screen activity takes over. When the phone is unlocked and in use,
+  Android shows a heads-up call notification instead, the same as the system
+  dialer.
+- **`IncomingCallActivity`**: `showWhenLocked` and `turnScreenOn`, the agent
+  name, the reason, Answer and Decline.
+- **Ringtone**: `MediaPlayer`, looping, `USAGE_NOTIFICATION_RINGTONE`, the
+  phone's default ringtone, with transient audio focus so music pauses. It
+  follows the ringer mode: silent mode is silent, vibrate mode only vibrates.
+  Do Not Disturb silences it unless the operator lets Nerve's call channel
+  override DND.
+- **Vibration**: a repeating waveform with ringtone usage, unless the ringer is
+  silent.
+- **Stop conditions**: Answer, Decline, a `call-ended` push (answered
+  elsewhere, cancelled by the agent, missed on the server), or the local
+  deadline (`ringUntil`, capped at 120 s). A missed or cancelled call leaves a
+  "Missed call" notification.
+- **Full-screen intent permission (Android 14+)**: `USE_FULL_SCREEN_INTENT` is
+  special app access. Google Play revokes it for apps that aren't calling or
+  alarm apps; a sideloaded app normally keeps the install-time grant, but some
+  builds differ. The app checks `NotificationManager.canUseFullScreenIntent()`
+  and links to the setting. Without it the call still rings as a heads-up
+  notification.
+- **Fallback**: if Android refuses the foreground service, the app posts the
+  same notification on a fallback channel with the ringtone as the channel
+  sound, marked insistent (the sound repeats until the notification is
+  handled) and with a timeout.
+- **Duplicates and ordering**: FCM can deliver twice or out of order. The app
+  remembers recent call ids and ended ids, so a late `call` after its
+  `call-ended` never rings, and a duplicate doesn't restart the ring.
+
+### Call lifecycle inside the app
+
+- The app starts `OngoingCallService` (type `microphone`, ongoing `CallStyle`
+  notification with Hang up) when it grants the microphone to the page.
+- It stops the service when the app's own audio recording stops, observed with
+  `AudioManager.registerAudioRecordingCallback`, so it needs no web changes.
+- Hang up in the notification dispatches a `nerve-android:hangup` DOM event.
+  If the page doesn't end the recording within a few seconds, the app reloads
+  Nerve, which tears down WebRTC; the web call already closes its server
+  session on `pagehide`. Listening for that event in the PR #463 call hook is
+  an optional improvement.
+
+## 3. Wake-up when the app is closed: FCM
+
+The phone has to be woken from Doze within a second or two, with the app not
+running. Options:
+
+| Option | Wakes a closed app in Doze | Needs | Verdict |
+|---|---|---|---|
+| **FCM high-priority data message** | Yes. The only push channel Android exempts from Doze by design; Google Play services keeps one connection for all apps. | A free Firebase project; a service-account key on the server; Play services on the phone. | **Chosen** |
+| UnifiedPush with ntfy.sh | Depends on the distributor. The Play build of ntfy wakes through ntfy.sh's own FCM; the F-Droid build keeps a persistent connection. | The ntfy app on the phone; a public ntfy server sees the (encrypted) traffic. | Fallback for a Google-free phone |
+| UnifiedPush with self-hosted ntfy on the tailnet | Only while the phone's Tailscale tunnel and ntfy's socket survive Doze. | ntfy server on the VPS, ntfy app. | Not reliable enough to ring |
+| App's own persistent connection over Tailscale | Same Doze problem, plus battery cost and Android 15 foreground-service time limits. | Nothing external. | Rejected |
+
+FCM is internet-side and doesn't need the tailnet. The VPS needs outbound HTTPS
+to `oauth2.googleapis.com` and `fcm.googleapis.com`; the phone needs Google
+Play services. After the push, Answer and Decline go to Nerve over Tailscale.
+If Tailscale is down, the phone still rings and shows the caller, and Answer
+shows "Can't reach Nerve. Is Tailscale on?" with a button that opens Tailscale.
+Set Tailscale on the phone to always-on VPN.
+
+### Privacy: the payload is encrypted
+
+Google relays the message, so the reason text ("your server is down") would
+otherwise pass through FCM. At registration (over the tailnet, with the
+session cookie) the app generates a random 256-bit key and sends it to Nerve.
+Nerve encrypts each payload with AES-256-GCM using that key and the device id
+as associated data. FCM sees only `{nerve, d, n, c}` (version, device id,
+nonce, ciphertext). The key never leaves the phone and the Nerve server.
+
+### No `google-services.json` in the APK
+
+The app doesn't use the Google Services Gradle plugin. After login it fetches
+the Firebase client settings (project id, app id, API key, sender id; these
+are public identifiers, not secrets) from `GET /api/native/config` and starts
+Firebase in code. The same APK works with whatever Firebase project the
+operator creates, and the build needs no Firebase files. The settings are
+cached so a cold start from a push can start Firebase before the message is
+handled.
+
+### Server change: a `native` delivery channel next to web push
+
+New module `server/lib/native-push/`, mounted as `/api/native/*` behind the
+normal auth middleware, off unless `NERVE_NATIVE_PUSH=fcm`:
+
+- `devices.ts`: device registry in `${NERVE_DATA_DIR:-~/.nerve}/native/devices.json`
+  (mode 0600, atomic writes), keyed by the app's installation id, at most 10
+  devices.
+- `crypto.ts`: AES-256-GCM payload sealing.
+- `fcm.ts`: FCM HTTP v1 sender. Signs the service-account JWT with
+  `node:crypto` (no Google SDK dependency), caches the access token, refreshes
+  it once on 401, retries once on 429/5xx, and reports tokens FCM no longer
+  accepts (`UNREGISTERED`, `SENDER_ID_MISMATCH`, invalid token) so the device
+  is removed.
+- `delivery.ts`: `NativePushDelivery.sendToAll(message)` and
+  `createNativeCallNotifier(delivery)`, which returns a `CallRequestNotifier`
+  (`onIncomingCall`, `onCallRequestEnded`) for the incoming-calls store.
+- `index.ts`: `registerNativeCallNotifier(addCallRequestNotifier)`, which
+  registers that notifier and returns the unregister function, or does
+  nothing and returns `null` while native push is off.
+- `server/routes/native.ts`: the HTTP API.
+
+This branch is based on `master`, which doesn't have the call-request store
+yet, so nothing calls `registerNativeCallNotifier` here. Once the
+incoming-calls work (PR #467) is merged, wiring it in is one line in
+`server/routes/calls.ts`, next to the SSE notifier that file already
+registers:
+
+```ts
+import { registerNativeCallNotifier } from '../lib/native-push/index.js';
+
+// After the SSE `addCallRequestNotifier({ ... })` block:
+registerNativeCallNotifier(addCallRequestNotifier);
+```
+
+`NERVE_NATIVE_PUSH` is the feature flag. While it is unset, the call does
+nothing, so the wiring can merge before any Firebase project exists. The
+notifier only reads the request fields it needs (`id`, `agentId`, `reason`,
+`urgency`, `createdAt`, `ringUntil`, `state`, `endedAt`), so the store's
+`addCallRequestNotifier` fits as is and native-push doesn't import the store.
+`server/lib/native-push/index.test.ts` checks this against a copy of the
+store's notifier types. The store's `emit` already catches and logs
+rejected notifier promises, so a failed push never affects the call.
+
+FCM message rules:
+
+- `call`: `android.priority = HIGH`, TTL = remaining ring time (a phone that
+  was offline for the whole ring never rings late), `collapse_key = call_<id>`
+  so a pending `call-ended` replaces a pending `call`.
+- `call-ended`: high priority (it must wake the phone to stop the ringtone),
+  TTL 10 minutes, same collapse key.
+- `test`: a 20-second ring, sent from `POST /api/native/devices/:id/test`.
+
+#### API
+
+All routes need the operator session (cookie) when `NERVE_AUTH=true`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/native/config` | `{ enabled, provider, fcm?: { projectId, applicationId, apiKey, senderId }, reason? }`. The app uses `fcm` to start Firebase. |
+| GET | `/api/native/devices` | Registered devices, without tokens or keys. |
+| POST | `/api/native/devices` | Register or refresh: `{ installationId, platform: "android", provider: "fcm", token, key, name?, appVersion? }`. `key` is the base64 32-byte payload key. |
+| DELETE | `/api/native/devices/:id` | Unregister a device. |
+| POST | `/api/native/devices/:id/test` | Ring that device with a test call (5 per minute). |
+
+#### Payload (inside the encryption)
+
+```json
+{ "v": 1, "type": "call", "id": "call_…", "agentId": "linus", "agentName": "Linus",
+  "reason": "The deploy failed and I need a decision", "urgency": "normal",
+  "createdAt": 1795900000000, "ringUntil": 1795900045000, "sentAt": 1795900000120,
+  "answerPath": "/?call=call_…&action=answer", "declinePath": "/api/calls/call_…/decline" }
+
+{ "v": 1, "type": "call-ended", "id": "call_…", "agentId": "linus", "agentName": "Linus",
+  "state": "missed", "endedAt": 1795900045000, "sentAt": 1795900045010 }
+```
+
+The phone uses `ringUntil` directly when its clock is within two minutes of
+`sentAt`, and `now + (ringUntil - sentAt)` otherwise, so clock skew neither
+cuts the ring short nor stretches it.
+
+#### Configuration
+
+| Variable | Meaning |
+|---|---|
+| `NERVE_NATIVE_PUSH` | `fcm` turns the native channel on. Unset or `off`: no routes send anything, registration returns 503. |
+| `NERVE_FCM_SERVICE_ACCOUNT` | Path to the Firebase service-account JSON (secret; `chmod 600`). |
+| `NERVE_FCM_CLIENT_CONFIG` | Path to the Android app's `google-services.json` (not secret). Nerve reads the app id, API key and sender id from it. |
+| `NERVE_FCM_APP_ID`, `NERVE_FCM_API_KEY`, `NERVE_FCM_SENDER_ID` | Instead of `NERVE_FCM_CLIENT_CONFIG`. |
+| `NERVE_ANDROID_PACKAGE` | Package name to pick from `google-services.json` (default `io.github.daggerhashimoto.nerve`). |
+
+## 4. Distribution: sideloaded APK
+
+- **Debug APK first** (`./gradlew assembleDebug`), signed with a debug key.
+  Install it from a file or with `adb install`. Good for the first real-device
+  test.
+- **Release APK** for daily use: the operator creates a keystore on their own
+  machine (`keytool -genkeypair …`), keeps it out of the repository, and builds
+  with `NERVE_KEYSTORE`, `NERVE_KEYSTORE_PASSWORD`, `NERVE_KEY_ALIAS` and
+  `NERVE_KEY_PASSWORD` set. Every later update must be signed with the same
+  key. Switching between the debug and release builds needs an uninstall,
+  because their signatures differ.
+- **Android developer verification.** Google is rolling out a requirement that
+  apps on certified Android devices come from verified developers, including
+  sideloaded apps (starting September 2026 in a few countries, wider later).
+  `adb install` from a computer stays available for development. Check the
+  current state for the operator's country and phone before relying on file
+  installs.
+- **Play Store** only if wanted later. It needs a developer account and a
+  full-screen-intent declaration (calling apps qualify).
+
+## 5. Code location: `android/` in this repository
+
+- The app and the server contract (payload format, encryption, registration
+  API, deep link) change together. One branch and one review cover both, and a
+  test fixture produced by the server is decrypted by the app's unit test.
+- The installer and the Node build ignore `android/`; it adds no npm
+  dependencies.
+- A separate repository would make sense if the app got its own release
+  cadence, contributors, or Play listing. Moving it out later is cheap.
+
+## Operator steps
+
+### Firebase (free, needs a Google account)
+
+1. Create a Firebase project at <https://console.firebase.google.com> (Google
+   Analytics not needed).
+2. Add an Android app with package name `io.github.daggerhashimoto.nerve`. Skip
+   the SDK steps. Download `google-services.json`.
+3. Project settings → Service accounts → Generate new private key. This JSON is
+   a secret.
+4. Make sure the Firebase Cloud Messaging API (V1) is enabled (Project settings
+   → Cloud Messaging).
+5. On the Nerve host, store both files outside the repository, for example
+   `~/.nerve/native/google-services.json` and
+   `~/.nerve/native/fcm-service-account.json` (`chmod 600`), and add to
+   Nerve's `.env`:
+
+   ```
+   NERVE_NATIVE_PUSH=fcm
+   NERVE_FCM_SERVICE_ACCOUNT=/home/<user>/.nerve/native/fcm-service-account.json
+   NERVE_FCM_CLIENT_CONFIG=/home/<user>/.nerve/native/google-services.json
+   ```
+
+6. Restart Nerve. The call-request store must also have the native notifier
+   wired in (see above) once both branches are merged.
+
+### Phone
+
+1. Tailscale installed and set to always-on VPN.
+2. Allow installs from the file manager or browser you use (Settings → Apps →
+   Special app access → Install unknown apps), or use `adb install`.
+3. Install the APK, open **Nerve**, enter the Nerve URL
+   (`https://<node>.<tailnet>.ts.net`), and log in.
+4. On the **Call setup** screen (opens on first run, and from the launcher
+   icon's long-press menu), allow:
+   - Notifications (Android 13+);
+   - Full-screen calls (Android 14+, special app access);
+   - Microphone;
+   - Unrestricted battery use (recommended; some OEMs kill background apps
+     despite FCM).
+5. Check "Push: registered", then tap **Ring this phone (via Nerve)** with the
+   phone locked to test the whole path. **Ring locally** tests only the ringing
+   screen.
+6. Optional: Settings → Notifications → Nerve → Incoming calls → allow
+   "Override Do Not Disturb".
+
+## Failure modes
+
+| Situation | Behaviour |
+|---|---|
+| Phone offline for the whole ring | FCM drops the message at TTL; nothing rings late. |
+| Push arrives after `ringUntil` | No ring; a missed-call notification. |
+| Tailscale down on the phone | Rings; Answer shows a reachability error with "Open Tailscale"; Decline is local only. |
+| Session cookie expired | Push still rings (the FCM token stays registered); Answer lands on the Nerve login, and registration refresh reports "not signed in" on the setup screen. |
+| FCM token rotated | `onNewToken` re-registers; Nerve also drops tokens FCM rejects. |
+| Ringer silent or vibrate | Respected. |
+| Do Not Disturb | Silenced unless the channel may override DND. |
+| Full-screen intent denied | Heads-up call notification with Answer and Decline. |
+| Foreground service refused | Insistent notification on the fallback channel. |
+| Logout in the web UI | The phone stays registered (v1). Unregister from the setup screen. |
+
+## What needs a real device
+
+The VPS can build the APK and run the unit tests; it can't run Android. On a
+real phone, check:
+
+- the full-screen screen over the lock screen, screen off and on, phone locked
+  and unlocked;
+- the ringtone loop, vibration, silent/vibrate/DND behaviour, audio focus;
+- FCM wake-up from Doze (`adb shell dumpsys deviceidle force-idle`) and after
+  the app was swiped away or force-stopped (a force-stopped app gets no FCM
+  until it is opened again; that is Android behaviour);
+- Answer → unlock → web call: microphone, agent audio without a second tap,
+  earpiece versus speaker routing, the call continuing with the screen off;
+- Decline, cancel by the agent, server-side timeout, and a call answered on
+  another device each stopping the ring;
+- OEM battery managers (Samsung, Xiaomi, OnePlus) not delaying FCM.

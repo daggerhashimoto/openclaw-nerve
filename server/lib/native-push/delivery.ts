@@ -1,0 +1,130 @@
+/**
+ * Native push delivery: seal a message per device, send it through the
+ * provider, drop devices whose token is dead, and record outcomes.
+ *
+ * {@link createNativeCallNotifier} adapts this to the call-request store's
+ * notifier hooks (`onIncomingCall`, `onCallRequestEnded`).
+ * @module
+ */
+
+import { decodePayloadKey, sealPayload } from './crypto.js';
+import type { NativePushProvider, PushSendResult } from './fcm.js';
+import type { NativeDevice, NativeDeviceStore } from './devices.js';
+import {
+  buildCallEndedMessage,
+  buildIncomingCallMessage,
+  deliveryFor,
+  NATIVE_MESSAGE_VERSION,
+  type NativeCallRequest,
+  type NativeMessage,
+} from './payload.js';
+
+export interface DeviceSendOutcome {
+  deviceId: string;
+  ok: boolean;
+  removed: boolean;
+  error?: string;
+}
+
+export interface SendSummary {
+  attempted: number;
+  delivered: number;
+  failed: number;
+  removed: number;
+  results: DeviceSendOutcome[];
+}
+
+/** The FCM `data` map for a sealed message. Values must be strings. */
+export function sealedData(device: Pick<NativeDevice, 'id' | 'key'>, message: NativeMessage): Record<string, string> {
+  const key = decodePayloadKey(device.key);
+  if (!key) throw new Error('Device payload key is invalid');
+  const sealed = sealPayload(key, device.id, JSON.stringify(message));
+  return { nerve: String(NATIVE_MESSAGE_VERSION), d: device.id, n: sealed.n, c: sealed.c };
+}
+
+export interface NativePushDeliveryOptions {
+  store: NativeDeviceStore;
+  provider: NativePushProvider;
+  now?: () => number;
+}
+
+export class NativePushDelivery {
+  readonly store: NativeDeviceStore;
+  private readonly provider: NativePushProvider;
+  private readonly now: () => number;
+
+  constructor(options: NativePushDeliveryOptions) {
+    this.store = options.store;
+    this.provider = options.provider;
+    this.now = options.now ?? Date.now;
+  }
+
+  async sendToDevice(device: NativeDevice, message: NativeMessage): Promise<DeviceSendOutcome> {
+    const { ttlSeconds, collapseKey } = deliveryFor(message, this.now());
+    let result: PushSendResult;
+    try {
+      result = await this.provider.send(device.token, sealedData(device, message), {
+        ttlSeconds,
+        collapseKey,
+        priority: 'high',
+      });
+    } catch (err) {
+      result = { ok: false, tokenInvalid: false, error: `Send failed: ${(err as Error).message}` };
+    }
+    return this.finish(device, result);
+  }
+
+  private finish(device: NativeDevice, result: PushSendResult): DeviceSendOutcome {
+    if (result.ok) {
+      this.store.recordDelivery(device.id, { ok: true }, this.now());
+      return { deviceId: device.id, ok: true, removed: false };
+    }
+    if (result.tokenInvalid) {
+      this.store.remove(device.id);
+      console.warn(`[native-push] Removed device ${device.id} (${device.name ?? 'unnamed'}): ${result.error}`);
+      return { deviceId: device.id, ok: false, removed: true, error: result.error };
+    }
+    this.store.recordDelivery(device.id, { ok: false, error: result.error }, this.now());
+    console.warn(`[native-push] Delivery to ${device.id} failed: ${result.error}`);
+    return { deviceId: device.id, ok: false, removed: false, error: result.error };
+  }
+
+  async sendToAll(message: NativeMessage): Promise<SendSummary> {
+    const devices = this.store.list();
+    const results = await Promise.all(devices.map((device) => this.sendToDevice(device, message)));
+    return {
+      attempted: devices.length,
+      delivered: results.filter((result) => result.ok).length,
+      failed: results.filter((result) => !result.ok).length,
+      removed: results.filter((result) => result.removed).length,
+      results,
+    };
+  }
+}
+
+/** Notifier hooks with the call-request store's `CallRequestNotifier` shape. */
+export interface NativeCallNotifier {
+  onIncomingCall(request: NativeCallRequest): Promise<void>;
+  onCallRequestEnded(request: NativeCallRequest): Promise<void>;
+}
+
+/**
+ * Ring registered phones when a call request starts ringing, and stop them
+ * when it ends. Register with `addCallRequestNotifier(...)`.
+ */
+export function createNativeCallNotifier(
+  delivery: NativePushDelivery,
+  options: { now?: () => number } = {},
+): NativeCallNotifier {
+  const now = options.now ?? Date.now;
+  return {
+    async onIncomingCall(request) {
+      // A request that has already stopped ringing must not ring a phone.
+      if (request.state !== 'ringing' || request.ringUntil <= now()) return;
+      await delivery.sendToAll(buildIncomingCallMessage(request, now()));
+    },
+    async onCallRequestEnded(request) {
+      await delivery.sendToAll(buildCallEndedMessage(request, now()));
+    },
+  };
+}

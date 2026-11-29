@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the PWA manifest (theme/background #111318) and the logo orange. -->
+    <color name="nerve_background">#FF111318</color>
+    <color name="nerve_surface">#FF1A1D24</color>
+    <color name="nerve_text">#FFE8EAF0</color>
+    <color name="nerve_text_muted">#FF9AA1B0</color>
+    <color name="nerve_accent">#FFFF8C32</color>
+    <color name="call_answer">#FF1FA855</color>
+    <color name="call_decline">#FFE5484D</color>
+    <color name="ic_launcher_background">#FF111318</color>
+</resources>

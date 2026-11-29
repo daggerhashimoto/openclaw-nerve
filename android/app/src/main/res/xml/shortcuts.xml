@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_setup"
+        android:shortcutId="call_setup"
+        android:shortcutShortLabel="@string/setup_shortcut">
+        <intent
+            android:action="io.github.daggerhashimoto.nerve.SETUP"
+            android:targetClass="io.github.daggerhashimoto.nerve.MainActivity"
+            android:targetPackage="io.github.daggerhashimoto.nerve" />
+    </shortcut>
+</shortcuts>

@@ -132,6 +132,19 @@ export const config = {
     timeZone: process.env.NERVE_CALLS_TZ || process.env.TZ || '',
     dataDir: path.join(process.env.NERVE_DATA_DIR || path.join(os.homedir() || HOME, '.nerve'), 'calls'),
   },
+
+  // Native Android app push (server/lib/native-push, docs/ANDROID-APP.md).
+  // Off unless NERVE_NATIVE_PUSH=fcm.
+  nativePush: {
+    provider: (process.env.NERVE_NATIVE_PUSH || '').trim().toLowerCase(),
+    fcmServiceAccountFile: process.env.NERVE_FCM_SERVICE_ACCOUNT || '',
+    fcmClientConfigFile: process.env.NERVE_FCM_CLIENT_CONFIG || '',
+    fcmAppId: process.env.NERVE_FCM_APP_ID || '',
+    fcmApiKey: process.env.NERVE_FCM_API_KEY || '',
+    fcmSenderId: process.env.NERVE_FCM_SENDER_ID || '',
+    androidPackage: process.env.NERVE_ANDROID_PACKAGE || 'io.github.daggerhashimoto.nerve',
+    dataDir: path.join(process.env.NERVE_DATA_DIR || path.join(HOME, '.nerve'), 'native'),
+  },
 } as const;
 
 // ─── Typed config mutation ──────────────────────────────────────────────────

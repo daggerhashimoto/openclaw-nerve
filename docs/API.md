@@ -36,6 +36,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Kanban](#kanban)
 - [Web push](#web-push)
 - [Agent calls](#agent-calls)
+- [Native app push](#native-app-push)
 - [WebSocket proxy](#websocket-proxy)
 - [Error handling](#error-handling)
 - [Rate limiting](#rate-limiting)
@@ -3485,6 +3486,90 @@ A transition on a request that is no longer ringing returns `409 { code: "not_ri
 **Deep links.** `/?call=<id>&action=answer|decline` answers or declines on load and is removed from the URL. An open window also accepts a service-worker `postMessage({ type: "nerve:call-action", callId, action })`.
 
 **Server hooks.** Delivery is pluggable through `addCallRequestNotifier({ onIncomingCall, onCallRequestEnded, onCallRequestUpdated })` in `server/lib/call-requests.ts`; Nerve registers the SSE stream as one notifier. `onIncomingCall` fires once when a request starts ringing and `onCallRequestEnded` once when it leaves `ringing`. `buildCallDeepLink(id, action)` builds the link a notification should open.
+
+---
+
+## Native app push
+
+Device registration for the Nerve Android app, which rings like a phone call when an agent calls (see [ANDROID-APP.md](./ANDROID-APP.md)). Native push is off unless `NERVE_NATIVE_PUSH=fcm`. All routes need the session cookie when auth is on; the app sends the cookie of its own WebView login.
+
+Calls are pushed by the call-request notifier, not through an HTTP route: each registered device gets an FCM high-priority data message sealed with its own AES-256-GCM key, so Firebase sees no call details.
+
+### `GET /api/native/config`
+
+Provider status and the Firebase client settings the app starts Firebase with. The settings are public identifiers; the service-account key never leaves the server.
+
+```json
+{
+  "enabled": true,
+  "provider": "fcm",
+  "fcm": {
+    "projectId": "nerve-calls",
+    "applicationId": "1:123456789012:android:abcdef0123456789",
+    "apiKey": "AIza…",
+    "senderId": "123456789012"
+  }
+}
+```
+
+When off or misconfigured: `{ "enabled": false, "reason": "…" }` (still `200`).
+
+### `GET /api/native/devices`
+
+```json
+{
+  "devices": [
+    {
+      "id": "dev_…",
+      "platform": "android",
+      "provider": "fcm",
+      "name": "Google Pixel 9",
+      "appVersion": "0.1.0",
+      "createdAt": 1795900000000,
+      "updatedAt": 1795900000000,
+      "lastDeliveredAt": 1795900100000
+    }
+  ]
+}
+```
+
+Tokens, payload keys and installation ids are never returned. A failed delivery adds `lastError` and `lastErrorAt`.
+
+### `POST /api/native/devices`
+
+Register this installation, or refresh it (same `installationId`).
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `installationId` | `string` | Yes | The app's random install id, 8–64 of `A-Z a-z 0-9 _ -` |
+| `platform` | `"android"` | Yes | |
+| `provider` | `"fcm"` | Yes | |
+| `token` | `string` | Yes | FCM registration token |
+| `key` | `string` | Yes | 32-byte payload key, base64 or base64url |
+| `name` | `string` | No | Device name, up to 80 characters |
+| `appVersion` | `string` | No | Up to 40 characters |
+
+**Response:** `201 { "device": {…}, "created": true }` for a new device, `200` with `created: false` for a refresh. A token held by another installation moves to this one. At most 10 devices are kept; the least recently updated is dropped.
+
+| Status | Condition |
+|--------|-----------|
+| 400 | Invalid body or key |
+| 503 | Native push is off or misconfigured (`code: "native_push_disabled"`) |
+
+### `DELETE /api/native/devices/:id`
+
+Unregister a device. Idempotent: `{ "ok": true, "removed": false }` for an unknown id.
+
+### `POST /api/native/devices/:id/test`
+
+Ring that device with a 20-second test call through FCM. Limited to 5 requests per minute.
+
+| Status | Body | Condition |
+|--------|------|-----------|
+| 200 | `{ "ok": true }` | FCM accepted the message |
+| 404 | `{ "code": "not_found" }` | Unknown device |
+| 502 | `{ "ok": false, "error": "…", "removed": true }` | FCM refused it; `removed` when the token is dead and the device was dropped |
+| 503 | `{ "code": "native_push_disabled" }` | Native push is off |
 
 ---
 

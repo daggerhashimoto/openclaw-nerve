@@ -462,7 +462,8 @@ describe('AttentionView', () => {
       ],
       sessionsLoading: false,
       agentStatus: {
-        'agent:kim:main': { status: 'THINKING', toolName: 'exec', toolDescription: 'gh pr list', toolSeq: 2, since: NOW - MINUTE },
+        // The gateway's description repeats the tool's name; the line says it once.
+        'agent:kim:main': { status: 'THINKING', toolName: 'exec', toolDescription: 'exec: gh pr list', toolSeq: 2, since: NOW - MINUTE },
       },
       busyState: {},
     } as never);
@@ -476,6 +477,7 @@ describe('AttentionView', () => {
     expect(kimNow.getAttribute('aria-label')).toMatch(/working now, .*exec/i);
     expect(within(kim).getByText('exec')).toBeInTheDocument();
     expect(kim).toHaveTextContent('gh pr list');
+    expect(kim.textContent).not.toContain('exec: gh pr list');
 
     const linus = lines.find((line) => line.textContent?.startsWith('Linus'))!;
     const linusNow = linus.querySelector('.facade-cell[data-state="live"]')!;

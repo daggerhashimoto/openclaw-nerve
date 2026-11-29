@@ -50,6 +50,17 @@ export interface LiveWork {
 /** A working line's live work, resolved by the board; null where the session has no live status. */
 type LiveOf = (sessionKey: string) => LiveWork | null;
 
+/**
+ * The tool words for a line: the tool's name and what it does. The gateway's description often
+ * repeats the name ("exec: sleep 25"), which would read "exec exec: sleep 25" after the name.
+ */
+function toolWords(status: GranularAgentState): MetaParts {
+  const meta = getStatusMeta(status);
+  if (!meta.name) return meta;
+  const prefix = `${meta.name}: `;
+  return meta.text.startsWith(prefix) ? { name: meta.name, text: meta.text.slice(prefix.length) } : meta;
+}
+
 function since(ts: number | undefined, now: number): string | null {
   if (ts === undefined) return null;
   const age = timeAgo(ts, now);
@@ -115,20 +126,32 @@ function Doing({ line, now, muted = false, named = false, hue, tool }: { line: A
       </span>
     );
   }
+  const ageEl = line.state === 'working' && age ? <span className="shrink-0 pl-1.5 font-mono tabular text-live-text">{age}</span> : null;
+  if (tool) {
+    // What the lead session is doing right now, as the agents column says it. The tool words give
+    // way first (down to nothing) so the row keeps one line, the age stays whole and the task
+    // words only wrap once the tool has gone.
+    return (
+      <span className={cn('flex min-w-0 items-baseline', muted ? 'text-muted-foreground' : 'text-foreground')}>
+        <span className="min-w-0">
+          {who}
+          {line.activity}
+          {line.more > 0 && <span className="text-muted-foreground">{` and ${line.more} more`}</span>}
+        </span>
+        <span className="flex min-w-0 shrink-[1000] items-baseline">
+          <span aria-hidden="true" className="shrink-0 whitespace-pre text-muted-foreground">{' · '}</span>
+          <MetaSwap name={tool.name} text={tool.text} className="facade-tool min-w-0 max-w-[14rem] text-muted-foreground" />
+        </span>
+        {ageEl}
+      </span>
+    );
+  }
   return (
     <span className={cn('min-w-0', muted ? 'text-muted-foreground' : 'text-foreground')}>
       {who}
       {line.activity}
       {line.more > 0 && <span className="text-muted-foreground">{` and ${line.more} more`}</span>}
-      {tool && (
-        // What the lead session is doing right now, as the agents column says it; a long command
-        // gives way first, so the age and Stop keep their place.
-        <>
-          <span className="text-muted-foreground">{' · '}</span>
-          <MetaSwap name={tool.name} text={tool.text} className="facade-tool inline-grid max-w-[14rem] align-bottom text-muted-foreground" />
-        </>
-      )}
-      {line.state === 'working' && age && <span className="pl-1.5 font-mono tabular text-live-text">{age}</span>}
+      {ageEl}
       {quietFor && (
         <span className="pl-1.5">
           quiet <span className="font-mono tabular">{quietFor}</span>
@@ -187,7 +210,7 @@ function LineEnd({
           compact ? 'min-h-[2.933rem] px-1 py-1.5' : 'min-h-[var(--row-unit)] px-1.5 py-1',
         )}
       >
-        <Doing line={line} now={now} muted={compact} named={!compact} hue={hue} tool={live ? getStatusMeta(live.status) : null} />
+        <Doing line={line} now={now} muted={compact} named={!compact} hue={hue} tool={live ? toolWords(live.status) : null} />
         <KeyHint show={hints && Boolean(target)} k="o" />
       </button>
       {line.stopItem && (

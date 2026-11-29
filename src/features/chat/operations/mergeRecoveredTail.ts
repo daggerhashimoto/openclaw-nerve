@@ -376,19 +376,15 @@ export function keepUnsentMessages(previous: ChatMsg[], history: ChatMsg[]): Cha
 
 /**
  * Put back the notices only this screen holds, such as the gateway's reason for a turn that
- * ended in an error: no history read carries them, so a merge would drop them moments after
- * they appear. Each goes back where it falls in time, unless a row in the result already
- * says the same thing (history recorded the error itself).
+ * ended in an error: OpenClaw does not record that reason in the transcript, so no history
+ * read carries it and a merge would drop it moments after it appears. Each goes back where
+ * it falls in time.
  */
 function restoreLocalNotices(merged: ChatMsg[], previous: readonly ChatMsg[]): ChatMsg[] {
   const notices = previous.filter((msg) => msg.keepThroughRecovery);
   if (notices.length === 0) return merged;
   const present = new Set(merged);
-  const lost = notices.filter((msg) => {
-    if (present.has(msg)) return false;
-    const said = msg.rawText.replace(/^error:\s*/iu, '').trim();
-    return !merged.some((row) => row.role !== 'user' && said.length > 0 && (row.rawText || '').includes(said));
-  });
+  const lost = notices.filter((msg) => !present.has(msg));
   if (lost.length === 0) return merged;
   const result = [...merged];
   for (const msg of lost) {

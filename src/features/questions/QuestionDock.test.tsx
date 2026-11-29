@@ -113,6 +113,16 @@ describe('QuestionDock', () => {
     expect(screen.getByRole('radiogroup')).toBeInTheDocument();
   });
 
+  it('Escape collapses it from the free-text field too, and the typed answer stays', () => {
+    render(<Harness onSubmit={vi.fn()} onSkip={vi.fn()} />);
+    const field = screen.getByPlaceholderText('Or write your own answer');
+    fireEvent.change(field, { target: { value: 'After dinner' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open the question' }));
+    expect(screen.getByPlaceholderText('Or write your own answer')).toHaveValue('After dinner');
+  });
+
   it('shows a rejected answer as an error', () => {
     const prompt = parseQuestionRecord(lifestyleRecord())!;
     render(

@@ -23,6 +23,9 @@ export const ENDED_FLASH_MS = 1_600;
  */
 export const REFRESH_RETRY_DELAYS_MS = [1_000, 3_000, 8_000] as const;
 
+/** Extra lookups of one request when an update for another call overtakes the first. */
+const SUPERSEDED_LOOKUP_RETRIES = 2;
+
 export interface ServerEventLike {
   event: string;
   data: unknown;
@@ -113,9 +116,13 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   const generationRef = useRef(0);
   const pendingLinkRef = useRef<CallDeepLink | null>(null);
   const loadedRef = useRef(false);
-  // Requests another window dismissed. A dismissal never undoes, so an older
-  // copy that arrives later (a slow response) must not put them back.
-  const dismissedIdsRef = useRef(new Set<string>());
+  // Dismissals the server confirmed (a `dismissedAt` from an event or a list).
+  // A dismissal never undoes, so an older copy that arrives later (a slow
+  // response) must not put the call back.
+  const confirmedDismissalsRef = useRef(new Set<string>());
+  // Dismissals this window made and hid at once, before the server answered. If
+  // the request fails only these are taken back, never a confirmed one.
+  const optimisticDismissalsRef = useRef(new Set<string>());
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const disposedRef = useRef(false);
   const enabledRef = useRef(enabled);
@@ -125,6 +132,11 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     flashTimerRef.current = null;
   }, []);
+
+  const isDismissed = useCallback(
+    (id: string) => confirmedDismissalsRef.current.has(id) || optimisticDismissalsRef.current.has(id),
+    [],
+  );
 
   /**
    * Whether this window answered or declined the request. The server echoes
@@ -162,8 +174,8 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   /** Apply any server copy of a request to local state. */
   const applyRequest = useCallback((request: CallRequest) => {
     generationRef.current += 1;
-    if (request.dismissedAt) dismissedIdsRef.current.add(request.id);
-    const dismissed = dismissedIdsRef.current.has(request.id);
+    if (request.dismissedAt) confirmedDismissalsRef.current.add(request.id);
+    const dismissed = isDismissed(request.id);
     setMissed((list) => (
       dismissed ? list.filter((entry) => entry.id !== request.id) : upsertMissed(list, request)
     ));
@@ -196,11 +208,13 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (current?.request.id !== request.id) return;
     if (current.notice && current.request.state === request.state) return;
     flashEnded(request);
-  }, [actedHere, clearFlash, flashEnded]);
+  }, [actedHere, clearFlash, flashEnded, isDismissed]);
 
   /**
    * Ask the server for one request. An answer that a call update overtook
    * while it was in flight is stale: it says `superseded` and must be dropped.
+   * The generation is shared by every call, so an update for an unrelated call
+   * supersedes it too; callers ask again (see `lookUpCurrent`).
    */
   const lookUp = useCallback(async (id: string): Promise<
     { status: 'found'; request: CallRequest } | { status: 'failed' } | { status: 'superseded' }
@@ -214,9 +228,26 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     }
   }, []);
 
+  /**
+   * `lookUp`, asked again (a bounded number of times) while an update for
+   * another call keeps overtaking it and `stillNeeded` says the answer is
+   * still wanted. A dropped lookup that nobody repeats would leave the sheet
+   * stuck in the state that made the caller ask.
+   */
+  const lookUpCurrent = useCallback(async (id: string, stillNeeded: () => boolean) => {
+    let result = await lookUp(id);
+    for (let retry = 0; retry < SUPERSEDED_LOOKUP_RETRIES && result.status === 'superseded' && stillNeeded(); retry += 1) {
+      result = await lookUp(id);
+    }
+    return result;
+  }, [lookUp]);
+
   /** A ringing sheet whose request is missing from a fresh snapshot: ask the server how it ended. */
   const settleUnknown = useCallback(async (id: string) => {
-    const result = await lookUp(id);
+    const result = await lookUpCurrent(id, () => {
+      const shown = incomingRef.current;
+      return shown?.request.id === id && shown.request.state === 'ringing' && !shown.pending;
+    });
     if (result.status === 'found') {
       applyRequest(result.request);
     } else if (result.status === 'failed') {
@@ -228,7 +259,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
         setIncoming(null);
       }
     }
-  }, [applyRequest, clearFlash, lookUp]);
+  }, [applyRequest, clearFlash, lookUpCurrent]);
 
   const applySnapshot = useCallback((snapshot: CallsSnapshot) => {
     // Every accepted snapshot is a change to call state, empty or not, so a
@@ -236,9 +267,9 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     generationRef.current += 1;
     const missedList = Array.isArray(snapshot.missed) ? snapshot.missed : [];
     for (const entry of missedList) {
-      if (entry.dismissedAt) dismissedIdsRef.current.add(entry.id);
+      if (entry.dismissedAt) confirmedDismissalsRef.current.add(entry.id);
     }
-    setMissed(missedList.filter((entry) => !dismissedIdsRef.current.has(entry.id)));
+    setMissed(missedList.filter((entry) => !isDismissed(entry.id)));
     const current = incomingRef.current;
     if (snapshot.active) {
       applyRequest(snapshot.active);
@@ -248,7 +279,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       if (ended) applyRequest(ended);
       else void settleUnknown(current.request.id);
     }
-  }, [applyRequest, settleUnknown]);
+  }, [applyRequest, isDismissed, settleUnknown]);
 
   const act = useCallback(async (id: string, action: 'answer' | 'decline') => {
     const current = incomingRef.current;
@@ -285,7 +316,10 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       // No answer from the server does not mean it did not act: the request may
       // have been accepted with only the response lost, and the event stream may
       // have been down (or reconnecting) when it said so. Ask before offering a retry.
-      const result = await lookUp(id);
+      const result = await lookUpCurrent(id, () => {
+        const shown = incomingRef.current;
+        return !(shown?.request.id === id && shown.notice);
+      });
       if (result.status === 'found') applySettled(result.request);
       const latest = incomingRef.current;
       if (latest?.request.id === id && latest.pending) {
@@ -294,7 +328,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
         setIncoming(next);
       }
     }
-  }, [actedHere, applyRequest, clientId, flashEnded, lookUp]);
+  }, [actedHere, applyRequest, clientId, flashEnded, lookUpCurrent]);
 
   const answer = useCallback((id: string) => act(id, 'answer'), [act]);
   const decline = useCallback((id: string) => act(id, 'decline'), [act]);
@@ -327,8 +361,11 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       console.warn('[calls] could not load call requests:', error);
       const delay = REFRESH_RETRY_DELAYS_MS[retry];
       if (delay !== undefined && !disposedRef.current && enabledRef.current) {
+        // Two loads can fail at once (the first load and a reconnect's): keep only the latest timer.
+        clearRetry();
         retryTimerRef.current = setTimeout(() => {
           retryTimerRef.current = null;
+          if (disposedRef.current || !enabledRef.current) return;
           void loadRef.current(retry + 1);
         }, delay);
       }
@@ -353,14 +390,18 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
 
   const dismissMissed = useCallback(async (id: string) => {
     generationRef.current += 1;
-    dismissedIdsRef.current.add(id);
+    optimisticDismissalsRef.current.add(id);
     setMissed((list) => list.filter((entry) => entry.id !== id));
     try {
       await callsApi.dismiss(id);
+      confirmedDismissalsRef.current.add(id);
+      optimisticDismissalsRef.current.delete(id);
     } catch (error) {
       console.warn('[calls] could not dismiss missed call:', error);
-      // The server did not take it, so the call is still on its list.
-      dismissedIdsRef.current.delete(id);
+      // The server did not answer, so take back what this window assumed. A
+      // dismissal an event already confirmed (the request may have succeeded
+      // with only its response lost) stays.
+      optimisticDismissalsRef.current.delete(id);
       await refresh();
     }
   }, [refresh]);
@@ -390,6 +431,7 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     if (!enabled) return;
     const link = takeCallDeepLink();
     if (link) pendingLinkRef.current = link;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the initial fetch sets state only after the request resolves
     void refresh();
   }, [enabled, refresh]);
 

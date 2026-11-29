@@ -153,8 +153,15 @@ export function useCrons() {
   const runJob = useCallback(async (id: string) => {
     try {
       const res = await fetch(`/api/crons/${encodeURIComponent(id)}/run`, { method: 'POST' });
-      const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      const data = await res.json().catch(() => null) as { ok?: boolean; ran?: boolean; reason?: string; error?: string } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to run');
+      // The gateway can decline to start a run (ok with ran: false). No new run
+      // began, so leave lastRun alone and tell the user why.
+      if (data.ran === false) {
+        throw new Error(data.reason === 'already-running'
+          ? 'This job is already running.'
+          : `The job was not started${data.reason ? ` (${data.reason})` : ''}.`);
+      }
       const nowIso = new Date().toISOString();
       setJobs(prev => prev.map(job => (
         job.id === id

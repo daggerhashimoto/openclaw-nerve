@@ -90,6 +90,11 @@ function legacyFlatFieldsError(fields: Record<string, unknown>): string | null {
 const app = new Hono();
 
 const GATEWAY_RUN_TIMEOUT_MS = 60_000;
+
+/** A cron.run answer that declined to start a run: { ok: true, ran: false, reason }. */
+function isSkippedCronRun(result: unknown): result is { ran: false; reason?: unknown } {
+  return typeof result === 'object' && result !== null && (result as { ran?: unknown }).ran === false;
+}
 const CRON_LIST_PAGE_LIMIT = 200;
 const CRON_LIST_MAX_PAGES = 50;
 /**
@@ -339,6 +344,13 @@ app.post('/api/crons/:id/run', rateLimitGeneral, async (c) => {
     // HTTP caller would have no exec (hard-denied on /tools/invoke) and would
     // skip the job's timeout, toolsAllow, scheduledToolPolicy and run history.
     const result = await gatewayRpcCall('cron.run', { id, mode: 'force' }, GATEWAY_RUN_TIMEOUT_MS);
+    // The gateway answers { ok: true, ran: false, reason } when it declines to
+    // start a run (for example reason 'already-running'). Surface that at the
+    // top level so callers do not mistake a skipped Run for a started one.
+    if (isSkippedCronRun(result)) {
+      const reason = typeof result.reason === 'string' ? result.reason : undefined;
+      return c.json({ ok: true, ran: false, reason, result });
+    }
     return c.json({ ok: true, result });
   } catch (err) {
     console.error('[crons] run error:', (err as Error).message);

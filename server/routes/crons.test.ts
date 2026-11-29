@@ -147,6 +147,32 @@ describe('cron routes', () => {
     expect(gatewayRpcCall).toHaveBeenCalledWith('cron.run', { id: 'job-123', mode: 'force' }, 60000);
   });
 
+  it('reports a Run the gateway skipped as ran: false with its reason', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    gatewayRpcCall.mockResolvedValue({ ok: true, ran: false, reason: 'already-running' });
+
+    const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
+    const data = await res.json() as { ok: boolean; ran?: boolean; reason?: string; result: { ran?: boolean } };
+
+    expect(res.status).toBe(200);
+    expect(data.ok).toBe(true);
+    expect(data.ran).toBe(false);
+    expect(data.reason).toBe('already-running');
+    expect(data.result.ran).toBe(false);
+  });
+
+  it('leaves ran off the response when the gateway enqueued the run', async () => {
+    const { app, gatewayRpcCall } = await buildApp();
+    gatewayRpcCall.mockResolvedValue({ ok: true, enqueued: true, runId: 'run-1' });
+
+    const res = await app.request('/api/crons/job-123/run', { method: 'POST' });
+    const data = await res.json() as Record<string, unknown>;
+
+    expect(data.ok).toBe(true);
+    expect('ran' in data).toBe(false);
+    expect('reason' in data).toBe(false);
+  });
+
   it('surfaces a cron.run failure as a 502', async () => {
     const { app, gatewayRpcCall } = await buildApp();
     gatewayRpcCall.mockRejectedValue(new Error('unknown cron job id: job-123'));

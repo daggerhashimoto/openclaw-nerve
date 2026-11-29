@@ -94,9 +94,9 @@ openclaw devices list
 openclaw devices approve <requestId>
 ```
 
-### Run now on a cron or an unassigned Kanban task fails with a tool error
+### An unassigned Kanban task fails with a tool error
 
-`gateway.tools.allow` is missing `sessions_spawn`, for example because an OpenClaw update reset the config.
+Nerve launches an unassigned Kanban task with the `sessions_spawn` HTTP tool, and `gateway.tools.allow` is missing it, for example because an OpenClaw update reset the config. The Crons tab's Run button does not use this tool.
 
 **Fix:** Re-run `npm run setup`, or add the entries and restart the gateway:
 

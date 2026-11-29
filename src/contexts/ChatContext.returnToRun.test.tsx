@@ -87,7 +87,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
           : room.inFlightRun;
         // The answer is the room as it stood when the read went out.
         const answer = {
-          messages: [...room.history],
+          messages: room.history.slice(-((params?.limit as number) || room.history.length)),
           ...(room.sessionInfo ? { sessionInfo: { ...room.sessionInfo } } : {}),
           ...(snapshot ? { inFlightRun: structuredClone(snapshot) } : {}),
         };
@@ -285,6 +285,38 @@ describe('ChatContext when coming back to a room mid-run', () => {
     await waitFor(() => expect(t.getChat().isGenerating).toBe(false), { timeout: 6_000 });
     await waitFor(() => expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs', 'Found it: the disk is full.']));
     expect(t.getChat().stream.html).toBe('');
+  });
+
+  it('a quiet run read keeps the transcript on screen when it shares no row with it', async () => {
+    const t = await setup(LINUS);
+    t.runGoing();
+    await t.goTo(MAIN);
+    await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+
+    // More rows than the short read holds land while no frame comes.
+    for (let i = 0; i < 12; i += 1) {
+      t.rooms[MAIN].history.push({ role: 'user', content: `Queued note ${i}`, timestamp: NOW + 100 + i, __openclaw: { id: `q${i}`, seq: 10 + i } });
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+    });
+
+    expect(t.getChat().isGenerating).toBe(true);
+    expect(t.getChat().messages[0]?.rawText).toBe('Check the logs');
+  });
+
+  it('a room read on hover with no run going still shows a run that started before it opened', async () => {
+    const t = await setup(LINUS);
+    // The hover read is still out when the room opens, and answers that nothing runs.
+    t.hold.reads = true;
+    t.getChat().prefetchHistory(MAIN);
+    await waitFor(() => expect(t.held).toHaveLength(1));
+    // Then a run starts, on a gateway that reports only the flag.
+    t.rooms[MAIN].sessionInfo = { hasActiveRun: true };
+    await t.goTo(MAIN);
+    await t.releaseReads();
+
+    await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
   });
 
   it('a restored run that no frame ever reaches comes down once a later read reports it over', async () => {

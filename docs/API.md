@@ -3460,15 +3460,11 @@ An agent rings the operator through the `call_operator` OpenClaw tool ([plugin](
   "createdAt": 1764360000000,
   "ringUntil": 1764360045000,
   "state": "ringing",
-  "updatedAt": 1764360000000,
-  "endedAt": 1764360012000,
-  "resolvedBy": "op_3f2a9c1e",
-  "seenAt": 1764360100000,
-  "dismissedAt": 1764360200000
+  "updatedAt": 1764360000000
 }
 ```
 
-`state` is `ringing`, `answered`, `declined`, `missed` (the window passed), `cancelled` (the agent hung up) or `expired` (it was ringing when Nerve stopped and the window passed meanwhile). `endedAt`, `resolvedBy`, `seenAt` and `dismissedAt` appear once set. `resolvedBy` is the `clientId` the operator window sent when it answered or declined, so a window can recognise its own action even if it never received the response. A request still ringing after its `ringUntil` is treated as `missed` the moment it is read or acted on, even if the ring timer has not fired yet.
+`state` is `ringing`, `answered`, `declined`, `missed` (the window passed), `cancelled` (the agent hung up) or `expired` (it was ringing when Nerve stopped and the window passed meanwhile). While a request rings it has none of `endedAt`, `resolvedBy`, `seenAt` and `dismissedAt`; each appears once set (an answered request adds, for example, `"endedAt": 1764360012000` and `"resolvedBy": "op_3f2a9c1e"`). `resolvedBy` is the `clientId` the operator window sent when it answered or declined, so a window can recognise its own action even if it never received the response. A request still ringing after its `ringUntil` is treated as `missed` the moment it is read or acted on, even if the ring timer has not fired yet.
 
 | Method | Path | Caller | Result |
 |--------|------|--------|--------|

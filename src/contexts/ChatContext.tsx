@@ -833,7 +833,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           const all = getAllMessages();
           const last = all[all.length - 1];
           if (!(last?.role === 'system' && last.rawText === errorText)) {
-            applyMessageWindow([...all, systemNotice(errorText)]);
+            applyMessageWindow([...all, { ...systemNotice(errorText), keepThroughRecovery: true }]);
           }
         }
 

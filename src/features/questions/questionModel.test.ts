@@ -155,6 +155,15 @@ describe('routing a composer message', () => {
     expect(perLine.drafts.tuna_identity).toEqual({ selected: [], freeText: 'No idea, a big one' });
   });
 
+  it('reads a keyed answer to a single question as its option', () => {
+    const single = prompt({ questions: [lifestyleRecord().questions[0]] });
+    const { drafts, filled } = routeTypedMessage(single, undefined, 0, '1: Evenings');
+    expect(filled).toEqual(['use_moment']);
+    expect(drafts.use_moment).toEqual({ selected: ['Evenings'], freeText: '' });
+    expect(routeTypedMessage(single, undefined, 0, 'After dinner, mostly').drafts.use_moment)
+      .toEqual({ selected: [], freeText: 'After dinner, mostly' });
+  });
+
   it('puts anything else into the current question', () => {
     const { drafts, filled } = routeTypedMessage(p, undefined, 1, 'I just want the weather really');
     expect(filled).toEqual(['glance_job']);

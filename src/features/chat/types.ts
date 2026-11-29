@@ -129,6 +129,11 @@ export interface ChatMsg {
   timestamp: Date;
   streaming?: boolean;
   collapsed?: boolean;
+  /**
+   * A notice only this screen holds (the gateway's reason a turn ended in an error): history
+   * never records it, so recovery merges put it back instead of dropping it.
+   */
+  keepThroughRecovery?: boolean;
   images?: MessageImage[];
   /** Local attachment metadata for upload mode summaries/debug rendering. */
   uploadAttachments?: UploadAttachmentDescriptor[];

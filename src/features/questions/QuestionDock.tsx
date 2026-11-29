@@ -229,6 +229,9 @@ export function QuestionDock({
           tabIndex={-1}
           aria-labelledby={headingId}
           aria-busy={busy || undefined}
+          // Escape inside the dock collapses it and never reaches the global shortcut that
+          // aborts the agent's run.
+          data-owns-escape=""
           onKeyDown={handleKeyDown}
           className="nerve-question-dock relative flex max-h-[min(60vh,32rem)] flex-col rounded-[4px] outline-none"
         >

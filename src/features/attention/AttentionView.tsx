@@ -57,7 +57,7 @@ import { useLater } from './useLater';
 import { LaterGroup, type LaterControl } from './LaterMenu';
 import { FoldRow } from './FoldRow';
 import { foldAction, foldRows, type Fold } from './folds';
-import { composeSinceLine, type SinceClause } from './sinceLine';
+import { AWAY_MS, composeSinceLine, type SinceClause } from './sinceLine';
 import type { SwipeConfig } from './SwipeRow';
 import { HandledList, ReceiptLine } from './Receipts';
 import { ShortcutsPanel } from './ShortcutsPanel';
@@ -240,6 +240,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [lastLook] = useState(() => readLastLook());
   // When this look began, for Since you looked: being away is judged once, not as the clock runs.
   const [lookStart] = useState(() => Date.now());
+  // Back from being away: the since-you-looked line will take the day slot once the board answers.
+  const awayAtOpen = lastLook !== null && lookStart - lastLook > AWAY_MS;
   // The window cron run history is read for; fixed for the page session so a tick does not re-read it.
   const [runWindow] = useState(() => lastLook ?? Date.now() - FIRST_RUN_WINDOW_MS);
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => readSeen());
@@ -1469,12 +1471,20 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // One board by light at the desk: the day, the facade, then the work column and the rail.
   const deskBoard = (today: TodayParts) => (
     <>
-      {/* The day paragraph's lines are kept whether it is loading, being written or gives way to
-          the since-you-looked line, so the facade and the lanes below never move between loads:
-          four at its measure, as two sentences of up to 45 words take three or four. A summary
-          that answered with nothing gives them back. */}
+      {/* The day slot keeps the paragraph's lines whether it is loading or being written, so the
+          facade and the lanes below never move between loads: four at its measure, as two
+          sentences of up to 45 words take three or four. The since-you-looked line takes only
+          its own lines, and while the board still loads for an operator back from being away
+          the slot holds that line's usual two; when it gives way, on the operator's own action,
+          the paragraph's four come back. A summary that answered with nothing gives them back. */}
       {(sinceEl || !today.noParagraph) && (
-        <div data-testid="attention-day-slot" className="min-h-[calc(4*1.625rem+1.25rem)] pb-5">
+        <div
+          data-testid="attention-day-slot"
+          className={cn(
+            'pb-5',
+            !sinceEl && (awayAtOpen && hideNew && !sinceDone ? 'min-h-[calc(2*1.625rem+1.25rem)]' : 'min-h-[calc(4*1.625rem+1.25rem)]'),
+          )}
+        >
           {sinceEl || today.paragraph}
         </div>
       )}

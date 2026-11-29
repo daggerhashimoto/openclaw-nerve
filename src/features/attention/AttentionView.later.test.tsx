@@ -608,6 +608,9 @@ describe('since you looked, as one line', () => {
     const line = screen.getByTestId('attention-since-line');
     expect(line).toHaveTextContent('Since 09:22: Forge sent 2 reviews, Rebuild the index started failing. Done');
     expect(screen.queryByTestId('day-paragraph')).toBeNull();
+    // The slot takes only the line's own height, not the paragraph's four lines.
+    expect(screen.getByTestId('attention-day-slot')).toContainElement(line);
+    expect(screen.getByTestId('attention-day-slot').className).not.toContain('min-h-');
 
     fireEvent.click(within(line).getByRole('button', { name: 'Forge sent 2 reviews' }));
     expect(plate()).toHaveClass('facade-hit');
@@ -619,6 +622,8 @@ describe('since you looked, as one line', () => {
     fireEvent.click(within(line).getByRole('button', { name: 'Done' }));
     expect(screen.queryByTestId('attention-since-line')).toBeNull();
     expect(screen.getByTestId('day-paragraph')).toBeInTheDocument();
+    // The paragraph's four lines come back with it.
+    expect(screen.getByTestId('attention-day-slot').className).toContain('min-h-[calc(4*1.625rem+1.25rem)]');
   });
 
   it('gives way once the operator acts on an item', async () => {

@@ -8,8 +8,8 @@ import { RATE_FLOOR, decayRateLevel, nextRateLevel } from '@/lib/tokenRate';
  * morphs and never cuts, set in a 14x14 slot (the pane's own 10x14 stays centred in it):
  *
  *   thinking   an 8x8 square that turns in quarter steps
- *   writing    a 6px pill, 10 to 14 wide, that stretches with the token rate
- *   tool       a narrow bar that fills over each call and pops when the next call starts
+ *   writing    a 6px pill, 10 to 14 wide, that stretches with the token rate and keeps a writing rhythm
+ *   tool       a narrow bar whose gauge keeps filling while a call runs, and pops when the next call starts
  *   otherwise  the 10x14 pane: Cantaloupe waits on you, red failed, family hue when off
  *
  * Width and height ride two springs (index.css, .pane-morph) and only transform and opacity move.

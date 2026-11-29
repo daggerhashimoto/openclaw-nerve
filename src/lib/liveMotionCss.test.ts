@@ -27,13 +27,26 @@ const keyframeNames = Array.from(css.matchAll(/@keyframes\s+((?:pane|meta-swap)-
 
 describe('the live pane stylesheet', () => {
   it('animates only transform and opacity, with filter only in the text swap', () => {
-    expect(keyframeNames).toEqual(expect.arrayContaining(['pane-turn', 'pane-fill', 'pane-pop-a', 'pane-pop-b', 'meta-swap-out', 'meta-swap-in']));
+    expect(keyframeNames).toEqual(expect.arrayContaining(['pane-turn', 'pane-fill', 'pane-write', 'pane-pop-a', 'pane-pop-b', 'meta-swap-out', 'meta-swap-in']));
     for (const name of keyframeNames) {
       const properties = Array.from(blockAfter(`@keyframes ${name}`).matchAll(/([a-z-]+)\s*:/g), (match) => match[1]);
       const allowed = name.startsWith('meta-swap') ? ['transform', 'opacity', 'filter'] : ['transform'];
       expect(properties.length, name).toBeGreaterThan(0);
       for (const property of properties) expect(allowed, `${name}: ${property}`).toContain(property);
     }
+  });
+
+  it('keeps thinking, writing and a tool call moving for as long as each lasts', () => {
+    expect(css).toMatch(/\.pane-morph\[data-activity="thinking"\] \.pane-turn \{[^}]*animation: pane-turn [^;]*infinite;/);
+    expect(css).toMatch(/\.pane-morph\[data-activity="streaming"\] \.pane-pop \{[^}]*animation: pane-write [^;]*infinite;/);
+    expect(css).toMatch(/\.pane-morph\[data-activity="tool"\] \.pane-fill \{[^}]*animation: pane-fill [^;]*infinite;/);
+    // The gauge's loop starts and ends on an empty track, so it repeats without a seam.
+    const fill = blockAfter('@keyframes pane-fill');
+    expect(fill).toMatch(/0% \{ transform: translateY\(100%\); \}/);
+    expect(fill).toMatch(/100% \{ transform: translateY\(-100%\); \}/);
+    // The writing rhythm only draws the pill in, so it never leaves its slot.
+    const write = blockAfter('@keyframes pane-write');
+    for (const [, scale] of write.matchAll(/scaleX\(([\d.]+)\)/g)) expect(Number(scale)).toBeLessThanOrEqual(1);
   });
 
   it('rides two springs, X at 340ms and Y at 440ms, as linear() easings', () => {

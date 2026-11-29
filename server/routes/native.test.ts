@@ -250,6 +250,19 @@ describe('native routes', () => {
     expect((await (await app.request('/api/native/devices')).json() as { devices: unknown[] }).devices).toEqual([]);
   });
 
+  it('needs no cookie when auth is off, so the app can register without one', async () => {
+    mockDeps({ enabled: true, auth: false });
+    const app = await buildApp(true);
+    const config = await app.request('/api/native/config');
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({ enabled: true });
+    const created = await post(app, '/api/native/devices', registration());
+    expect(created.status).toBe(201);
+    const { device } = await created.json() as { device: { id: string } };
+    const removed = await app.request(`/api/native/devices/${device.id}`, { method: 'DELETE' });
+    expect(await removed.json()).toEqual({ ok: true, removed: true });
+  });
+
   it('needs the operator session when auth is on', async () => {
     mockDeps({ enabled: true, auth: true });
     const app = await buildApp(true);

@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
         private const val EXTRA_PATH = "path"
         private const val EXTRA_TOKEN = "token"
         private const val TAILSCALE_PACKAGE = "com.tailscale.ipn"
+        private const val SIGN_IN_POLL_MS = 2_000L
+        private const val SIGN_IN_WATCH_MS = 10 * 60 * 1000L
 
         /** Only intents built in this process may open an app path (the activity is exported). */
         private val internalToken = UUID.randomUUID().toString()
@@ -100,6 +102,25 @@ class MainActivity : ComponentActivity() {
                 handler.removeCallbacks(endIfSilent)
                 handler.postDelayed(endIfSilent, 4_000)
             }
+        }
+    }
+
+    // ── Registration after login ─────────────────────────────────────
+    // Logging in doesn't load a page (the web app swaps views), so when
+    // registration reports "not signed in", watch the cookie jar for the session
+    // cookie the login sets, and register then.
+    private var signInCookie: String? = null
+    private var signInWatchUntil = 0L
+    private val signInWatch = object : Runnable {
+        override fun run() {
+            if (System.currentTimeMillis() > signInWatchUntil) return
+            val cookie = NerveApi.sessionCookie(origin)
+            if (cookie != null && cookie != signInCookie) {
+                signInWatchUntil = 0
+                refreshRegistration()
+                return
+            }
+            handler.postDelayed(this, SIGN_IN_POLL_MS)
         }
     }
     private val hangUpListener: () -> Unit = { handler.post { hangUp() } }
@@ -237,7 +258,7 @@ class MainActivity : ComponentActivity() {
             if (!NerveOrigin.isSameOrigin(origin, url)) return
             CookieManager.getInstance().flush()
             // Registers this phone after login, and refreshes it now and then.
-            PushRegistrar.refresh(this@MainActivity)
+            refreshRegistration()
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -330,6 +351,19 @@ class MainActivity : ComponentActivity() {
         OngoingCallService.stop(this)
     }
 
+    private fun refreshRegistration() {
+        PushRegistrar.refresh(this) { status ->
+            if (status == PushRegistrar.STATUS_NOT_SIGNED_IN) watchForSignIn()
+        }
+    }
+
+    private fun watchForSignIn() {
+        signInCookie = NerveApi.sessionCookie(origin)
+        signInWatchUntil = System.currentTimeMillis() + SIGN_IN_WATCH_MS
+        handler.removeCallbacks(signInWatch)
+        handler.postDelayed(signInWatch, SIGN_IN_POLL_MS)
+    }
+
     /** Hang up from the ongoing-call notification. */
     private fun hangUp() {
         if (!inCall) {
@@ -389,9 +423,14 @@ class MainActivity : ComponentActivity() {
             webView.resumeTimers()
             webView.onResume()
         }
+        if (signInWatchUntil > System.currentTimeMillis()) {
+            handler.removeCallbacks(signInWatch)
+            handler.post(signInWatch)
+        }
     }
 
     override fun onStop() {
+        handler.removeCallbacks(signInWatch)
         // Save battery in the background, except during a call.
         if (::webView.isInitialized && !webViewGone && !inCall) {
             webView.onPause()
@@ -406,6 +445,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(signInWatch)
         OngoingCallService.removeHangUpListener(hangUpListener)
         if (::webView.isInitialized) {
             endCall()

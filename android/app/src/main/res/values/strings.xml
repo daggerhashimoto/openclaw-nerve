@@ -57,14 +57,14 @@
     <string name="setup_unrestricted">Unrestricted</string>
     <string name="setup_optimized">Optimized</string>
     <string name="setup_push">Push</string>
-    <string name="setup_push_unknown">Not registered yet. Open Nerve and log in.</string>
+    <string name="setup_push_unknown">Not registered yet. Open Nerve (and log in, if it asks).</string>
     <string name="setup_push_registering">Registering…</string>
-    <string name="setup_push_register">Register again</string>
+    <string name="setup_push_register">Register</string>
     <string name="setup_test">Test</string>
     <string name="setup_test_server">Ring this phone (via Nerve)</string>
     <string name="setup_test_local">Ring locally</string>
     <string name="setup_test_hint">Lock the phone after tapping to see the full-screen ring.</string>
-    <string name="setup_test_not_registered">Register first: open Nerve and log in.</string>
+    <string name="setup_test_not_registered">Register first: open Nerve (and log in, if it asks).</string>
     <string name="setup_test_sending">Sending a test call through Nerve…</string>
     <string name="setup_test_sent">Sent. The phone should ring within a few seconds.</string>
     <string name="setup_test_failed">Test failed: %1$s</string>

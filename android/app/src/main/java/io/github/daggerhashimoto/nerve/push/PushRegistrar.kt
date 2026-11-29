@@ -14,16 +14,21 @@ import org.json.JSONObject
 /**
  * Registers this phone with Nerve for call pushes:
  *
- * 1. `GET /api/native/config` (session cookie) → Firebase client settings;
+ * 1. `GET /api/native/config` → Firebase client settings;
  * 2. start Firebase in code with them, get the FCM token;
  * 3. `POST /api/native/devices` with the token and this install's payload key.
  *
+ * Requests carry the WebView's session cookie when there is one. With
+ * `NERVE_AUTH=false` Nerve needs none, so registration doesn't wait for a
+ * cookie; with auth on, Nerve answers 401 and the status says to log in.
+ *
  * Runs on every Nerve page load (throttled), on token rotation, and from the
- * setup screen. All entry points are main-thread.
+ * setup screen. Unregister is remembered: only the setup screen's Register
+ * starts registering again. All entry points are main-thread.
  */
 object PushRegistrar {
-    private const val REREGISTER_AFTER_MS = 24 * 60 * 60 * 1000L
-    private const val MIN_ATTEMPT_GAP_MS = 5 * 60 * 1000L
+    const val STATUS_NOT_SIGNED_IN = "Not signed in. Open Nerve and log in."
+    private const val STATUS_OPTED_OUT = "Unregistered. This phone won't ring for calls. Tap Register to turn calls back on."
 
     private fun options(settings: FirebaseSettings): FirebaseOptions = FirebaseOptions.Builder()
         .setProjectId(settings.projectId)
@@ -62,30 +67,47 @@ object PushRegistrar {
     }
 
     /**
-     * Make sure this phone is registered. Without [force], skips work done in
-     * the last few minutes and re-sends an unchanged registration only daily.
+     * Make sure this phone is registered, unless the operator unregistered it.
+     * Without [force], skips work done in the last few minutes and re-sends an
+     * unchanged registration only daily. Token rotation passes [force].
      */
-    fun refresh(context: Context, force: Boolean = false, done: ((String) -> Unit)? = null) {
+    fun refresh(context: Context, force: Boolean = false, done: ((String) -> Unit)? = null) =
+        start(context, force = force, explicit = false, done = done)
+
+    /** The setup screen's Register: clears an earlier Unregister and registers now. */
+    fun registerNow(context: Context, done: (String) -> Unit) {
+        Prefs(context).pushOptedOut = false
+        start(context, force = true, explicit = true, done = done)
+    }
+
+    private fun start(context: Context, force: Boolean, explicit: Boolean, done: ((String) -> Unit)?) {
         val app = context.applicationContext
         val prefs = Prefs(app)
         val origin = prefs.origin ?: return report(prefs, "Set the Nerve URL first.", done)
         val now = System.currentTimeMillis()
-        if (!force && now - prefs.lastRegistrationAttempt < MIN_ATTEMPT_GAP_MS) {
-            done?.invoke(prefs.pushStatus.orEmpty())
-            return
-        }
-        prefs.lastRegistrationAttempt = now
-        if (NerveApi.sessionCookie(origin) == null) {
-            return report(prefs, "Not signed in. Open Nerve and log in.", done)
+        when (RegistrationRules.start(prefs.pushOptedOut, explicit, force, prefs.lastRegistrationAttempt, now)) {
+            RegistrationRules.Start.OPTED_OUT -> {
+                retryUnregister(app, origin)
+                return report(prefs, STATUS_OPTED_OUT, done)
+            }
+            RegistrationRules.Start.THROTTLED -> {
+                done?.invoke(prefs.pushStatus.orEmpty())
+                return
+            }
+            RegistrationRules.Start.RUN -> Unit
         }
 
         NerveApi.async(origin, "GET", "/api/native/config") { result ->
+            if (!RegistrationRules.isCurrent(origin, prefs.origin)) return@async stale(prefs, done)
             val res = result.getOrElse {
                 return@async report(prefs, "Can't reach Nerve (${it.message}). Is Tailscale on?", done)
             }
+            // Not throttled: the login page loads this, and the login comes next.
+            if (RegistrationRules.needsSignIn(res.code)) return@async report(prefs, STATUS_NOT_SIGNED_IN, done)
+            // Nerve accepted the session (or runs without auth): automatic attempts wait from here.
+            prefs.lastRegistrationAttempt = System.currentTimeMillis()
             val body = res.body
             when {
-                res.code == 401 -> report(prefs, "Not signed in. Open Nerve and log in.", done)
                 res.code == 404 -> report(prefs, "This Nerve has no native call support yet. Update Nerve.", done)
                 !res.ok || body == null -> report(prefs, "Nerve said: ${res.error}", done)
                 !body.optBoolean("enabled") -> report(
@@ -115,6 +137,7 @@ object PushRegistrar {
     private fun fetchTokenAndRegister(app: Context, origin: String, force: Boolean, done: ((String) -> Unit)?) {
         val prefs = Prefs(app)
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (!RegistrationRules.isCurrent(origin, prefs.origin)) return@addOnCompleteListener stale(prefs, done)
             // `task.result` throws on a failed task, so check success first.
             val token = if (task.isSuccessful) task.result else null
             if (token.isNullOrBlank()) {
@@ -125,6 +148,7 @@ object PushRegistrar {
                 )
             }
             prefs.fcmToken = token
+            if (prefs.pushOptedOut) return@addOnCompleteListener report(prefs, STATUS_OPTED_OUT, done)
             register(app, origin, token, force, done)
         }
     }
@@ -133,9 +157,7 @@ object PushRegistrar {
         val prefs = Prefs(app)
         val now = System.currentTimeMillis()
         val fingerprint = listOf(origin, token, prefs.installationId, BuildConfig.VERSION_NAME).joinToString("|")
-        if (!force && prefs.deviceId != null && fingerprint == prefs.registeredFingerprint &&
-            now - prefs.registeredAt < REREGISTER_AFTER_MS
-        ) {
+        if (RegistrationRules.isFresh(force, prefs.deviceId, fingerprint, prefs.registeredFingerprint, prefs.registeredAt, now)) {
             return report(prefs, registeredStatus(), done)
         }
 
@@ -148,6 +170,8 @@ object PushRegistrar {
             .put("name", deviceName())
             .put("appVersion", BuildConfig.VERSION_NAME)
         NerveApi.async(origin, "POST", "/api/native/devices", body) { result ->
+            // The operator switched servers meanwhile: this registration belongs to the old one.
+            if (!RegistrationRules.isCurrent(origin, prefs.origin)) return@async stale(prefs, done)
             val res = result.getOrElse {
                 return@async report(prefs, "Can't reach Nerve (${it.message}). Is Tailscale on?", done)
             }
@@ -158,28 +182,83 @@ object PushRegistrar {
             prefs.deviceId = id
             prefs.registeredFingerprint = fingerprint
             prefs.registeredAt = System.currentTimeMillis()
+            if (prefs.pushOptedOut) {
+                // Unregister was tapped while this registration was in flight.
+                retryUnregister(app, origin)
+                return@async report(prefs, STATUS_OPTED_OUT, done)
+            }
             report(prefs, registeredStatus(), done)
         }
     }
 
-    /** Remove this phone from Nerve; calls stop ringing it. */
+    /**
+     * Remove this phone from Nerve; calls stop ringing it. The choice is kept
+     * even if Nerve can't be reached: the phone ignores calls, and the next
+     * page load tells Nerve again.
+     */
     fun unregister(context: Context, done: (String) -> Unit) {
         val prefs = Prefs(context)
+        prefs.pushOptedOut = true
         val origin = prefs.origin
         val id = prefs.deviceId
         if (origin == null || id == null) {
             prefs.clearRegistration()
-            return report(prefs, "Not registered.", done)
+            return report(prefs, STATUS_OPTED_OUT, done)
         }
         NerveApi.async(origin, "DELETE", "/api/native/devices/$id") { result ->
+            if (!RegistrationRules.isCurrent(origin, prefs.origin)) return@async stale(prefs, done)
             val res = result.getOrNull()
             if (res?.ok == true) {
-                prefs.clearRegistration()
-                report(prefs, "Unregistered. This phone won't ring for calls.", done)
+                if (prefs.deviceId == id) prefs.clearRegistration()
+                report(prefs, STATUS_OPTED_OUT, done)
             } else {
-                report(prefs, "Could not unregister: ${res?.error ?: result.exceptionOrNull()?.message}", done)
+                report(
+                    prefs,
+                    "Unregistered here, but Nerve wasn't told (${res?.error ?: result.exceptionOrNull()?.message}). " +
+                        "This phone ignores calls; Nerve is told the next time the app opens.",
+                    done,
+                )
             }
         }
+    }
+
+    /** Opted out but Nerve may still have the device (an earlier DELETE failed): tell it again. */
+    private fun retryUnregister(app: Context, origin: String) {
+        val prefs = Prefs(app)
+        val id = prefs.deviceId ?: return
+        NerveApi.async(origin, "DELETE", "/api/native/devices/$id") { result ->
+            if (!RegistrationRules.isCurrent(origin, prefs.origin)) return@async
+            if (result.getOrNull()?.ok == true && prefs.pushOptedOut && prefs.deviceId == id) prefs.clearRegistration()
+        }
+    }
+
+    /**
+     * The Nerve URL changed. Forget the registration with the old server and
+     * tell it so (best effort, with that server's own cookie), and start over
+     * with a new payload key, so pushes the old server still sends can't be
+     * opened. An Unregister stays in force.
+     */
+    fun switchOrigin(context: Context, newOrigin: String) {
+        val prefs = Prefs(context)
+        val oldOrigin = prefs.origin
+        if (oldOrigin == newOrigin) return
+        val oldId = prefs.deviceId
+        prefs.origin = newOrigin
+        prefs.clearRegistration()
+        prefs.rotatePayloadKey()
+        prefs.lastRegistrationAttempt = 0
+        prefs.pushStatus = null
+        if (oldOrigin != null && oldId != null) {
+            NerveApi.async(oldOrigin, "DELETE", "/api/native/devices/$oldId") { _ ->
+                // Best effort: if the old server can't be reached it keeps a device whose
+                // pushes this phone can no longer open, and drops it when FCM rejects the token.
+            }
+        }
+    }
+
+    /** A late answer for an origin that is no longer configured: change nothing. */
+    private fun stale(prefs: Prefs, done: ((String) -> Unit)?) {
+        done?.invoke(prefs.pushStatus.orEmpty())
     }
 
     private fun registeredStatus() = "Registered. Calls ring this phone."

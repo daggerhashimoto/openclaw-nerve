@@ -46,6 +46,23 @@ class Prefs(context: Context) {
 
     val payloadKeyBase64: String get() = Base64.getEncoder().encodeToString(payloadKey)
 
+    /**
+     * Replace the payload key, for a new Nerve server. Pushes the old server
+     * still sends are sealed with the old key and no longer open.
+     */
+    @Synchronized
+    fun rotatePayloadKey() {
+        prefs.edit(commit = true) { putString("payload_key", Base64.getEncoder().encodeToString(PayloadCrypto.newKey())) }
+    }
+
+    /**
+     * The operator tapped Unregister. Page loads and token rotation don't
+     * register again, and calls don't ring; only an explicit Register clears it.
+     */
+    var pushOptedOut: Boolean
+        get() = prefs.getBoolean("push_opted_out", false)
+        set(value) = prefs.edit(commit = true) { putBoolean("push_opted_out", value) }
+
     /** The id Nerve assigned at registration (`dev_…`). */
     var deviceId: String?
         get() = prefs.getString("device_id", null)

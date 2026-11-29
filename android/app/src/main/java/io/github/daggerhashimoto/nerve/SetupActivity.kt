@@ -73,7 +73,7 @@ class SetupActivity : ComponentActivity() {
         }
         findViewById<Button>(R.id.setup_push_action).setOnClickListener {
             setPushStatus(getString(R.string.setup_push_registering))
-            PushRegistrar.refresh(this, force = true) { refresh() }
+            PushRegistrar.registerNow(this) { refresh() }
         }
         findViewById<Button>(R.id.setup_test_server).setOnClickListener { testViaNerve() }
         findViewById<Button>(R.id.setup_test_local).setOnClickListener { testLocally() }
@@ -95,11 +95,8 @@ class SetupActivity : ComponentActivity() {
             status.setText(R.string.setup_url_invalid)
             return
         }
-        if (origin != prefs.origin) {
-            prefs.origin = origin
-            prefs.clearRegistration()
-            prefs.lastRegistrationAttempt = 0
-        }
+        // A new server: drop the old registration there and start over with a new payload key.
+        if (origin != prefs.origin) PushRegistrar.switchOrigin(this, origin)
         findViewById<EditText>(R.id.setup_url).setText(origin)
         status.text = getString(R.string.setup_url_saved)
         openNerve()
@@ -140,6 +137,7 @@ class SetupActivity : ComponentActivity() {
         }
         setPushStatus(getString(R.string.setup_test_sending))
         NerveApi.async(origin, "POST", "/api/native/devices/$id/test") { result ->
+            if (prefs.origin != origin) return@async
             val res = result.getOrNull()
             setPushStatus(
                 when {
@@ -148,7 +146,7 @@ class SetupActivity : ComponentActivity() {
                     else -> getString(R.string.setup_test_failed, res.error)
                 },
             )
-            if (res?.body?.optBoolean("removed") == true) prefs.clearRegistration()
+            if (res?.body?.optBoolean("removed") == true && prefs.deviceId == id) prefs.clearRegistration()
         }
     }
 

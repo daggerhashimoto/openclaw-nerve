@@ -646,6 +646,8 @@ export class KanbanStore {
         title: input.title,
         description: input.description,
         status: targetStatus,
+        // A card made straight into done was finished now, so Today can place it.
+        ...(targetStatus === 'done' ? { completedAt: now } : {}),
         priority: input.priority ?? data.config.defaults.priority,
         createdBy: input.createdBy,
         createdAt: now,
@@ -1344,6 +1346,7 @@ export class KanbanStore {
       title,
       description: payload.description as string | undefined,
       status: targetStatus,
+      ...(targetStatus === 'done' ? { completedAt: now } : {}),
       priority: (payload.priority as TaskPriority) ?? data.config.defaults.priority,
       createdBy: proposedBy,
       createdAt: now,

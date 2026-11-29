@@ -1511,6 +1511,13 @@ describe('completedAt', () => {
     expect(reopened.completedAt).toBeUndefined();
   });
 
+  it('is stamped on a task created straight into done, and only then', async () => {
+    const done = await createSampleTask({ title: 'Logged work', status: 'done' });
+    expect(typeof done.completedAt).toBe('number');
+    const todo = await createSampleTask({ title: 'Still to do', status: 'todo' });
+    expect(todo.completedAt).toBeUndefined();
+  });
+
   it('is stamped on approve', async () => {
     const task = await createSampleTask({ title: 'Review me', status: 'review' });
     const approved = await store.approveTask(task.id);

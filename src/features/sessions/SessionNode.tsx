@@ -31,6 +31,8 @@ interface SessionNodeProps {
   isCron: boolean;
   isCronRun: boolean;
   isUnread: boolean;
+  /** The agent waits on an ask_user answer: the row says so even while the run is open. */
+  isAwaitingAnswer?: boolean;
   /** The operator pinned this row to the top of its siblings (pinnedSessions.ts). */
   isPinned?: boolean;
   isRenaming: boolean;
@@ -79,6 +81,7 @@ function arePropsEqual(prev: SessionNodeProps, next: SessionNodeProps): boolean 
     prev.isCron === next.isCron &&
     prev.isCronRun === next.isCronRun &&
     prev.isUnread === next.isUnread &&
+    prev.isAwaitingAnswer === next.isAwaitingAnswer &&
     prev.isPinned === next.isPinned &&
     prev.isRenaming === next.isRenaming &&
     prev.renameValue === next.renameValue &&
@@ -109,6 +112,7 @@ export const SessionNode = memo(function SessionNode({
   isCron,
   isCronRun,
   isUnread,
+  isAwaitingAnswer = false,
   isPinned = false,
   isRenaming,
   renameValue,
@@ -303,8 +307,8 @@ export const SessionNode = memo(function SessionNode({
 
   // One pane per row. Granular status is authoritative for agent rows; cron rows follow the running flag.
   const paneState = (isCron || isCronRun)
-    ? paneStateFor({ running, unread: isUnread })
-    : getSessionPaneState({ running, unread: isUnread, granularStatus });
+    ? paneStateFor({ running, unread: isUnread, awaiting: isAwaitingAnswer })
+    : getSessionPaneState({ running, unread: isUnread, granularStatus, awaiting: isAwaitingAnswer });
   const isLive = paneState === 'live';
 
   // Secondary meta: what the agent is doing while live, otherwise the kind of session or its model
@@ -448,6 +452,7 @@ export const SessionNode = memo(function SessionNode({
               paneState === 'operator' && 'text-operator-text',
               paneState === 'error' && 'text-destructive',
             )}
+            title={isAwaitingAnswer && paneState === 'operator' ? 'A question is waiting on you' : undefined}
           >
             {stateText}
           </span>

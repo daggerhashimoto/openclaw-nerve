@@ -1,6 +1,6 @@
 /** Tests for the call screen's phone feel: ringback, "picked up", incoming calls. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { initialVoiceCallState, type VoiceCallState } from './callMachine';
 import type { UseVoiceCallResult, VoiceCallTarget } from './useVoiceCall';
 
@@ -19,6 +19,7 @@ vi.mock('@/features/calls/tones', async (importOriginal) => ({
 }));
 
 const { VoiceCallOverlay } = await import('./VoiceCallOverlay');
+const { IncomingCallSheet } = await import('@/features/calls/IncomingCallSheet');
 const { PICKED_UP_MS, statusLabel } = await import('./callStatus');
 
 const TARGET: VoiceCallTarget = { sessionKey: 'agent:linus:main', agentId: 'linus', agentName: 'Linus', agentHue: '#7aa2f7' };
@@ -85,6 +86,45 @@ describe('VoiceCallOverlay call feel', () => {
     setState({ phase: 'error', error: { code: 'connection_failed', message: 'nope' } });
     rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
     expect(ringback.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('silences a ringing incoming call on the first Escape and ends the active call on the second', () => {
+    setState({ phase: 'connected', startedAt: Date.now() });
+    render(
+      <>
+        <VoiceCallOverlay target={TARGET} onClose={vi.fn()} />
+        <IncomingCallSheet
+          view={{
+            request: {
+              id: 'call_AbCdEf123456',
+              agentId: 'tess',
+              sessionKey: 'agent:tess:main',
+              reason: 'Need a decision',
+              urgency: 'normal',
+              createdAt: Date.now(),
+              ringUntil: Date.now() + 45_000,
+              state: 'ringing',
+              updatedAt: Date.now(),
+            },
+            pending: null,
+            notice: null,
+          }}
+          agentName="Tess"
+          agentHue="#e0af68"
+          onAnswer={vi.fn()}
+          onDecline={vi.fn()}
+        />
+      </>,
+    );
+    const { end } = hookState.current;
+    expect(ringback.start).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(ringback.stop).toHaveBeenCalledTimes(1);
+    expect(end).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(end).toHaveBeenCalledTimes(1);
   });
 
   it('skips ringback and "picked up" for an answered agent call', () => {

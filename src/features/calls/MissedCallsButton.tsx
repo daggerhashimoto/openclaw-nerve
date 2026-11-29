@@ -20,6 +20,11 @@ export interface MissedCallsButtonProps {
   onOpen: () => void;
   onCallBack: (request: CallRequest) => void;
   onDismiss: (id: string) => void;
+  /**
+   * Tells the parent whether the panel is showing. While it is, Escape closes
+   * it, so the parent should leave Escape to the panel (see App's shortcuts).
+   */
+  onOpenChange?: (open: boolean) => void;
   now?: () => number;
 }
 
@@ -30,6 +35,7 @@ export function MissedCallsButton({
   onOpen,
   onCallBack,
   onDismiss,
+  onOpenChange,
   now = Date.now,
 }: MissedCallsButtonProps) {
   const [open, setOpen] = useState(false);
@@ -55,6 +61,15 @@ export function MissedCallsButton({
   // reopen on its own, without marking anything seen, when the next one arrives.
   if (open && missed.length === 0) setOpen(false);
   const visible = open && missed.length > 0;
+
+  const onOpenChangeRef = useRef(onOpenChange);
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
+  useEffect(() => {
+    onOpenChangeRef.current?.(visible);
+  }, [visible]);
+  useEffect(() => () => onOpenChangeRef.current?.(false), []);
 
   if (missed.length === 0) return null;
 

@@ -16,6 +16,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, BellOff, Loader2, Phone, PhoneOff } from 'lucide-react';
+import { localRingMs } from './ringWindow';
 import { createTonePlayer, RINGTONE, startRingVibration } from './tones';
 import type { IncomingCallView } from './useIncomingCalls';
 
@@ -27,17 +28,45 @@ export interface IncomingCallSheetProps {
   onDecline: () => void;
 }
 
+/**
+ * Modal dialogs: those that announce `aria-modal`, and Radix dialogs, which trap
+ * focus with focus events but do not set it, so they are matched by content slot.
+ */
+const MODAL_DIALOG = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
+
+function insideModalDialog(node: EventTarget | null): boolean {
+  return node instanceof Element && node.closest(MODAL_DIALOG) !== null;
+}
+
 export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecline }: IncomingCallSheetProps) {
   const { request, pending, notice } = view;
   const [silencedId, setSilencedId] = useState<string | null>(null);
+  const [expiredId, setExpiredId] = useState<string | null>(null);
+  // Mirrors `silencedId` so a second Escape in the same tick sees the first.
+  const silencedRef = useRef<string | null>(null);
   const titleId = useId();
   const reasonId = useId();
   const isRinging = request.state === 'ringing' && !notice;
-  const shouldRing = isRinging && !pending && silencedId !== request.id;
+  const shouldRing = isRinging && !pending && silencedId !== request.id && expiredId !== request.id;
   const critical = request.urgency === 'critical';
   const initial = agentName.trim().charAt(0).toUpperCase() || 'A';
   const player = useMemo(() => createTonePlayer(RINGTONE), []);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const silence = () => {
+    silencedRef.current = request.id;
+    setSilencedId(request.id);
+  };
+
+  // The server ends the ring at `ringUntil` and says so over SSE, but with the
+  // stream down nothing would stop the ringtone: stop it locally at the deadline
+  // (see localRingMs for a device clock that disagrees with the server's).
+  const { id: requestId, createdAt, ringUntil } = request;
+  useEffect(() => {
+    if (!isRinging) return;
+    const timer = setTimeout(() => setExpiredId(requestId), localRingMs({ createdAt, ringUntil }, Date.now()));
+    return () => clearTimeout(timer);
+  }, [isRinging, requestId, createdAt, ringUntil]);
 
   useEffect(() => {
     if (!shouldRing) return;
@@ -51,30 +80,48 @@ export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecli
 
   // Escape silences the ringer without declining, like a phone's side button.
   // Capture phase, so a shortcut or dialog that handles Escape first cannot swallow it.
+  // The press that silences a ringing call is used up: it does not also reach
+  // handlers below (a call screen would end the active call on the same key).
+  // Once the ringer is quiet, Escape passes through to them again.
   useEffect(() => {
     if (!isRinging) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSilencedId(request.id);
+      if (event.key !== 'Escape') return;
+      const ringing = !pending && silencedRef.current !== request.id && expiredId !== request.id;
+      silencedRef.current = request.id;
+      setSilencedId(request.id);
+      if (ringing) event.stopPropagation();
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [isRinging, request.id]);
+  }, [expiredId, isRinging, pending, request.id]);
 
   // A modal dialog traps focus: it listens for focus moving outside itself and
   // sends it back. Focus entering or leaving this sheet is not a reason to do
   // that, so hide those events from the dialog (window capture runs before the
   // document-level listeners that implement the trap). Focus moving anywhere
   // else is still trapped.
+  //
+  // Only focus moves that touch a modal dialog are hidden. Hiding the others
+  // would also hide them from React: the element losing focus never sees its
+  // `onBlur`, so an inline rename left open stays open when Answer is clicked.
   useEffect(() => {
-    const involvesSheet = (event: FocusEvent) => {
-      const root = rootRef.current;
-      if (!root) return false;
-      const { target, relatedTarget } = event;
-      return (target instanceof Node && root.contains(target))
-        || (relatedTarget instanceof Node && root.contains(relatedTarget));
-    };
     const onFocusChange = (event: FocusEvent) => {
-      if (involvesSheet(event)) event.stopPropagation();
+      const root = rootRef.current;
+      if (!root) return;
+      const { target, relatedTarget } = event;
+      const targetInSheet = target instanceof Node && root.contains(target);
+      const relatedInSheet = relatedTarget instanceof Node && root.contains(relatedTarget);
+      if (!targetInSheet && !relatedInSheet) return;
+      // The other side of the move: what focus came from or went to.
+      const other = targetInSheet ? relatedTarget : target;
+      const otherInSheet = other instanceof Node && root.contains(other);
+      if (!(other instanceof Node) || otherInSheet) {
+        // Within the sheet, or from/to nowhere: only an open dialog would pull focus back.
+        if (document.querySelector(MODAL_DIALOG)) event.stopPropagation();
+      } else if (insideModalDialog(other)) {
+        event.stopPropagation();
+      }
     };
     window.addEventListener('focusin', onFocusChange, { capture: true });
     window.addEventListener('focusout', onFocusChange, { capture: true });
@@ -139,7 +186,7 @@ export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecli
           {isRinging && !pending ? (
             <button
               type="button"
-              onClick={() => setSilencedId(request.id)}
+              onClick={silence}
               disabled={silencedId === request.id}
               className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-40"
               aria-label="Silence ringer"

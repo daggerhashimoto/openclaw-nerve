@@ -1,6 +1,6 @@
 /** Tests for the incoming call sheet: states, actions, ringtone and vibration. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { IncomingCallSheet } from './IncomingCallSheet';
 import type { IncomingCallView } from './useIncomingCalls';
@@ -23,7 +23,8 @@ const REQUEST: CallRequest = {
   reason: 'The deploy is blocked on your go/no-go.',
   urgency: 'normal',
   createdAt: 1,
-  ringUntil: 45_001,
+  // The ring window closes long after any test finishes; tests that need the deadline set their own.
+  ringUntil: Date.now() + 10 * 60_000,
   state: 'ringing',
   updatedAt: 1,
 };
@@ -111,6 +112,45 @@ describe('IncomingCallSheet', () => {
     expect(player.stop).toHaveBeenCalledTimes(1);
   });
 
+  it('silences on the first Escape and lets the second reach handlers below it', () => {
+    // Like the call screen: a bubble-phase Escape listener that ends an active call.
+    const endCall = vi.fn();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') endCall();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    try {
+      renderSheet(view());
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(player.stop).toHaveBeenCalledTimes(1);
+      expect(endCall).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(endCall).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', onKeyDown);
+    }
+  });
+
+  it('does not take Escape while an answer is in flight or once the call is no longer ringing', () => {
+    const endCall = vi.fn();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') endCall();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    try {
+      const { rerender } = renderSheet(view({ pending: 'answer' }));
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(endCall).toHaveBeenCalledTimes(1);
+
+      rerender(view({ notice: 'Missed call' }, { state: 'missed' }));
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(endCall).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener('keydown', onKeyDown);
+    }
+  });
+
   it('silences on Escape even when another handler stops the event first', () => {
     // Like the app's global shortcuts: capture phase, stops propagation.
     const swallow = (event: KeyboardEvent) => event.stopPropagation();
@@ -122,6 +162,79 @@ describe('IncomingCallSheet', () => {
     } finally {
       document.removeEventListener('keydown', swallow, { capture: true });
     }
+  });
+
+  describe('focus moving into the sheet', () => {
+    it('lets the element losing focus see its blur, so an inline rename commits', () => {
+      const onBlur = vi.fn();
+      const onFocusOut = vi.fn();
+      document.addEventListener('focusout', onFocusOut);
+      try {
+        render(
+          <>
+            <input aria-label="Rename" onBlur={onBlur} />
+            <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+          </>,
+        );
+        const rename = screen.getByLabelText('Rename');
+        rename.focus();
+        expect(document.activeElement).toBe(rename);
+
+        // What a click on Answer, Decline or Silence does in Chrome.
+        screen.getByTestId('incoming-call-answer').focus();
+        expect(onBlur).toHaveBeenCalledTimes(1);
+        expect(onFocusOut).toHaveBeenCalledTimes(1);
+
+        rename.focus();
+        screen.getByTestId('incoming-call-silence').focus();
+        rename.focus();
+        screen.getByTestId('incoming-call-decline').focus();
+        expect(onBlur).toHaveBeenCalledTimes(3);
+      } finally {
+        document.removeEventListener('focusout', onFocusOut);
+      }
+    });
+
+    it('hides focus moves from a modal dialog, but not from anything outside it', () => {
+      // A document-level focus trap, like the one a modal dialog installs.
+      const seen: Array<{ type: string; target: string }> = [];
+      const trap = (event: FocusEvent) => {
+        const target = event.target as HTMLElement;
+        seen.push({ type: event.type, target: target.getAttribute('data-testid') ?? target.textContent ?? '' });
+      };
+      document.addEventListener('focusin', trap);
+      document.addEventListener('focusout', trap);
+      try {
+        render(
+          <>
+            <button type="button">Outside</button>
+            <div role="dialog" aria-modal="true" aria-label="Settings">
+              <button type="button">Inside</button>
+            </div>
+            <IncomingCallSheet view={view()} agentName="Linus" agentHue="#7aa2f7" onAnswer={vi.fn()} onDecline={vi.fn()} />
+          </>,
+        );
+        const answer = screen.getByTestId('incoming-call-answer');
+        const decline = screen.getByTestId('incoming-call-decline');
+
+        screen.getByText('Inside').focus();
+        seen.length = 0;
+        answer.focus();
+        // Leaving the dialog for the sheet is hidden from the dialog's trap.
+        expect(seen).toEqual([]);
+        decline.focus();
+        expect(seen).toEqual([]);
+
+        screen.getByText('Outside').focus();
+        seen.length = 0;
+        answer.focus();
+        // Leaving a plain element for the sheet is an ordinary focus move.
+        expect(seen.map((entry) => entry.type)).toEqual(['focusout', 'focusin']);
+      } finally {
+        document.removeEventListener('focusin', trap);
+        document.removeEventListener('focusout', trap);
+      }
+    });
   });
 
   describe('over an open modal dialog', () => {
@@ -203,6 +316,48 @@ describe('IncomingCallSheet', () => {
       expect(screen.getByRole('dialog', { name: 'Unsaved edits' })).toBeInTheDocument();
       expect(screen.getByRole('alertdialog', { name: 'Linus' })).toBeInTheDocument();
       expect(screen.getByTestId('incoming-call-answer').closest('[aria-hidden="true"]')).toBeNull();
+    });
+  });
+
+  describe('ring deadline', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('stops ringing at ringUntil without any update from the server', () => {
+      vi.useFakeTimers({ now: 100_000 });
+      renderSheet(view({}, { createdAt: 100_000, ringUntil: 145_000 }));
+      expect(player.start).toHaveBeenCalledTimes(1);
+      expect(player.stop).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(44_999);
+      });
+      expect(player.stop).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(player.stop).toHaveBeenCalledTimes(1);
+      expect(stopVibration).toHaveBeenCalledTimes(1);
+      // The server still decides how the call ended: the buttons stay until it says so.
+      expect(screen.getByTestId('incoming-call-answer')).toBeEnabled();
+    });
+
+    it('still rings a call whose deadline has passed on a device clock that runs ahead', () => {
+      // The server shows the call as ringing, so its window is open; the device clock is 10 s ahead.
+      vi.useFakeTimers({ now: 100_000 });
+      renderSheet(view({}, { createdAt: 45_000, ringUntil: 90_000 }));
+      act(() => {
+        vi.advanceTimersByTime(44_999);
+      });
+      expect(player.start).toHaveBeenCalledTimes(1);
+      expect(player.stop).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(player.stop).toHaveBeenCalledTimes(1);
     });
   });
 

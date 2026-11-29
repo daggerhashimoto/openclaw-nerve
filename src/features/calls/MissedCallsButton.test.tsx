@@ -69,6 +69,35 @@ describe('MissedCallsButton', () => {
     expect(props.onCallBack).toHaveBeenCalledWith(list[0]);
     expect(screen.queryByTestId('missed-calls-panel')).not.toBeInTheDocument();
   });
+
+  it('reports whether the panel is showing, and closes on Escape', () => {
+    const onOpenChange = vi.fn();
+    const { unmount } = render(
+      <MissedCallsButton
+        missed={[missed('call_one1234567')]}
+        unseenMissed={0}
+        describeAgent={describeAgent}
+        now={() => NOW}
+        onOpen={vi.fn()}
+        onCallBack={vi.fn()}
+        onDismiss={vi.fn()}
+        onOpenChange={onOpenChange}
+      />,
+    );
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(screen.getByTestId('missed-calls-button'));
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('missed-calls-panel')).not.toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(screen.getByTestId('missed-calls-button'));
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    unmount();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
 });
 
 describe('formatCallTime', () => {

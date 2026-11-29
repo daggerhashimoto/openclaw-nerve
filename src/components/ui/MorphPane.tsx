@@ -20,7 +20,7 @@ interface MorphPaneProps {
   state: PaneState;
   /** What the work is while the pane is live; null keeps the plain pane (cron rows have no granular status). */
   activity: PaneActivity | null;
-  /** Tool calls started in this run; a change while a tool runs restarts the gauge and pops the bar. */
+  /** Tool calls started in this run, carried through the results and text between calls; each new call restarts the gauge, and every call after the first pops the bar. */
   toolSeq?: number;
   /** The session's token total, from which the pill's stretch is read while it writes. */
   tokens: number;
@@ -39,17 +39,19 @@ export function MorphPane({ state, activity, toolSeq, tokens, label, hue }: Morp
   const shown = state === 'live' ? activity : null;
   const writing = shown === 'streaming';
 
-  // The gauge restarts on every call; the bar pops on a call that follows another (never on entering).
+  // The gauge restarts on every call; the bar pops on a call that follows an earlier one in the same run,
+  // also when a result or some text came between (never on a run's first call, nor when the count resets).
   // Derived while rendering, so a call is one render and no effect has to catch up.
   const [seen, setSeen] = useState({ activity: shown, toolSeq });
   const [calls, setCalls] = useState(0);
   const [pops, setPops] = useState(0);
   if (seen.activity !== shown || seen.toolSeq !== toolSeq) {
     setSeen({ activity: shown, toolSeq });
+    const before = seen.toolSeq ?? 0;
     if (seen.toolSeq !== toolSeq) setCalls((n) => n + 1);
     if (shown !== 'tool') {
       if (pops !== 0) setPops(0);
-    } else if (seen.activity === 'tool' && seen.toolSeq !== toolSeq) {
+    } else if (before > 0 && (toolSeq ?? 0) > before) {
       setPops((n) => n + 1);
     }
   }

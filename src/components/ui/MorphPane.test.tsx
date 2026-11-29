@@ -82,11 +82,12 @@ describe('MorphPane gauge', () => {
 
     rerender(pane({ activity: 'tool', toolSeq: 1 }));
     const firstFill = container.querySelector('.pane-fill');
-    // Entering the tool state is a morph, not a pop
+    // The first call of a run is a morph, not a pop
     expect(popper(container)).not.toHaveAttribute('data-pop');
 
     rerender(pane({ activity: 'tool', toolSeq: 1 }));
     expect(container.querySelector('.pane-fill')).toBe(firstFill);
+    expect(popper(container)).not.toHaveAttribute('data-pop');
 
     rerender(pane({ activity: 'tool', toolSeq: 2 }));
     const secondFill = container.querySelector('.pane-fill');
@@ -96,11 +97,61 @@ describe('MorphPane gauge', () => {
     rerender(pane({ activity: 'tool', toolSeq: 3 }));
     expect(container.querySelector('.pane-fill')).not.toBe(secondFill);
     expect(popper(container)).toHaveAttribute('data-pop', 'b');
+  });
 
-    // The pop does not come back when the tool state is entered again
-    rerender(pane({ activity: 'thinking', toolSeq: 3 }));
+  it('pops a call that starts after a tool result, which shows as thinking between two calls', () => {
+    const { container, rerender } = render(pane({ activity: 'thinking' }));
+
+    rerender(pane({ activity: 'tool', toolSeq: 1 }));
+    const firstFill = container.querySelector('.pane-fill');
     expect(popper(container)).not.toHaveAttribute('data-pop');
-    rerender(pane({ activity: 'tool', toolSeq: 4 }));
+
+    // The result of the first call: the count is carried, the tool is not
+    rerender(pane({ activity: 'thinking', toolSeq: 1 }));
+    expect(popper(container)).not.toHaveAttribute('data-pop');
+    expect(container.querySelector('.pane-fill')).toBe(firstFill);
+
+    rerender(pane({ activity: 'tool', toolSeq: 2 }));
+    expect(container.querySelector('.pane-fill')).not.toBe(firstFill);
+    expect(popper(container)).toHaveAttribute('data-pop', 'a');
+
+    // Result, then the next call again: the pop is there again for each call
+    rerender(pane({ activity: 'thinking', toolSeq: 2 }));
+    expect(popper(container)).not.toHaveAttribute('data-pop');
+    rerender(pane({ activity: 'tool', toolSeq: 3 }));
+    expect(popper(container)).toHaveAttribute('data-pop', 'a');
+  });
+
+  it('pops a call that follows text written after an earlier call', () => {
+    const { container, rerender } = render(pane({ activity: 'tool', toolSeq: 1 }));
+    expect(popper(container)).not.toHaveAttribute('data-pop');
+
+    rerender(pane({ activity: 'streaming', toolSeq: 1 }));
+    expect(popper(container)).not.toHaveAttribute('data-pop');
+
+    rerender(pane({ activity: 'tool', toolSeq: 2 }));
+    expect(popper(container)).toHaveAttribute('data-pop', 'a');
+  });
+
+  it('does not pop the first call of a new run, whether a terminal state or a run start dropped the count', () => {
+    const { container, rerender } = render(pane({ activity: 'tool', toolSeq: 1 }));
+    rerender(pane({ activity: 'thinking', toolSeq: 1 }));
+    rerender(pane({ activity: 'tool', toolSeq: 2 }));
+    expect(popper(container)).toHaveAttribute('data-pop', 'a');
+
+    // The run ends and the next one starts: the terminal state drops the count
+    rerender(pane({ state: 'off', activity: null }));
+    rerender(pane({ activity: 'thinking' }));
+    rerender(pane({ activity: 'tool', toolSeq: 1 }));
+    expect(popper(container)).not.toHaveAttribute('data-pop');
+
+    // A run that starts while the last one still shows: the run start resets the count
+    rerender(pane({ activity: 'thinking', toolSeq: 1 }));
+    rerender(pane({ activity: 'tool', toolSeq: 2 }));
+    expect(popper(container)).toHaveAttribute('data-pop', 'a');
+    rerender(pane({ activity: 'thinking' }));
+    expect(popper(container)).not.toHaveAttribute('data-pop');
+    rerender(pane({ activity: 'tool', toolSeq: 1 }));
     expect(popper(container)).not.toHaveAttribute('data-pop');
   });
 });

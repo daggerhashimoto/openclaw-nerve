@@ -340,6 +340,32 @@ describe('ChatContext when coming back to a room mid-run', () => {
     expect(t.getChat().stream.html).toBe('');
   });
 
+  it('a run streaming live whose end was lost gives way to the next run a read reports', async () => {
+    const t = await setup(LINUS);
+    t.runGoing();
+    await t.goTo(MAIN);
+    await waitFor(() => expect(t.getChat().activityLog).toHaveLength(2));
+    // The run streams under another id than its snapshot's, then its end frames are lost.
+    t.emit('chat', { ...t.chatFrame({ state: 'delta', seq: 9, message: { role: 'assistant', content: [{ type: 'text', text: 'Looking through the logs. More' }], timestamp: NOW } }), runId: 'client-run-9' });
+    await waitFor(() => expect(t.getChat().stream.html).toContain('More'));
+
+    const started2 = STARTED + 200_000;
+    t.rooms[MAIN].inFlightRun = {
+      runId: 'run-2',
+      text: 'Second run text',
+      startedAt: started2,
+      sessionAbortable: true,
+      events: [],
+    };
+    // No frame comes for a while, so the run on screen is read again.
+    vi.setSystemTime(NOW + 5_000);
+
+    await waitFor(() => expect(t.getChat().stream.html).toContain('Second run text'), { timeout: 4_000 });
+    expect(t.getChat().stream.html).not.toContain('More');
+    expect(t.getChat().runStartedAt).toBe(started2);
+    expect(t.getChat().activityLog).toEqual([]);
+  });
+
   it('a restored run whose chat frames use another id keeps its tools and its thinking clock', async () => {
     const t = await setup(LINUS);
     t.runGoing();

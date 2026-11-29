@@ -25,6 +25,8 @@ export interface CommandTarget {
   replyIsMain?: boolean;
   /** Opens the Later menu (Waiting and Failing items). */
   later?: () => void;
+  /** A failure with nothing to retry: its main action opens its source, so a opens it. */
+  openIsMain?: boolean;
 }
 
 export function runItemCommand(command: ItemCommand, target: CommandTarget): boolean {
@@ -61,6 +63,10 @@ export function runItemCommand(command: ItemCommand, target: CommandTarget): boo
       if (!primary && target.replyIsMain && target.reply?.enabled) {
         openFirst();
         target.reply.openField();
+        return true;
+      }
+      if (!primary && target.openIsMain && target.openSource) {
+        target.openSource();
         return true;
       }
       if (!primary || primary === 'stop') return false;

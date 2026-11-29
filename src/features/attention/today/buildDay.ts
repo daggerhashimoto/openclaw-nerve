@@ -43,10 +43,12 @@ export { channelOf };
 export const CRON_RUNS_LIMIT = 10;
 
 const ENDED_STATUSES = new Set(['done', 'failed', 'interrupted', 'killed', 'timeout']);
-/** Ends that are failures whatever else is known. */
+/**
+ * Ends that are failures. A run stopped or interrupted (`killed`, `interrupted`, or any end with
+ * `abortedLastRun`) is finished, whatever error text it left: OpenClaw itself reads those as
+ * stopped, and the operator's own Stop must never come back as a failure.
+ */
 const FAILED_END_STATUSES = new Set(['failed', 'timeout']);
-/** A run stopped or interrupted by hand is finished, not failed, unless it left an error. */
-const STOPPED_END_STATUSES = new Set(['interrupted', 'killed']);
 const MODEL_RUN_RE = /:explicit:model-run-/;
 const PR_LINK_RE = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 const PR_REF_RE = /(?:^|[^\w&/])#(\d{1,6})\b/g;
@@ -132,12 +134,18 @@ export interface ChatRow {
   running: boolean;
   /** Failing now, as the board counts it. */
   failing: boolean;
-  /** Failing now, or ended failed. */
+  /**
+   * The pane is red: failing now, as the board judges it (marked seen or not), so the pane and
+   * the counts never disagree. A failed run parked with Later, or one a newer run of its task
+   * replaced, is not red; its end still says how it ended.
+   */
   failed: boolean;
+  /** A failure parked with Later: the desk lists it only in the Later group. */
+  parked?: boolean;
   /** A spawned session whose run ended: replies go to its parent. */
   ended: boolean;
-  /** How and when an ended run ended. */
-  end?: { at: number; status: string; error?: string };
+  /** How and when an ended run ended; `failed` when that end was a failure. */
+  end?: { at: number; status: string; failed: boolean; error?: string };
   /** Whose turn it is, from the board: failing, waiting on the operator, working, or none. */
   turn: TurnMarker;
   /** The question its agent put to the operator, when that is why it waits. */
@@ -154,6 +162,10 @@ export interface ChatRow {
 export interface DayStats {
   /** Chats active today, subagents included. */
   sessions: number;
+  /** Of those, the chats the operator talks in (not started by another session). */
+  chats: number;
+  /** Of those, the runs other sessions started (subagents, task runs). */
+  runs: number;
   /** Tasks that reached done today. */
   done: number;
   merged: number;
@@ -387,14 +399,18 @@ function isRunning(session: Session, input: Pick<DayInput, 'busyState' | 'agentS
 /**
  * When a spawned session's run ended, and how: the row's terminal `status` (done, failed,
  * interrupted, killed, timeout) with `endedAt`, or a failure or finish this page saw live.
+ * `failed` only for a run that failed or timed out; a stopped run is finished.
  * Null while it runs, or when nothing says it ended.
  */
-export function sessionEnd(session: Session, input: DayInput): { at: number; status: string; failed: boolean } | null {
+export function sessionEnd(
+  session: Session,
+  input: Pick<DayInput, 'busyState' | 'agentStatus'>,
+): { at: number; status: string; failed: boolean } | null {
   if (!isSpawnedSession(session) || isRunning(session, input)) return null;
   const status = session.status?.toLowerCase();
   if (status && ENDED_STATUSES.has(status)) {
     const at = session.endedAt ?? session.updatedAt ?? sessionActivity(session);
-    const failed = FAILED_END_STATUSES.has(status) || (STOPPED_END_STATUSES.has(status) && Boolean(session.lastRunError?.trim()));
+    const failed = FAILED_END_STATUSES.has(status) && session.abortedLastRun !== true;
     return at === undefined ? null : { at, status, failed };
   }
   const granular = input.agentStatus[getSessionKey(session)];
@@ -651,9 +667,12 @@ export function buildDay(input: DayInput): Day {
         spawned: isSpawnedSession(session),
         running,
         failing: failingNow,
-        failed: failingNow || Boolean(end?.failed),
+        // The board judges a failed run (see buildAttention's session items), so the pane says
+        // what the counts say.
+        failed: failingNow,
+        ...(state?.parked ? { parked: true } : {}),
         ended: Boolean(end),
-        ...(end ? { end: { at: end.at, status: end.status, ...(end.failed && session.lastRunError?.trim() ? { error: session.lastRunError.trim() } : {}) } } : {}),
+        ...(end ? { end: { at: end.at, status: end.status, failed: end.failed, ...(end.failed && session.lastRunError?.trim() ? { error: session.lastRunError.trim() } : {}) } } : {}),
         turn: state?.lane ?? null,
         ...(state?.ask ? { ask: state.ask } : {}),
         ...(state?.why ? { needs: state.why } : {}),
@@ -682,7 +701,7 @@ export function buildDay(input: DayInput): Day {
   const sortTree = (rows: ChatRow[]) => {
     for (const row of rows) {
       // Runs that finished fine fold into one line; the rest stay rows.
-      const done = row.children.filter((child) => child.ended && !child.failed && !child.turn && child.children.length === 0);
+      const done = row.children.filter((child) => child.ended && !child.end?.failed && !child.failed && !child.turn && child.children.length === 0);
       row.finished = done.sort((a, b) => (b.end?.at ?? 0) - (a.end?.at ?? 0) || a.key.localeCompare(b.key));
       row.children = row.children.filter((child) => !done.includes(child));
       sortTree(row.children);
@@ -696,6 +715,8 @@ export function buildDay(input: DayInput): Day {
     dayKey: workingDayKey(now),
     stats: {
       sessions: chatRows.size,
+      chats: [...chatRows.values()].filter((row) => !row.spawned).length,
+      runs: [...chatRows.values()].filter((row) => row.spawned).length,
       done: tasks.length,
       merged,
       cronOk,
@@ -724,7 +745,7 @@ export function flattenChats(rows: ChatRow[]): ChatRow[] {
 export function splitDeskChats(chats: readonly ChatRow[]): { working: ChatRow[]; earlier: ChatRow[] } {
   const prune = (row: ChatRow): ChatRow[] => {
     const children = row.children.flatMap(prune);
-    if (row.turn === 'waiting' || row.turn === 'failing') return children;
+    if (row.turn === 'waiting' || row.turn === 'failing' || row.parked) return children;
     return [{ ...row, children }];
   };
   const works = (row: ChatRow): boolean => row.turn === 'working' || row.children.some(works);
@@ -795,7 +816,7 @@ export function dayFacts(day: Day, missing: string[], waiting: readonly Attentio
     row.channel,
     row.turn === 'working' ? 'working' : undefined,
     row.turn === 'waiting' ? 'waiting on the operator' : undefined,
-    row.failing ? 'failing' : row.ended ? (row.failed && row.end ? `ended ${row.end.status}` : 'finished') : undefined,
+    row.failing ? 'failing' : row.ended ? (row.end?.failed ? `ended ${row.end.status}` : 'finished') : undefined,
   ].filter(Boolean).join(', ')));
   return {
     day: day.dayKey,

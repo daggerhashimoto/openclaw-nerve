@@ -13,7 +13,11 @@ export const DAY_SUMMARY_URL = '/api/attention/day-summary';
 export const DAY_SUMMARY_POLL_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
 export const DAY_SUMMARY_MAX_POLLS = 12;
 
-export type DaySummaryState = Omit<ThreadSummary, 'status'> & { status: 'ready' | 'pending' | 'error' };
+/**
+ * `stale`: ready, but written for older facts that matter and not yet written again (the server
+ * is backing off after a failed run); shown like a pending one, as the previous reading.
+ */
+export type DaySummaryState = Omit<ThreadSummary, 'status'> & { status: 'ready' | 'pending' | 'error'; stale?: boolean };
 
 const STATUSES = new Set(['ready', 'pending', 'error']);
 
@@ -32,6 +36,7 @@ export async function fetchDaySummary(facts: unknown, signal?: AbortSignal): Pro
     status: summary.status as DaySummaryState['status'],
     ...(typeof summary.text === 'string' && summary.text.trim() ? { text: summary.text.trim() } : {}),
     ...(typeof summary.updatedAt === 'number' ? { updatedAt: summary.updatedAt } : {}),
+    ...(summary.stale === true ? { stale: true } : {}),
   };
 }
 

@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDeferredActions, UNDO_WINDOW_MS, useDeferredActions, type ActionSender } from './deferredActions';
+import { batchUndoWindowMs, createDeferredActions, UNDO_WINDOW_MS, useDeferredActions, type ActionSender } from './deferredActions';
 import { postAction } from './useAttentionActions';
 import type { AttentionItem } from './types';
 
@@ -160,7 +160,11 @@ describe('deferred actions: Later and groups', () => {
     expect(store.pendingOf('b')?.key).toBe('fold:linus:review');
     // An item already in a group cannot be committed again on its own.
     expect(store.commit(item('b'), 'approve')).toBeNull();
+    // A group's window is longer than one action's: 6s and 2s per item, so 12s for three.
+    expect(store.pendingOf('a')?.deadline).toBe(Date.now() + 12_000);
     await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(12_000 - UNDO_WINDOW_MS);
     expect(send.mock.calls.map(([sent]) => sent.key)).toEqual(['a', 'b', 'c']);
     expect(store.pendingOf('a')).toBeUndefined();
     expect(['a', 'b', 'c'].map((key) => store.sentOf(key)?.action)).toEqual(['approve', 'approve', 'approve']);
@@ -177,7 +181,7 @@ describe('deferred actions: Later and groups', () => {
     store.setEvents({ onFailed });
     const members = [item('a', 'A'), item('b', 'B'), item('c', 'C')];
     store.commit(item('fold', '3 from Linus'), 'approve', undefined, { batch: { members, who: 'Linus' } });
-    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    await vi.advanceTimersByTimeAsync(batchUndoWindowMs(3));
     expect(store.errorOf('b')).toBe('Could not approve: Task changed');
     expect(store.sentOf('b')).toBeUndefined();
     expect(store.sentOf('a')).toBeDefined();
@@ -187,7 +191,18 @@ describe('deferred actions: Later and groups', () => {
     store.commit(item('fold2', '2 from Kim'), 'approve', undefined, { batch: { members: [item('x'), item('y')], who: 'Kim' } });
     expect(store.undo('fold2')?.key).toBe('fold2');
     expect(store.pendingOf('x')).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    await vi.advanceTimersByTimeAsync(batchUndoWindowMs(2));
     expect(send.mock.calls.map(([sent]) => sent.key)).not.toContain('x');
+  });
+
+  it('grows the window 2s per item in a group, up to 20s; one action keeps 6s', () => {
+    expect(batchUndoWindowMs(3)).toBe(12_000);
+    expect(batchUndoWindowMs(6)).toBe(18_000);
+    expect(batchUndoWindowMs(7)).toBe(20_000);
+    expect(batchUndoWindowMs(40)).toBe(20_000);
+    const store = createDeferredActions({ send: vi.fn<ActionSender>(async () => {}) });
+    expect(store.commit(item('solo'), 'approve')?.deadline).toBe(Date.now() + UNDO_WINDOW_MS);
+    const many = Array.from({ length: 9 }, (_, index) => item(`m${index}`));
+    expect(store.commit(item('fold9'), 'approve', undefined, { batch: { members: many, who: 'Linus' } })?.deadline).toBe(Date.now() + 20_000);
   });
 });

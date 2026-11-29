@@ -10,6 +10,9 @@
  * the next ask after the interval regenerates. A failed run is retried only after a back-off,
  * and the client shows its facts without a paragraph meanwhile.
  *
+ * The text keeps at most two sentences ({@link clipSentences}) whatever the model wrote; while a
+ * new one is written, the client shows the previous text muted with the time it was written.
+ *
  * Ready texts live in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`,
  * one per day key, the newest few days kept.
  * @module
@@ -61,8 +64,15 @@ export interface DaySummaryOptions {
   minIntervalMs?: number;
 }
 
+/**
+ * `stale`: the text was written for older facts that matter (what waits, fails or got done) and
+ * cannot be written again yet (a failed run is backing off), so the page shows it as the
+ * previous reading, as it does while `pending`.
+ */
+export type DaySummaryResult = SummaryResult & { stale?: boolean };
+
 export interface DaySummary {
-  get: (facts: DayFacts) => Promise<SummaryResult>;
+  get: (facts: DayFacts) => Promise<DaySummaryResult>;
   whenIdle: () => Promise<void>;
 }
 
@@ -74,7 +84,9 @@ export const DAY_SUMMARY_MAX_WORDS = 45;
  * Changes whenever the prompt does, so text written to an older prompt is written again rather
  * than served from the cache for the rest of the day.
  */
-export const DAY_PROMPT_VERSION = 2;
+export const DAY_PROMPT_VERSION = 3;
+/** Sentences the paragraph may keep; the prompt asks for no more, and the text is cut to them. */
+export const DAY_SUMMARY_MAX_SENTENCES = 2;
 /** The run goes out as the main agent; the explicit session keeps it off the main thread. */
 const RUN_AS = 'agent:main:main';
 const DAYS_KEPT = 14;
@@ -100,6 +112,22 @@ export function buildDayPrompt(facts: DayFacts): string {
   lines.push('', 'Done today, newest first:', ...(facts.done.length > 0 ? facts.done : ['(nothing)']));
   lines.push('', 'Chats today:', ...(facts.chats.length > 0 ? facts.chats : ['(none)']));
   return lines.join('\n');
+}
+
+/**
+ * The text cut cleanly after its `max`th finished sentence. A sentence ends at `.`, `!` or `?`
+ * (and any closing quote or bracket) followed by a space and a capital or a digit, the rule the
+ * page uses for a summary's first sentence, so "v1.6.0", "e.g. this" and "PR #460." do not cut.
+ */
+export function clipSentences(text: string, max = DAY_SUMMARY_MAX_SENTENCES): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const end = /[.!?]["')\]]*(?=\s+["'([]?[A-Z0-9])/g;
+  let count = 0;
+  for (let match = end.exec(flat); match; match = end.exec(flat)) {
+    count += 1;
+    if (count === max) return flat.slice(0, match.index + match[0].length);
+  }
+  return flat;
 }
 
 export function fingerprintFacts(facts: DayFacts): string {
@@ -202,7 +230,7 @@ export function createDaySummary(options: DaySummaryOptions): DaySummary {
       what: 'Day summary',
     })
       .then((text) => {
-        cache.set(facts.day, { fingerprint, major: majorFingerprintFacts(facts), text, updatedAt: now() });
+        cache.set(facts.day, { fingerprint, major: majorFingerprintFacts(facts), text: clipSentences(text), updatedAt: now() });
         errors.delete(facts.day);
         persist();
       })
@@ -221,15 +249,19 @@ export function createDaySummary(options: DaySummaryOptions): DaySummary {
       await load();
       const fingerprint = fingerprintFacts(facts);
       const cached = cache.get(facts.day);
-      const previous = cached ? { text: cached.text, updatedAt: cached.updatedAt } : {};
+      // Served cut too: text kept from an older prompt may still stand in while a new one is written.
+      const previous = cached ? { text: clipSentences(cached.text), updatedAt: cached.updatedAt } : {};
 
       if (cached?.fingerprint === fingerprint) return { status: 'ready', ...previous };
       if (running.has(facts.day)) return { status: 'pending', ...previous };
-      const retryAt = errors.get(facts.day);
-      if (retryAt !== undefined && now() < retryAt) return cached ? { status: 'ready', ...previous } : { status: 'error' };
       // Too soon after the last text, and nothing it states has changed: keep it; an ask after
       // the interval writes a new one. A change in what got done, merged or failed rewrites now.
       const majorChanged = cached?.major !== majorFingerprintFacts(facts);
+      const retryAt = errors.get(facts.day);
+      if (retryAt !== undefined && now() < retryAt) {
+        if (!cached) return { status: 'error' };
+        return majorChanged ? { status: 'ready', ...previous, stale: true } : { status: 'ready', ...previous };
+      }
       if (cached && !majorChanged && now() - cached.updatedAt < minIntervalMs) return { status: 'ready', ...previous };
 
       start(facts, fingerprint);

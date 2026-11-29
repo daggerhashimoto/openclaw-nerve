@@ -35,15 +35,12 @@ export function LaterMenu({
   control,
   compact,
   hint = false,
-  reveal = false,
   className,
 }: {
   control: LaterControl;
   compact: boolean;
   /** Shows the h keycap. */
   hint?: boolean;
-  /** Out of sight at the desk until the row is hovered or focused. */
-  reveal?: boolean;
   className?: string;
 }) {
   const { open, setOpen, choose, now } = control;
@@ -91,7 +88,6 @@ export function LaterMenu({
           variantClass('text', compact),
           'shrink-0',
           compact && 'inline-flex items-center',
-          reveal && !open && !hint && 'opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
         )}
       >
         Later

@@ -450,12 +450,16 @@ describe('sessions that ended', () => {
       .toEqual({ at: at(14), status: 'failed', failed: true });
   });
 
-  it('a run stopped or interrupted without an error is finished, not failed; a timeout still fails', () => {
+  it('a run stopped or interrupted is finished, not failed, even with error text; a timeout still fails', () => {
     const base = input();
     expect(sessionEnd(subagent({ status: 'killed' }), base)).toEqual({ at: at(13, 40), status: 'killed', failed: false });
     expect(sessionEnd(subagent({ status: 'interrupted' }), base)).toEqual({ at: at(13, 40), status: 'interrupted', failed: false });
-    expect(sessionEnd(subagent({ status: 'killed', lastRunError: 'Out of memory' }), base)).toMatchObject({ failed: true });
+    // A stop leaves error text behind sometimes; it is still the operator's stop, not a failure.
+    expect(sessionEnd(subagent({ status: 'killed', lastRunError: 'Stopped by operator' }), base)).toMatchObject({ failed: false });
+    expect(sessionEnd(subagent({ status: 'interrupted', lastRunError: 'Aborted' }), base)).toMatchObject({ failed: false });
+    expect(sessionEnd(subagent({ status: 'failed', abortedLastRun: true }), base)).toMatchObject({ failed: false });
     expect(sessionEnd(subagent({ status: 'timeout' }), base)).toMatchObject({ failed: true });
+    expect(sessionEnd(subagent({ status: 'failed', lastRunError: 'Out of memory' }), base)).toMatchObject({ failed: true });
 
     const day = buildDay(input({
       sessions: [
@@ -489,7 +493,7 @@ describe('sessions that ended', () => {
       sessions: [
         { key: 'agent:forge:main', updatedAt: at(14) },
         subagent(),
-        subagent({ key: 'agent:forge:subagent:docs', label: 'docs', status: 'killed', endedAt: at(12), updatedAt: at(12), lastRunError: 'Stopped by operator' }),
+        subagent({ key: 'agent:forge:subagent:docs', label: 'docs', status: 'failed', endedAt: at(12), updatedAt: at(12), lastRunError: 'Out of memory' }),
         subagent({ key: 'agent:forge:subagent:old', label: 'old', endedAt: MIDNIGHT - HOUR, updatedAt: MIDNIGHT - HOUR }),
       ],
     }));
@@ -497,10 +501,10 @@ describe('sessions that ended', () => {
     // A run that ended badly stays a row; one that finished fine folds into the quiet line.
     const { children, finished } = day.chats[0];
     expect(children.map((row) => [row.title, row.end])).toEqual([
-      ['docs', { at: at(12), status: 'killed', error: 'Stopped by operator' }],
+      ['docs', { at: at(12), status: 'failed', failed: true, error: 'Out of memory' }],
     ]);
     expect(finished.map((row) => [row.title, row.end])).toEqual([
-      ['fix-retry', { at: at(13, 40), status: 'done' }],
+      ['fix-retry', { at: at(13, 40), status: 'done', failed: false }],
     ]);
     expect(finished[0].target).toMatchObject({ sessionKey: 'agent:forge:main', ask: true });
     expect(finished[0].target.context).toContain('the subagent "fix-retry" (agent:forge:subagent:fix), which finished at');

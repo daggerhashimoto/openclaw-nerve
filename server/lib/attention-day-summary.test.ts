@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   DAY_SUMMARY_MIN_INTERVAL_MS,
   buildDayPrompt,
+  clipSentences,
   createDaySummary,
   fingerprintFacts,
   type DayFacts,
@@ -83,6 +84,23 @@ describe('fingerprintFacts', () => {
   });
 });
 
+describe('clipSentences', () => {
+  it('cuts cleanly after the second finished sentence', () => {
+    expect(clipSentences('Kim asks about the park. Location-watch is failing. Two PRs merged.'))
+      .toBe('Kim asks about the park. Location-watch is failing.');
+    expect(clipSentences('Is the deploy safe? Linus says yes! Then he shipped it.')).toBe('Is the deploy safe? Linus says yes!');
+    // Closing quotes and brackets stay with their sentence.
+    expect(clipSentences('Kim asked "ship it?" Then 3 tasks closed. Done.')).toBe('Kim asked "ship it?" Then 3 tasks closed.');
+  });
+
+  it('does not cut inside versions, abbreviations or refs, and leaves short text alone', () => {
+    expect(clipSentences('Release v1.6.0 shipped, e.g. the facade. PR #460. merged too. Later work waits.'))
+      .toBe('Release v1.6.0 shipped, e.g. the facade. PR #460. merged too.');
+    expect(clipSentences('One sentence only')).toBe('One sentence only');
+    expect(clipSentences('Two here. And  two.')).toBe('Two here. And two.');
+  });
+});
+
 describe('createDaySummary', () => {
   let tmpDir: string;
   let clock: number;
@@ -108,6 +126,21 @@ describe('createDaySummary', () => {
 
     expect(await service.get(facts())).toEqual({ status: 'ready', text: 'One PR merged today. Kim waits on your review.', updatedAt: clock });
     expect(runs).toHaveLength(1);
+  });
+
+  it('keeps at most two sentences of what the model wrote, and serves older text cut too', async () => {
+    const { rpc, runs } = fakeGateway();
+    const filePath = path.join(tmpDir, 'day-summary.json');
+    const service = createDaySummary({ rpc, filePath, now: () => clock });
+    await service.get(facts());
+    runs[0].resolve(ok('Kim waits on your review. Location-watch is failing. Two PRs merged.'));
+    await service.whenIdle();
+    expect(await service.get(facts())).toEqual({ status: 'ready', text: 'Kim waits on your review. Location-watch is failing.', updatedAt: clock });
+
+    // A text stored long by an older build still reads as two sentences while a new one is written.
+    await fs.writeFile(filePath, JSON.stringify({ version: 1, entries: { '2026-11-28': { fingerprint: 'old', text: 'One. Two. Three.', updatedAt: 5 } } }));
+    const fresh = createDaySummary({ rpc, filePath, now: () => clock });
+    expect(await fresh.get(facts())).toEqual({ status: 'pending', text: 'One. Two.', updatedAt: 5 });
   });
 
   it('sends a one-shot model run with the override and the final flag', async () => {
@@ -203,6 +236,24 @@ describe('createDaySummary', () => {
     expect(runs).toHaveLength(2);
     runs[1].resolve(ok('Back again.'));
     await service.whenIdle();
+    warn.mockRestore();
+  });
+
+  it('marks the old text stale while a rewrite for changed facts backs off after a failure', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { rpc, runs } = fakeGateway();
+    const service = createDaySummary({ rpc, now: () => clock, retryMs: 5_000 });
+    await service.get(facts());
+    runs[0].resolve(ok('Two things done.'));
+    await service.whenIdle();
+
+    clock += 60_000;
+    const failing = facts({ failing: ['Cron Location watch is failing: AccessDenied'] });
+    await service.get(failing);
+    runs[1].reject(new Error('no model'));
+    await service.whenIdle();
+    // What it says is out of date and cannot be written again yet: the page shows it as the last reading.
+    expect(await service.get(failing)).toEqual({ status: 'ready', text: 'Two things done.', updatedAt: 1_000_000, stale: true });
     warn.mockRestore();
   });
 

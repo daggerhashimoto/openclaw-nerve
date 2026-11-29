@@ -46,6 +46,8 @@ describe('TopBar', () => {
 
     renderTopBar({ fleet: { total: 3, running: 2, waiting: 1, failed: 1 } });
     expect(screen.getByTestId('fleet-words')).toHaveClass('text-destructive');
+    // The board heading's order: failing, waiting on you, working.
+    expect(screen.getByTestId('fleet-words')).toHaveTextContent('1 failing, 1 waiting on you, 2 working');
   });
 
   it('keeps the brand pane dark and silent when the house is quiet', () => {

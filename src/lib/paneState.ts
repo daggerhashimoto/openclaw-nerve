@@ -174,13 +174,16 @@ export function sessionCounts({ sessions, busyState, unreadSessions, agentStatus
   return { total: sessions.length, running, waiting, failed };
 }
 
-/** The fleet in words for the top bar: quiet when nothing is happening. */
+/**
+ * The fleet in words for the top bar, in the board heading's urgency order (failing, waiting on
+ * you, working); quiet when nothing is happening.
+ */
 export function fleetWords({ total, running, waiting, failed }: FleetCounts): string {
   if (total === 0) return 'No agents';
   const parts: string[] = [];
-  if (running > 0) parts.push(`${running} working`);
-  if (waiting > 0) parts.push(`${waiting} waiting on you`);
   if (failed > 0) parts.push(`${failed} failing`);
+  if (waiting > 0) parts.push(`${waiting} waiting on you`);
+  if (running > 0) parts.push(`${running} working`);
   if (parts.length === 0) return `${total} ${total === 1 ? 'agent' : 'agents'}, all quiet`;
   return parts.join(', ');
 }

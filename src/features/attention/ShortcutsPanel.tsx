@@ -9,7 +9,7 @@ import { variantClass } from './actionStyles';
 const SHORTCUTS: Array<{ keys: string[]; label: string; then?: boolean }> = [
   { keys: ['j', 'k'], label: 'Next or previous item' },
   { keys: ['Enter'], label: 'Open or close the item' },
-  { keys: ['a'], label: 'Approve, allow, retry or run' },
+  { keys: ['a'], label: 'Approve, allow, retry or run (a group opens first, a again for all)' },
   { keys: ['x'], label: 'Reject or deny' },
   { keys: ['c'], label: 'Request changes' },
   { keys: ['r'], label: 'Reply' },

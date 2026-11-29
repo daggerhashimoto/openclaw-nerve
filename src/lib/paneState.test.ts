@@ -97,8 +97,9 @@ describe('fleetCounts', () => {
     expect(fleetCounts({ sessions: [a, b], busyState: { 'agent:a:main': true, 'agent:b:main': true }, generating: true, currentSessionKey: 'agent:a:main' }).running).toBe(2);
   });
 
-  it('says it in words, failures last', () => {
-    expect(fleetWords({ total: 3, running: 1, waiting: 1, failed: 1 })).toBe('1 working, 1 waiting on you, 1 failing');
+  it('says it in words in the heading\'s urgency order: failing, waiting on you, working', () => {
+    expect(fleetWords({ total: 3, running: 1, waiting: 1, failed: 1 })).toBe('1 failing, 1 waiting on you, 1 working');
+    expect(fleetWords({ total: 3, running: 2, waiting: 1, failed: 0 })).toBe('1 waiting on you, 2 working');
     expect(fleetWords({ total: 2, running: 0, waiting: 0, failed: 0 })).toBe('2 agents, all quiet');
   });
 });

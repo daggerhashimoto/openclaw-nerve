@@ -60,6 +60,8 @@ export interface ChatState {
   ask?: string;
   /** The kind of the decision that holds it ("Review", "Approval"), when one does. */
   why?: string;
+  /** Its failure is parked with Later: the Later group holds it, so it is not listed again. */
+  parked?: boolean;
 }
 
 export interface BoardCounts {
@@ -245,6 +247,9 @@ export function buildBoard(input: BoardInput): Board {
   };
   const failingNow = failingItems([...brief.blocked, ...brief.seen.blocked]).filter((item) => !parkedKeys.has(item.key));
   for (const item of failingNow) set(item.detail.sessionKey, { lane: 'failing' });
+  for (const { item, lane } of later) {
+    if (lane === 'failing') set(item.detail.sessionKey, { lane: null, parked: true });
+  }
   for (const item of lanes.waiting) {
     if (item.kind !== 'ask') set(item.detail.sessionKey, { lane: 'waiting', why: KIND_WORD[item.kind] });
   }

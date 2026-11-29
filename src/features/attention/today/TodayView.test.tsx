@@ -10,7 +10,7 @@ import { jumpAttention, setAttentionSegment } from '../attentionSegment';
 import { AttentionView } from '../AttentionView';
 import { createInlineReplies } from '../useInlineReplies';
 import type { AttentionActionsConfig } from '../useAttentionActions';
-import { TodayView, type TodayViewProps } from './TodayView';
+import { TodayView, type TodayParts, type TodayViewProps } from './TodayView';
 import { TODAY_SECTIONS_KEY } from './todaySections';
 import { buildBoard, chatKeysToday } from '../buildBoard';
 import { useAttentionSummaries } from '../useAttentionSummaries';
@@ -136,7 +136,7 @@ function setSessions(sessions: Session[]) {
 
 interface FetchPlan {
   runs?: Record<string, unknown[] | 'fail'>;
-  day?: { status: string; text?: string } | 'fail';
+  day?: { status: string; text?: string; updatedAt?: number; stale?: boolean } | 'fail';
 }
 
 function stubFetch(plan: FetchPlan = {}) {
@@ -359,7 +359,7 @@ describe('Today: facts and paragraph', () => {
 
     const facts = screen.getByTestId('today-facts');
     // What fails leads; the counts are the board's.
-    await waitFor(() => expect(facts).toHaveTextContent('1 failing·1 chat·2 done·1 merged'));
+    await waitFor(() => expect(facts).toHaveTextContent('1 failing·1 chat·2 tasks done·1 PR merged'));
     expect(facts).not.toHaveTextContent('cron');
     expect(await screen.findByTestId('today-paragraph')).toHaveTextContent('The nightly backup is failing.');
     // No checked time on a normal day.
@@ -377,9 +377,72 @@ describe('Today: facts and paragraph', () => {
   it('shows the facts alone when the paragraph cannot be written', async () => {
     stubFetch({ day: { status: 'error' } });
     renderToday({ tasks: [task()] });
-    await waitFor(() => expect(screen.getByTestId('today-facts')).toHaveTextContent('1 done'));
+    await waitFor(() => expect(screen.getByTestId('today-facts')).toHaveTextContent('0 chats·1 task done'));
     expect(screen.queryByTestId('today-paragraph')).toBeNull();
     expect(screen.queryByText('Summarizing the day...')).toBeNull();
+  });
+
+  it('orders the facts failing, waiting on you, then the day, and counts chats apart from the runs under them', async () => {
+    stubFetch();
+    const failedRun: Session = { ...SUBAGENT, key: 'agent:forge:subagent:push', label: 'Wire web push', status: 'failed', startedAt: at(13), lastRunError: 'Rate limited' };
+    renderToday({
+      sessions: [FORGE_MAIN, SUBAGENT, failedRun, { key: 'agent:kim:main', identityName: 'Kim', updatedAt: at(12) }],
+      tasks: [
+        task(),
+        task({ id: 't2', title: 'Ship notes', feedback: [{ at: at(14, 20), by: 'agent:forge', note: 'Merged #458 as 5edad4f.' }], updatedAt: at(14, 20) }),
+        task({ id: 'r1', title: 'Review the facade', status: 'review', run: undefined, resultAt: at(14) }),
+      ],
+    });
+    await waitFor(() => expect(screen.getByTestId('today-facts'))
+      .toHaveTextContent('1 failing·1 waiting on you·2 chats·2 runs·2 tasks done·1 PR merged'));
+    // The failed run is the one failure, and it reads in the facts' failing count.
+    expect(within(screen.getByTestId('today-facts')).getByTestId('today-fact-failing')).toHaveTextContent('1 failing');
+  });
+
+  it('shows the last paragraph muted, as of when it was written, while a new one is written', async () => {
+    const written = at(13, 5);
+    stubFetch({ day: { status: 'pending', text: 'Forge fixed the retry test.', updatedAt: written } });
+    renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
+    const paragraph = await screen.findByTestId('today-paragraph');
+    expect(paragraph).toHaveClass('text-muted-foreground');
+    expect(paragraph).toHaveAttribute('data-stale', 'true');
+    expect(within(paragraph).getByTestId('today-paragraph-as-of')).toHaveTextContent('as of 13:05');
+    expect(within(paragraph).getByTestId('today-paragraph-as-of')).toHaveClass('font-mono');
+  });
+
+  it('shows a paragraph the server could not write again as the previous reading too', async () => {
+    stubFetch({ day: { status: 'ready', stale: true, text: 'Forge fixed the retry test.', updatedAt: at(13, 5) } });
+    renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
+    const paragraph = await screen.findByTestId('today-paragraph');
+    expect(paragraph).toHaveClass('text-muted-foreground');
+    expect(within(paragraph).getByTestId('today-paragraph-as-of')).toHaveTextContent('as of 13:05');
+  });
+
+  it('tells the desk when no paragraph will fill its slot, and keeps the slot while one is written', async () => {
+    const parts = (p: TodayParts) => (
+      <>
+        <span data-testid="no-paragraph">{String(p.noParagraph)}</span>
+        {p.paragraph}
+      </>
+    );
+    stubFetch({ day: { status: 'pending' } });
+    const { unmount } = renderToday({ tasks: [task()], render: parts });
+    await screen.findByText('Summarizing the day...');
+    expect(screen.getByTestId('no-paragraph')).toHaveTextContent('false');
+    unmount();
+
+    stubFetch({ day: { status: 'error' } });
+    renderToday({ tasks: [task()], render: parts });
+    await waitFor(() => expect(screen.getByTestId('no-paragraph')).toHaveTextContent('true'));
+  });
+
+  it('shows a ready paragraph at full strength, with no time', async () => {
+    stubFetch({ day: { status: 'ready', text: 'Forge fixed the retry test.', updatedAt: at(13, 5) } });
+    renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
+    const paragraph = await screen.findByTestId('today-paragraph');
+    expect(paragraph).toHaveClass('text-foreground');
+    expect(paragraph).not.toHaveAttribute('data-stale');
+    expect(within(paragraph).queryByTestId('today-paragraph-as-of')).toBeNull();
   });
 
   it('does not ask for the paragraph while a source is still loading', async () => {
@@ -519,9 +582,13 @@ describe('Today: chats', () => {
     const kim = chat('Kim');
     expect(within(kim).getByTestId('today-gist')).toHaveTextContent('Should I ship the deploy script to production now?');
     expect(within(kim).getByTestId('today-turn')).toHaveTextContent('Waiting on you');
-    expect(within(kim).getByText('telegram')).toBeInTheDocument();
+    expect(within(kim).getByText('Telegram')).toBeInTheDocument();
 
     expect(within(chat('Forge')).getByTestId('today-turn')).toHaveTextContent('Working');
+    // A working chat says how long since it last moved, never a wall clock that reads as elapsed time.
+    expect(within(chat('Forge')).getByTestId('today-chat-when')).toHaveTextContent(/^\d+[mh] ago$|^just now$/);
+    expect(within(chat('Forge')).getByTestId('today-chat-when')).not.toHaveClass('text-live-text');
+    expect(within(kim).getByTestId('today-chat-when')).toHaveTextContent(/^\d{2}:\d{2}$/);
     // The agent answered without asking anything: the first sentence of what happened, whole, and no marker.
     const tuna = chat('Kim on telegram');
     expect(within(tuna).getByTestId('today-gist')).toHaveTextContent(/^Kim rewrote the deploy script for v1\.6\.0, .* so the rollback path is covered\.$/);

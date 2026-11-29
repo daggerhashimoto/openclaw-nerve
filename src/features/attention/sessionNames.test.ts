@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
-import { isKanbanRunLabel, sessionDisplayName } from './sessionNames';
+import { channelName, isKanbanRunLabel, sessionDisplayName } from './sessionNames';
 
 function task(overrides: Partial<KanbanTask>): KanbanTask {
   return {
@@ -83,5 +83,15 @@ describe('sessionDisplayName', () => {
     }
     expect(name('agent:kim:subagent:gone', sessions)).toBe('Kim');
     expect(name('weird-key')).toBe('Session');
+  });
+});
+
+describe('channelName', () => {
+  it('names product channels by their own names and keeps the rest as the gateway names them', () => {
+    expect(channelName('telegram')).toBe('Telegram');
+    expect(channelName('whatsapp')).toBe('WhatsApp');
+    expect(channelName('imessage')).toBe('iMessage');
+    expect(channelName('cli')).toBe('cli');
+    expect(channelName('webchat')).toBe('webchat');
   });
 });

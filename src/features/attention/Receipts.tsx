@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatClock } from './briefCopy';
 import { variantClass } from './actionStyles';
@@ -27,7 +28,10 @@ function Countdown({ deadline }: { deadline: number }) {
   );
 }
 
-/** An item in its undo window, as one line in the item's place. */
+/**
+ * An item in its undo window, as one line in the item's place. A group's receipt ("Approved 6
+ * from Linus") opens to list the titles it covers, so the longer window can be used to check.
+ */
 export function ReceiptLine({
   entry,
   compact,
@@ -42,35 +46,66 @@ export function ReceiptLine({
   hints?: boolean;
   className?: string;
 }) {
+  const [listOpen, setListOpen] = useState(false);
   const sending = entry.status === 'sending';
+  const members = entry.batch?.members ?? [];
+  const listId = `attention-receipt-${entry.id}`;
+  const words = sending && !entry.receipt && !entry.batch
+    ? `${ACTION_COPY[entry.action].pending.replace(/\.\.\.$/, '')} ‘${entry.item.title}’...`
+    : entryReceipt(entry);
   return (
-    <div
-      data-testid="attention-receipt"
-      data-receipt-key={entry.key}
-      className={cn(
-        'flex min-w-0 items-center gap-x-2 text-[0.867rem]',
-        compact ? 'min-h-[2.933rem] border-b border-border px-4' : 'min-h-7 pl-1 pr-1',
-        className,
-      )}
-    >
-      <span className={cn('min-w-0 truncate', sending ? 'text-muted-foreground' : 'text-foreground')}>
-        {sending && !entry.receipt && !entry.batch
-          ? `${ACTION_COPY[entry.action].pending.replace(/\.\.\.$/, '')} ‘${entry.item.title}’...`
-          : entryReceipt(entry)}
-      </span>
-      {!sending && (
-        <>
-          <span aria-hidden="true" className="text-muted-foreground">·</span>
+    <div data-testid="attention-receipt" data-receipt-key={entry.key} className={cn('flex min-w-0 flex-col', compact && 'border-b border-border', className)}>
+      <div
+        className={cn(
+          'flex min-w-0 items-center gap-x-2 text-[0.867rem]',
+          compact ? 'min-h-[2.933rem] px-4' : 'min-h-7 pl-1 pr-1',
+        )}
+      >
+        {members.length > 0 ? (
           <button
             type="button"
-            onClick={() => onUndo(entry.key)}
-            className={cn(variantClass('text', compact), 'shrink-0')}
+            data-testid="receipt-items-toggle"
+            aria-expanded={listOpen}
+            aria-controls={listId}
+            onClick={() => setListOpen((value) => !value)}
+            className={cn(
+              'inline-flex min-w-0 cursor-pointer items-center gap-1 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+              sending ? 'text-muted-foreground' : 'text-foreground',
+              compact && 'min-h-[2.933rem]',
+            )}
           >
-            Undo
-            <KeyHint show={hints && !compact} k="u" />
+            <span className="min-w-0 truncate">{words}</span>
+            <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', listOpen && 'rotate-90')} />
           </button>
-          <Countdown deadline={entry.deadline} />
-        </>
+        ) : (
+          <span className={cn('min-w-0 truncate', sending ? 'text-muted-foreground' : 'text-foreground')}>{words}</span>
+        )}
+        {!sending && (
+          <>
+            <span aria-hidden="true" className="text-muted-foreground">·</span>
+            <button
+              type="button"
+              onClick={() => onUndo(entry.key)}
+              className={cn(variantClass('text', compact), 'shrink-0')}
+            >
+              Undo
+              <KeyHint show={hints && !compact} k="u" />
+            </button>
+            <Countdown deadline={entry.deadline} />
+          </>
+        )}
+      </div>
+      {members.length > 0 && listOpen && (
+        <ul
+          id={listId}
+          aria-label={`${members.length} items`}
+          data-testid="receipt-items"
+          className={cn('m-0 flex list-none flex-col p-0 pb-1 text-[0.8rem] text-muted-foreground', compact ? 'px-4 pb-2' : 'pl-1 pr-1')}
+        >
+          {members.map((member) => (
+            <li key={member.key} className="min-w-0 truncate leading-[1.6]">{member.title}</li>
+          ))}
+        </ul>
       )}
     </div>
   );

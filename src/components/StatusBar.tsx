@@ -75,11 +75,12 @@ export function StatusBar({
   const waitingCount = fleet?.waiting ?? 0;
   const failedCount = fleet?.failed ?? 0;
   const sessionNoun = sessionCount === 1 ? 'session' : 'sessions';
+  // In the board's urgency order: failed, then unread, then running.
   const sessionSummary = [
-    runningCount > 0 ? `${runningCount} running` : null,
+    failedCount > 0 ? `${failedCount} failed` : null,
     // Sessions with replies not yet read. "Waiting on you" is the Attention board's count, a different one.
     waitingCount > 0 ? `${waitingCount} unread` : null,
-    failedCount > 0 ? `${failedCount} failed` : null,
+    runningCount > 0 ? `${runningCount} running` : null,
   ].filter(Boolean).join(', ');
   const sessionText = `${sessionCount} ${sessionNoun}${sessionSummary ? `: ${sessionSummary}` : ''}`;
 
@@ -126,21 +127,21 @@ export function StatusBar({
         <span className="min-w-0 truncate" title={sessionText}>
           <span className="tabular">{sessionCount}</span> {sessionNoun}
           {sessionSummary && ': '}
-          {runningCount > 0 && (
-            <span className="text-live-text">
-              <span className="tabular">{runningCount}</span> running
+          {failedCount > 0 && (
+            <span className="text-destructive">
+              <span className="tabular">{failedCount}</span> failed
             </span>
           )}
-          {runningCount > 0 && waitingCount > 0 && ', '}
+          {failedCount > 0 && waitingCount > 0 && ', '}
           {waitingCount > 0 && (
             <span className="text-operator-text">
               <span className="tabular">{waitingCount}</span> unread
             </span>
           )}
-          {(runningCount > 0 || waitingCount > 0) && failedCount > 0 && ', '}
-          {failedCount > 0 && (
-            <span className="text-destructive">
-              <span className="tabular">{failedCount}</span> failed
+          {(failedCount > 0 || waitingCount > 0) && runningCount > 0 && ', '}
+          {runningCount > 0 && (
+            <span className="text-live-text">
+              <span className="tabular">{runningCount}</span> running
             </span>
           )}
         </span>

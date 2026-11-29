@@ -43,6 +43,25 @@ export function channelOf(session: Session): string | undefined {
   return undefined;
 }
 
+/** Channels that are products, by their own names; the rest keep the gateway's id ("cli"). */
+const CHANNEL_NAMES: Record<string, string> = {
+  telegram: 'Telegram',
+  discord: 'Discord',
+  slack: 'Slack',
+  whatsapp: 'WhatsApp',
+  signal: 'Signal',
+  imessage: 'iMessage',
+  matrix: 'Matrix',
+  mattermost: 'Mattermost',
+  googlechat: 'Google Chat',
+  msteams: 'Teams',
+};
+
+/** A channel in words, as the facade and Today's rows name it: "Telegram", "cli". */
+export function channelName(channel: string): string {
+  return CHANNEL_NAMES[channel.toLowerCase()] ?? channel;
+}
+
 /** The text of a kanban run label between `kb-` and its timestamp, or null when it is not one. */
 function kanbanLabelBody(value: string | undefined): string | null {
   if (!value) return null;
@@ -65,6 +84,22 @@ function taskForLabel(body: string, tasks: readonly KanbanTask[]): KanbanTask | 
 
 export function isKanbanRunLabel(value: string | undefined): boolean {
   return kanbanLabelBody(value) !== null;
+}
+
+/**
+ * The kanban task a session ran for: the task whose current run is this session, else the task
+ * its kanban run label names (an older run of a task that has run again since).
+ */
+export function taskOfSession(key: string, session: Session | undefined, tasks: readonly KanbanTask[]): KanbanTask | undefined {
+  const byRun = tasks.find((task) => task.run && (task.run.sessionKey === key || task.run.childSessionKey === key));
+  if (byRun) return byRun;
+  for (const value of [session?.label, session?.displayName, key]) {
+    const body = kanbanLabelBody(value);
+    if (!body) continue;
+    const task = taskForLabel(body, tasks);
+    if (task) return task;
+  }
+  return undefined;
 }
 
 /** The agent's name: the given map, else its main session's identity, else its id. */
@@ -98,14 +133,8 @@ export function sessionDisplayName(key: string, sources: NameSources): string {
   if (isTopLevelAgentSessionKey(key)) return agentName ?? 'Session';
 
   // A kanban run: the task whose run is this session, or the task its label names.
-  const byRun = tasks.find((task) => task.run && (task.run.sessionKey === key || task.run.childSessionKey === key));
-  if (byRun) return byRun.title;
-  for (const value of [session?.label, session?.displayName, key]) {
-    const body = kanbanLabelBody(value);
-    if (!body) continue;
-    const task = taskForLabel(body, tasks);
-    if (task) return task.title;
-  }
+  const task = taskOfSession(key, session, tasks);
+  if (task) return task.title;
 
   // A cron job's session or one of its runs: the job's name.
   if (isCronSessionKey(key) || isCronRunSessionKey(key)) {

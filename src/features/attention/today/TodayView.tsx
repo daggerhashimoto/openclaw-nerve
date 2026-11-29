@@ -40,6 +40,7 @@ import { ActionButton, ActionError, ActionStrip } from '../AttentionActions';
 import { ReplyButton, ReplyField, ReplyPanel, type ReplyConfig } from '../AttentionReply';
 import { TEXT_BUTTON, variantClass } from '../actionStyles';
 import { openLabel } from '../itemPresentation';
+import { channelName } from '../sessionNames';
 import { useInlineReply } from '../useInlineReplies';
 import { useAttentionSummaries, type ThreadSummary } from '../useAttentionSummaries';
 import { useItemActions, type AttentionActionsConfig } from '../useAttentionActions';
@@ -93,6 +94,8 @@ export type TodayFilter = 'done' | 'merged' | null;
  */
 export interface TodayParts {
   paragraph: ReactNode;
+  /** The summary answered with no paragraph and none is being written: nothing will fill its slot. */
+  noParagraph: boolean;
   working: ReactNode;
   earlier: ReactNode;
   done: ReactNode;
@@ -348,16 +351,21 @@ export function TodayView({
 
   // The counts are the board's, as Now's heading shows them.
   const { stats } = day;
-  type FactId = 'chats' | 'waiting' | 'failing' | Exclude<TodayFilter, null>;
+  // The heading's order (failing, waiting on you), then the day: chats and the runs under them,
+  // tasks done and pull requests merged.
+  type FactId = 'chats' | 'runs' | 'waiting' | 'failing' | Exclude<TodayFilter, null>;
+  const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
   const factItems: Array<{ id: FactId; n: number; word: string; tone?: 'error' | 'operator' }> = [
-    ...(counts.waiting > 0 ? [{ id: 'waiting' as const, n: counts.waiting, word: 'waiting on you', tone: 'operator' as const }] : []),
     ...(counts.failing > 0 ? [{ id: 'failing' as const, n: counts.failing, word: 'failing', tone: 'error' as const }] : []),
-    { id: 'chats', n: stats.sessions, word: stats.sessions === 1 ? 'chat' : 'chats' },
-    { id: 'done', n: stats.done, word: 'done' },
-    ...(stats.merged > 0 ? [{ id: 'merged' as const, n: stats.merged, word: 'merged' }] : []),
+    ...(counts.waiting > 0 ? [{ id: 'waiting' as const, n: counts.waiting, word: 'waiting on you', tone: 'operator' as const }] : []),
+    { id: 'chats', n: stats.chats, word: plural(stats.chats, 'chat', 'chats') },
+    ...(stats.runs > 0 ? [{ id: 'runs' as const, n: stats.runs, word: plural(stats.runs, 'run', 'runs') }] : []),
+    { id: 'done', n: stats.done, word: plural(stats.done, 'task done', 'tasks done') },
+    ...(stats.merged > 0 ? [{ id: 'merged' as const, n: stats.merged, word: plural(stats.merged, 'PR merged', 'PRs merged') }] : []),
   ];
   const onFact = (id: FactId) => {
-    if (id === 'chats' || id === 'failing') jump(id);
+    if (id === 'chats' || id === 'runs') jump('chats');
+    else if (id === 'failing') jump(id);
     else if (id === 'waiting') onShowNow?.();
     else applyFilter(id);
   };
@@ -372,7 +380,7 @@ export function TodayView({
     <DaySection
       id="today-chats"
       title={`Chats ${word.lower}`}
-      count={stats.sessions}
+      count={stats.chats}
       open={sections.open.chats}
       onToggle={() => sections.toggle('chats')}
       compact={compact}
@@ -519,9 +527,25 @@ export function TodayView({
     </DaySection>
   );
 
+  // While a new paragraph is written the last one stands in, muted and dated, so it reads as the
+  // previous reading rather than the day as it is now; it switches back in 120ms when ready.
+  const asOf = (summary?.status === 'pending' || summary?.stale) && summary.text ? summary.updatedAt ?? null : undefined;
   const paragraph = summary?.text ? (
-    <p data-testid="today-paragraph" className="m-0 max-w-[72ch] text-[1rem] leading-relaxed text-foreground [text-wrap:pretty]">
+    <p
+      data-testid="today-paragraph"
+      data-stale={asOf !== undefined || undefined}
+      className={cn(
+        'm-0 max-w-[72ch] text-[1rem] leading-relaxed [text-wrap:pretty] transition-colors duration-[var(--switch-duration)] ease-[var(--switch-ease)]',
+        asOf !== undefined ? 'text-muted-foreground' : 'text-foreground',
+      )}
+    >
       {summary.text}
+      {typeof asOf === 'number' && (
+        <>
+          {' '}
+          <span data-testid="today-paragraph-as-of" className="whitespace-nowrap font-mono text-[0.8rem] tabular">{`as of ${formatClock(asOf)}`}</span>
+        </>
+      )}
     </p>
   ) : summary?.status === 'pending' ? (
     <p className="m-0 text-[0.867rem] text-muted-foreground" role="status">Summarizing the day...</p>
@@ -530,7 +554,8 @@ export function TodayView({
   if (render) {
     const doneTaskIds = new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : [])));
     const doneCronIds = new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : [])));
-    return <>{render({ paragraph, working: workingSection, earlier: earlierSection, done: doneSection, doneTaskIds, doneCronIds })}</>;
+    const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
+    return <>{render({ paragraph, noParagraph, working: workingSection, earlier: earlierSection, done: doneSection, doneTaskIds, doneCronIds })}</>;
   }
 
   return (
@@ -1217,20 +1242,21 @@ function ChatRowView({
                     {row.title}
                   </span>
                   {row.channel && !row.title.toLowerCase().includes(row.channel.toLowerCase()) && (
-                    <span className="text-[0.8rem] text-muted-foreground">{row.channel}</span>
+                    <span className="text-[0.8rem] text-muted-foreground">{channelName(row.channel)}</span>
                   )}
                   {newKeys.has(row.key) && <NewTag />}
                 </span>
                 {/* A fixed right column for whose turn it is and when, so every row lines up. */}
-                <span className={cn('shrink-0 items-baseline', compact ? 'flex' : 'grid grid-cols-[7.5rem_2.75rem] justify-items-end')}>
+                <span className={cn('shrink-0 items-baseline', compact ? 'flex' : 'grid grid-cols-[7.5rem_4.5rem] justify-items-end')}>
                   {(turn === 'waiting' || turn === 'working') ? (
                     <span data-testid="today-turn" className={cn('text-[0.8rem]', waiting ? 'text-operator-text' : 'text-live-text')}>
                       {waiting ? 'Waiting on you' : 'Working'}
                     </span>
                   ) : !compact && <span />}
+                  {/* Working rows say how long since they last moved; the rest, when. */}
                   {!compact && (
-                    <span className={cn('font-mono text-[0.8rem] tabular', row.running ? 'text-live-text' : 'text-muted-foreground')}>
-                      {formatClock(row.lastActivity)}
+                    <span data-testid="today-chat-when" className="font-mono text-[0.8rem] tabular text-muted-foreground">
+                      {turn === 'working' || row.running ? ago(row.lastActivity, now) : formatClock(row.lastActivity)}
                     </span>
                   )}
                 </span>

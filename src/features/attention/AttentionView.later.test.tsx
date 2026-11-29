@@ -12,7 +12,7 @@ import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
 import { setAttentionSegment } from './attentionSegment';
-import { UNDO_WINDOW_MS } from './deferredActions';
+import { batchUndoWindowMs, UNDO_WINDOW_MS } from './deferredActions';
 import type { LaterEntry } from './later';
 import type { OpenTarget, SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
@@ -378,7 +378,19 @@ describe('folding same-kind requests', () => {
     expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Approved 3 from Forge. 1 left');
     expect(posts()).toEqual([]);
 
+    // The receipt opens to list what it covers.
+    const toggle = within(receipt).getByRole('button', { name: /Approved 3 from Forge/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(receipt).getByTestId('receipt-items')).toHaveTextContent('Index the archive');
+    expect(within(receipt).getAllByRole('listitem').map((node) => node.textContent)).toEqual(['Index the archive', 'Tighten backups', 'Ship the PWA']);
+
+    // A group's window is longer than one action's: 6s and 2s per item.
     await pass();
+    expect(posts()).toEqual([]);
+    expect(screen.getByTestId('receipt-countdown')).toHaveTextContent('6s');
+    await pass(batchUndoWindowMs(3) - UNDO_WINDOW_MS);
     expect(posts().map((call) => call.url)).toEqual(['/api/kanban/tasks/t2/approve', '/api/kanban/tasks/t3/approve', '/api/kanban/tasks/t4/approve']);
     expect(value.refresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('attention-fold')).toBeNull();
@@ -389,12 +401,26 @@ describe('folding same-kind requests', () => {
     setSources({ tasks: four() });
     await renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Approve all 3' }));
-    await pass();
+    await pass(batchUndoWindowMs(3));
 
     expect(screen.queryByTestId('attention-fold')).toBeNull();
     expect(screen.getAllByTestId('attention-row-title').map((node) => node.textContent)).toEqual(['Tighten backups']);
     expect(itemOf('Tighten backups')).toHaveTextContent('Could not approve: Task changed');
     expect(within(itemOf('Tighten backups')).getByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
+
+  it('a on a closed fold opens it first; a second a approves them all', async () => {
+    setSources({ tasks: four() });
+    await renderView();
+    const toggle = within(screen.getByTestId('attention-fold')).getByTestId('attention-fold-toggle');
+    toggle.focus();
+    fireEvent.keyDown(toggle, { key: 'a' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByTestId('attention-receipt')).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'a' });
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Approved 3 from Forge');
+    await pass(batchUndoWindowMs(3));
+    expect(posts()).toHaveLength(3);
   });
 
   it('Undo gives the fold back whole', async () => {

@@ -12,7 +12,7 @@ export const KIND_WORD: Record<AttentionKind, string> = {
   'task-failed': 'Run failed',
   'gone-quiet': 'Gone quiet',
   'cron-failed': 'Cron failed',
-  'session-failed': 'Session failed',
+  'session-failed': 'Run failed',
   'task-running': 'Running',
   'session-running': 'Session running',
   'task-finished': 'Run finished',

@@ -332,6 +332,43 @@ describe('AttentionView', () => {
     expect(screen.queryByText(/agent:linus/)).toBeNull();
   });
 
+  it('a run that ended failed is one Failing row, counted in the heading, that opens its chat as its main action', () => {
+    sessionMock.mockReturnValue({
+      sessions: [
+        { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - HOUR },
+        {
+          key: 'agent:linus:subagent:push',
+          label: 'Wire web push',
+          spawnedBy: 'agent:linus:main',
+          status: 'failed',
+          startedAt: NOW - 40 * MINUTE,
+          endedAt: NOW - 20 * MINUTE,
+          updatedAt: NOW - 20 * MINUTE,
+          lastRunError: 'Rate limited by the provider',
+        },
+      ],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: {},
+    } as never);
+    setSources();
+    const { onOpen } = renderView();
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing');
+    const failing = screen.getByRole('region', { name: 'Failing' });
+    const row = within(failing).getByTestId('attention-item');
+    expect(row).toHaveTextContent('Wire web push');
+    expect(row).toHaveTextContent('Rate limited by the provider');
+    expect(screen.getAllByText('Wire web push')).toHaveLength(1);
+    expect(screen.queryByText(/while this page was open/)).toBeNull();
+    // No retry exists for a bare run: opening its chat is the main action, in the main slot.
+    const open = within(within(row).getByTestId('attention-row-main')).getByRole('button', { name: 'Open in chat' });
+    fireEvent.click(open);
+    expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:linus:subagent:push' });
+    expect(within(row).getByRole('button', { name: 'Later' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Mark Wire web push seen' })).toBeInTheDocument();
+  });
+
   it('falls back to the agent id when a root session carries placeholder identity text', () => {
     sessionMock.mockReturnValue({
       sessions: [
@@ -699,7 +736,9 @@ describe('AttentionView', () => {
     // Finished history is dark: no family hue in the pane.
     expect(within(itemOf('Write the changelog')).getByRole('img', { name: 'Finished' })).not.toHaveClass('pane-hued');
     const mark = within(itemOf('Write the changelog')).getByRole('button', { name: 'Mark Write the changelog seen' });
-    expect(mark.className).toContain('group-hover:opacity-100');
+    // It waits with the row's quiet actions, which come forward on hover or focus without moving anything.
+    expect(within(itemOf('Write the changelog')).getByTestId('attention-row-quiet')).toContainElement(mark);
+    expect(within(itemOf('Write the changelog')).getByTestId('attention-row-quiet').className).toContain('group-hover/head:opacity-100');
     fireEvent.click(mark);
     expect(within(since).queryByText('Write the changelog')).toBeNull();
     expect(within(since).getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
@@ -1982,7 +2021,7 @@ describe('agent questions and evidence', () => {
     const { rerender } = render(<><AttentionView active compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing · 1 waiting on you');
     expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
-    expect(fleetWords(seen.at(-1)!)).toBe('1 waiting on you, 1 failing');
+    expect(fleetWords(seen.at(-1)!)).toBe('1 failing, 1 waiting on you');
     rerender(<><AttentionView active={false} compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
     expect(seen.at(-1)).toBeNull();
   });

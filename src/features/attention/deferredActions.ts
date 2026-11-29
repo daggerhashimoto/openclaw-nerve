@@ -8,9 +8,10 @@
  * its error and the handled list live here, not in the item's own state.
  *
  * Later goes through here too (its choice rides along as `later`), and so does a folded group's
- * Approve all: one entry with one receipt ("Approved 6 from Linus") holds every item in it, each
- * is sent on its own when the window closes, and an item whose request fails comes back with
- * its error while the rest stay handled.
+ * Approve all: one entry with one receipt ("Approved 6 from Linus") holds every item in it, its
+ * window is longer by 2s per item (at most 20s; see {@link batchUndoWindowMs}), each item is
+ * sent on its own when the window closes, and an item whose request fails comes back with its
+ * error while the rest stay handled.
  */
 
 import { useEffect, useState } from 'react';
@@ -20,6 +21,18 @@ import type { AttentionItem } from './types';
 
 /** How long an action waits for Undo before its request is sent. */
 export const UNDO_WINDOW_MS = 6000;
+/** A group's window grows by this much per item it holds... */
+export const BATCH_UNDO_PER_ITEM_MS = 2000;
+/** ...up to this. */
+export const BATCH_UNDO_MAX_MS = 20_000;
+
+/**
+ * The undo window for a group's Approve all: the single window plus 2s per item, at most 20s,
+ * so "Approved 6 from Linus" waits 18s for a second look. Single actions keep the 6s window.
+ */
+export function batchUndoWindowMs(count: number, windowMs = UNDO_WINDOW_MS): number {
+  return Math.max(windowMs, Math.min(BATCH_UNDO_MAX_MS, windowMs + BATCH_UNDO_PER_ITEM_MS * count));
+}
 
 export interface PendingAction {
   id: number;
@@ -240,6 +253,7 @@ export function createDeferredActions({
     const keys = [item.key, ...(extra.batch?.members.map((member) => member.key) ?? [])];
     if (keys.some((key) => entries.has(key) || memberOf.has(key))) return null;
     const now = Date.now();
+    const wait = extra.batch ? batchUndoWindowMs(extra.batch.members.length, windowMs) : windowMs;
     const entry: PendingAction = {
       id: nextId++,
       key: item.key,
@@ -247,7 +261,7 @@ export function createDeferredActions({
       action,
       note,
       createdAt: now,
-      deadline: now + windowMs,
+      deadline: now + wait,
       status: 'waiting',
       ...(extra.receipt ? { receipt: extra.receipt } : {}),
       ...(extra.later ? { later: extra.later } : {}),
@@ -256,7 +270,7 @@ export function createDeferredActions({
     entries.set(item.key, entry);
     for (const key of keys) errors.delete(key);
     for (const member of extra.batch?.members ?? []) memberOf.set(member.key, item.key);
-    timers.set(item.key, setTimeout(() => fire(item.key, false), windowMs));
+    timers.set(item.key, setTimeout(() => fire(item.key, false), wait));
     notify();
     return entry;
   };

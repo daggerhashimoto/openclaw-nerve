@@ -207,7 +207,7 @@ describe('reasonFor', () => {
     expect(reasonFor(item({ kind: 'task-failed', updatedAt: NOW - 3 * HOUR }), NOW)).toBe('Run failed 3h ago');
     expect(reasonFor(item({ kind: 'task-failed', updatedAt: NOW - 10_000 }), NOW)).toBe('Run failed just now');
     expect(reasonFor(item({ kind: 'session-failed', updatedAt: NOW - HOUR }), NOW))
-      .toBe('Run failed while this page was open');
+      .toBe('Run failed 1h ago');
   });
 
   it('gone quiet counts from the last activity', () => {

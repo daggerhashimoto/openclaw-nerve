@@ -1338,7 +1338,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     requestAnimationFrame(find);
   };
   const sinceEl = sinceLine && (
-    <p data-testid="attention-since-line" className={cn('m-0 mt-2 max-w-[72ch] text-[1rem] leading-relaxed text-foreground [text-wrap:pretty]', compact && 'text-[0.933rem]')}>
+    <p data-testid="attention-since-line" className={cn('m-0 max-w-[72ch] text-[1rem] leading-relaxed text-foreground [text-wrap:pretty]', compact && 'mt-2 text-[0.933rem]')}>
       <Clocked text={`${sinceLine.lead}: `} />
       {sinceLine.clauses.map((clause, index) => (
         <span key={clause.text}>
@@ -1469,7 +1469,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // One board by light at the desk: the day, the facade, then the work column and the rail.
   const deskBoard = (today: TodayParts) => (
     <>
-      {!sinceEl && today.paragraph && <div className="pb-5">{today.paragraph}</div>}
+      {/* The day paragraph's lines are kept (about three at its measure) whether it is loading,
+          being written or gives way to the since-you-looked line, so the facade and the lanes
+          below never move between loads. A summary that answered with nothing gives them back. */}
+      {(sinceEl || !today.noParagraph) && (
+        <div data-testid="attention-day-slot" className="min-h-[calc(3*1.625rem+1.25rem)] pb-5">
+          {sinceEl || today.paragraph}
+        </div>
+      )}
       {facadeEl}
       <div className="attention-grid flex-1 items-start pb-6">
         <div className="flex min-w-0 flex-col gap-7">
@@ -1483,7 +1490,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           {today.earlier}
           {handledList}
         </div>
-        <div className="flex min-w-0 flex-col gap-7">
+        <div className="attention-rail-column flex min-w-0 flex-col gap-7">
           {today.done}
           {sinceSection(today)}
         </div>
@@ -1535,8 +1542,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
                   <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
                 </p>
               )}
-              {/* Since you looked, as one line, in place of the day paragraph. */}
-              {!showToday && sinceEl}
+              {/* Since you looked, as one line, in place of the day paragraph (at the desk it
+                  takes the paragraph's own slot). */}
+              {!desk && !showToday && sinceEl}
             </header>
 
             {desk ? (

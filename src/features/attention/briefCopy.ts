@@ -166,7 +166,7 @@ export function kindWord(item: AttentionItem): string {
     case 'cron-failed':
       return 'Cron failed';
     case 'session-failed':
-      return 'Session failed';
+      return 'Run failed';
     case 'gone-quiet':
       return 'Gone quiet';
     case 'task-running':
@@ -194,6 +194,7 @@ export function reasonFor(item: AttentionItem, now: number): string {
     case 'proposal':
       return ago(item.updatedAt, now);
     case 'task-failed':
+    case 'session-failed':
       return `Run failed ${ago(item.updatedAt, now)}`;
     case 'gone-quiet':
       return `Quiet for ${timeAgo(item.detail.quietSince ?? item.updatedAt, now)}`;
@@ -204,8 +205,6 @@ export function reasonFor(item: AttentionItem, now: number): string {
         ? `${failed} · fails again ${atDayClock(nextRun, now)}`
         : failed;
     }
-    case 'session-failed':
-      return 'Run failed while this page was open';
     case 'task-running':
     case 'session-running': {
       const age = timeAgo(item.updatedAt, now);

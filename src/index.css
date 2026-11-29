@@ -841,6 +841,39 @@ html[data-theme="light"] .plate-operator {
 html[data-theme="light"] .attention-board .text-destructive {
   color: color-mix(in srgb, var(--color-destructive) 88%, var(--color-foreground));
 }
+/* A row's quiet actions (Open, Later, Mark seen) come forward over the end of the row, just left
+   of its chevron: past the head's end padding, the main slot, the gap, the toggle's end padding,
+   the 16px chevron and a gap before it. */
+.attention-row-quiet {
+  right: calc(var(--attention-main-offset, var(--attention-main)) + 1.5rem + 16px);
+}
+/* The row's text runs into a short fade at their left edge, never a hard cut. */
+.attention-row-quiet::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: 1.5rem;
+  background: linear-gradient(to right, transparent, var(--color-raised));
+  pointer-events: none;
+}
+/* On a narrow board a failure's Open waits in its open row (and on o), so the quiet actions stay
+   short and most of the title stays in sight while the row is hovered. */
+.attention-quiet-open {
+  display: contents;
+}
+@container (max-width: 70rem) {
+  .attention-quiet-open {
+    display: none;
+  }
+}
+/* The rail's rows (Since you looked) are history with no main action and nothing to line up
+   with, so the slot gives its width back to the title. */
+.attention-rail-column {
+  --attention-main: max-content;
+  --attention-main-offset: 0px;
+}
 
 /* The Attention board: the work column and the rail (22rem to 28rem with the viewport) with a 24px
    gap once the room is wide enough, one column below that and always on phones (left column
@@ -848,6 +881,9 @@ html[data-theme="light"] .attention-board .text-destructive {
 .attention-board {
   container-type: inline-size;
   --attention-rail: clamp(22rem, 26vw, 28rem);
+  /* A row's main action slot at the desk: every main action ends on its right edge, so the
+     chevrons before it fall in one column (Run now, Reply, Approve, Approve all 12). */
+  --attention-main: 9rem;
   --attention-gap: 24px;
 }
 .attention-grid {

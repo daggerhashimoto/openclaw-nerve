@@ -48,12 +48,58 @@ export function FoldRow({
       return true;
     }
     if (command === 'primary') {
-      if (showAll) onAll!();
-      else onToggle();
+      // Like Stop's second s: the first a opens the fold so every item is in sight, the second
+      // takes them all. A tap on the button stays one tap; its receipt holds a longer undo.
+      if (!open || !showAll) onToggle();
+      else onAll!();
       return true;
     }
     return false;
   });
+
+  const toggle = (
+    <button
+      type="button"
+      data-nav-head=""
+      data-testid="attention-fold-toggle"
+      aria-expanded={open}
+      aria-controls={open ? detailId : undefined}
+      onClick={onToggle}
+      className={cn(
+        'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        compact
+          ? 'min-h-[60px] gap-3 py-2 pl-4 hover:bg-raised'
+          : cn('min-h-[44px] gap-2.5 rounded-[3px] py-1.5 pl-1 pr-1 group-hover/head:bg-raised group-has-[:focus-visible]/head:bg-raised', hints && 'bg-raised'),
+      )}
+    >
+      <Pane state="operator" label="Waiting on you" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span data-testid="attention-fold-title" className={cn('min-w-0 truncate text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>
+          <span className={cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>{who}</span>
+          {` · ${foldWords(fold, count)}`}
+        </span>
+        {!open && (
+          <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">{foldTitles(fold)}</span>
+        )}
+      </span>
+      {!compact && (
+        <ChevronRight size={16} aria-hidden="true" data-testid="attention-row-chevron" className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')} />
+      )}
+    </button>
+  );
+  const all = showAll && (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        onAll!();
+      }}
+      className={variantClass('outline', compact)}
+    >
+      {foldActionLabel(fold, count)}
+      <KeyHint show={hints} k="a" />
+    </button>
+  );
 
   return (
     <div
@@ -65,47 +111,18 @@ export function FoldRow({
       data-nav-current={hints || undefined}
       className={cn('group flex min-w-0 flex-col', compact && 'border-b border-border', hints && 'rounded-[3px] outline-1 outline-offset-1 outline-border')}
     >
-      <div className={cn('flex min-w-0 items-center gap-2', compact ? 'pr-3' : 'pr-1')}>
-        <button
-          type="button"
-          data-nav-head=""
-          data-testid="attention-fold-toggle"
-          aria-expanded={open}
-          aria-controls={open ? detailId : undefined}
-          onClick={onToggle}
-          className={cn(
-            'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-            compact ? 'min-h-[60px] gap-3 py-2 pl-4' : 'min-h-[44px] gap-2.5 rounded-[3px] py-1.5 pl-1 pr-1',
-          )}
-        >
-          <Pane state="operator" label="Waiting on you" />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span data-testid="attention-fold-title" className={cn('min-w-0 truncate text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>
-              <span className={cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>{who}</span>
-              {` · ${foldWords(fold, count)}`}
-            </span>
-            {!open && (
-              <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">{foldTitles(fold)}</span>
-            )}
-          </span>
-          {!compact && (
-            <ChevronRight size={16} aria-hidden="true" className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')} />
-          )}
-        </button>
-        {showAll && (
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              onAll!();
-            }}
-            className={variantClass('outline', compact)}
-          >
-            {foldActionLabel(fold, count)}
-            <KeyHint show={hints} k="a" />
-          </button>
-        )}
-      </div>
+      {compact ? (
+        <div className="flex min-w-0 items-center gap-2 pr-3">
+          {toggle}
+          {all}
+        </div>
+      ) : (
+        // The rows' grid: the main action ends on the same right edge, the chevron in the same column.
+        <div className="group/head relative grid min-w-0 grid-cols-[minmax(0,1fr)_var(--attention-main)] items-center gap-2 pr-1">
+          {toggle}
+          <div data-testid="attention-row-main" className="flex min-w-0 items-center justify-end">{all}</div>
+        </div>
+      )}
       {open && (
         <div id={detailId} data-testid="attention-fold-items" className={cn('flex min-w-0 flex-col', compact ? 'pb-1' : 'gap-0.5 pb-2 pl-[1.6rem]')}>
           {children}

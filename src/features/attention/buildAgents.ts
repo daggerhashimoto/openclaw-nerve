@@ -3,7 +3,7 @@
  *
  * An agent's activity is, in order: a task run it holds (named by the task), another of its
  * sessions that is running (named by sessionDisplayName, or "replying on Telegram" for a
- * channel chat), or its main session running. A task run that went quiet (the brief's gone-quiet
+ * channel chat, the channel named as Today's rows name it: "replying on cli"), or its main session running. A task run that went quiet (the brief's gone-quiet
  * logic) marks the line quiet. Working and quiet agents come first, idle ones after, each group
  * in the session list's order (main first).
  */
@@ -11,7 +11,7 @@
 import { getSessionAgentId, getTopLevelAgentSessions, isPlaceholderIdentityName } from '@/features/sessions/sessionKeys';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { getSessionKey, type GranularAgentState, type Session } from '@/types';
-import { channelOf } from './sessionNames';
+import { channelName, channelOf } from './sessionNames';
 import type { AttentionBrief, AttentionItem, OpenTarget } from './types';
 
 export interface AgentLine {
@@ -49,10 +49,6 @@ export function isSessionWorking(
   agentStatus: Record<string, GranularAgentState>,
 ): boolean {
   return isSessionLive(session, busyState, agentStatus);
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** The agent an item belongs to: its owner, its session's agent, or the agent of the session that spawned it. */
@@ -129,7 +125,7 @@ export function buildAgents(input: AgentsInput): AgentLine[] {
         const channel = session ? channelOf(session) : undefined;
         activities.push({
           rank: 1,
-          words: channel && !session?.spawnedBy && !session?.parentSessionKey ? `replying on ${capitalize(channel)}` : item.title,
+          words: channel && !session?.spawnedBy && !session?.parentSessionKey ? `replying on ${channelName(channel)}` : item.title,
           since: item.updatedAt,
         });
       }
@@ -139,7 +135,7 @@ export function buildAgents(input: AgentsInput): AgentLine[] {
       const channel = channelOf(root);
       activities.push({
         rank: 2,
-        words: channel ? `replying on ${capitalize(channel)}` : 'in main chat',
+        words: channel ? `replying on ${channelName(channel)}` : 'in main chat',
         since: granular && isGranularLive(granular) ? granular.since : root.startedAt ?? granular?.since,
       });
     }

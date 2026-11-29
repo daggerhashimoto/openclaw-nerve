@@ -25,21 +25,20 @@ export { Clocked, NewTag, ReasonText } from './textBits';
 
 /**
  * Marks one item seen. It is its own button beside the item's toggle, never inside it, and it
- * only records the key on this device: nothing at the source changes. `reveal` keeps it out of
- * sight until the row is hovered or has focus (desk rows); it stays reachable by keyboard.
+ * only records the key on this device: nothing at the source changes. At the desk it sits with
+ * the row's quiet actions, out of sight until the row is hovered or has focus; it stays
+ * reachable by keyboard.
  */
 export function MarkItemSeenButton({
   item,
   compact,
   onMarkSeen,
-  reveal = false,
   className,
   hint = false,
 }: {
   item: AttentionItem;
   compact: boolean;
   onMarkSeen: (item: AttentionItem) => void;
-  reveal?: boolean;
   className?: string;
   /** Shows the e keycap. */
   hint?: boolean;
@@ -56,7 +55,6 @@ export function MarkItemSeenButton({
         variantClass('text', compact),
         'shrink-0 text-[0.8rem]',
         compact && 'inline-flex min-h-[44px] items-center',
-        reveal && 'opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
         className,
       )}
     >
@@ -171,6 +169,8 @@ export function AttentionRow({
   const line = open && item.kind !== 'ask' ? undefined : decidingLine(item);
 
   const hints = useHints(nav ? item.key : undefined) && !compact;
+  // A failure with nothing to retry (a run with no task behind it) opens its chat as its main action.
+  const openMain = failing && !primary && Boolean(target);
 
   useItemCommands(nav ? item.key : '', (command) => runItemCommand(command, {
     state,
@@ -182,81 +182,115 @@ export function AttentionRow({
     hidePrimary,
     replyIsMain: replyMain,
     later: later ? () => later.setOpen(true) : undefined,
+    openIsMain: openMain,
   }));
 
-  const openButton = target && (
-    <button type="button" onClick={() => onOpen(target)} className={variantClass('text', compact)}>
+  const openButton = (variant: 'outline' | 'text' = 'text') => target && (
+    <button type="button" onClick={() => onOpen(target)} className={variantClass(variant, compact)}>
       {openLabel(item)}
-      <KeyHint show={hints} k="o" />
+      <KeyHint show={hints} k={openMain && variant === 'outline' ? 'a' : 'o'} />
     </button>
   );
 
-  const laterMenu = (placement: 'row' | 'detail') => later && (
-    <LaterMenu control={later} compact={compact} hint={hints} reveal={placement === 'row' && !compact} />
+  const laterMenu = later && <LaterMenu control={later} compact={compact} hint={hints} />;
+
+  const toggleButton = (
+    <button
+      type="button"
+      data-testid="attention-row"
+      data-nav-head=""
+      aria-expanded={open}
+      aria-controls={open ? detailId : undefined}
+      onClick={() => onToggle(item)}
+      className={cn(
+        'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        compact
+          ? 'min-h-[60px] gap-3 py-2 pl-4 hover:bg-raised'
+          // The whole head lights as one, so the quiet actions can sit over its end on Raised.
+          : cn('min-h-[44px] gap-2.5 rounded-[3px] py-1.5 pl-1 pr-1 group-hover/head:bg-raised group-has-[:focus-visible]/head:bg-raised', hints && 'bg-raised'),
+      )}
+    >
+      <Pane state={pane.state} hue={pane.state === 'off' && !history ? view.hue : undefined} label={pane.label} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            data-testid="attention-row-title"
+            // Phones give the title two lines; the desk keeps one. A question is titled with its agent's name.
+            className={cn(
+              'min-w-0 flex-1',
+              compact ? 'line-clamp-2 text-[1rem] leading-snug' : 'truncate text-[0.867rem]',
+              item.kind === 'approval' && 'font-mono text-[0.8rem]',
+              item.kind === 'ask' ? cn('font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground') : 'text-foreground',
+            )}
+            style={item.kind === 'ask' ? nameHueStyle(view.hue) : undefined}
+          >
+            {item.title}
+          </span>
+          {view.isNew && <NewTag />}
+        </span>
+        {line && (
+          <span data-testid="attention-row-text" className={cn('min-w-0 leading-snug text-foreground', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')}>
+            {line}
+          </span>
+        )}
+        <MetaLine item={item} view={view} now={now} open={open} />
+      </span>
+      {/* The whole row opens on a phone, so the chevron gives its width back to the title. */}
+      {!compact && (
+        <ChevronRight
+          size={16}
+          aria-hidden="true"
+          data-testid="attention-row-chevron"
+          className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+        />
+      )}
+    </button>
   );
 
-  const head = (
-      <div className={cn('flex min-w-0 items-center gap-2', compact ? 'pr-3' : 'pr-1')}>
-        <button
-          type="button"
-          data-testid="attention-row"
-          data-nav-head=""
-          aria-expanded={open}
-          aria-controls={open ? detailId : undefined}
-          onClick={() => onToggle(item)}
+  // The main action keeps one slot open or closed; Allow waits for the open row's full command.
+  const mainAction = (
+    <>
+      {primary && !confirmingStop && !(hidePrimary && !open) && (
+        <ActionButton state={state} action={primary} variant="outline" compact={compact} />
+      )}
+      {replyMain && reply.button(compact, hints, 'outline', () => {
+        if (!open) onToggle(item);
+      })}
+      {openMain && openButton('outline')}
+    </>
+  );
+  const markSeenInRow = onMarkSeen && markSeenPlacement === 'row' && !open;
+
+  const head = compact ? (
+    <div className="flex min-w-0 items-center gap-2 pr-3">
+      {toggleButton}
+      {mainAction}
+      {markSeenInRow && <MarkItemSeenButton item={item} compact={compact} onMarkSeen={onMarkSeen} />}
+    </div>
+  ) : (
+    // At the desk the head is a grid: the row, then a fixed slot whose right edge every main
+    // action ends on, so chevrons fall in one column. The quiet actions (Open, Later, Mark seen)
+    // come forward on hover or focus over the end of the row, left of the chevron, on the head's
+    // Raised ground; nothing moves when they show.
+    <div className="group/head attention-row-head relative grid min-w-0 grid-cols-[minmax(0,1fr)_var(--attention-main)] items-center gap-2 pr-1">
+      {toggleButton}
+      <div data-testid="attention-row-main" className="flex min-w-0 items-center justify-end">{mainAction}</div>
+      {(laterMenu || markSeenInRow || (failing && !openMain && !open && target)) && (
+        <div
+          data-testid="attention-row-quiet"
           className={cn(
-            'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-            compact ? 'min-h-[60px] gap-3 py-2 pl-4' : 'min-h-[44px] gap-2.5 rounded-[3px] py-1.5 pl-1 pr-1',
+            'attention-row-quiet absolute top-1/2 z-20 flex -translate-y-1/2 items-center gap-3 rounded-[3px] bg-raised pl-3 pr-1 transition-opacity duration-[120ms]',
+            hints || later?.open
+              ? 'opacity-100'
+              : 'pointer-events-none opacity-0 group-hover/head:pointer-events-auto group-hover/head:opacity-100 group-has-[:focus-visible]/head:pointer-events-auto group-has-[:focus-visible]/head:opacity-100',
           )}
         >
-          <Pane state={pane.state} hue={pane.state === 'off' && !history ? view.hue : undefined} label={pane.label} />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                data-testid="attention-row-title"
-                // Phones give the title two lines; the desk keeps one. A question is titled with its agent's name.
-                className={cn(
-                  'min-w-0 flex-1',
-                  compact ? 'line-clamp-2 text-[1rem] leading-snug' : 'truncate text-[0.867rem]',
-                  item.kind === 'approval' && 'font-mono text-[0.8rem]',
-                  item.kind === 'ask' ? cn('font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground') : 'text-foreground',
-                )}
-                style={item.kind === 'ask' ? nameHueStyle(view.hue) : undefined}
-              >
-                {item.title}
-              </span>
-              {view.isNew && <NewTag />}
-            </span>
-            {line && (
-              <span data-testid="attention-row-text" className={cn('min-w-0 leading-snug text-foreground', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')}>
-                {line}
-              </span>
-            )}
-            <MetaLine item={item} view={view} now={now} open={open} />
-          </span>
-          {/* The whole row opens on a phone, so the chevron gives its width back to the title. */}
-          {!compact && (
-            <ChevronRight
-              size={16}
-              aria-hidden="true"
-              className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
-            />
-          )}
-        </button>
-        {/* The main action keeps this slot open or closed; Allow waits for the open row's full command. */}
-        {primary && !confirmingStop && !(hidePrimary && !open) && (
-          <ActionButton state={state} action={primary} variant="outline" compact={compact} />
-        )}
-        {replyMain && reply.button(compact, hints, 'outline', () => {
-          if (!open) onToggle(item);
-        })}
-        {failing && !open && !compact && openButton}
-        {/* Out of sight until hover or focus, so it trails the row's visible actions. */}
-        {!compact && laterMenu('row')}
-        {onMarkSeen && markSeenPlacement === 'row' && !open && (
-          <MarkItemSeenButton item={item} compact={compact} onMarkSeen={onMarkSeen} reveal={!compact && !hints} hint={hints} />
-        )}
-      </div>
+          {failing && !openMain && !open && <span data-quiet-open="" className="attention-quiet-open">{openButton()}</span>}
+          {laterMenu}
+          {markSeenInRow && <MarkItemSeenButton item={item} compact={compact} onMarkSeen={onMarkSeen} hint={hints} />}
+        </div>
+      )}
+    </div>
   );
 
   return (
@@ -293,8 +327,8 @@ export function AttentionRow({
             extra={(
               <>
                 {!replyMain && reply.button(compact, hints)}
-                {openButton}
-                {compact && laterMenu('detail')}
+                {!openMain && openButton()}
+                {compact && laterMenu}
               </>
             )}
             trailing={onMarkSeen && (

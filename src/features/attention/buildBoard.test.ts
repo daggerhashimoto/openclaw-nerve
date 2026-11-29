@@ -5,6 +5,8 @@ import type { Session } from '@/types';
 import { buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
 import { laterKeyOf } from './later';
+import { buildFacade } from './facade/buildFacade';
+import { buildDay, splitDeskChats, flattenChats } from './today/buildDay';
 import type { ThreadSummary } from './useAttentionSummaries';
 
 const NOW = new Date(2026, 10, 28, 15, 0).getTime();
@@ -297,5 +299,118 @@ describe('buildBoard: Later', () => {
     const board = buildBoard(input({ sessions: [TUNA], summaries, later: new Map([[key, { key, wake: 'change', stamp: at(12, 40), parkedAt: at(14) }]]) }));
     expect(board.lanes.waiting).toEqual([]);
     expect(board.chats.get(TUNA.key)?.lane).not.toBe('waiting');
+  });
+});
+
+describe('buildBoard: a failed run is a failure everywhere', () => {
+  const FAILED_RUN: Session = {
+    key: 'agent:linus:subagent:push',
+    label: 'Wire web push',
+    spawnedBy: 'agent:linus:main',
+    status: 'failed',
+    startedAt: at(13),
+    endedAt: at(13, 40),
+    updatedAt: at(13, 40),
+    lastRunError: 'Rate limited by the provider',
+  };
+  const dayOf = (board: ReturnType<typeof buildBoard>, sessions: Session[]) => buildDay({
+    now: NOW,
+    tasks: [],
+    crons: [],
+    cronRuns: {},
+    sessions,
+    agentStatus: {},
+    busyState: {},
+    chatStates: board.chats,
+    failingItems: board.failingNow,
+    agentNames: new Map([['linus', 'Linus']]),
+    sources: { tasks: LIVE, crons: LIVE, cronRuns: LIVE, sessions: LIVE },
+  });
+
+  it('judges it from the run\'s end: counted failing once, with its error, lighting its hour, and out of Working', () => {
+    const sessions = [LINUS, LINUS_RUN_A, FAILED_RUN];
+    const board = buildBoard(input({ sessions }));
+    expect(board.lanes.failing.map((item) => [item.kind, item.title, item.detail.error, item.updatedAt])).toEqual([
+      ['session-failed', 'Wire web push', 'Rate limited by the provider', at(13, 40)],
+    ]);
+    expect(board.lanes.failing[0].key).toBe(`sessions:${FAILED_RUN.key}:session-failed:${at(13)}`);
+    expect(board.counts.failing).toBe(1);
+    expect(headlineFor({ ...board.counts, later: 0 }, board.brief.allClear).text).toBe('1 failing · 1 working');
+    // Each item appears once: one entry, in the failing lane.
+    expect(board.entries.filter((entry) => entry.sessionKey === FAILED_RUN.key).map((entry) => entry.lane)).toEqual(['failing']);
+    expect(board.chats.get(FAILED_RUN.key)?.lane).toBe('failing');
+
+    // The facade lights the hour it failed in red.
+    const facade = buildFacade({
+      now: NOW,
+      dayStart: at(4),
+      lastLook: null,
+      activity: null,
+      entries: board.entries,
+      agents: board.agents,
+      counts: board.counts,
+      span: 'desk',
+    });
+    const linus = facade.rows.find((row) => row.agentId === 'linus');
+    expect(linus?.cells.find((cell) => cell.at === at(13))?.state).toBe('failing');
+
+    // At the desk it leaves its nested place under Working; Today still lights it red.
+    const day = dayOf(board, sessions);
+    const { working, earlier } = splitDeskChats(day.chats);
+    expect(flattenChats([...working, ...earlier]).map((row) => row.key)).not.toContain(FAILED_RUN.key);
+    expect(flattenChats(day.chats).find((row) => row.key === FAILED_RUN.key)).toMatchObject({ failed: true, turn: 'failing' });
+  });
+
+  it('a run the operator stopped, a run that ended before the working day and one running again are not failing', () => {
+    // A stop that left error text behind is still a stop.
+    const stopped: Session = { ...FAILED_RUN, status: 'killed', lastRunError: 'Stopped by operator' };
+    const yesterday: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:old', startedAt: at(2), endedAt: at(3), updatedAt: at(3) };
+    const again: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:again', hasActiveRun: true };
+    const board = buildBoard(input({ sessions: [LINUS, stopped, yesterday, again] }));
+    expect(board.lanes.failing).toEqual([]);
+    expect(board.counts.failing).toBe(0);
+    const day = dayOf(board, [LINUS, stopped, yesterday, again]);
+    expect(flattenChats(day.chats).find((row) => row.key === stopped.key)).toMatchObject({ failed: false, end: { status: 'killed', failed: false } });
+  });
+
+  it('a live error this page saw and the listed end are one item', () => {
+    const live = buildBoard(input({
+      sessions: [LINUS, { ...FAILED_RUN, status: undefined, endedAt: undefined }],
+      agentStatus: { [FAILED_RUN.key]: { status: 'ERROR', since: at(13, 41) } as never },
+    }));
+    const listed = buildBoard(input({ sessions: [LINUS, FAILED_RUN] }));
+    expect(live.lanes.failing.map((item) => item.key)).toEqual(listed.lanes.failing.map((item) => item.key));
+  });
+
+  it('a task\'s run speaks through its task: a newer run settles an older failed one', () => {
+    const older: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:kb1', label: 'kb-t1-1795856400000' };
+    const task: KanbanTask = {
+      ...review(),
+      id: 't1',
+      title: 'Wire web push',
+      status: 'in-progress',
+      run: { sessionKey: 'agent:linus:subagent:kb2', startedAt: at(14), endedAt: at(14, 30), status: 'done' },
+    };
+    const board = buildBoard(input({ sessions: [LINUS, older], tasks: [task] }));
+    expect(board.lanes.failing).toEqual([]);
+  });
+
+  it('leaves Failing when marked seen or parked, and a parked one is not listed again under Working', () => {
+    const sessions = [LINUS, FAILED_RUN];
+    const first = buildBoard(input({ sessions }));
+    const item = first.lanes.failing[0];
+
+    const seen = buildBoard(input({ sessions, seen: new Set([item.key]) }));
+    expect(seen.lanes.failing).toEqual([]);
+    expect(seen.counts.failing).toBe(0);
+
+    const key = laterKeyOf(item);
+    const parked = buildBoard(input({ sessions, later: new Map([[key, { key, wake: 'time', until: NOW + HOUR, parkedAt: NOW }]]) }));
+    expect(parked.lanes.failing).toEqual([]);
+    expect(parked.later.map((entry) => entry.item.key)).toEqual([item.key]);
+    const day = dayOf(parked, sessions);
+    expect(flattenChats(day.chats).find((row) => row.key === FAILED_RUN.key)).toMatchObject({ failed: false, parked: true });
+    const { working, earlier } = splitDeskChats(day.chats);
+    expect(flattenChats([...working, ...earlier]).map((row) => row.key)).not.toContain(FAILED_RUN.key);
   });
 });

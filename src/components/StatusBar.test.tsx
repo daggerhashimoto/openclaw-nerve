@@ -77,7 +77,7 @@ describe('StatusBar', () => {
     });
 
     expect(container.querySelector('.pane-strip')).toBeNull();
-    expect(screen.getByTitle('5 sessions: 2 running, 1 unread')).toBeInTheDocument();
+    expect(screen.getByTitle('5 sessions: 1 unread, 2 running')).toBeInTheDocument();
   });
 
   it('omits zero clauses from the session summary', () => {

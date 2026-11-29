@@ -20,6 +20,8 @@ import androidx.annotation.RequiresApi
  * Android 10 has no per-app signal a regular app can read. There [supported]
  * is false and [isRecording] returns null; MainActivity then ends the call
  * from the WebView's own state (page navigation, Hang up, the activity closing).
+ * The same fallback applies on a newer phone whose signal never shows the app
+ * recording within the grace window after the grant ([RecordingSignal]).
  */
 class AppRecordingWatcher(context: Context, private val onChange: (recording: Boolean) -> Unit) {
     private val appContext = context.applicationContext

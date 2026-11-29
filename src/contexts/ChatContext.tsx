@@ -190,7 +190,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (!runId) return;
     const ended = endedRunsRef.current;
     ended.add(runId);
-    if (ended.size > 16) ended.delete(ended.values().next().value as string);
+    // A restored run its chat frames took over ends under its snapshot id too.
+    if (runId === restoredLiveIdRef.current && restoredRunIdRef.current) ended.add(restoredRunIdRef.current);
+    while (ended.size > 16) ended.delete(ended.values().next().value as string);
   }, []);
   const voiceSendSeqRef = useRef(0);
   const voiceRunRef = useRef<{ runId: string } | null>(null);

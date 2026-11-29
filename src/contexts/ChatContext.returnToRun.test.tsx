@@ -394,6 +394,25 @@ describe('ChatContext when coming back to a room mid-run', () => {
     expect(thought?.thinkingDurationMs).toBe(NOW - STARTED);
   });
 
+  it('a run its chat frames took over under another id stays down when a read still lists it by the snapshot id', async () => {
+    const t = await setup(LINUS);
+    t.runGoing();
+    await t.goTo(MAIN);
+    await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+
+    const clientRun = (payload: Record<string, unknown>) => ({ ...t.chatFrame(payload), runId: 'client-run-9' });
+    t.emit('chat', clientRun({ state: 'delta', seq: 9, message: { role: 'assistant', content: [{ type: 'text', text: 'Looking through the logs. Found it' }], timestamp: NOW } }));
+    // Only chat frames end it, all under the other id; the gateway still lists the snapshot.
+    t.rooms[MAIN].history.push(reply);
+    t.emit('chat', clientRun({ state: 'final', seq: 10, stopReason: 'stop', message: { role: 'assistant', content: [{ type: 'text', text: 'Found it: the disk is full.' }], timestamp: NOW + 5_000 } }));
+    await waitFor(() => expect(t.getChat().isGenerating).toBe(false));
+    await t.settle();
+    await t.settle();
+
+    expect(t.getChat().isGenerating).toBe(false);
+    expect(t.getChat().activityLog).toEqual([]);
+  });
+
   it('a restored run that no frame ever reaches comes down once a later read reports it over', async () => {
     const t = await setup(LINUS);
     t.runGoing();

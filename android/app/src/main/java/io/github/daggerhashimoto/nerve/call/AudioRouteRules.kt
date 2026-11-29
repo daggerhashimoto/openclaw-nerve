@@ -6,26 +6,25 @@ import android.media.AudioDeviceInfo
  * Which device a call plays on, as on a phone call. Pure, so JVM tests cover it.
  *
  * The loudspeaker when the operator asked for it; otherwise a connected
- * headset (wired, USB, Bluetooth, hearing aid) if there is one, which the
- * system already routes to; otherwise the earpiece.
+ * headset (wired or USB first, then Bluetooth, then a hearing aid); otherwise
+ * the earpiece. The choice is always explicit: clearing it would hand the
+ * call back to Chromium, which starts WebRTC calls on the loudspeaker.
  */
 object AudioRouteRules {
-    private val HEADSETS = setOf(
+    private val HEADSETS = listOf(
         AudioDeviceInfo.TYPE_WIRED_HEADSET,
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
         AudioDeviceInfo.TYPE_USB_HEADSET,
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
         AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
         AudioDeviceInfo.TYPE_HEARING_AID,
     )
 
-    /**
-     * The device type to ask for, or null to leave the route to the system
-     * (a headset is connected, or the device is missing).
-     */
-    fun target(speaker: Boolean, available: Collection<Int>): Int? = when {
-        speaker -> AudioDeviceInfo.TYPE_BUILTIN_SPEAKER.takeIf { it in available }
-        available.any { it in HEADSETS } -> null
-        else -> AudioDeviceInfo.TYPE_BUILTIN_EARPIECE.takeIf { it in available }
-    }
+    /** The device type to ask for, or null when none of the candidates is available. */
+    fun target(speaker: Boolean, available: Collection<Int>): Int? =
+        if (speaker) {
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER.takeIf { it in available }
+        } else {
+            HEADSETS.firstOrNull { it in available } ?: AudioDeviceInfo.TYPE_BUILTIN_EARPIECE.takeIf { it in available }
+        }
 }

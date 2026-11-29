@@ -218,6 +218,7 @@ class MainActivity : ComponentActivity() {
         val configured = prefs.origin
         if (configured != null && configured != origin) {
             origin = configured
+            bindPageBridge()
             load("$origin/")
             return
         }
@@ -259,13 +260,7 @@ class MainActivity : ComponentActivity() {
         }
         webView.webViewClient = ShellClient()
         webView.webChromeClient = ShellChrome()
-        // `window.NerveAndroid` for the Nerve origin only: the call screen's
-        // Speaker button and its state.
-        if (origin.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(webView, "NerveAndroid", setOf(origin)) { _, message, _, isMainFrame, _ ->
-                if (isMainFrame) onPageMessage(message.data)
-            }
-        }
+        bindPageBridge()
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             download(url, userAgent, contentDisposition, mimeType)
         }
@@ -399,6 +394,19 @@ class MainActivity : ComponentActivity() {
                 handler.removeCallbacks(signInPoll)
                 handler.postDelayed(signInPoll, SignInWatch.POLL_MS)
             }
+        }
+    }
+
+    /**
+     * `window.NerveAndroid` for the current Nerve origin only: the call screen's
+     * Speaker button and its state. Rebound before a new origin loads.
+     */
+    private fun bindPageBridge() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        WebViewCompat.removeWebMessageListener(webView, "NerveAndroid")
+        if (origin.isEmpty()) return
+        WebViewCompat.addWebMessageListener(webView, "NerveAndroid", setOf(origin)) { _, message, _, isMainFrame, _ ->
+            if (isMainFrame) onPageMessage(message.data)
         }
     }
 

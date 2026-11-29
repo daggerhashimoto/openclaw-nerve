@@ -1,6 +1,7 @@
 package io.github.daggerhashimoto.nerve.call
 
 import android.content.Context
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -13,11 +14,12 @@ import androidx.annotation.RequiresApi
  * Earpiece or loudspeaker for a call, like a phone call.
  *
  * The WebView's WebRTC stack starts a call on the loudspeaker. While a call is
- * up this asks for the earpiece instead (a connected headset keeps the call),
+ * up this asks for the earpiece instead, or for a connected headset,
  * switches to the loudspeaker on request, and turns the screen off while the
  * phone is at the ear. Chromium can choose its own device again after this
  * class did, so a change away from the chosen device is undone, a few times
- * per choice. [stop] hands the route back to the system.
+ * per choice. A headset that connects or disconnects mid-call re-runs the
+ * choice. [stop] hands the route back to the system.
  */
 class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -> Unit) {
     private companion object {
@@ -36,6 +38,12 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
     private var proximity: PowerManager.WakeLock? = null
     private var deviceListener: Any? = null
 
+    /** A headset plugged in or out (or Bluetooth connecting) re-runs the choice. */
+    private val deviceSetCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = onDeviceSetChanged()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = onDeviceSetChanged()
+    }
+
     /** True while the operator has the loudspeaker on. */
     val isSpeaker: Boolean get() = speaker
 
@@ -45,6 +53,8 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
         speaker = false
         reapplies = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) listenForDeviceChanges()
+        // Also calls back once with the current devices, which applies the choice.
+        audio.registerAudioDeviceCallback(deviceSetCallback, handler)
         apply()
     }
 
@@ -59,6 +69,7 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
         if (!active) return
         active = false
         speaker = false
+        audio.unregisterAudioDeviceCallback(deviceSetCallback)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             stopListening()
             audio.clearCommunicationDevice()
@@ -80,10 +91,17 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
         } else {
             @Suppress("DEPRECATION")
             audio.isSpeakerphoneOn = speaker
-            !speaker
+            val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+            AudioRouteRules.target(speaker, outputs) == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
         }
         if (earpiece) holdProximity() else releaseProximity()
         onRoute(speaker)
+    }
+
+    private fun onDeviceSetChanged() {
+        if (!active) return
+        reapplies = 0
+        apply()
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
@@ -105,8 +123,8 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
         if (!active) return
         val wanted = AudioRouteRules.target(speaker, audio.availableCommunicationDevices.map { it.type })
         if (wanted == null || device?.type == wanted) {
-            // A headset took the call, or the route is already the chosen one.
-            if (device?.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) releaseProximity()
+            // Already on the chosen device, or there is nothing to choose.
+            if (device?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) holdProximity() else releaseProximity()
             return
         }
         if (reapplies < MAX_REAPPLIES) {

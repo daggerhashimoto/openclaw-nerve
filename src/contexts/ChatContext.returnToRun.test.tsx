@@ -52,7 +52,7 @@ const IN_FLIGHT = {
 interface Room {
   history: unknown[];
   sessionInfo?: { hasActiveRun: boolean };
-  inFlightRun?: typeof IN_FLIGHT;
+  inFlightRun?: Omit<typeof IN_FLIGHT, 'events'> & { events: Array<ReturnType<typeof runEvent>> };
   /** The gateway fits the snapshot into what a long read leaves of its byte budget. */
   trimLongReads?: boolean;
 }
@@ -317,6 +317,55 @@ describe('ChatContext when coming back to a room mid-run', () => {
     await t.releaseReads();
 
     await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+  });
+
+  it('a quiet run followed by another between reads shows the new run on its own', async () => {
+    const t = await setup(LINUS);
+    t.runGoing();
+    await t.goTo(MAIN);
+    await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs'));
+
+    // Run 1 ends with no frame to say so, and run 2 starts before the next read.
+    const started2 = STARTED + 200_000;
+    t.rooms[MAIN].inFlightRun = {
+      runId: 'run-2',
+      text: '',
+      startedAt: started2,
+      sessionAbortable: true,
+      events: [{ ...runEvent(2, started2 + 1_000, { phase: 'start', name: 'read', toolCallId: 't5' }), runId: 'run-2' }],
+    };
+
+    await waitFor(() => expect(t.getChat().runStartedAt).toBe(started2), { timeout: 4_000 });
+    expect(activity(t.getChat())).toEqual([['t5', 'running', started2 + 1_000]]);
+    expect(t.getChat().stream.html).toBe('');
+  });
+
+  it('a restored run whose chat frames use another id keeps its tools and its thinking clock', async () => {
+    const t = await setup(LINUS);
+    t.runGoing();
+    t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: '' };
+    await t.goTo(MAIN);
+    await waitFor(() => expect(t.getChat().activityLog).toHaveLength(2));
+
+    const clientRun = (payload: Record<string, unknown>) => ({ ...t.chatFrame(payload), runId: 'client-run-9' });
+    t.emit('chat', clientRun({ state: 'status', seq: 8, phase: 'thinking' }));
+    await t.settle();
+    expect(activity(t.getChat())).toEqual([['t1', 'completed', STARTED + 4_000], ['t2', 'running', STARTED + 60_000]]);
+    expect(t.getChat().processingStage).toBe('tool_use');
+
+    t.emit('chat', clientRun({ state: 'delta', seq: 9, message: { role: 'assistant', content: [{ type: 'text', text: 'Found it' }], timestamp: NOW } }));
+    await waitFor(() => expect(t.getChat().stream.html).toContain('Found it'));
+    t.rooms[MAIN].history.push(reply);
+    t.emit('chat', clientRun({
+      state: 'final',
+      seq: 10,
+      stopReason: 'stop',
+      message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'The disk looks full.' }, { type: 'text', text: 'Found it: the disk is full.' }], timestamp: NOW + 5_000 },
+    }));
+    await waitFor(() => expect(t.getChat().isGenerating).toBe(false));
+    // The thinking ran from the run's own start, not from when its first chat frame arrived.
+    const thought = t.getChat().messages.find((m) => m.isThinking);
+    expect(thought?.thinkingDurationMs).toBe(NOW - STARTED);
   });
 
   it('a restored run that no frame ever reaches comes down once a later read reports it over', async () => {

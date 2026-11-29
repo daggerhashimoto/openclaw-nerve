@@ -16,8 +16,10 @@ export interface InFlightRun {
   text: string;
   /** When the run started, by the gateway's clock */
   startedAt: number | null;
-  /** The run's tool calls so far */
+  /** The run's tool calls so far, the last six as the log shows them */
   activity: ActivityLogEntry[];
+  /** A tool call is still out, also one older than the six shown */
+  toolRunning: boolean;
 }
 
 /**
@@ -50,16 +52,21 @@ function parseInFlightRun(value: unknown): InFlightRun | null {
   if (!value || typeof value !== 'object') return null;
   const snapshot = value as Record<string, unknown>;
   if (typeof snapshot.runId !== 'string' || !snapshot.runId) return null;
+  const calls = activityFromRunEvents(Array.isArray(snapshot.events) ? snapshot.events : [], Infinity);
   return {
     runId: snapshot.runId,
     text: typeof snapshot.text === 'string' ? snapshot.text : '',
     startedAt: typeof snapshot.startedAt === 'number' && Number.isFinite(snapshot.startedAt) ? snapshot.startedAt : null,
-    activity: activityFromRunEvents(Array.isArray(snapshot.events) ? snapshot.events : []),
+    activity: calls.slice(-ACTIVITY_SHOWN),
+    toolRunning: calls.some((entry) => entry.phase === 'running'),
   };
 }
 
+/** As many calls as the live activity log keeps. */
+const ACTIVITY_SHOWN = 6;
+
 /** The tool calls in a run's progress events, as the activity log shows them, timed by the events. */
-export function activityFromRunEvents(events: unknown[]): ActivityLogEntry[] {
+export function activityFromRunEvents(events: unknown[], maxEntries = ACTIVITY_SHOWN): ActivityLogEntry[] {
   let log: ActivityLogEntry[] = [];
   for (const value of events) {
     if (!value || typeof value !== 'object') continue;
@@ -68,7 +75,7 @@ export function activityFromRunEvents(events: unknown[]): ActivityLogEntry[] {
     const at = typeof event.ts === 'number' ? event.ts : Date.now();
     if (event.data.phase === 'start') {
       const entry = buildActivityLogEntry({ stream: 'tool', data: event.data });
-      if (entry) log = appendActivityEntry(log.filter((e) => e.id !== entry.id), { ...entry, startedAt: at });
+      if (entry) log = appendActivityEntry(log.filter((e) => e.id !== entry.id), { ...entry, startedAt: at }, maxEntries);
       continue;
     }
     const id = event.data.toolCallId;
@@ -114,6 +121,6 @@ export function mergeActivity(
 
 /** The stage a restored run is in: a tool call still out, reply text coming, or neither yet. */
 export function stageOfRun(run: InFlightRun): ProcessingStage {
-  if (run.activity.some((entry) => entry.phase === 'running')) return 'tool_use';
+  if (run.toolRunning) return 'tool_use';
   return run.text ? 'streaming' : 'thinking';
 }

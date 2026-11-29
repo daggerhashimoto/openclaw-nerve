@@ -144,7 +144,9 @@ export function QuestionDock({
       goNext();
       return;
     }
-    if (e.key === 'Escape' && !inField) {
+    // Escape collapses the dock from anywhere in it, its text fields included; the typed
+    // answer stays in its draft.
+    if (e.key === 'Escape') {
       e.preventDefault();
       setCollapsed(true);
       return;

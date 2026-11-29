@@ -70,6 +70,22 @@ describe('SessionList hiding', () => {
     expect(screen.getByText('4 · 1 hidden')).toBeInTheDocument();
   });
 
+  it('names a cron by its agent, not the agent\'s main chat', async () => {
+    render(
+      <SessionList
+        sessions={[{ sessionKey: 'agent:main:main' }, { sessionKey: 'agent:main:cron:brief2' }]}
+        currentSession=""
+        busyState={{}}
+        onSelect={() => {}}
+        onRefresh={() => {}}
+        agentName="Kim"
+      />,
+    );
+    const dialog = openDialog();
+    await act(async () => {});
+    expect(within(dialog).getByRole('switch', { name: 'Kim · lifestyle-daily-brief' })).toBeInTheDocument();
+  });
+
   it('all crons covers each cron, whose own switches then read on and locked', async () => {
     renderList();
     const dialog = openDialog();

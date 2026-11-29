@@ -279,7 +279,12 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
         walk(node.children, agent);
       }
     };
-    for (const root of tree) walk(root.children, getSessionDisplayLabel(root.session, agentName));
+    for (const root of tree) {
+      // "Kim (main)" names the agent's main chat; the dialog names the agent, "Kim".
+      const rootLabel = getSessionDisplayLabel(root.session, agentName);
+      const suffix = ` (${getRootAgentId(root.key) ?? ''})`;
+      walk(root.children, rootLabel.endsWith(suffix) ? rootLabel.slice(0, -suffix.length) : rootLabel);
+    }
     return options;
   }, [tree, agentName]);
 

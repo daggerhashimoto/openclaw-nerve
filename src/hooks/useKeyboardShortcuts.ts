@@ -32,8 +32,10 @@ export function useKeyboardShortcuts(shortcuts: ShortcutConfig[]) {
       (e.target as HTMLElement)?.tagName
     ) || (e.target as HTMLElement)?.isContentEditable;
 
+    // CodeMirror, and surfaces that handle Escape themselves (marked data-owns-escape, such as
+    // the question dock), keep their own keys.
     const isInCodeMirror = Boolean(
-      (e.target as HTMLElement)?.closest?.('.cm-editor')
+      (e.target as HTMLElement)?.closest?.('.cm-editor, [data-owns-escape]')
     );
 
     for (const shortcut of shortcutsRef.current) {

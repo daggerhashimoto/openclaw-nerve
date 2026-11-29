@@ -370,7 +370,32 @@ function restoreRowsAfterWindow(merged: ChatMsg[], previous: ChatMsg[], history:
  * than the read's window.
  */
 export function keepUnsentMessages(previous: ChatMsg[], history: ChatMsg[]): ChatMsg[] {
-  return restoreUnsentPrompts(restoreRowsAfterWindow(history, previous, history), previous, 0);
+  const kept = restoreUnsentPrompts(restoreRowsAfterWindow(history, previous, history), previous, 0);
+  return restoreLocalNotices(kept, previous);
+}
+
+/**
+ * Put back the notices only this screen holds, such as the gateway's reason for a turn that
+ * ended in an error: no history read carries them, so a merge would drop them moments after
+ * they appear. Each goes back where it falls in time, unless a row in the result already
+ * says the same thing (history recorded the error itself).
+ */
+function restoreLocalNotices(merged: ChatMsg[], previous: readonly ChatMsg[]): ChatMsg[] {
+  const notices = previous.filter((msg) => msg.keepThroughRecovery);
+  if (notices.length === 0) return merged;
+  const present = new Set(merged);
+  const lost = notices.filter((msg) => {
+    if (present.has(msg)) return false;
+    const said = msg.rawText.replace(/^error:\s*/iu, '').trim();
+    return !merged.some((row) => row.role !== 'user' && said.length > 0 && (row.rawText || '').includes(said));
+  });
+  if (lost.length === 0) return merged;
+  const result = [...merged];
+  for (const msg of lost) {
+    const later = result.findIndex((row) => row.timestamp.getTime() > msg.timestamp.getTime());
+    result.splice(later < 0 ? result.length : later, 0, msg);
+  }
+  return result;
 }
 
 /**
@@ -378,6 +403,10 @@ export function keepUnsentMessages(previous: ChatMsg[], history: ChatMsg[]): Cha
  * unaffected prefix messages.
  */
 export function mergeRecoveredTail(existing: ChatMsg[], recovered: ChatMsg[]): ChatMsg[] {
+  return restoreLocalNotices(mergeTail(existing, recovered), existing);
+}
+
+function mergeTail(existing: ChatMsg[], recovered: ChatMsg[]): ChatMsg[] {
   if (recovered.length === 0) return existing;
   if (existing.length === 0) return recovered;
 

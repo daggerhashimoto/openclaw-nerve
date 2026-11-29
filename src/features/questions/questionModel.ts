@@ -316,35 +316,34 @@ export function routeTypedMessage(
   if (!text) return { drafts: next, filled };
   const lines = text.split(/\r?\n/u).map((l) => l.trim()).filter(Boolean);
 
-  if (prompt.questions.length > 1) {
-    const keyed = new Map<string, string>();
-    let allKeyed = lines.length > 0;
-    for (const line of lines) {
-      const m = /^([a-z][a-z0-9_]*|\d+)\s*[:.)]\s*(.+)$/iu.exec(line);
-      const key = m?.[1];
-      const question = key === undefined
-        ? undefined
-        : /^\d+$/u.test(key)
-          ? prompt.questions[Number(key) - 1]
-          : prompt.questions.find((q) => q.questionId.toLowerCase() === key.toLowerCase());
-      if (!m || !question) { allKeyed = false; break; }
-      keyed.set(question.questionId, m[2]);
+  // `id: answer` and `1: answer` lines are read for any prompt, a single question included.
+  const keyed = new Map<string, string>();
+  let allKeyed = lines.length > 0;
+  for (const line of lines) {
+    const m = /^([a-z][a-z0-9_]*|\d+)\s*[:.)]\s*(.+)$/iu.exec(line);
+    const key = m?.[1];
+    const question = key === undefined
+      ? undefined
+      : /^\d+$/u.test(key)
+        ? prompt.questions[Number(key) - 1]
+        : prompt.questions.find((q) => q.questionId.toLowerCase() === key.toLowerCase());
+    if (!m || !question) { allKeyed = false; break; }
+    keyed.set(question.questionId, m[2]);
+  }
+  if (allKeyed && keyed.size > 0) {
+    for (const [questionId, value] of keyed) {
+      const question = prompt.questions.find((q) => q.questionId === questionId)!;
+      next[questionId] = draftFromTypedAnswer(question, value);
+      filled.push(questionId);
     }
-    if (allKeyed && keyed.size > 0) {
-      for (const [questionId, value] of keyed) {
-        const question = prompt.questions.find((q) => q.questionId === questionId)!;
-        next[questionId] = draftFromTypedAnswer(question, value);
-        filled.push(questionId);
-      }
-      return { drafts: next, filled };
-    }
-    if (lines.length === prompt.questions.length) {
-      prompt.questions.forEach((question, i) => {
-        next[question.questionId] = draftFromTypedAnswer(question, lines[i]);
-        filled.push(question.questionId);
-      });
-      return { drafts: next, filled };
-    }
+    return { drafts: next, filled };
+  }
+  if (prompt.questions.length > 1 && lines.length === prompt.questions.length) {
+    prompt.questions.forEach((question, i) => {
+      next[question.questionId] = draftFromTypedAnswer(question, lines[i]);
+      filled.push(question.questionId);
+    });
+    return { drafts: next, filled };
   }
 
   const index = Math.min(Math.max(currentIndex, 0), prompt.questions.length - 1);

@@ -7,6 +7,8 @@
  * press; an incoming call that arrives later can then ring out loud.
  */
 
+import { UI_AUDIO_CONTEXT_OPTIONS } from '@/lib/uiAudioContext';
+
 /** One step of a cadence: the frequencies sounding together, or silence when empty. */
 export interface ToneSegment {
   frequencies: readonly number[];
@@ -95,7 +97,7 @@ export function getSharedAudioContext(): AudioContextLike | null {
     ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
   try {
-    sharedContext = new Ctor() as unknown as AudioContextLike;
+    sharedContext = new Ctor(UI_AUDIO_CONTEXT_OPTIONS) as unknown as AudioContextLike;
   } catch {
     return null;
   }

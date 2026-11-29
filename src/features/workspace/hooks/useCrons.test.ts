@@ -20,6 +20,7 @@ describe('normalizeCronJob', () => {
 
     expect(job.sessionTarget).toBe('main');
     expect(job.sessionKey).toBe('agent:reviewer:main');
+    expect(job.agentId).toBeUndefined();
     expect(job.payloadKind).toBe('systemEvent');
     expect(job.message).toBe('Reminder');
   });
@@ -40,5 +41,20 @@ describe('normalizeCronJob', () => {
 
     expect(job.sessionTarget).toBeUndefined();
     expect(job.sessionKey).toBeUndefined();
+  });
+
+  it('keeps the agent the gateway runs a job under', () => {
+    const job = normalizeCronJob({
+      id: 'cron-3',
+      agentId: 'linus',
+      sessionKey: 'agent:linus:main',
+      sessionTarget: 'isolated',
+      payload: { kind: 'agentTurn', message: 'Review PRs' },
+      schedule: { kind: 'every', everyMs: 3600000 },
+      enabled: false,
+    });
+
+    expect(job.agentId).toBe('linus');
+    expect(job.enabled).toBe(false);
   });
 });

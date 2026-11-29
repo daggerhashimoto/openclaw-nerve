@@ -411,8 +411,17 @@ describe('AttentionView', () => {
     expect(lines[2]).toHaveTextContent('idle');
     for (const line of lines) expect(line.textContent).not.toMatch(/agent:|kb-/);
     // Names are set in the names face, in the agent's hue.
-    expect(within(lines[0]).getByText('Forge').className).toContain('font-display');
-    expect(within(lines[0]).getByText('Forge').className).toContain('name-hued');
+    const name = lines[0].querySelector('.facade-name')!;
+    expect(name).toHaveTextContent('Forge');
+    expect(name.className).toContain('font-display');
+    expect(name.className).toContain('name-hued');
+    // The words sit a work column away from the name, so at the desk they lead with it again.
+    expect(lines.map((line) => line.querySelector('.facade-end')?.textContent)).toEqual([
+      expect.stringMatching(/^Forge · Index the archive/),
+      expect.stringMatching(/^Kim · replying on Telegram/),
+      'Tuna · idle',
+    ]);
+    expect(within(lines[1]).getByTestId('agent-line-name').className).toContain('name-hued');
 
     fireEvent.click(within(lines[1]).getByRole('button', { name: "Open Kim's chat" }));
     expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:kim:main' });

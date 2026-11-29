@@ -74,13 +74,33 @@ const PLACEHOLDER: AttentionItem = {
   detail: {},
 };
 
-/** What an agent is doing now, whole: "Native Android app: real ringing and 2 more", with how long. */
-function Doing({ line, now, muted = false }: { line: AgentLine; now: number; muted?: boolean }) {
+/**
+ * What an agent is doing now, whole: "Native Android app: real ringing and 2 more", with how long.
+ * At the desk the words sit a work column away from the row's name, so they lead with the name
+ * again in its hue ("Gizmo · replying on cli"), as the rail's Done rows do.
+ */
+function Doing({ line, now, muted = false, named = false, hue }: { line: AgentLine; now: number; muted?: boolean; named?: boolean; hue?: string }) {
   const age = since(line.since, now);
   const quietFor = line.quietSince !== undefined ? timeAgo(line.quietSince, now) : null;
-  if (line.state === 'idle') return <span className="text-muted-foreground">idle</span>;
+  const who = named && line.agentId ? (
+    <>
+      <span className={cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)} data-testid="agent-line-name">
+        {line.name}
+      </span>
+      <span className="text-muted-foreground">{' · '}</span>
+    </>
+  ) : null;
+  if (line.state === 'idle') {
+    return (
+      <span className="min-w-0">
+        {who}
+        <span className="text-muted-foreground">idle</span>
+      </span>
+    );
+  }
   return (
     <span className={cn('min-w-0', muted ? 'text-muted-foreground' : 'text-foreground')}>
+      {who}
       {line.activity}
       {line.more > 0 && <span className="text-muted-foreground">{` and ${line.more} more`}</span>}
       {line.state === 'working' && age && <span className="pl-1.5 font-mono tabular text-live-text">{age}</span>}
@@ -98,6 +118,7 @@ function LineEnd({
   line,
   now,
   compact,
+  hue,
   onOpen,
   actions,
   hints,
@@ -105,6 +126,7 @@ function LineEnd({
   line: AgentLine;
   now: number;
   compact: boolean;
+  hue?: string;
   onOpen: (target: OpenTarget) => void;
   actions: AttentionActionsConfig;
   hints: boolean;
@@ -138,7 +160,7 @@ function LineEnd({
           compact ? 'min-h-[2.933rem] px-1 py-1.5' : 'min-h-[var(--row-unit)] px-1.5 py-1',
         )}
       >
-        <Doing line={line} now={now} muted={compact} />
+        <Doing line={line} now={now} muted={compact} named={!compact} hue={hue} />
         <KeyHint show={hints && Boolean(target)} k="o" />
       </button>
       {line.stopItem && (
@@ -253,7 +275,7 @@ function RowView({
     </span>
   );
   const end = line
-    ? <LineEnd line={line} now={now} compact={compact} onOpen={onOpen} actions={actions} hints={hints} />
+    ? <LineEnd line={line} now={now} compact={compact} hue={hue} onOpen={onOpen} actions={actions} hints={hints} />
     : <span />;
   return (
     <li

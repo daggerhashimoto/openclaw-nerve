@@ -131,7 +131,7 @@ export default function App({ onLogout }: AppProps) {
   // Chat state
   const {
     messages, isGenerating, stream, processingStage,
-    lastEventTimestamp, activityLog, currentToolDescription,
+    lastEventTimestamp, runStartedAt, activityLog, currentToolDescription,
     lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
     loadMore, hasMore, historyLoaded, prefetchHistory,
@@ -1004,6 +1004,7 @@ export default function App({ onLogout }: AppProps) {
             stream={stream}
             processingStage={processingStage}
             lastEventTimestamp={lastEventTimestamp}
+            runStartedAt={runStartedAt}
             currentToolDescription={currentToolDescription}
             activityLog={activityLog}
             onWakeWordState={handleWakeWordState}

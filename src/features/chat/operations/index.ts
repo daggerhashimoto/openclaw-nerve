@@ -14,6 +14,7 @@ export {
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
+  cleanStreamText,
   extractFinalMessage,
   extractFinalMessages,
   buildActivityLogEntry,
@@ -24,6 +25,8 @@ export {
   isActiveAgentState,
 } from './streamEventHandler';
 export type { ClassifiedEvent, CommittedRow, StreamEventType, FinalMessageData } from './streamEventHandler';
+export { activityFromRunEvents, mergeActivity, readRunReport, stageOfRun, QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from './inFlightRun';
+export type { InFlightRun, RunReport } from './inFlightRun';
 export { isUnsentPrompt, keepUnsentMessages, mergeRecoveredTail } from './mergeRecoveredTail';
 export { HeartbeatRuns } from './heartbeatRuns';
 export type { HeartbeatFrame } from './heartbeatRuns';

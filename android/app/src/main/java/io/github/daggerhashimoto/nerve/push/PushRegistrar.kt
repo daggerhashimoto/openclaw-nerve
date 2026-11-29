@@ -10,6 +10,7 @@ import io.github.daggerhashimoto.nerve.FirebaseSettings
 import io.github.daggerhashimoto.nerve.NerveApi
 import io.github.daggerhashimoto.nerve.Prefs
 import org.json.JSONObject
+import java.util.Base64
 
 /**
  * Registers this phone with Nerve for call pushes:
@@ -156,7 +157,11 @@ object PushRegistrar {
     private fun register(app: Context, origin: String, token: String, force: Boolean, done: ((String) -> Unit)?) {
         val prefs = Prefs(app)
         val now = System.currentTimeMillis()
-        val fingerprint = listOf(origin, token, prefs.installationId, BuildConfig.VERSION_NAME).joinToString("|")
+        // Read the key once: the body and the digest must describe the same key.
+        val keyBytes = prefs.payloadKey
+        val key = Base64.getEncoder().encodeToString(keyBytes)
+        val keyDigest = RegistrationRules.keyDigest(keyBytes)
+        val fingerprint = RegistrationRules.fingerprint(origin, token, prefs.installationId, BuildConfig.VERSION_NAME, keyDigest)
         if (RegistrationRules.isFresh(force, prefs.deviceId, fingerprint, prefs.registeredFingerprint, prefs.registeredAt, now)) {
             return report(prefs, registeredStatus(), done)
         }
@@ -166,12 +171,16 @@ object PushRegistrar {
             .put("platform", "android")
             .put("provider", "fcm")
             .put("token", token)
-            .put("key", prefs.payloadKeyBase64)
+            .put("key", key)
             .put("name", deviceName())
             .put("appVersion", BuildConfig.VERSION_NAME)
         NerveApi.async(origin, "POST", "/api/native/devices", body) { result ->
-            // The operator switched servers meanwhile: this registration belongs to the old one.
-            if (!RegistrationRules.isCurrent(origin, prefs.origin)) return@async stale(prefs, done)
+            // The operator switched servers meanwhile (even A → B → A, which rotates
+            // the payload key): this registration describes a key the phone no longer has.
+            val current = RegistrationRules.keyDigest(prefs.payloadKey)
+            if (!RegistrationRules.isCurrentRegistration(origin, prefs.origin, keyDigest, current)) {
+                return@async stale(prefs, done)
+            }
             val res = result.getOrElse {
                 return@async report(prefs, "Can't reach Nerve (${it.message}). Is Tailscale on?", done)
             }

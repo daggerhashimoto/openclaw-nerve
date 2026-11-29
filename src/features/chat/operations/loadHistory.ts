@@ -20,6 +20,8 @@ import { extractTTSMarkers } from '@/features/tts/useTTS';
 import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-blocks';
 import { extractImages } from '@/features/chat/extractImages';
+import { readRunReport } from './inFlightRun';
+import type { RunReport } from './inFlightRun';
 import type { MessageImage } from '@/features/chat/types';
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -1106,6 +1108,7 @@ export function transcriptRowId(msg: ChatMsg): string | null {
  *
  * `onRunActive` is called with whether the session had a run going when the
  * gateway read the transcript, or null when the gateway does not say.
+ * `onRunReport` gets that word with the run's snapshot, when the gateway sends one.
  *
  * `onComplete` is called with whether the read holds the whole transcript: what
  * the gateway says, or, from a gateway that does not say, whether it sent fewer
@@ -1119,18 +1122,20 @@ export async function loadChatHistory(params: {
   limit?: number;
   onLatestHeartbeat?: (at: number | null) => void;
   onRunActive?: (active: boolean | null) => void;
+  onRunReport?: (report: RunReport) => void;
   onComplete?: (complete: boolean) => void;
 }): Promise<ChatMsg[]> {
-  const { rpc, sessionKey, limit = 100, onLatestHeartbeat, onRunActive, onComplete } = params;
+  const { rpc, sessionKey, limit = 100, onLatestHeartbeat, onRunActive, onRunReport, onComplete } = params;
 
   const res = await rpc('chat.history', { sessionKey, limit }) as ChatHistoryResponse;
   const msgs = res?.messages || [];
   // A reply can be cut short by the gateway's size budget, so its own word comes first
   onComplete?.(typeof res?.hasMore === 'boolean' ? !res.hasMore : msgs.length < limit);
   onLatestHeartbeat?.(latestHeartbeatAt(msgs));
-  if (onRunActive) {
-    const reported = res?.sessionInfo?.hasActiveRun;
-    onRunActive(res?.inFlightRun ? true : typeof reported === 'boolean' ? reported : null);
+  if (onRunActive || onRunReport) {
+    const report = readRunReport(res);
+    onRunActive?.(report.active);
+    onRunReport?.(report);
   }
 
   return processChatMessages(msgs, { sessionKey });

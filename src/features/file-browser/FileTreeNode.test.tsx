@@ -3,11 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { FileTreeNode } from './FileTreeNode';
 import type { TreeEntry } from './types';
 
-vi.mock('./utils/fileTypes', () => ({
-  isImageFile: () => false,
-  isPdfFile: () => false,
-}));
-
 const entry: TreeEntry = {
   name: 'package.json',
   path: 'package.json',
@@ -23,6 +18,7 @@ const directoryEntry: TreeEntry = {
 
 type RenderNodeOverrides = Partial<{
   entry: TreeEntry;
+  onOpenFile: (path: string) => void;
   compact: boolean;
   livePath: string | null;
   expandedPaths: Set<string>;
@@ -64,6 +60,27 @@ function renderNode(overrides: RenderNodeOverrides = {}) {
 }
 
 describe('FileTreeNode', () => {
+  it('opens a video or audio file, though the tree marks it binary', () => {
+    for (const name of ['demo.mp4', 'standup.m4a']) {
+      const onOpenFile = vi.fn();
+      const { unmount } = renderNode({ entry: { name, path: `media/${name}`, type: 'file', binary: true }, onOpenFile });
+
+      fireEvent.doubleClick(screen.getByTitle(`media/${name}`));
+
+      expect(onOpenFile).toHaveBeenCalledWith(`media/${name}`);
+      unmount();
+    }
+  });
+
+  it('still leaves other binary files closed', () => {
+    const onOpenFile = vi.fn();
+    renderNode({ entry: { name: 'build.zip', path: 'build.zip', type: 'file', binary: true }, onOpenFile });
+
+    fireEvent.doubleClick(screen.getByTitle('build.zip'));
+
+    expect(onOpenFile).not.toHaveBeenCalled();
+  });
+
   it('captures the touch pointer when starting a long press', () => {
     renderNode();
 

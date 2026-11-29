@@ -3,7 +3,8 @@ import { getSessionType } from './sessionKeys';
 import type { TreeNode } from './sessionTree';
 
 /**
- * Rows the operator hid from the agents column: every subagent, every cron, or chosen crons.
+ * Rows the operator hid from the agents column: every subagent, chats from a messaging app
+ * such as Telegram, every cron, or chosen crons.
  *
  * Kept per browser in localStorage, like pins. Hiding only trims the agents column: Attention,
  * Today and the Crons tab still see every session, so a failing cron still reaches Attention.
@@ -12,16 +13,18 @@ export const HIDDEN_ROWS_STORAGE_KEY = 'nerve:agentsHidden';
 
 export interface HiddenRows {
   subagents: boolean;
+  /** Messaging apps whose chats are hidden, by the name in the session key ("telegram"). */
+  channels: readonly string[];
   /** Every cron and its runs, also crons made later. */
   crons: boolean;
   /** Cron session keys hidden one by one. */
   cronKeys: readonly string[];
 }
 
-export const NOTHING_HIDDEN: HiddenRows = { subagents: false, crons: false, cronKeys: [] };
+export const NOTHING_HIDDEN: HiddenRows = { subagents: false, channels: [], crons: false, cronKeys: [] };
 
 export function anythingHidden(hidden: HiddenRows): boolean {
-  return hidden.subagents || hidden.crons || hidden.cronKeys.length > 0;
+  return hidden.subagents || hidden.channels.length > 0 || hidden.crons || hidden.cronKeys.length > 0;
 }
 
 /** Parse a stored value; anything malformed reads as nothing hidden. */
@@ -35,10 +38,24 @@ export function parseHiddenRows(raw: string | null): HiddenRows {
   }
   if (!parsed || typeof parsed !== 'object') return NOTHING_HIDDEN;
   const value = parsed as Record<string, unknown>;
-  const cronKeys = Array.isArray(value.cronKeys)
-    ? value.cronKeys.filter((key): key is string => typeof key === 'string' && key.length > 0)
-    : [];
-  return { subagents: value.subagents === true, crons: value.crons === true, cronKeys };
+  const strings = (list: unknown): string[] => (Array.isArray(list)
+    ? list.filter((item): item is string => typeof item === 'string' && item.length > 0)
+    : []);
+  return {
+    subagents: value.subagents === true,
+    channels: strings(value.channels),
+    crons: value.crons === true,
+    cronKeys: strings(value.cronKeys),
+  };
+}
+
+const CHAT_RE = /^agent:[^:]+:([^:]+):(?:[^:]+:)*(?:direct|channel|group):.+$/;
+const NOT_A_CHANNEL = new Set(['main', 'subagent', 'cron', 'direct', 'channel', 'group']);
+
+/** The messaging app a chat came in through: `agent:main:telegram:tuna:direct:42` is "telegram". */
+export function chatChannelOf(sessionKey: string): string | null {
+  const channel = sessionKey.match(CHAT_RE)?.[1];
+  return channel && !NOT_A_CHANNEL.has(channel) ? channel : null;
 }
 
 /** The cron a run belongs to: `agent:a:cron:job:run:x` runs under `agent:a:cron:job`. */
@@ -53,7 +70,8 @@ export function isHiddenRow(sessionKey: string, hidden: HiddenRows): boolean {
   if (type === 'subagent') return hidden.subagents;
   if (type === 'cron') return hidden.crons || hidden.cronKeys.includes(sessionKey);
   if (type === 'cron-run') return hidden.crons || hidden.cronKeys.includes(cronOfRun(sessionKey));
-  return false;
+  const channel = chatChannelOf(sessionKey);
+  return channel !== null && hidden.channels.includes(channel);
 }
 
 function countRows(node: TreeNode): number {

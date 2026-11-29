@@ -23,7 +23,7 @@ import { AlertTriangle, EyeOff, Plus, RefreshCw } from 'lucide-react';
 import { SpawnAgentDialog } from './SpawnAgentDialog';
 import { isUndeletableSessionKey } from './sessionDeletion';
 import { usePinnedSessions } from './pinnedSessions';
-import { anythingHidden, pruneHiddenRows, useHiddenRows } from './hiddenRows';
+import { anythingHidden, chatChannelOf, pruneHiddenRows, useHiddenRows } from './hiddenRows';
 import { HideRowsDialog, type CronRowOption } from './HideRowsDialog';
 
 interface SessionListProps {
@@ -289,6 +289,14 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     }
     return options;
   }, [tree, agentName]);
+  const channelOptions = useMemo(() => {
+    const channels: string[] = [];
+    for (const node of flattenAll(tree)) {
+      const channel = chatChannelOf(node.key);
+      if (channel && !channels.includes(channel)) channels.push(channel);
+    }
+    return channels;
+  }, [tree]);
 
   // One identity hue per agent family, assigned on first sight and remembered; children take lighter shades.
   const rootAgentIds = useMemo(() => {
@@ -559,6 +567,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
       <HideRowsDialog
         open={hideOpen}
         onOpenChange={setHideOpen}
+        channels={channelOptions}
         crons={cronOptions}
         hidden={hidden}
         onChange={setHidden}

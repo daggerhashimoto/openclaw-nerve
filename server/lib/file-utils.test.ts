@@ -130,7 +130,11 @@ describe('file-utils', () => {
       expect(isBinary('sound.ogg')).toBe(true);
       expect(isBinary('lossless.flac')).toBe(true);
       expect(isBinary('web-video.webm')).toBe(true);
-      
+      expect(isBinary('phone-clip.mov')).toBe(true);
+      expect(isBinary('movie.mkv')).toBe(true);
+      expect(isBinary('voice-memo.m4a')).toBe(true);
+      expect(isBinary('speech.opus')).toBe(true);
+
       // Archives
       expect(isBinary('archive.zip')).toBe(true);
       expect(isBinary('source.tar')).toBe(true);

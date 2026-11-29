@@ -162,7 +162,7 @@ What changes from deployment A:
 What does not degrade, because Nerve and the gateway share the host and workspace:
 
 - Full file browser with nested directories, rename, move, trash and restore
-- Raw image and PDF previews
+- Raw image and PDF previews, video and audio playback
 - Config, Skills and Memory with `MEMORY.md` and the daily files
 - Live workspace updates from the file watcher
 - Crons and Kanban

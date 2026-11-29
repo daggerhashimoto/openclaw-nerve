@@ -27,6 +27,8 @@ function json(status: number, body: unknown): Response {
 function mockNerve(script: {
   create: Response | (() => Response);
   polls?: Array<Response | Error | ((signal?: AbortSignal) => Promise<Response>)>;
+  /** What the hang-up answers; defaults to a successful cancel. */
+  cancel?: Response;
 }) {
   const calls: Recorded[] = [];
   const polls = [...(script.polls ?? [])];
@@ -43,7 +45,7 @@ function mockNerve(script: {
       return typeof script.create === 'function' ? script.create() : script.create;
     }
     if (method === 'POST' && url.endsWith('/cancel')) {
-      return json(200, { request: { id: 'call_test1234', state: 'cancelled' } });
+      return script.cancel ?? json(200, { request: { id: 'call_test1234', state: 'cancelled' } });
     }
     const next = polls.shift();
     if (!next) return json(200, { request: { id: 'call_test1234', state: 'ringing' } });
@@ -167,6 +169,54 @@ describe('placeOperatorCall', () => {
     });
     expect(result.outcome).toBe('missed');
     expect(nerve.calls.some((call) => call.url.endsWith('/cancel'))).toBe(true);
+  });
+
+  it.each([401, 403])('reports a rejected token (%i) while polling instead of retrying and calling it missed', async (status) => {
+    const nerve = mockNerve({
+      create: RINGING(),
+      polls: [json(status, { error: 'Invalid calls token' }), json(200, { request: { id: 'call_test1234', state: 'answered' } })],
+    });
+    await expect(placeOperatorCall({ reason: 'Hi' }, CONTEXT, CONFIG, {
+      fetch: nerve.fetch,
+      retryDelayMs: 1,
+      pollWaitMs: 1,
+    })).rejects.toThrow(/rejected the calls token/);
+    // One poll, no retry.
+    expect(nerve.calls.filter((call) => call.method === 'GET')).toHaveLength(1);
+  });
+
+  it.each(['answered', 'declined', 'missed'] as const)(
+    'reports %s when Nerve says the call ended that way as it was being hung up',
+    async (state) => {
+      const nerve = mockNerve({
+        create: RINGING(),
+        polls: [new Error('ECONNREFUSED')],
+        cancel: json(409, { code: 'not_ringing', request: { id: 'call_test1234', state } }),
+      });
+      const result = await placeOperatorCall({ reason: 'Hi' }, CONTEXT, CONFIG, {
+        fetch: nerve.fetch,
+        retryDelayMs: 1,
+        pollWaitMs: 1,
+        maxWaitMs: 20,
+      });
+      expect(result.outcome).toBe(state);
+      expect(nerve.calls.some((call) => call.url.endsWith('/cancel'))).toBe(true);
+    },
+  );
+
+  it('reports missed when the hang-up gives no usable answer', async () => {
+    const nerve = mockNerve({
+      create: RINGING(),
+      polls: [new Error('ECONNREFUSED')],
+      cancel: json(409, { code: 'not_ringing' }),
+    });
+    const result = await placeOperatorCall({ reason: 'Hi' }, CONTEXT, CONFIG, {
+      fetch: nerve.fetch,
+      retryDelayMs: 1,
+      pollWaitMs: 1,
+      maxWaitMs: 20,
+    });
+    expect(result.outcome).toBe('missed');
   });
 
   it('keeps polling when Nerve\'s clock is far behind the Gateway\'s', async () => {

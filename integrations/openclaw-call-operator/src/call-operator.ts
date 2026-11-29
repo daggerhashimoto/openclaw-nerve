@@ -74,6 +74,10 @@ const RESOLVE_GRACE_MS = 15_000;
 const POLL_SLACK_MS = 2_000;
 const DEFAULT_RING_MS = 45_000;
 const MAX_REASON_CHARS = 500;
+const AUTH_ERROR_MESSAGE = 'Nerve rejected the calls token. Check that the plugin token matches NERVE_CALLS_TOKEN on the Nerve server.';
+
+/** A poll failure that retrying cannot fix: it is reported to the caller instead of retried. */
+class PollFailure extends Error {}
 
 export const CALL_OPERATOR_DESCRIPTION = [
   'Ring the operator (your human) for a live voice call in Nerve.',
@@ -250,7 +254,7 @@ export async function placeOperatorCall(
     };
   }
   if (createResponse.status === 401 || createResponse.status === 403) {
-    throw new Error('Nerve rejected the calls token. Check that the plugin token matches NERVE_CALLS_TOKEN on the Nerve server.');
+    throw new Error(AUTH_ERROR_MESSAGE);
   }
   if (!createResponse.ok) {
     throw new Error(`Nerve could not place the call (${createResponse.status}): ${errorText(created, 'unknown error')}`);
@@ -271,17 +275,26 @@ export async function placeOperatorCall(
   const budgetMs = Math.max(0, Math.min(deps.maxWaitMs ?? ringMs + RESOLVE_GRACE_MS, TOOL_TIMEOUT_MS - 5_000));
   const deadline = Date.now() + budgetMs;
 
-  const hangUp = async () => {
+  /**
+   * Hang up a request that is still ringing. When Nerve says it was no longer
+   * ringing (409), it also says how it ended: that is the outcome, not a guess.
+   */
+  const hangUp = async (): Promise<Exclude<CallOutcome, 'not_placed'> | null> => {
     try {
-      await fetchImpl(`${base}/api/calls/${encodeURIComponent(callId)}/cancel`, {
+      const response = await fetchImpl(`${base}/api/calls/${encodeURIComponent(callId)}/cancel`, {
         method: 'POST',
         headers,
         body: '{}',
         signal: AbortSignal.timeout(5_000),
       });
+      if (response.status === 409) {
+        const body = await readJson(response);
+        return toOutcome((body.request as NerveCallRequest | undefined)?.state ?? '');
+      }
     } catch {
       // Best effort: the ring window ends the request anyway.
     }
+    return null;
   };
 
   try {
@@ -302,8 +315,12 @@ export async function placeOperatorCall(
           `${base}/api/calls/${encodeURIComponent(callId)}?waitMs=${waitMs}`,
           { method: 'GET', headers, signal: pollSignal },
         );
+        if (response.status === 401 || response.status === 403) {
+          // Retrying with the same token cannot succeed, and "missed" would be a lie.
+          throw new PollFailure(AUTH_ERROR_MESSAGE);
+        }
         if (response.status === 404) {
-          throw new Error('Nerve no longer knows this call.');
+          throw new PollFailure('Nerve no longer knows this call.');
         }
         if (response.ok) {
           const body = await readJson(response);
@@ -317,15 +334,16 @@ export async function placeOperatorCall(
         }
       } catch (error) {
         if (signal?.aborted) throw abortError(signal);
-        if (error instanceof Error && /no longer knows/.test(error.message)) throw error;
+        if (error instanceof PollFailure) throw error;
         // Nerve restarting or a dropped long-poll: retry until the deadline.
       }
       await sleep(Math.min(retryDelayMs, Math.max(0, deadline - Date.now())), signal);
     }
 
-    // Still ringing past the window (Nerve unreachable): hang up and report missed.
-    await hangUp();
-    return resolved('missed', callId);
+    // Still ringing past the window (Nerve unreachable): hang up and report missed,
+    // unless Nerve says the call ended another way in the meantime.
+    const settled = await hangUp();
+    return resolved(settled ?? 'missed', callId);
   } catch (error) {
     if (signal?.aborted) {
       await hangUp();

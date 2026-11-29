@@ -10,6 +10,7 @@
  * @module
  */
 
+import { createPrivateKey } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,6 +60,41 @@ export interface NativePushEnv {
 }
 
 const GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
+const GOOGLE_TOKEN_ORIGIN = 'https://oauth2.googleapis.com';
+
+/**
+ * The service account's private key, signed with RS256 to get access tokens.
+ * Parse it now so a truncated or mangled PEM reads as misconfigured at
+ * startup instead of failing every send.
+ */
+function checkPrivateKey(privateKey: string): void {
+  let keyType: string | undefined;
+  try {
+    keyType = createPrivateKey(privateKey).asymmetricKeyType;
+  } catch {
+    throw new NativePushConfigError('The service-account private_key is not a valid PEM private key');
+  }
+  if (keyType !== 'rsa') {
+    throw new NativePushConfigError(`The service-account private_key must be an RSA key (got ${keyType ?? 'unknown'})`);
+  }
+}
+
+/**
+ * The OAuth endpoint the signed assertion is posted to. It receives a bearer
+ * credential, so only Google's token endpoint is accepted.
+ */
+function checkTokenUri(tokenUri: string): void {
+  let url: URL;
+  try {
+    url = new URL(tokenUri);
+  } catch {
+    throw new NativePushConfigError('The service-account token_uri is not a URL');
+  }
+  if (url.protocol !== 'https:') throw new NativePushConfigError('The service-account token_uri must be https');
+  if (url.origin !== GOOGLE_TOKEN_ORIGIN || url.username || url.password) {
+    throw new NativePushConfigError(`The service-account token_uri must be on ${GOOGLE_TOKEN_ORIGIN}/`);
+  }
+}
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -78,7 +114,8 @@ export function parseServiceAccount(json: unknown): FcmServiceAccount {
   if (!projectId) throw new NativePushConfigError('The service-account key has no project_id');
   if (!clientEmail) throw new NativePushConfigError('The service-account key has no client_email');
   if (!privateKey.includes('PRIVATE KEY')) throw new NativePushConfigError('The service-account key has no private_key');
-  if (!/^https:\/\//.test(tokenUri)) throw new NativePushConfigError('The service-account token_uri must be https');
+  checkPrivateKey(privateKey);
+  checkTokenUri(tokenUri);
   return { projectId, clientEmail, privateKey, tokenUri };
 }
 

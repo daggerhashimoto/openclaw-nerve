@@ -160,6 +160,45 @@ describe('parseServiceAccount', () => {
     expect(() => parseServiceAccount({ ...serviceAccount, private_key: 'x' })).toThrow(/private_key/);
     expect(() => parseServiceAccount({ ...serviceAccount, token_uri: 'http://evil' })).toThrow(/https/);
   });
+
+  it('rejects a private key that does not parse', () => {
+    // Looks like a PEM (has the marker) but the body is truncated.
+    const truncated = privateKeyPem.slice(0, 200) + '\n-----END PRIVATE KEY-----\n';
+    expect(() => parseServiceAccount({ ...serviceAccount, private_key: truncated })).toThrow(/not a valid PEM private key/);
+    const garbage = '-----BEGIN PRIVATE KEY-----\nnot base64 at all\n-----END PRIVATE KEY-----\n';
+    expect(() => parseServiceAccount({ ...serviceAccount, private_key: garbage })).toThrow(/not a valid PEM private key/);
+  });
+
+  it('rejects a private key that is not RSA', () => {
+    const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    expect(() => parseServiceAccount({ ...serviceAccount, private_key: ec })).toThrow(/must be an RSA key \(got ec\)/);
+  });
+
+  it('accepts only Google\'s token endpoint', () => {
+    expect(parseServiceAccount({ ...serviceAccount, token_uri: undefined }).tokenUri).toBe('https://oauth2.googleapis.com/token');
+    expect(parseServiceAccount(serviceAccount).tokenUri).toBe('https://oauth2.googleapis.com/token');
+    for (const tokenUri of [
+      'https://evil.example/token',
+      'https://oauth2.googleapis.com.evil.example/token',
+      'https://oauth2.googleapis.com:8443/token',
+      'https://user:pass@oauth2.googleapis.com/token',
+      'not a url',
+    ]) {
+      expect(() => parseServiceAccount({ ...serviceAccount, token_uri: tokenUri })).toThrow(/token_uri/);
+    }
+  });
+});
+
+describe('resolveNativePushStatus with a broken key', () => {
+  it('reports misconfigured instead of enabled', () => {
+    const broken = { ...serviceAccount, private_key: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n' };
+    const status = resolveNativePushStatus(env(), files({
+      '/secrets/sa.json': broken,
+      '/secrets/google-services.json': googleServices,
+    }));
+    expect(status.enabled).toBe(false);
+    expect(!status.enabled && status.reason).toMatch(/misconfigured: The service-account private_key is not a valid PEM private key/);
+  });
 });
 
 describe('parseGoogleServices', () => {

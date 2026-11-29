@@ -6,6 +6,7 @@
  */
 import { useState, useRef, useCallback, useMemo } from 'react';
 import { isUnsentPrompt, keepUnsentMessages, loadChatHistory, transcriptRowId } from '@/features/chat/operations';
+import type { RunReport } from '@/features/chat/operations';
 import { generateMsgId, systemNotice } from '@/features/chat/types';
 import type { ChatMsg } from '@/features/chat/types';
 
@@ -39,6 +40,10 @@ interface HistoryPage {
   /** The read holds the whole transcript. */
   complete: boolean;
   heartbeatAt: number | null;
+  /** What the read says of a run going on the room */
+  run: RunReport;
+  /** The run read token taken as the read went out */
+  runToken: number;
 }
 
 interface CachedRoom {
@@ -173,9 +178,13 @@ interface UseChatMessagesDeps {
   rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   currentSessionRef: React.RefObject<string>;
   onLatestHeartbeat?: (at: number | null) => void;
+  /** A token taken as each read goes out; handed back with the read's run report */
+  getRunReadToken?: () => number;
+  /** What a read of the open room says of a run going on it */
+  onRunReport?: (room: string, report: RunReport, token: number) => void;
 }
 
-export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: UseChatMessagesDeps) {
+export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, getRunReadToken, onRunReport }: UseChatMessagesDeps) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [, setVisibleCount] = useState(DEFAULT_VISIBLE_COUNT);
   const [hasMore, setHasMore] = useState(false);
@@ -202,15 +211,18 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
   const readHistory = useCallback(async (sessionKey: string, limit: number): Promise<HistoryPage> => {
     let complete = false;
     let heartbeatAt: number | null = null;
+    let run: RunReport = { active: null, run: null };
+    const runToken = getRunReadToken?.() ?? 0;
     const rows = await loadChatHistory({
       rpc,
       sessionKey,
       limit,
       onComplete: (value) => { complete = value; },
       onLatestHeartbeat: (at) => { heartbeatAt = at; },
+      onRunReport: (report) => { run = report; },
     });
-    return { rows, complete, heartbeatAt };
-  }, [rpc]);
+    return { rows, complete, heartbeatAt, run, runToken };
+  }, [rpc, getRunReadToken]);
 
   /** Keep the last screen of `room`'s rows, or forget the room when none is worth keeping (after a reset). */
   const rememberRoom = useCallback((room: string | null, rows: ChatMsg[]) => {
@@ -265,6 +277,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
       applyMessageWindow(sameRoom ? keepUnsentMessages(allMessagesRef.current, page.rows) : page.rows, !onScreen);
       bufferRoomRef.current = sk;
       onScreen = true;
+      if (sameRoom) onRunReport?.(sk, page.run, page.runToken);
     };
     try {
       // A hover may have started this room's first page already
@@ -274,7 +287,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
       if (first) {
         apply(first);
         setHistoryLoaded(true);
-        if (first.complete) return;
+        // A hover read went out before the room opened, so what it says of a run is
+        // too old to show; a run it saw going is read again now.
+        if (first.complete && !(pending && first.run.active)) return;
       }
       const full = await readHistory(sk, HISTORY_LIMIT);
       if (!isCurrent()) return;
@@ -288,7 +303,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat }: U
     } finally {
       if (isCurrent()) setHistoryLoaded(true);
     }
-  }, [applyMessageWindow, currentSessionRef, onLatestHeartbeat, readHistory]);
+  }, [applyMessageWindow, currentSessionRef, onLatestHeartbeat, onRunReport, readHistory]);
 
   /** Load more (older) messages — returns true if there are still more to show. */
   const loadMore = useCallback(() => {

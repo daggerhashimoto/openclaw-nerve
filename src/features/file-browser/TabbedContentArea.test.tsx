@@ -151,4 +151,26 @@ describe('TabbedContentArea', () => {
     expect(lastProps('clip.mp4')).toMatchObject({ agentId: 'agent-1', active: true });
     expect(lastProps('memo.m4a')).toMatchObject({ agentId: 'agent-1', active: false });
   });
+
+  it('pauses the showing media tab while another view covers the workspace', () => {
+    mediaViewerSpy.mockClear();
+    const clip: OpenFile = { ...file, path: 'clip.mp4', name: 'clip.mp4', content: '', savedContent: '' };
+
+    render(
+      <TabbedContentArea
+        activeTab="clip.mp4"
+        openFiles={[clip]}
+        workspaceAgentId="agent-1"
+        visible={false}
+        onSelectTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        onContentChange={vi.fn()}
+        onSaveFile={vi.fn()}
+        onRetryFile={vi.fn()}
+        chatPanel={<div>chat</div>}
+      />,
+    );
+
+    expect(mediaViewerSpy.mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
+  });
 });

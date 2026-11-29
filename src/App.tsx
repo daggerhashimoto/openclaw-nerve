@@ -1115,6 +1115,7 @@ export default function App({ onLogout }: AppProps) {
       onOpenBeadId={openBeadId}
       pathLinkPrefixes={chatPathLinkPrefixes}
       pathLinkAliases={chatPathLinkAliases}
+      visible={viewMode !== 'kanban'}
       chatPanel={
         <PanelErrorBoundary name="Chat">
           <ChatPanel

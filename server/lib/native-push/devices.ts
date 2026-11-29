@@ -163,10 +163,30 @@ export class NativeDeviceStore {
     return removed;
   }
 
-  /** Record a delivery outcome for the device list. */
-  recordDelivery(id: string, outcome: { ok: true } | { ok: false; error: string }, now = Date.now()): void {
+  /**
+   * Remove a device only while it still holds `token`. Delivery drops a device
+   * when FCM rejects its token, but the app may have re-registered with a
+   * fresh token while that send was in flight; the fresh registration stays.
+   */
+  removeIfToken(id: string, token: string): boolean {
+    if (this.devices.get(id)?.token !== token) return false;
+    return this.remove(id);
+  }
+
+  /**
+   * Record a delivery outcome for the device list. With `sentToken`, the
+   * outcome is dropped if the device has re-registered with another token
+   * since the send started, so an old token's error can't land on a new one.
+   */
+  recordDelivery(
+    id: string,
+    outcome: { ok: true } | { ok: false; error: string },
+    now = Date.now(),
+    sentToken?: string,
+  ): void {
     const device = this.devices.get(id);
     if (!device) return;
+    if (sentToken !== undefined && device.token !== sentToken) return;
     if (outcome.ok) {
       device.lastDeliveredAt = now;
       delete device.lastError;

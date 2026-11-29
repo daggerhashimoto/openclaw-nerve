@@ -74,17 +74,26 @@ export class NativePushDelivery {
     return this.finish(device, result);
   }
 
+  /**
+   * Apply a send result to the record. `device` is the snapshot the send used;
+   * the app may have re-registered with a new token meanwhile, so the record
+   * changes only while it still holds the token that was sent to.
+   */
   private finish(device: NativeDevice, result: PushSendResult): DeviceSendOutcome {
     if (result.ok) {
-      this.store.recordDelivery(device.id, { ok: true }, this.now());
+      this.store.recordDelivery(device.id, { ok: true }, this.now(), device.token);
       return { deviceId: device.id, ok: true, removed: false };
     }
     if (result.tokenInvalid) {
-      this.store.remove(device.id);
-      console.warn(`[native-push] Removed device ${device.id} (${device.name ?? 'unnamed'}): ${result.error}`);
-      return { deviceId: device.id, ok: false, removed: true, error: result.error };
+      const removed = this.store.removeIfToken(device.id, device.token);
+      if (removed) {
+        console.warn(`[native-push] Removed device ${device.id} (${device.name ?? 'unnamed'}): ${result.error}`);
+      } else {
+        console.warn(`[native-push] Delivery to ${device.id} failed with a token it no longer uses: ${result.error}`);
+      }
+      return { deviceId: device.id, ok: false, removed, error: result.error };
     }
-    this.store.recordDelivery(device.id, { ok: false, error: result.error }, this.now());
+    this.store.recordDelivery(device.id, { ok: false, error: result.error }, this.now(), device.token);
     console.warn(`[native-push] Delivery to ${device.id} failed: ${result.error}`);
     return { deviceId: device.id, ok: false, removed: false, error: result.error };
   }

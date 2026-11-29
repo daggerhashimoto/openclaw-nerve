@@ -210,6 +210,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     document.documentElement.style.setProperty('--editor-font-size', `${editorFontSize}px`);
   }, [editorFontSize]);
 
+  // Performance mode reaches stylesheets as a root attribute, so still shapes and no blur can follow it
+  useEffect(() => {
+    const root = document.documentElement;
+    if (performanceMode) root.setAttribute('data-performance', 'on');
+    else root.removeAttribute('data-performance');
+  }, [performanceMode]);
+
   // Keep performance mode in sync with changes made by other tabs (key is null when storage is cleared)
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {

@@ -101,6 +101,7 @@ export interface ToolGroupEntry {
 }
 
 import type { ChartData } from '@/features/charts/extractCharts';
+import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { esc } from '@/lib/formatting';
 
 let _msgIdCounter = 0;
@@ -169,4 +170,6 @@ export interface ChatMsg {
   isSystemNotification?: boolean;
   /** Short label for system notification strip (e.g. "Subagent completed: kb-fix-auth") */
   systemLabel?: string;
+  /** An ended ask_user prompt shown as a compact question-and-answer summary (see QuestionSummary). */
+  questionSummary?: QuestionPrompt;
 }

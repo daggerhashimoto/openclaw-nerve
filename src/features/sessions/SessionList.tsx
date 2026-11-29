@@ -30,6 +30,8 @@ interface SessionListProps {
   busyState: Record<string, boolean>;
   agentStatus?: Record<string, GranularAgentState>;
   unreadSessions?: Record<string, boolean>;
+  /** Sessions whose agent waits on an ask_user answer. */
+  awaitingSessions?: Record<string, boolean>;
   onSelect: (key: string) => void;
   /** Called when a row is about to be chosen (pointer on it, focus), so its room can start loading. */
   onPrefetch?: (key: string) => void;
@@ -114,7 +116,7 @@ function removeModeHint(mode: RemoveMode, workspace: AgentRemovalInfo | undefine
 }
 
 /** Sidebar list of agent sessions with tree structure and context menus. */
-export function SessionList({ sessions, currentSession, busyState, agentStatus, unreadSessions, onSelect, onPrefetch, onRefresh, onDelete, onRemoveAgent, getAgentRemovalInfo, onSpawn, onRename, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
+export function SessionList({ sessions, currentSession, busyState, agentStatus, unreadSessions, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete, onRemoveAgent, getAgentRemovalInfo, onSpawn, onRename, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
   const [deleteTarget, setDeleteTarget] = useState<{ key: string; label: string; descendantCount: number; isRootAgent: boolean; error?: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<{ agentId: string; label: string; info?: AgentRemovalInfo; error?: string } | null>(null);
@@ -375,6 +377,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               isCron={isCron}
               isCronRun={isCronRun}
               isUnread={unreadSessions?.[sessionKey] ?? false}
+              isAwaitingAnswer={awaitingSessions?.[sessionKey] ?? false}
               isPinned={pinnedKeys.has(sessionKey)}
               isRenaming={renamingKey === sessionKey}
               renameValue={renameValue}

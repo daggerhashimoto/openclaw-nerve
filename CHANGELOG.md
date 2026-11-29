@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- OpenClaw `ask_user` questions open a dock above the composer of the asking agent's session: one question at a time with a stepper, option buttons (single or multi select), a free-text Other answer, Submit and Skip, number keys and Ctrl/⌘+Enter. Pending questions are recovered with `question.list` on load, reconnect and session switch, leave on `question.resolved` or expiry, and stay in the transcript as a compact question-and-answer summary. A message typed into the composer while a question waits goes into the dock instead of being sent, and the agents column and top bar show the session as waiting on you
 - Agent calls ring the Nerve Android app like a phone call (full-screen, ringtone, also when the phone is locked and the app closed) once `NERVE_NATIVE_PUSH=fcm` and the Firebase settings are configured; a broken setup is logged at startup. See docs/ANDROID-APP.md
 - Web push notifications. An agent can notify your devices, including an incoming-call ring with Answer and Decline, even when Nerve is closed. Turn it on per device in Settings → App → Notifications, with a test button. The server generates and stores its own VAPID keypair (override with `NERVE_VAPID_PUBLIC_KEY`, `NERVE_VAPID_PRIVATE_KEY`, `NERVE_VAPID_SUBJECT`), keeps subscriptions under `~/.nerve/push/` and prunes dead ones; signing out unsubscribes the device. See docs/PWA.md
 
@@ -14,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The wordmark reads `nerve` in lowercase IBM Plex Mono in every theme, the same lockup as nerve.zone and the docs. The face is self-hosted, so it no longer depends on Google Fonts (PR #444)
 
 ### Fixed
+- A turn that ends in a gateway error says why in the chat. The reason (for example OpenClaw rejecting a plain-text answer to a pending `ask_user` question) used to be dropped, so the message looked silently ignored
 - The effort picker lists the thinking levels the session's model actually supports, read from `sessions.list` (`thinkingLevels`), so harness levels such as `max` and `ultra` are offered and preserved instead of being dropped against a fixed five-level list
 
 ## [1.6.0] - 2026-11-23

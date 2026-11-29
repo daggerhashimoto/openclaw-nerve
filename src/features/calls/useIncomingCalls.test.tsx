@@ -856,6 +856,56 @@ describe('useIncomingCalls', () => {
         warn.mockRestore();
       });
 
+      it('does not flash a call\'s ending a second time when the lookup outlasts the notice', async () => {
+        let lookups = 0;
+        let releaseFirst: (response: Response) => void = () => undefined;
+        scriptedFetch((method, path) => {
+          if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req() });
+          if (path === `/api/calls/${ID}/answer`) throw new TypeError('network error');
+          if (method === 'GET' && path === `/api/calls/${ID}`) {
+            lookups += 1;
+            if (lookups === 1) return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+            return reply(200, { request: req({ state: 'cancelled', endedAt: 2, updatedAt: 2 }) });
+          }
+          return reply(500, {});
+        });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const onAnswered = vi.fn();
+        const { result } = renderHook(() => useIncomingCalls({ onAnswered }));
+        await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+        let answering: Promise<void> = Promise.resolve();
+        act(() => {
+          answering = result.current.answer(ID);
+        });
+        await waitFor(() => expect(lookups).toBe(1));
+
+        // The agent hangs up while that lookup is still out: the stream shows
+        // the ending, and the sheet closes after its flash.
+        vi.useFakeTimers();
+        act(() => {
+          result.current.handleServerEvent({
+            event: 'call.updated',
+            data: { request: req({ state: 'cancelled', endedAt: 2, updatedAt: 2 }) },
+          });
+        });
+        expect(result.current.incoming?.notice).toBe('Call cancelled');
+        act(() => {
+          vi.advanceTimersByTime(ENDED_FLASH_MS);
+        });
+        expect(result.current.incoming).toBeNull();
+
+        // The slow lookup comes back (from before the hang-up). Nothing is left to recover.
+        await act(async () => {
+          releaseFirst(reply(200, { request: req() }));
+          await answering;
+        });
+        expect(lookups).toBe(1);
+        expect(result.current.incoming).toBeNull();
+        expect(onAnswered).not.toHaveBeenCalled();
+        warn.mockRestore();
+      });
+
       it('gives up after a bounded number of tries, and a lost answer can be retried', async () => {
         let lookups = 0;
         const hookRef: { current: ReturnType<typeof useIncomingCalls> | null } = { current: null };

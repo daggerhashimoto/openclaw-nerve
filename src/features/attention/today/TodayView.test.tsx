@@ -406,8 +406,8 @@ describe('Today: facts and paragraph', () => {
     const paragraph = await screen.findByTestId('today-paragraph');
     expect(paragraph).toHaveClass('text-muted-foreground');
     expect(paragraph).toHaveAttribute('data-stale', 'true');
-    expect(within(paragraph).getByTestId('today-paragraph-as-of')).toHaveTextContent('as of 13:05');
-    expect(within(paragraph).getByTestId('today-paragraph-as-of')).toHaveClass('font-mono');
+    expect(screen.getByTestId('today-paragraph-as-of')).toHaveTextContent('as of 13:05');
+    expect(screen.getByTestId('today-paragraph-as-of')).toHaveClass('font-mono');
   });
 
   it('shows a paragraph the server could not write again as the previous reading too', async () => {
@@ -415,7 +415,7 @@ describe('Today: facts and paragraph', () => {
     renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
     const paragraph = await screen.findByTestId('today-paragraph');
     expect(paragraph).toHaveClass('text-muted-foreground');
-    expect(within(paragraph).getByTestId('today-paragraph-as-of')).toHaveTextContent('as of 13:05');
+    expect(screen.getByTestId('today-paragraph-as-of')).toHaveTextContent('as of 13:05');
   });
 
   it('tells the desk when no paragraph will fill its slot, and keeps the slot while one is written', async () => {
@@ -442,7 +442,7 @@ describe('Today: facts and paragraph', () => {
     const paragraph = await screen.findByTestId('today-paragraph');
     expect(paragraph).toHaveClass('text-foreground');
     expect(paragraph).not.toHaveAttribute('data-stale');
-    expect(within(paragraph).queryByTestId('today-paragraph-as-of')).toBeNull();
+    expect(screen.queryByTestId('today-paragraph-as-of')).toBeNull();
   });
 
   it('does not ask for the paragraph while a source is still loading', async () => {

@@ -528,25 +528,26 @@ export function TodayView({
   );
 
   // While a new paragraph is written the last one stands in, muted and dated, so it reads as the
-  // previous reading rather than the day as it is now; it switches back in 120ms when ready.
+  // previous reading rather than the day as it is now; it switches back in 120ms when ready. The
+  // time sits beside its last line, never inside the text, so it adds no line and nothing below
+  // moves when it comes and goes.
   const asOf = (summary?.status === 'pending' || summary?.stale) && summary.text ? summary.updatedAt ?? null : undefined;
   const paragraph = summary?.text ? (
-    <p
-      data-testid="today-paragraph"
-      data-stale={asOf !== undefined || undefined}
-      className={cn(
-        'm-0 max-w-[72ch] text-[1rem] leading-relaxed [text-wrap:pretty] transition-colors duration-[var(--switch-duration)] ease-[var(--switch-ease)]',
-        asOf !== undefined ? 'text-muted-foreground' : 'text-foreground',
-      )}
-    >
-      {summary.text}
+    <div className="flex flex-wrap items-baseline-last gap-x-4">
+      <p
+        data-testid="today-paragraph"
+        data-stale={asOf !== undefined || undefined}
+        className={cn(
+          'm-0 max-w-[72ch] text-[1rem] leading-relaxed [text-wrap:pretty] transition-colors duration-[var(--switch-duration)] ease-[var(--switch-ease)]',
+          asOf !== undefined ? 'text-muted-foreground' : 'text-foreground',
+        )}
+      >
+        {summary.text}
+      </p>
       {typeof asOf === 'number' && (
-        <>
-          {' '}
-          <span data-testid="today-paragraph-as-of" className="whitespace-nowrap font-mono text-[0.8rem] tabular">{`as of ${formatClock(asOf)}`}</span>
-        </>
+        <span data-testid="today-paragraph-as-of" className="whitespace-nowrap font-mono text-[0.8rem] tabular text-muted-foreground">{`as of ${formatClock(asOf)}`}</span>
       )}
-    </p>
+    </div>
   ) : summary?.status === 'pending' ? (
     <p className="m-0 text-[0.867rem] text-muted-foreground" role="status">Summarizing the day...</p>
   ) : null;

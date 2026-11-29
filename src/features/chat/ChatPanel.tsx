@@ -29,6 +29,8 @@ interface ChatPanelProps {
   stream: ChatStreamState;
   processingStage?: ProcessingStage;
   lastEventTimestamp?: number;
+  /** When the run on screen started, when it began before the room opened; the clock counts from it */
+  runStartedAt?: number | null;
   currentToolDescription?: string | null;
   activityLog?: ActivityLogEntry[];
   onWakeWordState?: (enabled: boolean, toggle: () => void) => void;
@@ -109,7 +111,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   messages,
   onSend, onAbort, isGenerating, stream,
   processingStage,
-  lastEventTimestamp = 0, currentToolDescription = null, activityLog = [],
+  lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
   loadMore, hasMore = false, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
@@ -336,13 +338,14 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     prevMessageCount.current = messages.length;
   }, [messages.length, autoScroll]);
 
-  // Processing timer
+  // Processing timer: from the run's own start when it began before the room
+  // opened, else from when it came on screen
   useEffect(() => {
     if (isGenerating) {
-      processingStart.current = Date.now();
+      processingStart.current = runStartedAt ?? processingStart.current ?? Date.now();
       const iv = setInterval(() => {
         if (processingStart.current) {
-          setProcessingTime(Date.now() - processingStart.current);
+          setProcessingTime(Math.max(0, Date.now() - processingStart.current));
         }
       }, 250);
       return () => clearInterval(iv);
@@ -350,7 +353,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       processingStart.current = null;
       setProcessingTime(0);
     }
-  }, [isGenerating]);
+  }, [isGenerating, runStartedAt]);
 
   const handleScroll = () => {
     if (!scrollRef.current) return;

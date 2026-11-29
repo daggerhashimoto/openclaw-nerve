@@ -122,8 +122,9 @@ export function useChatStreaming() {
 
   // ─── Thinking duration tracking ───────────────────────────────────────────────
 
-  const startThinking = useCallback((runId: string) => {
-    thinkingStartRef.current = Date.now();
+  /** Start timing a run's thinking, from `at` when it began before the room opened. */
+  const startThinking = useCallback((runId: string, at: number = Date.now()) => {
+    thinkingStartRef.current = at;
     thinkingDurationRef.current = null;
     thinkingRunIdRef.current = runId;
   }, []);

@@ -65,6 +65,11 @@ export class HeartbeatRuns {
     return { runId, sessionKey, ended };
   }
 
+  /** Whether the run is a heartbeat seen lately. */
+  isHeartbeat(runId: string): boolean {
+    return this.known.has(runId);
+  }
+
   /** Whether a heartbeat is under way on the session. */
   running(sessionKey: string): boolean {
     for (const key of this.underWay.values()) {

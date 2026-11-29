@@ -66,4 +66,37 @@ class RegistrationRulesTest {
         assertFalse(RegistrationRules.isFresh(false, "dev_1", "a", "a", now - day, now))
         assertFalse(RegistrationRules.isFresh(false, "dev_1", "a", "a", now + 1_000, now))
     }
+
+    @Test
+    fun aLateAnswerAfterSwitchingAwayAndBackIsNotStored() {
+        val a = "https://a.tail.ts.net"
+        val b = "https://b.tail.ts.net"
+        val key1 = ByteArray(32) { 1 }
+        val key2 = ByteArray(32) { 2 }
+        val key3 = ByteArray(32) { 3 }
+        val sent = RegistrationRules.keyDigest(key1)
+        val sentFingerprint = RegistrationRules.fingerprint(a, "tok", "install-1", "0.1.1", sent)
+
+        // The registration with A is in flight. The operator switches to B (key 2), then back to A (key 3).
+        assertTrue(RegistrationRules.isCurrentRegistration(a, a, sent, RegistrationRules.keyDigest(key1)))
+        assertFalse(RegistrationRules.isCurrentRegistration(a, b, sent, RegistrationRules.keyDigest(key2)))
+        // A's late answer passes the origin check but not the key check, so it is dropped.
+        assertTrue(RegistrationRules.isCurrent(a, a))
+        assertFalse(RegistrationRules.isCurrentRegistration(a, a, sent, RegistrationRules.keyDigest(key3)))
+
+        // Even had it been stored, the next refresh's fingerprint covers key 3 and differs, so it registers again.
+        val nextFingerprint = RegistrationRules.fingerprint(a, "tok", "install-1", "0.1.1", RegistrationRules.keyDigest(key3))
+        assertFalse(RegistrationRules.isFresh(false, "dev_1", nextFingerprint, sentFingerprint, now - 1_000, now))
+        assertTrue(RegistrationRules.isFresh(false, "dev_1", nextFingerprint, nextFingerprint, now - 1_000, now))
+    }
+
+    @Test
+    fun keyDigestsAreStableShortAndDistinct() {
+        val key = ByteArray(32) { it.toByte() }
+        assertEquals(RegistrationRules.keyDigest(key), RegistrationRules.keyDigest(key.copyOf()))
+        assertEquals(22, RegistrationRules.keyDigest(key).length)
+        assertFalse(RegistrationRules.keyDigest(key) == RegistrationRules.keyDigest(ByteArray(32)))
+        // The digest is not the key.
+        assertFalse(RegistrationRules.keyDigest(key).contains(java.util.Base64.getEncoder().encodeToString(key).take(10)))
+    }
 }

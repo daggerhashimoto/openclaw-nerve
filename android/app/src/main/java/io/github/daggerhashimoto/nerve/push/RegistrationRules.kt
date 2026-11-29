@@ -1,5 +1,8 @@
 package io.github.daggerhashimoto.nerve.push
 
+import java.security.MessageDigest
+import java.util.Base64
+
 /**
  * The decisions [PushRegistrar] makes, free of Android types so the JVM unit
  * tests cover them.
@@ -44,6 +47,35 @@ object RegistrationRules {
      * old server's answer must not land on the new registration.
      */
     fun isCurrent(captured: String, configured: String?): Boolean = captured == configured
+
+    /**
+     * A registration response applies only while both the origin and the
+     * payload key it was sent with are still the configured ones. A server
+     * change rotates the key, so after A → B → A a late answer from A passes the
+     * origin check but describes a key the phone no longer has.
+     */
+    fun isCurrentRegistration(
+        sentOrigin: String,
+        configuredOrigin: String?,
+        sentKeyDigest: String,
+        currentKeyDigest: String,
+    ): Boolean = isCurrent(sentOrigin, configuredOrigin) && sentKeyDigest == currentKeyDigest
+
+    /**
+     * A short, one-way digest of the payload key, for comparisons and the
+     * registration fingerprint. The key itself is never stored twice.
+     */
+    fun keyDigest(key: ByteArray): String {
+        val hash = MessageDigest.getInstance("SHA-256").digest(key)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(hash.copyOf(16))
+    }
+
+    /**
+     * What a registration sent. A change to any part (including a new payload
+     * key) makes [isFresh] false, so the next refresh sends it again.
+     */
+    fun fingerprint(origin: String, token: String, installationId: String, appVersion: String, keyDigest: String): String =
+        listOf(origin, token, installationId, appVersion, keyDigest).joinToString("|")
 
     /**
      * Nerve wants a session it didn't get (NERVE_AUTH on; no cookie, or an

@@ -267,11 +267,8 @@ normal auth middleware, off unless `NERVE_NATIVE_PUSH=fcm`:
   nothing and returns `null` while native push is off.
 - `server/routes/native.ts`: the HTTP API.
 
-This branch is based on `master`, which doesn't have the call-request store
-yet, so nothing calls `registerNativeCallNotifier` here. Once the
-incoming-calls work (PR #467) is merged, wiring it in is one line in
-`server/routes/calls.ts`, next to the SSE notifier that file already
-registers:
+`server/routes/calls.ts` hands the call-request store to native push, right
+after the SSE notifier it registers:
 
 ```ts
 import { registerNativeCallNotifier } from '../lib/native-push/index.js';
@@ -281,7 +278,7 @@ registerNativeCallNotifier(addCallRequestNotifier);
 ```
 
 `NERVE_NATIVE_PUSH` is the feature flag. While it is unset, the call does
-nothing, so the wiring can merge before any Firebase project exists. The
+nothing, so phones ring only once a Firebase project is configured. The
 notifier only reads the request fields it needs (`id`, `agentId`, `reason`,
 `urgency`, `createdAt`, `ringUntil`, `state`, `endedAt`), so the store's
 `addCallRequestNotifier` fits as is and native-push doesn't import the store.
@@ -389,8 +386,8 @@ cuts the ring short nor stretches it.
    NERVE_FCM_CLIENT_CONFIG=/home/<user>/.nerve/native/google-services.json
    ```
 
-6. Restart Nerve. The call-request store must also have the native notifier
-   wired in (see above) once both branches are merged.
+6. Restart Nerve. Native push is read once at startup, so a change to these
+   settings needs a restart too.
 
 ### Phone
 

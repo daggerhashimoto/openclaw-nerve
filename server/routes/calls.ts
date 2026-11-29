@@ -29,6 +29,7 @@ import {
   getCallRequestStore,
   type TransitionResult,
 } from '../lib/call-requests.js';
+import { registerNativeCallNotifier } from '../lib/native-push/index.js';
 import { broadcast } from './events.js';
 
 const app = new Hono();
@@ -57,6 +58,11 @@ addCallRequestNotifier({
   onCallRequestEnded: (request) => broadcast('call.updated', { request }),
   onCallRequestUpdated: (request) => broadcast('call.updated', { request }),
 });
+
+// ── Native app delivery: rings the Android app over FCM ─────────────
+// Does nothing while NERVE_NATIVE_PUSH is off or misconfigured.
+
+registerNativeCallNotifier(addCallRequestNotifier);
 
 // ── Helpers ──────────────────────────────────────────────────────────
 

@@ -3,15 +3,9 @@
  *
  * Off unless `NERVE_NATIVE_PUSH=fcm`. See docs/ANDROID-APP.md.
  *
- * To ring phones for agent calls, hand the call-request store's
- * `addCallRequestNotifier` to {@link registerNativeCallNotifier} where the
- * store's other notifiers are registered (`server/routes/calls.ts`):
- *
- * ```ts
- * import { registerNativeCallNotifier } from '../lib/native-push/index.js';
- * registerNativeCallNotifier(addCallRequestNotifier);
- * ```
- *
+ * Phones ring for agent calls because `server/routes/calls.ts` hands the
+ * call-request store's `addCallRequestNotifier` to
+ * {@link registerNativeCallNotifier}, next to the store's SSE notifier.
  * It does nothing while native push is off.
  * @module
  */

@@ -24,11 +24,13 @@ let mockConfig: MockConfig;
 
 async function buildApp() {
   const broadcast = vi.fn();
+  const registerNativeCallNotifier = vi.fn(() => null);
   const verifySession = vi.fn((token: string) => (token === 'valid-session' ? { exp: Date.now() + 60_000, iat: Date.now() } : null));
 
   vi.doMock('../lib/config.js', () => ({ config: mockConfig, SESSION_COOKIE_NAME: 'nerve_session_3080' }));
   vi.doMock('../lib/session.js', () => ({ verifySession }));
   vi.doMock('./events.js', () => ({ broadcast }));
+  vi.doMock('../lib/native-push/index.js', () => ({ registerNativeCallNotifier }));
   vi.doMock('../middleware/rate-limit.js', () => ({
     rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
   }));
@@ -40,7 +42,7 @@ async function buildApp() {
   const app = new Hono();
   app.use('*', authMiddleware);
   app.route('/', route.default);
-  return { app, broadcast, store };
+  return { app, broadcast, registerNativeCallNotifier, store };
 }
 
 function request(app: Hono, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -92,6 +94,13 @@ describe('/api/calls', () => {
     const cancel = await request(app, 'POST', `/api/calls/${body.request.id}/cancel`, {}, BEARER);
     expect(cancel.status).toBe(200);
     expect(broadcast).toHaveBeenLastCalledWith('call.updated', { request: expect.objectContaining({ state: 'cancelled' }) });
+  });
+
+  it('hands the call-request store to native push so agent calls ring the Android app', async () => {
+    const { registerNativeCallNotifier, store } = await setup();
+
+    expect(registerNativeCallNotifier).toHaveBeenCalledTimes(1);
+    expect(registerNativeCallNotifier).toHaveBeenCalledWith(store.addCallRequestNotifier);
   });
 
   it('rejects a wrong or missing credential', async () => {

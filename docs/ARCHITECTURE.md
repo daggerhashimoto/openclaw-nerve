@@ -237,7 +237,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 ### How the server reaches the gateway
 
 - `server/lib/gateway-rpc.ts` (`gatewayRpcCall`): one persistent WebSocket to the gateway, signed with Nerve's device identity, negotiating protocol v4. Used for `cron.*`, `sessions.*`, `agents.files.*` (remote workspace fallback), `artifacts.download` (omitted history images) and the Kanban assignee launch path.
-- `server/lib/gateway-client.ts` (`invokeGatewayTool`): HTTP `POST /tools/invoke`. Still used for `sessions_spawn` (Kanban runs and manual cron runs), `subagents` and `sessions_history` (Kanban polling), `sessions_list` and `session_status` (`/api/gateway/session-info` and `session-patch`), and `memory_store`.
+- `server/lib/gateway-client.ts` (`invokeGatewayTool`): HTTP `POST /tools/invoke`. Still used for `sessions_spawn` (Kanban runs), `subagents` and `sessions_history` (Kanban polling), `sessions_list` and `session_status` (`/api/gateway/session-info` and `session-patch`), and `memory_store`.
 
 ### Server modules (`server/lib/`)
 

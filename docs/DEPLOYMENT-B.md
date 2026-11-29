@@ -168,7 +168,7 @@ openclaw gateway restart
 
 The loopback pair covers a default install. If you reach Nerve at another origin, add that exact origin too, and set `NERVE_PUBLIC_ORIGIN` to it.
 
-**Tool allowlist.** Nerve calls gateway tools over HTTP (`POST /tools/invoke`). Setup adds `sessions_spawn` to `gateway.tools.allow` for **Run now** on an isolated agent-turn cron and for unassigned Kanban tasks. Crons are otherwise managed over gateway RPC. Nerve also calls `sessions_list`, `session_status`, `sessions_history`, `subagents` and `memory_store` over HTTP; setup does not change the allowlist for those.
+**Tool allowlist.** Nerve calls gateway tools over HTTP (`POST /tools/invoke`). Setup adds `sessions_spawn` to `gateway.tools.allow` for unassigned Kanban tasks. Crons, including **Run now**, are managed over gateway RPC. Nerve also calls `sessions_list`, `session_status`, `sessions_history`, `subagents` and `memory_store` over HTTP; setup does not change the allowlist for those.
 
 ### 5. Start Nerve and approve its device
 
@@ -240,9 +240,9 @@ Nerve's device has not been approved on the gateway host.
 
 **Fix:** run `openclaw devices list` and `openclaw devices approve <requestId>` there, then reload the browser.
 
-### Run now or an unassigned Kanban task fails with a tool error
+### An unassigned Kanban task fails with a tool error
 
-The gateway is missing `sessions_spawn` in `gateway.tools.allow`.
+The gateway is missing `sessions_spawn` in `gateway.tools.allow`. The Crons tab's **Run now** does not use this tool.
 
 **Fix:** add the entries from step 4 and restart the gateway.
 

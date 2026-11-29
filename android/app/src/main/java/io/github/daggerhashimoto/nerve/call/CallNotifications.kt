@@ -24,6 +24,7 @@ object CallNotifications {
 
     const val ID_INCOMING = 1001
     const val ID_ONGOING = 1002
+    const val ID_CHECKING = 1003
     private const val ID_MISSED_BASE = 2000
 
     private const val REQ_FULL_SCREEN = 1
@@ -112,6 +113,18 @@ object CallNotifications {
     fun cancelIncoming(context: Context) {
         NotificationManagerCompat.from(context).cancel(ID_INCOMING)
     }
+
+    /**
+     * A silent placeholder for a foreground service that has to promote but has
+     * nothing to show (a ring that ended before it started). Removed at once.
+     */
+    fun checking(context: Context): Notification =
+        NotificationCompat.Builder(context, CHANNEL_ONGOING)
+            .setSmallIcon(R.drawable.ic_stat_nerve)
+            .setContentTitle(context.getString(R.string.call_checking))
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .build()
 
     /** The in-call notification while the web call holds the microphone. */
     fun ongoing(context: Context): Notification {

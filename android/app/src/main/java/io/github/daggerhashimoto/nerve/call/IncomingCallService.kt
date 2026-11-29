@@ -152,14 +152,22 @@ class IncomingCallService : Service() {
     private fun startRinging(intent: Intent) {
         val message = intent.getStringExtra(EXTRA_MESSAGE)?.let(CallMessage::parse) as? CallMessage.Incoming
         val deadline = intent.getLongExtra(EXTRA_DEADLINE, 0)
-        if (message == null || deadline <= System.currentTimeMillis()) {
-            if (current == null) stopSelf()
+        val previous = current
+        if (message == null || !CallGuards.shouldRing(CallState.hasEnded(message.id), deadline, System.currentTimeMillis())) {
+            if (previous == null) promoteAndStop()
             return
         }
-        val previous = current
         if (previous == null || previous.id != message.id) {
             // Mark it ringing before the full-screen activity can start and check.
             CallState.setRinging(message.id)
+        }
+        // A call-ended push that landed after startForegroundService() found no
+        // ringing call to stop. Check again now that this call is marked ringing:
+        // either CallRouter sees it ringing and sends END, or this sees the end.
+        if (CallState.hasEnded(message.id)) {
+            if (CallState.ringingId == message.id) CallState.setRinging(previous?.id)
+            if (previous == null) promoteAndStop()
+            return
         }
         // startForegroundService() must be followed by startForeground() even
         // when we end up not ringing.
@@ -187,13 +195,38 @@ class IncomingCallService : Service() {
         handler.postDelayed(timeout, deadline - System.currentTimeMillis())
     }
 
+    /**
+     * startForegroundService() was called, so Android expects startForeground()
+     * even when there is nothing to ring; stopping without it crashes the app.
+     * Promote with a silent placeholder and drop it at once.
+     */
+    private fun promoteAndStop() {
+        try {
+            ServiceCompat.startForeground(
+                this,
+                CallNotifications.ID_CHECKING,
+                CallNotifications.checking(this),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL,
+            )
+        } catch (_: Exception) {
+            // Refused: nothing is shown, and there is nothing to stop.
+        }
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     private fun declineCall(intent: Intent) {
         val message = intent.getStringExtra(EXTRA_MESSAGE)?.let(CallMessage::parse) as? CallMessage.Incoming
-        val path = message?.declinePath
+        if (message == null) {
+            if (current == null) stopSelf()
+            return
+        }
+        val path = message.declinePath
         val origin = Prefs(this).origin
         // Keep the (no longer foreground) service started until the request is
-        // done, so the process isn't cached and frozen mid-request.
-        finish(missed = false, id = message?.id, stop = path == null || origin == null)
+        // done, so the process isn't cached and frozen mid-request. A decline
+        // for an earlier call still reaches Nerve but leaves the ringing call alone.
+        finish(missed = false, id = message.id, stop = path == null || origin == null)
         if (path == null || origin == null) return
         val cookie = try {
             NerveApi.sessionCookie(origin)
@@ -219,9 +252,16 @@ class IncomingCallService : Service() {
     /**
      * Stop ringing and remove the notification; leave a missed-call note if
      * asked. [id] covers a call that rang through the fallback notification.
+     *
+     * A command for another call than the one ringing (A's decline queued
+     * behind B's ring) is ignored, so it can't stop B. Returns whether it applied.
      */
-    private fun finish(missed: Boolean, id: String? = null, stop: Boolean = true) {
+    private fun finish(missed: Boolean, id: String? = null, stop: Boolean = true): Boolean {
         val message = current
+        if (!CallGuards.appliesTo(id, message?.id ?: CallState.ringingId)) {
+            if (stop && message == null) stopSelf()
+            return false
+        }
         handler.removeCallbacks(timeout)
         ringer.stop()
         current = null
@@ -233,6 +273,7 @@ class IncomingCallService : Service() {
             CallNotifications.showMissed(this, message.id, message.agentName, message.reason)
         }
         if (stop) stopSelf()
+        return true
     }
 
     override fun onDestroy() {

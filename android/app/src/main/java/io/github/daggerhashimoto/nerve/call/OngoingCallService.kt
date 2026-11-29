@@ -27,6 +27,15 @@ class OngoingCallService : Service() {
         var active = false
             private set
 
+        /**
+         * Whether the call still wants the service. A stop that comes before the
+         * service is promoted can't stop it (stopping a service started with
+         * startForegroundService() before startForeground() crashes the app), so
+         * it clears this and the pending start promotes and stops at once.
+         */
+        @Volatile
+        private var wanted = false
+
         private val hangUpListeners = CopyOnWriteArraySet<() -> Unit>()
 
         /** MainActivity listens so Hang up can end the web call. */
@@ -35,15 +44,19 @@ class OngoingCallService : Service() {
 
         fun start(context: Context) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+            wanted = true
             try {
                 ContextCompat.startForegroundService(context, Intent(context, OngoingCallService::class.java).setAction(ACTION_START))
             } catch (_: Exception) {
                 // Not allowed right now (app not in the foreground): the call
                 // still works while the app stays open.
+                wanted = false
             }
         }
 
         fun stop(context: Context) {
+            wanted = false
+            // Not promoted yet: the pending start sees `wanted == false` and stops itself.
             if (!active) return
             context.stopService(Intent(context, OngoingCallService::class.java))
         }
@@ -68,8 +81,12 @@ class OngoingCallService : Service() {
                 } catch (_: Exception) {
                     false
                 }
-                active = promoted
-                if (!promoted) stopSelf()
+                active = promoted && wanted
+                if (!active) {
+                    // Refused, or the call ended before this start was handled.
+                    if (promoted) ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
             ACTION_HANG_UP -> {
                 if (hangUpListeners.isEmpty()) {

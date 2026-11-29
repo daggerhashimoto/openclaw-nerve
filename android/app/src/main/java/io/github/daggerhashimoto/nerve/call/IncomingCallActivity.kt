@@ -9,6 +9,7 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -39,6 +40,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var message: CallMessage.Incoming? = null
+    private var deadline = 0L
     private var answering = false
     private val onRingingChanged: () -> Unit = {
         if (!answering && CallState.ringingId != message?.id) finish()
@@ -106,7 +108,7 @@ class IncomingCallActivity : ComponentActivity() {
         }
         status.text = ""
         handler.removeCallbacks(closeAtDeadline)
-        val deadline = intent.getLongExtra(EXTRA_DEADLINE, 0)
+        deadline = intent.getLongExtra(EXTRA_DEADLINE, 0)
         handler.postDelayed(closeAtDeadline, (deadline - System.currentTimeMillis()).coerceAtLeast(0))
         if (intent.getBooleanExtra(EXTRA_ANSWER, false)) answer()
     }
@@ -136,6 +138,15 @@ class IncomingCallActivity : ComponentActivity() {
     }
 
     private fun handOff(call: CallMessage.Incoming) {
+        // Unlocking takes a while: the call may have timed out, been cancelled or
+        // been answered elsewhere meanwhile. Don't open the answer link of a call
+        // that no longer rings.
+        if (!CallGuards.canAnswer(CallState.ringingId, call.id, deadline, System.currentTimeMillis())) {
+            answering = false
+            Toast.makeText(this, R.string.incoming_call_gone, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         IncomingCallService.answered(this, call.id)
         startActivity(MainActivity.openPathIntent(this, call.answerPath ?: "/"))
         finish()

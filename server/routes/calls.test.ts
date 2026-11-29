@@ -272,6 +272,64 @@ describe('/api/calls', () => {
     const after = await (await request(app, 'GET', '/api/calls', undefined, COOKIE)).json() as { missed: unknown[] };
     expect(after.missed).toEqual([]);
   });
+
+  it('answers the list from one reading of the clock', async () => {
+    const { app, store } = await setup();
+    const calls = store.getCallRequestStore();
+    const getActive = vi.spyOn(calls, 'getActive');
+    const listMissed = vi.spyOn(calls, 'listMissed');
+    const unseen = vi.spyOn(calls, 'unseenMissedCount');
+
+    const res = await request(app, 'GET', '/api/calls', undefined, COOKIE);
+    expect(res.status).toBe(200);
+    const times = new Set([
+      ...getActive.mock.calls.map(([now]) => now),
+      ...listMissed.mock.calls.map(([now]) => now),
+      ...unseen.mock.calls.map(([now]) => now),
+    ]);
+    expect(times.size).toBe(1);
+    expect(typeof [...times][0]).toBe('number');
+  });
+
+  it('dismisses a call whose ring window closed before its timer ran', async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 10, 28, 12), toFake: ['Date'] });
+    const { app } = await setup();
+    const created = await (await request(app, 'POST', '/api/calls', CALL, BEARER)).json() as { request: { id: string } };
+    // Time passes while the timer cannot fire (it is not faked), as when the event loop is busy.
+    vi.setSystemTime(Date.UTC(2026, 10, 28, 12, 0, 46));
+
+    const seen = await request(app, 'POST', '/api/calls/seen', {}, COOKIE);
+    expect(await seen.json()).toMatchObject({ ok: true, changed: 1, unseenMissed: 0 });
+    const dismissed = await request(app, 'POST', `/api/calls/${created.request.id}/dismiss`, {}, COOKIE);
+    expect(dismissed.status).toBe(200);
+    expect(await dismissed.json()).toMatchObject({ request: { state: 'missed' } });
+  });
+
+  it('judges an answer by when the body was read, not when it was sent', async () => {
+    const { app, store } = await setup();
+    const created = await (await request(app, 'POST', '/api/calls', CALL, BEARER)).json() as { request: { id: string } };
+    const answer = vi.spyOn(store.getCallRequestStore(), 'answer');
+
+    const sentAt = Date.now();
+    const slowBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        setTimeout(() => {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify({ clientId: 'op_abcdef123456' })));
+          controller.close();
+        }, 60);
+      },
+    });
+    const res = await app.request(`/api/calls/${created.request.id}/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...COOKIE },
+      body: slowBody,
+      duplex: 'half',
+    } as RequestInit);
+    expect(res.status).toBe(200);
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(answer.mock.calls[0][1]).toBeGreaterThanOrEqual(sentAt + 50);
+    expect(answer.mock.calls[0][2]).toBe('op_abcdef123456');
+  });
 });
 
 describe('/api/calls native push', () => {

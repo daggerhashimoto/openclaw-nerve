@@ -298,6 +298,41 @@ describe('CallRequestStore', () => {
     expect(store.dismiss(ringing.request.id)).toMatchObject({ ok: false, code: 'not_ringing' });
   });
 
+  describe('a call whose ring window closed before its timer ran', () => {
+    // The caller passes the time, as a route does: the fake clock has not moved, so the ring timer has not fired.
+    const PAST_WINDOW = NOON_UTC + 45_001;
+
+    it('can be dismissed as the missed call it is', () => {
+      const store = makeStore();
+      const created = store.create(CALL);
+      if (!created.ok) throw new Error('expected a request');
+
+      expect(store.dismiss(created.request.id, PAST_WINDOW)).toMatchObject({
+        ok: true,
+        request: { state: 'missed', dismissedAt: PAST_WINDOW },
+      });
+      expect(store.listMissed(PAST_WINDOW)).toEqual([]);
+    });
+
+    it('is marked seen with the other missed calls', () => {
+      const store = makeStore();
+      const created = store.create(CALL);
+      if (!created.ok) throw new Error('expected a request');
+
+      expect(store.markMissedSeen(PAST_WINDOW).map((entry) => entry.id)).toEqual([created.request.id]);
+      expect(store.unseenMissedCount(PAST_WINDOW)).toBe(0);
+    });
+
+    it('still refuses to dismiss a call that is inside its window', () => {
+      const store = makeStore();
+      const created = store.create(CALL);
+      if (!created.ok) throw new Error('expected a request');
+
+      expect(store.dismiss(created.request.id, NOON_UTC + 44_000)).toMatchObject({ ok: false, code: 'not_ringing' });
+      expect(store.markMissedSeen(NOON_UTC + 44_000)).toEqual([]);
+    });
+  });
+
   it('keeps working when a notifier throws', () => {
     unregister.push(addCallRequestNotifier({
       onIncomingCall: () => { throw new Error('push down'); },

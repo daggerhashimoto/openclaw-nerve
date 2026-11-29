@@ -406,6 +406,8 @@ export class CallRequestStore {
 
   /** Mark every unseen missed call as seen. Returns the changed requests. */
   markMissedSeen(now = Date.now()): CallRequest[] {
+    // A call whose ring window just closed is missed too, even if its timer has not fired.
+    this.reconcileOverdue(now);
     const changed: CallRequest[] = [];
     for (const request of this.requests.values()) {
       if ((request.state === 'missed' || request.state === 'expired') && !request.seenAt && !request.dismissedAt) {
@@ -423,6 +425,8 @@ export class CallRequestStore {
 
   /** Remove a missed call from the operator's list. */
   dismiss(id: string, now = Date.now()): TransitionResult {
+    // An overdue call is missed, not ringing: it can be dismissed.
+    this.reconcileOverdue(now);
     const request = this.requests.get(id);
     if (!request) return { ok: false, code: 'not_found' };
     if (request.state === 'ringing') return { ok: false, code: 'not_ringing', request: { ...request } };

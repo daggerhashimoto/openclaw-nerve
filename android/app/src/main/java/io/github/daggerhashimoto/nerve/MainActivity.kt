@@ -38,6 +38,7 @@ import androidx.core.view.WindowInsetsCompat
 import io.github.daggerhashimoto.nerve.call.AppRecordingWatcher
 import io.github.daggerhashimoto.nerve.call.OngoingCallService
 import io.github.daggerhashimoto.nerve.push.PushRegistrar
+import io.github.daggerhashimoto.nerve.push.SignInWatch
 import java.util.UUID
 
 /**
@@ -52,8 +53,6 @@ class MainActivity : ComponentActivity() {
         private const val EXTRA_PATH = "path"
         private const val EXTRA_TOKEN = "token"
         private const val TAILSCALE_PACKAGE = "com.tailscale.ipn"
-        private const val SIGN_IN_POLL_MS = 2_000L
-        private const val SIGN_IN_WATCH_MS = 10 * 60 * 1000L
 
         /** Only intents built in this process may open an app path (the activity is exported). */
         private val internalToken = UUID.randomUUID().toString()
@@ -108,21 +107,16 @@ class MainActivity : ComponentActivity() {
     }
 
     // ── Registration after login ─────────────────────────────────────
-    // Logging in doesn't load a page (the web app swaps views), so when
-    // registration reports "not signed in", watch the cookie jar for the session
-    // cookie the login sets, and register then.
-    private var signInCookie: String? = null
-    private var signInWatchUntil = 0L
-    private val signInWatch = object : Runnable {
+    // Logging in doesn't load a page (the web app swaps views), so after "not
+    // signed in" the app watches the cookie jar and registers once it changes.
+    private val signIn = SignInWatch { NerveApi.sessionCookie(origin) }
+    private val signInPoll = object : Runnable {
         override fun run() {
-            if (System.currentTimeMillis() > signInWatchUntil) return
-            val cookie = NerveApi.sessionCookie(origin)
-            if (cookie != null && cookie != signInCookie) {
-                signInWatchUntil = 0
-                refreshRegistration()
-                return
+            when (signIn.tick(System.currentTimeMillis())) {
+                SignInWatch.Tick.SIGNED_IN -> refreshRegistration()
+                SignInWatch.Tick.WAIT -> handler.postDelayed(this, SignInWatch.POLL_MS)
+                SignInWatch.Tick.IDLE -> Unit
             }
-            handler.postDelayed(this, SIGN_IN_POLL_MS)
         }
     }
     private val hangUpListener: () -> Unit = { handler.post { hangUp() } }
@@ -361,16 +355,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshRegistration() {
+        handler.removeCallbacks(signInPoll)
+        // The cookie this request goes out with: a login that completes while it
+        // is in flight then shows as a change as soon as the 401 comes back.
+        val sentCookie = signIn.beforeRequest()
         PushRegistrar.refresh(this) { status ->
-            if (status == PushRegistrar.STATUS_NOT_SIGNED_IN) watchForSignIn()
+            if (status != PushRegistrar.STATUS_NOT_SIGNED_IN) return@refresh
+            if (signIn.notSignedIn(sentCookie, System.currentTimeMillis())) {
+                refreshRegistration()
+            } else {
+                handler.removeCallbacks(signInPoll)
+                handler.postDelayed(signInPoll, SignInWatch.POLL_MS)
+            }
         }
-    }
-
-    private fun watchForSignIn() {
-        signInCookie = NerveApi.sessionCookie(origin)
-        signInWatchUntil = System.currentTimeMillis() + SIGN_IN_WATCH_MS
-        handler.removeCallbacks(signInWatch)
-        handler.postDelayed(signInWatch, SIGN_IN_POLL_MS)
     }
 
     /** Hang up from the ongoing-call notification. */
@@ -432,14 +429,14 @@ class MainActivity : ComponentActivity() {
             webView.resumeTimers()
             webView.onResume()
         }
-        if (signInWatchUntil > System.currentTimeMillis()) {
-            handler.removeCallbacks(signInWatch)
-            handler.post(signInWatch)
+        if (signIn.isWatching(System.currentTimeMillis())) {
+            handler.removeCallbacks(signInPoll)
+            handler.post(signInPoll)
         }
     }
 
     override fun onStop() {
-        handler.removeCallbacks(signInWatch)
+        handler.removeCallbacks(signInPoll)
         // Save battery in the background, except during a call.
         if (::webView.isInitialized && !webViewGone && !inCall) {
             webView.onPause()
@@ -454,7 +451,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(signInWatch)
+        handler.removeCallbacks(signInPoll)
         OngoingCallService.removeHangUpListener(hangUpListener)
         if (::webView.isInitialized) {
             endCall()

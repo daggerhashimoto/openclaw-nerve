@@ -22,14 +22,19 @@ class AudioRouteRulesTest {
     }
 
     @Test
-    fun aHeadsetKeepsTheCallUnlessTheSpeakerIsOn() {
-        assertNull(AudioRouteRules.target(speaker = false, available = phone + TYPE_WIRED_HEADSET))
-        assertNull(AudioRouteRules.target(speaker = false, available = phone + TYPE_BLUETOOTH_SCO))
+    fun aConnectedHeadsetTakesTheCallUnlessTheSpeakerIsOn() {
+        assertEquals(TYPE_WIRED_HEADSET, AudioRouteRules.target(speaker = false, available = phone + TYPE_WIRED_HEADSET))
+        assertEquals(TYPE_BLUETOOTH_SCO, AudioRouteRules.target(speaker = false, available = phone + TYPE_BLUETOOTH_SCO))
+        // Wired beats Bluetooth when both are there.
+        assertEquals(
+            TYPE_WIRED_HEADSET,
+            AudioRouteRules.target(speaker = false, available = phone + TYPE_BLUETOOTH_SCO + TYPE_WIRED_HEADSET),
+        )
         assertEquals(TYPE_BUILTIN_SPEAKER, AudioRouteRules.target(speaker = true, available = phone + TYPE_BLUETOOTH_SCO))
     }
 
     @Test
-    fun leavesTheRouteAloneWhenTheDeviceIsMissing() {
+    fun noChoiceWhenTheDeviceIsMissing() {
         assertNull(AudioRouteRules.target(speaker = false, available = listOf(TYPE_BUILTIN_SPEAKER)))
         assertNull(AudioRouteRules.target(speaker = true, available = listOf(TYPE_BUILTIN_EARPIECE)))
     }

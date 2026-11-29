@@ -1474,15 +1474,16 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       {/* The day slot keeps the paragraph's lines whether it is loading or being written, so the
           facade and the lanes below never move between loads: four at its measure, as two
           sentences of up to 45 words take three or four. The since-you-looked line takes only
-          its own lines, and while the board still loads for an operator back from being away
-          the slot holds that line's usual two; when it gives way, on the operator's own action,
-          the paragraph's four come back. A summary that answered with nothing gives them back. */}
+          its own lines, and while the board, its approvals and its agents' questions still load
+          for an operator back from being away (the line reads all three) the slot holds that
+          line's usual two; when it gives way, on the operator's own action, the paragraph's four
+          come back. A summary that answered with nothing gives them back. */}
       {(sinceEl || !today.noParagraph) && (
         <div
           data-testid="attention-day-slot"
           className={cn(
             'pb-5',
-            !sinceEl && (awayAtOpen && hideNew && !sinceDone ? 'min-h-[calc(2*1.625rem+1.25rem)]' : 'min-h-[calc(4*1.625rem+1.25rem)]'),
+            !sinceEl && (awayAtOpen && !sinceDone && (hideNew || !approvalsSettled || !asksSettled) ? 'min-h-[calc(2*1.625rem+1.25rem)]' : 'min-h-[calc(4*1.625rem+1.25rem)]'),
           )}
         >
           {sinceEl || today.paragraph}

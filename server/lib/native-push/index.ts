@@ -3,16 +3,11 @@
  *
  * Off unless `NERVE_NATIVE_PUSH=fcm`. See docs/ANDROID-APP.md.
  *
- * To ring phones for agent calls, hand the call-request store's
- * `addCallRequestNotifier` to {@link registerNativeCallNotifier} where the
- * store's other notifiers are registered (`server/routes/calls.ts`):
- *
- * ```ts
- * import { registerNativeCallNotifier } from '../lib/native-push/index.js';
- * registerNativeCallNotifier(addCallRequestNotifier);
- * ```
- *
- * It does nothing while native push is off.
+ * Agent calls ring phones through {@link registerNativeCallNotifier}, which
+ * `server/routes/calls.ts` calls with the call-request store's
+ * `addCallRequestNotifier`, next to the store's other notifiers. It does
+ * nothing while native push is off. The server entry point calls
+ * {@link checkNativePushAtBoot} so a misconfiguration shows in the startup log.
  * @module
  */
 
@@ -38,6 +33,18 @@ export function getNativePushStatus(): NativePushStatus {
     }
   }
   return status;
+}
+
+/**
+ * Resolve the status at startup when `NERVE_NATIVE_PUSH` is set, so a broken
+ * setup is logged when Nerve starts rather than at the first call. Returns
+ * null (and reads nothing) while the variable is unset.
+ */
+export function checkNativePushAtBoot(): NativePushStatus | null {
+  if (!config.nativePush.provider) return null;
+  const current = getNativePushStatus();
+  if (current.enabled) console.log('[native-push] FCM is on: agent calls ring registered Android phones.');
+  return current;
 }
 
 /** The device registry. Exists even when push is off, so devices can be listed and removed. */

@@ -15,6 +15,9 @@
  *
  * SSE (`/api/events`): `call.incoming` when a request starts ringing and
  * `call.updated` on every later change, both `{ request }`.
+ *
+ * Native app (`NERVE_NATIVE_PUSH=fcm`): a sealed FCM message rings the
+ * registered Android phones and a second one stops them when the call ends.
  * @module
  */
 
@@ -29,6 +32,7 @@ import {
   getCallRequestStore,
   type TransitionResult,
 } from '../lib/call-requests.js';
+import { registerNativeCallNotifier } from '../lib/native-push/index.js';
 import { broadcast } from './events.js';
 
 const app = new Hono();
@@ -57,6 +61,11 @@ addCallRequestNotifier({
   onCallRequestEnded: (request) => broadcast('call.updated', { request }),
   onCallRequestUpdated: (request) => broadcast('call.updated', { request }),
 });
+
+// ── Native app delivery: FCM to the Android app ──────────────────────
+
+// Registers nothing unless NERVE_NATIVE_PUSH=fcm and its settings are valid.
+registerNativeCallNotifier(addCallRequestNotifier);
 
 // ── Helpers ──────────────────────────────────────────────────────────
 

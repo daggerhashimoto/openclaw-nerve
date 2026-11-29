@@ -127,3 +127,50 @@ describe('registerNativeCallNotifier', () => {
     expect(registry.notifiers.size).toBe(0);
   });
 });
+
+describe('checkNativePushAtBoot', () => {
+  function mockConfig(provider: string) {
+    vi.doMock('../config.js', () => ({
+      config: {
+        nativePush: {
+          provider,
+          fcmServiceAccountFile: '/nonexistent/fcm-service-account.json',
+          fcmClientConfigFile: '/nonexistent/google-services.json',
+          fcmAppId: '',
+          fcmApiKey: '',
+          fcmSenderId: '',
+          androidPackage: 'io.github.daggerhashimoto.nerve',
+          dataDir: '/nonexistent/native',
+        },
+      },
+    }));
+  }
+
+  it('does nothing while NERVE_NATIVE_PUSH is unset', async () => {
+    mockConfig('');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { checkNativePushAtBoot, resetNativePush } = await import('./index.js');
+    resetNativePush();
+    expect(checkNativePushAtBoot()).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('logs a misconfiguration at startup, once', async () => {
+    mockConfig('fcm');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { checkNativePushAtBoot, getNativePushStatus, resetNativePush } = await import('./index.js');
+    resetNativePush();
+
+    const status = checkNativePushAtBoot();
+    expect(status).toMatchObject({ enabled: false });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toMatch(/\[native-push\] Native push is misconfigured: Could not read NERVE_FCM_SERVICE_ACCOUNT/);
+
+    // Later lookups reuse the resolved status and stay quiet.
+    getNativePushStatus();
+    checkNativePushAtBoot();
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+});

@@ -213,6 +213,18 @@ export function extractIdentityName(content: string): string | null {
   return null;
 }
 
+/**
+ * The name of an agent itself, for caller IDs and call screens: its identity
+ * name (`Kim`), never a session label such as `Kim (main)`. Falls back to the
+ * configured agent name for `main` and to a name made from the id otherwise.
+ */
+export function getAgentDisplayName(rootSession: Session | undefined, agentId: string, agentName = 'Agent'): string {
+  const identityName = rootSession?.identityName;
+  if (identityName && !isPlaceholderIdentityName(identityName)) return identityName.trim();
+  if (agentId === 'main') return agentName || 'Agent';
+  return agentId ? agentId.charAt(0).toUpperCase() + agentId.slice(1) : 'Agent';
+}
+
 export function getSessionDisplayLabel(session: Session, agentName = 'Agent'): string {
   const sessionKey = getSessionKey(session);
   const rootId = getRootAgentId(sessionKey);

@@ -11,6 +11,7 @@ import { decodePayloadKey, sealPayload } from './crypto.js';
 import type { NativePushProvider, PushSendResult } from './fcm.js';
 import type { NativeDevice, NativeDeviceStore } from './devices.js';
 import {
+  agentDisplayName,
   buildCallEndedMessage,
   buildIncomingCallMessage,
   deliveryFor,
@@ -123,17 +124,24 @@ export interface NativeCallNotifier {
  */
 export function createNativeCallNotifier(
   delivery: NativePushDelivery,
-  options: { now?: () => number } = {},
+  options: {
+    now?: () => number;
+    /** The agent's display name (`main` → `Kim`); undefined falls back to one made from the id. */
+    resolveAgentName?: (agentId: string) => Promise<string | undefined>;
+  } = {},
 ): NativeCallNotifier {
   const now = options.now ?? Date.now;
+  const nameFor = async (agentId: string) => (await options.resolveAgentName?.(agentId).catch(() => undefined)) ?? agentDisplayName(agentId);
   return {
     async onIncomingCall(request) {
       // A request that has already stopped ringing must not ring a phone.
       if (request.state !== 'ringing' || request.ringUntil <= now()) return;
-      await delivery.sendToAll(buildIncomingCallMessage(request, now()));
+      const agentName = await nameFor(request.agentId);
+      await delivery.sendToAll(buildIncomingCallMessage(request, now(), agentName));
     },
     async onCallRequestEnded(request) {
-      await delivery.sendToAll(buildCallEndedMessage(request, now()));
+      const agentName = await nameFor(request.agentId);
+      await delivery.sendToAll(buildCallEndedMessage(request, now(), agentName));
     },
   };
 }

@@ -11,6 +11,7 @@
  * @module
  */
 
+import { lookupAgentDisplayName } from '../agent-names.js';
 import { config } from '../config.js';
 import { NativeDeviceStore } from './devices.js';
 import { createNativeCallNotifier, NativePushDelivery, type NativeCallNotifier } from './delivery.js';
@@ -83,7 +84,7 @@ export function registerNativeCallNotifier(
   nativeDelivery: NativePushDelivery | null = getNativePushDelivery(),
 ): (() => void) | null {
   if (!nativeDelivery) return null;
-  return addNotifier(createNativeCallNotifier(nativeDelivery));
+  return addNotifier(createNativeCallNotifier(nativeDelivery, { resolveAgentName: lookupAgentDisplayName }));
 }
 
 /** Test hook: forget the cached status, store and delivery. */

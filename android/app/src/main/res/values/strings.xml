@@ -24,6 +24,8 @@
     <string name="ongoing_call_text">Microphone on. Tap to return to the call.</string>
     <string name="missed_call_title">Missed call from %1$s</string>
     <string name="missed_call_text">Open Nerve to see why they called.</string>
+    <string name="incoming_call_gone">The call ended before the phone unlocked.</string>
+    <string name="call_checking">Checking a call…</string>
 
     <!-- Main screen -->
     <string name="error_unreachable">Can\'t reach Nerve (%1$s). Is Tailscale on?</string>

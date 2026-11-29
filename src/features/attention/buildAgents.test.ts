@@ -99,6 +99,32 @@ describe('buildAgents', () => {
     expect(lines.find((line) => line.name === 'Tuna')).toMatchObject({ state: 'working', activity: 'Helper' });
   });
 
+  it("names the session a working line's lead runs in, for its live pane", () => {
+    const lines = build([
+      // A task run: its run session.
+      item({ ownerId: 'linus', detail: { sessionKey: 'agent:linus:kanban:run-1' } }),
+      // Another running session: that session.
+      item({ key: 'k2', kind: 'session-running', source: 'sessions', title: 'Research worker', ownerId: undefined, detail: { sessionKey: 'agent:tuna:subagent:r' } }),
+    ], [], {
+      // The main session running: the main session itself.
+      agentStatus: { 'agent:main:main': { status: 'THINKING', since: NOW - MINUTE } as never },
+    });
+    expect(lines.find((line) => line.name === 'Linus')?.liveSessionKey).toBe('agent:linus:kanban:run-1');
+    expect(lines.find((line) => line.name === 'Tuna')?.liveSessionKey).toBe('agent:tuna:subagent:r');
+    expect(lines.find((line) => line.name === 'Kim')?.liveSessionKey).toBe('agent:main:main');
+  });
+
+  it('gives no live session to a quiet, idle or session-less line', () => {
+    const quiet = item({ key: 'q', kind: 'gone-quiet', section: 'blocked', ownerId: 'linus', detail: { sessionKey: 'agent:linus:kanban:run-1', quietSince: NOW - 4 * HOUR } });
+    const keyless = item({ key: 'g', title: 'Ghost work', ownerId: 'tuna' });
+    const lines = build([keyless], [quiet]);
+    expect(lines.find((line) => line.name === 'Linus')).toMatchObject({ state: 'quiet' });
+    expect(lines.find((line) => line.name === 'Linus')?.liveSessionKey).toBeUndefined();
+    expect(lines.find((line) => line.name === 'Tuna')).toMatchObject({ state: 'working' });
+    expect(lines.find((line) => line.name === 'Tuna')?.liveSessionKey).toBeUndefined();
+    expect(lines.find((line) => line.name === 'Kim')?.liveSessionKey).toBeUndefined();
+  });
+
   it('counts further work beside the lead activity', () => {
     const lines = build([item({ ownerId: 'linus' }), item({ key: 'k2', title: 'Second', ownerId: 'linus' })]);
     expect(lines[0]).toMatchObject({ name: 'Linus', more: 1 });

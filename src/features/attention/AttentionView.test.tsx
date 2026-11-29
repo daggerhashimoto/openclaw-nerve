@@ -453,6 +453,37 @@ describe('AttentionView', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 working');
   });
 
+  it("a working agent's current hour is its live pane, and its line names the tool it is on", () => {
+    sessionMock.mockReturnValue({
+      sessions: [
+        { key: 'agent:kim:main', identityName: 'Kim', totalTokens: 5_000 },
+        // Working by the session list alone: no granular status says what the work is.
+        { key: 'agent:linus:main', identityName: 'Linus', hasActiveRun: true },
+      ],
+      sessionsLoading: false,
+      agentStatus: {
+        'agent:kim:main': { status: 'THINKING', toolName: 'exec', toolDescription: 'gh pr list', toolSeq: 2, since: NOW - MINUTE },
+      },
+      busyState: {},
+    } as never);
+    setSources();
+    renderView();
+
+    const lines = screen.getAllByTestId('agent-line');
+    const kim = lines.find((line) => line.textContent?.startsWith('Kim'))!;
+    const kimNow = kim.querySelector('.facade-cell[data-state="live"]')!;
+    expect(kimNow.querySelector('.pane-morph')).toHaveAttribute('data-activity', 'tool');
+    expect(kimNow.getAttribute('aria-label')).toMatch(/working now, .*exec/i);
+    expect(within(kim).getByText('exec')).toBeInTheDocument();
+    expect(kim).toHaveTextContent('gh pr list');
+
+    const linus = lines.find((line) => line.textContent?.startsWith('Linus'))!;
+    const linusNow = linus.querySelector('.facade-cell[data-state="live"]')!;
+    expect(linusNow.querySelector('.pane-morph')).toBeNull();
+    expect(linusNow.querySelector('.pane[data-state="live"]')).not.toBeNull();
+    expect(linus.querySelector('.facade-tool')).toBeNull();
+  });
+
   it('a running channel chat counts from its list status too', () => {
     sessionMock.mockReturnValue({
       sessions: [

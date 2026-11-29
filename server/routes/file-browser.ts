@@ -1075,7 +1075,8 @@ app.get('/api/files/raw', async (c) => {
           const suffixLen = parseInt(rangeMatch[2], 10);
           rangeStart = Math.max(0, stat.size - suffixLen);
           rangeEnd = stat.size - 1;
-          isValid = suffixLen > 0;
+          // An empty file has no last bytes to give
+          isValid = suffixLen > 0 && stat.size > 0;
         } else {
           rangeStart = parseInt(rangeMatch[1], 10);
           // An end past the last byte means "to the end" (RFC 9110, section 14.1.2)
@@ -1101,22 +1102,25 @@ app.get('/api/files/raw', async (c) => {
       }
     }
 
-    // Stream file with optional range support
-    const fileStream = fsSync.createReadStream(resolved, { start, end });
-    fileStream.on('error', (err) => {
-      // Players drop requests whenever they seek or have buffered enough; that is no failure
-      if (err.name === 'AbortError') return;
-      console.error('[file-browser] fileStream error:', {
-        path: resolved,
-        rangeStart: start,
-        rangeEnd: end,
-        error: err.message,
+    // Stream file with optional range support. An empty file has nothing to
+    // stream, and createReadStream rejects its end of -1, so it gets no body.
+    let webStream: ReturnType<typeof Readable.toWeb> | null = null;
+    if (stat.size > 0) {
+      const fileStream = fsSync.createReadStream(resolved, { start, end });
+      fileStream.on('error', (err) => {
+        // Players drop requests whenever they seek or have buffered enough; that is no failure
+        if (err.name === 'AbortError') return;
+        console.error('[file-browser] fileStream error:', {
+          path: resolved,
+          rangeStart: start,
+          rangeEnd: end,
+          error: err.message,
+        });
       });
-    });
-    
-    // Convert Node.js stream to Web Stream using Node's built-in conversion
-    const webStream = Readable.toWeb(fileStream);
-    
+      // Convert Node.js stream to Web Stream using Node's built-in conversion
+      webStream = Readable.toWeb(fileStream);
+    }
+
     const responseHeaders: Record<string, string> = {
       'Content-Type': mime,
       'Content-Length': String(end - start + 1),

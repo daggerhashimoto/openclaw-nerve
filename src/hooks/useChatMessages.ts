@@ -288,7 +288,8 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
         apply(first);
         setHistoryLoaded(true);
         // A hover read went out before the room opened, so what it says of a run is
-        // too old to show; a run it saw going is read again now.
+        // too old to show; a run it saw going is read again now. One it missed is
+        // reported by the read that follows the subscription.
         if (first.complete && !(pending && first.run.active)) return;
       }
       const full = await readHistory(sk, HISTORY_LIMIT);

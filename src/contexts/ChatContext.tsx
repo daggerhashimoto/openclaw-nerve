@@ -186,11 +186,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const restoredStageRef = useRef<ProcessingStage>(null);
   // The run whose thinking clock a restore started, from the run's start.
   const restoredThinkingRef = useRef<string | null>(null);
+  // The run a restore put on screen, by the snapshot's id, and the other id its
+  // chat frames took it over under, when they did.
+  const restoredRunIdRef = useRef<string | null>(null);
+  const restoredLiveIdRef = useRef<string | null>(null);
   const noteRunEnded = useCallback((runId: string | undefined) => {
     if (!runId) return;
     const ended = endedRunsRef.current;
     ended.add(runId);
-    if (ended.size > 16) ended.delete(ended.values().next().value as string);
+    // A restored run its chat frames took over ends under its snapshot id too.
+    if (runId === restoredLiveIdRef.current && restoredRunIdRef.current) ended.add(restoredRunIdRef.current);
+    while (ended.size > 16) ended.delete(ended.values().next().value as string);
   }, []);
   const voiceSendSeqRef = useRef(0);
   const voiceRunRef = useRef<{ runId: string } | null>(null);
@@ -262,6 +268,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     addActivityEntry,
     completeActivityEntry,
     startThinking,
+    rebindThinking,
     captureThinkingDuration,
     scheduleStreamingUpdate,
     clearStreamBuffer,
@@ -328,8 +335,32 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     restoredStageRef.current = stage;
     setProcessingStage(prev => (prev === null || prev === restoredBefore ? stage : prev));
     if (!snapshot) return;
-    if (snapshot.startedAt !== null) setRunStartedAt(prev => prev ?? snapshot.startedAt);
-    setActivityLog(prev => mergeActivity(prev, snapshot.activity, completedToolsRef.current));
+    // A different run than the one restored before: the last one ended with no
+    // frame to say so, and nothing of it carries over.
+    const previousRun = restoredRunIdRef.current;
+    const otherRun = previousRun !== null && previousRun !== snapshot.runId;
+    restoredRunIdRef.current = snapshot.runId;
+    if (otherRun) {
+      // A live run that was the earlier one, under either of its ids, ended too.
+      const live = activeRunIdRef.current;
+      if (live !== null && (live === previousRun || live === restoredLiveIdRef.current)) {
+        const stale = runsRef.current.get(live);
+        if (stale) {
+          stale.finalized = true;
+          stale.bufferRaw = '';
+          stale.bufferText = '';
+        }
+        noteRunEnded(live);
+        activeRunIdRef.current = null;
+      }
+      restoredLiveIdRef.current = null;
+      completedToolsRef.current.clear();
+      restoredThinkingRef.current = null;
+      resetThinking();
+      if (!activeRunIdRef.current) clearStreamBuffer();
+    }
+    if (otherRun || snapshot.startedAt !== null) setRunStartedAt(prev => (otherRun ? snapshot.startedAt : prev ?? snapshot.startedAt));
+    setActivityLog(prev => mergeActivity(otherRun ? [] : prev, snapshot.activity, completedToolsRef.current));
 
     // The run's id stays unset: the chat frames may name it by another id, and
     // the first one sets it. Its text and start are kept under the snapshot's id.
@@ -352,7 +383,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       startThinking(snapshot.runId, snapshot.startedAt);
       restoredThinkingRef.current = snapshot.runId;
     }
-  }, [getGeneration, heartbeatRuns, setLastEventTimestamp, setProcessingStage, setActivityLog, scheduleStreamingUpdate, startThinking, resetThinking]);
+  }, [getGeneration, heartbeatRuns, noteRunEnded, setLastEventTimestamp, setProcessingStage, setActivityLog, scheduleStreamingUpdate, startThinking, resetThinking, clearStreamBuffer]);
   useEffect(() => {
     runReadTokenRef.current = getGeneration;
     runReportRef.current = restoreRun;
@@ -367,6 +398,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     completedToolsRef.current.clear();
     restoredStageRef.current = null;
     restoredThinkingRef.current = null;
+    restoredRunIdRef.current = null;
+    restoredLiveIdRef.current = null;
     clearStreamBuffer();
   }, [isGenerating, clearStreamBuffer]);
 
@@ -378,6 +411,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     endedRunsRef.current.clear();
     restoredStageRef.current = null;
     restoredThinkingRef.current = null;
+    restoredRunIdRef.current = null;
+    restoredLiveIdRef.current = null;
     voiceSendSeqRef.current += 1;
     voiceRunRef.current = null;
     setLastHeartbeatAt(null);
@@ -435,17 +470,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // last would otherwise replace a newer transcript and drop committed rows.
   const historyLoadRef = useRef<Promise<void> | null>(null);
   const historyRefreshSeqRef = useRef(0);
-  // Rows the pending refresh reads: the most any request in the burst asked for.
-  const refreshLimitRef = useRef(0);
-  const scheduleHistoryRefresh = useCallback((limit = 100) => {
-    refreshLimitRef.current = Math.max(refreshLimitRef.current, limit);
+  // Whether the pending refresh brings rows in; a quiet run's read asks only for
+  // the run, since a short window that shares no row with the screen would
+  // replace the transcript.
+  const refreshRowsRef = useRef(false);
+  const scheduleHistoryRefresh = useCallback((what: 'rows' | 'run' = 'rows') => {
+    if (what === 'rows') refreshRowsRef.current = true;
     if (historyRefreshRef.current) clearTimeout(historyRefreshRef.current);
     const capturedSession = currentSessionRef.current;
     const capturedGeneration = getGeneration();
     historyRefreshRef.current = setTimeout(async () => {
       historyRefreshRef.current = null;
-      const readLimit = refreshLimitRef.current;
-      refreshLimitRef.current = 0;
+      const withRows = refreshRowsRef.current;
+      refreshRowsRef.current = false;
       try {
         await historyLoadRef.current;
         // The read happens now, so its snapshot can speak for every run frame up
@@ -456,7 +493,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const recovered = await loadChatHistory({
           rpc,
           sessionKey: capturedSession,
-          limit: readLimit,
+          limit: withRows ? 100 : QUIET_RUN_READ_ROWS,
           onLatestHeartbeat: (at) => {
             if (capturedSession === currentSessionRef.current) recordHistoryHeartbeat(at);
           },
@@ -465,22 +502,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (seq !== historyRefreshSeqRef.current) return;
         if (capturedSession !== currentSessionRef.current) return;
         if (capturedGeneration !== getGeneration()) return;
-        if (capturedRunEpoch === getRunEpoch() && recovered.length > 0) {
+        if (withRows && capturedRunEpoch === getRunEpoch() && recovered.length > 0) {
           const merged = mergeRecoveredTail(getAllMessages(), recovered);
           applyMessageWindow(merged, false);
         }
         // A short read carries the run's whole snapshot: a long one leaves the
         // gateway little room for it. Tool calls a CLI run reports only in its
         // snapshot come in this way too, since a finished one schedules this read.
-        // The bare flag is left to the room's own reads: this one also follows a
-        // final, when the gateway may still be letting go of the run.
-        if (run.report?.run) restoreRun(capturedSession, run.report, capturedGeneration);
+        // The bare flag counts only while no run has ended on screen in this
+        // visit: this read also follows a final, when the gateway may still be
+        // letting go of the run.
+        const report = run.report;
+        if (report && (report.run || (report.active === true && endedRunsRef.current.size === 0))) {
+          restoreRun(capturedSession, report, capturedGeneration);
+        }
         // The gateway reports no run going while a run no frame reaches is on
         // screen: recovery reads again and takes it down once the reply is in. A
         // live run is taken down by its own frames, and a recovery already under
         // way decides for itself.
         else if (
-          run.report?.active === false
+          report?.active === false
           && isGeneratingRef.current
           && Date.now() - lastRunFrameAtRef.current >= QUIET_RUN_POLL_MS
           && !isRecoveryInFlight()
@@ -497,8 +538,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (!isGenerating || connectionState !== 'connected') return;
     const timer = setInterval(() => {
       if (Date.now() - lastRunFrameAtRef.current < QUIET_RUN_POLL_MS) return;
-      // A short read: enough for the newest rows and the run's whole snapshot.
-      scheduleHistoryRefresh(QUIET_RUN_READ_ROWS);
+      // A short read for the run's snapshot; its rows come with the run's end.
+      scheduleHistoryRefresh('run');
     }, QUIET_RUN_POLL_MS);
     return () => clearInterval(timer);
   }, [isGenerating, connectionState, scheduleHistoryRefresh]);
@@ -811,6 +852,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       setLastEventTimestamp(Date.now());
 
+      // The first chat frame of a restored run may name it by another id than its
+      // snapshot did. It carries that run on: its tools, text and thinking clock
+      // stay, rather than a fresh turn starting over them.
+      const restoredId = restoredRunIdRef.current;
+      if (
+        restoredId && restoredId !== runId && activeRunBefore === null && isGeneratingRef.current
+        && !run.turnStarted && !run.finalized && (type === 'chat_status' || type === 'chat_delta')
+      ) {
+        const restored = runsRef.current.get(restoredId);
+        run.turnStarted = true;
+        if (!run.bufferRaw && restored?.bufferRaw) {
+          run.bufferRaw = restored.bufferRaw;
+          run.bufferText = restored.bufferText;
+        }
+        rebindThinking(restoredId, runId);
+        activeRunIdRef.current = runId;
+        restoredLiveIdRef.current = runId;
+        endedRunIdRef.current = null;
+      }
+
       const beginTurn = () => {
         activeRunIdRef.current = runId;
         // Once a newer turn has begun, a late final of the run that ended is not this turn's.
@@ -1031,6 +1092,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     addActivityEntry,
     completeActivityEntry,
     startThinking,
+    rebindThinking,
     captureThinkingDuration,
     scheduleStreamingUpdate,
     clearStreamBuffer,

@@ -740,11 +740,17 @@ describe('gateway error notices', () => {
     expect(mergeRecoveredTail(existing, recovered).map((m) => m.rawText)).toEqual(['Mornings', NOTICE]);
   });
 
-  it('does not show it twice once history records the error', () => {
-    const existing = [historyRow('user', 'Mornings', 'u1', 2_000), errorNotice(3_000)];
-    const recovered = [historyRow('user', 'Mornings', 'u1', 2_000), historyRow('assistant', "The answer was not accepted: question 'glance_job' requires an answer", 'a2', 3_100)];
-    const merged = mergeRecoveredTail(existing, recovered);
-    expect(merged.filter((m) => m.rawText.includes('was not accepted'))).toHaveLength(1);
+  it('keeps it when an earlier reply quotes the same error', () => {
+    const quoted = "Last time the gateway said: The answer was not accepted: question 'glance_job' requires an answer";
+    const existing = [historyRow('assistant', quoted, 'a0', 500), historyRow('user', 'Mornings', 'u1', 2_000), errorNotice(3_000)];
+    const recovered = [historyRow('assistant', quoted, 'a0', 500), historyRow('user', 'Mornings', 'u1', 2_000)];
+    expect(mergeRecoveredTail(existing, recovered).map((m) => m.rawText)).toEqual([quoted, 'Mornings', NOTICE]);
+  });
+
+  it('keeps it once, with a prompt sent after it', () => {
+    const existing = [historyRow('user', 'Mornings', 'u1', 2_000), errorNotice(3_000), historyRow('user', 'Evenings', 'u2', 4_000)];
+    const recovered = [historyRow('user', 'Mornings', 'u1', 2_000), historyRow('user', 'Evenings', 'u2', 4_000)];
+    expect(mergeRecoveredTail(existing, recovered).map((m) => m.rawText)).toEqual(['Mornings', NOTICE, 'Evenings']);
   });
 });
 

@@ -23,9 +23,20 @@ export interface CronRowOption {
 interface HideRowsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Messaging apps with chats in the column, by their key name ("telegram"). */
+  channels: readonly string[];
   crons: readonly CronRowOption[];
   hidden: HiddenRows;
   onChange: (next: HiddenRows) => void;
+}
+
+const CHANNEL_NAMES: Record<string, string> = {
+  telegram: 'Telegram', whatsapp: 'WhatsApp', discord: 'Discord', slack: 'Slack', signal: 'Signal',
+  imessage: 'iMessage', bluebubbles: 'iMessage', googlechat: 'Google Chat', msteams: 'Teams', matrix: 'Matrix',
+};
+
+function channelName(channel: string): string {
+  return Object.hasOwn(CHANNEL_NAMES, channel) ? CHANNEL_NAMES[channel] : channel.charAt(0).toUpperCase() + channel.slice(1);
 }
 
 /** The job id in a cron session key: `agent:<id>:cron:<jobId>`. */
@@ -84,12 +95,17 @@ function HideRow({ label, hint, checked, disabled = false, indent = false, onChe
 }
 
 /** Choose which subagents and crons the agents column leaves out. Changes apply as they are made. */
-export function HideRowsDialog({ open, onOpenChange, crons, hidden, onChange }: HideRowsDialogProps) {
+export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, onChange }: HideRowsDialogProps) {
   const jobNames = useCronJobNames(open);
 
   const setCron = (key: string, hide: boolean) => {
     const others = hidden.cronKeys.filter((cronKey) => cronKey !== key);
     onChange({ ...hidden, cronKeys: hide ? [...others, key] : others });
+  };
+
+  const setChannel = (channel: string, hide: boolean) => {
+    const others = hidden.channels.filter((name) => name !== channel);
+    onChange({ ...hidden, channels: hide ? [...others, channel] : others });
   };
 
   return (
@@ -109,6 +125,15 @@ export function HideRowsDialog({ open, onOpenChange, crons, hidden, onChange }: 
             checked={hidden.subagents}
             onCheckedChange={(checked) => onChange({ ...hidden, subagents: checked })}
           />
+          {channels.map((channel) => (
+            <HideRow
+              key={channel}
+              label={`${channelName(channel)} chats`}
+              hint={`Every chat with an agent through ${channelName(channel)}`}
+              checked={hidden.channels.includes(channel)}
+              onCheckedChange={(checked) => setChannel(channel, checked)}
+            />
+          ))}
           <div>
             <HideRow
               label="All crons"

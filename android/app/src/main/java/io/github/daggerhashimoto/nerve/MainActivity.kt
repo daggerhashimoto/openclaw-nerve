@@ -35,11 +35,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import io.github.daggerhashimoto.nerve.call.AppRecordingWatcher
+import io.github.daggerhashimoto.nerve.call.CallAudioRoute
 import io.github.daggerhashimoto.nerve.call.OngoingCallService
 import io.github.daggerhashimoto.nerve.call.RecordingSignal
 import io.github.daggerhashimoto.nerve.push.PushRegistrar
 import io.github.daggerhashimoto.nerve.push.SignInWatch
+import org.json.JSONObject
 import java.util.UUID
 
 /**
@@ -76,6 +80,8 @@ class MainActivity : ComponentActivity() {
     private var webViewGone = false
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    /** Earpiece by default, loudspeaker on request; the call screen's Speaker button drives it. */
+    private val callAudio by lazy { CallAudioRoute(this, ::reportAudioRoute) }
     private var pendingAudioRequest: PermissionRequest? = null
 
     // ── Call lifecycle (microphone foreground service) ───────────────
@@ -253,6 +259,13 @@ class MainActivity : ComponentActivity() {
         }
         webView.webViewClient = ShellClient()
         webView.webChromeClient = ShellChrome()
+        // `window.NerveAndroid` for the Nerve origin only: the call screen's
+        // Speaker button and its state.
+        if (origin.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(webView, "NerveAndroid", setOf(origin)) { _, message, _, isMainFrame, _ ->
+                if (isMainFrame) onPageMessage(message.data)
+            }
+        }
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             download(url, userAgent, contentDisposition, mimeType)
         }
@@ -352,6 +365,7 @@ class MainActivity : ComponentActivity() {
         inCall = true
         signal.start(System.currentTimeMillis(), recording.supported)
         OngoingCallService.start(this)
+        callAudio.start()
         // The signal ends the call only after it has shown the app recording; a
         // phone that never reports it within the grace window falls back to the
         // WebView's own state (see RecordingSignal).
@@ -368,6 +382,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(recordingPoll)
         handler.removeCallbacks(forceHangUp)
         recording.stop()
+        callAudio.stop()
         OngoingCallService.stop(this)
     }
 
@@ -385,6 +400,24 @@ class MainActivity : ComponentActivity() {
                 handler.postDelayed(signInPoll, SignInWatch.POLL_MS)
             }
         }
+    }
+
+    /** A message from the page through `window.NerveAndroid` (Nerve origin, main frame). */
+    private fun onPageMessage(data: String?) {
+        val message = data?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        when (message.optString("type")) {
+            "audio-route" -> if (inCall && message.has("speaker")) callAudio.setSpeaker(message.optBoolean("speaker"))
+            "audio-route-query" -> reportAudioRoute(inCall && callAudio.isSpeaker)
+        }
+    }
+
+    /** Tell the page where the call plays, for the Speaker button. */
+    private fun reportAudioRoute(speaker: Boolean) {
+        if (!::webView.isInitialized || webViewGone) return
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('nerve-android:audio-route', { detail: { speaker: $speaker } }))",
+            null,
+        )
     }
 
     /** Hang up from the ongoing-call notification. */

@@ -21,6 +21,7 @@ import {
 import { useAgentHues, shadeFor } from '@/lib/agentColors';
 import { CONNECT_BLIP, createTonePlayer, playToneOnce, RINGBACK } from '@/features/calls/tones';
 import { useVoiceCall, type VoiceCallTarget } from './useVoiceCall';
+import { useAndroidAudioRoute } from './androidAudioRoute';
 import { PICKED_UP_MS, statusLabel } from './callStatus';
 
 interface VoiceCallOverlayProps {
@@ -76,6 +77,8 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
     || state.phase === 'connecting'
     || state.phase === 'connected'
     || state.phase === 'ending';
+  // Inside the Android app: earpiece or loudspeaker (the app starts calls on the earpiece).
+  const audioRoute = useAndroidAudioRoute(state.phase === 'connected');
 
   useEffect(() => {
     if (state.phase !== 'connected') return;
@@ -327,6 +330,25 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
                 </button>
                 <span className="text-[0.65rem] uppercase tracking-wide text-muted-foreground">End</span>
               </div>
+
+              {audioRoute.available && (
+                <div className="flex flex-col items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => audioRoute.setSpeaker(!audioRoute.speaker)}
+                    disabled={state.phase !== 'connected'}
+                    aria-pressed={audioRoute.speaker}
+                    aria-label={audioRoute.speaker ? 'Turn speaker off' : 'Turn speaker on'}
+                    className={`flex size-14 items-center justify-center rounded-full border border-border ${
+                      audioRoute.speaker ? 'bg-foreground text-background' : 'bg-card text-foreground hover:bg-raised'
+                    } disabled:pointer-events-none disabled:opacity-40`}
+                    data-testid="voice-call-speaker"
+                  >
+                    <Volume2 size={20} />
+                  </button>
+                  <span className="text-[0.65rem] uppercase tracking-wide text-muted-foreground">Speaker</span>
+                </div>
+              )}
             </div>
           )}
         </div>

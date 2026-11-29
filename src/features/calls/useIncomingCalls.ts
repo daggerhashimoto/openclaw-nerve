@@ -316,9 +316,12 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       // No answer from the server does not mean it did not act: the request may
       // have been accepted with only the response lost, and the event stream may
       // have been down (or reconnecting) when it said so. Ask before offering a retry.
+      // Ask again only while the sheet still shows this call with no ending
+      // on it. Once it shows how the call ended, or has closed after showing
+      // that, a later lookup would only flash the same ending a second time.
       const result = await lookUpCurrent(id, () => {
         const shown = incomingRef.current;
-        return !(shown?.request.id === id && shown.notice);
+        return shown?.request.id === id && !shown.notice;
       });
       if (result.status === 'found') applySettled(result.request);
       const latest = incomingRef.current;

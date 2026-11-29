@@ -18,15 +18,33 @@ let names = new Map<string, string>();
 let loadedAt = 0;
 let inflight: Promise<void> | null = null;
 
-function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+/** The starter IDENTITY.md's stand-in names; same rule as `isPlaceholderIdentityName` on the web. */
+const PLACEHOLDER_NAMES = new Set(['pick something you like', 'your name', 'not set yet', 'agent', 'name']);
+
+function isPlaceholderName(value: string): boolean {
+  let cleaned = value.replace(/\*\*|__/g, '').trim();
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = cleaned.replace(/^[*_`~]+|[*_`~]+$/g, '').trim().replace(/[.!?\u2026]+$/g, '').trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  cleaned = cleaned.replace(/^\((.*)\)$/s, '$1').trim().toLowerCase();
+  return cleaned === '' || PLACEHOLDER_NAMES.has(cleaned);
 }
 
-/** `id → display name` from an `agents.list` result: the identity name, else the agent's own name. */
-export function parseAgentNames(result: unknown): Map<string, string> {
-  const parsed = new Map<string, string>();
+/** A usable name: non-blank and not a placeholder. */
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && !isPlaceholderName(value) ? value.trim() : undefined;
+}
+
+/**
+ * `id → display name` from an `agents.list` result: the identity name, else the
+ * agent's own name. Null when the result isn't an agent list.
+ */
+export function parseAgentNames(result: unknown): Map<string, string> | null {
   const list = (result as { agents?: unknown } | null)?.agents;
-  if (!Array.isArray(list)) return parsed;
+  if (!Array.isArray(list)) return null;
+  const parsed = new Map<string, string>();
   for (const entry of list) {
     if (!entry || typeof entry !== 'object') continue;
     const agent = entry as { id?: unknown; name?: unknown; identity?: { name?: unknown } | null };
@@ -43,8 +61,9 @@ export function parseAgentNames(result: unknown): Map<string, string> {
 function refresh(): Promise<void> {
   inflight ??= gatewayRpcCall('agents.list', {}, RPC_TIMEOUT_MS)
     .then((result) => {
+      // A valid list replaces the cache, even an empty one; an invalid answer keeps it.
       const parsed = parseAgentNames(result);
-      if (parsed.size > 0) {
+      if (parsed) {
         names = parsed;
         loadedAt = Date.now();
       }

@@ -1,6 +1,11 @@
-/** Tests for /api/calls: token vs cookie auth, policy responses, long-poll, SSE events. */
+/** Tests for /api/calls: token vs cookie auth, policy responses, long-poll, SSE events, native push. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { openPayload } from '../lib/native-push/crypto.js';
 
 interface MockConfig {
   auth: boolean;
@@ -12,6 +17,32 @@ interface MockConfig {
     quietHours: string;
     timeZone: string;
     dataDir: string;
+  };
+  nativePush: {
+    provider: string;
+    fcmServiceAccountFile: string;
+    fcmClientConfigFile: string;
+    fcmAppId: string;
+    fcmApiKey: string;
+    fcmSenderId: string;
+    androidPackage: string;
+    dataDir: string;
+  };
+}
+
+const ANDROID_PACKAGE = 'io.github.daggerhashimoto.nerve';
+
+/** Native push as production runs it with NERVE_NATIVE_PUSH unset. */
+function nativePushOff(): MockConfig['nativePush'] {
+  return {
+    provider: '',
+    fcmServiceAccountFile: '',
+    fcmClientConfigFile: '',
+    fcmAppId: '',
+    fcmApiKey: '',
+    fcmSenderId: '',
+    androidPackage: ANDROID_PACKAGE,
+    dataDir: '/nonexistent/native',
   };
 }
 
@@ -60,6 +91,7 @@ describe('/api/calls', () => {
       auth: true,
       sessionSecret: 'secret',
       calls: { token: TOKEN, ringSeconds: 45, maxPerHour: 3, quietHours: 'off', timeZone: 'UTC', dataDir: '' },
+      nativePush: nativePushOff(),
     };
   });
 
@@ -239,5 +271,144 @@ describe('/api/calls', () => {
     expect(dismissed.status).toBe(200);
     const after = await (await request(app, 'GET', '/api/calls', undefined, COOKIE)).json() as { missed: unknown[] };
     expect(after.missed).toEqual([]);
+  });
+});
+
+describe('/api/calls native push', () => {
+  let dir: string;
+  let resetStore: (() => void) | null = null;
+  let flushDevices: (() => Promise<void>) | null = null;
+
+  beforeEach(() => {
+    vi.resetModules();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerve-calls-native-'));
+    mockConfig = {
+      auth: true,
+      sessionSecret: 'secret',
+      calls: { token: TOKEN, ringSeconds: 45, maxPerHour: 3, quietHours: 'off', timeZone: 'UTC', dataDir: '' },
+      nativePush: { ...nativePushOff(), dataDir: path.join(dir, 'native') },
+    };
+  });
+
+  afterEach(async () => {
+    resetStore?.();
+    resetStore = null;
+    await flushDevices?.();
+    flushDevices = null;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function turnNativePushOn() {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    fs.writeFileSync(path.join(dir, 'sa.json'), JSON.stringify({
+      type: 'service_account',
+      project_id: 'nerve-calls',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      client_email: 'nerve@nerve-calls.iam.gserviceaccount.com',
+      token_uri: 'https://oauth2.googleapis.com/token',
+    }));
+    fs.writeFileSync(path.join(dir, 'google-services.json'), JSON.stringify({
+      project_info: { project_number: '123456789012', project_id: 'nerve-calls' },
+      client: [{
+        client_info: {
+          mobilesdk_app_id: '1:123456789012:android:abcdef0123456789',
+          android_client_info: { package_name: ANDROID_PACKAGE },
+        },
+        api_key: [{ current_key: 'AIzaSyTestKey' }],
+      }],
+    }));
+    mockConfig.nativePush = {
+      ...nativePushOff(),
+      provider: 'fcm',
+      fcmServiceAccountFile: path.join(dir, 'sa.json'),
+      fcmClientConfigFile: path.join(dir, 'google-services.json'),
+      dataDir: path.join(dir, 'native'),
+    };
+  }
+
+  function stubFcm() {
+    const sends: Array<{ token: string; data: Record<string, string> }> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'ya29.test', expires_in: 3600 }), { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body)) as { message: { token: string; data: Record<string, string> } };
+      sends.push(body.message);
+      return new Response(JSON.stringify({ name: 'projects/nerve-calls/messages/1' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return { fetchMock, sends };
+  }
+
+  async function setupWithPhone() {
+    const built = await buildApp();
+    resetStore = built.store.resetCallRequestStore;
+    const nativePush = await import('../lib/native-push/index.js');
+    const devices = nativePush.getNativeDeviceStore();
+    flushDevices = () => devices.flush();
+    const key = randomBytes(32);
+    const { device } = devices.upsert({
+      installationId: 'install-phone-0001',
+      platform: 'android',
+      provider: 'fcm',
+      token: 'fcm-registration-token-0123456789:APA91bTest',
+      key: key.toString('base64'),
+    });
+    return { ...built, device, key };
+  }
+
+  function open(sent: { data: Record<string, string> }, key: Buffer) {
+    return JSON.parse(openPayload(key, sent.data.d, { n: sent.data.n, c: sent.data.c })) as Record<string, unknown>;
+  }
+
+  it('rings registered phones for an agent call and stops them when it ends', async () => {
+    turnNativePushOn();
+    const { sends } = stubFcm();
+    const { app, device, key } = await setupWithPhone();
+
+    const created = await request(app, 'POST', '/api/calls', CALL, BEARER);
+    expect(created.status).toBe(201);
+    const { request: call } = await created.json() as { request: { id: string } };
+
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(sends[0].token).toBe('fcm-registration-token-0123456789:APA91bTest');
+    expect(sends[0].data.d).toBe(device.id);
+    expect(open(sends[0], key)).toMatchObject({
+      type: 'call',
+      id: call.id,
+      agentId: 'linus',
+      reason: CALL.reason,
+      declinePath: `/api/calls/${call.id}/decline`,
+    });
+
+    const declined = await request(app, 'POST', `/api/calls/${call.id}/decline`, {}, COOKIE);
+    expect(declined.status).toBe(200);
+    await vi.waitFor(() => expect(sends).toHaveLength(2));
+    expect(open(sends[1], key)).toMatchObject({ type: 'call-ended', id: call.id, state: 'declined' });
+  });
+
+  it('sends nothing while NERVE_NATIVE_PUSH is unset', async () => {
+    const { fetchMock } = stubFcm();
+    const { app } = await setupWithPhone();
+    const nativePush = await import('../lib/native-push/index.js');
+    expect(nativePush.getNativePushDelivery()).toBeNull();
+
+    const created = await request(app, 'POST', '/api/calls', CALL, BEARER);
+    const { request: call } = await created.json() as { request: { id: string } };
+    await request(app, 'POST', `/api/calls/${call.id}/cancel`, {}, BEARER);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('registers the native notifier with the call-request store', async () => {
+    const registerNativeCallNotifier = vi.fn(() => null);
+    vi.doMock('../lib/native-push/index.js', () => ({ registerNativeCallNotifier }));
+    const built = await buildApp();
+    resetStore = built.store.resetCallRequestStore;
+    expect(registerNativeCallNotifier).toHaveBeenCalledTimes(1);
+    expect(registerNativeCallNotifier).toHaveBeenCalledWith(built.store.addCallRequestNotifier);
+    vi.doUnmock('../lib/native-push/index.js');
   });
 });

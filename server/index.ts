@@ -19,6 +19,7 @@ import { setupWebSocketProxy, closeAllWebSockets } from './lib/ws-proxy.js';
 import { startFileWatcher, stopFileWatcher } from './lib/file-watcher.js';
 import { httpsListenerEnabled } from './lib/https-listener.js';
 import { getCallRequestStore } from './lib/call-requests.js';
+import { checkNativePushAtBoot } from './lib/native-push/index.js';
 
 // ── Startup banner + validation ──────────────────────────────────────
 
@@ -40,6 +41,10 @@ try {
 } catch (err) {
   console.warn('[calls] Could not load call requests:', (err as Error).message);
 }
+
+// With NERVE_NATIVE_PUSH set, report a broken Firebase setup now, not at the
+// first agent call.
+checkNativePushAtBoot();
 
 // ── HTTP server ──────────────────────────────────────────────────────
 

@@ -532,6 +532,13 @@ describe('Today: sections', () => {
     expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
   });
 
+  it('a Working chat on a phone says how long ago it last moved', () => {
+    renderToday({ compact: true, sessions: [{ ...FORGE_MAIN, hasActiveRun: true }] });
+    const forge = rowFor('Forge');
+    expect(within(forge).getByTestId('today-turn')).toHaveTextContent('Working');
+    expect(forge).toHaveTextContent(/30m ago/);
+  });
+
   it('opens Chats and collapses Done on phones, with counts and 44px targets', () => {
     renderToday({ compact: true, sessions: [FORGE_MAIN], tasks: [task()] });
     expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);

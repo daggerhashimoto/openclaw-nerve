@@ -1219,8 +1219,9 @@ function ChatRowView({
   const awaiting = common.awaitingSummary(row.key);
   // An ended subagent says how it ended; anything else says when it last moved.
   const endLine = row.end ? `${endWord(row.end.status)} ${formatDayClock(row.end.at, now)}` : undefined;
-  // The desk prints the time beside the name; a phone says the age here instead.
-  const age = compact && !endLine && turn !== 'working' ? ago(row.lastActivity, now) : undefined;
+  // The desk prints the time beside the name; a phone says the age here instead, a Working chat
+  // too, so "Working" says whether it last moved seconds or hours ago.
+  const age = compact && !endLine ? ago(row.lastActivity, now) : undefined;
   const meta = [row.needs ? `${row.needs} on Now` : undefined, endLine, age].filter(Boolean).join(' · ');
   const waiting = turn === 'waiting';
   const replyFirst = waiting && !row.target.ask;

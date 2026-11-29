@@ -429,7 +429,8 @@ describe('folding same-kind requests', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve all 3' }));
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(screen.getByRole('button', { name: 'Approve all 3' })).toBeInTheDocument();
-    await pass();
+    // Past the batch's own send time, so a send Undo failed to cancel would show.
+    await pass(batchUndoWindowMs(3) + 1_000);
     expect(posts()).toEqual([]);
   });
 

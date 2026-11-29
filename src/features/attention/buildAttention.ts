@@ -135,9 +135,10 @@ function freshnessOf(status: SourceStatus): AttentionItem['freshness'] {
 
 function sessionActivity(session: Session | undefined): number | undefined {
   if (!session) return undefined;
-  const { updatedAt, lastActivity } = session;
+  const { updatedAt, lastActivity, lastActivityAt } = session;
   const times = [
     typeof updatedAt === 'number' ? updatedAt : undefined,
+    typeof lastActivityAt === 'number' ? lastActivityAt : undefined,
     typeof lastActivity === 'number' ? lastActivity : typeof lastActivity === 'string' ? isoToMs(lastActivity) : undefined,
   ].filter((t): t is number => typeof t === 'number' && Number.isFinite(t));
   return times.length ? Math.max(...times) : undefined;

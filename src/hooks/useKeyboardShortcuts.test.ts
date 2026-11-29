@@ -42,6 +42,24 @@ describe('useKeyboardShortcuts', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves Escape to a field that closes itself on it, and still fires it elsewhere', () => {
+    const handler = vi.fn();
+    renderHook(() => useKeyboardShortcuts([
+      { key: 'Escape', handler, skipInEditor: true },
+    ]));
+    const field = document.createElement('form');
+    field.setAttribute('data-owns-escape', '');
+    const input = document.createElement('textarea');
+    field.appendChild(input);
+    document.body.appendChild(field);
+
+    fireKey({ key: 'Escape', target: input });
+    expect(handler).not.toHaveBeenCalled();
+    fireKey({ key: 'Escape', target: document.body });
+    expect(handler).toHaveBeenCalledTimes(1);
+    field.remove();
+  });
+
   it('does not fire on non-matching key', () => {
     const handler = vi.fn();
     renderHook(() => useKeyboardShortcuts([

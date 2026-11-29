@@ -135,7 +135,8 @@ export function HandledList({ receipts, compact }: { receipts: HandledReceipt[];
       {open && (
         <ul id="attention-handled-list" className={cn('m-0 flex list-none flex-col p-0', compact && 'px-4')}>
           {receipts.map((receipt) => (
-            <li key={receipt.id} data-testid="handled-receipt" className="flex min-h-7 min-w-0 items-baseline gap-x-2.5 py-0.5 text-[0.867rem]">
+            // One batch can hand back several results under one id: the item key tells them apart.
+            <li key={`${receipt.id}:${receipt.key}`} data-testid="handled-receipt" className="flex min-h-7 min-w-0 items-baseline gap-x-2.5 py-0.5 text-[0.867rem]">
               <span className="shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground">{formatClock(receipt.at)}</span>
               {receipt.outcome === 'done' ? (
                 <span className="min-w-0 truncate text-foreground">{receipt.text ?? receiptText(receipt.action, receipt.title)}</span>

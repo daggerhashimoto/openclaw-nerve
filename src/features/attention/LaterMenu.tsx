@@ -74,7 +74,7 @@ export function LaterMenu({
   };
 
   return (
-    <span ref={rootRef} className={cn('relative inline-flex shrink-0', className)}>
+    <span ref={rootRef} data-owns-escape="" className={cn('relative inline-flex shrink-0', className)}>
       <button
         ref={buttonRef}
         type="button"

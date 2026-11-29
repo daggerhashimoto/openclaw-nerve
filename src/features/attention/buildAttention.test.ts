@@ -203,6 +203,17 @@ describe('buildAttention', () => {
     expect(brief.progress[0].kind).toBe('task-running');
   });
 
+  it('a run whose session shows recent activity is not gone quiet, whatever its updatedAt says', () => {
+    const key = 'agent:kim:subagent:active';
+    const t = task({ id: 'active', status: 'in-progress', run: run({ sessionKey: key, startedAt: NOW - 5 * HOUR }) });
+    const brief = buildAttention(input({
+      tasks: [t],
+      sessions: [session({ key, updatedAt: NOW - GONE_QUIET_MS - 60_000, lastActivityAt: NOW - 60_000 })],
+    }));
+    expect(brief.blocked).toHaveLength(0);
+    expect(brief.progress.map((i) => i.kind)).toEqual(['task-running']);
+  });
+
   it('folds a session into its task', () => {
     const childKey = 'agent:kim:subagent:child';
     const t = task({ status: 'in-progress', run: run({ sessionKey: 'agent:kim:main', childSessionKey: childKey }) });

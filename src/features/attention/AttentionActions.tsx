@@ -110,6 +110,7 @@ export function ChangesNote({
   return (
     <form
       ref={formRef}
+      data-owns-escape=""
       className="relative z-10 flex w-full flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();

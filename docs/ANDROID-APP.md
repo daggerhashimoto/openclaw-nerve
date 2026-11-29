@@ -231,6 +231,29 @@ buttons and cellular-call interplay. Details:
   session on `pagehide`. Listening for that event in the PR #463 call hook is
   an optional improvement.
 
+### Earpiece and loudspeaker
+
+A call starts on the earpiece, like a phone call: `CallAudioRoute` asks for
+the built-in earpiece with `AudioManager.setCommunicationDevice` while the
+call is up (Chromium picks the loudspeaker for WebRTC on its own and is
+overruled a few times per choice if it picks again), holds a
+`PROXIMITY_SCREEN_OFF_WAKE_LOCK` so the screen turns off at the ear, and
+hands the route back to the system when the call ends. A connected headset
+(wired, USB, Bluetooth, hearing aid) keeps the call. The call screen shows a
+Speaker button inside the app only: the page posts
+`{ type: "audio-route", speaker }` to `window.NerveAndroid` (an
+androidx.webkit message listener limited to the Nerve origin), and the app
+reports the route back with a `nerve-android:audio-route` DOM event.
+
+This only works because the agent's voice is real call audio. Android's
+shared low-latency output (AAudio MMAP) runs as media, and a WebRTC stream
+that starts while a low-latency media stream is open joins it: the voice
+then follows media volume (silent at zero), can only use the loudspeaker,
+and the volume keys, which control call volume during a call, can't reach
+it. Nerve's UI sounds (call tones, pings) therefore use
+`latencyHint: 'playback'` contexts (`src/lib/uiAudioContext.ts`), which take
+a normal output, so a call opens its own voice-call stream.
+
 ## 3. Wake-up when the app is closed: FCM
 
 The phone has to be woken from Doze within a second or two, with the app not

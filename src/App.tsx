@@ -49,7 +49,7 @@ import { FileTreePanel, TabbedContentArea, useOpenFiles, type FileTreeChangeEven
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
 import { type BeadLinkTarget, type OpenBeadTab, buildBeadTabId } from '@/features/beads';
 import { isImageFile } from '@/features/file-browser/utils/fileTypes';
-import { buildAgentRootSessionKey, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
+import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
 import { getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
 import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
@@ -166,7 +166,7 @@ export default function App({ onLogout }: AppProps) {
     const rootKey = `agent:${currentRootAgentId}:main`;
     const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
     const callName = rootSession
-      ? getSessionDisplayLabel(rootSession, agentName)
+      ? getAgentDisplayName(rootSession, currentRootAgentId, agentName)
       : chatRoomNames.agentName || agentName || currentRootAgentId;
     setVoiceCallTarget({
       sessionKey: rootKey,
@@ -182,9 +182,8 @@ export default function App({ onLogout }: AppProps) {
   const describeCallingAgent = useCallback((agentId: string): AgentIdentity => {
     const rootKey = `agent:${agentId}:main`;
     const rootSession = sessions.find((session) => getSessionKey(session) === rootKey);
-    const fallback = agentId === 'main' ? (agentName || 'Agent') : agentId.charAt(0).toUpperCase() + agentId.slice(1);
     return {
-      name: rootSession ? getSessionDisplayLabel(rootSession, agentName) : fallback,
+      name: getAgentDisplayName(rootSession, agentId, agentName),
       hue: hueFor(agentId),
     };
   }, [agentName, hueFor, sessions]);

@@ -60,7 +60,7 @@ export interface CallEndedMessage extends BaseMessage {
 
 export type NativeMessage = IncomingCallMessage | CallEndedMessage;
 
-/** `linus` → `Linus`, `ops-bot` → `Ops bot`. */
+/** A name made from the id when the Gateway gives none: `linus` → `Linus`, `ops-bot` → `Ops bot`. */
 export function agentDisplayName(agentId: string): string {
   const words = agentId.replace(/[-_]+/g, ' ').trim();
   if (!words) return 'Agent';
@@ -77,13 +77,17 @@ export function answerPathFor(id: string): string {
   return `/?call=${encodeURIComponent(id)}&action=answer`;
 }
 
-export function buildIncomingCallMessage(request: NativeCallRequest, now = Date.now()): IncomingCallMessage {
+export function buildIncomingCallMessage(
+  request: NativeCallRequest,
+  now = Date.now(),
+  agentName = agentDisplayName(request.agentId),
+): IncomingCallMessage {
   return {
     v: NATIVE_MESSAGE_VERSION,
     type: 'call',
     id: request.id,
     agentId: request.agentId,
-    agentName: agentDisplayName(request.agentId),
+    agentName,
     reason: truncate(request.reason, MAX_PUSH_REASON_CHARS),
     urgency: request.urgency === 'critical' ? 'critical' : 'normal',
     createdAt: request.createdAt,
@@ -94,13 +98,17 @@ export function buildIncomingCallMessage(request: NativeCallRequest, now = Date.
   };
 }
 
-export function buildCallEndedMessage(request: NativeCallRequest, now = Date.now()): CallEndedMessage {
+export function buildCallEndedMessage(
+  request: NativeCallRequest,
+  now = Date.now(),
+  agentName = agentDisplayName(request.agentId),
+): CallEndedMessage {
   return {
     v: NATIVE_MESSAGE_VERSION,
     type: 'call-ended',
     id: request.id,
     agentId: request.agentId,
-    agentName: agentDisplayName(request.agentId),
+    agentName,
     state: request.state,
     endedAt: request.endedAt ?? now,
     sentAt: now,

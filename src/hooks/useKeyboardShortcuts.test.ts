@@ -139,4 +139,32 @@ describe('useKeyboardShortcuts', () => {
     fireKey({ key: 'k', metaKey: true });
     expect(handler).not.toHaveBeenCalled();
   });
+
+  it('leaves Escape to a surface that owns it, such as the question dock', () => {
+    const handler = vi.fn();
+    renderHook(() => useKeyboardShortcuts([{ key: 'Escape', handler, skipInEditor: true }]));
+    const dock = document.createElement('section');
+    dock.setAttribute('data-owns-escape', '');
+    const option = document.createElement('button');
+    dock.appendChild(option);
+    document.body.appendChild(dock);
+    fireKey({ key: 'Escape', target: option });
+    expect(handler).not.toHaveBeenCalled();
+    fireKey({ key: 'Escape', target: document.body });
+    expect(handler).toHaveBeenCalledTimes(1);
+    dock.remove();
+  });
+
+  it('still runs other shortcuts from inside a surface that owns Escape', () => {
+    const search = vi.fn();
+    renderHook(() => useKeyboardShortcuts([{ key: 'f', meta: true, handler: search, skipInEditor: true }]));
+    const dock = document.createElement('section');
+    dock.setAttribute('data-owns-escape', '');
+    const option = document.createElement('button');
+    dock.appendChild(option);
+    document.body.appendChild(dock);
+    fireKey({ key: 'f', metaKey: true, target: option });
+    expect(search).toHaveBeenCalledTimes(1);
+    dock.remove();
+  });
 });

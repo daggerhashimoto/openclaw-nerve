@@ -51,6 +51,7 @@ import {
   HeartbeatRuns,
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
+import { chatErrorText } from '@/features/chat/operations/chatError';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload } from '@/features/chat/types';
 import type { RecoveryReason, RunState } from '@/features/chat/operations';
 
@@ -90,7 +91,7 @@ interface ChatContextValue {
   lastHeartbeatAt: number | null;
   activityLog: ActivityLogEntry[];
   currentToolDescription: string | null;
-  handleSend: (text: string, images?: ImageAttachment[]) => Promise<void>;
+  handleSend: (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => Promise<void>;
   handleAbort: () => Promise<void>;
   handleReset: () => void;
   loadHistory: (session?: string) => Promise<void>;
@@ -133,6 +134,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // ─── Refs for stable callback references ──────────────────────────────────
   const currentSessionRef = useRef(currentSession);
+  /** Runs whose gateway error is already on screen, so a repeated error frame shows once. */
+  const noticedErrorRunsRef = useRef<Set<string>>(new Set());
   const isGeneratingRef = useRef(isGenerating);
   const soundEnabledRef = useRef(soundEnabled);
   const speakRef = useRef(speak);
@@ -820,6 +823,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         run.stopReason = cp.stopReason || cp.errorMessage || cp.error || 'error';
         run.bufferRaw = '';
         run.bufferText = '';
+
+        // The gateway's reason is often the only word the operator gets for a turn that ended in
+        // an error: a plain-text answer OpenClaw rejects for a pending ask_user question has no
+        // transcript row at all. Keep the reason on screen as a system line (its "Error:" opening
+        // lights the pane red) instead of letting it vanish with the run.
+        const errorText = chatErrorText(cp);
+        if (errorText && !noticedErrorRunsRef.current.has(runId)) {
+          noticedErrorRunsRef.current.add(runId);
+          const all = getAllMessages();
+          const last = all[all.length - 1];
+          if (!(last?.role === 'system' && last.rawText === errorText)) {
+            applyMessageWindow([...all, { ...systemNotice(errorText), keepThroughRecovery: true }]);
+          }
+        }
 
         if (activeRunIdRef.current === runId) activeRunIdRef.current = null;
         incrementGeneration();

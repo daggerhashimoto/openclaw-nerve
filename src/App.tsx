@@ -59,6 +59,11 @@ import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
 import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls/opening';
 import { primeCallAudio } from '@/features/calls/tones';
 import type { CallRequest } from '@/features/calls/types';
+import { useQuestionsContext } from '@/features/questions/QuestionsContext';
+import { QuestionDock } from '@/features/questions/QuestionDock';
+import { withQuestionSummaries } from '@/features/questions/questionSummaryRows';
+import { pendingForSession, resolvedForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
+import type { ImageAttachment, OutgoingUploadPayload } from '@/features/chat/types';
 
 // Lazy-loaded features (not needed in initial bundle)
 const SettingsDrawer = lazy(() => import('@/features/settings/SettingsDrawer').then(m => ({ default: m.SettingsDrawer })));
@@ -107,6 +112,8 @@ function getInitialViewMode(canShowKanban: boolean): ViewMode {
   return 'chat';
 }
 
+const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
+
 export default function App({ onLogout }: AppProps) {
   // Gateway state
   const {
@@ -131,14 +138,44 @@ export default function App({ onLogout }: AppProps) {
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
 
+  // OpenClaw ask_user questions: the dock above the composer, summaries in the transcript,
+  // and the agents column lit for every session whose agent waits on an answer.
+  const questions = useQuestionsContext();
+  const questionState = questions?.state;
+  const awaitingSessions = useMemo(
+    () => (questionState ? sessionsAwaitingAnswer(questionState) : NO_AWAITING_SESSIONS),
+    [questionState],
+  );
+  const pendingQuestions = useMemo(
+    () => (questionState ? pendingForSession(questionState, currentSession) : []),
+    [questionState, currentSession],
+  );
+  const resolvedQuestions = useMemo(
+    () => (questionState ? resolvedForSession(questionState, currentSession) : []),
+    [questionState, currentSession],
+  );
+  const chatMessages = useMemo(
+    () => withQuestionSummaries(messages, resolvedQuestions),
+    [messages, resolvedQuestions],
+  );
+  // While a question waits, a message typed into the composer is the operator's answer:
+  // it goes into the dock to check and submit, never to a chat.send the gateway would reject.
+  const routeComposerMessage = questions?.routeComposerMessage;
+  const handleChatSend = useCallback((text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => {
+    const typed = text.startsWith('[voice] ') ? text.slice('[voice] '.length) : text;
+    const plain = typed.trim() && !images?.length && !uploadPayload && !typed.trim().startsWith('/');
+    if (plain && routeComposerMessage?.(currentSession, typed)) return;
+    return handleSend(text, images, uploadPayload);
+  }, [routeComposerMessage, currentSession, handleSend]);
+
   // The whole fleet in one pane: drives the brand pane and the animated logo in the top bar.
   const shellActivity = useMemo(
-    () => fleetActivity({ sessions, busyState, unreadSessions, agentStatus, generating: isGenerating, currentSessionKey: currentSession }),
-    [sessions, busyState, unreadSessions, agentStatus, isGenerating, currentSession],
+    () => fleetActivity({ sessions, busyState, unreadSessions, agentStatus, awaitingSessions, generating: isGenerating, currentSessionKey: currentSession }),
+    [sessions, busyState, unreadSessions, agentStatus, awaitingSessions, isGenerating, currentSession],
   );
   const shellFleet = useMemo(
-    () => fleetCounts({ sessions, busyState, unreadSessions, agentStatus, generating: isGenerating, currentSessionKey: currentSession }),
-    [sessions, busyState, unreadSessions, agentStatus, isGenerating, currentSession],
+    () => fleetCounts({ sessions, busyState, unreadSessions, agentStatus, awaitingSessions, generating: isGenerating, currentSessionKey: currentSession }),
+    [sessions, busyState, unreadSessions, agentStatus, awaitingSessions, isGenerating, currentSession],
   );
 
   // Who speaks in the open room and what the session is called when that is not the agent
@@ -960,8 +997,8 @@ export default function App({ onLogout }: AppProps) {
           <ChatPanel
             ref={chatPanelRef}
             id="main-chat"
-            messages={messages}
-            onSend={handleSend}
+            messages={chatMessages}
+            onSend={handleChatSend}
             onAbort={handleAbort}
             isGenerating={isGenerating}
             stream={stream}
@@ -992,6 +1029,25 @@ export default function App({ onLogout }: AppProps) {
             showCommandPaletteButton={commandPaletteButtonVisible && !paletteOpen && !settingsOpen && viewMode === 'chat'}
             onOpenCommandPalette={handleOpenPalette}
             onCall={currentRootAgentId ? handleCallAgent : undefined}
+            questionDock={questions && pendingQuestions.length > 0 ? (
+              <QuestionDock
+                prompts={pendingQuestions}
+                drafts={questions.state.drafts}
+                steps={questions.state.steps}
+                submitting={questions.state.submitting}
+                errors={questions.state.errors}
+                notices={questions.state.notices}
+                onToggleOption={questions.toggleOption}
+                onFreeText={questions.setFreeText}
+                onStep={questions.setStep}
+                onSubmit={questions.submit}
+                onSkip={questions.skip}
+                onDismissNotice={questions.dismissNotice}
+                agentName={chatRoomNames.agentName}
+                agentHue={currentAgentHue}
+                disabled={connectionState !== 'connected'}
+              />
+            ) : undefined}
           />
         </PanelErrorBoundary>
       }
@@ -1008,6 +1064,7 @@ export default function App({ onLogout }: AppProps) {
               sessions={sessions}
               currentSession={currentSession}
               busyState={busyState}
+              awaitingSessions={awaitingSessions}
               agentStatus={agentStatus}
               unreadSessions={unreadSessions}
               onSelect={onSelect}
@@ -1048,6 +1105,7 @@ export default function App({ onLogout }: AppProps) {
           sessions={sessions}
           currentSession={currentSession}
           busyState={busyState}
+          awaitingSessions={awaitingSessions}
           agentStatus={agentStatus}
           unreadSessions={unreadSessions}
           onSelect={handleSessionChange}

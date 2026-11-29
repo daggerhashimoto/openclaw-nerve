@@ -1,0 +1,20 @@
+/* eslint-disable react-refresh/only-export-components -- provider and hook are intentionally co-located */
+import { createContext, useContext, type ReactNode } from 'react';
+import { useGateway } from '@/contexts/GatewayContext';
+import { useSessionContext } from '@/contexts/SessionContext';
+import { useQuestions, type QuestionsApi } from './useQuestions';
+
+const QuestionsContext = createContext<QuestionsApi | null>(null);
+
+/** OpenClaw ask_user questions for every session, answered from the dock above the composer. */
+export function QuestionsProvider({ children }: { children: ReactNode }) {
+  const { rpc, subscribe, connectionState } = useGateway();
+  const { currentSession } = useSessionContext();
+  const api = useQuestions({ rpc, subscribe, connectionState, currentSessionKey: currentSession });
+  return <QuestionsContext.Provider value={api}>{children}</QuestionsContext.Provider>;
+}
+
+/** The question store, or null outside a QuestionsProvider (tests that render the app shell bare). */
+export function useQuestionsContext(): QuestionsApi | null {
+  return useContext(QuestionsContext);
+}

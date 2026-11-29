@@ -1,0 +1,230 @@
+/**
+ * The live `ask_user` question store: listens for question.requested and
+ * question.resolved, recovers pending prompts with question.list on connect,
+ * reconnect and session switch, expires prompts whose time ran out, and
+ * answers or skips with question.resolve.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { GatewayEvent } from '@/types';
+import {
+  EMPTY_QUESTIONS_STATE,
+  applyPendingList,
+  applyRequested,
+  applyResolved,
+  buildAnswerMap,
+  buildResolveParams,
+  canSubmitPrompt,
+  expiredPromptIds,
+  nextExpiryMs,
+  parseQuestionRecord,
+  parseQuestionResolved,
+  pendingForSession,
+  routeTypedMessage,
+  setFreeText as setFreeTextDraft,
+  setNotice,
+  setStep as setStepState,
+  setSubmitting,
+  toggleOption as toggleOptionDraft,
+  updateDraft,
+  type QuestionPrompt,
+  type QuestionsState,
+} from './questionModel';
+
+type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+
+export interface UseQuestionsInput {
+  rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+  subscribe: (handler: (msg: GatewayEvent) => void) => () => void;
+  connectionState: ConnectionState;
+  /** The open session: switching sessions refreshes the pending list. */
+  currentSessionKey: string;
+  /** Clock, injectable for tests. */
+  now?: () => number;
+}
+
+export interface QuestionsApi {
+  state: QuestionsState;
+  /** Choose or toggle an option on a pending question. */
+  toggleOption: (promptId: string, questionId: string, value: string) => void;
+  /** Type the free-text ("Other") answer. */
+  setFreeText: (promptId: string, questionId: string, text: string) => void;
+  setStep: (promptId: string, step: number) => void;
+  submit: (promptId: string) => Promise<void>;
+  skip: (promptId: string) => Promise<void>;
+  /**
+   * A message typed into the normal composer while a question waits: fill the
+   * dock with it instead of sending it, so it is never lost. Returns false when
+   * the session has no pending question (the caller sends normally).
+   */
+  routeComposerMessage: (sessionKey: string, text: string) => boolean;
+  dismissNotice: (promptId: string) => void;
+  refresh: () => Promise<void>;
+}
+
+/** Errors that mean the prompt is gone from the gateway (answered elsewhere, expired, or unknown). */
+const GONE_ERROR = /not found|no longer|unavailable|expired|already (?:answered|resolved)|not pending/iu;
+
+export function useQuestions({ rpc, subscribe, connectionState, currentSessionKey, now = Date.now }: UseQuestionsInput): QuestionsApi {
+  const [state, setState] = useState<QuestionsState>(EMPTY_QUESTIONS_STATE);
+  const stateRef = useRef(state);
+  const nowRef = useRef(now);
+  const rpcRef = useRef(rpc);
+  useEffect(() => { nowRef.current = now; rpcRef.current = rpc; }, [now, rpc]);
+
+  const update = useCallback((fn: (s: QuestionsState) => QuestionsState) => {
+    setState((prev) => {
+      const next = fn(prev);
+      stateRef.current = next;
+      return next;
+    });
+  }, []);
+
+  // Prompts that arrived while a list request was in flight are newer than its snapshot.
+  const listInFlightRef = useRef(0);
+  const arrivedDuringListRef = useRef<Set<string>>(new Set());
+
+  // ── Gateway events ──
+  useEffect(() => subscribe((msg) => {
+    if (msg.type !== 'event') return;
+    if (msg.event === 'question.requested') {
+      const prompt = parseQuestionRecord(msg.payload);
+      if (!prompt) return;
+      if (listInFlightRef.current > 0) arrivedDuringListRef.current.add(prompt.id);
+      update((s) => applyRequested(s, prompt));
+    } else if (msg.event === 'question.resolved') {
+      const event = parseQuestionResolved(msg.payload);
+      if (!event) return;
+      update((s) => applyResolved(s, event, nowRef.current()));
+    }
+  }), [subscribe, update]);
+
+  // ── Recovery: question.list ──
+  const refresh = useCallback(async () => {
+    listInFlightRef.current += 1;
+    if (listInFlightRef.current === 1) arrivedDuringListRef.current = new Set();
+    try {
+      const result = await rpcRef.current('question.list', {}) as { questions?: unknown } | null;
+      const raw = Array.isArray(result?.questions) ? result.questions : null;
+      if (!raw) return;
+      const listed = raw.map(parseQuestionRecord).filter((p): p is QuestionPrompt => p !== null);
+      const arrived = new Set(arrivedDuringListRef.current);
+      update((s) => applyPendingList(s, listed, arrived));
+    } catch (err) {
+      // An older gateway without question.* methods, or a lost connection: keep what we have.
+      console.debug('[questions] question.list failed:', err);
+    } finally {
+      listInFlightRef.current -= 1;
+    }
+  }, [update]);
+
+  useEffect(() => {
+    if (connectionState !== 'connected') return;
+    void refresh();
+  }, [connectionState, currentSessionKey, refresh]);
+
+  // ── Expiry ──
+  const nextExpiry = nextExpiryMs(state);
+  useEffect(() => {
+    if (nextExpiry === null) return;
+    const delay = Math.max(0, nextExpiry + 2000 - nowRef.current());
+    const timer = setTimeout(() => {
+      const t = nowRef.current();
+      update((s) => expiredPromptIds(s, t).reduce((acc, id) => applyResolved(acc, { id, status: 'expired' }, t), s));
+    }, Math.min(delay, 2_147_000_000));
+    return () => clearTimeout(timer);
+  }, [nextExpiry, update]);
+
+  // ── Drafts ──
+  const toggleOption = useCallback((promptId: string, questionId: string, value: string) => {
+    update((s) => {
+      const question = s.prompts[promptId]?.questions.find((q) => q.questionId === questionId);
+      if (!question) return s;
+      return updateDraft(s, promptId, questionId, toggleOptionDraft(question, s.drafts[promptId]?.[questionId], value));
+    });
+  }, [update]);
+
+  const setFreeText = useCallback((promptId: string, questionId: string, text: string) => {
+    update((s) => {
+      const question = s.prompts[promptId]?.questions.find((q) => q.questionId === questionId);
+      if (!question) return s;
+      return updateDraft(s, promptId, questionId, setFreeTextDraft(question, s.drafts[promptId]?.[questionId], text));
+    });
+  }, [update]);
+
+  const setStep = useCallback((promptId: string, step: number) => {
+    update((s) => setStepState(s, promptId, step));
+  }, [update]);
+
+  const dismissNotice = useCallback((promptId: string) => {
+    update((s) => setNotice(s, promptId, null));
+  }, [update]);
+
+  // ── Resolve ──
+  const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip') => {
+    const s = stateRef.current;
+    const prompt = s.prompts[promptId];
+    if (!prompt || prompt.status !== 'pending' || s.submitting[promptId]) return;
+    const drafts = s.drafts[promptId];
+    if (action === 'submit' && !canSubmitPrompt(prompt, drafts)) return;
+    const params = buildResolveParams(prompt, drafts, action);
+    const answers = action === 'submit' ? buildAnswerMap(prompt, drafts) : undefined;
+    update((st) => setSubmitting(st, promptId, true));
+    try {
+      const result = await rpcRef.current('question.resolve', params) as { status?: unknown; answers?: unknown } | null;
+      const parsed = parseQuestionResolved({ id: promptId, ...(result ?? {}) });
+      const t = nowRef.current();
+      update((st) => applyResolved(st, parsed ?? (action === 'submit'
+        ? { id: promptId, status: 'answered', ...(answers ? { answers } : {}) }
+        : { id: promptId, status: 'cancelled' }), t));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      update((st) => setSubmitting(st, promptId, false, action === 'submit'
+        ? `The answer was not accepted: ${message}`
+        : `The question could not be skipped: ${message}`));
+      // The prompt may have ended elsewhere; the gateway's list says whether it still waits.
+      if (GONE_ERROR.test(message)) void refresh();
+    }
+  }, [update, refresh]);
+
+  const submit = useCallback((promptId: string) => resolve(promptId, 'submit'), [resolve]);
+  const skip = useCallback((promptId: string) => resolve(promptId, 'skip'), [resolve]);
+
+  const routeComposerMessage = useCallback((sessionKey: string, text: string) => {
+    const s = stateRef.current;
+    const prompt = pendingForSession(s, sessionKey)[0];
+    if (!prompt || !text.trim()) return false;
+    update((st) => {
+      const routed = routeTypedMessage(prompt, st.drafts[prompt.id], st.steps[prompt.id] ?? 0, text);
+      let next: QuestionsState = { ...st, drafts: { ...st.drafts, [prompt.id]: routed.drafts } };
+      const firstFilled = prompt.questions.findIndex((q) => q.questionId === routed.filled[0]);
+      if (firstFilled >= 0) next = setStepState(next, prompt.id, firstFilled);
+      return setNotice(next, prompt.id, routed.filled.length > 1
+        ? 'Your message filled in the answers below. Check them, then submit.'
+        : 'Your message is in the answer below. Check it, then submit.');
+    });
+    return true;
+  }, [update]);
+
+  // A lost connection settles any answer still in flight; the reconnect's list says where it stands.
+  useEffect(() => {
+    if (connectionState === 'disconnected') {
+      update((s) => {
+        let next = s;
+        for (const id of Object.keys(s.submitting)) next = setSubmitting(next, id, false);
+        return next;
+      });
+    }
+  }, [connectionState, update]);
+
+  return useMemo(() => ({
+    state,
+    toggleOption,
+    setFreeText,
+    setStep,
+    submit,
+    skip,
+    routeComposerMessage,
+    dismissNotice,
+    refresh,
+  }), [state, toggleOption, setFreeText, setStep, submit, skip, routeComposerMessage, dismissNotice, refresh]);
+}

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { ChevronRight, ChevronDown, EllipsisVertical, Loader2 } from 'lucide-react';
-import { isImageFile, isPdfFile } from './utils/fileTypes';
+import { isRawAssetFile } from './utils/fileTypes';
 import type { TreeEntry } from './types';
 import { Pane } from '@/components/ui/Pane';
 
@@ -107,7 +107,7 @@ export function FileTreeNode({
     }
   };
 
-  const canOpen = !isDir && (!entry.binary || isImageFile(entry.name) || isPdfFile(entry.name));
+  const canOpen = !isDir && (!entry.binary || isRawAssetFile(entry.name));
 
   const handleDoubleClick = () => {
     if (canOpen && !isRenaming) {

@@ -2373,7 +2373,7 @@ Restores an item from `.trash` to its original location, creating missing parent
 
 ### `GET /api/files/raw`
 
-Serves an image or PDF from the selected workspace for previews. The response is streamed and is not compressed.
+Serves an image, PDF, video or audio file from the selected workspace for previews and playback. The response is streamed and is not compressed.
 
 **Rate limit:** None
 
@@ -2396,10 +2396,24 @@ Serves an image or PDF from the selected workspace for previews. The response is
 | `.svg` | `image/svg+xml` | 10 MB |
 | `.ico` | `image/x-icon` | 10 MB |
 | `.pdf` | `application/pdf` | 50 MB (52,428,800 bytes) |
+| `.mp4`, `.m4v` | `video/mp4` | None |
+| `.mov` | `video/quicktime` | None |
+| `.webm` | `video/webm` | None |
+| `.ogv` | `video/ogg` | None |
+| `.mkv` | `video/x-matroska` | None |
+| `.mp3` | `audio/mpeg` | None |
+| `.m4a` | `audio/mp4` | None |
+| `.aac` | `audio/aac` | None |
+| `.wav` | `audio/wav` | None |
+| `.flac` | `audio/flac` | None |
+| `.ogg`, `.oga`, `.opus` | `audio/ogg` | None |
+| `.weba` | `audio/webm` | None |
 
-**Response:** the file bytes, with `Content-Type`, `Content-Length` and `Cache-Control: no-cache`. SVG responses also carry `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:`, which replaces the app-wide policy for that response.
+Video and audio have no size limit: players read them in byte ranges as they play and seek.
 
-For PDFs the response also has `Accept-Ranges: bytes`, and a single `Range` header of the form `bytes=<start>-<end>`, `bytes=<start>-` or `bytes=-<suffix length>` returns `206 Partial Content` with `Content-Range: bytes <start>-<end>/<size>`. A range that cannot be served returns `416` with an empty body and `Content-Range: bytes */<size>`. That includes a range whose `<end>` is at or beyond the file size: Nerve does not clamp the end, so `bytes=0-65535` on a 1,000-byte PDF gets `416` even though it overlaps the file, and `bytes=0-` or `bytes=0-999` is the form to use. It also includes a `<start>` greater than `<end>` and a suffix length of `0`. `Range` is ignored for other file types, and a malformed `Range` value is ignored (the whole file is returned).
+**Response:** the file bytes, with `Content-Type`, `Content-Length`, `Accept-Ranges: bytes` and `Cache-Control: no-cache`. SVG responses also carry `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:`, which replaces the app-wide policy for that response.
+
+A single `Range` header of the form `bytes=<start>-<end>`, `bytes=<start>-` or `bytes=-<suffix length>` returns `206 Partial Content` with `Content-Range: bytes <start>-<end>/<size>`, for every supported type. An `<end>` at or beyond the file size means the last byte, so `bytes=0-65535` on a 1,000-byte file returns bytes 0 to 999. A range that cannot be served returns `416` with an empty body and `Content-Range: bytes */<size>`: a `<start>` at or beyond the file size, a `<start>` greater than `<end>`, or a suffix length of `0`. A malformed `Range` value is ignored (the whole file is returned).
 
 **Errors:**
 
@@ -2410,9 +2424,9 @@ For PDFs the response also has `Accept-Ranges: bytes`, and a single `Range` head
 | 400 | `{ "ok": false, "error": "Not a file" }` | `path` is a directory whose name has a supported extension (the extension check runs first, so other directories get 415) |
 | 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, symlink leaving the workspace, or the path does not exist |
 | 404 | `{ "ok": false, "error": "Binary files not available for remote workspaces", "remoteWorkspace": true }` | Remote workspace |
-| 413 | `{ "ok": false, "error": "File too large (max 10MB)" }` or `(max 50MB)` for PDFs | File exceeds the size limit |
+| 413 | `{ "ok": false, "error": "File too large (max 10MB)" }` or `(max 50MB)` for PDFs | An image or PDF exceeds its size limit |
 | 415 | `{ "ok": false, "error": "Unsupported file type" }` | Extension is not in the table above |
-| 416 | Empty | Unsatisfiable PDF range |
+| 416 | Empty | Unsatisfiable range |
 | 500 | `{ "ok": false, "error": "Failed to read file" }` | Read failed |
 
 ---

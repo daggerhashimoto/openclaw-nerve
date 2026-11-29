@@ -34,7 +34,7 @@ Chat, sessions, Crons and Kanban work well. Workspace features do not have full 
 | File browser | Partial | Lists, reads and writes only the top-level files the gateway's agent file API serves (the agent's persona files). Writes need `NERVE_WORKSPACE_REMOTE=true` |
 | Nested directories | Not available | A subdirectory listing comes back empty |
 | Rename, move, trash, restore | Not available | These routes return `501 Not supported for remote workspaces` |
-| Raw image and PDF preview, workspace paths in chat messages | Not available | Raw files return 404 and path lookups return 501, so clicking a path does nothing |
+| Raw image and PDF preview, video and audio playback, workspace paths in chat messages | Not available | Raw files return 404 and path lookups return 501, so clicking a path does nothing |
 | Memory tab | Not available | Shows a "Sandboxed workspace" notice. Manage `MEMORY.md` and the daily files on the gateway host |
 | Skills (in the Config tab) | Reflects the Nerve host | Runs `openclaw skills list --json` on the Nerve host, so it needs the `openclaw` CLI there and shows that install's skills |
 | Model lists (model picker, new session dialog, cron dialog) | Reflect the Nerve host | Read `agents.defaults.model` and `agents.defaults.models` from `~/.openclaw/openclaw.json` on the Nerve host (or `OPENCLAW_CONFIG_PATH`). Without that file the model API answers "Could not read OpenClaw config." and the lists are empty |

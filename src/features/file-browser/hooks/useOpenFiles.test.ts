@@ -119,6 +119,29 @@ describe('useOpenFiles', () => {
     expect(store.has('nerve-active-tab')).toBe(false);
   });
 
+  it('opens and restores video and audio tabs without reading them as text', async () => {
+    const { mock } = createLocalStorageMock({
+      [getWorkspaceStorageKey('open-files', 'main')]: JSON.stringify(['memo.m4a']),
+    });
+    vi.stubGlobal('localStorage', mock);
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await waitFor(() => {
+      expect(result.current.openFiles.map((file) => file.path)).toEqual(['memo.m4a']);
+    });
+
+    await act(async () => {
+      await result.current.openFile('renders/demo.mp4');
+    });
+
+    expect(result.current.openFiles.map((file) => [file.path, file.loading, file.error])).toEqual([
+      ['memo.m4a', false, undefined],
+      ['renders/demo.mp4', false, undefined],
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('restores each agent\'s tab set when the agent id changes', async () => {
     const { mock } = createLocalStorageMock({
       [getWorkspaceStorageKey('open-files', 'main')]: JSON.stringify(['main.md']),

@@ -27,7 +27,8 @@ const DEFAULT_EXCLUDED_PATTERNS = [
 
 const BINARY_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.ico',
-  '.mp3', '.mp4', '.wav', '.ogg', '.flac', '.webm',
+  '.mp3', '.m4a', '.aac', '.wav', '.ogg', '.oga', '.opus', '.flac', '.weba',
+  '.mp4', '.m4v', '.mov', '.webm', '.ogv', '.mkv',
   '.zip', '.tar', '.gz', '.bz2', '.7z', '.rar',
   '.pdf', '.doc', '.docx', '.xls', '.xlsx',
   '.exe', '.dll', '.so', '.dylib',

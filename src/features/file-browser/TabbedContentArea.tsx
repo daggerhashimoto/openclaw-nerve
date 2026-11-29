@@ -11,8 +11,9 @@ import { Loader2, AlertTriangle, X } from 'lucide-react';
 import { EditorTabBar } from './EditorTabBar';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownDocumentView } from './MarkdownDocumentView';
+import { MediaViewer } from './MediaViewer';
 import { PdfViewer } from './PdfViewer';
-import { isImageFile, isMarkdownFile, isPdfFile } from './utils/fileTypes';
+import { isAudioFile, isImageFile, isMarkdownFile, isPdfFile, isVideoFile } from './utils/fileTypes';
 import type { OpenFile } from './types';
 import { BeadViewerTab, type BeadLinkTarget, type OpenBeadTab } from '@/features/beads';
 
@@ -117,6 +118,8 @@ export function TabbedContentArea({
               <ImageViewer file={file} agentId={workspaceAgentId} />
             ) : isPdfFile(file.name) ? (
               <PdfViewer file={file} agentId={workspaceAgentId} />
+            ) : isVideoFile(file.name) || isAudioFile(file.name) ? (
+              <MediaViewer file={file} agentId={workspaceAgentId} active={activeTab === file.path} />
             ) : isMarkdownFile(file.name) ? (
               <MarkdownDocumentView
                 file={file}

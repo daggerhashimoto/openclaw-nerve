@@ -7,7 +7,7 @@ import {
   useMemo,
 } from 'react';
 import { getWorkspaceStorageKey } from '@/features/workspace/workspaceScope';
-import { isImageFile, isPdfFile } from '../utils/fileTypes';
+import { isRawAssetFile } from '../utils/fileTypes';
 import type { OpenFile } from '../types';
 
 const DEFAULT_AGENT_ID = 'main';
@@ -364,9 +364,9 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
         files.push(createSnapshotBackedOpenFile(path, dirtySnapshot));
       };
 
-      // Skip /api/files/read for image and PDF files; restore them directly
+      // Skip /api/files/read for files the viewers load raw; restore them directly
       const fileName = basename(path);
-      if (isImageFile(fileName) || isPdfFile(fileName)) {
+      if (isRawAssetFile(fileName)) {
         const dirtySnapshot = getDirtySnapshot();
         if (dirtySnapshot) {
           files.push(createSnapshotBackedOpenFile(path, dirtySnapshot));
@@ -536,7 +536,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     });
     setActiveTab(filePath);
 
-    if (isImageFile(basename(filePath)) || isPdfFile(basename(filePath))) {
+    if (isRawAssetFile(basename(filePath))) {
       setOpenFiles((prev) => prev.map((file) => (
         file.path === filePath ? { ...file, loading: false } : file
       )));
@@ -756,13 +756,13 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     if (!isOpen) return;
 
     const fileName = basename(changedPath);
-    const isRawAsset = isImageFile(fileName) || isPdfFile(fileName);
+    const isRawAsset = isRawAssetFile(fileName);
 
     setOpenFiles((prev) => prev.map((file) => (
       file.path === changedPath ? { ...file, locked: true } : file
     )));
 
-    // For raw assets (images, PDFs), bump viewerVersion to trigger iframe remount
+    // For raw assets (images, PDFs, video, audio), bump viewerVersion to remount the viewer
     if (isRawAsset) {
       setOpenFiles((prev) => prev.map((file) => (
         file.path === changedPath 

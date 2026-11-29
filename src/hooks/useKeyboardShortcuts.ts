@@ -32,8 +32,9 @@ export function useKeyboardShortcuts(shortcuts: ShortcutConfig[]) {
       (e.target as HTMLElement)?.tagName
     ) || (e.target as HTMLElement)?.isContentEditable;
 
-    // CodeMirror keeps its own shortcuts (e.g. Cmd+F for search). Surfaces marked
-    // data-owns-escape (such as the question dock) keep only Escape; Cmd+F still opens chat search.
+    // CodeMirror keeps its own shortcuts (e.g. Cmd+F for search). Surfaces marked data-owns-escape
+    // (Attention's inline reply and request-changes fields, the Later menu, the question dock) keep
+    // only Escape; Cmd+F still opens chat search.
     const target = e.target as HTMLElement;
     const isInCodeMirror = Boolean(target?.closest?.('.cm-editor'));
     const ownsEscape = Boolean(target?.closest?.('[data-owns-escape]'));

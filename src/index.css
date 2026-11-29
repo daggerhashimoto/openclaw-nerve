@@ -808,14 +808,262 @@ html[data-theme="light"] {
   box-shadow: var(--plate-shadow);
 }
 /* The operator's plate: the whole turn (name, time, body) on warm ground with a warm
-   edge light and a faint warm frame, so operator turns read apart from agent prose at a glance */
+   edge light and a faint warm frame, so operator turns read apart from agent prose at a glance.
+   It carries its own warm ground (the operator plate token), so it reads warm over `.plate` too. */
 .plate-operator {
+  background-color: var(--color-message-user);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--color-operator) 42%, transparent),
     inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 16%, transparent);
 }
 html[data-theme="light"] .plate-operator {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 55%, var(--border));
+}
+/* Secondary text on the warm plate is tinted from the foreground so it holds 4.5:1 on the warm
+   ground in every theme (plain muted text measures 4.3:1 on Workbench Night's operator plate).
+   The token itself is redefined on the plate, so hover states that brighten text still win. */
+:root {
+  --muted-on-page: var(--color-muted-foreground);
+}
+.plate-operator {
+  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 70%, var(--color-foreground));
+  /* Tailwind's colour utilities are registered `@theme inline`, so `text-muted-foreground`
+     reads the base variable; set it too or the tint never reaches the text. */
+  --muted-foreground: var(--color-muted-foreground);
+}
+/* Red text on the board holds 4.5:1 on the grounds it meets there. The theme red alone measures
+   4.16:1 on Workbench Night's warm plate and 4.48:1 on Workbench Paper's hovered row, so it is
+   tinted toward the foreground on the plate, and a little on light themes where rows light up
+   on hover. Only text: red markers keep the theme red. */
+.attention-board .plate-operator .text-destructive {
+  color: color-mix(in srgb, var(--color-destructive) 75%, var(--color-foreground));
+}
+html[data-theme="light"] .attention-board .text-destructive {
+  color: color-mix(in srgb, var(--color-destructive) 88%, var(--color-foreground));
+}
+/* A row's quiet actions (Open, Later, Mark seen) come forward over the end of the row, just left
+   of its chevron: past the head's end padding, the main slot, the gap, the toggle's end padding,
+   the 16px chevron and a gap before it. */
+.attention-row-quiet {
+  right: calc(var(--attention-main-offset, var(--attention-main)) + 1.5rem + 16px);
+}
+/* The row's text runs into a short fade at their left edge, never a hard cut. */
+.attention-row-quiet::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: 1.5rem;
+  background: linear-gradient(to right, transparent, var(--color-raised));
+  pointer-events: none;
+}
+/* On a narrow board a failure's Open waits in its open row (and on o), so the quiet actions stay
+   short and most of the title stays in sight while the row is hovered. */
+.attention-quiet-open {
+  display: contents;
+}
+@container (max-width: 70rem) {
+  .attention-quiet-open {
+    display: none;
+  }
+}
+/* Summary shimmer (SummaryShimmer): the lines a summary will fill while a model writes it. Quiet
+   bars in the text's own line height, so the text lands without moving anything, lit by a soft
+   band of light that crosses them every 2s. Each placeholder joins one clock (--shimmer-phase),
+   so the light reads as one pass over the page. The band moves by transform only. It is the
+   third sign of live work after the mark and the live horizon, and still under reduced motion
+   and in performance mode, where the bars alone say what is coming. */
+.summary-shimmer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.summary-shimmer-line {
+  display: flex;
+  align-items: center;
+  height: 1lh;
+}
+.summary-shimmer-line > span {
+  position: relative;
+  display: block;
+  height: 0.6em;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+}
+.summary-shimmer-line > span::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 12rem;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-foreground) 13%, transparent), transparent);
+  transform: translateX(-12rem);
+  animation: summary-shimmer 2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  animation-delay: var(--shimmer-phase, 0ms);
+}
+@keyframes summary-shimmer {
+  from { transform: translateX(-12rem); }
+  to { transform: translateX(56rem); }
+}
+/* On paper the light is the page's own: the band brightens the bars toward the plate, never
+   darkens them. */
+html[data-theme="light"] .summary-shimmer-line > span::after {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-card) 85%, transparent), transparent);
+}
+.summary-shimmer-still .summary-shimmer-line > span::after {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .summary-shimmer-line > span::after {
+    display: none;
+  }
+}
+/* The rail's rows (Since you looked) are history with no main action and nothing to line up
+   with, so the slot gives its width back to the title. */
+.attention-rail-column {
+  --attention-main: max-content;
+  --attention-main-offset: 0px;
+}
+
+/* The Attention board: the work column and the rail (22rem to 28rem with the viewport) with a 24px
+   gap once the room is wide enough, one column below that and always on phones (left column
+   first, then the rail). Today can share the same grid. */
+.attention-board {
+  container-type: inline-size;
+  --attention-rail: clamp(22rem, 26vw, 28rem);
+  /* A row's main action slot at the desk: every main action ends on its right edge, so the
+     chevrons before it fall in one column (Run now, Reply, Approve, Approve all 12). */
+  --attention-main: 9rem;
+  --attention-gap: 24px;
+}
+.attention-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--attention-gap);
+}
+@container (min-width: 54rem) {
+  .attention-grid {
+    grid-template-columns: minmax(0, 1fr) var(--attention-rail);
+  }
+}
+.attention-board[data-compact="true"] .attention-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* The facade: one row per agent, one cell per hour on a mono ruler, what it does now at the end.
+   At the desk the name column is fixed, the cells share the work column's width with the pane
+   centred in each, and the words sit in a fixed column at the row's end, in line with the rail
+   below. On phones a row is one line (the name, then six 44px tall cells) and the words take a
+   second line only while the agent works. */
+.facade {
+  --facade-name: 7.5rem;
+  --facade-end: 14rem;
+  --facade-cell-h: var(--row-unit);
+  display: flex;
+  flex-direction: column;
+}
+@container (min-width: 54rem) {
+  .facade {
+    --facade-end: var(--attention-rail);
+  }
+}
+.facade-phone {
+  --facade-name: 5.25rem;
+  --facade-cell-h: 2.933rem;
+}
+.facade-ruler,
+.facade-row {
+  display: grid;
+  grid-template-columns: var(--facade-name) minmax(0, 1fr) calc(var(--facade-end) + var(--attention-gap));
+  align-items: center;
+}
+.facade-row > .facade-name {
+  padding-right: 12px;
+}
+.facade-row > .facade-end {
+  padding-left: var(--attention-gap);
+}
+.facade-phone .facade-ruler,
+.facade-phone .facade-row {
+  grid-template-columns: var(--facade-name) minmax(0, 1fr);
+}
+.facade-phone .facade-row > .facade-end {
+  grid-column: 1 / -1;
+  padding-left: 0;
+  margin-top: -4px;
+  padding-bottom: 4px;
+}
+.facade-phone .facade-row + .facade-row {
+  border-top: 1px solid var(--color-border);
+}
+.facade-name {
+  font-size: 0.867rem;
+}
+.facade-cells {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--facade-cells), minmax(0, 1fr));
+}
+.facade-label {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  color: var(--color-muted-foreground);
+  letter-spacing: normal;
+}
+.facade-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: var(--facade-cell-h);
+  border-radius: 2px;
+  background: transparent;
+  padding: 0;
+}
+button.facade-cell {
+  cursor: pointer;
+  transition: background-color var(--switch-duration) var(--switch-ease);
+}
+button.facade-cell:hover {
+  background-color: var(--color-raised);
+}
+/* An hour where nothing ran: no pane, only the ruler's tick. */
+.facade-tick {
+  width: 1px;
+  height: 0.4rem;
+  background-color: var(--color-border);
+}
+html[data-world="workbench"] .facade-tick {
+  background-color: var(--color-pane-edge);
+}
+/* An hour with no data is never drawn like a quiet one or a worked one: a broken node, three short
+   strokes down each side of where the pane would be, in the secondary ink. */
+.facade-nodata {
+  width: 0.667rem;
+  height: 0.933rem;
+  background:
+    linear-gradient(var(--color-muted-foreground) 50%, transparent 0) left / 1px 4px repeat-y,
+    linear-gradient(var(--color-muted-foreground) 50%, transparent 0) right / 1px 4px repeat-y;
+}
+/* Where the operator last looked: a notch cut into the ruler. */
+.facade-notch {
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--notch) / var(--facade-cells) * 100%);
+  width: 2px;
+  height: 0.6rem;
+  margin-left: -1px;
+  background-color: var(--color-foreground);
+}
+/* A facade cell jumped to these rows: they hold Raised for a moment, then switch back. */
+.facade-hit {
+  background-color: var(--color-raised);
+  transition: background-color var(--switch-duration) var(--switch-ease);
 }
 
 /* Tool rows stack on one plate, separated by hairlines */
@@ -1788,12 +2036,17 @@ html[data-theme="light"] .nerve-chat-header.room-hued {
   background-color: color-mix(in srgb, var(--room-hue) 14%, var(--color-background));
 }
 
-/* Names in their family hue. Daylight darkens the hue toward ink so names pass contrast on paper. */
+/* Names in their family hue. The paper themes darken the hue toward ink so a name passes 4.5:1 on
+   the room, a hovered row and the operator plate: Daylight keeps 42% of the hue in its ink, and
+   Workbench Paper, whose ink is a softer graphite, keeps 45% in the near-black of its Send label. */
 .name-hued {
   color: var(--name-hue);
 }
 html[data-theme="light"] .name-hued {
-  color: color-mix(in srgb, var(--name-hue) 58%, var(--color-foreground));
+  color: color-mix(in srgb, var(--name-hue) 42%, var(--color-foreground));
+}
+html[data-world="workbench"][data-theme="light"] .name-hued {
+  color: color-mix(in srgb, var(--name-hue) 45%, var(--color-primary-foreground));
 }
 
 /* The frame and the room. The shell is a dark frame (top bar, side columns, status bar on Midnight)

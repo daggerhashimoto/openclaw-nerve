@@ -77,7 +77,7 @@ describe('StatusBar', () => {
     });
 
     expect(container.querySelector('.pane-strip')).toBeNull();
-    expect(screen.getByTitle('5 sessions: 2 running, 1 waiting on you')).toBeInTheDocument();
+    expect(screen.getByTitle('5 sessions: 1 unread, 2 running')).toBeInTheDocument();
   });
 
   it('omits zero clauses from the session summary', () => {
@@ -88,7 +88,7 @@ describe('StatusBar', () => {
       unreadSessions: { 'agent:main:main': true },
     });
 
-    expect(screen.getByTitle('1 session: 1 waiting on you')).toBeInTheDocument();
+    expect(screen.getByTitle('1 session: 1 unread')).toBeInTheDocument();
     expect(screen.queryByText(/running/)).not.toBeInTheDocument();
   });
 

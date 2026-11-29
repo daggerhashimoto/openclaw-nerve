@@ -1,0 +1,416 @@
+import { describe, expect, it } from 'vitest';
+import type { KanbanTask } from '@/features/kanban/types';
+import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import type { Session } from '@/types';
+import { buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
+import { headlineFor } from './briefCopy';
+import { laterKeyOf } from './later';
+import { buildFacade } from './facade/buildFacade';
+import { buildDay, splitDeskChats, flattenChats } from './today/buildDay';
+import type { ThreadSummary } from './useAttentionSummaries';
+
+const NOW = new Date(2026, 10, 28, 15, 0).getTime();
+const at = (h: number, m = 0) => new Date(2026, 10, 28, h, m).getTime();
+const HOUR = 3_600_000;
+
+const LIVE = { state: 'live' as const, checkedAt: NOW };
+
+function input(overrides: Partial<BoardInput> = {}): BoardInput {
+  return {
+    now: NOW,
+    lastLook: null,
+    seen: new Set(),
+    tasks: [],
+    proposals: [],
+    crons: [],
+    sessions: [],
+    agentStatus: {},
+    busyState: {},
+    sources: { tasks: LIVE, proposals: LIVE, crons: LIVE, sessions: LIVE },
+    summaries: {},
+    agentNames: new Map([['main', 'Kim'], ['linus', 'Linus'], ['lifestyle', 'Tuna']]),
+    ...overrides,
+  };
+}
+
+function review(overrides: Partial<KanbanTask> = {}): KanbanTask {
+  return {
+    id: 'r1',
+    title: 'Fix the flaky retry test',
+    status: 'review',
+    priority: 'normal',
+    assignee: 'agent:main',
+    createdBy: 'operator',
+    createdAt: at(8),
+    updatedAt: at(13),
+    version: 1,
+    labels: [],
+    columnOrder: 0,
+    feedback: [],
+    result: 'Patched the retry backoff. All 212 tests passed on CI.',
+    resultAt: at(13),
+    ...overrides,
+  };
+}
+
+const asked = (ask: string, lastAt = at(14)): ThreadSummary => ({ status: 'ready', text: 'Did the work.', lastSpeaker: 'agent', lastAt, judged: true, ask });
+
+const LINUS: Session = { key: 'agent:linus:main', updatedAt: at(14, 30) };
+const LINUS_RUN_A: Session = { key: 'agent:linus:subagent:a', spawnedBy: 'agent:linus:main', status: 'running', updatedAt: at(14, 20) };
+const LINUS_RUN_B: Session = { key: 'agent:linus:subagent:b', spawnedBy: 'agent:linus:main', status: 'done', endedAt: at(14), updatedAt: at(14) };
+const TUNA: Session = { key: 'agent:lifestyle:telegram:tuna:direct:42', channel: 'telegram', updatedAt: at(12, 40) };
+
+describe('buildBoard: one waiting signal', () => {
+  it('a chat waits only when its newest message is the agent\'s and the model returned an ask', () => {
+    const board = buildBoard(input({
+      sessions: [TUNA, { key: 'agent:main:main', updatedAt: at(14) }, { key: 'agent:linus:main', updatedAt: at(13) }],
+      summaries: {
+        [TUNA.key]: asked('What is this place near the park, and should I label it?', at(12, 40)),
+        'agent:main:main': { status: 'ready', text: 'Shipped it.', lastSpeaker: 'agent', judged: true },
+        // The operator spoke last: whatever the old text said, nothing waits.
+        'agent:linus:main': { status: 'ready', text: 'Asked whether to merge.', lastSpeaker: 'operator', judged: true },
+      },
+    }));
+    expect(board.lanes.waiting.map((item) => [item.kind, item.title, item.detail.ask])).toEqual([
+      ['ask', 'Tuna', 'What is this place near the park, and should I label it?'],
+    ]);
+    const tuna = board.lanes.waiting[0];
+    expect(tuna).toMatchObject({
+      key: `asks:${TUNA.key}:ask:${at(12, 40)}`,
+      source: 'asks',
+      ownerId: 'lifestyle',
+      open: { type: 'session', key: TUNA.key },
+      detail: { sessionKey: TUNA.key, chatName: 'Tuna on telegram' },
+    });
+    expect(board.chats.get(TUNA.key)).toEqual({ lane: 'waiting', ask: 'What is this place near the park, and should I label it?' });
+    expect(board.chats.get('agent:main:main')).toBeUndefined();
+    expect(board.counts.waiting).toBe(1);
+  });
+
+  it('a new question from the same chat is a new item', () => {
+    const first = buildBoard(input({ sessions: [TUNA], summaries: { [TUNA.key]: asked('Label it?', at(12)) } }));
+    const second = buildBoard(input({ sessions: [TUNA], summaries: { [TUNA.key]: asked('And this one?', at(12, 40)) } }));
+    expect(first.lanes.waiting[0].key).not.toBe(second.lanes.waiting[0].key);
+  });
+
+  it('a parent with a working subagent is working, not waiting, even when its summary asks', () => {
+    const board = buildBoard(input({
+      sessions: [LINUS, LINUS_RUN_A, LINUS_RUN_B],
+      summaries: { [LINUS.key]: asked('Should I switch the voice setting once the branch is ready, or wait for your review?') },
+    }));
+    expect(board.lanes.waiting).toEqual([]);
+    expect(board.chats.get(LINUS.key)).toEqual({ lane: 'working' });
+    expect(board.chats.get(LINUS_RUN_A.key)).toEqual({ lane: 'working' });
+    expect(board.chats.get(LINUS_RUN_B.key)).toBeUndefined();
+    expect(board.counts).toMatchObject({ waiting: 0, working: 1 });
+    // Once both runs end, the same ask makes it wait.
+    const after = buildBoard(input({
+      sessions: [LINUS, { ...LINUS_RUN_A, status: 'done', endedAt: at(14, 40) }, LINUS_RUN_B],
+      summaries: { [LINUS.key]: asked('Should I open the PRs?') },
+    }));
+    expect(after.chats.get(LINUS.key)).toEqual({ lane: 'waiting', ask: 'Should I open the PRs?' });
+  });
+
+  it('a subagent\'s thread never waits on the operator: its user is the agent that spawned it', () => {
+    const run: Session = { key: 'agent:main:subagent:x', spawnedBy: 'agent:main:main', status: 'done', endedAt: at(14), updatedAt: at(14) };
+    const board = buildBoard(input({
+      sessions: [{ key: 'agent:main:main', updatedAt: at(14, 10) }, run],
+      summaries: { [run.key]: asked('Want me to also bump the timeout?') },
+    }));
+    expect(board.lanes.waiting).toEqual([]);
+    expect(board.chats.get(run.key)).toBeUndefined();
+  });
+
+  it('decisions wait too, approvals first, then asks and reviews by age', () => {
+    const board = buildBoard(input({
+      tasks: [review({ updatedAt: at(10), resultAt: at(10) })],
+      approvals: [{ id: 'a1', command: 'rm -rf build', agentId: 'main', sessionKey: 'agent:main:main', decisions: ['allow-once', 'deny'], createdAt: at(14, 50) }],
+      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE, sessions: LIVE, approvals: LIVE },
+      sessions: [TUNA, { key: 'agent:main:main', updatedAt: at(14, 50), status: 'running' }],
+      summaries: { [TUNA.key]: asked('Label it?', at(12, 40)) },
+    }));
+    expect(board.lanes.waiting.map((item) => item.kind)).toEqual(['approval', 'review', 'ask']);
+    // The chat an approval holds waits on the operator, even while its run is held open.
+    expect(board.chats.get('agent:main:main')).toEqual({ lane: 'waiting', why: 'Approval' });
+    expect(board.counts.waiting).toBe(3);
+  });
+});
+
+describe('buildBoard: lanes and counts', () => {
+  it('puts everything in one lane by its light, and counts agents, not sessions', () => {
+    const failingCron: CronJob = { id: 'c1', name: 'location-watch', enabled: true, scheduleKind: 'cron', payloadKind: 'agentTurn', lastStatus: 'error', lastRun: new Date(at(14, 42)).toISOString(), lastError: 'model timeout' };
+    const board = buildBoard(input({
+      crons: [failingCron],
+      tasks: [review()],
+      sessions: [LINUS, LINUS_RUN_A, { key: 'agent:main:main', updatedAt: at(9) }, { key: 'agent:main:subagent:old', spawnedBy: 'agent:main:main', status: 'done', updatedAt: at(9) }, TUNA, { key: 'agent:lifestyle:main', updatedAt: at(8) }],
+      summaries: { [TUNA.key]: asked('Label it?') },
+    }));
+    expect(board.lanes.failing.map((item) => item.kind)).toEqual(['cron-failed']);
+    expect(board.lanes.waiting.map((item) => item.kind).sort()).toEqual(['ask', 'review']);
+    expect(board.lanes.working.map((item) => item.kind)).toEqual(['session-running']);
+    expect(board.counts).toEqual({ failing: 1, waiting: 2, working: 1, agents: 3 });
+    expect(new Set(board.entries.map((entry) => entry.lane))).toEqual(new Set(['failing', 'waiting', 'working']));
+    expect(board.entries.find((entry) => entry.lane === 'working')).toMatchObject({ agentId: 'linus', sessionKey: LINUS_RUN_A.key, parentKey: LINUS.key });
+    expect(headlineFor(board.counts, board.brief.allClear).text).toBe('1 failing · 2 waiting on you · 1 working');
+  });
+
+  it('carries a review\'s result as its evidence, with one measure', () => {
+    const board = buildBoard(input({ tasks: [review({ result: 'Opened PR #460 with the fix. Checks are green.' })] }));
+    expect(board.lanes.waiting[0].detail).toMatchObject({ evidence: 'Opened PR #460 with the fix. Checks are green.', measure: 'PR #460' });
+  });
+});
+
+describe('buildBoard: the asks source and the all-clear', () => {
+  const quiet = (summaries: Record<string, ThreadSummary>) => buildBoard(input({ sessions: [TUNA], summaries }));
+
+  it('holds the all-clear while a chat\'s summary has not answered or is being written', () => {
+    expect(quiet({}).brief.sources.asks).toEqual({ state: 'loading' });
+    expect(quiet({}).brief.allClear).toBe(false);
+    expect(quiet({ [TUNA.key]: { status: 'pending', text: 'Old text.', lastSpeaker: 'agent' } }).brief.allClear).toBe(false);
+  });
+
+  it('says the chats could not be read when a summary errored, and still holds the all-clear', () => {
+    const board = quiet({ [TUNA.key]: { status: 'error' } });
+    expect(board.brief.sources.asks).toEqual({ state: 'error' });
+    expect(board.brief.allClear).toBe(false);
+    // Stale text kept through a back-off is not a judgement either.
+    expect(quiet({ [TUNA.key]: { status: 'ready', text: 'Old.', lastSpeaker: 'agent' } }).brief.sources.asks).toEqual({ state: 'error' });
+  });
+
+  it('is clear once every chat is judged, empty, or last spoken to by the operator', () => {
+    expect(quiet({ [TUNA.key]: { status: 'ready', text: 'Told the weather.', lastSpeaker: 'agent', judged: true } }).brief.allClear).toBe(true);
+    expect(quiet({ [TUNA.key]: { status: 'empty' } }).brief.allClear).toBe(true);
+    expect(quiet({ [TUNA.key]: { status: 'pending', lastSpeaker: 'operator' } }).brief.allClear).toBe(true);
+  });
+
+  it('needs no summary for a chat that is working, spawned, or from before today', () => {
+    const board = buildBoard(input({
+      sessions: [LINUS, LINUS_RUN_A, { key: 'agent:main:main', updatedAt: at(9) - 24 * HOUR }],
+    }));
+    expect(board.brief.sources.asks?.state).toBe('live');
+  });
+
+  it('follows the sessions while they load', () => {
+    const board = buildBoard(input({ sources: { tasks: LIVE, proposals: LIVE, crons: LIVE, sessions: { state: 'loading' } } }));
+    expect(board.brief.sources.asks).toEqual({ state: 'loading' });
+  });
+
+  it('lists today\'s chats for the summaries, never crons or summary runs', () => {
+    expect(chatKeysToday([
+      TUNA,
+      { key: 'agent:main:cron:job', updatedAt: at(14) },
+      { key: 'agent:main:explicit:model-run-1', updatedAt: at(14) },
+      { key: 'agent:main:main', updatedAt: at(9) - 24 * HOUR },
+    ], NOW)).toEqual([TUNA.key]);
+  });
+});
+
+describe('buildBoard: Later', () => {
+  const failingCron: CronJob = {
+    id: 'c1',
+    name: 'location-watch',
+    enabled: true,
+    scheduleKind: 'cron',
+    schedule: '*/10 * * * *',
+    payloadKind: 'agentTurn',
+    lastStatus: 'error',
+    lastError: 'timed out',
+    lastRun: new Date(at(14, 50)).toISOString(),
+  };
+
+  it('a parked item leaves its lane: not waiting, not counted, not on the facade, and listed as Later', () => {
+    const plain = buildBoard(input({ tasks: [review(), review({ id: 'r2', title: 'Second review' })] }));
+    const key = plain.lanes.waiting[0].key;
+    const board = buildBoard(input({
+      tasks: [review(), review({ id: 'r2', title: 'Second review' })],
+      later: new Map([[key, { key, wake: 'time', until: at(18), parkedAt: at(14) }]]),
+    }));
+    expect(board.lanes.waiting.map((item) => item.key)).not.toContain(key);
+    expect(board.counts.waiting).toBe(1);
+    expect(board.entries.map((entry) => entry.key)).not.toContain(key);
+    expect(board.later).toEqual([expect.objectContaining({ item: expect.objectContaining({ key }), lane: 'waiting' })]);
+  });
+
+  it('when parked items are all that is left the board is all clear, and the heading says how many wait later', () => {
+    const plain = buildBoard(input({ tasks: [review()] }));
+    const key = plain.lanes.waiting[0].key;
+    const board = buildBoard(input({ tasks: [review()], later: new Map([[key, { key, wake: 'change', parkedAt: at(14) }]]) }));
+    expect(board.brief.allClear).toBe(true);
+    expect(headlineFor({ ...board.counts, later: board.later.length }, board.brief.allClear).text).toBe('Nothing needs you now · 1 later');
+    // Not all clear while a source has not answered: no false all clear.
+    const loading = buildBoard(input({
+      tasks: [review()],
+      later: new Map([[key, { key, wake: 'change', parkedAt: at(14) }]]),
+      sources: { tasks: LIVE, proposals: { state: 'loading' }, crons: LIVE, sessions: LIVE },
+    }));
+    expect(loading.brief.allClear).toBe(false);
+    expect(headlineFor({ ...loading.counts, later: 1 }, loading.brief.allClear).text).toBe('1 later');
+  });
+
+  it('a failing item parks too, out of Failing and Today\'s failing', () => {
+    const plain = buildBoard(input({ crons: [failingCron] }));
+    // Later keeps the job, not the one failing run.
+    const key = laterKeyOf(plain.lanes.failing[0]);
+    expect(key).toBe('crons:c1:cron-failed');
+    const board = buildBoard(input({ crons: [failingCron], later: new Map([[key, { key, wake: 'time', until: at(16), parkedAt: at(14, 55) }]]) }));
+    expect(board.lanes.failing).toEqual([]);
+    expect(board.failingNow).toEqual([]);
+    expect(board.counts.failing).toBe(0);
+    expect(board.later[0]).toMatchObject({ lane: 'failing' });
+  });
+
+  it('a failure parked for an hour holds across a newer failing run; one parked until it changes comes back', () => {
+    const plain = buildBoard(input({ crons: [failingCron] }));
+    const item = plain.lanes.failing[0];
+    const key = laterKeyOf(item);
+    const rerun = { ...failingCron, lastRun: new Date(at(14, 58)).toISOString() };
+    const byTime = buildBoard(input({ crons: [rerun], later: new Map([[key, { key, wake: 'time' as const, until: at(16), parkedAt: at(14, 55) }]]) }));
+    expect(byTime.lanes.failing).toEqual([]);
+    expect(byTime.later[0].item.key).not.toBe(item.key);
+    const byChange = buildBoard(input({ crons: [rerun], later: new Map([[key, { key, wake: 'change' as const, stamp: plain.stampOf(item), parkedAt: at(14, 55) }]]) }));
+    expect(byChange.lanes.failing).toHaveLength(1);
+    expect(byChange.later).toEqual([]);
+  });
+
+  it('wakes by time once the time has come', () => {
+    const plain = buildBoard(input({ tasks: [review()] }));
+    const key = plain.lanes.waiting[0].key;
+    const later = new Map([[key, { key, wake: 'time' as const, until: NOW, parkedAt: at(14) }]]);
+    expect(buildBoard(input({ tasks: [review()], later })).lanes.waiting.map((item) => item.key)).toEqual([key]);
+  });
+
+  it('wakes by change once the task or its thread moves past what it was when parked', () => {
+    const plain = buildBoard(input({ tasks: [review()] }));
+    const key = plain.lanes.waiting[0].key;
+    const stamp = plain.stampOf(plain.lanes.waiting[0]);
+    expect(stamp).toBe(at(13));
+    const later = new Map([[key, { key, wake: 'change' as const, stamp, parkedAt: at(14) }]]);
+    expect(buildBoard(input({ tasks: [review()], later })).later).toHaveLength(1);
+    // The task was updated after it was parked: back on the board.
+    const moved = buildBoard(input({ tasks: [review({ updatedAt: at(14, 30) })], later }));
+    expect(moved.later).toEqual([]);
+    expect(moved.lanes.waiting.map((item) => item.key)).toEqual([key]);
+  });
+
+  it('a parked agent question does not mark its chat waiting', () => {
+    const summaries = { [TUNA.key]: asked('Should I label it?', at(12, 40)) };
+    const plain = buildBoard(input({ sessions: [TUNA], summaries }));
+    const key = plain.lanes.waiting[0].key;
+    const board = buildBoard(input({ sessions: [TUNA], summaries, later: new Map([[key, { key, wake: 'change', stamp: at(12, 40), parkedAt: at(14) }]]) }));
+    expect(board.lanes.waiting).toEqual([]);
+    expect(board.chats.get(TUNA.key)?.lane).not.toBe('waiting');
+  });
+});
+
+describe('buildBoard: a failed run is a failure everywhere', () => {
+  const FAILED_RUN: Session = {
+    key: 'agent:linus:subagent:push',
+    label: 'Wire web push',
+    spawnedBy: 'agent:linus:main',
+    status: 'failed',
+    startedAt: at(13),
+    endedAt: at(13, 40),
+    updatedAt: at(13, 40),
+    lastRunError: 'Rate limited by the provider',
+  };
+  const dayOf = (board: ReturnType<typeof buildBoard>, sessions: Session[]) => buildDay({
+    now: NOW,
+    tasks: [],
+    crons: [],
+    cronRuns: {},
+    sessions,
+    agentStatus: {},
+    busyState: {},
+    chatStates: board.chats,
+    failingItems: board.failingNow,
+    agentNames: new Map([['linus', 'Linus']]),
+    sources: { tasks: LIVE, crons: LIVE, cronRuns: LIVE, sessions: LIVE },
+  });
+
+  it('judges it from the run\'s end: counted failing once, with its error, lighting its hour, and out of Working', () => {
+    const sessions = [LINUS, LINUS_RUN_A, FAILED_RUN];
+    const board = buildBoard(input({ sessions }));
+    expect(board.lanes.failing.map((item) => [item.kind, item.title, item.detail.error, item.updatedAt])).toEqual([
+      ['session-failed', 'Wire web push', 'Rate limited by the provider', at(13, 40)],
+    ]);
+    expect(board.lanes.failing[0].key).toBe(`sessions:${FAILED_RUN.key}:session-failed:${at(13)}`);
+    expect(board.counts.failing).toBe(1);
+    expect(headlineFor({ ...board.counts, later: 0 }, board.brief.allClear).text).toBe('1 failing · 1 working');
+    // Each item appears once: one entry, in the failing lane.
+    expect(board.entries.filter((entry) => entry.sessionKey === FAILED_RUN.key).map((entry) => entry.lane)).toEqual(['failing']);
+    expect(board.chats.get(FAILED_RUN.key)?.lane).toBe('failing');
+
+    // The facade lights the hour it failed in red.
+    const facade = buildFacade({
+      now: NOW,
+      dayStart: at(4),
+      lastLook: null,
+      activity: null,
+      entries: board.entries,
+      agents: board.agents,
+      counts: board.counts,
+      span: 'desk',
+    });
+    const linus = facade.rows.find((row) => row.agentId === 'linus');
+    expect(linus?.cells.find((cell) => cell.at === at(13))?.state).toBe('failing');
+
+    // At the desk it leaves its nested place under Working; Today still lights it red.
+    const day = dayOf(board, sessions);
+    const { working, earlier } = splitDeskChats(day.chats);
+    expect(flattenChats([...working, ...earlier]).map((row) => row.key)).not.toContain(FAILED_RUN.key);
+    expect(flattenChats(day.chats).find((row) => row.key === FAILED_RUN.key)).toMatchObject({ failed: true, turn: 'failing' });
+  });
+
+  it('a run the operator stopped, a run that ended before the working day and one running again are not failing', () => {
+    // A stop that left error text behind is still a stop.
+    const stopped: Session = { ...FAILED_RUN, status: 'killed', lastRunError: 'Stopped by operator' };
+    const yesterday: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:old', startedAt: at(2), endedAt: at(3), updatedAt: at(3) };
+    const again: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:again', hasActiveRun: true };
+    const board = buildBoard(input({ sessions: [LINUS, stopped, yesterday, again] }));
+    expect(board.lanes.failing).toEqual([]);
+    expect(board.counts.failing).toBe(0);
+    const day = dayOf(board, [LINUS, stopped, yesterday, again]);
+    expect(flattenChats(day.chats).find((row) => row.key === stopped.key)).toMatchObject({ failed: false, end: { status: 'killed', failed: false } });
+  });
+
+  it('a live error this page saw and the listed end are one item', () => {
+    const live = buildBoard(input({
+      sessions: [LINUS, { ...FAILED_RUN, status: undefined, endedAt: undefined }],
+      agentStatus: { [FAILED_RUN.key]: { status: 'ERROR', since: at(13, 41) } as never },
+    }));
+    const listed = buildBoard(input({ sessions: [LINUS, FAILED_RUN] }));
+    expect(live.lanes.failing.map((item) => item.key)).toEqual(listed.lanes.failing.map((item) => item.key));
+  });
+
+  it('a task\'s run speaks through its task: a newer run settles an older failed one', () => {
+    const older: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:kb1', label: 'kb-t1-1795856400000' };
+    const task: KanbanTask = {
+      ...review(),
+      id: 't1',
+      title: 'Wire web push',
+      status: 'in-progress',
+      run: { sessionKey: 'agent:linus:subagent:kb2', startedAt: at(14), endedAt: at(14, 30), status: 'done' },
+    };
+    const board = buildBoard(input({ sessions: [LINUS, older], tasks: [task] }));
+    expect(board.lanes.failing).toEqual([]);
+  });
+
+  it('leaves Failing when marked seen or parked, and a parked one is not listed again under Working', () => {
+    const sessions = [LINUS, FAILED_RUN];
+    const first = buildBoard(input({ sessions }));
+    const item = first.lanes.failing[0];
+
+    const seen = buildBoard(input({ sessions, seen: new Set([item.key]) }));
+    expect(seen.lanes.failing).toEqual([]);
+    expect(seen.counts.failing).toBe(0);
+
+    const key = laterKeyOf(item);
+    const parked = buildBoard(input({ sessions, later: new Map([[key, { key, wake: 'time', until: NOW + HOUR, parkedAt: NOW }]]) }));
+    expect(parked.lanes.failing).toEqual([]);
+    expect(parked.later.map((entry) => entry.item.key)).toEqual([item.key]);
+    const day = dayOf(parked, sessions);
+    expect(flattenChats(day.chats).find((row) => row.key === FAILED_RUN.key)).toMatchObject({ failed: false, parked: true });
+    const { working, earlier } = splitDeskChats(day.chats);
+    expect(flattenChats([...working, ...earlier]).map((row) => row.key)).not.toContain(FAILED_RUN.key);
+  });
+});

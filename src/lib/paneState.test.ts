@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fleetActivity, fleetCounts, fleetWords, isSessionRunning, paneStateFor, sessionPaneState } from './paneState';
+import { fleetActivity, fleetCounts, fleetWords, isSessionLive, isSessionRunning, paneStateFor, sessionCounts, sessionPaneState } from './paneState';
 import type { Session } from '@/types';
 
 function session(overrides: Partial<Session> = {}): Session {
@@ -58,33 +58,72 @@ describe('fleetActivity', () => {
 });
 
 describe('fleetCounts', () => {
-  const a = session({ key: 'agent:a' });
-  const b = session({ key: 'agent:b' });
-  const c = session({ key: 'agent:c' });
+  const a = session({ key: 'agent:a:main' });
+  const b = session({ key: 'agent:b:main' });
+  const c = session({ key: 'agent:c:main' });
 
   it('counts a failed run as failed, not running, and keeps the others', () => {
     expect(fleetCounts({
       sessions: [a, b, c],
-      busyState: { 'agent:a': true, 'agent:b': true },
-      unreadSessions: { 'agent:a': true, 'agent:c': true },
-      agentStatus: { 'agent:a': { status: 'ERROR', since: 0 }, 'agent:b': { status: 'THINKING', since: 0 } },
+      busyState: { 'agent:a:main': true, 'agent:b:main': true },
+      unreadSessions: { 'agent:a:main': true, 'agent:c:main': true },
+      agentStatus: { 'agent:a:main': { status: 'ERROR', since: 0 }, 'agent:b:main': { status: 'THINKING', since: 0 } },
     })).toEqual({ total: 3, running: 1, waiting: 1, failed: 1 });
   });
 
+  it('counts agents, not sessions: every session of an agent counts once', () => {
+    const sessions = [
+      a,
+      session({ key: 'agent:a:subagent:x' }),
+      session({ key: 'agent:a:telegram:bot:direct:1' }),
+      session({ key: 'agent:a:cron:job' }),
+      b,
+      session({ key: 'agent:b:subagent:y' }),
+      c,
+    ];
+    expect(fleetCounts({ sessions })).toEqual({ total: 3, running: 0, waiting: 0, failed: 0 });
+    expect(fleetWords(fleetCounts({ sessions }))).toBe('3 agents, all quiet');
+    // Two of a's sessions working is one agent working.
+    expect(fleetCounts({ sessions, busyState: { 'agent:a:subagent:x': true, 'agent:a:main': true } }).running).toBe(1);
+  });
+
   it('counts the open session as working while it generates before the gateway says so', () => {
-    expect(fleetCounts({ sessions: [a], generating: true })).toEqual({ total: 1, running: 1, waiting: 0, failed: 0 });
+    expect(fleetCounts({ sessions: [a], generating: true, currentSessionKey: 'agent:a:main' })).toEqual({ total: 1, running: 1, waiting: 0, failed: 0 });
   });
 
   it('counts the generating open session beside another runner, and only once', () => {
-    const flags = { busyState: { 'agent:b': true } };
-    expect(fleetCounts({ sessions: [a, b], ...flags, generating: true, currentSessionKey: 'agent:a' }).running).toBe(2);
-    expect(fleetCounts({ sessions: [a, b], busyState: { 'agent:a': true, 'agent:b': true }, generating: true, currentSessionKey: 'agent:a' }).running).toBe(2);
-    expect(fleetCounts({ sessions: [a, b], ...flags, generating: true }).running).toBe(1);
+    const flags = { busyState: { 'agent:b:main': true } };
+    expect(fleetCounts({ sessions: [a, b], ...flags, generating: true, currentSessionKey: 'agent:a:main' }).running).toBe(2);
+    expect(fleetCounts({ sessions: [a, b], busyState: { 'agent:a:main': true, 'agent:b:main': true }, generating: true, currentSessionKey: 'agent:a:main' }).running).toBe(2);
   });
 
-  it('says it in words, failures last', () => {
-    expect(fleetWords({ total: 3, running: 1, waiting: 1, failed: 1 })).toBe('1 working, 1 waiting on you, 1 failed');
+  it('says it in words in the heading\'s urgency order: failing, waiting on you, working', () => {
+    expect(fleetWords({ total: 3, running: 1, waiting: 1, failed: 1 })).toBe('1 failing, 1 waiting on you, 1 working');
+    expect(fleetWords({ total: 3, running: 2, waiting: 1, failed: 0 })).toBe('1 waiting on you, 2 working');
     expect(fleetWords({ total: 2, running: 0, waiting: 0, failed: 0 })).toBe('2 agents, all quiet');
+  });
+});
+
+describe('sessionCounts', () => {
+  const a = session({ key: 'agent:a' });
+  const b = session({ key: 'agent:b' });
+
+  it('counts sessions for the status bar, the generating open session once', () => {
+    expect(sessionCounts({ sessions: [a, b], busyState: { 'agent:b': true } })).toEqual({ total: 2, running: 1, waiting: 0, failed: 0 });
+    expect(sessionCounts({ sessions: [a, b], busyState: { 'agent:b': true }, generating: true, currentSessionKey: 'agent:a' }).running).toBe(2);
+    expect(sessionCounts({ sessions: [a, b], busyState: { 'agent:b': true }, generating: true }).running).toBe(1);
+  });
+});
+
+describe('isSessionLive', () => {
+  it('lets a granular status decide, and reads the run fields without one', () => {
+    const s = session({ key: 'agent:a', state: 'running' } as Partial<Session>);
+    expect(isSessionLive(s, {}, { 'agent:a': { status: 'IDLE', since: 0 } })).toBe(false);
+    expect(isSessionLive(s, { 'agent:a': true }, { 'agent:a': { status: 'ERROR', since: 0 } })).toBe(false);
+    expect(isSessionLive(session({ key: 'agent:a' }), {}, { 'agent:a': { status: 'STREAMING', since: 0 } })).toBe(true);
+    expect(isSessionLive(session({ key: 'agent:a', hasActiveRun: true } as Partial<Session>))).toBe(true);
+    expect(isSessionLive(session({ key: 'agent:a', status: 'queued' } as Partial<Session>))).toBe(true);
+    expect(isSessionLive(session({ key: 'agent:a' }))).toBe(false);
   });
 });
 

@@ -1,0 +1,1418 @@
+/**
+ * Today: the operator's day so far, beside the Now board in the Attention view. A heading, one
+ * quiet line of facts that filter or jump to their rows, and a short model-written paragraph
+ * that leads with what waits and what failed; then the board's grid: Chats today in the wide
+ * column, and Failing and Done today in the rail.
+ *
+ * Today is a projection of the board (buildBoard), the same derivation Now reads: whose turn
+ * each chat is, what is failing and every count come from it, and so do the summaries.
+ *
+ * Chats today come by turn: waiting on the operator first, then working, then by recency, a
+ * family in its most urgent member's place. Each row says what it is about (the question its
+ * agent asked, or the first sentence of its "What happened", whole) and whose turn it is.
+ * Subagents sit under their parent; the runs that finished fine fold into one quiet line.
+ *
+ * Failing holds the board's failing lane, each with its main action. Done today is a timeline,
+ * strictly newest first: tasks (with the pull requests they merged) and cron failures that
+ * recovered, then every successful cron run folded into one quiet line. Finished rows keep a
+ * dark pane; the agent's hue is on its name only.
+ *
+ * Writes are the operator's own: Run now and Pause through Now's item actions, and Reply, Nudge
+ * or Ask into a session through the board's reply store. Sources fail on their own and are
+ * named. Open rows and the filter live while the view is mounted; open sections are remembered
+ * per browser. While any row is open the order is frozen (useStableOrder).
+ */
+
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { dayHeading, dayWord } from './dayHeading';
+import { ChevronRight } from 'lucide-react';
+import { Pane } from '@/components/ui/Pane';
+import type { KanbanTask } from '@/features/kanban/types';
+import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import { useAgentHues, nameHueStyle } from '@/lib/agentColors';
+import { timeAgo } from '@/lib/formatting';
+import { cn } from '@/lib/utils';
+import type { GranularAgentState, Session } from '@/types';
+import { formatClock, formatDayClock } from '../briefCopy';
+import { Clocked, DotRow, NewTag, SummaryShimmer } from '../textBits';
+import { ClampedText, WhatHappened } from '../AttentionCard';
+import { ActionButton, ActionError, ActionStrip } from '../AttentionActions';
+import { ReplyButton, ReplyField, ReplyPanel, type ReplyConfig } from '../AttentionReply';
+import { TEXT_BUTTON, variantClass } from '../actionStyles';
+import { openLabel } from '../itemPresentation';
+import { channelName } from '../sessionNames';
+import { useInlineReply } from '../useInlineReplies';
+import { useAttentionSummaries, type ThreadSummary } from '../useAttentionSummaries';
+import { gistShimmerWidth, summaryAwaited } from '../summaryShimmer';
+import { useItemActions, type AttentionActionsConfig } from '../useAttentionActions';
+import { useStableOrder } from '../useStableOrder';
+import type { AttentionItem, OpenTarget, SourceStatus } from '../types';
+import type { Board } from '../buildBoard';
+import {
+  buildDay,
+  dayFacts,
+  firstSentence,
+  flattenChats,
+  splitDeskChats,
+  type ChatRow,
+  type CronRunEntry,
+  type DayRow,
+  type DaySource,
+  type ReplyTarget,
+} from './buildDay';
+import { useDaySummary } from './useDaySummary';
+import { useTodaySections, type TodaySection } from './todaySections';
+
+const SOURCE_NAMES: Record<DaySource, string> = {
+  tasks: 'Tasks',
+  crons: 'Crons',
+  cronRuns: 'Cron runs',
+  sessions: 'Sessions',
+};
+const SECTION_SOURCES: Record<TodaySection, DaySource[]> = {
+  failing: [],
+  done: ['tasks', 'crons', 'cronRuns'],
+  chats: ['sessions'],
+  earlier: ['sessions'],
+};
+/** The summaries route answers this many keys per request. */
+export const MAX_SUMMARY_KEYS = 50;
+/** The paragraph is asked again this often while the view is open; cached answers are cheap. */
+const SUMMARY_REASK_MS = 5 * 60_000;
+
+/** Pane width, and the row gaps at the desk and on phones, for detail that lines up with titles. */
+const PANE_REM = 0.667;
+const GAP_REM = { desk: 0.625, phone: 0.75 };
+const TIME_REM = 2.75;
+/** About six lines of an open Done row's detail in the rail, where there is no layout to measure. */
+const DONE_DETAIL_CHARS = 200;
+
+export type TodayFilter = 'done' | 'merged' | null;
+
+/**
+ * Today's parts for the desk board, which lays them out among Now's sections: the day paragraph
+ * under the heading, Working and Earlier today in the work column, Done today in the rail.
+ */
+export interface TodayParts {
+  paragraph: ReactNode;
+  /** The summary answered with no paragraph and none is being written: nothing will fill its slot. */
+  noParagraph: boolean;
+  /** No paragraph yet and one is coming: `paragraph` is its shimmer. */
+  paragraphLoading: boolean;
+  working: ReactNode;
+  earlier: ReactNode;
+  done: ReactNode;
+  /** What Done today lists, so Since you looked does not list it again. */
+  doneTaskIds: ReadonlySet<string>;
+  doneCronIds: ReadonlySet<string>;
+}
+
+export interface TodayViewProps {
+  active: boolean;
+  /** The board's header row already shows the date and Refresh; Today then skips its own. */
+  hideHeading?: boolean;
+  compact: boolean;
+  now: number;
+  tasks: KanbanTask[];
+  crons: CronJob[];
+  sources: { tasks: SourceStatus; crons: SourceStatus; sessions: SourceStatus };
+  sessions: Session[];
+  agentStatus: Record<string, GranularAgentState>;
+  busyState: Record<string, boolean>;
+  /** The board both tabs read: each chat's turn, the failing lane. */
+  board: Board;
+  /** The counts Now's heading shows, so the facts say the same. */
+  counts: { failing: number; waiting: number };
+  /** Thread summaries for every chat today, from the board's one request. */
+  summaries: Record<string, ThreadSummary>;
+  /** The sessions that request asked for: only these may shimmer while their summary is written. */
+  askedSummaries?: ReadonlySet<string>;
+  /** Cron run history since midnight (or earlier), from the board's one read. */
+  cronRuns: { runs: Record<string, CronRunEntry[]>; status: SourceStatus };
+  /** Shows Now, where what waits on the operator is. */
+  onShowNow?: () => void;
+  agentNames: ReadonlyMap<string, string>;
+  replies: ReplyConfig;
+  /** Now's item actions; without them Run now refreshes the view when it lands. */
+  actions?: AttentionActionsConfig;
+  /** Set while the gateway is lost; the view's notice already says so. */
+  disconnectedSince: number | null;
+  onOpen: (target: OpenTarget) => void;
+  onRefresh: () => void;
+  /** Changes on every Refresh. */
+  refreshSignal: number;
+  /**
+   * Off when the board says unreadable sources in its one line under the heading: the sections
+   * then only say what is loading.
+   */
+  sourceNotes?: boolean;
+  /** Opens a section from outside (a jump, a facade cell); a new `n` opens it again. */
+  openSignal?: { section: TodaySection; n: number };
+  /** The desk board lays the parts out itself. */
+  render?: (parts: TodayParts) => ReactNode;
+}
+
+function joinWords(words: string[]): string {
+  if (words.length <= 1) return words[0] ?? '';
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+
+function ago(ts: number, now: number): string {
+  const age = timeAgo(ts, now);
+  return age === 'now' ? 'just now' : `${age} ago`;
+}
+
+function duration(ms: number): string {
+  if (ms < 1_000) return `${Math.round(ms)}ms`;
+  const seconds = Math.round(ms / 1_000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return seconds % 60 ? `${minutes}m ${seconds % 60}s` : `${minutes}m`;
+}
+
+/** Sources that keep the day from reading complete, in words. Empty on a normal day. */
+function gapSentences(sources: Record<DaySource, SourceStatus>, hidden: (source: DaySource) => boolean): string[] {
+  const all = Object.keys(SOURCE_NAMES) as DaySource[];
+  const errors = all.filter((source) => sources[source].state === 'error' && !hidden(source));
+  const out: string[] = [];
+  if (errors.length > 0) {
+    out.push(`${joinWords(errors.map((source) => SOURCE_NAMES[source]))} could not be read, so this day may be incomplete.`);
+  }
+  if (sources.tasks.state === 'off') out.push('Tasks are turned off, so done tasks and merged pull requests are not counted.');
+  return out;
+}
+
+export function TodayView({
+  active,
+  hideHeading = false,
+  compact,
+  now,
+  tasks,
+  crons,
+  sources,
+  sessions,
+  agentStatus,
+  busyState,
+  board,
+  counts,
+  summaries: boardSummaries,
+  askedSummaries,
+  cronRuns,
+  onShowNow,
+  agentNames,
+  replies,
+  actions,
+  disconnectedSince,
+  onOpen,
+  onRefresh,
+  refreshSignal,
+  sourceNotes = true,
+  openSignal,
+  render,
+}: TodayViewProps) {
+  const daySources = useMemo<Record<DaySource, SourceStatus>>(() => ({
+    tasks: sources.tasks,
+    crons: sources.crons,
+    cronRuns: cronRuns.status,
+    sessions: sources.sessions,
+  }), [sources.tasks, sources.crons, sources.sessions, cronRuns.status]);
+
+  const day = useMemo(() => buildDay({
+    now,
+    tasks,
+    crons,
+    cronRuns: cronRuns.runs,
+    sessions,
+    agentStatus,
+    busyState,
+    chatStates: board.chats,
+    failingItems: board.failingNow,
+    summaries: boardSummaries,
+    agentNames,
+    sources: daySources,
+  }), [now, tasks, crons, cronRuns.runs, sessions, agentStatus, busyState, board, boardSummaries, agentNames, daySources]);
+
+  // Without the cron list its runs cannot be asked; the Crons note speaks for both. A lost
+  // gateway is told by the view's own notice.
+  const gateHidden = (source: DaySource) => (
+    (source === 'cronRuns' && daySources.crons.state !== 'live')
+    || (source === 'sessions' && disconnectedSince !== null)
+  );
+  // The notes say nothing of a source the board's one line already names; an unreadable source
+  // still keeps a section from claiming it is empty.
+  const hiddenNote = (source: DaySource) => !sourceNotes || gateHidden(source);
+
+  const allChats = useMemo(() => flattenChats(day.chats), [day.chats]);
+  const agentIdsKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of [...day.failing, ...day.done, ...day.cronsOk]) if (row.agentId) ids.add(row.agentId);
+    for (const row of allChats) if (row.agentId) ids.add(row.agentId);
+    return [...ids].sort().join('|');
+  }, [day, allChats]);
+  const agentIds = useMemo(() => (agentIdsKey ? agentIdsKey.split('|') : []), [agentIdsKey]);
+  const { hueFor } = useAgentHues(agentIds);
+
+  // The paragraph is asked only once every source has answered, so a half-read day is never
+  // summarized as the whole day.
+  const allAnswered = (Object.keys(daySources) as DaySource[]).every((source) => daySources[source].state !== 'loading');
+  const missing = (Object.keys(daySources) as DaySource[])
+    .filter((source) => daySources[source].state === 'error')
+    .map((source) => SOURCE_NAMES[source].toLowerCase());
+  const facts = allAnswered ? dayFacts(day, missing, board.lanes.waiting, agentNames) : null;
+  const summary = useDaySummary({
+    active,
+    facts,
+    signal: `${refreshSignal}|${Math.floor(now / SUMMARY_REASK_MS)}`,
+  });
+
+  // Rows open in place; while any is open the order holds still.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const liveDoneEpoch = `live:${day.done.map((row) => row.key).join('|')}`;
+  const liveChatsEpoch = `live:${day.chats.map((row) => row.key).join('|')}`;
+  const [frozen, setFrozen] = useState<{ done: string; chats: string } | null>(null);
+  const presentKeys = useMemo(() => new Set([
+    ...[...day.failing, ...day.done, ...day.cronsOk].map((row) => `done:${row.key}`),
+    ...allChats.map((row) => `chat:${row.key}`),
+  ]), [day, allChats]);
+  // Only rows still in the day hold the order.
+  const openCount = [...expanded].filter((key) => presentKeys.has(key)).length;
+  const holding = openCount > 0 && frozen !== null;
+  const done = useStableOrder(day.done, holding ? frozen.done : liveDoneEpoch);
+  const chats = useStableOrder(day.chats, holding ? frozen.chats : liveChatsEpoch);
+
+  const setRowOpen = (key: string, open: boolean) => {
+    if (open === expanded.has(key)) return;
+    if (open && openCount === 0) setFrozen({ done: liveDoneEpoch, chats: liveChatsEpoch });
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+  const toggle = (key: string) => setRowOpen(key, !expanded.has(key));
+
+  const sections = useTodaySections(compact);
+  const openSection = sections.set;
+  const signalN = openSignal?.n;
+  const signalSection = openSignal?.section;
+  useEffect(() => {
+    if (signalN !== undefined && signalSection) openSection(signalSection, true);
+    // Only a new signal opens it; the operator may close it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signalN]);
+  const [okOpen, setOkOpen] = useState(false);
+  const [filter, setFilter] = useState<TodayFilter>(null);
+
+  // Which row a reply was sent from, per target session, so only that row shows it.
+  const [sentFrom, setSentFrom] = useState<Record<string, string>>({});
+  const markSent = (sessionKey: string, rowKey: string) => setSentFrom((prev) => ({ ...prev, [sessionKey]: rowKey }));
+
+  // Chats' summaries come with the board; an open task row's thread that is not a chat today
+  // is asked on its own.
+  const summaryKeys = useMemo(() => {
+    const keys: string[] = [];
+    for (const row of [...day.done, ...day.failing]) {
+      if (expanded.has(`done:${row.key}`) && row.sessionKey && !boardSummaries[row.sessionKey]) keys.push(row.sessionKey);
+    }
+    return [...new Set(keys)].slice(0, MAX_SUMMARY_KEYS);
+  }, [day.done, day.failing, expanded, boardSummaries]);
+  const repliesEnded = useSyncExternalStore(
+    replies.store.subscribe,
+    () => summaryKeys.map((key) => replies.store.get(key)?.endedAt ?? '').join('|'),
+  );
+  const openRowSummaries = useAttentionSummaries({
+    active,
+    sessionKeys: summaryKeys,
+    signal: `${refreshSignal}|${repliesEnded}`,
+  });
+  const threadSummaries = useMemo(() => ({ ...openRowSummaries, ...boardSummaries }), [openRowSummaries, boardSummaries]);
+  // A summary that was asked for (by the board, or here for an open row) and has no text yet.
+  const awaitingSummary = useCallback((key: string | undefined) => (
+    key ? summaryAwaited(threadSummaries[key], Boolean(askedSummaries?.has(key)) || summaryKeys.includes(key)) : false
+  ), [threadSummaries, askedSummaries, summaryKeys]);
+
+  // Run now and Pause go through Now's actions; alone, Today refreshes once one lands.
+  const kanbanEnabled = sources.tasks.state !== 'off';
+  const fallbackActions = useMemo<AttentionActionsConfig>(() => ({ kanbanEnabled, onDone: () => onRefresh() }), [kanbanEnabled, onRefresh]);
+  const itemActions = actions ?? fallbackActions;
+
+  // "today" from 04:00; before it the working day is still yesterday's, named by its weekday.
+  const word = dayWord(now);
+  const yet = word.lower === 'today' ? 'yet today' : `on ${word.title}`;
+  const gaps = sourceNotes ? gapSentences(daySources, hiddenNote) : [];
+  const rowProps: RowCommon = { compact, now, dayLower: word.lower, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions, awaitingSummary };
+
+  // Filters narrow Done to what a fact counts; Chats and Failing are never narrowed.
+  const shownDone = done.items.filter((row) => filter === null || (row.kind === 'task' && (filter === 'done' || (row.prs?.length ?? 0) > 0)));
+  const showOk = filter === null && day.cronsOk.length > 0;
+
+  const jump = (section: TodaySection) => {
+    sections.set(section, true);
+    // After the section renders open.
+    requestAnimationFrame(() => document.getElementById(`today-${section}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+  };
+  const applyFilter = (next: Exclude<TodayFilter, null>) => {
+    const value = filter === next ? null : next;
+    setFilter(value);
+    if (value) jump('done');
+  };
+
+  // The counts are the board's, as Now's heading shows them.
+  const { stats } = day;
+  // The heading's order (failing, waiting on you), then the day: chats and the runs under them,
+  // tasks done and pull requests merged.
+  type FactId = 'chats' | 'runs' | 'waiting' | 'failing' | Exclude<TodayFilter, null>;
+  const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+  const factItems: Array<{ id: FactId; n: number; word: string; tone?: 'error' | 'operator' }> = [
+    ...(counts.failing > 0 ? [{ id: 'failing' as const, n: counts.failing, word: 'failing', tone: 'error' as const }] : []),
+    ...(counts.waiting > 0 ? [{ id: 'waiting' as const, n: counts.waiting, word: 'waiting on you', tone: 'operator' as const }] : []),
+    { id: 'chats', n: stats.chats, word: plural(stats.chats, 'chat', 'chats') },
+    ...(stats.runs > 0 ? [{ id: 'runs' as const, n: stats.runs, word: plural(stats.runs, 'run', 'runs') }] : []),
+    { id: 'done', n: stats.done, word: plural(stats.done, 'task done', 'tasks done') },
+    ...(stats.merged > 0 ? [{ id: 'merged' as const, n: stats.merged, word: plural(stats.merged, 'PR merged', 'PRs merged') }] : []),
+  ];
+  const onFact = (id: FactId) => {
+    if (id === 'chats' || id === 'runs') jump('chats');
+    else if (id === 'failing') jump(id);
+    else if (id === 'waiting') onShowNow?.();
+    else applyFilter(id);
+  };
+
+  const clearFilter = filter && (
+    <button type="button" onClick={() => setFilter(null)} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
+      Show all
+    </button>
+  );
+
+  const chatsSection = (
+    <DaySection
+      id="today-chats"
+      title={`Chats ${word.lower}`}
+      count={stats.chats}
+      open={sections.open.chats}
+      onToggle={() => sections.toggle('chats')}
+      compact={compact}
+    >
+      <TodayNotes sources={daySources} relevant={SECTION_SOURCES.chats} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
+      {chats.items.length > 0 ? (
+        <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+          {chats.items.map((row) => (
+            <ChatRowView
+              key={row.key}
+              row={row}
+              depth={0}
+              newKeys={chats.newKeys}
+              expanded={expanded}
+              onToggle={toggle}
+              setOpen={setRowOpen}
+              summaries={threadSummaries}
+              {...rowProps}
+            />
+          ))}
+        </div>
+      ) : (
+        <Empty compact={compact} hidden={hasNotes(daySources, 'chats', gateHidden)}>{`No chats ${yet}.`}</Empty>
+      )}
+    </DaySection>
+  );
+
+  // The desk board: Failing and Waiting on you hold what fails or waits, so the chats split into
+  // Working and Earlier today without them.
+  const deskChats = useMemo(() => (render ? splitDeskChats(chats.items) : { working: [], earlier: [] }), [render, chats.items]);
+  const chatList = (rows: ChatRow[]) => (
+    <div className="flex flex-col gap-0.5">
+      {rows.map((row) => (
+        <ChatRowView
+          key={row.key}
+          row={row}
+          depth={0}
+          newKeys={chats.newKeys}
+          expanded={expanded}
+          onToggle={toggle}
+          setOpen={setRowOpen}
+          summaries={threadSummaries}
+          {...rowProps}
+        />
+      ))}
+    </div>
+  );
+  const workingSection = deskChats.working.length > 0 && (
+    <section id="today-working" aria-labelledby="today-working-title" className="flex min-w-0 scroll-mt-4 flex-col gap-2">
+      <div className="flex min-h-7 items-center gap-x-2 border-b border-border">
+        <h2 id="today-working-title" tabIndex={-1} className="m-0 text-[0.867rem] font-semibold text-foreground outline-none">Working</h2>
+        <span data-testid="today-working-count" className="font-mono text-[0.8rem] tabular text-muted-foreground">{deskChats.working.length}</span>
+      </div>
+      {chatList(deskChats.working)}
+    </section>
+  );
+  const earlierCount = flattenChats(deskChats.earlier).length;
+  const earlierSection = earlierCount > 0 && (
+    <DaySection
+      id="today-earlier"
+      title={`Earlier ${word.lower}`}
+      count={earlierCount}
+      open={sections.open.earlier}
+      onToggle={() => sections.toggle('earlier')}
+      compact={compact}
+    >
+      {chatList(deskChats.earlier)}
+    </DaySection>
+  );
+
+  // What is failing now, by the board: never under Done.
+  const failingSection = day.failing.length > 0 && (
+    <DaySection
+      id="today-failing"
+      title="Failing"
+      count={day.failing.length}
+      open={sections.open.failing}
+      onToggle={() => sections.toggle('failing')}
+      compact={compact}
+    >
+      <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+        {day.failing.map((row) => (
+          <FailingRow
+            key={row.key}
+            row={row}
+            item={row.item!}
+            open={expanded.has(`done:${row.key}`)}
+            onToggle={() => toggle(`done:${row.key}`)}
+            {...rowProps}
+          />
+        ))}
+      </div>
+    </DaySection>
+  );
+
+  const doneCount = day.done.length;
+  const nothingDone = doneCount === 0 && day.cronsOk.length === 0;
+  const doneSection = (
+    <DaySection
+      id="today-done"
+      title={`Done ${word.lower}`}
+      count={doneCount}
+      open={sections.open.done}
+      onToggle={() => sections.toggle('done')}
+      compact={compact}
+      trailing={filter ? clearFilter : null}
+    >
+      <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
+      {nothingDone ? (
+        <Empty compact={compact} hidden={hasNotes(daySources, 'done', gateHidden)}>{`Nothing has finished ${yet}.`}</Empty>
+      ) : (
+        <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+          {shownDone.map((row, index) => (
+            <DoneRowView
+              key={row.key}
+              row={row}
+              showTime={index === 0 || formatClock(shownDone[index - 1].at) !== formatClock(row.at)}
+              isNew={done.newKeys.has(row.key)}
+              open={expanded.has(`done:${row.key}`)}
+              onToggle={() => toggle(`done:${row.key}`)}
+              summary={row.sessionKey ? threadSummaries[row.sessionKey] : undefined}
+              {...rowProps}
+            />
+          ))}
+          {showOk && (
+            <CronsOk
+              rows={day.cronsOk}
+              runs={stats.cronOk}
+              partial={stats.cronPartial}
+              open={okOpen}
+              onToggle={() => setOkOpen((prev) => !prev)}
+              expanded={expanded}
+              onToggleRow={toggle}
+              common={rowProps}
+            />
+          )}
+          {filter !== null && shownDone.length === 0 && (
+            <Empty compact={compact} hidden={false}>
+              {filter === 'merged' ? `Nothing merged ${yet}.` : `No task done ${yet}.`}
+            </Empty>
+          )}
+        </div>
+      )}
+    </DaySection>
+  );
+
+  // While a new paragraph is written the last one stands in, muted and dated, so it reads as the
+  // previous reading rather than the day as it is now; it switches back in 120ms when ready. The
+  // time sits beside its last line, never inside the text, so it adds no line and nothing below
+  // moves when it comes and goes.
+  const asOf = (summary?.status === 'pending' || summary?.stale) && summary.text ? summary.updatedAt ?? null : undefined;
+  // No text yet, and one is coming: the day is still being read or its paragraph written.
+  const paragraphLoading = !summary?.text && (summary === undefined || summary.status === 'pending');
+  const paragraph = summary?.text ? (
+    <div className="flex flex-wrap items-baseline-last gap-x-4">
+      <p
+        data-testid="today-paragraph"
+        data-stale={asOf !== undefined || undefined}
+        className={cn(
+          'm-0 max-w-[72ch] animate-fade-in text-[1rem] leading-relaxed [text-wrap:pretty] transition-colors duration-[var(--switch-duration)] ease-[var(--switch-ease)]',
+          asOf !== undefined ? 'text-muted-foreground' : 'text-foreground',
+        )}
+      >
+        {summary.text}
+      </p>
+      {typeof asOf === 'number' && (
+        <span data-testid="today-paragraph-as-of" className="whitespace-nowrap font-mono text-[0.8rem] tabular text-muted-foreground">{`as of ${formatClock(asOf)}`}</span>
+      )}
+    </div>
+  ) : paragraphLoading ? (
+    // Until the first paragraph lands its lines shimmer at the reading measure, so it lands in place.
+    <div data-testid="today-paragraph-shimmer" className="w-full max-w-[72ch] text-[1rem] leading-relaxed">
+      <span className="sr-only" role="status">Summarizing the day...</span>
+      <SummaryShimmer widths={compact ? ['100%', '96%', '100%', '54%'] : ['100%', '97%', '61%']} />
+    </div>
+  ) : null;
+
+  if (render) {
+    const doneTaskIds = new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : [])));
+    const doneCronIds = new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : [])));
+    const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
+    return <>{render({ paragraph, noParagraph, paragraphLoading, working: workingSection, earlier: earlierSection, done: doneSection, doneTaskIds, doneCronIds })}</>;
+  }
+
+  return (
+    <div className={cn('flex w-full flex-col', compact ? 'gap-4 pb-8' : 'gap-6 pb-6')}>
+      <section aria-label="Today summary" className={cn('flex flex-col gap-1.5', compact && 'px-4')}>
+        {!hideHeading && (
+          <div className="flex items-start gap-3">
+            <h1 className="m-0 text-[1.2rem] font-semibold leading-tight text-foreground">
+              {dayHeading(now)}
+            </h1>
+            <span className="flex-1" />
+            <button type="button" onClick={onRefresh} className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!')}>
+              Refresh
+            </button>
+          </div>
+        )}
+        <p data-testid="today-facts" className="m-0 text-[0.867rem] text-muted-foreground">
+          <DotRow
+            items={factItems.map((fact) => ({
+              key: fact.id,
+              node: (
+                <button
+                  type="button"
+                  data-testid={`today-fact-${fact.id}`}
+                  aria-pressed={fact.id === 'done' || fact.id === 'merged' ? filter === fact.id : undefined}
+                  onClick={() => onFact(fact.id)}
+                  className={cn(
+                    TEXT_BUTTON,
+                    'decoration-transparent hover:decoration-operator',
+                    compact && 'inline-block min-h-[2.933rem] min-w-[2.933rem] leading-[2.933rem]',
+                    filter === fact.id && 'text-foreground decoration-foreground',
+                  )}
+                >
+                  <span className={cn('font-mono tabular', fact.tone === 'error' ? 'text-destructive' : fact.tone === 'operator' ? 'text-operator-text' : 'text-foreground')}>{fact.n}</span>
+                  {` ${fact.word}`}
+                </button>
+              ),
+            }))}
+          />
+        </p>
+        {paragraph}
+        {gaps.length > 0 && (
+          <p className="m-0 max-w-[90ch] text-[0.8rem] leading-normal text-muted-foreground">{gaps.join(' ')}</p>
+        )}
+      </section>
+
+      {/* The board's grid: Chats in the wide column, Done in the rail; one column on phones. */}
+      <div className={cn('attention-grid items-start', compact && 'gap-y-2!')}>
+        <div className="flex min-w-0 flex-col">{chatsSection}</div>
+        <div className={cn('flex min-w-0 flex-col', compact ? 'gap-2' : 'gap-6')}>
+          {failingSection}
+          {doneSection}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function hasNotes(sources: Record<DaySource, SourceStatus>, section: TodaySection, hidden: (source: DaySource) => boolean): boolean {
+  return SECTION_SOURCES[section].some((source) => {
+    const state = sources[source].state;
+    return state === 'loading' || (state === 'error' && !hidden(source)) || (section === 'done' && source === 'tasks' && state === 'off');
+  });
+}
+
+function DaySection({
+  id,
+  title,
+  count,
+  open,
+  onToggle,
+  compact,
+  trailing,
+  children,
+}: {
+  id: string;
+  title: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+  compact: boolean;
+  trailing?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section id={id} aria-labelledby={`${id}-title`} className="flex min-w-0 scroll-mt-4 flex-col gap-3">
+      <div className="flex items-center gap-3 border-b border-border">
+        <h2 className="m-0 min-w-0 flex-1 text-[0.867rem] font-semibold text-foreground">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={`${id}-body`}
+            onClick={onToggle}
+            className={cn(
+              'flex w-full cursor-pointer items-center gap-x-2 text-left hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+              compact ? 'min-h-[2.933rem] px-4' : 'min-h-7',
+            )}
+          >
+            <ChevronRight
+              size={14}
+              aria-hidden="true"
+              className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+            />
+            <span id={`${id}-title`}>{title}</span>
+            <span data-testid={`${id}-count`} className="font-mono text-[0.8rem] font-normal tabular text-muted-foreground">{count}</span>
+          </button>
+        </h2>
+        {trailing && <span className={cn('shrink-0', compact && 'pr-4')}>{trailing}</span>}
+      </div>
+      {open && <div id={`${id}-body`} className="flex min-w-0 flex-col gap-3">{children}</div>}
+    </section>
+  );
+}
+
+function Empty({ compact, hidden, children }: { compact: boolean; hidden: boolean; children: React.ReactNode }) {
+  if (hidden) return null;
+  return <p className={cn('m-0 text-[0.867rem] text-muted-foreground', compact && 'px-4')}>{children}</p>;
+}
+
+function TodayNotes({
+  sources,
+  relevant,
+  hidden,
+  compact,
+  onOpen,
+}: {
+  sources: Record<DaySource, SourceStatus>;
+  relevant: DaySource[];
+  hidden: (source: DaySource) => boolean;
+  compact: boolean;
+  onOpen: (target: OpenTarget) => void;
+}) {
+  const errors = relevant.filter((source) => sources[source].state === 'error' && !hidden(source));
+  const loading = relevant.filter((source) => sources[source].state === 'loading');
+  const off = relevant.includes('tasks') && sources.tasks.state === 'off' && !hidden('tasks');
+  if (errors.length === 0 && loading.length === 0 && !off) return null;
+  return (
+    <div className={cn('flex flex-col gap-1 text-[0.867rem] text-muted-foreground', compact && 'px-4')}>
+      {errors.map((source) => {
+        const error = sources[source].error?.trim();
+        const panel = source === 'tasks' ? 'tasks' : source === 'sessions' ? null : 'crons';
+        return (
+          <p key={source} className="m-0 flex flex-wrap items-center gap-x-2">
+            <span className="text-foreground">
+              {error ? `${SOURCE_NAMES[source]} could not be read (${error}).` : `${SOURCE_NAMES[source]} could not be read.`}
+            </span>
+            {panel && (
+              <button
+                type="button"
+                onClick={() => onOpen({ type: 'source', source: panel })}
+                className={variantClass('text', compact)}
+              >
+                {panel === 'crons' ? 'Open Crons' : 'Open Tasks'}
+              </button>
+            )}
+          </p>
+        );
+      })}
+      {loading.length > 0 && (
+        <p className="m-0">{`Loading ${joinWords(loading.map((source) => SOURCE_NAMES[source].toLowerCase()))}.`}</p>
+      )}
+      {off && <p className="m-0">Tasks are turned off.</p>}
+    </div>
+  );
+}
+
+// ── Rows ─────────────────────────────────────────────────────────────
+
+interface RowCommon {
+  compact: boolean;
+  now: number;
+  /** "today", or the working day's weekday before 04:00. */
+  dayLower: string;
+  replies: ReplyConfig;
+  onOpen: (target: OpenTarget) => void;
+  hueFor: (agentId: string) => string;
+  nameOf?: (sessionKey: string) => string | undefined;
+  onSent: (sessionKey: string, rowKey: string) => void;
+  sentFrom: Record<string, string>;
+  actions: AttentionActionsConfig;
+  /** The session's summary was asked for and has no text yet: its lines shimmer. */
+  awaitingSummary: (sessionKey: string | undefined) => boolean;
+}
+
+const ROW_BUTTON = 'flex min-w-0 flex-1 cursor-pointer items-start text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
+
+/** Left padding of a row's toggle, in rem: phones pad 16px, the desk 4px; nesting adds an indent. */
+function rowInset(compact: boolean, depth = 0): number {
+  return (compact ? 1 : 0.25) + depth * (compact ? 1.25 : 1.5);
+}
+
+/** Where the title starts, so an open row's detail lines up with it. */
+function titleInset(compact: boolean, { time, depth = 0 }: { time: boolean; depth?: number }): number {
+  const gap = compact ? GAP_REM.phone : GAP_REM.desk;
+  return rowInset(compact, depth) + (time ? TIME_REM + gap : 0) + PANE_REM + gap;
+}
+
+function rowButtonClass(compact: boolean) {
+  return cn(ROW_BUTTON, compact ? 'min-h-[60px] gap-3 py-2.5 pr-4' : 'min-h-[44px] gap-2.5 rounded-[3px] py-2 pr-1');
+}
+
+function Chevron({ open, compact }: { open: boolean; compact: boolean }) {
+  // The whole row opens on a phone, so the chevron gives its width back to the text.
+  if (compact) return null;
+  return (
+    <ChevronRight
+      size={16}
+      aria-hidden="true"
+      className={cn('mt-0.5 shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+    />
+  );
+}
+
+/** The time column: printed once when rows in a row share a minute. */
+function TimeCell({ at, show }: { at: number; show: boolean }) {
+  return (
+    <span className="w-[2.75rem] shrink-0 pt-px font-mono text-[0.8rem] tabular text-muted-foreground" aria-hidden={!show}>
+      {show ? formatClock(at) : ''}
+    </span>
+  );
+}
+
+function PaneSlot({ children }: { children: React.ReactNode }) {
+  // Lines the pane up with the first line of text.
+  return <span className="flex h-[1.3rem] shrink-0 items-center">{children}</span>;
+}
+
+/** The way to message from a row: Reply when it waits on the operator, Ask <parent> for an ended session, else Nudge. */
+function composerWords(target: ReplyTarget, waiting: boolean, name: string | undefined) {
+  if (target.ask) return { label: name ? `Ask ${name}` : 'Ask the parent', verb: 'Ask' };
+  return waiting ? { label: 'Reply', verb: 'Reply to' } : { label: 'Nudge', verb: 'Nudge' };
+}
+
+/**
+ * A row's message control. Closed, it is the Reply outline button on a row that waits on the
+ * operator (the same main action as Now) and muted text (Nudge, Ask) otherwise; open, the field.
+ */
+function Composer({
+  rowKey,
+  target,
+  waiting,
+  composing,
+  setComposing,
+  common,
+}: {
+  rowKey: string;
+  target: ReplyTarget;
+  waiting: boolean;
+  composing: boolean;
+  setComposing: (value: boolean) => void;
+  common: RowCommon;
+}) {
+  const { replies, compact, nameOf, onSent } = common;
+  const name = nameOf?.(target.sessionKey);
+  const words = composerWords(target, waiting, name);
+  if (composing) {
+    return (
+      <ReplyField
+        config={replies}
+        sessionKey={target.sessionKey}
+        name={name}
+        compact={compact}
+        context={target.context}
+        verb={words.verb}
+        onSent={() => onSent(target.sessionKey, rowKey)}
+        onClose={() => setComposing(false)}
+      />
+    );
+  }
+  if (waiting && !target.ask) {
+    return (
+      <button type="button" onClick={() => setComposing(true)} className={variantClass('outline', compact)}>
+        Reply
+      </button>
+    );
+  }
+  return (
+    <ReplyButton
+      config={replies}
+      sessionKey={target.sessionKey}
+      compact={compact}
+      label={words.label}
+      onClick={() => setComposing(true)}
+    />
+  );
+}
+
+/** The reply sent from this row, while it is the latest one for the target session. */
+function RowReply({ rowKey, target, common, hue, inset }: { rowKey: string; target?: ReplyTarget; common: RowCommon; hue?: string; inset: number }) {
+  const { replies, compact, onOpen, nameOf, sentFrom } = common;
+  const reply = useInlineReply(replies.store, target?.sessionKey, 'item');
+  if (!target || !reply || sentFrom[target.sessionKey] !== rowKey) return null;
+  return (
+    <div className={cn('pb-2', compact ? 'pr-4' : 'pr-1')} style={{ paddingLeft: `${inset}rem` }}>
+      <ReplyPanel
+        reply={reply}
+        name={nameOf?.(target.sessionKey)}
+        hue={hue}
+        compact={compact}
+        onOpen={onOpen}
+        onDismiss={() => replies.store.dismiss(reply.sessionKey)}
+      />
+    </div>
+  );
+}
+
+function OwnerName({ name, hue }: { name: string; hue?: string }) {
+  return (
+    <span className={cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>{name}</span>
+  );
+}
+
+function Detail({ inset, compact, children }: { inset: number; compact: boolean; children: React.ReactNode }) {
+  return (
+    <div
+      data-testid="today-row-detail"
+      className={cn('flex min-w-0 flex-col gap-2 pb-3 [overflow-wrap:anywhere]', compact ? 'pr-4' : 'pr-1')}
+      style={{ paddingLeft: `${inset}rem` }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A cron run's facts for an open cron row: its last output, how long it took, and the next run. */
+function CronFacts({ row, now }: { row: DayRow; now: number }) {
+  const cron = row.cron;
+  if (!cron) return null;
+  const latest = cron.latest;
+  const output = latest?.summary;
+  const line = [
+    latest ? `Last run ${formatDayClock(latest.at, now)}` : undefined,
+    latest?.durationMs !== undefined ? `took ${duration(latest.durationMs)}` : undefined,
+    cron.nextRun !== undefined ? `next ${formatDayClock(cron.nextRun, now)}` : cron.enabled ? undefined : 'paused',
+  ].filter(Boolean).join(' · ');
+  return (
+    <>
+      {cron.error && (cron.failing || cron.failedAt.length > 0) && (
+        <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{cron.error}</p>
+      )}
+      {output && <p data-testid="today-cron-output" className="m-0 max-w-[72ch] whitespace-pre-wrap text-[0.867rem] leading-relaxed text-foreground">{output}</p>}
+      {line && <p className="m-0 text-[0.8rem] text-muted-foreground"><Clocked text={line} /></p>}
+    </>
+  );
+}
+
+/**
+ * One failing item: the time it failed, a red pane, the title and what failed. Its main action
+ * (Run now, Retry) keeps its slot at the right whether the row is open or closed; open, the
+ * row shows the error whole and the other actions under it.
+ */
+function FailingRow({
+  row,
+  item,
+  open,
+  onToggle,
+  ...common
+}: RowCommon & { row: DayRow; item: AttentionItem; open: boolean; onToggle: () => void }) {
+  const { compact, now, onOpen, actions } = common;
+  const state = useItemActions(item, actions);
+  const primary = state.actions.primary;
+  const failures = row.cron?.failedAt.length ?? 0;
+  const sub = [
+    `Failed ${formatDayClock(row.at, now)}`,
+    failures > 1 ? `${failures} times ${common.dayLower}` : undefined,
+  ].filter(Boolean).join(' · ');
+  const target = item.open;
+  const openSource = target && (
+    <button type="button" onClick={() => onOpen(target)} className={variantClass('text', compact)}>{openLabel(item)}</button>
+  );
+  const error = item.detail.error;
+
+  return (
+    <div data-testid="today-failing" className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
+      <div className={cn('flex min-w-0 items-center gap-2', compact ? 'pr-4' : 'pr-1')}>
+        <button
+          type="button"
+          data-testid="today-row"
+          aria-expanded={open}
+          onClick={onToggle}
+          className={cn(rowButtonClass(compact), compact && 'pr-0')}
+          style={{ paddingLeft: `${rowInset(compact)}rem` }}
+        >
+          <TimeCell at={row.at} show />
+          <PaneSlot><Pane state="error" label="Failed" /></PaneSlot>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className={cn('min-w-0 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>{row.title}</span>
+            <span className={cn('min-w-0 text-destructive', compact ? 'text-[0.867rem]' : 'text-[0.8rem]')}><Clocked text={sub} /></span>
+          </span>
+          <Chevron open={open} compact={compact} />
+        </button>
+        {primary && <ActionButton state={state} action={primary} variant="outline" compact={compact} />}
+      </div>
+      {open && (
+        <Detail inset={titleInset(compact, { time: true })} compact={compact}>
+          {row.cron ? <CronFacts row={row} now={now} /> : error && (
+            <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{error}</p>
+          )}
+          <ActionStrip state={state} compact={compact} omitPrimary extra={openSource} />
+        </Detail>
+      )}
+      {!open && state.error && (
+        <div className="pb-2" style={{ paddingLeft: `${titleInset(compact, { time: true })}rem` }}>
+          <ActionError message={state.error} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The line under a finished row's title. */
+function doneSub(row: DayRow, now: number): string {
+  if (row.kind === 'task') {
+    const prs = row.prs ?? [];
+    return prs.length > 0 ? `merged ${prs.map((pr) => `#${pr.number}`).join(', ')}` : 'Task done';
+  }
+  const cron = row.cron;
+  if (!cron) return 'Cron ran';
+  const failed = cron.failedAt.map((at) => formatClock(at));
+  const failedWords = failed.length > 3 ? `${failed.length} times, last ${failed.at(-1)}` : joinWords(failed);
+  if (!cron.enabled) return `Failed ${failedWords}, now paused`;
+  if (cron.recoveredAt !== undefined) return `Failed ${failedWords}, recovered ${formatDayClock(cron.recoveredAt, now)}`;
+  return `Failed ${failedWords}, fine since`;
+}
+
+function DoneRowView({
+  row,
+  showTime,
+  isNew,
+  open,
+  onToggle,
+  summary,
+  ...common
+}: RowCommon & {
+  row: DayRow;
+  showTime: boolean;
+  isNew: boolean;
+  open: boolean;
+  onToggle: () => void;
+  summary?: ThreadSummary;
+}) {
+  const { compact, now, onOpen, hueFor, nameOf } = common;
+  const [composing, setComposing] = useState(false);
+  const hue = row.agentId ? hueFor(row.agentId) : undefined;
+  const ownerName = row.kind === 'task' && row.agentId ? nameOf?.(`agent:${row.agentId}:main`) ?? row.agentId : undefined;
+  const linkClass = variantClass('text', compact);
+  const rowKey = `done:${row.key}`;
+  const inset = titleInset(compact, { time: true });
+
+  return (
+    <div
+      data-agent={row.agentId}
+      data-at={row.at}
+      // Since you looked jumps here by the item it stands for.
+      data-jump={row.taskId ? `tasks:${row.taskId}` : row.cronId ? `crons:${row.cronId}` : undefined}
+      className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}
+    >
+      <button
+        type="button"
+        data-testid="today-row"
+        aria-expanded={open}
+        onClick={onToggle}
+        className={rowButtonClass(compact)}
+        style={{ paddingLeft: `${rowInset(compact)}rem` }}
+      >
+        <TimeCell at={row.at} show={showTime} />
+        {/* Finished work keeps a dark pane; the agent's hue is on its name. */}
+        <PaneSlot><Pane state="off" label="Finished" /></PaneSlot>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-start gap-2">
+            <span className={cn('min-w-0 flex-1 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>{row.title}</span>
+            {isNew && <NewTag />}
+          </span>
+          <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.867rem]' : 'text-[0.8rem]')}>
+            {ownerName && <><OwnerName name={ownerName} hue={hue} />{' · '}</>}
+            <Clocked text={doneSub(row, now)} />
+          </span>
+        </span>
+        <Chevron open={open} compact={compact} />
+      </button>
+      {open && (
+        <Detail inset={inset} compact={compact}>
+          {row.kind === 'cron' && <CronFacts row={row} now={now} />}
+          {/* Six lines in the rail at most; the rest opens in place. */}
+          {row.detail && (
+            <ClampedText text={row.detail} chars={DONE_DETAIL_CHARS} measure className="max-w-[72ch] text-[0.867rem] leading-relaxed text-foreground" />
+          )}
+          <WhatHappened summary={summary} awaiting={common.awaitingSummary(row.sessionKey)} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {(row.prs ?? []).filter((pr) => pr.href).map((pr) => (
+              <a key={pr.number} href={pr.href} target="_blank" rel="noopener noreferrer" className={cn(linkClass, 'inline-flex items-center')}>
+                {`Open PR #${pr.number}`}
+              </a>
+            ))}
+            {row.taskId && (
+              <button type="button" onClick={() => onOpen({ type: 'task', id: row.taskId! })} className={linkClass}>Open task</button>
+            )}
+            {row.cronId && (
+              <button type="button" onClick={() => onOpen({ type: 'cron', id: row.cronId! })} className={linkClass}>Open cron</button>
+            )}
+            {row.sessionKey && (
+              <button type="button" onClick={() => onOpen({ type: 'session', key: row.sessionKey! })} className={linkClass}>Open in chat</button>
+            )}
+            {row.target && !composing && (
+              <Composer rowKey={rowKey} target={row.target} waiting={false} composing={false} setComposing={setComposing} common={common} />
+            )}
+          </div>
+          {row.target && composing && (
+            // Keyed by who it goes to: when a run ends and the reply moves to its parent, an open
+            // draft clears rather than reaching an agent the operator was not addressing.
+            <Composer key={row.target.sessionKey} rowKey={rowKey} target={row.target} waiting={false} composing setComposing={setComposing} common={common} />
+          )}
+        </Detail>
+      )}
+      <RowReply rowKey={rowKey} target={row.target} common={common} hue={hue} inset={inset} />
+    </div>
+  );
+}
+
+/** Every successful cron run in one quiet line; it opens to a row per job. */
+function CronsOk({
+  rows,
+  runs,
+  partial,
+  open,
+  onToggle,
+  expanded,
+  onToggleRow,
+  common,
+}: {
+  rows: DayRow[];
+  runs: number;
+  partial: boolean;
+  open: boolean;
+  onToggle: () => void;
+  expanded: ReadonlySet<string>;
+  onToggleRow: (key: string) => void;
+  common: RowCommon;
+}) {
+  const { compact, now } = common;
+  const label = `${runs}${partial ? '+' : ''} cron ${runs === 1 && !partial ? 'run' : 'runs'} ok`;
+  return (
+    <div data-testid="today-crons-ok" className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className={cn(ROW_BUTTON, 'items-center text-[0.8rem] text-muted-foreground', compact ? 'min-h-[2.933rem] gap-3 pr-4' : 'min-h-7 gap-2.5 rounded-[3px] pr-1')}
+        style={{ paddingLeft: `${titleInset(compact, { time: true })}rem` }}
+      >
+        <span className="min-w-0 flex-1">{label}</span>
+        <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms]', open && 'rotate-90')} />
+      </button>
+      {open && rows.map((row, index) => {
+        const rowOpen = expanded.has(`done:${row.key}`);
+        const count = row.cron?.okRuns ?? 0;
+        return (
+          <div key={row.key} className="flex min-w-0 flex-col">
+            <button
+              type="button"
+              data-testid="today-cron-ok-row"
+              aria-expanded={rowOpen}
+              onClick={() => onToggleRow(`done:${row.key}`)}
+              className={rowButtonClass(compact)}
+              style={{ paddingLeft: `${rowInset(compact)}rem` }}
+            >
+              <TimeCell at={row.at} show={index === 0 || formatClock(rows[index - 1].at) !== formatClock(row.at)} />
+              <PaneSlot><Pane state="off" label="Ran fine" /></PaneSlot>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className={cn('min-w-0 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>{row.title}</span>
+                <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.867rem]' : 'text-[0.8rem]')}>
+                  {`${count}${row.cron?.partial ? '+' : ''} ${count === 1 && !row.cron?.partial ? 'run' : 'runs'} ok`}
+                </span>
+              </span>
+              <Chevron open={rowOpen} compact={compact} />
+            </button>
+            {rowOpen && (
+              <Detail inset={titleInset(compact, { time: true })} compact={compact}>
+                <CronFacts row={row} now={now} />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <button type="button" onClick={() => common.onOpen({ type: 'cron', id: row.cronId! })} className={variantClass('text', compact)}>Open cron</button>
+                </div>
+              </Detail>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function endWord(status: string): string {
+  switch (status) {
+    case 'timeout':
+      return 'Timed out';
+    case 'killed':
+      return 'Stopped';
+    case 'interrupted':
+      return 'Interrupted';
+    case 'failed':
+      return 'Failed';
+    default:
+      return 'Finished';
+  }
+}
+
+function ChatRowView({
+  row,
+  depth,
+  newKeys,
+  expanded,
+  onToggle,
+  setOpen,
+  summaries,
+  ...common
+}: RowCommon & {
+  row: ChatRow;
+  depth: number;
+  newKeys: ReadonlySet<string>;
+  expanded: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  setOpen: (key: string, open: boolean) => void;
+  summaries: Record<string, ThreadSummary>;
+}) {
+  const { compact, now, onOpen, hueFor } = common;
+  const [composing, setComposing] = useState(false);
+  const hue = row.agentId ? hueFor(row.agentId) : undefined;
+  const rowKey = `chat:${row.key}`;
+  const open = expanded.has(rowKey);
+  const summary = summaries[row.key];
+  // Whose turn it is comes from the board, the same answer Now gives.
+  const turn = row.turn;
+  const inset = titleInset(compact, { time: false, depth });
+
+  let pane: { state: 'operator' | 'live' | 'error' | 'off'; label: string };
+  if (turn === 'failing' || row.failed) pane = { state: 'error', label: 'Failed' };
+  else if (turn === 'working') pane = { state: 'live', label: 'Working' };
+  else if (turn === 'waiting') pane = { state: 'operator', label: 'Waiting on you' };
+  else pane = { state: 'off', label: row.ended ? 'Finished' : 'Idle' };
+
+  // A waiting chat says what it asks; any other says what it is about.
+  const gist = row.ask ?? (summary?.text ? firstSentence(summary.text) : undefined);
+  // Its summary is still being written: the gist's line shimmers where the sentence will land.
+  const awaiting = common.awaitingSummary(row.key);
+  // An ended subagent says how it ended; anything else says when it last moved.
+  const endLine = row.end ? `${endWord(row.end.status)} ${formatDayClock(row.end.at, now)}` : undefined;
+  // The desk prints the time beside the name; a phone says the age here instead, a Working chat
+  // too, so "Working" says whether it last moved seconds or hours ago.
+  const age = compact && !endLine ? ago(row.lastActivity, now) : undefined;
+  const meta = [row.needs ? `${row.needs} on Now` : undefined, endLine, age].filter(Boolean).join(' · ');
+  const waiting = turn === 'waiting';
+  const replyFirst = waiting && !row.target.ask;
+
+  const startReply = () => {
+    setOpen(rowKey, true);
+    setComposing(true);
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col">
+      <div
+        data-testid="today-chat-row"
+        data-agent={row.agentId}
+        data-at={row.lastActivity}
+        data-lane={turn ?? undefined}
+        className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}
+      >
+        <div className={cn('flex min-w-0 items-center gap-2', compact ? 'pr-4' : 'pr-1')}>
+          <button
+            type="button"
+            data-testid="today-chat"
+            aria-expanded={open}
+            onClick={() => onToggle(rowKey)}
+            className={cn(rowButtonClass(compact), compact && 'pr-0')}
+            style={{ paddingLeft: `${rowInset(compact, depth)}rem` }}
+          >
+            {/* Idle chats keep their family hue; finished runs go dark. */}
+            <PaneSlot><Pane state={pane.state} hue={pane.state === 'off' && !row.ended ? hue : undefined} label={pane.label} /></PaneSlot>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex min-w-0 items-baseline gap-x-2">
+                <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                  <span
+                    className={cn(
+                      'min-w-0',
+                      compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]',
+                      // A top-level chat is named for its agent: the names face, in its hue.
+                      row.topLevel ? cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground') : 'font-medium text-foreground',
+                    )}
+                    style={row.topLevel ? nameHueStyle(hue) : undefined}
+                  >
+                    {row.title}
+                  </span>
+                  {row.channel && !row.title.toLowerCase().includes(row.channel.toLowerCase()) && (
+                    <span className="text-[0.8rem] text-muted-foreground">{channelName(row.channel)}</span>
+                  )}
+                  {newKeys.has(row.key) && <NewTag />}
+                </span>
+                {/* A fixed right column for whose turn it is and when, so every row lines up. */}
+                <span className={cn('shrink-0 items-baseline', compact ? 'flex' : 'grid grid-cols-[7.5rem_4.5rem] justify-items-end')}>
+                  {(turn === 'waiting' || turn === 'working') ? (
+                    <span data-testid="today-turn" className={cn('text-[0.8rem]', waiting ? 'text-operator-text' : 'text-live-text')}>
+                      {waiting ? 'Waiting on you' : 'Working'}
+                    </span>
+                  ) : !compact && <span />}
+                  {/* Working rows say how long since they last moved; the rest, when. */}
+                  {!compact && (
+                    <span data-testid="today-chat-when" className="font-mono text-[0.8rem] tabular text-muted-foreground">
+                      {turn === 'working' || row.running ? ago(row.lastActivity, now) : formatClock(row.lastActivity)}
+                    </span>
+                  )}
+                </span>
+              </span>
+              {/* The first sentence of what happened, whole; the open row shows all of it. */}
+              {gist && !open && (
+                <span data-testid="today-gist" className={cn('min-w-0 animate-fade-in leading-snug text-foreground', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')}>
+                  {gist}
+                </span>
+              )}
+              {!gist && !open && row.end?.error && (
+                <span className="min-w-0 font-mono text-[0.8rem] text-destructive">{row.end.error}</span>
+              )}
+              {!gist && !open && !row.end?.error && awaiting && (
+                <SummaryShimmer className={cn('leading-snug', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')} widths={[gistShimmerWidth(row.key)]} />
+              )}
+              {meta && (
+                <span className="min-w-0 text-[0.8rem] text-muted-foreground">
+                  <Clocked text={meta} />
+                </span>
+              )}
+            </span>
+            <Chevron open={open} compact={compact} />
+          </button>
+        </div>
+        {/* Reply sits under the gist on the title's edge at the desk, full width on a phone, open or not. */}
+        {replyFirst && !(open && composing) && (
+          <div className={cn('pb-2', compact ? 'px-4' : 'pr-1')} style={compact ? undefined : { paddingLeft: `${inset}rem` }}>
+            <button type="button" onClick={startReply} className={cn(variantClass('outline', compact), compact && 'w-full')}>Reply</button>
+          </div>
+        )}
+        {open && (
+          <Detail inset={inset} compact={compact}>
+            {row.end?.error && <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{row.end.error}</p>}
+            {row.ask && (
+              <p data-testid="today-ask" className="m-0 max-w-[72ch] text-[0.933rem] leading-relaxed text-foreground">{row.ask}</p>
+            )}
+            <WhatHappened summary={summary} awaiting={awaiting} />
+            {composing ? (
+              <Composer key={row.target.sessionKey} rowKey={rowKey} target={row.target} waiting={waiting} composing setComposing={setComposing} common={common} />
+            ) : (
+              // Open in chat, then Nudge or Ask; Reply, when it leads, is in the row's slot.
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <button type="button" onClick={() => onOpen({ type: 'session', key: row.key })} className={variantClass('text', compact)}>
+                  Open in chat
+                </button>
+                {!replyFirst && <Composer rowKey={rowKey} target={row.target} waiting={false} composing={false} setComposing={setComposing} common={common} />}
+              </div>
+            )}
+          </Detail>
+        )}
+        <RowReply rowKey={rowKey} target={row.target} common={common} hue={hue} inset={inset} />
+      </div>
+      {row.children.map((child) => (
+        <ChatRowView
+          key={child.key}
+          row={child}
+          depth={depth + 1}
+          newKeys={newKeys}
+          expanded={expanded}
+          onToggle={onToggle}
+          setOpen={setOpen}
+          summaries={summaries}
+          {...common}
+        />
+      ))}
+      {row.finished.length > 0 && (
+        <FinishedRuns
+          row={row}
+          depth={depth + 1}
+          newKeys={newKeys}
+          expanded={expanded}
+          onToggle={onToggle}
+          setOpen={setOpen}
+          summaries={summaries}
+          {...common}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Runs under a chat that finished fine, as one quiet line ("3 runs finished 17:10") that opens to their rows. */
+function FinishedRuns({
+  row,
+  depth,
+  newKeys,
+  expanded,
+  onToggle,
+  setOpen,
+  summaries,
+  ...common
+}: RowCommon & {
+  row: ChatRow;
+  depth: number;
+  newKeys: ReadonlySet<string>;
+  expanded: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  setOpen: (key: string, open: boolean) => void;
+  summaries: Record<string, ThreadSummary>;
+}) {
+  const { compact } = common;
+  const lineKey = `runs:${row.key}`;
+  const open = expanded.has(lineKey);
+  const runs = row.finished;
+  const last = runs[0].end?.at ?? runs[0].lastActivity;
+  const label = `${runs.length} ${runs.length === 1 ? 'run' : 'runs'} finished ${formatClock(last)}`;
+  return (
+    <div data-testid="today-finished-runs" className={cn('flex min-w-0 flex-col', compact && 'border-b border-border')}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => onToggle(lineKey)}
+        className={cn(ROW_BUTTON, 'items-center text-[0.8rem] text-muted-foreground', compact ? 'min-h-[2.933rem] gap-3 pr-4' : 'min-h-7 gap-2.5 rounded-[3px] pr-1')}
+        style={{ paddingLeft: `${titleInset(compact, { time: false, depth })}rem` }}
+      >
+        <span className="min-w-0 flex-1"><Clocked text={label} /></span>
+        <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms]', open && 'rotate-90')} />
+      </button>
+      {open && runs.map((run) => (
+        <ChatRowView
+          key={run.key}
+          row={run}
+          depth={depth}
+          newKeys={newKeys}
+          expanded={expanded}
+          onToggle={onToggle}
+          setOpen={setOpen}
+          summaries={summaries}
+          {...common}
+        />
+      ))}
+    </div>
+  );
+}

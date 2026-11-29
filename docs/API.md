@@ -3491,7 +3491,7 @@ A transition on a request that is no longer ringing returns `409 { code: "not_ri
 
 ## Native app push
 
-Device registration for the Nerve Android app, which rings like a phone call when an agent calls (see [ANDROID-APP.md](./ANDROID-APP.md)). Native push is off unless `NERVE_NATIVE_PUSH=fcm`. All routes need the session cookie when auth is on; the app sends the cookie of its own WebView login.
+Device registration for the Nerve Android app, which rings like a phone call when an agent calls (see [ANDROID-APP.md](./ANDROID-APP.md)). Native push is off unless `NERVE_NATIVE_PUSH=fcm`. All routes need the session cookie when auth is on; the app sends the cookie of its own WebView login. With `NERVE_AUTH=false` they need nothing, and the app registers without a cookie. Agent calls (`POST /api/calls`) ring the registered phones, and the call's end stops them.
 
 Calls are pushed by the call-request notifier, not through an HTTP route: each registered device gets an FCM high-priority data message sealed with its own AES-256-GCM key, so Firebase sees no call details.
 

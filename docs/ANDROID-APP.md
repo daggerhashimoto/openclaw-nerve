@@ -92,6 +92,12 @@ A small Kotlin app with one `WebView` that loads the configured Nerve origin.
   (device registration, decline) send the same cookie, so there is one login
   and no extra secret. The cookie jar is separate from Chrome's; logging in
   to the Chrome PWA doesn't log in the app.
+- **Without auth.** With `NERVE_AUTH=false` there is no login and no cookie:
+  Nerve's auth middleware lets every `/api/*` request through, including
+  `/api/native/*` and the decline. The app doesn't wait for a cookie. It asks
+  Nerve, and only a `401` means "log in first". Logging in doesn't load a new
+  page (the web app swaps views), so after a `401` the app watches its cookie
+  jar for a few minutes and registers as soon as the session cookie appears.
 - **Bridge.** Native code can inject a listener for the Nerve origin only
   (`WebViewCompat.addWebMessageListener`), unlike `addJavascriptInterface`,
   which is exposed to every frame. v1 doesn't need any web changes; see
@@ -199,8 +205,16 @@ buttons and cellular-call interplay. Details:
 
 - The app starts `OngoingCallService` (type `microphone`, ongoing `CallStyle`
   notification with Hang up) when it grants the microphone to the page.
-- It stops the service when the app's own audio recording stops, observed with
-  `AudioManager.registerAudioRecordingCallback`, so it needs no web changes.
+- It stops the service when the app's own audio recording stops, so it needs
+  no web changes. On Android 11+ it watches the `RECORD_AUDIO` app-op for its
+  own package (`AppOpsManager.startWatchingActive`; without `WATCH_APPOPS`
+  Android reports only the caller's uid, and the WebView records under the
+  app's uid). `AudioManager` recording callbacks are not used: they list every
+  app's recordings, anonymised, so another app recording kept the call
+  "running". Android 10 has no per-app signal for a regular app, so there the
+  service ends with the WebView's own state: a page navigation (which tears
+  down WebRTC), Hang up, or the app closing.
+- A new page load always ends the call, on every Android version.
 - Hang up in the notification dispatches a `nerve-android:hangup` DOM event.
   If the page doesn't end the recording within a few seconds, the app reloads
   Nerve, which tears down WebRTC; the web call already closes its server
@@ -267,23 +281,22 @@ normal auth middleware, off unless `NERVE_NATIVE_PUSH=fcm`:
   nothing and returns `null` while native push is off.
 - `server/routes/native.ts`: the HTTP API.
 
-This branch is based on `master`, which doesn't have the call-request store
-yet, so nothing calls `registerNativeCallNotifier` here. Once the
-incoming-calls work (PR #467) is merged, wiring it in is one line in
-`server/routes/calls.ts`, next to the SSE notifier that file already
-registers:
+`server/routes/calls.ts` registers the notifier next to the SSE notifier it
+already registers:
 
 ```ts
-import { registerNativeCallNotifier } from '../lib/native-push/index.js';
-
-// After the SSE `addCallRequestNotifier({ ... })` block:
 registerNativeCallNotifier(addCallRequestNotifier);
 ```
 
-`NERVE_NATIVE_PUSH` is the feature flag. While it is unset, the call does
-nothing, so the wiring can merge before any Firebase project exists. The
-notifier only reads the request fields it needs (`id`, `agentId`, `reason`,
-`urgency`, `createdAt`, `ringUntil`, `state`, `endedAt`), so the store's
+`NERVE_NATIVE_PUSH` is the feature flag. While it is unset, the call registers
+nothing. When it is set, the server entry point resolves the settings at
+startup (`checkNativePushAtBoot`), so a broken Firebase setup is logged when
+Nerve starts, not at the first call. The service-account key is parsed with
+`crypto.createPrivateKey` (RSA only) and `token_uri` must be on
+`https://oauth2.googleapis.com/`, so a mangled key reads as misconfigured
+instead of enabled. The notifier only reads the request fields it needs
+(`id`, `agentId`, `reason`, `urgency`, `createdAt`, `ringUntil`, `state`,
+`endedAt`), so the store's
 `addCallRequestNotifier` fits as is and native-push doesn't import the store.
 `server/lib/native-push/index.test.ts` checks this against a copy of the
 store's notifier types. The store's `emit` already catches and logs
@@ -323,8 +336,23 @@ All routes need the operator session (cookie) when `NERVE_AUTH=true`.
 ```
 
 The phone uses `ringUntil` directly when its clock is within two minutes of
-`sentAt`, and `now + (ringUntil - sentAt)` otherwise, so clock skew neither
-cuts the ring short nor stretches it.
+`sentAt`, and `now + (ringUntil - sentAt)` otherwise. The ring never lasts more
+than two minutes from arrival. Worst cases, with the default 45-second ring:
+
+- **Clocks within two minutes.** The ring ends at Nerve's `ringUntil` read on
+  the phone's clock, so a phone clock that is off by `e` moves the end by `e`:
+  a slow clock rings up to `e` longer (Nerve has already marked the call
+  missed and sent `call-ended`, which stops it when it arrives), a fast clock
+  rings `e` shorter, and a clock more than about 44 seconds fast shows a missed
+  call instead of ringing. Phones with automatic date and time are off by far
+  less than a second.
+- **Fallback (clocks more than two minutes apart).** The ring lasts the full
+  ring window from arrival, so a push FCM delivered `d` seconds late rings `d`
+  seconds past Nerve's `ringUntil`. FCM drops the push once its TTL (the
+  remaining ring time) runs out, so `d` is below one ring window: at worst the
+  phone rings one full window (45 seconds by default, 120 at most) after Nerve
+  timed the call out, unless the `call-ended` push stops it sooner. Answering
+  then gets "no longer ringing".
 
 #### Configuration
 
@@ -389,8 +417,8 @@ cuts the ring short nor stretches it.
    NERVE_FCM_CLIENT_CONFIG=/home/<user>/.nerve/native/google-services.json
    ```
 
-6. Restart Nerve. The call-request store must also have the native notifier
-   wired in (see above) once both branches are merged.
+6. Restart Nerve. The startup log says `[native-push] FCM is on` or explains
+   what is wrong with the settings.
 
 ### Phone
 
@@ -398,7 +426,8 @@ cuts the ring short nor stretches it.
 2. Allow installs from the file manager or browser you use (Settings → Apps →
    Special app access → Install unknown apps), or use `adb install`.
 3. Install the APK, open **Nerve**, enter the Nerve URL
-   (`https://<node>.<tailnet>.ts.net`), and log in.
+   (`https://<node>.<tailnet>.ts.net`), and log in. With `NERVE_AUTH=false`
+   there is nothing to log in to; the app registers on the first page load.
 4. On the **Call setup** screen (opens on first run, and from the launcher
    icon's long-press menu), allow:
    - Notifications (Android 13+);
@@ -420,7 +449,10 @@ cuts the ring short nor stretches it.
 | Push arrives after `ringUntil` | No ring; a missed-call notification. |
 | Tailscale down on the phone | Rings; Answer shows a reachability error with "Open Tailscale"; Decline is local only. |
 | Session cookie expired | Push still rings (the FCM token stays registered); Answer lands on the Nerve login, and registration refresh reports "not signed in" on the setup screen. |
-| FCM token rotated | `onNewToken` re-registers; Nerve also drops tokens FCM rejects. |
+| FCM token rotated | `onNewToken` re-registers (unless the phone was unregistered); Nerve also drops tokens FCM rejects, but only while the device still holds the rejected token, so a re-registration that raced the failed send survives. |
+| Unregister on the setup screen | Remembered across restarts: page loads and token rotation don't register again, and the phone ignores call pushes. If Nerve couldn't be told, the app tells it again on the next page load. Only **Register** undoes it. |
+| Nerve URL changed | The app removes its device from the old server (best effort), makes a new payload key so the old server's pushes no longer open, and registers with the new one. |
+| Call ends while unlocking to answer | The answer link doesn't open; a short message says the call ended. |
 | Ringer silent or vibrate | Respected. |
 | Do Not Disturb | Silenced unless the channel may override DND. |
 | Full-screen intent denied | Heads-up call notification with Answer and Decline. |
@@ -442,4 +474,8 @@ real phone, check:
   earpiece versus speaker routing, the call continuing with the screen off;
 - Decline, cancel by the agent, server-side timeout, and a call answered on
   another device each stopping the ring;
+- the in-call notification going away a few seconds after the web call hangs
+  up (the `RECORD_AUDIO` app-op signal), also while another app records;
+- registration right after logging in (no page load), and with
+  `NERVE_AUTH=false`;
 - OEM battery managers (Samsung, Xiaomi, OnePlus) not delaying FCM.

@@ -19,12 +19,15 @@ app/src/main/java/io/github/daggerhashimoto/nerve/
   Prefs.kt                 app-private settings (backups off)
   push/NervePushService    FCM messages → CallRouter
   push/PushRegistrar       /api/native/config → start Firebase → /api/native/devices
+  push/RegistrationRules   throttle, opt-out and stale-origin decisions (unit-tested)
   push/PayloadCrypto       AES-256-GCM, mirrors server/lib/native-push/crypto.ts
   call/CallMessage         push payloads, mirrors server/lib/native-push/payload.ts
   call/CallRouter          dedupe, late-call handling, CallState
+  call/CallGuards          per-call checks before ringing, stopping and answering (unit-tested)
   call/IncomingCallService phoneCall foreground service: notification + Ringer
   call/IncomingCallActivity full-screen call screen (unlock to answer)
   call/OngoingCallService  microphone foreground service while the web call runs
+  call/AppRecordingWatcher this app's own microphone use (Android 11+ app-op)
   call/Ringer              looping ringtone + vibration, follows the ringer mode
 ```
 
@@ -71,16 +74,20 @@ installing the other.
 
 ## Install
 
-- With a cable: `adb install -r app-debug.apk`.
+- With a cable: `adb install -r app/build/outputs/apk/debug/app-debug.apk`
+  (from `android/`). `-r` keeps the app's data when the new build has the same
+  signature.
 - Without: copy the APK to the phone and open it; allow "Install unknown apps"
   for the file manager or browser when Android asks.
 
-Then open **Nerve**, enter the Nerve URL, log in, and finish **Call setup**
-(also in the launcher icon's long-press menu).
+Then open **Nerve**, enter the Nerve URL, log in (unless Nerve runs with
+`NERVE_AUTH=false`), and finish **Call setup** (also in the launcher icon's
+long-press menu).
 
 ## Tests
 
 `./gradlew testDebugUnitTest` runs JVM tests for the payload crypto (against the
 vector the server test seals, `app/src/test/resources/sealed-call-vector.json`),
-message parsing and origin handling. Ringing, the lock screen, FCM and the
+message parsing, origin handling, the registration rules (throttle, opt-out,
+stale origin) and the call guards (ended or mismatched calls). Ringing, the lock screen, FCM and the
 WebView call need a real phone; see the checklist in docs/ANDROID-APP.md.

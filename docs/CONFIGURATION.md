@@ -422,7 +422,7 @@ Rings the Nerve Android app like a phone call when an agent calls (see [ANDROID-
 | `NERVE_FCM_APP_ID`, `NERVE_FCM_API_KEY`, `NERVE_FCM_SENDER_ID` | *(empty)* | The same three values, instead of `NERVE_FCM_CLIENT_CONFIG` |
 | `NERVE_ANDROID_PACKAGE` | `io.github.daggerhashimoto.nerve` | Package name to pick from `google-services.json` |
 
-Registered phones are stored in `${NERVE_DATA_DIR:-~/.nerve}/native/devices.json` (mode `600`). A misconfiguration is logged once at the first request and reported by `GET /api/native/config`.
+Registered phones are stored in `${NERVE_DATA_DIR:-~/.nerve}/native/devices.json` (mode `600`). With `NERVE_NATIVE_PUSH` set, Nerve checks the settings at startup and logs a misconfiguration once (also reported by `GET /api/native/config`). Agent calls ring the registered phones; nothing is sent while the variable is unset.
 
 ```bash
 NERVE_NATIVE_PUSH=fcm

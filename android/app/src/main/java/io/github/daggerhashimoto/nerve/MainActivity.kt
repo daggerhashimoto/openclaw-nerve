@@ -37,6 +37,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import io.github.daggerhashimoto.nerve.call.AppRecordingWatcher
 import io.github.daggerhashimoto.nerve.call.OngoingCallService
+import io.github.daggerhashimoto.nerve.call.RecordingSignal
 import io.github.daggerhashimoto.nerve.push.PushRegistrar
 import io.github.daggerhashimoto.nerve.push.SignInWatch
 import java.util.UUID
@@ -78,14 +79,20 @@ class MainActivity : ComponentActivity() {
     private var pendingAudioRequest: PermissionRequest? = null
 
     // ── Call lifecycle (microphone foreground service) ───────────────
-    // Ends with this app's own recording (AppRecordingWatcher, Android 11+), and
-    // on every Android version when the page navigates, on Hang up, or when the
-    // activity closes: the WebView's own state, which is all Android 10 offers.
+    // Ends with this app's own recording (AppRecordingWatcher, Android 11+) once
+    // that signal has shown the app recording, and on every Android version when
+    // the page navigates, on Hang up, or when the activity closes: the WebView's
+    // own state. Without a usable signal (Android 10, or a phone that never
+    // reports it during the grace window) only the WebView's state ends it.
     private var inCall = false
-    private var sawRecording = false
-    private val endIfSilent = Runnable { if (recording.isRecording() != true) endCall() }
-    private val endIfNeverStarted = Runnable {
-        if (!sawRecording && recording.isRecording() == false) endCall()
+    private val signal = RecordingSignal()
+    private val recordingPoll = object : Runnable {
+        override fun run() {
+            if (!inCall || !signal.watching) return
+            signal.observe(recording.isRecording(), System.currentTimeMillis())
+            checkRecording()
+            if (inCall && signal.watching) handler.postDelayed(this, RecordingSignal.POLL_MS)
+        }
     }
     private val forceHangUp = Runnable {
         if (inCall) {
@@ -97,12 +104,20 @@ class MainActivity : ComponentActivity() {
     }
     private fun onRecordingChanged(active: Boolean) {
         if (!inCall) return
-        if (active) {
-            sawRecording = true
-            handler.removeCallbacks(endIfSilent)
-        } else if (sawRecording) {
-            handler.removeCallbacks(endIfSilent)
-            handler.postDelayed(endIfSilent, 4_000)
+        signal.observe(active, System.currentTimeMillis())
+        checkRecording()
+    }
+
+    private fun checkRecording() {
+        when (signal.decide(System.currentTimeMillis())) {
+            RecordingSignal.Decision.END_CALL -> endCall()
+            // No usable signal on this phone for this call: stop watching and
+            // leave the end to the WebView's own state.
+            RecordingSignal.Decision.STOP_WATCHING -> {
+                handler.removeCallbacks(recordingPoll)
+                recording.stop()
+            }
+            RecordingSignal.Decision.KEEP -> Unit
         }
     }
 
@@ -335,20 +350,22 @@ class MainActivity : ComponentActivity() {
     private fun startCall() {
         if (inCall) return
         inCall = true
-        sawRecording = false
-        recording.start()
+        signal.start(System.currentTimeMillis(), recording.supported)
         OngoingCallService.start(this)
-        // getUserMedia may be refused or abandoned after the grant. Without a
-        // per-app signal (Android 10) this can't be told, so the call ends with
-        // the page instead.
-        if (recording.supported) handler.postDelayed(endIfNeverStarted, 20_000)
+        // The signal ends the call only after it has shown the app recording; a
+        // phone that never reports it within the grace window falls back to the
+        // WebView's own state (see RecordingSignal).
+        if (signal.watching) {
+            recording.start()
+            handler.removeCallbacks(recordingPoll)
+            handler.postDelayed(recordingPoll, RecordingSignal.POLL_MS)
+        }
     }
 
     private fun endCall() {
         if (!inCall) return
         inCall = false
-        handler.removeCallbacks(endIfSilent)
-        handler.removeCallbacks(endIfNeverStarted)
+        handler.removeCallbacks(recordingPoll)
         handler.removeCallbacks(forceHangUp)
         recording.stop()
         OngoingCallService.stop(this)

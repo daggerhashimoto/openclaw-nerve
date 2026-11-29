@@ -667,6 +667,73 @@ describe('useIncomingCalls', () => {
       expect(result.current.missed).toEqual([]);
     });
 
+    it('keeps a dismissal the server confirmed when this window\'s dismiss request then fails', async () => {
+      let listCalls = 0;
+      let failDismiss: (error: Error) => void = () => undefined;
+      const log = scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') {
+          listCalls += 1;
+          return reply(200, listCalls === 1 ? { ...EMPTY, missed: [req({ state: 'missed' })], unseenMissed: 1 } : EMPTY);
+        }
+        if (path === `/api/calls/${ID}/dismiss`) {
+          return new Promise<Response>((_resolve, reject) => { failDismiss = reject; });
+        }
+        return reply(500, {});
+      });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+      await waitFor(() => expect(result.current.missed).toHaveLength(1));
+
+      let dismissing: Promise<void> = Promise.resolve();
+      act(() => {
+        dismissing = result.current.dismissMissed(ID);
+      });
+      await waitFor(() => expect(log.some((entry) => entry.path === `/api/calls/${ID}/dismiss`)).toBe(true));
+      expect(result.current.missed).toEqual([]);
+
+      // The server took the dismissal and said so on the stream; only the response was lost.
+      act(() => {
+        result.current.handleServerEvent({
+          event: 'call.updated',
+          data: { request: req({ state: 'missed', dismissedAt: 5, updatedAt: 5 }) },
+        });
+      });
+      await act(async () => {
+        failDismiss(new TypeError('network error'));
+        await dismissing;
+      });
+      expect(listCalls).toBe(2);
+      expect(result.current.missed).toEqual([]);
+
+      // A copy from before the dismissal, arriving late, must not put the call back.
+      act(() => {
+        result.current.handleServerEvent({ event: 'call.updated', data: { request: req({ state: 'missed' }) } });
+      });
+      expect(result.current.missed).toEqual([]);
+      warn.mockRestore();
+    });
+
+    it('keeps suppressing an older copy of a call this window dismissed successfully', async () => {
+      const log = scriptedFetch((method, path) => {
+        if (method === 'GET' && path === '/api/calls') {
+          return reply(200, { ...EMPTY, missed: [req({ state: 'missed' })], unseenMissed: 1 });
+        }
+        if (path === `/api/calls/${ID}/dismiss`) return reply(200, { request: req({ state: 'missed', dismissedAt: 5 }) });
+        return reply(500, {});
+      });
+      const { result } = renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+      await waitFor(() => expect(result.current.missed).toHaveLength(1));
+
+      await act(async () => {
+        await result.current.dismissMissed(ID);
+      });
+      expect(log.filter((entry) => entry.method === 'POST')).toHaveLength(1);
+      act(() => {
+        result.current.handleServerEvent({ event: 'call.updated', data: { request: req({ state: 'missed' }) } });
+      });
+      expect(result.current.missed).toEqual([]);
+    });
+
     it('drops a lookup of a vanished call when an event about it arrived first', async () => {
       let listCalls = 0;
       let releaseLookup: (response: Response) => void = () => undefined;
@@ -704,6 +771,123 @@ describe('useIncomingCalls', () => {
       });
       expect(result.current.incoming?.notice).toBe('Answered on another device');
       expect(result.current.incoming?.request.state).toBe('answered');
+    });
+
+    describe('when an update for another call overtakes a lookup', () => {
+      /** An update about a call that is not on the sheet. */
+      const unrelatedUpdate = (n: number) => ({
+        event: 'call.updated',
+        data: { request: req({ id: OTHER, state: 'missed', endedAt: 1, updatedAt: n }) },
+      });
+
+      it('asks again for a vanished call instead of leaving the sheet ringing', async () => {
+        let listCalls = 0;
+        let lookups = 0;
+        let releaseFirst: (response: Response) => void = () => undefined;
+        scriptedFetch((method, path) => {
+          if (method === 'GET' && path === '/api/calls') {
+            listCalls += 1;
+            return reply(200, listCalls === 1 ? { ...EMPTY, active: req() } : EMPTY);
+          }
+          if (method === 'GET' && path === `/api/calls/${ID}`) {
+            lookups += 1;
+            if (lookups === 1) return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+            return reply(200, { request: req({ state: 'answered', resolvedBy: 'op_someone-else' }) });
+          }
+          return reply(500, {});
+        });
+        const { result } = renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+        await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+        act(() => {
+          result.current.handleServerEvent({ event: 'connected', data: {} });
+        });
+        await waitFor(() => expect(lookups).toBe(1));
+        act(() => {
+          result.current.handleServerEvent(unrelatedUpdate(2));
+        });
+        await act(async () => {
+          releaseFirst(reply(200, { request: req() }));
+        });
+
+        await waitFor(() => expect(result.current.incoming?.notice).toBe('Answered on another device'));
+        expect(lookups).toBe(2);
+      });
+
+      it('asks again after a lost answer and opens the call this window answered', async () => {
+        let clientId = '';
+        let lookups = 0;
+        let releaseFirst: (response: Response) => void = () => undefined;
+        scriptedFetch((method, path, body) => {
+          if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req() });
+          if (path === `/api/calls/${ID}/answer`) {
+            clientId = (body as { clientId: string }).clientId;
+            throw new TypeError('network error');
+          }
+          if (method === 'GET' && path === `/api/calls/${ID}`) {
+            lookups += 1;
+            if (lookups === 1) return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+            return reply(200, { request: req({ state: 'answered', resolvedBy: clientId }) });
+          }
+          return reply(500, {});
+        });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const onAnswered = vi.fn();
+        const { result } = renderHook(() => useIncomingCalls({ onAnswered }));
+        await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+        let answering: Promise<void> = Promise.resolve();
+        act(() => {
+          answering = result.current.answer(ID);
+        });
+        await waitFor(() => expect(lookups).toBe(1));
+        act(() => {
+          result.current.handleServerEvent(unrelatedUpdate(2));
+        });
+        await act(async () => {
+          releaseFirst(reply(200, { request: req() }));
+          await answering;
+        });
+
+        expect(lookups).toBe(2);
+        expect(onAnswered).toHaveBeenCalledTimes(1);
+        expect(onAnswered).toHaveBeenCalledWith(expect.objectContaining({ id: ID, state: 'answered' }));
+        expect(result.current.incoming).toBeNull();
+        warn.mockRestore();
+      });
+
+      it('gives up after a bounded number of tries, and a lost answer can be retried', async () => {
+        let lookups = 0;
+        const hookRef: { current: ReturnType<typeof useIncomingCalls> | null } = { current: null };
+        scriptedFetch((method, path) => {
+          if (method === 'GET' && path === '/api/calls') return reply(200, { ...EMPTY, active: req() });
+          if (path === `/api/calls/${ID}/answer`) throw new TypeError('network error');
+          if (method === 'GET' && path === `/api/calls/${ID}`) {
+            lookups += 1;
+            // Something else changes while every lookup is out.
+            act(() => {
+              hookRef.current?.handleServerEvent(unrelatedUpdate(lookups + 1));
+            });
+            return reply(200, { request: req() });
+          }
+          return reply(500, {});
+        });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { result } = renderHook(() => {
+          const value = useIncomingCalls({ onAnswered: vi.fn() });
+          hookRef.current = value;
+          return value;
+        });
+        await waitFor(() => expect(result.current.incoming).not.toBeNull());
+
+        await act(async () => {
+          await result.current.answer(ID);
+        });
+        // The first lookup and two more, then the sheet is handed back for another try.
+        expect(lookups).toBe(3);
+        expect(result.current.incoming).toMatchObject({ pending: null, notice: null, request: { state: 'ringing' } });
+        warn.mockRestore();
+      });
     });
 
     it('does not let an older list overwrite a newer empty one', async () => {
@@ -785,6 +969,56 @@ describe('useIncomingCalls', () => {
         const total = REFRESH_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0);
         await flush(total * 2);
         expect(listCalls).toBe(1 + REFRESH_RETRY_DELAYS_MS.length);
+        warn.mockRestore();
+      });
+
+      /** Two loads in flight at once (the first load and a reconnect's), both about to fail. */
+      function twoFailingLoads() {
+        const rejects: Array<(error: Error) => void> = [];
+        const log = scriptedFetch(() => new Promise<Response>((_resolve, reject) => { rejects.push(reject); }));
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const lists = () => log.filter((entry) => entry.method === 'GET' && entry.path === '/api/calls').length;
+        const failBoth = () => act(async () => {
+          for (const reject of rejects) reject(new TypeError('network error'));
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        return { lists, failBoth, warn };
+      }
+
+      it('leaves no orphaned retry behind when two loads fail together and the hook unmounts', async () => {
+        const { lists, failBoth, warn } = twoFailingLoads();
+        const { result, unmount } = renderHook(() => useIncomingCalls({ onAnswered: vi.fn() }));
+        await flush(0);
+        act(() => {
+          result.current.handleServerEvent({ event: 'connected', data: {} });
+        });
+        await flush(0);
+        expect(lists()).toBe(2);
+
+        await failBoth();
+        unmount();
+        await flush(REFRESH_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0));
+        expect(lists()).toBe(2);
+        warn.mockRestore();
+      });
+
+      it('does not load again once the hook is switched off while a retry is waiting', async () => {
+        const { lists, failBoth, warn } = twoFailingLoads();
+        const { result, rerender } = renderHook(
+          ({ enabled }) => useIncomingCalls({ onAnswered: vi.fn(), enabled }),
+          { initialProps: { enabled: true } },
+        );
+        await flush(0);
+        act(() => {
+          result.current.handleServerEvent({ event: 'connected', data: {} });
+        });
+        await flush(0);
+        expect(lists()).toBe(2);
+
+        await failBoth();
+        rerender({ enabled: false });
+        await flush(REFRESH_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0));
+        expect(lists()).toBe(2);
         warn.mockRestore();
       });
 

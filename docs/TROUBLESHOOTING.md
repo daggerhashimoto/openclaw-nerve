@@ -307,7 +307,7 @@ Then reload the page.
 | `unknown method: ...` | The gateway does not offer the cron RPC methods; upgrade OpenClaw |
 | A pairing or scope error | Approve Nerve's device (see above) |
 
-**Run now** on an isolated agent-turn job starts it through the gateway's `sessions_spawn` HTTP tool instead. If that fails with a gateway tool error (for example `Gateway tool invoke failed: ...`), add `sessions_spawn` to `gateway.tools.allow` on the gateway and restart it. On the gateway machine, re-running `npm run setup` adds it.
+**Run now** uses the same connection (`cron.run`), so it fails with the errors above. When a run of the job is still in progress, the gateway skips the request and the tab says the job is already running.
 
 The server log has the details under `[crons]` and `[gateway-rpc]`.
 

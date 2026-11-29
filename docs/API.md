@@ -1666,7 +1666,7 @@ When the write went through the gateway, the response is `{ "ok": true, "remoteW
 
 ## Cron jobs
 
-Cron routes go through the gateway's `cron.*` RPC methods (`cron.list`, `cron.get`, `cron.add`, `cron.update`, `cron.remove`, `cron.run`, `cron.runs`) over Nerve's persistent gateway WebSocket. The only exception is a manual run of an isolated agent-turn job, which starts a session with the gateway's `sessions_spawn` tool over HTTP (see `POST /api/crons/:id/run`). Job objects and gateway results are passed through as the gateway returns them; Nerve validates only the request fields listed below.
+Cron routes go through the gateway's `cron.*` RPC methods (`cron.list`, `cron.get`, `cron.add`, `cron.update`, `cron.remove`, `cron.run`, `cron.runs`) over Nerve's persistent gateway WebSocket. Job objects and gateway results are passed through as the gateway returns them; Nerve validates only the request fields listed below.
 
 **Rate limit:** General (60/min) on all endpoints.
 
@@ -1674,7 +1674,7 @@ Cron routes go through the gateway's `cron.*` RPC methods (`cron.list`, `cron.ge
 
 ### `GET /api/crons`
 
-Lists all cron jobs, including disabled ones. The gateway returns at most 200 jobs per page; Nerve follows the pages (up to 50) and returns them as one list. For jobs with a manual run newer than the gateway's `state.lastRunAtMs`, Nerve raises that timestamp.
+Lists all cron jobs, including disabled ones. The gateway returns at most 200 jobs per page; Nerve follows the pages (up to 50) and returns them as one list. For jobs with an entry in the old manual-run ledger (see `GET /api/crons/:id/runs`) newer than the gateway's `state.lastRunAtMs`, Nerve raises that timestamp.
 
 **Response:**
 
@@ -1772,8 +1772,7 @@ If the body is missing or not valid JSON, `enabled` defaults to `true`. A broken
 
 Triggers immediate execution of a cron job. Timeout: 60 seconds.
 
-- For an isolated job (`sessionTarget: "isolated"`) with an `agentTurn` payload and a non-empty message, Nerve starts the run itself with `sessions_spawn` (`mode: "run"`, the job's model, thinking level and agent, label `Cron · <name> · HH:MM`). The run shows up as its own session, and Nerve records it in `~/.openclaw/cron/nerve-manual-runs/<jobId>.jsonl` so it appears in the run history. `result` is the `sessions_spawn` tool result. Writing the history entry is best effort: if the history file cannot be written, Nerve logs a warning and still returns success, so a run that is missing from the history may still have started.
-- Any other job is run with `cron.run` in `force` mode.
+Every job is run with `cron.run` in `force` mode, so the gateway scheduler runs it exactly as a timer run: with the job's own agent, tools, timeout and run history. The gateway answers as soon as the run is enqueued, not when it finishes, and `result` is that acknowledgement (it includes the `runId`). Read the outcome from the run history.
 
 **Response:**
 
@@ -1783,7 +1782,7 @@ Triggers immediate execution of a cron job. Timeout: 60 seconds.
 
 ### `GET /api/crons/:id/runs`
 
-Returns the last 10 run history entries, newest first, merged from the gateway's `cron.runs` and Nerve's own manual-run records. If the gateway cannot return runs, only the manual entries are shown.
+Returns the last 10 run history entries, newest first, merged from the gateway's `cron.runs` and the manual-run records that earlier Nerve versions wrote to `~/.openclaw/cron/nerve-manual-runs/<jobId>.jsonl` (when a run was started as a spawned session). Nerve no longer writes those records, because manual runs now appear in the gateway's own history, but it still shows the existing ones. If the gateway cannot return runs, only the old records are shown.
 
 **Response:**
 

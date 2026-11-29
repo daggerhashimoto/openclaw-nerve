@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - An agent's voice in a call no longer goes silent on Android when media volume is at zero, and the volume keys now change it: UI sounds stay off the shared low-latency output, so the call keeps its own voice-call audio
 - Calls show the agent's name (Kim), not its session label (Kim (main)), on the call screen, the incoming-call sheet, missed calls and the Android ring screen, which now uses the Gateway's agent names
+- The Crons tab's Run button runs the job through the gateway scheduler (`cron.run`) for every job, as a timer run would. For isolated agent-turn jobs it used to spawn a subagent of Nerve's HTTP caller instead, which had no `exec` and ignored the job's `toolsAllow`, timeout and run history, so a job that needs a shell did nothing. Nerve no longer writes the manual-run ledger; entries from earlier runs still show in the run history. With this change the Run button no longer needs `sessions_spawn` in `gateway.tools.allow` (Kanban's unassigned tasks still do)
+- Saving a cron job in the edit dialog no longer moves it to the main agent or re-enables it. The dialog keeps the job's own `sessionKey`, `agentId` and enabled state, and the "How it runs" text names the job's agent. A new job still targets the main agent
 - The effort picker lists the thinking levels the session's model actually supports, read from `sessions.list` (`thinkingLevels`), so harness levels such as `max` and `ultra` are offered and preserved instead of being dropped against a fixed five-level list
 
 ## [1.6.0] - 2026-11-23

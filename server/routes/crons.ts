@@ -12,9 +12,12 @@
  * Cron management goes through the gateway's cron.* RPC methods over the
  * persistent WebSocket. The `cron` tool behind POST /tools/invoke needs a
  * trusted agent-run identity that plain HTTP callers cannot supply, so it
- * fails with "trusted operational run instance required". Only
- * sessions_spawn (manual runs of isolated agent-turn jobs) still uses the
- * HTTP tool path.
+ * fails with "trusted operational run instance required".
+ *
+ * Run goes through cron.run for every job. The gateway enqueues the run and
+ * executes it in the job's own scheduled context (its tools, timeout, agent
+ * and run history), exactly like a timer run. cron.run answers once the run
+ * is enqueued unless waitTimeoutMs is passed, which Nerve never does.
  */
 
 import { Hono } from 'hono';
@@ -22,7 +25,6 @@ import fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { config } from '../lib/config.js';
-import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 
@@ -88,22 +90,20 @@ function legacyFlatFieldsError(fields: Record<string, unknown>): string | null {
 const app = new Hono();
 
 const GATEWAY_RUN_TIMEOUT_MS = 60_000;
+
+/** A cron.run answer that declined to start a run: { ok: true, ran: false, reason }. */
+function isSkippedCronRun(result: unknown): result is { ran: false; reason?: unknown } {
+  return typeof result === 'object' && result !== null && (result as { ran?: unknown }).ran === false;
+}
 const CRON_LIST_PAGE_LIMIT = 200;
 const CRON_LIST_MAX_PAGES = 50;
+/**
+ * Runs that earlier Nerve versions started as a spawned child session are
+ * recorded in this ledger. The gateway has no history for them, so keep
+ * reading the files, but nothing writes to them any more: manual runs now go
+ * through cron.run and land in the gateway's own run history.
+ */
 const MANUAL_CRON_RUNS_DIR = join(config.home, '.openclaw', 'cron', 'nerve-manual-runs');
-
-interface ManualCronRunEntry {
-  ts: number;
-  jobId: string;
-  action: 'spawned';
-  status: 'ok';
-  summary: string;
-  runAtMs: number;
-  nextRunAtMs?: number;
-  childSessionKey?: string;
-  runId?: string;
-  manual: true;
-}
 
 function getCronJobsFromResult(result: unknown): Record<string, unknown>[] {
   const r = result as { jobs?: unknown; details?: { jobs?: unknown } };
@@ -123,11 +123,6 @@ function getCronRunEntriesFromResult(result: unknown): Record<string, unknown>[]
 
 function getManualCronRunsFilePath(jobId: string): string {
   return join(MANUAL_CRON_RUNS_DIR, `${jobId}.jsonl`);
-}
-
-async function appendManualCronRunEntry(jobId: string, entry: ManualCronRunEntry): Promise<void> {
-  await fs.mkdir(MANUAL_CRON_RUNS_DIR, { recursive: true });
-  await fs.appendFile(getManualCronRunsFilePath(jobId), `${JSON.stringify(entry)}\n`, 'utf8');
 }
 
 async function readManualCronRunEntries(jobId: string): Promise<Record<string, unknown>[]> {
@@ -250,17 +245,6 @@ async function listAllCronJobs(timeoutMs?: number): Promise<{ result: unknown; j
   return { result: pages > 1 ? { ...(first as object), hasMore: false, nextOffset: null } : first, jobs };
 }
 
-/** Look up one job. Gateways without cron.get fall back to the full list. */
-async function getCronJob(id: string): Promise<Record<string, unknown> | undefined> {
-  try {
-    return await gatewayRpcCall('cron.get', { id }, GATEWAY_RUN_TIMEOUT_MS) as Record<string, unknown>;
-  } catch (err) {
-    if ((err as Error).message !== 'unknown method: cron.get') throw err;
-    const { jobs } = await listAllCronJobs(GATEWAY_RUN_TIMEOUT_MS);
-    return jobs.find((entry) => (entry.id || entry.jobId) === id);
-  }
-}
-
 function deriveAgentIdFromSessionKey(sessionKey?: string): string | undefined {
   if (!sessionKey) return undefined;
   const match = sessionKey.match(/^agent:([^:]+):/);
@@ -271,22 +255,6 @@ function normalizeCronTarget<T extends { sessionKey?: string; agentId?: string }
   const agentId = deriveAgentIdFromSessionKey(job.sessionKey);
   if (!agentId) return job;
   return { ...job, agentId };
-}
-
-function isIsolatedAgentTurnCron(job: Record<string, unknown>): boolean {
-  const payload = (job.payload || {}) as Record<string, unknown>;
-  return job.sessionTarget === 'isolated'
-    && payload.kind === 'agentTurn'
-    && typeof payload.message === 'string'
-    && payload.message.trim().length > 0;
-}
-
-function buildCronSpawnLabel(job: Record<string, unknown>): string {
-  const base = typeof job.name === 'string' && job.name.trim()
-    ? job.name.trim()
-    : `cron ${String(job.id || job.jobId || '').slice(0, 8)}`;
-  const stamp = new Date().toISOString().slice(11, 16);
-  return `Cron · ${base} · ${stamp}`;
 }
 
 app.get('/api/crons', rateLimitGeneral, async (c) => {
@@ -372,50 +340,17 @@ app.post('/api/crons/:id/toggle', rateLimitGeneral, async (c) => {
 app.post('/api/crons/:id/run', rateLimitGeneral, async (c) => {
   const id = c.req.param('id');
   try {
-    const job = await getCronJob(id);
-
-    if (job && isIsolatedAgentTurnCron(job)) {
-      const payload = job.payload as Record<string, unknown>;
-      const runAtMs = Date.now();
-      const spawnArgs: Record<string, unknown> = {
-        task: String(payload.message || '').trim(),
-        mode: 'run',
-        label: buildCronSpawnLabel(job),
-      };
-      if (typeof payload.model === 'string' && payload.model.trim()) {
-        spawnArgs.model = payload.model.trim();
-      }
-      if (typeof payload.thinking === 'string' && payload.thinking.trim()) {
-        spawnArgs.thinking = payload.thinking.trim();
-      }
-      if (typeof job.agentId === 'string' && job.agentId.trim()) {
-        spawnArgs.agentId = job.agentId.trim();
-      }
-
-      const result = await invokeGatewayTool('sessions_spawn', spawnArgs, GATEWAY_RUN_TIMEOUT_MS);
-      const details = (result as { details?: Record<string, unknown> })?.details ?? {};
-      try {
-        await appendManualCronRunEntry(id, {
-          ts: runAtMs,
-          jobId: id,
-          action: 'spawned',
-          status: 'ok',
-          summary: 'Manual run started in a separate cron session.',
-          runAtMs,
-          nextRunAtMs: typeof (job.state as Record<string, unknown> | undefined)?.nextRunAtMs === 'number'
-            ? (job.state as Record<string, unknown>).nextRunAtMs as number
-            : undefined,
-          childSessionKey: typeof details.childSessionKey === 'string' ? details.childSessionKey : undefined,
-          runId: typeof details.runId === 'string' ? details.runId : undefined,
-          manual: true,
-        });
-      } catch (ledgerErr) {
-        console.warn('[crons] manual run history write failed:', (ledgerErr as Error).message);
-      }
-      return c.json({ ok: true, result });
-    }
-
+    // Every job runs through the scheduler. A sessions_spawn child of this
+    // HTTP caller would have no exec (hard-denied on /tools/invoke) and would
+    // skip the job's timeout, toolsAllow, scheduledToolPolicy and run history.
     const result = await gatewayRpcCall('cron.run', { id, mode: 'force' }, GATEWAY_RUN_TIMEOUT_MS);
+    // The gateway answers { ok: true, ran: false, reason } when it declines to
+    // start a run (for example reason 'already-running'). Surface that at the
+    // top level so callers do not mistake a skipped Run for a started one.
+    if (isSkippedCronRun(result)) {
+      const reason = typeof result.reason === 'string' ? result.reason : undefined;
+      return c.json({ ok: true, ran: false, reason, result });
+    }
     return c.json({ ok: true, result });
   } catch (err) {
     console.error('[crons] run error:', (err as Error).message);

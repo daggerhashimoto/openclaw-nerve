@@ -7,6 +7,7 @@ import { ChevronDown, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { CronJob } from '../hooks/useCrons';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { getSessionKey } from '@/types';
 
 interface CronDialogProps {
   open: boolean;
@@ -59,7 +60,12 @@ const CHANNEL_PLACEHOLDERS: Record<string, string> = {
   imessage: '+905551234567',
 };
 
+/** A new job targets the main agent. An edit keeps whichever agent the job already has. */
 const MAIN_ROOT_SESSION_KEY = 'agent:main:main';
+
+function agentIdFromSessionKey(sessionKey: string | undefined): string | undefined {
+  return sessionKey?.match(/^agent:([^:]+):/)?.[1];
+}
 
 /** Strip the auto-appended delivery instruction from a prompt for clean editing */
 function stripDeliveryInstruction(msg: string): string {
@@ -123,7 +129,17 @@ function CronSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
 /** Modal dialog for creating or editing a cron job (schedule, prompt, model, channel). */
 export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronDialogProps) {
   const prefill = mode === 'edit' && initialData ? initialData : null;
-  const { agentName } = useSessionContext();
+  const { agentName, sessions } = useSessionContext();
+
+  // Where the job runs. Saving must not move it: an edit sends back the job's own
+  // sessionKey and agentId (or neither, when it has none), and keeps its enabled state.
+  const targetSessionKey = prefill ? prefill.sessionKey : MAIN_ROOT_SESSION_KEY;
+  const targetAgentId = prefill ? prefill.agentId : undefined;
+  const jobEnabled = prefill ? prefill.enabled : true;
+  const jobAgentId = (prefill ? targetAgentId ?? agentIdFromSessionKey(targetSessionKey) : undefined) ?? 'main';
+  const jobAgentName = jobAgentId === 'main'
+    ? agentName
+    : sessions.find(session => getSessionKey(session) === `agent:${jobAgentId}:main`)?.identityName || jobAgentId;
 
   const [name, setName] = useState(() => prefill?.name || '');
   const [scheduleKind, setScheduleKind] = useState<ScheduleKind>(() => prefill?.scheduleKind || 'every');
@@ -142,7 +158,6 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const effectiveTargetRootSessionKey = MAIN_ROOT_SESSION_KEY;
 
   // Fetch available models and configured channels when dialog opens
   useEffect(() => {
@@ -259,10 +274,11 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       schedule,
       payload,
       sessionTarget,
-      sessionKey: effectiveTargetRootSessionKey,
       delivery,
-      enabled: true,
+      enabled: jobEnabled,
     };
+    if (targetSessionKey) job.sessionKey = targetSessionKey;
+    if (targetAgentId) job.agentId = targetAgentId;
     if (name.trim()) job.name = name.trim();
 
     setSubmitting(true);
@@ -274,7 +290,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else {
       setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, effectiveTargetRootSessionKey, message, model, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, availableChannels.length]);
+  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, availableChannels.length]);
 
   if (!open) return null;
 
@@ -401,7 +417,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
 
             <SectionShell
               title="How it runs"
-              description={`Cron jobs currently run under ${agentName}'s main agent. Choose whether the work happens in a private cron session or posts into the main thread.`}
+              description={`Cron jobs currently run under ${jobAgentName}'s main agent. Choose whether the work happens in a private cron session or posts into the main thread.`}
             >
               <div className="flex flex-col gap-1">
                 <span className="cockpit-field-label">Execution type</span>
@@ -416,8 +432,8 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
               </div>
               <div className="cockpit-note">
                 {payloadKind === 'agentTurn'
-                  ? `Agent tasks run in their own private cron session beneath ${agentName}'s main agent and keep the main thread clean.`
-                  : `System events post directly into ${agentName}'s main thread and suit reminders or lightweight alerts.`}
+                  ? `Agent tasks run in their own private cron session beneath ${jobAgentName}'s main agent and keep the main thread clean.`
+                  : `System events post directly into ${jobAgentName}'s main thread and suit reminders or lightweight alerts.`}
               </div>
             </SectionShell>
           </div>

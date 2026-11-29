@@ -217,7 +217,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | `sessions.ts` | `GET /api/sessions/hidden`, `GET /api/sessions/runtime`, `GET /api/sessions/:id/model`, `GET /api/sessions/media`, `POST /api/sessions/spawn-subagent` | Hidden cron sessions, model and thinking read from transcripts, transcript images, and a server-side subagent spawn. `hidden` and `runtime` look sessions up in the agent's local `sessions.json`, which current OpenClaw (database-backed) and remote gateways do not provide: `hidden` then returns `storeMissing: true` and `runtime` returns `missing: true`. `media` downloads an omitted image from the gateway by its artifact id, so it works on current OpenClaw. Only a request without an `artifactId` (older OpenClaw) reads `sessions.json`, and a missing file answers `404` |
 | `chat-media.ts` | `GET /api/chat-media` | Proxies raster images the gateway hosts for chat replies, so the browser never needs the gateway token |
 | `channels.ts` | `GET /api/channels` | Messaging channels configured in OpenClaw |
-| `crons.ts` | `GET`/`POST /api/crons`, `PATCH`/`DELETE /api/crons/:id`, `POST /api/crons/:id/toggle`, `POST /api/crons/:id/run`, `GET /api/crons/:id/runs` | Cron jobs through the gateway's `cron.*` RPC methods. A manual run of an isolated agent-turn job goes through the `sessions_spawn` HTTP tool |
+| `crons.ts` | `GET`/`POST /api/crons`, `PATCH`/`DELETE /api/crons/:id`, `POST /api/crons/:id/toggle`, `POST /api/crons/:id/run`, `GET /api/crons/:id/runs` | Cron jobs through the gateway's `cron.*` RPC methods. A manual run uses `cron.run`, so the gateway scheduler runs the job |
 | `workspace.ts` | `GET /api/workspace`, `GET`/`PUT /api/workspace/:key` | Allowlisted workspace files per agent |
 | `memories.ts` | `GET`/`POST`/`DELETE /api/memories`, `GET`/`PUT /api/memories/section` | Agent-scoped `MEMORY.md` and daily files. New memories are also sent to the gateway's `memory_store` tool (best effort) |
 | `file-browser.ts` | `GET /api/files/tree`, `/resolve`, `/read`, `/raw`; `PUT /api/files/write`; `POST /api/files/rename`, `/move`, `/trash`, `/restore` | Workspace file browser. The tree is paged (`limit`, `cursor`, `nextCursor`); writes use mtime conflict detection (`409`) |
@@ -237,7 +237,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 ### How the server reaches the gateway
 
 - `server/lib/gateway-rpc.ts` (`gatewayRpcCall`): one persistent WebSocket to the gateway, signed with Nerve's device identity, negotiating protocol v4. Used for `cron.*`, `sessions.*`, `agents.files.*` (remote workspace fallback), `artifacts.download` (omitted history images) and the Kanban assignee launch path.
-- `server/lib/gateway-client.ts` (`invokeGatewayTool`): HTTP `POST /tools/invoke`. Still used for `sessions_spawn` (Kanban runs and manual cron runs), `subagents` and `sessions_history` (Kanban polling), `sessions_list` and `session_status` (`/api/gateway/session-info` and `session-patch`), and `memory_store`.
+- `server/lib/gateway-client.ts` (`invokeGatewayTool`): HTTP `POST /tools/invoke`. Still used for `sessions_spawn` (Kanban runs), `subagents` and `sessions_history` (Kanban polling), `sessions_list` and `session_status` (`/api/gateway/session-info` and `session-patch`), and `memory_store`.
 
 ### Server modules (`server/lib/`)
 

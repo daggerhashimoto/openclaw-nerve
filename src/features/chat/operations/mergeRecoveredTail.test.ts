@@ -719,3 +719,32 @@ describe('mergeRecoveredTail', () => {
     });
   });
 });
+
+describe('gateway error notices', () => {
+  const NOTICE = "Error: The answer was not accepted: question 'glance_job' requires an answer";
+  function errorNotice(ts: number): ChatMsg {
+    return { ...makeMsg('system', NOTICE, ts), keepThroughRecovery: true };
+  }
+
+  it('keeps the notice through the recovery that follows the error', () => {
+    const existing = [historyRow('assistant', 'Three questions for you', 'a1', 1_000), localPrompt('Mornings', 'k1', 2_000, 'sent'), errorNotice(3_000)];
+    const recovered = [historyRow('assistant', 'Three questions for you', 'a1', 1_000), historyRow('user', 'Mornings', 'u1', 2_000)];
+    const merged = mergeRecoveredTail(existing, recovered);
+    expect(merged.map((m) => m.rawText)).toEqual(['Three questions for you', 'Mornings', NOTICE]);
+    expect(keepUnsentMessages(existing, recovered).map((m) => m.rawText)).toEqual(['Three questions for you', 'Mornings', NOTICE]);
+  });
+
+  it('keeps it when the recovered window replaces the transcript', () => {
+    const existing = [makeMsg('assistant', 'Older', 500), errorNotice(3_000)];
+    const recovered = [historyRow('user', 'Mornings', 'u1', 2_000)];
+    expect(mergeRecoveredTail(existing, recovered).map((m) => m.rawText)).toEqual(['Mornings', NOTICE]);
+  });
+
+  it('does not show it twice once history records the error', () => {
+    const existing = [historyRow('user', 'Mornings', 'u1', 2_000), errorNotice(3_000)];
+    const recovered = [historyRow('user', 'Mornings', 'u1', 2_000), historyRow('assistant', "The answer was not accepted: question 'glance_job' requires an answer", 'a2', 3_100)];
+    const merged = mergeRecoveredTail(existing, recovered);
+    expect(merged.filter((m) => m.rawText.includes('was not accepted'))).toHaveLength(1);
+  });
+});
+

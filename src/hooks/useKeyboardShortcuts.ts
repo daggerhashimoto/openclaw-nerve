@@ -32,8 +32,8 @@ export function useKeyboardShortcuts(shortcuts: ShortcutConfig[]) {
       (e.target as HTMLElement)?.tagName
     ) || (e.target as HTMLElement)?.isContentEditable;
 
-    // CodeMirror, and fields that close themselves on Escape (Attention's inline reply and
-    // request-changes fields, the Later menu), keep their own keys.
+    // CodeMirror, and surfaces that handle Escape themselves (marked data-owns-escape: Attention's
+    // inline reply and request-changes fields, the Later menu, the question dock), keep their own keys.
     const isInCodeMirror = Boolean(
       (e.target as HTMLElement)?.closest?.('.cm-editor, [data-owns-escape]')
     );

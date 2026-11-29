@@ -19,7 +19,8 @@ app/src/main/java/io/github/daggerhashimoto/nerve/
   Prefs.kt                 app-private settings (backups off)
   push/NervePushService    FCM messages → CallRouter
   push/PushRegistrar       /api/native/config → start Firebase → /api/native/devices
-  push/RegistrationRules   throttle, opt-out and stale-origin decisions (unit-tested)
+  push/RegistrationRules   throttle, opt-out, stale origin and payload key decisions (unit-tested)
+  push/SignInWatch         registers after a login that loads no page (unit-tested)
   push/PayloadCrypto       AES-256-GCM, mirrors server/lib/native-push/crypto.ts
   call/CallMessage         push payloads, mirrors server/lib/native-push/payload.ts
   call/CallRouter          dedupe, late-call handling, CallState
@@ -28,6 +29,7 @@ app/src/main/java/io/github/daggerhashimoto/nerve/
   call/IncomingCallActivity full-screen call screen (unlock to answer)
   call/OngoingCallService  microphone foreground service while the web call runs
   call/AppRecordingWatcher this app's own microphone use (Android 11+ app-op)
+  call/RecordingSignal     when that signal may end the call, with the fallback (unit-tested)
   call/Ringer              looping ringtone + vibration, follows the ringer mode
 ```
 
@@ -89,5 +91,6 @@ long-press menu).
 `./gradlew testDebugUnitTest` runs JVM tests for the payload crypto (against the
 vector the server test seals, `app/src/test/resources/sealed-call-vector.json`),
 message parsing, origin handling, the registration rules (throttle, opt-out,
-stale origin) and the call guards (ended or mismatched calls). Ringing, the lock screen, FCM and the
+stale origin and payload key), the sign-in watch, the call guards (ended or
+mismatched calls) and the recording-signal decisions. Ringing, the lock screen, FCM and the
 WebView call need a real phone; see the checklist in docs/ANDROID-APP.md.

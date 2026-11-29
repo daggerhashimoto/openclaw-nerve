@@ -14,7 +14,8 @@
  * there is no data, red where something still failing arose, Cantaloupe where something still
  * waiting on the operator arose, and the live blue on the current hour while the agent works: the
  * agents column's live pane when the session its lead work runs in reports live (it turns while the
- * agent thinks, stretches while it writes, fills over each tool call), and the line then names the tool.
+ * agent thinks, keeps a writing rhythm while it writes, keeps filling while a tool call runs), and the line
+ * then names the tool.
  * Lit cells are buttons ("Linus, 15:00, worked, 1 waiting") that jump to that agent's rows from
  * that hour; in a row the arrow keys move between them. A notch on the ruler marks where the
  * operator last looked.

@@ -1220,6 +1220,22 @@ describe('file-browser routes', () => {
       expect(res.headers.get('Content-Range')).toBe('bytes */4');
     });
 
+    it('serves an empty media file as an empty body and refuses ranges on it', async () => {
+      await fs.writeFile(path.join(tmpDir, 'silent.mp3'), '');
+      const app = await buildApp();
+
+      const whole = await app.request('/api/files/raw?path=silent.mp3');
+      expect(whole.status).toBe(200);
+      expect(whole.headers.get('Content-Length')).toBe('0');
+      expect((await whole.arrayBuffer()).byteLength).toBe(0);
+
+      for (const range of ['bytes=-1', 'bytes=0-']) {
+        const res = await app.request('/api/files/raw?path=silent.mp3', { headers: { Range: range } });
+        expect(res.status).toBe(416);
+        expect(res.headers.get('Content-Range')).toBe('bytes */0');
+      }
+    });
+
     it('streams media larger than the image cap, which still holds for images', async () => {
       const elevenMb = 11 * 1_048_576;
       for (const file of ['long.mp4', 'huge.png']) {

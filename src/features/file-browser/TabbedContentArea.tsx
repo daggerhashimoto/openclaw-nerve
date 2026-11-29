@@ -54,6 +54,8 @@ interface TabbedContentAreaProps {
   onDismissToast?: () => void;
   /** The chat panel rendered as-is (never unmounted). */
   chatPanel: ReactNode;
+  /** False while another view, such as the task board, covers the workspace: media players pause. */
+  visible?: boolean;
 }
 
 export function TabbedContentArea({
@@ -74,6 +76,7 @@ export function TabbedContentArea({
   saveToast,
   onDismissToast,
   chatPanel,
+  visible = true,
 }: TabbedContentAreaProps) {
   const hasOpenTabs = openFiles.length > 0 || openBeads.length > 0;
   const visibleSaveToast = saveToast && (!saveToast.agentId || saveToast.agentId === workspaceAgentId)
@@ -119,7 +122,7 @@ export function TabbedContentArea({
             ) : isPdfFile(file.name) ? (
               <PdfViewer file={file} agentId={workspaceAgentId} />
             ) : isVideoFile(file.name) || isAudioFile(file.name) ? (
-              <MediaViewer file={file} agentId={workspaceAgentId} active={activeTab === file.path} />
+              <MediaViewer file={file} agentId={workspaceAgentId} active={visible && activeTab === file.path} />
             ) : isMarkdownFile(file.name) ? (
               <MarkdownDocumentView
                 file={file}

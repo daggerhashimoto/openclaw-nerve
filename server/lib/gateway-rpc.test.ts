@@ -232,6 +232,39 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       const { gatewayRpcCall } = await importFreshGatewayRpc();
       await expect(gatewayRpcCall('test.method', {})).rejects.toThrow(/closed before connect completed/i);
     });
+
+    // A gateway restart drops the persistent socket; the 3 s background reconnect then meets a
+    // gateway that is not up yet. Nothing awaits that reconnect, and an unhandled rejection
+    // makes Node exit the whole Nerve process.
+    it('survives a background reconnect that closes before connect completes', async () => {
+      const { gatewayRpcCall } = await importFreshGatewayRpc();
+      await gatewayRpcCall('test.method', {});
+
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const tick = () => new Promise((resolve) => setImmediate(resolve));
+      try {
+        connectMode = 'close';
+        let reconnect: import('ws').WebSocket | undefined;
+        wss.once('connection', (socket) => { reconnect = socket; });
+        for (const client of wss.clients) client.close();
+
+        // The client arms its reconnect timer once it sees the close; run the clock until it dials.
+        for (let i = 0; i < 200 && !reconnect; i++) {
+          vi.advanceTimersByTime(3_000);
+          await tick();
+        }
+        expect(reconnect).toBeDefined();
+        await new Promise((resolve) => reconnect!.once('close', resolve));
+        for (let i = 0; i < 20; i++) await tick();
+
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+        process.off('unhandledRejection', unhandled);
+      }
+    });
   });
 
   describe('gatewayFilesList', () => {

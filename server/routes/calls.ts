@@ -114,10 +114,12 @@ app.get('/api/calls', rateLimitGeneral, (c) => {
   const caller = requireCaller(c, ['operator']);
   if (caller instanceof Response) return caller;
   const store = getCallRequestStore();
+  // One clock reading for all three, so they describe the same moment.
+  const now = Date.now();
   return c.json({
-    active: store.getActive(),
-    missed: store.listMissed(),
-    unseenMissed: store.unseenMissedCount(),
+    active: store.getActive(now),
+    missed: store.listMissed(now),
+    unseenMissed: store.unseenMissedCount(now),
   });
 });
 
@@ -177,7 +179,9 @@ app.post('/api/calls/:id/answer', rateLimitGeneral, async (c) => {
   if (caller instanceof Response) return caller;
   const id = readId(c);
   if (!id) return c.json({ error: 'Invalid call id', code: 'invalid_request' }, 400);
-  return transitionResponse(c, getCallRequestStore().answer(id, Date.now(), await readClientId(c)));
+  // Read the clock after the body: the deadline check is against when the action is applied.
+  const clientId = await readClientId(c);
+  return transitionResponse(c, getCallRequestStore().answer(id, Date.now(), clientId));
 });
 
 app.post('/api/calls/:id/decline', rateLimitGeneral, async (c) => {
@@ -185,7 +189,8 @@ app.post('/api/calls/:id/decline', rateLimitGeneral, async (c) => {
   if (caller instanceof Response) return caller;
   const id = readId(c);
   if (!id) return c.json({ error: 'Invalid call id', code: 'invalid_request' }, 400);
-  return transitionResponse(c, getCallRequestStore().decline(id, Date.now(), await readClientId(c)));
+  const clientId = await readClientId(c);
+  return transitionResponse(c, getCallRequestStore().decline(id, Date.now(), clientId));
 });
 
 app.post('/api/calls/:id/cancel', rateLimitGeneral, (c) => {

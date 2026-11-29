@@ -91,7 +91,10 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
         } else {
             @Suppress("DEPRECATION")
             audio.isSpeakerphoneOn = speaker
+            // Before Android 12 a Bluetooth headset carries the call only while
+            // its SCO link is up; listed but idle, the call is on the earpiece.
             val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+                .filter { it != AudioDeviceInfo.TYPE_BLUETOOTH_SCO || audio.isBluetoothScoOn }
             AudioRouteRules.target(speaker, outputs) == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
         }
         if (earpiece) holdProximity() else releaseProximity()
@@ -130,6 +133,9 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
         if (reapplies < MAX_REAPPLIES) {
             reapplies++
             apply()
+        } else {
+            // Out of corrections: at least keep the screen on unless the call is at the ear.
+            if (device?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) holdProximity() else releaseProximity()
         }
     }
 

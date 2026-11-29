@@ -77,6 +77,34 @@ describe('NativeDeviceStore', () => {
     expect(ids).toContain(`install-${String(MAX_NATIVE_DEVICES + 1).padStart(4, '0')}`);
   });
 
+  it('removes a device by token only while it still holds that token', () => {
+    const store = new NativeDeviceStore();
+    const { device } = store.upsert(input({ token: 'fcm-token-old-aaaaaaaaaaaa' }), 1000);
+    // The app re-registers with a fresh token before a dead-token cleanup for the old one lands.
+    store.upsert(input({ token: 'fcm-token-new-bbbbbbbbbbbb' }), 2000);
+
+    expect(store.removeIfToken(device.id, 'fcm-token-old-aaaaaaaaaaaa')).toBe(false);
+    expect(store.get(device.id)?.token).toBe('fcm-token-new-bbbbbbbbbbbb');
+
+    expect(store.removeIfToken(device.id, 'fcm-token-new-bbbbbbbbbbbb')).toBe(true);
+    expect(store.get(device.id)).toBeNull();
+    expect(store.removeIfToken(device.id, 'fcm-token-new-bbbbbbbbbbbb')).toBe(false);
+  });
+
+  it('drops a delivery outcome recorded for a token the device no longer uses', () => {
+    const store = new NativeDeviceStore();
+    const { device } = store.upsert(input({ token: 'fcm-token-old-aaaaaaaaaaaa' }), 1000);
+    store.upsert(input({ token: 'fcm-token-new-bbbbbbbbbbbb' }), 2000);
+
+    store.recordDelivery(device.id, { ok: false, error: 'FCM 503 UNAVAILABLE' }, 2500, 'fcm-token-old-aaaaaaaaaaaa');
+    store.recordDelivery(device.id, { ok: true }, 2600, 'fcm-token-old-aaaaaaaaaaaa');
+    expect(store.get(device.id)?.lastError).toBeUndefined();
+    expect(store.get(device.id)?.lastDeliveredAt).toBeUndefined();
+
+    store.recordDelivery(device.id, { ok: true }, 3000, 'fcm-token-new-bbbbbbbbbbbb');
+    expect(store.get(device.id)?.lastDeliveredAt).toBe(3000);
+  });
+
   it('removes devices idempotently', () => {
     const store = new NativeDeviceStore();
     const { device } = store.upsert(input());

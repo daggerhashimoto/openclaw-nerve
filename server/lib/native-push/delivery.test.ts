@@ -5,7 +5,7 @@ import { openPayload } from './crypto.js';
 import { NativeDeviceStore, type RegisterDeviceInput } from './devices.js';
 import { createNativeCallNotifier, NativePushDelivery } from './delivery.js';
 import type { NativePushProvider, PushSendOptions, PushSendResult } from './fcm.js';
-import { CALL_ENDED_TTL_SECONDS, type NativeCallRequest } from './payload.js';
+import { buildTestCallMessage, CALL_ENDED_TTL_SECONDS, type NativeCallRequest } from './payload.js';
 
 const NOW = 1_795_900_000_000;
 
@@ -143,6 +143,55 @@ describe('NativePushDelivery', () => {
     expect(store.get(dead.device.id)).toBeNull();
     expect(store.get(flaky.device.id)?.lastError).toBe('FCM 503 UNAVAILABLE');
     expect(store.get(good.device.id)?.lastDeliveredAt).toBe(NOW + 10);
+    warn.mockRestore();
+  });
+
+  it('keeps a registration that replaced a dead token while the send was in flight', async () => {
+    const store = new NativeDeviceStore();
+    const { device } = register(store, 'phone');
+    const fresh = 'token-phone-fresh-bbbbbbbbbbbb';
+    const push = provider();
+    (push.send as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+      // FCM rotated the token: the app re-registers before Nerve hears back.
+      store.upsert({
+        installationId: device.installationId,
+        platform: 'android',
+        provider: 'fcm',
+        token: fresh,
+        key: device.key,
+      }, NOW + 1);
+      return { ok: false, tokenInvalid: true, error: 'FCM 404 UNREGISTERED', status: 404 };
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const delivery = new NativePushDelivery({ store, provider: push, now: () => NOW + 10 });
+
+    const outcome = await delivery.sendToDevice(device, buildTestCallMessage(NOW));
+
+    expect(outcome).toMatchObject({ ok: false, removed: false });
+    expect(store.get(device.id)).toMatchObject({ token: fresh });
+    expect(store.get(device.id)?.lastError).toBeUndefined();
+    warn.mockRestore();
+  });
+
+  it('does not pin a failure on a token that replaced the one sent to', async () => {
+    const store = new NativeDeviceStore();
+    const { device } = register(store, 'phone');
+    const push = provider();
+    (push.send as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+      store.upsert({
+        installationId: device.installationId,
+        platform: 'android',
+        provider: 'fcm',
+        token: 'token-phone-fresh-bbbbbbbbbbbb',
+        key: device.key,
+      }, NOW + 1);
+      return { ok: false, tokenInvalid: false, error: 'FCM 503 UNAVAILABLE', status: 503 };
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const delivery = new NativePushDelivery({ store, provider: push, now: () => NOW + 10 });
+
+    await delivery.sendToDevice(device, buildTestCallMessage(NOW));
+    expect(store.get(device.id)?.lastError).toBeUndefined();
     warn.mockRestore();
   });
 

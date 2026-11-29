@@ -77,7 +77,8 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
             @Suppress("DEPRECATION")
             audio.isSpeakerphoneOn = false
         }
-        releaseProximity()
+        // Hanging up at the ear: the screen comes back once the phone moves away.
+        releaseProximity(waitForNoProximity = true)
     }
 
     private fun apply() {
@@ -134,8 +135,14 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
             reapplies++
             apply()
         } else {
-            // Out of corrections: at least keep the screen on unless the call is at the ear.
+            // Out of corrections: follow the device Android chose, for the screen
+            // and for the call screen's Speaker button.
             if (device?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) holdProximity() else releaseProximity()
+            val onSpeaker = device?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            if (onSpeaker != speaker) {
+                speaker = onSpeaker
+                onRoute(onSpeaker)
+            }
         }
     }
 
@@ -148,8 +155,14 @@ class CallAudioRoute(context: Context, private val onRoute: (speaker: Boolean) -
         }
     }
 
-    private fun releaseProximity() {
-        proximity?.let { if (it.isHeld) it.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY) }
+    /**
+     * Leaving the earpiece turns the screen on at once, as the phone app does for
+     * the loudspeaker or a headset; at the end of a call it waits until the phone
+     * is away from the ear.
+     */
+    private fun releaseProximity(waitForNoProximity: Boolean = false) {
+        val flags = if (waitForNoProximity) PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY else 0
+        proximity?.let { if (it.isHeld) it.release(flags) }
         proximity = null
     }
 }

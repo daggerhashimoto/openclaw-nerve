@@ -4,10 +4,14 @@
  * The tool is built per run by a factory so it can read the trusted tool
  * context (`agentId`, `sessionKey`) that OpenClaw supplies; the model cannot
  * choose which session the call opens in. Subagent sessions do not get it.
+ *
+ * It registers through `definePluginEntry`. OpenClaw 2026.11 demotes the
+ * `openclaw/plugin-sdk/tool-plugin` helper and Doctor flags plugins that import
+ * it, so `openclaw.plugin.json` is kept by hand to match this file.
  */
 
 import { Type } from "typebox";
-import { defineToolPlugin } from "openclaw/plugin-sdk/tool-plugin";
+import { buildJsonPluginConfigSchema, definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import {
   CALL_OPERATOR_DESCRIPTION,
   TOOL_TIMEOUT_MS,
@@ -36,37 +40,34 @@ const parameters = Type.Object(
   { additionalProperties: false },
 );
 
-const configSchema = Type.Object(
-  {
-    nerveUrl: Type.Optional(
-      Type.String({
-        description:
-          "Nerve origin reachable from the Gateway host. Default http://127.0.0.1:3080 (or the NERVE_URL environment variable).",
-      }),
-    ),
-    token: Type.Optional(
-      Type.String({
-        description:
-          "The NERVE_CALLS_TOKEN value from Nerve's .env. Falls back to the NERVE_CALLS_TOKEN environment variable of the Gateway process.",
-      }),
-    ),
+// Same JSON Schema as `configSchema` in openclaw.plugin.json; change both together.
+const configSchema = {
+  type: "object",
+  properties: {
+    nerveUrl: {
+      type: "string",
+      description:
+        "Nerve origin reachable from the Gateway host. Default http://127.0.0.1:3080 (or the NERVE_URL environment variable).",
+    },
+    token: {
+      type: "string",
+      description:
+        "The NERVE_CALLS_TOKEN value from Nerve's .env. Falls back to the NERVE_CALLS_TOKEN environment variable of the Gateway process.",
+    },
   },
-  { additionalProperties: false },
-);
+  additionalProperties: false,
+};
 
-export default defineToolPlugin({
+export default definePluginEntry({
   id: "nerve-call-operator",
   name: "Nerve Call Operator",
   description: "Lets an agent ring the operator in Nerve for a live voice call when talking beats a message.",
-  configSchema,
-  tools: (tool) => [
-    tool({
-      name: "call_operator",
-      label: "Call operator",
-      description: CALL_OPERATOR_DESCRIPTION,
-      parameters,
-      workspaceAccess: false,
-      factory: ({ config, toolContext }) => {
+  configSchema: buildJsonPluginConfigSchema(configSchema),
+  register(api) {
+    // OpenClaw validates this against configSchema before the plugin loads.
+    const config = (api.pluginConfig ?? {}) as { nerveUrl?: string; token?: string };
+    api.registerTool(
+      (toolContext) => {
         if (isSubagentSessionKey(toolContext.sessionKey)) return null;
         const context = { agentId: toolContext.agentId, sessionKey: toolContext.sessionKey };
         return {
@@ -99,6 +100,8 @@ export default defineToolPlugin({
           },
         };
       },
-    }),
-  ],
+      // Neither the factory nor the call reads the session workspace, so the model can start during checkout.
+      { name: "call_operator", workspaceAccess: false },
+    );
+  },
 });

@@ -39,8 +39,7 @@ You need Nerve with this feature, OpenClaw `2026.5.17` or newer, and Node 24.16+
 
    ```bash
    npm install
-   npm run plugin:build      # tsc, then `openclaw plugins build` refreshes openclaw.plugin.json
-   npm run plugin:validate   # prints "Plugin nerve-call-operator is valid."
+   npm run build
    ```
 
 3. **Install it into the Gateway:**
@@ -79,4 +78,4 @@ The token only opens the agent side of `/api/calls` (place, read, wait, cancel).
 
 ## Develop
 
-`src/call-operator.ts` holds the request/response logic without OpenClaw imports; Nerve's test suite covers it (`npx vitest run integrations/`). `src/index.ts` binds it to the OpenClaw tool factory. After changing the tool name, description, parameters or config schema, rerun `npm run plugin:build` and commit `openclaw.plugin.json`.
+`src/call-operator.ts` holds the request/response logic without OpenClaw imports; Nerve's test suite covers it (`npx vitest run integrations/`). `src/index.ts` registers it as an OpenClaw tool factory through `definePluginEntry` (`openclaw/plugin-sdk/plugin-entry`). The plugin does not use `defineToolPlugin`: OpenClaw 2026.11 demotes `openclaw/plugin-sdk/tool-plugin` and Doctor reports plugins that import it as using older APIs. As a result `openclaw plugins build` cannot generate the manifest, so `openclaw.plugin.json` is kept by hand: when you rename the tool or change the config schema, update `contracts.tools` or `configSchema` there to match `src/index.ts`. `openclaw plugins inspect nerve-call-operator --runtime --json` should list `call_operator` with an empty `compatibility` array.

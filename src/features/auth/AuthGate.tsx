@@ -9,6 +9,7 @@ import { GatewayProvider } from '@/contexts/GatewayContext';
 import { SettingsProvider } from '@/contexts/SettingsContext';
 import { SessionProvider } from '@/contexts/SessionContext';
 import { ChatProvider } from '@/contexts/ChatContext';
+import { QuestionsProvider } from '@/features/questions/QuestionsContext';
 import { LoginPage } from './LoginPage';
 import { useAuth } from './useAuth';
 import { Pane } from '@/components/ui/Pane';
@@ -38,9 +39,11 @@ export function AuthGate() {
     <GatewayProvider>
       <SettingsProvider>
         <SessionProvider>
-          <ChatProvider>
-            <App onLogout={logout} />
-          </ChatProvider>
+          <QuestionsProvider>
+            <ChatProvider>
+              <App onLogout={logout} />
+            </ChatProvider>
+          </QuestionsProvider>
         </SessionProvider>
       </SettingsProvider>
     </GatewayProvider>

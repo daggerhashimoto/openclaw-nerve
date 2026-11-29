@@ -77,6 +77,8 @@ interface ChatPanelProps {
   onOpenCommandPalette?: () => void;
   /** Open a realtime voice call with this session's agent. */
   onCall?: () => void;
+  /** The agent's pending ask_user questions, docked above the composer. */
+  questionDock?: ReactNode;
 }
 
 export interface ChatPanelHandle {
@@ -120,6 +122,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   showCommandPaletteButton = false,
   onOpenCommandPalette,
   onCall,
+  questionDock,
 }, ref) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -608,6 +611,9 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       {!autoScroll && (
         <ScrollToBottomButton onClick={handleScrollToBottom} unreadCount={unreadCount} />
       )}
+
+      {/* An agent's question waits above the composer it would otherwise be typed into */}
+      {questionDock}
 
       {/* Input area */}
       <InputBar

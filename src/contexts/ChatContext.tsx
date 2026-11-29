@@ -22,6 +22,7 @@ import { getSessionKey, type ChatEventPayload, type GatewayEvent } from '@/types
 import {
   getRootAgentSessionKey,
   isRootChildSession,
+  isFrameOfRoom,
   isSubagentSessionKey,
   isTopLevelAgentSessionKey,
 } from '@/features/sessions/sessionKeys';
@@ -495,7 +496,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       const committed = classifyCommittedRow(msg);
       if (committed) {
-        if (committed.sessionKey !== currentSessionRef.current) return;
+        if (!isFrameOfRoom(committed.sessionKey, currentSessionRef.current)) return;
         if (heartbeatRuns.running(committed.sessionKey)) {
           heartbeatRowsPendingRef.current = true;
           return;
@@ -536,7 +537,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (!classified) return;
 
       const currentSk = currentSessionRef.current;
-      if (classified.sessionKey !== currentSk) {
+      if (!isFrameOfRoom(classified.sessionKey, currentSk)) {
         if (
           isTopLevelAgentSessionKey(currentSk) &&
           classified.sessionKey &&

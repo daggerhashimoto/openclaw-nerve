@@ -114,6 +114,22 @@ describe('NativePushDelivery', () => {
     expect(push.sent[0].options).toEqual({ ttlSeconds: CALL_ENDED_TTL_SECONDS, collapseKey: 'call_abcdefgh1234', priority: 'high' });
   });
 
+  it('shows the agent\'s display name from the resolver, and its id-based name when there is none', async () => {
+    const store = new NativeDeviceStore();
+    const a = register(store, 'a');
+    const push = provider();
+    const delivery = new NativePushDelivery({ store, provider: push, now: () => NOW });
+    const named = createNativeCallNotifier(delivery, { now: () => NOW, resolveAgentName: async (id) => (id === 'main' ? 'Kim' : undefined) });
+
+    await named.onIncomingCall(request({ agentId: 'main' }));
+    await named.onCallRequestEnded(request({ agentId: 'main', state: 'missed', endedAt: NOW + 45_000 }));
+    await named.onIncomingCall(request({ agentId: 'linus' }));
+    const broken = createNativeCallNotifier(delivery, { now: () => NOW, resolveAgentName: async () => { throw new Error('gateway down'); } });
+    await broken.onIncomingCall(request({ agentId: 'ops-bot' }));
+
+    expect(push.sent.map((sent) => open(sent, a.key).agentName)).toEqual(['Kim', 'Kim', 'Linus', 'Ops bot']);
+  });
+
   it('does not ring for a request that already stopped ringing', async () => {
     const store = new NativeDeviceStore();
     register(store, 'a');

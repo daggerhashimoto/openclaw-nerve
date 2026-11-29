@@ -1,6 +1,8 @@
 package io.github.daggerhashimoto.nerve.call
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,5 +38,38 @@ class CallGuardsTest {
         assertFalse(CallGuards.canAnswer(null, "call_aaaaaaaa", deadline = now + 10_000, now = now))
         assertFalse(CallGuards.canAnswer("call_bbbbbbbb", "call_aaaaaaaa", deadline = now + 10_000, now = now))
         assertFalse(CallGuards.canAnswer("call_aaaaaaaa", "call_aaaaaaaa", deadline = now, now = now))
+    }
+
+    @Test
+    fun aSkippedRingGivesTheRingingIdBackToACallStillRinging() {
+        val ended = setOf("call_bbbbbbbb")
+        // A rings in the service; B ended before it could ring.
+        assertEquals("call_aaaaaaaa", CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_aaaaaaaa", "call_aaaaaaaa", ended::contains))
+    }
+
+    @Test
+    fun aSkippedRingDoesNotBringBackACallThatEndedMeanwhile() {
+        // A ended while B held the ringing id, so A's call-ended stopped nothing.
+        val ended = setOf("call_aaaaaaaa", "call_bbbbbbbb")
+        assertNull(CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_aaaaaaaa", "call_aaaaaaaa", ended::contains))
+    }
+
+    @Test
+    fun aSkippedRingKeepsACallRingingThroughTheFallbackNotification() {
+        // X rings through the fallback notification: no service call, but it held the ringing id.
+        val ended = setOf("call_bbbbbbbb")
+        assertEquals("call_xxxxxxxx", CallGuards.ringingAfterSkip("call_bbbbbbbb", null, "call_xxxxxxxx", ended::contains))
+        // Unless X ended too.
+        assertNull(CallGuards.ringingAfterSkip("call_bbbbbbbb", null, "call_xxxxxxxx", (ended + "call_xxxxxxxx")::contains))
+        // The service's own call wins over the fallback one; an ended one falls through to it.
+        assertEquals("call_xxxxxxxx", CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_aaaaaaaa", "call_xxxxxxxx", (ended + "call_aaaaaaaa")::contains))
+    }
+
+    @Test
+    fun aSkippedRingNeverRestoresItself() {
+        val ended = setOf("call_bbbbbbbb")
+        // A duplicate ring intent for the call the service already rings, which has now ended.
+        assertNull(CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_bbbbbbbb", "call_bbbbbbbb", ended::contains))
+        assertNull(CallGuards.ringingAfterSkip("call_bbbbbbbb", null, null, ended::contains))
     }
 }

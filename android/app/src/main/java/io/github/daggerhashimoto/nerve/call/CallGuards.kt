@@ -21,6 +21,17 @@ object CallGuards {
     fun shouldRing(hasEnded: Boolean, deadline: Long, now: Long): Boolean = !hasEnded && deadline > now
 
     /**
+     * Which call rings after a ring for [skipped] is dropped because it ended
+     * between being marked ringing and starting. [previous] is the call this
+     * service was ringing; [before] what was marked ringing before [skipped]
+     * (a call ringing through the fallback notification has no service call).
+     * While [skipped] held the ringing id, an end for either of them stopped
+     * nothing, so a candidate that has ended too is not brought back.
+     */
+    fun ringingAfterSkip(skipped: String, previous: String?, before: String?, hasEnded: (String) -> Boolean): String? =
+        sequenceOf(previous, before).firstOrNull { it != null && it != skipped && !hasEnded(it) }
+
+    /**
      * Whether Answer may open the call after the phone unlocked. Unlocking takes
      * a while; the call may have timed out, been cancelled, or been answered
      * elsewhere meanwhile.

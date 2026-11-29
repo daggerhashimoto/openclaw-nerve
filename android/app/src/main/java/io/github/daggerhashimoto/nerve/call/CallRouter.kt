@@ -19,7 +19,9 @@ object CallState {
         private set
 
     private val seen = LinkedHashSet<String>()
-    private val ended = LinkedHashSet<String>()
+
+    /** Ended call ids, and whether each was missed (for a missed-call note shown later). */
+    private val ended = LinkedHashMap<String, Boolean>()
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -32,13 +34,17 @@ object CallState {
     }
 
     @Synchronized
-    fun markEnded(id: String) {
-        ended += id
-        trim(ended)
+    fun markEnded(id: String, missed: Boolean = false) {
+        ended[id] = missed
+        while (ended.size > REMEMBER) ended.remove(ended.keys.first())
     }
 
     @Synchronized
     fun hasEnded(id: String) = id in ended
+
+    /** The call ended without being picked up (missed, cancelled or expired). */
+    @Synchronized
+    fun endedMissed(id: String) = ended[id] == true
 
     fun setRinging(id: String?) {
         ringingId = id
@@ -60,7 +66,7 @@ object CallRouter {
         when (message) {
             is CallMessage.Incoming -> ring(context, message)
             is CallMessage.Ended -> {
-                CallState.markEnded(message.id)
+                CallState.markEnded(message.id, message.wasMissed)
                 if (CallState.ringingId == message.id) IncomingCallService.end(context, message)
             }
         }

@@ -186,6 +186,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const restoredStageRef = useRef<ProcessingStage>(null);
   // The run whose thinking clock a restore started, from the run's start.
   const restoredThinkingRef = useRef<string | null>(null);
+  // The run a restore put on screen, by the snapshot's id.
+  const restoredRunIdRef = useRef<string | null>(null);
   const noteRunEnded = useCallback((runId: string | undefined) => {
     if (!runId) return;
     const ended = endedRunsRef.current;
@@ -262,6 +264,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     addActivityEntry,
     completeActivityEntry,
     startThinking,
+    rebindThinking,
     captureThinkingDuration,
     scheduleStreamingUpdate,
     clearStreamBuffer,
@@ -328,8 +331,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     restoredStageRef.current = stage;
     setProcessingStage(prev => (prev === null || prev === restoredBefore ? stage : prev));
     if (!snapshot) return;
-    if (snapshot.startedAt !== null) setRunStartedAt(prev => prev ?? snapshot.startedAt);
-    setActivityLog(prev => mergeActivity(prev, snapshot.activity, completedToolsRef.current));
+    // A different run than the one restored before: the last one ended with no
+    // frame to say so, and nothing of it carries over.
+    const otherRun = restoredRunIdRef.current !== null && restoredRunIdRef.current !== snapshot.runId;
+    restoredRunIdRef.current = snapshot.runId;
+    if (otherRun) {
+      completedToolsRef.current.clear();
+      restoredThinkingRef.current = null;
+      resetThinking();
+      if (!activeRunIdRef.current) clearStreamBuffer();
+    }
+    if (otherRun || snapshot.startedAt !== null) setRunStartedAt(prev => (otherRun ? snapshot.startedAt : prev ?? snapshot.startedAt));
+    setActivityLog(prev => mergeActivity(otherRun ? [] : prev, snapshot.activity, completedToolsRef.current));
 
     // The run's id stays unset: the chat frames may name it by another id, and
     // the first one sets it. Its text and start are kept under the snapshot's id.
@@ -352,7 +365,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       startThinking(snapshot.runId, snapshot.startedAt);
       restoredThinkingRef.current = snapshot.runId;
     }
-  }, [getGeneration, heartbeatRuns, setLastEventTimestamp, setProcessingStage, setActivityLog, scheduleStreamingUpdate, startThinking, resetThinking]);
+  }, [getGeneration, heartbeatRuns, setLastEventTimestamp, setProcessingStage, setActivityLog, scheduleStreamingUpdate, startThinking, resetThinking, clearStreamBuffer]);
   useEffect(() => {
     runReadTokenRef.current = getGeneration;
     runReportRef.current = restoreRun;
@@ -367,6 +380,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     completedToolsRef.current.clear();
     restoredStageRef.current = null;
     restoredThinkingRef.current = null;
+    restoredRunIdRef.current = null;
     clearStreamBuffer();
   }, [isGenerating, clearStreamBuffer]);
 
@@ -378,6 +392,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     endedRunsRef.current.clear();
     restoredStageRef.current = null;
     restoredThinkingRef.current = null;
+    restoredRunIdRef.current = null;
     voiceSendSeqRef.current += 1;
     voiceRunRef.current = null;
     setLastHeartbeatAt(null);
@@ -817,6 +832,25 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       setLastEventTimestamp(Date.now());
 
+      // The first chat frame of a restored run may name it by another id than its
+      // snapshot did. It carries that run on: its tools, text and thinking clock
+      // stay, rather than a fresh turn starting over them.
+      const restoredId = restoredRunIdRef.current;
+      if (
+        restoredId && restoredId !== runId && activeRunBefore === null && isGeneratingRef.current
+        && !run.turnStarted && !run.finalized && (type === 'chat_status' || type === 'chat_delta')
+      ) {
+        const restored = runsRef.current.get(restoredId);
+        run.turnStarted = true;
+        if (!run.bufferRaw && restored?.bufferRaw) {
+          run.bufferRaw = restored.bufferRaw;
+          run.bufferText = restored.bufferText;
+        }
+        rebindThinking(restoredId, runId);
+        activeRunIdRef.current = runId;
+        endedRunIdRef.current = null;
+      }
+
       const beginTurn = () => {
         activeRunIdRef.current = runId;
         // Once a newer turn has begun, a late final of the run that ended is not this turn's.
@@ -1037,6 +1071,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     addActivityEntry,
     completeActivityEntry,
     startThinking,
+    rebindThinking,
     captureThinkingDuration,
     scheduleStreamingUpdate,
     clearStreamBuffer,

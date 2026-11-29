@@ -157,6 +157,7 @@ class IncomingCallService : Service() {
             if (previous == null) promoteAndStop()
             return
         }
+        val ringingBefore = CallState.ringingId
         if (previous == null || previous.id != message.id) {
             // Mark it ringing before the full-screen activity can start and check.
             CallState.setRinging(message.id)
@@ -165,8 +166,7 @@ class IncomingCallService : Service() {
         // ringing call to stop. Check again now that this call is marked ringing:
         // either CallRouter sees it ringing and sends END, or this sees the end.
         if (CallState.hasEnded(message.id)) {
-            if (CallState.ringingId == message.id) CallState.setRinging(previous?.id)
-            if (previous == null) promoteAndStop()
+            skipEnded(message, previous, ringingBefore)
             return
         }
         // startForegroundService() must be followed by startForeground() even
@@ -193,6 +193,22 @@ class IncomingCallService : Service() {
         ringer.start()
         handler.removeCallbacks(timeout)
         handler.postDelayed(timeout, deadline - System.currentTimeMillis())
+    }
+
+    /**
+     * [skipped] ended before it could ring. Give the ringing id back to the call
+     * that held it, unless that call ended too while [skipped] held the id (its
+     * `call-ended` then stopped nothing): stop that one here.
+     */
+    private fun skipEnded(skipped: CallMessage.Incoming, previous: CallMessage.Incoming?, ringingBefore: String?) {
+        val restore = CallGuards.ringingAfterSkip(skipped.id, previous?.id, ringingBefore, CallState::hasEnded)
+        if (CallState.ringingId == skipped.id) CallState.setRinging(restore)
+        when {
+            previous == null -> promoteAndStop()
+            // The service's own call ended while unseen: stop it, with a missed note if it was missed.
+            previous.id != restore -> finish(missed = CallState.endedMissed(previous.id), id = previous.id)
+            else -> Unit
+        }
     }
 
     /**

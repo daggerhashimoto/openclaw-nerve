@@ -48,7 +48,7 @@ export function parseAgentNames(result: unknown): Map<string, string> | null {
   for (const entry of list) {
     if (!entry || typeof entry !== 'object') continue;
     const agent = entry as { id?: unknown; name?: unknown; identity?: { name?: unknown } | null };
-    const id = text(agent.id);
+    const id = typeof agent.id === 'string' ? agent.id.trim() : '';
     if (!id) continue;
     const identityName = text(agent.identity?.name);
     const ownName = text(agent.name);

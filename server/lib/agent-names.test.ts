@@ -14,6 +14,7 @@ const AGENTS = {
     { id: 'plain', name: 'plain' },
     { id: 'starter', name: 'Starter', identity: { name: '_(pick something you like)_' } },
     { id: 'generic', name: 'generic', identity: { name: 'Agent' } },
+    { id: 'agent', name: 'agent', identity: { name: 'Ada' } },
     { name: 'no id' },
     null,
   ],
@@ -36,6 +37,8 @@ describe('agent display names', () => {
       ['linus', 'Linus'],
       // A placeholder identity falls through to the agent's own name.
       ['starter', 'Starter'],
+      // An id that reads like a placeholder is still a valid agent id.
+      ['agent', 'Ada'],
     ]);
     expect(parseAgentNames(null)).toBeNull();
     expect(parseAgentNames({ agents: 'nope' })).toBeNull();

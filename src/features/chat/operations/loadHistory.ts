@@ -26,6 +26,7 @@ import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-bloc
 import { extractImages } from '@/features/chat/extractImages';
 import { readRunReport } from './inFlightRun';
 import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
+import { mediaAttachmentChips } from './inboundMedia';
 import type { RunReport } from './inFlightRun';
 import type { MessageImage } from '@/features/chat/types';
 
@@ -301,6 +302,8 @@ function isShownBlock(block: ContentBlock): boolean {
 function hasVisibleContent(message: ChatMessage, trimmedText: string): boolean {
   if (trimmedText) return true;
   if (Array.isArray(message.content) && message.content.some(isShownBlock)) return true;
+  // A prompt of files alone: its words are empty and its chips are the message
+  if (mediaAttachmentChips(message).length > 0) return true;
   return Boolean(
     message.MediaPath
     || message.MediaPaths?.length
@@ -831,13 +834,17 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
     // Strip the [voice] prefix tag (internal marker for TTS hint injection)
     rawText = rawText.replace(/^\[voice\]\s*/, '');
     // After all decorations are removed, a voice-only message with no
-    // transcription text becomes empty: drop it to avoid a ghost bubble.
-    if (!rawText.trim()) return [];
+    // transcription text becomes empty: drop it to avoid a ghost bubble
+    // (a prompt of files alone has its chips to show).
+    if (!rawText.trim() && mediaAttachmentChips(m).length === 0) return [];
   }
 
-  const { cleanedText: uploadManifestStripped, uploadAttachments } = m.role === 'user'
+  const { cleanedText: uploadManifestStripped, uploadAttachments: manifestAttachments } = m.role === 'user'
     ? extractUploadAttachments(rawText)
     : { cleanedText: rawText, uploadAttachments: undefined };
+  // Files that came as `chat.send` attachments are listed by the gateway beside the text, not in it
+  const attachmentChips = [...(manifestAttachments ?? []), ...mediaAttachmentChips(m)];
+  const uploadAttachments = attachmentChips.length > 0 ? attachmentChips : undefined;
 
   rawText = uploadManifestStripped;
 

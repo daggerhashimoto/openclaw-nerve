@@ -41,6 +41,7 @@ import workspaceRoutes from './routes/workspace.js';
 import cronsRoutes from './routes/crons.js';
 import sessionsRoutes from './routes/sessions.js';
 import chatMediaRoutes from './routes/chat-media.js';
+import chatAttachmentRoutes from './routes/chat-attachment.js';
 import apiKeysRoutes from './routes/api-keys.js';
 import skillsRoutes from './routes/skills.js';
 import filesRoutes from './routes/files.js';
@@ -84,7 +85,7 @@ app.use(
 app.use('*', authMiddleware);
 // Apply compression to all routes except SSE (compression buffers chunks and breaks streaming)
 app.use('*', async (c, next) => {
-  if (c.req.path === '/api/events' || c.req.path === '/api/files/raw') return next();
+  if (c.req.path === '/api/events' || c.req.path === '/api/files/raw' || c.req.path === '/api/chat-attachment') return next();
   return compress()(c, next);
 });
 app.use('*', cacheHeaders);
@@ -96,7 +97,7 @@ const routes = [
   tokensRoutes, memoriesRoutes, eventsRoutes, serverInfoRoutes,
   codexLimitsRoutes, claudeCodeLimitsRoutes, versionRoutes, versionCheckRoutes,
   gatewayRoutes, connectDefaultsRoutes,
-  workspaceRoutes, cronsRoutes, sessionsRoutes, chatMediaRoutes, skillsRoutes, filesRoutes, apiKeysRoutes,
+  workspaceRoutes, cronsRoutes, sessionsRoutes, chatMediaRoutes, chatAttachmentRoutes, skillsRoutes, filesRoutes, apiKeysRoutes,
   voicePhrasesRoutes, fileBrowserRoutes, uploadConfigRoutes, uploadReferenceRoutes, channelsRoutes, kanbanRoutes, beadsRoutes,
   attentionRoutes,
   pushRoutes,

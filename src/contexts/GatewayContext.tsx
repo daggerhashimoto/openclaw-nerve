@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- hooks and helpers intentionally co-located with provider */
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
-import { useWebSocket } from '@/hooks/useWebSocket';
+import { useWebSocket, type RpcOptions } from '@/hooks/useWebSocket';
+import type { GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import type { GatewayEvent } from '@/types';
 import { isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
 import { isPerformanceModePreferenceEnabled } from '@/lib/performanceMode';
@@ -11,9 +12,11 @@ interface GatewayContextValue {
   connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
-  rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+  rpc: (method: string, params?: Record<string, unknown>, options?: RpcOptions) => Promise<unknown>;
   connectError: string;
   reconnectAttempt: number;
+  /** The attachment limits the Gateway advertised at connect; null when it advertised none. */
+  attachmentPolicy: GatewayAttachmentPolicy | null;
   model: string;
   thinking: string;
   sparkline: string;
@@ -47,7 +50,7 @@ function saveConfig(url: string, token: string) {
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connect: wsConnect, disconnect, rpc, onEvent, connectError, reconnectAttempt } = useWebSocket();
+  const { connectionState, connect: wsConnect, disconnect, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null } = useWebSocket();
   const [model, setModel] = useState('--');
   const [thinking, setThinking] = useState('--');
   const [sparkline, setSparkline] = useState(EMPTY_SPARKLINE);
@@ -157,6 +160,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     rpc,
     connectError,
     reconnectAttempt,
+    attachmentPolicy,
     model,
     thinking,
     sparkline,
@@ -164,7 +168,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     subscribe,
   }), [
     connectionState, connect, disconnect, rpc, connectError,
-    reconnectAttempt, model, thinking, sparkline, subscribe,
+    reconnectAttempt, attachmentPolicy, model, thinking, sparkline, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);
 
@@ -175,6 +179,15 @@ export function useGateway() {
   const ctx = useContext(GatewayContext);
   if (!ctx) throw new Error('useGateway must be used within GatewayProvider');
   return ctx;
+}
+
+/**
+ * The Gateway's attachment limits, or null without a provider or when the Gateway
+ * advertised none. Reads the context directly so a composer rendered outside the
+ * provider (a test, a preview) keeps working as it did without limits.
+ */
+export function useGatewayAttachmentPolicy(): GatewayAttachmentPolicy | null {
+  return useContext(GatewayContext)?.attachmentPolicy ?? null;
 }
 
 export { loadConfig, saveConfig };

@@ -57,7 +57,7 @@ import {
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
 import { chatErrorText } from '@/features/chat/operations/chatError';
-import type { ImageAttachment, ChatMsg, OutgoingUploadPayload } from '@/features/chat/types';
+import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
 
 import { useChatMessages, mergeFinalMessages, patchThinkingDuration } from '@/hooks/useChatMessages';
@@ -98,7 +98,7 @@ interface ChatContextValue {
   lastHeartbeatAt: number | null;
   activityLog: ActivityLogEntry[];
   currentToolDescription: string | null;
-  handleSend: (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => Promise<void>;
+  handleSend: (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => Promise<SendResult | void>;
   handleAbort: () => Promise<void>;
   handleReset: () => void;
   loadHistory: (session?: string) => Promise<void>;
@@ -1114,7 +1114,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   ]);
 
   // ─── Send message ─────────────────────────────────────────────────────────
-  const handleSend = useCallback(async (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => {
+  const handleSend = useCallback(async (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload): Promise<SendResult> => {
     const sendSeq = ++voiceSendSeqRef.current;
     const isVoice = text.startsWith('[voice] ');
     // A newer send owns the pending voice flag; the previous run can no longer clear it.
@@ -1164,6 +1164,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const confirmMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false } : m;
       msgHook.setAllMessages(prev => prev.map(confirmMsg));
       msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
+      return { ok: true };
     } catch (e) {
       if (voiceSendSeqRef.current === sendSeq) {
         clearVoiceMessage();
@@ -1179,6 +1180,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
       setIsGenerating(false);
+      return { ok: false, error: errMsg };
     }
   }, [rpc, msgHook, streamHook, ttsHook, clearVoiceMessage, incrementGeneration, setProcessingStage, startThinking]);
 

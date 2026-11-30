@@ -9,7 +9,12 @@ export interface ImageAttachment {
 /** Image data as stored on messages (no id needed: not user-removable) */
 export type MessageImage = Omit<ImageAttachment, 'id'>;
 
-export type UploadMode = 'inline' | 'file_reference';
+/**
+ * How an upload reaches the agent: `inline` and `file_reference` (a path in the upload
+ * manifest in the message text) or `gateway_attachment` (a `chat.send` attachment the
+ * Gateway stores for the agent, with nothing in the text).
+ */
+export type UploadMode = 'inline' | 'file_reference' | 'gateway_attachment';
 export type UploadAttachmentOrigin = 'upload' | 'server_path';
 
 export interface UploadAttachmentPolicy {
@@ -70,6 +75,8 @@ export interface UploadAttachmentDescriptor {
   reference?: FileUploadReference;
   preparation?: UploadPreparationMetadata;
   policy: UploadAttachmentPolicy;
+  /** On a gateway attachment read back from history: its `media://inbound/<id>` reference. */
+  mediaRef?: string;
 }
 
 export interface UploadManifestOptions {
@@ -78,10 +85,25 @@ export interface UploadManifestOptions {
   allowSubagentForwarding: boolean;
 }
 
+/** A file the message carries as a `chat.send` attachment; its bytes are read when the message goes out. */
+export interface GatewayUploadFile {
+  /** The descriptor in the payload that stands for this file. */
+  descriptorId: string;
+  file: File;
+  /** Where the file came from: the picker or a drop (`file`), or the clipboard (`paste`). */
+  origin: 'file' | 'paste';
+}
+
 export interface OutgoingUploadPayload {
+  /** Every attachment of the message, for its bubble; `gateway_attachment` ones stay out of the manifest. */
   descriptors: UploadAttachmentDescriptor[];
   manifest: UploadManifestOptions;
+  /** The files sent as `chat.send` attachments. */
+  gatewayFiles?: GatewayUploadFile[];
 }
+
+/** What a send came to, for a composer that keeps its draft when the Gateway refused it. */
+export type SendResult = { ok: true } | { ok: false; error: string };
 
 export type ChatMsgRole = 'user' | 'assistant' | 'tool' | 'toolResult' | 'system' | 'event';
 

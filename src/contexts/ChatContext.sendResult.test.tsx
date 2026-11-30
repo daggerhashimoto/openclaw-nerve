@@ -1,0 +1,88 @@
+/**
+ * What a send comes to is told to the composer: a message with files whose send the
+ * Gateway refuses (an attachment it will not take, say) must not look sent, or the
+ * composer would empty and the files be lost. The prompt's own bubble still says "Not sent".
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, act, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
+import type { GatewayEvent } from '@/types';
+import type { OutgoingUploadPayload } from '@/features/chat/types';
+import type { useChat as UseChat } from './ChatContext';
+
+type ChatApi = ReturnType<typeof UseChat>;
+
+const SESSION = 'agent:main:main';
+
+describe('ChatContext handleSend result', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+  });
+
+  async function setup(chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>) {
+    const rpcMock = vi.fn(async (method: string, params?: Record<string, unknown>, options?: unknown) => {
+      if (method === 'chat.send') return chatSend(params ?? {}, options);
+      if (method === 'chat.history') return { messages: [] };
+      return {};
+    });
+    vi.doMock('./GatewayContext', () => ({
+      useGateway: () => ({
+        connectionState: 'disconnected',
+        rpc: rpcMock,
+        subscribe: (handler: (msg: GatewayEvent) => void) => { void handler; return () => {}; },
+      }),
+    }));
+    vi.doMock('./SessionContext', () => ({
+      useSessionContext: () => ({ currentSession: SESSION, sessions: [] }),
+    }));
+    vi.doMock('./SettingsContext', () => ({
+      useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
+    }));
+
+    const { ChatProvider, useChat } = await import('./ChatContext');
+    let chat: ChatApi | null = null;
+    function Consumer() {
+      const value = useChat();
+      useEffect(() => { chat = value; }, [value]);
+      return null;
+    }
+    render(<ChatProvider><Consumer /></ChatProvider>);
+    await waitFor(() => expect(chat).not.toBeNull());
+    return { rpcMock, getChat: () => chat! };
+  }
+
+  const withFile = (): OutgoingUploadPayload => ({
+    descriptors: [{ id: 'a', origin: 'upload', mode: 'gateway_attachment', name: 'report.pdf', mimeType: 'application/pdf', sizeBytes: 8, policy: { forwardToSubagents: false } }],
+    manifest: { enabled: true, exposeInlineBase64ToAgent: false, allowSubagentForwarding: false },
+    gatewayFiles: [{ descriptorId: 'a', file: new File(['%PDF-1.3'], 'report.pdf', { type: 'application/pdf' }), origin: 'file' }],
+  });
+
+  it('says a send the Gateway took was sent, and shows the files as chips at once', async () => {
+    const { getChat, rpcMock } = await setup(async () => ({ runId: 'run-1', status: 'started' }));
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Read it', undefined, withFile()); });
+
+    expect(result!).toEqual({ ok: true });
+    const bubble = getChat().messages.find((m) => m.role === 'user');
+    expect(bubble?.rawText).toBe('Read it');
+    expect(bubble?.uploadAttachments?.map((a) => [a.name, a.mode])).toEqual([['report.pdf', 'gateway_attachment']]);
+    const sendCall = rpcMock.mock.calls.find(([method]) => method === 'chat.send')!;
+    expect((sendCall[1] as { attachments: unknown[] }).attachments).toHaveLength(1);
+    expect((sendCall[2] as { timeoutMs: number }).timeoutMs).toBeGreaterThan(30_000);
+  });
+
+  it('says a send the Gateway refused was not sent, with its reason, and marks the prompt "Not sent"', async () => {
+    const { getChat } = await setup(async () => { throw new Error('attachments_invalid_name'); });
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Read it', undefined, withFile()); });
+
+    expect(result!).toEqual({ ok: false, error: 'attachments_invalid_name' });
+    await waitFor(() => {
+      expect(getChat().messages.find((m) => m.role === 'user')?.failed).toBe(true);
+      expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.includes('Send error: attachments_invalid_name'))).toBe(true);
+    });
+  });
+});

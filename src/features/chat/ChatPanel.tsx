@@ -18,12 +18,12 @@ import { SearchBar } from './SearchBar';
 import { useMessageSearch } from './useMessageSearch';
 import { ActivityLog, ChatHeader, ProcessingIndicator, ScrollToBottomButton, StreamingMessage, ToolGroupBlock, toolStackClass } from './components';
 import { isBlankAssistantRow, isMessageCollapsible } from './types';
-import type { ChatMsg, ImageAttachment, OutgoingUploadPayload } from './types';
+import type { ChatMsg, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
 import type { BeadLinkTarget } from '@/features/beads';
 
 interface ChatPanelProps {
   messages: ChatMsg[];
-  onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | Promise<void>;
+  onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
   onAbort: () => void;
   isGenerating: boolean;
   stream: ChatStreamState;

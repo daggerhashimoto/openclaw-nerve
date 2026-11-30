@@ -9,16 +9,26 @@ import { useTabCompletion } from '@/hooks/useTabCompletion';
 import { useInputHistory } from '@/hooks/useInputHistory';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { useSettings } from '@/contexts/SettingsContext';
+import { useGatewayAttachmentPolicy } from '@/contexts/GatewayContext';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
 import type {
   FileUploadReference,
   ImageAttachment,
+  GatewayUploadFile,
   OutgoingUploadPayload,
   UploadAttachmentDescriptor,
   UploadPreparationMetadata,
   UploadMode,
+  SendResult,
 } from './types';
+import {
+  checkFileAgainstPolicy,
+  checkRequestAgainstPolicy,
+  fileMimeType,
+  fileTypeLabel,
+  isImageFile,
+} from './gatewayAttachments';
 import {
   DEFAULT_UPLOAD_FEATURE_CONFIG,
   getDefaultUploadMode,
@@ -36,7 +46,8 @@ import {
 } from '@/components/ui/dialog';
 
 interface InputBarProps {
-  onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | Promise<void>;
+  /** Sends the message. A result that says it was not sent keeps a message with files in the composer. */
+  onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
   isGenerating: boolean;
   onWakeWordState?: (enabled: boolean, toggle: () => void) => void;
   /** Agent name for dynamic wake phrase (e.g., "Hey Helena") */
@@ -186,6 +197,10 @@ interface StagedAttachment {
   mode: UploadMode;
   previewUrl?: string;
   relativePath?: string;
+  /** A `gateway_attachment` from the clipboard rather than the picker or a drop. */
+  fromPaste?: boolean;
+  /** Why this file cannot be sent (over a Gateway limit); it stays in the composer, marked, until removed. */
+  error?: string;
 }
 
 interface FileTreeResponse {
@@ -410,6 +425,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
   const uploadsEnabled = isUploadsEnabled(uploadConfig);
   const attachByPathEnabled = uploadConfig.fileReferenceEnabled;
+  // A Gateway that advertised attachment limits takes any file in `chat.send` itself; images
+  // and a Gateway that says nothing keep the staged-file path.
+  const attachmentPolicy = useGatewayAttachmentPolicy();
+  const gatewayFilesEnabled = attachmentPolicy !== null && uploadConfig.inlineEnabled;
 
   // Persistent command history (terminal-style up/down navigation)
   const inputHistory = useInputHistory();
@@ -705,7 +724,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     if (preview) preview.scrollTop = preview.scrollHeight;
   }, [voicePreviewText]);
 
-  const processFiles = useCallback(async (files: FileList | File[]) => {
+  const processFiles = useCallback(async (files: FileList | File[], options: { fromPaste?: boolean } = {}) => {
     const selected = Array.from(files);
     if (selected.length === 0) return;
     setAttachmentError(null);
@@ -728,6 +747,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
     const inlineCapBytes = getInlineAttachmentMaxBytes(uploadConfig);
     const accepted: File[] = [];
+    const gatewayFiles: File[] = [];
     let firstError: string | null = null;
 
     for (const file of filesToStage) {
@@ -742,6 +762,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         continue;
       }
 
+      // With the Gateway's limits known a file that is not an image goes in the message itself,
+      // checked against those limits; the staged-file cap below is for the older path.
+      if (attachmentPolicy && !isImageFile(file)) {
+        gatewayFiles.push(file);
+        continue;
+      }
+
       if (!file.type.startsWith('image/') && file.size > inlineCapBytes) {
         const maxMb = Number.isInteger(uploadConfig.inlineAttachmentMaxMb)
           ? String(uploadConfig.inlineAttachmentMaxMb)
@@ -753,10 +780,35 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       accepted.push(file);
     }
 
+    // Each staged file by the file it came from, so the composer lists them in the order they were picked
+    const stagedByFile = new Map<File, StagedAttachment>();
+
+    if (gatewayFiles.length > 0 && attachmentPolicy) {
+      const textBytes = new TextEncoder().encode(inputRef.current?.value ?? '').length;
+      const okSizes = stagedAttachments
+        .filter((item) => item.mode === 'gateway_attachment' && !item.error)
+        .map((item) => item.file.size);
+      for (const file of gatewayFiles) {
+        // The file is checked alone, then with the files already in the composer
+        const error = checkFileAgainstPolicy(file, attachmentPolicy)
+          ?? checkRequestAgainstPolicy([...okSizes, file.size], textBytes, attachmentPolicy);
+        if (!error) okSizes.push(file.size);
+        else firstError ||= error;
+        stagedByFile.set(file, {
+          id: crypto.randomUUID ? crypto.randomUUID() : `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          file,
+          origin: 'upload',
+          mode: 'gateway_attachment',
+          ...(options.fromPaste ? { fromPaste: true } : {}),
+          ...(error ? { error } : {}),
+        });
+      }
+    }
+
     if (accepted.length > 0) {
       try {
         const staged = await importBrowserUploadsToCanonicalReferences(accepted);
-        const next = staged.map((artifact, index) => {
+        staged.forEach((artifact, index) => {
           const sourceFile = accepted[index];
           const mimeType = artifact.mimeType || sourceFile?.type || 'application/octet-stream';
           const stagedFile = createServerPathBackedFile({
@@ -766,26 +818,27 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
             mimeType,
           });
 
-          return {
+          stagedByFile.set(sourceFile ?? stagedFile, {
             id: crypto.randomUUID ? crypto.randomUUID() : `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
             file: stagedFile,
             origin: 'upload' as const,
             mode: 'file_reference' as const,
             previewUrl: mimeType.startsWith('image/') && sourceFile ? URL.createObjectURL(sourceFile) : undefined,
             relativePath: artifact.canonicalPath,
-          };
+          });
         });
-
-        setStagedAttachments((prev) => [...prev, ...next]);
       } catch (error) {
         firstError ||= error instanceof Error ? error.message : 'Failed to stage browser uploads.';
       }
     }
 
+    const next = filesToStage.flatMap((file) => stagedByFile.get(file) ?? []);
+    if (next.length > 0) setStagedAttachments((prev) => [...prev, ...next]);
+
     if (firstError) {
       setAttachmentError(firstError);
     }
-  }, [stagedAttachments.length, uploadConfig, uploadsEnabled]);
+  }, [stagedAttachments, uploadConfig, uploadsEnabled, attachmentPolicy]);
 
   // Drag & drop handlers (exposed via className on parent)
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -811,20 +864,27 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     processFilesRef.current = processFiles;
   }, [processFiles]);
 
+  // Any file on the clipboard is an attachment when the Gateway takes files; otherwise only images are
+  const pasteAnyFileRef = useRef(gatewayFilesEnabled);
+  useEffect(() => {
+    pasteAnyFileRef.current = gatewayFilesEnabled;
+  }, [gatewayFilesEnabled]);
+
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
-      const imageItems: File[] = [];
+      const pasted: File[] = [];
       for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith('image/')) {
-          const file = items[i].getAsFile();
-          if (file) imageItems.push(file);
-        }
+        const item = items[i];
+        const wanted = pasteAnyFileRef.current ? item.kind === 'file' : item.type.startsWith('image/');
+        if (!wanted) continue;
+        const file = item.getAsFile();
+        if (file) pasted.push(file);
       }
-      if (imageItems.length > 0) {
+      if (pasted.length > 0) {
         e.preventDefault();
-        processFilesRef.current(imageItems);
+        processFilesRef.current(pasted, { fromPaste: true });
       }
     };
     document.addEventListener('paste', handlePaste);
@@ -980,14 +1040,46 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       return;
     }
 
+    // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed
+    const gatewayItems = stagedAttachments.filter((item) => item.mode === 'gateway_attachment');
+    if (gatewayItems.some((item) => item.error)) {
+      setAttachmentError('Remove the attachments marked in red, then send again.');
+      return;
+    }
+    if (gatewayItems.length > 0 && attachmentPolicy) {
+      const requestError = checkRequestAgainstPolicy(
+        gatewayItems.map((item) => item.file.size),
+        new TextEncoder().encode(text ?? '').length,
+        attachmentPolicy,
+      );
+      if (requestError) {
+        setAttachmentError(requestError);
+        return;
+      }
+    }
+
     // Add to persistent command history (deduplication handled by hook)
     if (text) inputHistory.addToHistory(text);
 
     setIsPreparingInline(true);
     try {
       const descriptors: UploadAttachmentDescriptor[] = [];
+      const gatewayFiles: GatewayUploadFile[] = [];
 
       for (const item of stagedAttachments) {
+        if (item.mode === 'gateway_attachment') {
+          descriptors.push({
+            id: item.id,
+            origin: 'upload',
+            mode: 'gateway_attachment',
+            name: item.file.name,
+            mimeType: fileMimeType(item.file),
+            sizeBytes: item.file.size,
+            policy: { forwardToSubagents: false },
+          });
+          gatewayFiles.push({ descriptorId: item.id, file: item.file, origin: item.fromPaste ? 'paste' : 'file' });
+          continue;
+        }
         const descriptor = await buildFileReferenceDescriptor(item, {
           sourceMode: 'file_reference',
           finalMode: 'file_reference',
@@ -1008,6 +1100,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
             exposeInlineBase64ToAgent: false,
             allowSubagentForwarding: true,
           },
+          ...(gatewayFiles.length > 0 ? { gatewayFiles } : {}),
         }
         : undefined;
 
@@ -1031,7 +1124,17 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       setDismissedSlashQuery(null);
       setSelectedSlashIndex(0);
 
-      await onSend(text || '', undefined, uploadPayload);
+      const sent = await onSend(text || '', undefined, uploadPayload);
+      if (gatewayFiles.length > 0 && sent && sent.ok === false) {
+        // The Gateway refused the message: bring the draft back with its files, and say why
+        if (input) {
+          input.value = text ?? '';
+          setDraftText(input.value);
+          resizeInput();
+        }
+        setAttachmentError(`The Gateway did not take this message: ${sent.error}`);
+        return;
+      }
       clearStagedAttachments();
       setAttachmentError(null);
       clearVoiceError();
@@ -1048,11 +1151,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   }, [
     isRecording,
     stagedAttachments,
+    attachmentPolicy,
     inputHistory,
     buildFileReferenceDescriptor,
     onSend,
     clearStagedAttachments,
     clearVoiceError,
+    resizeInput,
   ]);
 
   const applySlashCommand = useCallback((option: SlashCommandOption) => {
@@ -1215,7 +1320,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const pathPickerBreadcrumbs = pathPickerCurrentDir
     ? pathPickerCurrentDir.split('/').filter(Boolean)
     : [];
-  const fileAccept = uploadConfig.fileReferenceEnabled || uploadConfig.twoModeEnabled ? '*/*' : 'image/*';
+  // The Gateway takes any file; without its limits the older rules decide what the picker offers
+  const fileAccept = gatewayFilesEnabled || uploadConfig.fileReferenceEnabled || uploadConfig.twoModeEnabled ? '*/*' : 'image/*';
 
   return (
     <>
@@ -1240,7 +1346,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                   && relativePathBasename !== item.file.name;
 
                 return (
-                  <div key={item.id} className="relative min-w-[190px] max-w-[260px] rounded-[3px] border border-border bg-background px-2 py-1.5">
+                  <div
+                    key={item.id}
+                    data-attachment-state={item.error ? 'error' : undefined}
+                    className={`relative min-w-[190px] max-w-[260px] rounded-[3px] border bg-background px-2 py-1.5 ${item.error ? 'border-destructive' : 'border-border'}`}
+                  >
                     <button
                       type="button"
                       onClick={() => removeStagedAttachment(item.id)}
@@ -1263,8 +1373,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                         <div className="truncate text-[0.8rem] text-foreground">{item.file.name}</div>
                         <div className="flex items-center gap-1.5 text-[0.733rem] text-muted-foreground">
                           <span className="font-mono tabular">{formatFileSize(item.file.size)}</span>
-                          <span>{item.origin === 'server_path' ? 'Local file' : 'Upload'}</span>
+                          <span>{item.origin === 'server_path' ? 'Local file' : item.mode === 'gateway_attachment' ? fileTypeLabel(item.file) : 'Upload'}</span>
                         </div>
+                        {item.error && (
+                          <div role="alert" className="mt-0.5 text-[0.733rem] text-destructive">{item.error}</div>
+                        )}
                         {showRelativePath && (
                           <div className="mt-0.5 truncate font-mono text-[0.733rem] text-muted-foreground">{item.relativePath}</div>
                         )}

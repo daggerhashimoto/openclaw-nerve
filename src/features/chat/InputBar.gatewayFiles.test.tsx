@@ -1,0 +1,459 @@
+/**
+ * The composer with a Gateway that advertises its attachment limits: any file can be
+ * attached, a file over a limit is refused before it is sent, and a send the Gateway
+ * refuses keeps its draft. Without those limits (an older Gateway) the staged-file path
+ * of InputBar.test.tsx stays as it was.
+ */
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
+import type { OutgoingUploadPayload, SendResult } from './types';
+import { InputBar, resetInputBarComposerSnapshotForTests } from './InputBar';
+
+const MB = 1024 * 1024;
+
+const { policyMock } = vi.hoisted(() => ({ policyMock: { value: null as GatewayAttachmentPolicy | null } }));
+
+vi.mock('@/contexts/GatewayContext', () => ({
+  useGatewayAttachmentPolicy: () => policyMock.value,
+}));
+
+vi.mock('@/features/voice/useVoiceInput', () => ({
+  useVoiceInput: () => ({
+    voiceState: 'idle',
+    isStarting: false,
+    interimTranscript: '',
+    startRecording: vi.fn(),
+    stopAndTranscribe: vi.fn(),
+    discardRecording: vi.fn(),
+    wakeWordEnabled: false,
+    toggleWakeWord: vi.fn(),
+    error: null,
+    clearError: vi.fn(),
+  }),
+}));
+
+vi.mock('@/hooks/useTabCompletion', () => ({
+  useTabCompletion: () => ({ handleKeyDown: vi.fn(() => false), reset: vi.fn() }),
+}));
+
+vi.mock('@/hooks/useInputHistory', () => ({
+  useInputHistory: () => ({
+    addToHistory: vi.fn(),
+    isNavigating: vi.fn(() => false),
+    reset: vi.fn(),
+    navigateUp: vi.fn(() => null),
+    navigateDown: vi.fn(() => null),
+  }),
+}));
+
+vi.mock('@/contexts/SessionContext', () => ({
+  useSessionContext: () => ({ sessions: [], agentName: 'Agent' }),
+}));
+
+vi.mock('@/contexts/SettingsContext', () => ({
+  useSettings: () => ({ liveTranscriptionPreview: false, sttInputMode: 'browser', sttProvider: 'browser' }),
+}));
+
+describe('InputBar with a Gateway that takes files', () => {
+  const originalFetch = global.fetch;
+  const originalCreateObjectUrl = global.URL.createObjectURL;
+  const originalRevokeObjectUrl = global.URL.revokeObjectURL;
+  let uploadConfig: Record<string, unknown>;
+
+  beforeEach(() => {
+    resetInputBarComposerSnapshotForTests();
+    policyMock.value = { maxBytes: 20 * MB, maxImageBytes: 6 * MB, maxPayload: 25 * MB };
+    // The server's defaults: no file-reference flags, so the old picker offered images only
+    uploadConfig = { twoModeEnabled: false, inlineEnabled: true, fileReferenceEnabled: false, inlineAttachmentMaxMb: 4 };
+
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/upload-config')) return { ok: true, json: async () => uploadConfig } as Response;
+      if (url.includes('/api/upload-reference/resolve')) {
+        const files = ((init?.body as FormData | undefined)?.getAll('files') ?? []).filter((v): v is File => v instanceof File);
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            items: files.map((file, index) => ({
+              kind: 'imported_workspace_reference',
+              canonicalPath: `.temp/nerve-uploads/${index + 1}-${file.name}`,
+              absolutePath: `/workspace/.temp/nerve-uploads/${index + 1}-${file.name}`,
+              uri: `file:///workspace/.temp/nerve-uploads/${index + 1}-${file.name}`,
+              mimeType: file.type || 'application/octet-stream',
+              sizeBytes: file.size,
+              originalName: file.name,
+            })),
+          }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({}) } as Response;
+    }) as typeof fetch;
+    global.URL.createObjectURL = vi.fn(() => 'blob:preview');
+    global.URL.revokeObjectURL = vi.fn();
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    global.URL.createObjectURL = originalCreateObjectUrl;
+    global.URL.revokeObjectURL = originalRevokeObjectUrl;
+    policyMock.value = null;
+    vi.restoreAllMocks();
+  });
+
+  const fileInput = () => document.querySelector('input[type="file"]') as HTMLInputElement;
+  const pick = (...files: File[]) => fireEvent.change(fileInput(), { target: { files } });
+  const fileOf = (name: string, type: string, size: number) => new File([new Uint8Array(size)], name, { type });
+  const resolveCalls = () => vi.mocked(global.fetch).mock.calls.filter(([input]) => String(input).includes('/api/upload-reference/resolve'));
+  const sentPayload = (onSend: ReturnType<typeof vi.fn>) => onSend.mock.calls[0][2] as OutgoingUploadPayload;
+
+  function paste(...items: Array<{ kind: string; file: File }>) {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', {
+      value: { items: items.map(({ kind, file }) => ({ kind, type: file.type, getAsFile: () => (kind === 'file' ? file : null) })) },
+    });
+    act(() => { document.dispatchEvent(event); });
+    return event;
+  }
+
+  describe('what it offers', () => {
+    it('lets the picker choose any file when the Gateway advertises limits, whatever the server flags say', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      expect(fileInput().accept).toBe('*/*');
+    });
+
+    it('keeps the picker to images without limits and without the server flags, as before', async () => {
+      policyMock.value = null;
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      expect(fileInput().accept).toBe('image/*');
+    });
+
+    it('shows a picked PDF and CSV as chips with name, size and type, and uploads nothing to Nerve\'s server', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('report.pdf', 'application/pdf', 12_635), fileOf('data.csv', 'text/csv', 2_048));
+
+      await waitFor(() => {
+        expect(screen.getByText('report.pdf')).toBeInTheDocument();
+        expect(screen.getByText('data.csv')).toBeInTheDocument();
+      });
+      expect(screen.getByText('PDF')).toBeInTheDocument();
+      expect(screen.getByText('CSV')).toBeInTheDocument();
+      expect(screen.getByText('12.3 KB')).toBeInTheDocument();
+      expect(resolveCalls()).toHaveLength(0);
+    });
+
+    it('takes a file the browser gave no type for, by its extension', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('notes.md', '', 300));
+
+      await waitFor(() => expect(screen.getByText('notes.md')).toBeInTheDocument());
+      expect(screen.getByText('MD')).toBeInTheDocument();
+    });
+
+    it('lets a chip be removed', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Remove report.pdf'));
+
+      expect(screen.queryByText('report.pdf')).not.toBeInTheDocument();
+    });
+
+    it('keeps an image on the staged path, beside a document that goes by attachment', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('shot.png', 'image/png', 50_000), fileOf('report.pdf', 'application/pdf', 100));
+
+      await waitFor(() => {
+        expect(screen.getByText('shot.png')).toBeInTheDocument();
+        expect(screen.getByText('report.pdf')).toBeInTheDocument();
+      });
+      const uploaded = (resolveCalls()[0][1]?.body as FormData).getAll('files') as File[];
+      expect(uploaded.map((file) => file.name)).toEqual(['shot.png']);
+    });
+  });
+
+  describe('pasting', () => {
+    it('attaches a pasted file of any type', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = paste({ kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) });
+
+      expect(event.defaultPrevented).toBe(true);
+      await waitFor(() => expect(screen.getByText('summary.pdf')).toBeInTheDocument());
+    });
+
+    it('sends a pasted file as a paste', async () => {
+      const onSend = vi.fn();
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      paste({ kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) });
+      await waitFor(() => expect(screen.getByText('summary.pdf')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      expect(sentPayload(onSend).gatewayFiles?.map((file) => file.origin)).toEqual(['paste']);
+    });
+
+    it('leaves a paste of text alone', () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = paste({ kind: 'string', file: fileOf('x', 'text/plain', 1) });
+
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('takes only images from the clipboard when the Gateway sets no limits, as before', async () => {
+      policyMock.value = null;
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const pdfPaste = paste({ kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) });
+
+      expect(pdfPaste.defaultPrevented).toBe(false);
+    });
+  });
+
+  describe('sending', () => {
+    it('hands the files to the send, which reads them, and the words are left as typed', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      fireEvent.input(screen.getByLabelText('Message input'), { target: { value: 'Read these two' } });
+      const pdf = fileOf('report.pdf', 'application/pdf', 12_635);
+      const csv = fileOf('data.csv', 'text/csv', 27);
+      pick(pdf, csv);
+      await waitFor(() => expect(screen.getByText('data.csv')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+      const [text, images] = onSend.mock.calls[0] as [string, unknown];
+      expect(text).toBe('Read these two');
+      expect(images).toBeUndefined();
+      const payload = sentPayload(onSend);
+      expect(payload.descriptors.map((d) => [d.name, d.mode, d.mimeType, d.sizeBytes, d.reference])).toEqual([
+        ['report.pdf', 'gateway_attachment', 'application/pdf', 12_635, undefined],
+        ['data.csv', 'gateway_attachment', 'text/csv', 27, undefined],
+      ]);
+      expect(payload.gatewayFiles?.map((f) => [f.descriptorId, f.file, f.origin])).toEqual([
+        [payload.descriptors[0].id, pdf, 'file'],
+        [payload.descriptors[1].id, csv, 'file'],
+      ]);
+    });
+
+    it('sends files with no words at all', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      expect(onSend.mock.calls[0][0]).toBe('');
+    });
+
+    it('sends an image by path and a document by attachment in one message', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('shot.png', 'image/png', 50_000), fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => {
+        expect(screen.getByText('shot.png')).toBeInTheDocument();
+        expect(screen.getByText('report.pdf')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      const payload = sentPayload(onSend);
+      expect(payload.descriptors.map((d) => [d.name, d.mode])).toEqual([['shot.png', 'file_reference'], ['report.pdf', 'gateway_attachment']]);
+      expect(payload.gatewayFiles?.map((f) => f.file.name)).toEqual(['report.pdf']);
+    });
+
+    it('empties the composer once the message is sent', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'here you go' } });
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
+      expect(input.value).toBe('');
+    });
+  });
+
+  describe('the Gateway\'s limits', () => {
+    it('refuses a file over the per-file limit before any upload, naming the limit', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('big.zip', 'application/zip', 21 * MB));
+
+      await waitFor(() => expect(screen.getAllByText(/over the Gateway's limit of 20 MB/).length).toBeGreaterThan(0));
+      expect(screen.getAllByText(/"big.zip" is 21 MB/).length).toBeGreaterThan(0);
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(resolveCalls()).toHaveLength(0);
+    });
+
+    it('sends nothing while a refused file is in the composer, and sends once it is removed', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      fireEvent.input(screen.getByLabelText('Message input'), { target: { value: 'with a big one' } });
+      pick(fileOf('big.zip', 'application/zip', 21 * MB), fileOf('ok.txt', 'text/plain', 10));
+      await waitFor(() => expect(screen.getByText('ok.txt')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(screen.getByText(/Remove the attachments marked in red/)).toBeInTheDocument());
+      expect(onSend).not.toHaveBeenCalled();
+      expect((screen.getByLabelText('Message input') as HTMLTextAreaElement).value).toBe('with a big one');
+
+      fireEvent.click(screen.getByLabelText('Remove big.zip'));
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+      expect(sentPayload(onSend).gatewayFiles?.map((f) => f.file.name)).toEqual(['ok.txt']);
+    });
+
+    it('refuses a file that fits the limit but not the request, as base64, beside the first, naming the request limit', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('one.bin', 'application/octet-stream', 12 * MB), fileOf('two.bin', 'application/octet-stream', 8 * MB));
+
+      await waitFor(() => expect(screen.getByText('two.bin')).toBeInTheDocument());
+      expect(screen.getAllByText(/the Gateway reads at most 25 MB in a request/).length).toBeGreaterThan(0);
+      const chips = [...document.querySelectorAll('[data-attachment-state="error"]')];
+      expect(chips).toHaveLength(1);
+      expect(chips[0].textContent).toContain('two.bin');
+    });
+
+    it('allows a file as large as the limit says when the frame has room', async () => {
+      policyMock.value = { maxBytes: 20 * MB, maxImageBytes: 6 * MB, maxPayload: null };
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('video.mp4', 'video/mp4', 20 * MB));
+
+      await waitFor(() => expect(screen.getByText('video.mp4')).toBeInTheDocument());
+      expect(document.querySelector('[data-attachment-state="error"]')).toBeNull();
+    });
+
+    it('no longer holds a document to Nerve\'s own 4 MB cap', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('deck.pptx', '', 9 * MB));
+
+      await waitFor(() => expect(screen.getByText('deck.pptx')).toBeInTheDocument());
+      expect(document.querySelector('[data-attachment-state="error"]')).toBeNull();
+      expect(screen.queryByText(/too large to send as a browser upload/i)).not.toBeInTheDocument();
+    });
+
+    it('still stops at the limit on the attachment count', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(...['a', 'b', 'c', 'd', 'e'].map((n) => fileOf(`${n}.txt`, 'text/plain', 10)));
+
+      await waitFor(() => expect(screen.getByText('d.txt')).toBeInTheDocument());
+      expect(screen.queryByText('e.txt')).not.toBeInTheDocument();
+      expect(screen.getByText(/Only 4 files are allowed per message/)).toBeInTheDocument();
+    });
+  });
+
+  describe('a send the Gateway refuses', () => {
+    it('brings back the draft and its files, and says why', async () => {
+      const refused: SendResult = { ok: false, error: 'attachments_invalid_name' };
+      const onSend = vi.fn().mockResolvedValue(refused);
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'please read it' } });
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(screen.getByText(/did not take this message: attachments_invalid_name/)).toBeInTheDocument());
+      expect(input.value).toBe('please read it');
+      expect(screen.getByText('report.pdf')).toBeInTheDocument();
+    });
+
+    it('can send again after the refusal', async () => {
+      const onSend = vi.fn()
+        .mockResolvedValueOnce({ ok: false, error: 'busy' } satisfies SendResult)
+        .mockResolvedValueOnce({ ok: true } satisfies SendResult);
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(screen.getByText(/did not take this message: busy/)).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
+    });
+
+    it('does not bring back a plain message the Gateway refused: its bubble says "Not sent"', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'busy' } satisfies SendResult);
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'just words' } });
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      expect(input.value).toBe('');
+    });
+  });
+
+  describe('a Gateway that advertises no limits', () => {
+    beforeEach(() => {
+      policyMock.value = null;
+      uploadConfig = { twoModeEnabled: true, inlineEnabled: true, fileReferenceEnabled: true, inlineAttachmentMaxMb: 1 };
+    });
+
+    it('stages a document through the server and lists it in the manifest, as before', async () => {
+      const onSend = vi.fn();
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      await waitFor(() => expect(fileInput().accept).toBe('*/*'));
+      pick(fileOf('notes.pdf', 'application/pdf', 400_000));
+      await waitFor(() => expect(screen.getByText('notes.pdf')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      const payload = sentPayload(onSend);
+      expect(payload.descriptors.map((d) => [d.mode, d.reference?.path])).toEqual([['file_reference', '/workspace/.temp/nerve-uploads/1-notes.pdf']]);
+      expect(payload.gatewayFiles).toBeUndefined();
+      expect(resolveCalls()).toHaveLength(1);
+    });
+
+    it('still holds a document to the inline cap', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      await waitFor(() => expect(fileInput().accept).toBe('*/*'));
+
+      pick(fileOf('too-big.zip', 'application/zip', 2 * MB));
+
+      await waitFor(() => expect(screen.getByText(/too large to send as a browser upload/i)).toBeInTheDocument());
+    });
+  });
+
+  describe('with uploads turned off on the server', () => {
+    it('attaches nothing, whatever the Gateway allows', async () => {
+      uploadConfig = { twoModeEnabled: false, inlineEnabled: false, fileReferenceEnabled: false, inlineAttachmentMaxMb: 4 };
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+      await waitFor(() => expect(vi.mocked(global.fetch)).toHaveBeenCalled());
+      await act(async () => { await Promise.resolve(); });
+
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+
+      await waitFor(() => expect(screen.getByText(/Uploads are disabled by configuration/)).toBeInTheDocument());
+      expect(screen.queryByText('report.pdf')).not.toBeInTheDocument();
+    });
+  });
+});

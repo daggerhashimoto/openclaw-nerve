@@ -1,5 +1,6 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
+import { readGatewayAttachmentPolicy, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -12,15 +13,24 @@ interface UseWebSocketReturn {
   connectionState: ConnectionState;
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
-  rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+  rpc: (method: string, params?: Record<string, unknown>, options?: RpcOptions) => Promise<unknown>;
   onEvent: React.MutableRefObject<((msg: GatewayEvent) => void) | null>;
   connectError: string;
   reconnectAttempt: number;
+  /** What the Gateway said at connect about attachment sizes; null before connect, or when it says nothing. */
+  attachmentPolicy: GatewayAttachmentPolicy | null;
+}
+
+/** Per-request settings for `rpc`. */
+export interface RpcOptions {
+  /** How long to wait for the reply (default 30 s); a request carrying files needs longer. */
+  timeoutMs?: number;
 }
 
 const RECONNECT_BASE_DELAY = 1000;
 const RECONNECT_MAX_DELAY = 30000;
 const CONNECT_TIMEOUT_MS = 10000;
+const RPC_TIMEOUT_MS = 30000;
 const INSTANCE_ID_STORAGE_KEY = 'oc-webchat-instance-id';
 
 function generateInstanceId(): string {
@@ -56,6 +66,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [connectError, setConnectError] = useState('');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const [attachmentPolicy, setAttachmentPolicy] = useState<GatewayAttachmentPolicy | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reqIdRef = useRef(0);
   const pendingRef = useRef<Record<string, PendingReq>>({});
@@ -121,7 +132,7 @@ export function useWebSocket(): UseWebSocketReturn {
     resolve?.();
   }, [clearConnectTimeout]);
 
-  const rpc = useCallback((method: string, params: Record<string, unknown> = {}): Promise<unknown> => {
+  const rpc = useCallback((method: string, params: Record<string, unknown> = {}, options: RpcOptions = {}): Promise<unknown> => {
     return new Promise((resolve, reject) => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== 1) return reject(new Error('Not connected'));
@@ -134,7 +145,7 @@ export function useWebSocket(): UseWebSocketReturn {
           if (timeoutsRef.current[id]) delete timeoutsRef.current[id];
           reject(new Error('Timeout'));
         }
-      }, 30000);
+      }, options.timeoutMs && options.timeoutMs > 0 ? options.timeoutMs : RPC_TIMEOUT_MS);
       timeoutsRef.current[id] = timeoutId;
     });
   }, []);
@@ -238,6 +249,8 @@ export function useWebSocket(): UseWebSocketReturn {
               hasConnectedRef.current = true;
               setReconnectAttempt(0);
               setConnectError('');
+              // The limits are a snapshot of this connection: each connect replaces them
+              setAttachmentPolicy(readGatewayAttachmentPolicy(response.payload));
               setConnectionState('connected');
               settleConnectSuccess();
             } else {
@@ -355,6 +368,7 @@ export function useWebSocket(): UseWebSocketReturn {
     }
     rejectPending(new Error('Disconnected'));
     settleConnectFailure(new Error('Disconnected'));
+    setAttachmentPolicy(null);
     setConnectionState('disconnected');
   }, [clearConnectTimeout, clearReconnectTimeout, rejectPending, settleConnectFailure]);
 
@@ -368,5 +382,5 @@ export function useWebSocket(): UseWebSocketReturn {
     return doConnect(url, token, false);
   }, [doConnect, clearReconnectTimeout]);
 
-  return { connectionState, connect, disconnect, rpc, onEvent, connectError, reconnectAttempt };
+  return { connectionState, connect, disconnect, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy };
 }

@@ -96,7 +96,7 @@ Layout, left to right: the file explorer column (collapsible; on compact layouts
 
 | Context | File | Responsibilities |
 |---------|------|------------------|
-| `GatewayContext` | `src/contexts/GatewayContext.tsx` | Wraps `useWebSocket`: connection state, `connect`/`disconnect`, `rpc()`, event fan-out through `subscribe()`, model and thinking from the `status` RPC, activity sparkline. Saves the gateway URL and token in `localStorage` (`oc-config`) |
+| `GatewayContext` | `src/contexts/GatewayContext.tsx` | Wraps `useWebSocket`: connection state, `connect`/`disconnect`, `rpc()` (with a per-request timeout), the attachment limits the Gateway advertised at connect (`attachmentPolicy`), event fan-out through `subscribe()`, model and thinking from the `status` RPC, activity sparkline. Saves the gateway URL and token in `localStorage` (`oc-config`) |
 | `SettingsContext` | `src/contexts/SettingsContext.tsx` | UI sounds and their volume, TTS provider and model, STT provider, input mode and model, wake word, panel ratio, theme, font, font sizes, panel visibility toggles, performance mode. Persists to `localStorage`; STT changes are also sent to the server |
 | `SessionContext` | `src/contexts/SessionContext.tsx` | Session list (`sessions.list` RPC plus `/api/sessions/hidden`), per-session agent status (`IDLE`, `THINKING`, `STREAMING`, `DONE`, `ERROR`), busy and unread state, agent log and event log, and session actions: spawn, rename, delete, abort |
 | `ChatContext` | `src/contexts/ChatContext.tsx` | Run state and gateway event handling for the open session. Composes `useChatMessages` (message buffer, history, infinite scroll), `useChatStreaming` (stream rendering, processing stage, activity log), `useChatRecovery` (reconnect and gap recovery) and `useChatTTS` (spoken replies, completion sounds) |
@@ -157,7 +157,7 @@ The workspace scope follows the owning top-level agent:
 
 | Hook | Purpose |
 |------|---------|
-| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter |
+| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter |
 | `useConnectionManager` | Auto-connect, official gateway URL resolution from `/api/connect-defaults`, `serverSideAuth` gating, saved credentials |
 | `useChatMessages`, `useChatStreaming`, `useChatRecovery`, `useChatTTS` | The four parts of `ChatContext` |
 | `useDashboardData` | Memories and token usage over REST, refreshed by SSE events |
@@ -216,13 +216,14 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | `gateway.ts` | `GET /api/gateway/models`, `GET /api/gateway/session-info`, `POST /api/gateway/session-patch`, `POST /api/gateway/restart` | Config-backed model catalog, session model and thinking, HTTP model change, gateway restart |
 | `sessions.ts` | `GET /api/sessions/hidden`, `GET /api/sessions/runtime`, `GET /api/sessions/:id/model`, `GET /api/sessions/media`, `POST /api/sessions/spawn-subagent` | Hidden cron sessions, model and thinking read from transcripts, transcript images, and a server-side subagent spawn. `hidden` and `runtime` look sessions up in the agent's local `sessions.json`, which current OpenClaw (database-backed) and remote gateways do not provide: `hidden` then returns `storeMissing: true` and `runtime` returns `missing: true`. `media` downloads an omitted image from the gateway by its artifact id, so it works on current OpenClaw. Only a request without an `artifactId` (older OpenClaw) reads `sessions.json`, and a missing file answers `404` |
 | `chat-media.ts` | `GET /api/chat-media` | Proxies raster images the gateway hosts for chat replies, so the browser never needs the gateway token |
+| `chat-attachment.ts` | `GET /api/chat-attachment`, `GET /api/chat-attachment/status` | Sends back a file that came with a chat prompt (a `media://inbound/<id>` reference), read from the Gateway's media store when it is on this machine; always as a download |
 | `channels.ts` | `GET /api/channels` | Messaging channels configured in OpenClaw |
 | `crons.ts` | `GET`/`POST /api/crons`, `PATCH`/`DELETE /api/crons/:id`, `POST /api/crons/:id/toggle`, `POST /api/crons/:id/run`, `GET /api/crons/:id/runs` | Cron jobs through the gateway's `cron.*` RPC methods. A manual run uses `cron.run`, so the gateway scheduler runs the job |
 | `workspace.ts` | `GET /api/workspace`, `GET`/`PUT /api/workspace/:key` | Allowlisted workspace files per agent |
 | `memories.ts` | `GET`/`POST`/`DELETE /api/memories`, `GET`/`PUT /api/memories/section` | Agent-scoped `MEMORY.md` and daily files. New memories are also sent to the gateway's `memory_store` tool (best effort) |
 | `file-browser.ts` | `GET /api/files/tree`, `/resolve`, `/read`, `/raw`; `PUT /api/files/write`; `POST /api/files/rename`, `/move`, `/trash`, `/restore` | Workspace file browser. The tree is paged (`limit`, `cursor`, `nextCursor`); writes use mtime conflict detection (`409`) |
 | `files.ts` | `GET /api/files` | Serves local image files by path (image types only, traversal blocked) |
-| `upload-config.ts`, `upload-reference.ts` | `GET /api/upload-config`, `POST /api/upload-reference/resolve` | Attachment upload mode and limits; turns uploads or workspace paths into canonical workspace references |
+| `upload-config.ts`, `upload-reference.ts` | `GET /api/upload-config`, `POST /api/upload-reference/resolve` | Attachment upload mode and limits; turns uploads or workspace paths into canonical workspace references (images, and every file with a Gateway that advertises no attachment limits; other files go to the Gateway in `chat.send`) |
 | `beads.ts` | `GET /api/beads/:id` | Bead details through the `bd` CLI (`bd show <id> --json`) |
 | `kanban.ts` | `/api/kanban/tasks` (CRUD, `reorder`, `execute`, `complete`, `approve`, `reject`, `abort`), `/api/kanban/proposals` (list, create, `approve`, `reject`), `/api/kanban/config` | Task board. See [Kanban subsystem](#kanban-subsystem) |
 | `skills.ts` | `GET /api/skills` | `openclaw skills list --json` for the agent's workspace |

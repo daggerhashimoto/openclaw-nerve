@@ -6,6 +6,7 @@
 import { generateMsgId } from '@/features/chat/types';
 import type { ChatMsg, ImageAttachment, OutgoingUploadPayload, UploadAttachmentDescriptor } from '@/features/chat/types';
 import { renderMarkdown } from '@/utils/helpers';
+import { buildGatewayAttachments, sendTimeoutMs } from '@/features/chat/gatewayAttachments';
 
 // ─── Voice → TTS prompt hint ───────────────────────────────────────────────────
 const VOICE_PREFIX = '[voice] ';
@@ -57,11 +58,13 @@ export function appendUploadManifest(
   uploadPayload?: OutgoingUploadPayload,
 ): string {
   if (!uploadPayload?.manifest.enabled) return text;
-  if (uploadPayload.descriptors.length === 0) return text;
+  // A gateway attachment travels beside the text, not in it
+  const listed = uploadPayload.descriptors.filter((descriptor) => descriptor.mode !== 'gateway_attachment');
+  if (listed.length === 0) return text;
 
   const manifest = {
     version: 1,
-    attachments: uploadPayload.descriptors.map((descriptor) =>
+    attachments: listed.map((descriptor) =>
       sanitizeUploadDescriptor(descriptor, uploadPayload.manifest.exposeInlineBase64ToAgent),
     ),
   };
@@ -70,7 +73,7 @@ export function appendUploadManifest(
 }
 
 // ─── RPC type alias ────────────────────────────────────────────────────────────
-type RpcFn = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+type RpcFn = (method: string, params: Record<string, unknown>, options?: { timeoutMs?: number }) => Promise<unknown>;
 
 export type ChatSendStatus = 'started' | 'in_flight' | 'ok';
 
@@ -137,14 +140,21 @@ export async function sendChatMessage(params: {
     idempotencyKey,
   };
 
-  if (images?.length) {
-    rpcParams.attachments = images.map(i => ({
-      mimeType: i.mimeType,
-      content: i.content,
-    }));
+  const attachments: object[] = (images ?? []).map(i => ({
+    mimeType: i.mimeType,
+    content: i.content,
+  }));
+  const gatewayFiles = uploadPayload?.gatewayFiles ?? [];
+  if (gatewayFiles.length > 0) {
+    attachments.push(...await buildGatewayAttachments(gatewayFiles));
   }
+  if (attachments.length > 0) rpcParams.attachments = attachments;
 
-  const ackRaw = await rpc('chat.send', rpcParams);
+  // Files make the request large: give the upload and the Gateway's staging time to answer
+  const totalFileBytes = gatewayFiles.reduce((total, { file }) => total + file.size, 0);
+  const ackRaw = gatewayFiles.length > 0
+    ? await rpc('chat.send', rpcParams, { timeoutMs: sendTimeoutMs(totalFileBytes) })
+    : await rpc('chat.send', rpcParams);
   const ack = (ackRaw || {}) as { runId?: unknown; status?: unknown };
 
   const status = typeof ack.status === 'string' && ['started', 'in_flight', 'ok'].includes(ack.status)

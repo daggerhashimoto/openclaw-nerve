@@ -16,8 +16,8 @@ vi.mock('./systemResourcesStore', async (importOriginal) => ({
   },
 }));
 
-function setSummary(summary: ResourcesSummary | null) {
-  state = { snapshot: null, summary, history: [], error: false };
+function setSummary(summary: ResourcesSummary | null, error = false) {
+  state = { snapshot: null, summary, history: [], error };
 }
 
 const CALM: ResourcesSummary = { sampledAt: 1, cpuPercent: 23.4, memoryPercent: 61.2, disk: { mount: '/', percent: 48.1 } };
@@ -58,6 +58,29 @@ describe('HostReadout', () => {
     expect(button.querySelector('.text-destructive')).toHaveTextContent('Disk 97% critical');
     expect(button).toHaveAttribute('aria-label', expect.stringContaining('memory 88 percent, high'));
     expect(button).toHaveAttribute('title', expect.stringContaining('Disk is /'));
+  });
+
+  it('keeps the numbers and the click target when an update fails, dimmed and said to be the last reading', () => {
+    const onOpen = vi.fn();
+    setSummary({ sampledAt: 1, cpuPercent: 10, memoryPercent: 88, disk: { mount: '/', percent: 48 } }, true);
+    render(<HostReadout onOpen={onOpen} />);
+    const button = screen.getByRole('button', { name: /last reading, update failed/ });
+
+    expect(button).toHaveTextContent('CPU 10%·RAM 88% high·Disk 48%');
+    expect(button).toHaveClass('opacity-70');
+    expect(button.querySelector('.text-operator-text')).toBeNull();
+    expect(button).toHaveAttribute('title', expect.stringContaining('Last reading, update failed.'));
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing of a failed update while the readings are current', () => {
+    render(<HostReadout onOpen={vi.fn()} />);
+    const button = screen.getByRole('button', { name: /System resources/ });
+
+    expect(button).not.toHaveClass('opacity-70');
+    expect(button.getAttribute('aria-label')).not.toMatch(/update failed/);
+    expect(button.getAttribute('title')).not.toMatch(/update failed/);
   });
 
   it('leaves out a figure the host cannot give', () => {

@@ -11,6 +11,8 @@ import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 interface SettingsDrawerProps {
   open: boolean;
   onClose: () => void;
+  /** Open on a given spot: the Host section of Connection, from the status bar readout. The id lets a second request scroll again. */
+  focus?: { id: number; section: 'host' } | null;
   // Connection settings
   gatewayUrl: string;
   gatewayToken: string;
@@ -75,6 +77,7 @@ const SETTINGS_CATEGORIES = [
 export function SettingsDrawer({
   open,
   onClose,
+  focus = null,
   gatewayUrl,
   gatewayToken,
   onUrlChange,
@@ -123,6 +126,14 @@ export function SettingsDrawer({
     : isConnected || activeCategory === 'app'
       ? activeCategory
       : 'advanced';
+
+  // The status bar readout opens Settings on Connection, where the Host section is. Each new request moves
+  // the tab once, so picking another tab afterwards still works.
+  const [seenFocus, setSeenFocus] = useState<typeof focus>(null);
+  if (open && focus && focus !== seenFocus) {
+    setSeenFocus(focus);
+    setActiveCategory('advanced');
+  }
 
   // Persist the user's preferred category once connected.
   useEffect(() => {
@@ -281,6 +292,7 @@ export function SettingsDrawer({
               connectionState={connectionState}
               onGatewayRestart={onGatewayRestart}
               gatewayRestarting={gatewayRestarting}
+              hostScrollRequest={focus?.section === 'host' ? focus.id : undefined}
             />
           )}
         </div>

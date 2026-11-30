@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ContextMeter } from './ContextMeter';
 import { UpdateBadge } from './UpdateBadge';
+import { HostReadout } from '@/features/system/HostReadout';
 import { useGateway } from '@/contexts/GatewayContext';
 import { Pane } from '@/components/ui/Pane';
 import { sessionCounts } from '@/lib/paneState';
@@ -21,7 +22,7 @@ interface StatusBarProps {
   lastHeartbeatAt?: number | null;
   /**
    * Freeze non-essential live telemetry for lower idle repaint cost.
-   * Accepted for layout/API parity; the status bar currently ignores it.
+   * The host readout polls half as often under it.
    */
   performanceMode?: boolean;
   /** Sessions to count as running or waiting (omit to show only the session count). */
@@ -36,6 +37,10 @@ interface StatusBarProps {
   generating?: boolean;
   /** Key of the open session, so a generating session is counted once. */
   currentSessionKey?: string;
+  /** Show the host's CPU, memory and disk (the Appearance toggle). Nothing is requested while this is off. */
+  showResources?: boolean;
+  /** Opens Settings at the Host section; the readout is a button for it. */
+  onOpenResources?: () => void;
 }
 
 function Separator() {
@@ -62,6 +67,9 @@ export function StatusBar({
   agentStatus,
   generating = false,
   currentSessionKey,
+  performanceMode = false,
+  showResources = false,
+  onOpenResources,
 }: StatusBarProps) {
   useGateway(); // Keep gateway context connected
 
@@ -168,8 +176,9 @@ export function StatusBar({
         </>
       )}
 
-      {/* Right side: version, update notice */}
+      {/* Right side: the host readout when asked for, version, update notice */}
       <span className="ml-auto flex shrink-0 items-center gap-2.5">
+        {showResources && onOpenResources && <HostReadout onOpen={onOpenResources} performanceMode={performanceMode} />}
         <span className="hidden font-mono tabular text-muted-foreground sm:inline">v{__APP_VERSION__}</span>
         <UpdateBadge />
       </span>

@@ -4,6 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AppearanceSettings } from './AppearanceSettings';
 
 const mockTogglePerformanceMode = vi.fn();
+const mockToggleSystemResources = vi.fn();
+let showSystemResources = false;
 const mockSetTheme = vi.fn();
 let performanceMode = false;
 let theme = 'nerve-dark';
@@ -22,6 +24,8 @@ vi.mock('@/contexts/SettingsContext', () => ({
     toggleKanbanVisible: vi.fn(),
     performanceMode,
     togglePerformanceMode: mockTogglePerformanceMode,
+    showSystemResources,
+    toggleShowSystemResources: mockToggleSystemResources,
     theme,
     setTheme: mockSetTheme,
     font: 'atkinson-hyperlegible',
@@ -49,6 +53,8 @@ describe('AppearanceSettings', () => {
 
   beforeEach(() => {
     performanceMode = false;
+    showSystemResources = false;
+    mockToggleSystemResources.mockClear();
     theme = 'nerve-dark';
     mockTogglePerformanceMode.mockClear();
     mockSetTheme.mockClear();
@@ -77,6 +83,25 @@ describe('AppearanceSettings', () => {
     render(<AppearanceSettings />);
 
     expect(screen.getByRole('switch', { name: /performance mode/i })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('offers the status bar system resources readout, off until switched on', () => {
+    render(<AppearanceSettings />);
+
+    const toggle = screen.getByRole('switch', { name: 'Show system resources in the status bar' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(toggle);
+
+    expect(mockToggleSystemResources).toHaveBeenCalledTimes(1);
+  });
+
+  it('reflects the readout being on', () => {
+    showSystemResources = true;
+
+    render(<AppearanceSettings />);
+
+    expect(screen.getByRole('switch', { name: 'Show system resources in the status bar' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('offers the four current themes and no style control', () => {

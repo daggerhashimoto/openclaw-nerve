@@ -234,8 +234,6 @@ export interface ChatMessage {
     cliImageTurnKey?: string;
     /** The entry's position in the session transcript. */
     seq?: number;
-    /** Set on a row imported from a Claude CLI session; these rows carry no runId. */
-    importedFrom?: string;
     /** On the first entry of a run the gateway woke itself (a subagent, an async exec). */
     continuation?: { source?: string };
   };

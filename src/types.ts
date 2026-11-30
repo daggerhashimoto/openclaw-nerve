@@ -205,6 +205,19 @@ export interface ChatMessage {
    * chat.send prompt a 2026.9 gateway records `<chat.send idempotencyKey>:user`.
    */
   idempotencyKey?: string;
+  /** How the model ended the entry's turn (`stop`, `tool_use`, ...). */
+  stopReason?: string;
+  /** On an entry the gateway recorded as input from elsewhere: what sent it. */
+  provenance?: {
+    /** `external_user`, `inter_session` (another agent's sessions_send) or `internal_system`. */
+    kind?: string;
+    sourceSessionKey?: string;
+    sourceTool?: string;
+  };
+  /** On a cron or other automation result mirrored into the session. */
+  openclawAutomation?: { kind?: string; jobId?: string; runId?: string };
+  /** On a subagent completion report: the subagent runs it reports. */
+  subagentCompletions?: Array<{ runId?: string; sessionKey?: string; label?: string }>;
   /** Gateway transcript metadata (chat.history). */
   __openclaw?: {
     /** The same key as the message's own idempotencyKey, when the gateway copies it here. */
@@ -219,6 +232,10 @@ export interface ChatMessage {
     id?: string;
     /** The entry's position in the session transcript. */
     seq?: number;
+    /** Set on a row imported from a Claude CLI session; these rows carry no runId. */
+    importedFrom?: string;
+    /** On the first entry of a run the gateway woke itself (a subagent, an async exec). */
+    continuation?: { source?: string };
   };
 }
 

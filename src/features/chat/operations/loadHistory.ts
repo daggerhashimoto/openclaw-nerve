@@ -994,28 +994,45 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
 // ─── Intermediate tagging ──────────────────────────────────────────────────────
 
 /**
+ * A row that is a delivery in its own right, not narration between tool calls: the
+ * reply that ended its run, a message that arrived on its own (a forwarded message, a
+ * completion report, a cron result), or a row with a chart or an image (the narration
+ * view shows text only, so the chart or image would vanish).
+ */
+function standsOnItsOwn(msg: ChatMsg): boolean {
+  return Boolean(
+    msg.terminalRunId
+    || msg.delivered
+    || msg.charts?.length
+    || msg.images?.length
+    || msg.extractedImages?.length,
+  );
+}
+
+/**
  * Mark assistant messages that are "intermediate": narration between tool calls,
  * not the final answer.
  *
  * An assistant message is intermediate if it is followed by tool messages before
- * the next user message (or end of input). processChatMessages calls this once
- * per turn, so turns whose prompt is hidden are kept apart as well.
+ * the next user message or the reply that ended its run (or end of input).
+ * processChatMessages calls this once per turn, so turns whose prompt is hidden are
+ * kept apart as well.
  */
 export function tagIntermediateMessages(msgs: ChatMsg[]): ChatMsg[] {
   // Work on a shallow copy so we don't mutate the input
   const tagged = msgs.map(m => ({ ...m }));
 
   for (let i = 0; i < tagged.length; i++) {
-    if (tagged[i].role !== 'assistant' || tagged[i].isThinking) continue;
+    if (tagged[i].role !== 'assistant' || tagged[i].isThinking || standsOnItsOwn(tagged[i])) continue;
     let hasToolAfter = false;
     for (let j = i + 1; j < tagged.length; j++) {
-      if (tagged[j].role === 'user') break;
+      if (tagged[j].role === 'user' || tagged[j].terminalRunId) break;
       if (tagged[j].role === 'tool' || tagged[j].role === 'toolResult' || tagged[j].toolGroup) {
         hasToolAfter = true;
         break;
       }
     }
-    if (hasToolAfter && !(tagged[i].charts?.length)) {
+    if (hasToolAfter) {
       tagged[i].intermediate = true;
     }
   }
@@ -1025,24 +1042,75 @@ export function tagIntermediateMessages(msgs: ChatMsg[]): ChatMsg[] {
 
 // ─── Full pipeline ─────────────────────────────────────────────────────────────
 
+/** The idempotency key prefix of a Claude CLI run's final reply: `cli-assistant:<runId>`. */
+const CLI_REPLY_KEY_PREFIX = 'cli-assistant:';
+
+/**
+ * The run a reply ended, or undefined when the entry ended none.
+ *
+ * The gateway marks the last reply of an embedded run `runTerminal`. A Claude CLI
+ * run's final is not marked; its idempotency key says it is the run's reply
+ * (`cli-assistant:<runId>`, extended for runs the gateway names itself). The rest of a
+ * CLI run (narration, tool rows) is imported without a runId. A reply a run posted
+ * along the way (the message tool's post has a runId and a stop reason too) is no
+ * run's last reply.
+ */
+function endedRunId(message: ChatMessage): string | undefined {
+  const runId = message.__openclaw?.runId;
+  if (message.role !== 'assistant' || !runId) return undefined;
+  if (message.__openclaw?.runTerminal === true) return runId;
+  const key = message.idempotencyKey ?? message.__openclaw?.idempotencyKey;
+  const replyKey = `${CLI_REPLY_KEY_PREFIX}${runId}`;
+  return key === replyKey || key?.startsWith(`${replyKey}:`) ? runId : undefined;
+}
+
+/**
+ * An entry nobody typed that tells the operator something: another agent's forwarded
+ * message, a subagent completion report, an automation (cron) result. It is never
+ * narration of the run that follows it.
+ */
+function arrivesOnItsOwn(message: ChatMessage): boolean {
+  return message.provenance?.kind === 'inter_session'
+    || Boolean(message.subagentCompletions?.length)
+    || Boolean(message.openclawAutomation);
+}
+
+/** An entry that begins agent work on its own, with no prompt of the operator's in front of it. */
+function startsWork(message: ChatMessage): boolean {
+  return arrivesOnItsOwn(message) || Boolean(message.__openclaw?.continuation);
+}
+
 /**
  * Split raw history into turns. A turn starts at a user message (including
  * prompts filterMessage hides), at the gateway's turnBoundary marker (left where
- * it stripped a heartbeat prompt), or when the run changes (other prompts the
- * gateway hides without a marker).
+ * it stripped a heartbeat prompt), when the run changes (other prompts the
+ * gateway hides without a marker), at an entry that begins agent work on its own
+ * (a forwarded message, a subagent completion, a cron result, a wake), and at the
+ * first entry after a run's final reply that is not part of that run.
+ *
+ * The last rule is for Claude CLI sessions: their imported narration and tool rows
+ * carry no runId, so the run changes only at the next final. Rows that follow a final
+ * with no runId, or another one, belong to a later run.
  */
-function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
+export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
   const turns: ChatMessage[][] = [];
   let previousRunId: string | undefined;
+  // The run a final reply just ended: an entry after it belongs to another run unless it names this one
+  let endedRun: string | undefined;
 
   for (const message of messages) {
     const runId = message.__openclaw?.runId;
     const startsTurn = message.role === 'user'
       || message.__openclaw?.turnBoundary === true
-      || Boolean(runId && previousRunId && runId !== previousRunId);
+      || Boolean(runId && previousRunId && runId !== previousRunId)
+      || startsWork(message)
+      || (endedRun !== undefined && runId !== endedRun);
     if (startsTurn || turns.length === 0) turns.push([]);
     turns[turns.length - 1].push(message);
     if (runId) previousRunId = runId;
+    const ended = endedRunId(message);
+    if (ended) endedRun = ended;
+    else if (startsTurn) endedRun = undefined;
   }
 
   return turns;
@@ -1062,7 +1130,7 @@ export function processChatMessages(messages: ChatMessage[], options: { sessionK
   const tagged = splitIntoTurns(withSearchQueries(withPairedToolResults(stripHeartbeatToolCalls(messages)))).flatMap((turn) => {
     const chatMsgs: ChatMsg[] = turn
       .filter(filterMessage)
-      .flatMap((message) => withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message));
+      .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message), message));
     return tagIntermediateMessages(groupToolMessages(chatMsgs));
   });
 
@@ -1208,12 +1276,19 @@ function withSendKey(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
 
 /**
  * The reply that ended its run keeps the run's id, so the run's live final can
- * tell it is this reply (mergeFinalMessages). The gateway marks one reply per run.
+ * tell it is this reply (mergeFinalMessages). One reply per run is marked: the one
+ * the gateway marks `runTerminal`, or a Claude CLI run's final (see endedRunId).
  */
 function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
-  const runId = source.__openclaw?.runId;
-  if (source.role !== 'assistant' || source.__openclaw?.runTerminal !== true || !runId) return parts;
+  const runId = endedRunId(source);
+  if (!runId) return parts;
   return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, terminalRunId: runId } : part));
+}
+
+/** A forwarded message, a completion report or a cron result is never narration of the run after it. */
+function withDelivered(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
+  if (source.role !== 'assistant' || !arrivesOnItsOwn(source)) return parts;
+  return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, delivered: true } : part));
 }
 
 /**

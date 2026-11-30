@@ -5,7 +5,7 @@
  * generation-based stale-guard, and reconnect state tracking.
  */
 import { useRef, useCallback, useEffect, useMemo } from 'react';
-import { loadChatHistory, mergeRecoveredTail } from '@/features/chat/operations';
+import { loadChatHistory, mergeRecoveredTail, withoutStreamedReplies } from '@/features/chat/operations';
 import type { RecoveryReason } from '@/features/chat/operations';
 import type { RunState } from '@/features/chat/operations';
 import type { ChatMsg } from '@/features/chat/types';
@@ -159,27 +159,7 @@ export function useChatRecovery({
           : '';
         const existingMessages = getAllMessages();
         const filtered = activeBuffer.length > 0
-          ? recovered.filter(msg => {
-            // Always keep non-assistant messages (user, system, etc.)
-            if (msg.role !== 'assistant') return true;
-            // Always keep thinking blocks
-            if (msg.isThinking) return true;
-            // Always keep tool groups / intermediate tool messages
-            if (msg.toolGroup || msg.intermediate) return true;
-            const text = (msg.rawText || '').trim();
-            // A reply already in the transcript is not a duplicate of the stream
-            // bubble: the merge replaces the same row, while dropping it would
-            // remove it from the screen.
-            if (text && existingMessages.some((row) => row.role === 'assistant'
-              && (row.rawText || '').trim() === text)) return true;
-            // Drop assistant text that duplicates the active stream buffer.
-            // Require minimum length to avoid suppressing short legitimate messages
-            // like "Yes." or "Done" that could be common substrings.
-            if (text.length >= 20 && activeBuffer.includes(text)) return false;
-            // For short texts, require exact match with the buffer (normalized).
-            if (text && text.length < 20 && activeBuffer.trim() === text) return false;
-            return true;
-          })
+          ? withoutStreamedReplies(recovered, existingMessages, activeBuffer)
           : recovered;
 
         if (!runEpochStale) {

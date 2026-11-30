@@ -2610,7 +2610,7 @@ Checks run in this order: path shape (400), gateway token (503), trusted client 
 
 ## Uploads
 
-These routes support chat attachments. The client reads the upload policy from `GET /api/upload-config`, and can ask `POST /api/upload-reference/resolve` to turn a workspace file, or an uploaded file, into a canonical file reference.
+These routes support chat attachments. The client reads the upload policy from `GET /api/upload-config`, and can ask `POST /api/upload-reference/resolve` to turn a workspace file, or an uploaded file, into a canonical file reference. That reference path is for images and for a Gateway that advertises no attachment limits: with limits, a non-image file is sent to the Gateway in `chat.send` and never reaches these routes. `GET /api/chat-attachment` downloads a file that came with a prompt.
 
 ### `GET /api/upload-config`
 
@@ -2634,7 +2634,7 @@ Returns the attachment policy: which upload modes are on and the limits for inli
 | `twoModeEnabled` | `boolean` | `false` | `NERVE_UPLOAD_TWO_MODE_ENABLED` | Lets the file picker accept any file type instead of images only |
 | `inlineEnabled` | `boolean` | `true` | `NERVE_UPLOAD_INLINE_ENABLED` | Browser file uploads are enabled |
 | `fileReferenceEnabled` | `boolean` | `false` | `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | Attachments can be sent as workspace file references. Also enables attaching by path and "Add to chat" in the file browser, and lets the file picker accept any file type |
-| `inlineAttachmentMaxMb` | `number` | `4` | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | Size cap in MB for browser upload attachments that are not images |
+| `inlineAttachmentMaxMb` | `number` | `4` | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | Size cap in MB for browser upload attachments that are not images. Used only with a Gateway that advertises no attachment limits; otherwise the Gateway's limits apply |
 
 Boolean variables accept `1`, `true`, `yes`, `on`, `0`, `false`, `no` and `off` (case-insensitive, trimmed). Any other value, or an unset variable, gives the default. Number variables must be finite and greater than 0 (fractions are allowed); otherwise the default is used.
 
@@ -2714,6 +2714,35 @@ The date is UTC. The upload directory can be moved with `NERVE_UPLOAD_STAGING_TE
 | 403 | `Invalid or excluded workspace path.` | Path is outside the workspace, excluded, escapes through a symlink, or does not exist |
 | 403 | `Resolved attachment path is outside the workspace root.` | The real path is outside the workspace root, or the staging directory is outside it |
 | 500 | The error message, or `Failed to resolve canonical upload reference` | Any other failure, including a request that is neither JSON nor form data (message from the runtime, for example `Content-Type was not one of "multipart/form-data" or "application/x-www-form-urlencoded".`) |
+
+### `GET /api/chat-attachment/status`
+
+Says whether `GET /api/chat-attachment` can serve files from this server, so the chat shows a download link only where it leads somewhere.
+
+**Rate limit:** General (60/min)
+
+**Response:** `{ "available": true }`. It is `true` when `NERVE_INBOUND_MEDIA_DIR` is set and is a directory, or when `GATEWAY_URL` points at this machine (`localhost`, `127.x.x.x`, `::1`) and the Gateway's `media/inbound/` directory exists. Otherwise `false`.
+
+### `GET /api/chat-attachment`
+
+Downloads a file that came with a chat prompt. A prompt sent with files (`chat.send` attachments) is recorded with `media://inbound/<id>` references; the Gateway documents no client call that returns their bytes, so Nerve reads the file from the Gateway's media store itself.
+
+**Rate limit:** General (60/min)
+
+| Query parameter | Required | Description |
+|-----------------|----------|-------------|
+| `ref` | Yes | The reference: `media://inbound/<id>`, where `<id>` is one file name (no `/`, `\`, leading dot, query or fragment) |
+| `name` | No | File name for the download. Control characters, quotes, `/` and `\` are removed. Defaults to the stored name without the id the Gateway adds |
+
+The response is always a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` (with an ASCII `filename` and a UTF-8 `filename*`), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. An uploaded HTML or SVG file is never rendered from Nerve's origin.
+
+**Errors:** all bodies are `{ "ok": false, "error": "<message>" }`.
+
+| Status | Condition |
+|--------|-----------|
+| 400 | `ref` is missing or not an inbound media reference |
+| 403 | The client is not trusted (auth is off and the request is not from loopback) |
+| 404 | Downloads are not available from this server, or the file is not in the media directory, or it is a link or a directory |
 
 ---
 

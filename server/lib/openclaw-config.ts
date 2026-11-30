@@ -34,6 +34,21 @@ export function resolveOpenClawConfigPath(): string {
   return process.env.OPENCLAW_CONFIG_PATH?.trim() || path.join(getHomeDir(), '.openclaw', 'openclaw.json');
 }
 
+/**
+ * OpenClaw's state directory, resolved the way OpenClaw resolves it: `OPENCLAW_STATE_DIR`,
+ * else the directory of the config file, else `~/.openclaw`. Its `media/inbound/` holds the
+ * files that came with chat prompts.
+ */
+export function resolveOpenClawStateDir(): string {
+  const override = process.env.OPENCLAW_STATE_DIR?.trim();
+  if (override) {
+    if (override === '~') return getHomeDir();
+    if (override.startsWith('~/')) return path.join(getHomeDir(), override.slice(2));
+    return path.resolve(override);
+  }
+  return path.dirname(resolveOpenClawConfigPath());
+}
+
 function expandAndResolvePath(rawPath: string, configPath: string): string {
   const trimmed = rawPath.trim();
   if (!trimmed) return trimmed;

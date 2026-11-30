@@ -6,6 +6,7 @@ import type { PaneState } from '@/lib/paneState';
 import { MemoriesSection } from './MemoriesSection';
 import { ImageLightbox } from './ImageLightbox';
 import { isMessageCollapsible } from './types';
+import { useInboundDownloads } from './useInboundDownloads';
 import { extractMemories } from './utils';
 import { SearchHighlight } from './components/SearchHighlight';
 import { decodeHtmlEntities } from '@/lib/formatting';
@@ -72,6 +73,8 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
   const timeStr = msg.timestamp.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const isCollapsible = isMessageCollapsible(msg);
   const [copied, setCopied] = useState(false);
+  // A file that came with the prompt gets a download link where this server can send it back
+  const downloadsAvailable = useInboundDownloads(Boolean(msg.uploadAttachments?.some((attachment) => attachment.mediaRef)));
 
   // useCallback must be called unconditionally (before any early returns)
   const handleCopy = useCallback(async (e: React.MouseEvent) => {
@@ -289,10 +292,20 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-foreground">{attachment.name}</span>
             <span className="cockpit-badge">
-              {attachment.mode === 'file_reference' ? 'Local file' : 'Inline'}
+              {attachment.mode === 'file_reference' ? 'Local file' : attachment.mode === 'gateway_attachment' ? 'Attached' : 'Inline'}
             </span>
-            <span className="font-mono tabular">{formatBytes(attachment.sizeBytes)}</span>
+            {(attachment.sizeBytes > 0 || attachment.mode !== 'gateway_attachment') && <span className="font-mono tabular">{formatBytes(attachment.sizeBytes)}</span>}
             <span className="font-mono">{attachment.mimeType}</span>
+            {downloadsAvailable && attachment.mediaRef && (
+              <a
+                href={`/api/chat-attachment?ref=${encodeURIComponent(attachment.mediaRef)}&name=${encodeURIComponent(attachment.name)}`}
+                download={attachment.name}
+                className="text-operator-text underline-offset-2 hover:underline"
+                aria-label={`Download ${attachment.name}`}
+              >
+                Download
+              </a>
+            )}
           </div>
           {attachment.reference?.path && (
             <div className="mt-1 break-all font-mono text-[0.8rem] text-muted-foreground">{attachment.reference.path}</div>
@@ -470,7 +483,8 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
       || attachment.mode !== nextAttachment.mode
       || attachment.sizeBytes !== nextAttachment.sizeBytes
       || attachment.mimeType !== nextAttachment.mimeType
-      || attachment.reference?.path !== nextAttachment.reference?.path;
+      || attachment.reference?.path !== nextAttachment.reference?.path
+      || attachment.mediaRef !== nextAttachment.mediaRef;
   })) return false;
   
   // Agent name (rare change but must re-render when it does)

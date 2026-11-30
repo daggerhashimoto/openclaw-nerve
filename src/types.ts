@@ -178,6 +178,18 @@ export interface SubagentCompletion {
   label?: string;
 }
 
+/** A file recorded with a prompt (`__openclaw.media`): `url` is `media://inbound/<id>`. */
+export interface TranscriptMedia {
+  url?: string;
+  path?: string;
+  contentType?: string;
+  /** `image`, `audio`, `video` or `document`. */
+  kind?: string;
+  fileName?: string;
+  origin?: string;
+  sizeBytes?: number;
+}
+
 /** A single chat message (user, assistant, tool, or system). */
 export interface ChatMessage {
   role: ChatMessageRole;
@@ -230,6 +242,11 @@ export interface ChatMessage {
     id?: string;
     /** The entry was written by a CLI session import (`claude-cli`), not by the gateway when it took the message. */
     importedFrom?: string;
+    /**
+     * On a prompt: the files that came with it as `chat.send` attachments (the text stays the
+     * words alone). Each is a reference into the gateway's media store, not bytes.
+     */
+    media?: TranscriptMedia[];
     /** On an imported prompt that came with images: the key of the turn they belong to. */
     cliImageTurnKey?: string;
     /** The entry's position in the session transcript. */

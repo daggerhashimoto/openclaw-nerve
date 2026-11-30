@@ -1022,8 +1022,9 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
       toolBuffer.push(msg);
     } else {
       flushTools();
-      // Attach any rescued images from preceding tool results
-      if ((pendingImages.length > 0 || pendingExtracted.length > 0) && msg.role === 'assistant') {
+      // Attach any rescued images from preceding tool results to the next reply: a thinking row
+      // shows no images, so one on it would never be seen
+      if ((pendingImages.length > 0 || pendingExtracted.length > 0) && msg.role === 'assistant' && !msg.isThinking) {
         grouped.push({
           ...msg,
           ...(pendingImages.length > 0 ? { images: [...(msg.images || []), ...pendingImages] } : {}),
@@ -1159,15 +1160,16 @@ function startsWork(message: ChatMessage): boolean {
 }
 
 /**
- * A user entry the operator did not write: one with no text and no image, only tool
- * results or nothing. The Claude CLI records a run's tool results as user entries, and
- * pairing a result with its call leaves the entry behind empty. Such an entry is part
- * of the run, so it does not start a turn.
+ * A user entry the operator did not write: one with no text and no image (an image block,
+ * or an attachment that is an image), only tool results or nothing. The Claude CLI records
+ * a run's tool results as user entries, and pairing a result with its call leaves the entry
+ * behind empty. Such an entry is part of the run, so it does not start a turn.
  */
 function carriesNoPrompt(message: ChatMessage): boolean {
   return message.role === 'user'
     && Array.isArray(message.content)
-    && !message.content.some((block) => block.type === 'image' || (block.type === 'text' && Boolean(block.text?.trim())));
+    && !message.content.some((block) => block.type === 'image' || attachmentImage(block) !== null
+      || (block.type === 'text' && Boolean(block.text?.trim())));
 }
 
 /**

@@ -128,6 +128,19 @@ describe('mounts', () => {
     expect(isNetworkFs('ext4')).toBe(false);
     expect(isNetworkFs('fuse.mergerfs')).toBe(false);
   });
+
+  it('leaves out the object-store and distributed FUSE filesystems too, JuiceFS among them', () => {
+    const remote = ['fuse.juicefs', 'fuse.cephfs', 'fuse.s3ql', 'fuse.moosefs', 'fuse.seaweedfs', 'fuse.cvmfs2', 'fuse.blobfuse2'];
+    const parsed = parseMounts([
+      '/dev/sda1 / ext4 rw 0 0',
+      'JuiceFS:vol /mnt/jfs fuse.juicefs rw 0 0',
+      ...remote.map((type) => `remote /mnt/${type} ${type} rw 0 0`),
+      'mergerfs /mnt/pool fuse.mergerfs rw 0 0',
+    ].join('\n'));
+    // The local union filesystem stays; every remote one goes.
+    expect(selectDiskMounts(parsed).map((m) => m.mount)).toEqual(['/', '/mnt/pool']);
+    expect(remote.every(isNetworkFs)).toBe(true);
+  });
 });
 
 /** The statfs a mount would answer, rebuilt from the captured `df` and `df -i` output. */

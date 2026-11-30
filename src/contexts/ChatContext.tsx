@@ -56,7 +56,7 @@ import { chatErrorText } from '@/features/chat/operations/chatError';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
 
-import { useChatMessages, mergeFinalMessages, patchThinkingDuration } from '@/hooks/useChatMessages';
+import { useChatMessages, markLiveFinal, mergeFinalMessages, patchThinkingDuration } from '@/hooks/useChatMessages';
 import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
 import { useChatStreaming } from '@/hooks/useChatStreaming';
 import { useChatRecovery } from '@/hooks/useChatRecovery';
@@ -945,7 +945,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
 
         const finalData = extractFinalMessage(cp);
-        const finalMessages = processChatMessages(extractFinalMessages(cp));
+        // The frame's own run id, not a fallback: history records the reply under it. The rows are marked so
+        // that history's copy of the reply takes their place.
+        const finalMessages = markLiveFinal(processChatMessages(extractFinalMessages(cp)), classified.runId);
 
         if (finalMessages.length > 0) {
           // The run id from the frame itself, not a fallback: history records the reply under it.

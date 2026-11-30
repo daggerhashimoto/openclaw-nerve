@@ -91,7 +91,8 @@ describe('Linux collector', () => {
   });
 
   it('reads memory the way free does, plus swap, the OOM count, interfaces and disk I/O', async () => {
-    const metered = await createLinuxCollector(linuxHost().deps).readMetered();
+    const collector = createLinuxCollector(linuxHost().deps);
+    const metered = await collector.readMetered({ detail: false });
     const memory = metered.memory!;
     expect(memory.totalBytes).toBe(11951448 * 1024);
     expect(memory.usedBytes).toBe((11951448 - 7714628) * 1024);
@@ -101,7 +102,7 @@ describe('Linux collector', () => {
     expect(memory.swap!.usedPercent).toBeCloseTo(10.43, 1);
     expect(memory.oomKills).toBe(2);
     expect(metered.net!.map((n) => n.name)).toEqual(['ens3', 'tailscale0']);
-    expect(metered.diskIo!.writeBytes).toBe(672379142 * 512);
+    expect((await collector.readDiskIo())!.writeBytes).toBe(672379142 * 512);
   });
 
   it('lists real filesystems and the RAM-backed mounts that matter', async () => {
@@ -166,7 +167,7 @@ describe('Linux collector', () => {
     delete host.files['/proc/meminfo'];
     delete host.files['/proc/mounts'];
     const collector = createLinuxCollector(host.deps);
-    expect((await collector.readMetered()).memory).toBeNull();
+    expect((await collector.readMetered({ detail: true })).memory).toBeNull();
     expect(await collector.readDisks()).toBeNull();
   });
 });
@@ -201,13 +202,23 @@ describe('macOS collector', () => {
     return { deps, execs };
   }
 
-  it('reads memory, swap, interfaces and disk I/O from the system tools', async () => {
-    const metered = await createDarwinCollector(macHost().deps).readMetered();
+  it('reads memory, swap, interfaces and disk I/O from the system tools for the detail view', async () => {
+    const collector = createDarwinCollector(macHost().deps);
+    const metered = await collector.readMetered({ detail: true });
     expect(metered.memory!.totalBytes).toBe(16 * 1024 ** 3);
     expect(metered.memory!.wiredBytes).toBeGreaterThan(0);
     expect(metered.memory!.swap!.usedPercent).toBeNull();
     expect(metered.net!.map((n) => n.name)).toEqual(['en3', 'en4', 'en1', 'en2', 'en0']);
-    expect(metered.diskIo!.readBytes).toBeGreaterThan(0);
+    expect((await collector.readDiskIo())!.readBytes).toBeGreaterThan(0);
+  });
+
+  it('starts only vm_stat while just the status bar reads, since each tool costs CPU', async () => {
+    const host = macHost();
+    const metered = await createDarwinCollector(host.deps).readMetered({ detail: false });
+    expect(host.execs).toEqual(['/usr/bin/vm_stat']);
+    expect(metered.memory!.usedPercent).toBeGreaterThan(0);
+    expect(metered.memory!.swap).toBeNull();
+    expect(metered.net).toBeNull();
   });
 
   it('shows the Data volume and names the OS', async () => {
@@ -228,10 +239,10 @@ describe('macOS collector', () => {
 
   it('keeps going when one tool fails', async () => {
     const collector = createDarwinCollector(macHost({ '/usr/bin/vm_stat': new Error('boom'), '/usr/sbin/netstat -ibn': new Error('boom') }).deps);
-    const metered = await collector.readMetered();
+    const metered = await collector.readMetered({ detail: true });
     expect(metered.memory).toBeNull();
     expect(metered.net).toBeNull();
-    expect(metered.diskIo).not.toBeNull();
+    expect(await collector.readDiskIo()).not.toBeNull();
   });
 
   it('reads CPU from the os module, with no iowait or steal', async () => {
@@ -245,9 +256,10 @@ describe('generic collector and platform choice', () => {
   it('serves CPU, load and plain memory from the os module and nothing else', async () => {
     const collector = createGenericCollector({ ...linuxHost().deps, os: { ...fakeOs, type: () => 'Windows_NT' } });
     expect((await collector.readLight()).load).toEqual([0.5, 0.4, 0.3]);
-    const metered = await collector.readMetered();
+    const metered = await collector.readMetered({ detail: true });
     expect(metered.memory).toMatchObject({ totalBytes: 16 * 1024 ** 3, usedBytes: 12 * 1024 ** 3, usedPercent: 75 });
     expect(metered.net).toBeNull();
+    expect(await collector.readDiskIo()).toBeNull();
     expect(await collector.readDisks()).toBeNull();
     expect(await collector.readProcesses()).toBeNull();
   });

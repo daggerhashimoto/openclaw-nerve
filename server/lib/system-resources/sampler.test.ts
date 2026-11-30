@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSampler, primaryDisk, HISTORY_WINDOW_MS, IDLE_STOP_MS, type Sampler } from './sampler.js';
-import type { Collector, MeteredReading } from './collectors.js';
+import type { Collector, MeteredReading, Wanted } from './collectors.js';
 import type { CpuTimes, DiskMount, ProcSample } from './types.js';
 
 function cpu(user: number, idle: number): CpuTimes {
@@ -21,11 +21,13 @@ function fakeHost() {
     procs: [] as ProcSample[],
     mounts: [disk('/', 50)],
     failMetered: false,
-    calls: { light: 0, metered: 0, disks: 0, processes: 0, temps: 0 },
+    calls: { light: 0, metered: 0, io: 0, disks: 0, processes: 0, temps: 0 },
+    wanted: [] as Wanted[],
   };
   const collector: Collector = {
     platform: 'test',
     meteredEveryMs: 2000,
+    diskIoEveryMs: 2000,
     processesEveryMs: 2000,
     readStatic: async () => ({ hostname: 'h', os: 'Test OS', kernel: 'k', cpuModel: 'Test CPU', cores: 2 }),
     readLight: async () => {
@@ -38,18 +40,22 @@ function fakeHost() {
         uptimeSeconds: 1234,
       };
     },
-    readMetered: async (): Promise<MeteredReading> => {
+    readMetered: async (wanted): Promise<MeteredReading> => {
       state.calls.metered++;
+      state.wanted.push(wanted);
       if (state.failMetered) throw new Error('boom');
       state.net.rx += state.net.rxStep;
       state.net.tx += state.net.txStep;
-      state.io.read += 4000;
-      state.io.write += 1000;
       return {
         memory: { totalBytes: 100, usedBytes: state.memoryPercent, availableBytes: 100 - state.memoryPercent, usedPercent: state.memoryPercent, cachedBytes: null, wiredBytes: null, compressedBytes: null, swap: null, tmpfs: null, oomKills: null },
         net: [{ name: 'eth0', rxBytes: state.net.rx, txBytes: state.net.tx }, { name: 'idle0', rxBytes: 0, txBytes: 0 }],
-        diskIo: { readBytes: state.io.read, writeBytes: state.io.write },
       };
+    },
+    readDiskIo: async () => {
+      state.calls.io++;
+      state.io.read += 4000;
+      state.io.write += 1000;
+      return { readBytes: state.io.read, writeBytes: state.io.write };
     },
     readDisks: async () => { state.calls.disks++; return { mounts: state.mounts, ramMounts: [disk('/tmp', 10)] }; },
     readProcesses: async () => { state.calls.processes++; return state.procs; },
@@ -94,14 +100,15 @@ describe('sampler', () => {
     const { collector } = fakeHost();
     sampler = createSampler({ collector });
     // The quick second tick comes 500 ms after the baseline: 1000 bytes in 0.5 s.
-    const first = await firstRead();
+    const first = await firstRead(true);
     expect(first.snapshot.network!.interfaces).toHaveLength(1);
     expect(first.snapshot.network!.interfaces[0]).toMatchObject({ name: 'eth0', rxBytesPerSec: 2000, txBytesPerSec: 1000 });
     expect(first.snapshot.disks).toMatchObject({ readBytesPerSec: 8000, writeBytesPerSec: 2000 });
     // Then ticks are two seconds apart.
     await vi.advanceTimersByTimeAsync(2000);
-    const later = await sampler.read({ detail: false });
+    const later = await sampler.read({ detail: true });
     expect(later.snapshot.network!.interfaces[0]).toMatchObject({ rxBytesPerSec: 500, txBytesPerSec: 250 });
+    expect(later.snapshot.disks).toMatchObject({ readBytesPerSec: 2000, writeBytesPerSec: 500 });
   });
 
   it('hides a counter that went backwards instead of reporting a spike', async () => {
@@ -196,6 +203,40 @@ describe('sampler', () => {
     expect(summary.disk).toEqual({ mount: '/', percent: 40 });
     expect(snapshot.disks!.mounts.map((m) => m.mount)).toEqual(['/boot', '/']);
     expect(snapshot.memory!.tmpfs).toEqual([disk('/tmp', 10)]);
+  });
+
+  it('asks a collector for the lean reading while only the status bar reads, and the full one for the detail view', async () => {
+    const { collector, state } = fakeHost();
+    sampler = createSampler({ collector });
+    await firstRead(false);
+    expect(state.wanted.every((w) => !w.detail)).toBe(true);
+    expect(state.calls.io).toBe(0);
+
+    await sampler.read({ detail: true });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(state.wanted.at(-1)).toEqual({ detail: true });
+    expect(state.calls.io).toBeGreaterThan(0);
+  });
+
+  it('does not stretch a rate over the time the detail view was closed', async () => {
+    const { collector, state } = fakeHost();
+    sampler = createSampler({ collector });
+    await firstRead(true);
+    // Only the status bar reads for longer than the detail view lingers: disk I/O is not measured.
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      await sampler.read({ detail: false });
+    }
+    const ioBefore = state.calls.io;
+    state.io.read += 50_000_000;
+    await sampler.read({ detail: true });
+    await vi.advanceTimersByTimeAsync(2500);
+    const reopened = await sampler.read({ detail: true });
+    expect(state.calls.io).toBeGreaterThan(ioBefore);
+    // The first reading after reopening is a baseline, so no rate yet; never the 50 MB spread over the gap.
+    expect(reopened.snapshot.disks!.readBytesPerSec).toBeNull();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect((await sampler.read({ detail: true })).snapshot.disks!.readBytesPerSec).toBe(2000);
   });
 
   describe('the detail view', () => {

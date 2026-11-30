@@ -412,6 +412,44 @@ describe('with older pages loaded', () => {
   });
 });
 
+describe('a room left with older pages loaded', () => {
+  it('keeps them when the pointer is on its row long after it was left, and when it opens', async () => {
+    const entries = longTranscript(5);
+    const a = pagedGateway(entries);
+    const b = pagedGateway(mixedTranscript(), 10_000_000);
+    const rpc = (method: string, params: Record<string, unknown> = {}) => (params.sessionKey === 'room-b' ? b.rpc(method, params) : a.rpc(method, params));
+    const currentSessionRef = { current: 'room-a' };
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef }));
+    const open = async (room: string) => {
+      act(() => { currentSessionRef.current = room; hook.result.current.resetMessageState(room); });
+      act(() => { void hook.result.current.loadHistory(room); });
+      await pump(a);
+      await pump(b);
+    };
+    await open('room-a');
+    for (let i = 0; i < 4; i++) { act(() => { hook.result.current.loadMore(); }); await pump(a); }
+    const loaded = hook.result.current.getAllMessages().length;
+    await open('room-b');
+
+    // Well past the time a room just left is left alone, the pointer comes to its row
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 10 * 60_000);
+    const requests = a.historyRequests.length;
+    act(() => { hook.result.current.prefetchHistory('room-a'); });
+    await pump(a);
+    expect(a.historyRequests).toHaveLength(requests);
+    clock.mockRestore();
+
+    act(() => { currentSessionRef.current = 'room-a'; hook.result.current.resetMessageState('room-a'); });
+    expect(hook.result.current.getAllMessages()).toHaveLength(loaded);
+    act(() => { void hook.result.current.loadHistory('room-a'); });
+    await pump(a);
+    expect(hook.result.current.getAllMessages().length).toBeGreaterThanOrEqual(loaded);
+    for (let i = 0; i < 20 && hook.result.current.hasMore; i++) { act(() => { hook.result.current.loadMore(); }); await pump(a); }
+    expect(shape(hook.result.current.getAllMessages())).toEqual(rowsOf(entries));
+  });
+});
+
 /** How many of the newest entries produced the rows held: those whose rows are shown. */
 function historyRowsEntries(rows: ChatMsg[], entries: ChatMessage[]): number {
   const oldest = rows.map(transcriptRowId).find(Boolean)!;

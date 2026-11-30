@@ -298,6 +298,24 @@ describe('focus and announcements', () => {
     expect(screen.getByTestId('inline-reply')).toHaveTextContent('Could not send: Disconnected');
   });
 
+  it('a draft changed while its send is out keeps the field open with the new text', async () => {
+    setSources({ tasks: [task()] });
+    renderView();
+    let ack: (value: unknown) => void = () => {};
+    const original = rpc.getMockImplementation()!;
+    onTestFinished(() => { rpc.mockImplementation(original); });
+    rpc.mockImplementation((method: string, params?: Record<string, unknown>) => (
+      method === 'chat.send' ? new Promise((resolve) => { ack = resolve; }) : original(method, params)
+    ));
+    fireEvent.click(within(plate()).getByRole('button', { name: 'Reply' }));
+    const field = within(plate()).getByRole('textbox', { name: 'Reply to Forge' });
+    fireEvent.change(field, { target: { value: 'Ship it' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.change(field, { target: { value: 'Also bump the version' } });
+    await act(async () => { ack({ status: 'started' }); });
+    expect(within(plate()).getByRole('textbox', { name: 'Reply to Forge' })).toHaveValue('Also bump the version');
+  });
+
   it('closing the reply field gives focus back to Reply, after Send to the item, and a finished reply is announced', async () => {
     setSources({ tasks: [task()] });
     renderView();

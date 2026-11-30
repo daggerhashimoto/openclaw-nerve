@@ -45,6 +45,8 @@ function useComposer(
   maxPx: number,
   onSubmit: (text: string) => false | Promise<boolean>,
   controlled?: { draft: string; setDraft: (text: string) => void },
+  /** After an accepted send whose text is still the draft (a field closes then). */
+  onAccepted?: () => void,
 ) {
   const [ownDraft, setOwnDraft] = useState('');
   const draft = controlled ? controlled.draft : ownDraft;
@@ -63,13 +65,15 @@ function useComposer(
   }, [draft, maxPx]);
 
   // The text goes once the gateway has it. A send it turns down keeps the text to try again (Send
-  // is off while a send is out), and a draft typed in the meantime stays as it is.
+  // is off while a send is out), and a draft typed in the meantime stays, with its field open.
   const submit = () => {
     const text = draft;
     const sending = onSubmit(text);
     if (!sending) return;
     void sending.then((accepted) => {
-      if (accepted && draftRef.current === text) setDraft('');
+      if (!accepted || draftRef.current !== text) return;
+      setDraft('');
+      onAccepted?.();
     });
   };
 
@@ -278,13 +282,10 @@ export function ReplyField({
     const sending = startSend(config, sessionKey, busy, message, 'item');
     if (!sending) return false;
     // The reply shows where it was sent from at once; the field closes once the gateway has the
-    // message, and stays open with the text when it turns it down.
+    // message, and stays open with the text when it turns it down or the text changed meanwhile.
     onSent?.();
-    return sending.then((accepted) => {
-      if (accepted) onClose();
-      return accepted;
-    });
-  }, controlled);
+    return sending;
+  }, controlled, onClose);
   const ready = canSend(config, sessionKey, busy, draft);
   const placeholder = name ? `${verb} ${name}...` : `${verb} the agent...`;
   const cancel = () => {

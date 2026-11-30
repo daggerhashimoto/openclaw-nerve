@@ -204,6 +204,14 @@ describe('buildAttention', () => {
     expect(brief.progress[0].kind).toBe('task-running');
   });
 
+  it('keys each run of a running task apart, so a new run is a new item (and a Stop for one never reaches the next)', () => {
+    const keyOf = (startedAt: number) => buildAttention(input({
+      tasks: [task({ status: 'in-progress', run: run({ startedAt }) })],
+    })).progress.map((i) => i.key);
+    expect(keyOf(NOW - 20 * 60_000)).toEqual([`tasks:t1:task-running:${NOW - 20 * 60_000}`]);
+    expect(keyOf(NOW - 5 * 60_000)).toEqual([`tasks:t1:task-running:${NOW - 5 * 60_000}`]);
+  });
+
   it('a run whose session shows recent activity is not gone quiet, whatever its updatedAt says', () => {
     const key = 'agent:kim:subagent:active';
     const t = task({ id: 'active', status: 'in-progress', run: run({ sessionKey: key, startedAt: NOW - 5 * HOUR }) });

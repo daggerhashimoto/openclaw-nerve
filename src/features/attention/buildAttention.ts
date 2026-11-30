@@ -207,7 +207,9 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
       const quiet = sources.sessions.state === 'live' && now - activity > GONE_QUIET_MS;
       items.push({
         ...base,
-        key: quiet ? `tasks:${task.id}:gone-quiet:${run.startedAt}` : `tasks:${task.id}:task-running`,
+        // Each run is its own item, as for failed and finished runs: a Stop confirmed for one run
+        // must never reach the next, and a new run is a new round.
+        key: quiet ? `tasks:${task.id}:gone-quiet:${run.startedAt}` : `tasks:${task.id}:task-running:${run.startedAt}`,
         kind: quiet ? 'gone-quiet' : 'task-running',
         section: quiet ? 'blocked' : 'progress',
         updatedAt: quiet ? activity : run.startedAt,

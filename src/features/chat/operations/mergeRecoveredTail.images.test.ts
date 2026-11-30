@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMsg } from '@/features/chat/types';
 import type { ChatMessage, ContentBlock } from '@/types';
-import { keepUnsentMessages, mergeRecoveredTail } from './mergeRecoveredTail';
+import { keepUnsentMessages, mergeRecoveredTail, withoutStreamedReplies } from './mergeRecoveredTail';
 import { processChatMessages } from './loadHistory';
 
 const T = 1_700_000_015_000;
@@ -109,5 +109,33 @@ describe('a recovered tail over the rows on screen', () => {
 
     expect(texts(result)).toEqual(['Ready.', 'What is this?']);
     expect(result[1].images).toEqual([preview]);
+  });
+});
+
+describe('a recovery read while a run is streaming', () => {
+  const streamed = 'Checking the live drive time home and what is waiting for you.';
+  const reply = (id: string, text: string, ts: number, extra: Partial<ChatMessage> = {}) => rows({ ...withoutImage(id, text, ts), ...extra });
+
+  it('still drops the reply the stream bubble is already showing', () => {
+    expect(withoutStreamedReplies(reply('a1', streamed, T), [], streamed)).toEqual([]);
+  });
+
+  it('keeps an image-only delivery and a reply with images, whatever the stream says', () => {
+    const imageOnly = rows({
+      role: 'assistant',
+      timestamp: T,
+      content: [{ type: 'image', url: '/api/chat/media/outgoing/s/img-1/full', alt: 'sheet.png' }] as ContentBlock[],
+      __openclaw: { id: 'a1' },
+    });
+    const textAndImage = rows(withImage('a2', streamed, T + 1000));
+
+    expect(withoutStreamedReplies([...imageOnly, ...textAndImage], [], streamed)).toHaveLength(2);
+  });
+
+  it('keeps a post the agent sent the operator with the message tool', () => {
+    const post = reply('a1', streamed, T, { idempotencyKey: 'run-1:message-tool:abc:mcp-1', __openclaw: { id: 'a1', runId: 'run-1' } });
+
+    expect(post[0].delivered).toBe(true);
+    expect(withoutStreamedReplies(post, [], streamed)).toHaveLength(1);
   });
 });

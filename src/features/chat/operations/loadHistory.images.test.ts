@@ -3,7 +3,7 @@
  * and the rows an agent posts to the operator along the way. Shapes follow real entries (field
  * names and nesting); the texts are invented.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ChatMsg } from '@/features/chat/types';
 import type { ChatMessage, ContentBlock } from '@/types';
 import { loadChatHistory, processChatMessages } from './loadHistory';
@@ -254,8 +254,7 @@ describe('a history read that holds an oversized row', () => {
     role: 'assistant',
     timestamp: T,
     content: blocks([{ type: 'text', text: '[chat.history omitted: message too large]' }]),
-    truncated: true,
-    __openclaw: { id },
+    __openclaw: { id, truncated: true },
   });
 
   it('reads the row whole through chat.message.get, in the same place with the same entry id', async () => {
@@ -306,21 +305,29 @@ describe('a history read that holds an oversized row', () => {
     expect(rows.map((m) => m.rawText)).toEqual(['[chat.history omitted: message too large]']);
   });
 
-  it('recognises the placeholder by its text when the row carries no flag, and does not read other rows', async () => {
+  it('recognises the placeholder by its text, and reads no other row, flagged long tool rows included', async () => {
     clearRecoveredRows();
-    const bare: ChatMessage = { ...placeholderRow('e2'), truncated: undefined };
+    const bare: ChatMessage = { ...placeholderRow('e2'), __openclaw: { id: 'e2' } };
+    // As the gateway sends a long tool row: flagged, with the reason, and otherwise whole
+    const longToolRow: ChatMessage = {
+      role: 'assistant',
+      timestamp: T,
+      content: blocks([{ type: 'toolcall', id: 'c1', name: 'exec', arguments: { command: 'ls' } }, { type: 'tool_result', tool_use_id: 'c1', name: 'exec', content: [{ type: 'text', text: 'ok' }] }]),
+      stopReason: 'tool_use',
+      __openclaw: { id: 'e4', importedFrom: 'claude-cli', truncated: true, reason: 'display-cap' },
+    };
     const methods: string[] = [];
     const rpc = async (method: string) => {
       methods.push(method);
       return method === 'chat.history'
-        ? { messages: [bare, { role: 'assistant', content: 'A normal reply.', __openclaw: { id: 'e3' } }] }
+        ? { messages: [bare, { role: 'assistant', content: 'A normal reply.', __openclaw: { id: 'e3' } }, longToolRow] }
         : { message: { role: 'assistant', content: 'Whole.', __openclaw: { id: 'e2' } } };
     };
 
     const rows = await loadChatHistory({ rpc, sessionKey: SESSION });
 
     expect(methods).toEqual(['chat.history', 'chat.message.get']);
-    expect(rows.map((m) => m.rawText)).toEqual(['Whole.', 'A normal reply.']);
+    expect(rows.slice(0, 2).map((m) => m.rawText)).toEqual(['Whole.', 'A normal reply.']);
   });
 
   it('asks once for an entry across reads', async () => {
@@ -336,5 +343,28 @@ describe('a history read that holds an oversized row', () => {
     await loadChatHistory({ rpc, sessionKey: SESSION });
 
     expect(gets).toBe(1);
+  });
+
+  it('does not ask again for an entry the gateway could not return, until a while has passed', async () => {
+    clearRecoveredRows();
+    vi.useFakeTimers();
+    try {
+      let gets = 0;
+      const rpc = async (method: string) => {
+        if (method === 'chat.history') return { messages: [placeholderRow('e2')] };
+        gets += 1;
+        throw new Error('unavailable');
+      };
+
+      await loadChatHistory({ rpc, sessionKey: SESSION });
+      await loadChatHistory({ rpc, sessionKey: SESSION });
+      expect(gets).toBe(1);
+
+      vi.advanceTimersByTime(3 * 60_000);
+      await loadChatHistory({ rpc, sessionKey: SESSION });
+      expect(gets).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

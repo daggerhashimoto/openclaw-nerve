@@ -5,10 +5,13 @@
  * generation-based stale-guard, and reconnect state tracking.
  */
 import { useRef, useCallback, useEffect, useMemo } from 'react';
-import { loadChatHistory, mergeRecoveredTail, withoutStreamedReplies } from '@/features/chat/operations';
+import { withoutStreamedReplies } from '@/features/chat/operations';
+import { readChatHistory, rowEntryId } from '@/features/chat/operations/historyPaging';
+import type { ChatHistoryRead } from '@/features/chat/operations/historyPaging';
 import type { RecoveryReason } from '@/features/chat/operations';
 import type { RunState } from '@/features/chat/operations';
 import type { ChatMsg } from '@/features/chat/types';
+import type { StagedRead } from '@/hooks/useChatMessages';
 import type { ChatStreamState } from '@/contexts/ChatContext';
 
 // ─── Constants ──────────────────────────────────────────────────────────────────
@@ -38,7 +41,8 @@ interface UseChatRecoveryDeps {
   activeRunIdRef: React.RefObject<string | null>;
   runsRef: React.RefObject<Map<string, RunState>>;
   getAllMessages: () => ChatMsg[];
-  applyMessageWindow: (all: ChatMsg[], resetVisibleWindow?: boolean) => void;
+  /** Unite a read with the room's transcript; nothing shows until the staged read is applied */
+  stageRead: (room: string, read: ChatHistoryRead) => StagedRead;
   setStream: React.Dispatch<React.SetStateAction<ChatStreamState>>;
   onLatestHeartbeat?: (at: number | null) => void;
   /** Counts run frames and sends on the open session; a read speaks only for the time before them. */
@@ -54,7 +58,7 @@ export function useChatRecovery({
   activeRunIdRef,
   runsRef,
   getAllMessages,
-  applyMessageWindow,
+  stageRead,
   setStream,
   onLatestHeartbeat,
   getRunEpoch,
@@ -102,22 +106,17 @@ export function useChatRecovery({
       let confirmAgain = false;
       try {
         const runEpoch = getRunEpoch();
-        let runActive: boolean | null = null;
-        const recovered = await loadChatHistory({
-          rpc,
-          sessionKey: currentSessionRef.current,
-          limit: RECOVERY_LIMITS[reason],
-          onLatestHeartbeat: (at) => {
-            if (capturedGeneration === recoveryGenerationRef.current) onLatestHeartbeat?.(at);
-          },
-          onRunActive: (active) => {
-            runActive = active;
-          },
-        });
+        const room = currentSessionRef.current;
+        const read = await readChatHistory({ rpc, sessionKey: room, limit: RECOVERY_LIMITS[reason] });
+        if (capturedGeneration === recoveryGenerationRef.current) onLatestHeartbeat?.(read.heartbeatAt);
+        const runActive = read.run.active;
 
         // Check generation again after async fetch — another session switch or
         // chat_final may have occurred while we were loading.
         if (capturedGeneration !== recoveryGenerationRef.current) return;
+        // The read united with the transcript held: its rows, not shown yet
+        const staged = stageRead(room, read);
+        const recovered = staged.rows;
 
         // A run frame or send after this read went out moved the transcript past
         // what its snapshot can speak for; applying it could put the older view
@@ -149,22 +148,28 @@ export function useChatRecovery({
         }
         confirmRunOverRef.current = confirmAgain ? { runId, epoch: runEpoch } : null;
 
-        // When streaming is active, the recovered transcript may include the
-        // partial assistant text that the streaming bubble is already showing.
-        // Filter it out to avoid duplication, but keep thinking blocks so the
-        // user can see reasoning in real time.
         const activeRun = activeRunIdRef.current;
         const activeBuffer = activeRun && !runOver
           ? runsRef.current.get(activeRun)?.bufferText || ''
           : '';
         const existingMessages = getAllMessages();
-        const filtered = activeBuffer.length > 0
-          ? withoutStreamedReplies(recovered, existingMessages, activeBuffer)
-          : recovered;
+        // The rows of this read that the stream bubble already shows: the filter that keeps deliveries,
+        // images, thinking and tool rows, and replies already on screen, drops the rest
+        const readEntries = new Set(read.raw.map((entry) => entry.__openclaw?.id));
+        const ofThisRead = (msg: ChatMsg) => readEntries.has(rowEntryId(msg) ?? '');
+        const kept = activeBuffer.length > 0
+          ? new Set(withoutStreamedReplies(recovered.filter(ofThisRead), existingMessages, activeBuffer))
+          : null;
 
         if (!runEpochStale) {
-          const merged = mergeRecoveredTail(existingMessages, filtered);
-          applyMessageWindow(merged, false);
+          // When streaming is active, the recovered transcript may include the
+          // partial assistant text that the streaming bubble is already showing.
+          // Filter it out to avoid duplication, but keep thinking blocks so the
+          // user can see reasoning in real time. Only rows of this read are looked at.
+          staged.apply({
+            merge: true,
+            without: kept ? (msg) => ofThisRead(msg) && !kept.has(msg) : undefined,
+          });
         }
         if (runOver) onRunOver();
       } catch (err) {
@@ -176,7 +181,7 @@ export function useChatRecovery({
       }
       if (confirmAgain) triggerRecoveryRef.current(reason);
     }, 180);
-  }, [applyMessageWindow, clearRecoveryTimer, rpc, currentSessionRef, isGeneratingRef, activeRunIdRef, runsRef, getAllMessages, setStream, onLatestHeartbeat, getRunEpoch, onRunOver]);
+  }, [clearRecoveryTimer, rpc, currentSessionRef, isGeneratingRef, activeRunIdRef, runsRef, getAllMessages, stageRead, setStream, onLatestHeartbeat, getRunEpoch, onRunOver]);
 
   useEffect(() => {
     triggerRecoveryRef.current = triggerRecovery;

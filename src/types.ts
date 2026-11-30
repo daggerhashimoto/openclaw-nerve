@@ -428,6 +428,22 @@ export interface ChatHistoryResponse {
   sessionInfo?: { hasActiveRun?: boolean };
   /** A run still in flight at that moment, when there is one. */
   inFlightRun?: unknown;
-  /** Whether older messages exist beyond this read (OpenClaw 2026.9+). */
+  /** Whether older messages exist beyond this read (OpenClaw 2026.9+). Cursor pages do not set it. */
   hasMore?: boolean;
+  /** The id of the stored conversation the read came from; another one means the session was reset. */
+  sessionId?: string;
+  /**
+   * An opaque cursor to the page of entries right before this one. Passed back as
+   * `cursor`, it reads that page. Present while older entries exist; its absence on
+   * a cursor page is the only sign the start of the conversation was reached.
+   */
+  olderCursor?: string;
+  /** The cursor to the page right after this one (cursor pages only). */
+  newerCursor?: string;
+  /** Entries in the whole conversation, as of a tail read. */
+  totalMessages?: number;
+  /** Entries a tail read skipped from its newest end. */
+  nextOffset?: number;
+  /** The conversation changed under a cursor read (a reset, a compaction, another branch): `messages` is a new tail. */
+  windowReset?: boolean;
 }

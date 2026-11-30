@@ -30,7 +30,7 @@ export const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gi
 const FETCH_TIMEOUT_MS = 30_000;
 
 /** The gateway's HTTP origin, also when it is configured as a WebSocket URL. */
-function gatewayOrigin(): string {
+export function gatewayOrigin(): string {
   const url = new URL(config.gatewayUrl.replace(/^ws(s?):/, 'http$1:'));
   return url.origin;
 }

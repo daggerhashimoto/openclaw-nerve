@@ -76,6 +76,35 @@ function isExactMatch(existingRow: ChatMsg, recoveredRow: ChatMsg): boolean {
   return (id !== null && id === transcriptRowId(existingRow)) || recordsPrompt(recoveredRow, existingRow);
 }
 
+const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
+
+/**
+ * History's copy of each row already on screen, with the images the screen's copy has when history's
+ * has none. A read can answer a message without them (an entry cut down to a placeholder, images the
+ * gateway left out), and a row never loses its images that way. A prompt sent from here and history's
+ * record of it count as one row, so a prompt's local preview carries over to the recorded copy.
+ */
+function keepingShownImages(rows: ChatMsg[], shown: readonly ChatMsg[]): ChatMsg[] {
+  const withImages = shown.filter(hasImages);
+  if (withImages.length === 0) return rows;
+  const byId = new Map<string, ChatMsg>();
+  for (const row of withImages) {
+    const id = transcriptRowId(row);
+    if (id) byId.set(id, row);
+  }
+  return rows.map((row) => {
+    if (hasImages(row)) return row;
+    const id = transcriptRowId(row);
+    const before = (id ? byId.get(id) : undefined) ?? withImages.find((prompt) => recordsPrompt(row, prompt));
+    if (!before) return row;
+    return {
+      ...row,
+      ...(before.images?.length ? { images: before.images } : {}),
+      ...(before.extractedImages?.length ? { extractedImages: before.extractedImages } : {}),
+    };
+  });
+}
+
 /** Whether existing[existingIdx] and recovered[recoveredIdx] are the same message. */
 type RowMatcher = (existingIdx: number, recoveredIdx: number) => boolean;
 
@@ -371,7 +400,8 @@ function restoreRowsAfterWindow(merged: ChatMsg[], previous: ChatMsg[], history:
  * than the read's window.
  */
 export function keepUnsentMessages(previous: ChatMsg[], history: ChatMsg[]): ChatMsg[] {
-  const kept = restoreUnsentPrompts(restoreRowsAfterWindow(history, previous, history), previous, 0);
+  const rows = keepingShownImages(history, previous);
+  const kept = restoreUnsentPrompts(restoreRowsAfterWindow(rows, previous, rows), previous, 0);
   return withoutRepeatedPromptCopies(restoreLocalNotices(kept, previous));
 }
 
@@ -432,9 +462,10 @@ export function mergeRecoveredTail(existing: ChatMsg[], recovered: ChatMsg[]): C
   return withoutRepeatedPromptCopies(restoreLocalNotices(mergeTail(existing, recovered), existing));
 }
 
-function mergeTail(existing: ChatMsg[], recovered: ChatMsg[]): ChatMsg[] {
-  if (recovered.length === 0) return existing;
-  if (existing.length === 0) return recovered;
+function mergeTail(existing: ChatMsg[], recoveredRows: ChatMsg[]): ChatMsg[] {
+  if (recoveredRows.length === 0) return existing;
+  if (existing.length === 0) return recoveredRows;
+  const recovered = keepingShownImages(recoveredRows, existing);
 
   const same = createRowMatcher(existing, recovered);
 

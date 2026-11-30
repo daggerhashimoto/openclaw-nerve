@@ -298,6 +298,7 @@ The client calls gateway methods with `GatewayContext.rpc()`:
 | `agents.create` | Register a new top-level agent when spawning one |
 | `chat.send` | Send a message (with an idempotency key) |
 | `chat.history` | Load history |
+| `chat.message.get` | Read whole a history row the gateway cut short (its `[chat.history omitted: message too large]` placeholder) |
 | `chat.abort` | Stop the current run |
 
 Subagent spawns go through `POST /api/sessions/spawn-subagent` instead, so the server owns the child's lifecycle.

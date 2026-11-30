@@ -1,5 +1,5 @@
 /** Tests for the bars fence renderer and its MarkdownRenderer integration. */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 vi.mock('@/lib/highlight', () => ({
@@ -32,6 +32,18 @@ function specOf(value: unknown): BarsSpec {
 }
 
 const SAMPLE = specOf(BARS_SAMPLE_JSON);
+
+// The list writes numbers in the reader's locale, so the figures below are read in en-US, whatever this machine uses.
+beforeEach(() => {
+  const toLocaleString = Number.prototype.toLocaleString;
+  vi.spyOn(Number.prototype, 'toLocaleString').mockImplementation(function (this: number, _locales, options) {
+    return toLocaleString.call(this, 'en-US', options);
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function fills(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>('.markdown-bars-fill'));

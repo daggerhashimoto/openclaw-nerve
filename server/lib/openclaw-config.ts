@@ -34,19 +34,33 @@ export function resolveOpenClawConfigPath(): string {
   return process.env.OPENCLAW_CONFIG_PATH?.trim() || path.join(getHomeDir(), '.openclaw', 'openclaw.json');
 }
 
+/** A profile name OpenClaw accepts: it becomes part of a directory name, so nothing else is let through. */
+const PROFILE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+/** The home OpenClaw builds its default paths from: `OPENCLAW_HOME` when set, else the user's home. */
+function getOpenClawHome(): string {
+  const explicit = process.env.OPENCLAW_HOME?.trim();
+  if (!explicit || ['undefined', 'null'].includes(explicit.toLowerCase())) return getHomeDir();
+  // A `~` in OPENCLAW_HOME means the user's own home
+  return path.resolve(explicit.replace(/^~(?=$|[\\/])/, () => getHomeDir()));
+}
+
 /**
  * OpenClaw's state directory, resolved the way OpenClaw resolves it: `OPENCLAW_STATE_DIR`,
- * else the directory of the config file, else `~/.openclaw`. Its `media/inbound/` holds the
- * files that came with chat prompts.
+ * else `~/.openclaw-<profile>` for a named `OPENCLAW_PROFILE` (`default` means none), else
+ * `~/.openclaw`, where `~` is `OPENCLAW_HOME` when that is set. It is separate from the config
+ * file: `OPENCLAW_CONFIG_PATH` can point outside it. Its `media/inbound/` holds the files that
+ * came with chat prompts.
  */
 export function resolveOpenClawStateDir(): string {
+  const home = getOpenClawHome();
   const override = process.env.OPENCLAW_STATE_DIR?.trim();
-  if (override) {
-    if (override === '~') return getHomeDir();
-    if (override.startsWith('~/')) return path.join(getHomeDir(), override.slice(2));
-    return path.resolve(override);
+  if (override) return path.resolve(override.replace(/^~(?=$|[\\/])/, () => home));
+  const profile = process.env.OPENCLAW_PROFILE?.trim();
+  if (profile && profile.toLowerCase() !== 'default' && PROFILE_NAME.test(profile)) {
+    return path.join(home, `.openclaw-${profile}`);
   }
-  return path.dirname(resolveOpenClawConfigPath());
+  return path.join(home, '.openclaw');
 }
 
 function expandAndResolvePath(rawPath: string, configPath: string): string {

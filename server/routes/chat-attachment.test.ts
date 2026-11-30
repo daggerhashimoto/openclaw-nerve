@@ -27,6 +27,8 @@ beforeEach(() => {
   delete process.env.NERVE_INBOUND_MEDIA_DIR;
   delete process.env.OPENCLAW_STATE_DIR;
   delete process.env.OPENCLAW_CONFIG_PATH;
+  delete process.env.OPENCLAW_PROFILE;
+  delete process.env.OPENCLAW_HOME;
   mockConfig.gatewayUrl = 'ws://127.0.0.1:18789';
   mockConfig.home = root;
   mockConfig.auth = false;

@@ -19,7 +19,7 @@
 
 import { Hono } from 'hono';
 import { rateLimitPolling } from '../middleware/rate-limit.js';
-import { getSharedSampler } from '../lib/system-resources/sampler.js';
+import { getSharedSampler } from '../lib/system-resources/shared-sampler.js';
 
 const app = new Hono();
 

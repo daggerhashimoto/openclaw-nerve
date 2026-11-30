@@ -238,7 +238,7 @@ Linux reads `/proc` and `/sys`; macOS runs `vm_stat`, `sysctl`, `df`, `netstat`,
 | `disks.mounts` | Real filesystems with `df`'s numbers. `usedPercent` is `used / (used + available)`, df's Capacity. Pseudo filesystems, snap images, repeats of one device and (on a Mac) the APFS helper volumes are left out |
 | `disks.readBytesPerSec`, `writeBytesPerSec` | Summed over whole disks |
 | `network.interfaces` | Up to 6 interfaces that have carried traffic, busiest first. Loopback and container plumbing are left out |
-| `processes` | Present for the full view only. Names and PIDs: never a command line, an argument or an environment. `cpuPercent` is percent of one core as `top` shows it, so it can pass 100. `gateway` is the `openclaw-gateway` process when it runs on this host |
+| `processes` | Present for the full view only. Names and PIDs: never a command line, an argument or an environment. `cpuPercent` is percent of one core as `top` shows it, so it can pass 100. Nerve's own row is named `Nerve`. `gateway` (named `OpenClaw gateway`) is the process listening on the port of the gateway URL when that URL is this machine (found by its socket in `/proc` on Linux, by `lsof` on macOS), or else a process named `openclaw-gateway`; it is `null` when the gateway runs elsewhere. A Node process whose name is only `MainThread` is listed by its program's file name, `node`, never its path |
 | `host.temperatures` | Linux `thermal_zone*` and `hwmon` sensors, up to 6; `null` when there are none (most VPSes) and on macOS |
 | `history` | Up to `historyWindowMs` of points, one per sample: `cpu` and `mem` in percent, `rx` and `tx` in bytes per second summed over interfaces. A gap in `t` means nobody was reading |
 

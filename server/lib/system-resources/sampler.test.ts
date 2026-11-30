@@ -267,13 +267,13 @@ describe('sampler', () => {
       sampler = createSampler({ collector, pid: 4242 });
       const { snapshot } = await firstRead(true);
       const processes = snapshot.processes!;
-      expect(processes.nerve).toMatchObject({ pid: 4242, name: 'node', memoryBytes: 120 });
-      expect(processes.gateway).toMatchObject({ pid: 77, name: 'openclaw-gatewa', memoryBytes: 300 });
+      expect(processes.nerve).toMatchObject({ pid: 4242, name: 'Nerve', memoryBytes: 120 });
+      expect(processes.gateway).toMatchObject({ pid: 77, name: 'OpenClaw gateway', memoryBytes: 300 });
       // One second of CPU time passed per sample, over the 0.5 s between the first two: 0.1 s, 0.5 s and 2 s of CPU per second.
       expect(processes.nerve!.cpuPercent).toBeCloseTo(20, 5);
-      expect(processes.topCpu.map((p) => p.name)).toEqual(['busy', 'openclaw-gatewa', 'node']);
+      expect(processes.topCpu.map((p) => p.name)).toEqual(['busy', 'OpenClaw gateway', 'Nerve']);
       expect(processes.topCpu[0]!.cpuPercent).toBeCloseTo(400, 5);
-      expect(processes.topMemory.map((p) => p.name)).toEqual(['idle', 'openclaw-gatewa', 'node', 'busy']);
+      expect(processes.topMemory.map((p) => p.name)).toEqual(['idle', 'OpenClaw gateway', 'Nerve', 'busy']);
       expect(snapshot.host.temperatures).toEqual([{ label: 'cpu', celsius: 50 }]);
       // Nothing else about a process leaves the host.
       expect(Object.keys(processes.nerve!).sort()).toEqual(['cpuPercent', 'memoryBytes', 'name', 'pid']);
@@ -311,6 +311,48 @@ describe('sampler', () => {
       await sampler.read({ detail: false });
       expect(state.calls.processes).toBe(calls);
       expect((await sampler.read({ detail: false })).snapshot.processes).toBeNull();
+    });
+
+    it('finds a gateway whose process name says nothing by the port it listens on, and labels it everywhere', async () => {
+      const { collector, state } = fakeHost();
+      // On some hosts every Node process is called MainThread (the collector turns that into node).
+      state.procs = [
+        { pid: 4242, name: 'node', cpuSeconds: 1, rssBytes: 120 },
+        { pid: 1745, name: 'node', cpuSeconds: 5, rssBytes: 300 },
+        { pid: 9000, name: 'node', cpuSeconds: 2, rssBytes: 100 },
+      ];
+      const find = vi.fn(async () => 1745);
+      sampler = createSampler({ collector, pid: 4242, gatewayLocator: { find } });
+      const { snapshot } = await firstRead(true);
+      expect(snapshot.processes!.gateway).toMatchObject({ pid: 1745, name: 'OpenClaw gateway', memoryBytes: 300 });
+      expect(snapshot.processes!.nerve).toMatchObject({ pid: 4242, name: 'Nerve' });
+      // Known processes keep their labels in the top lists; other programs keep their own name.
+      expect(snapshot.processes!.topMemory.map((p) => p.name)).toEqual(['OpenClaw gateway', 'Nerve', 'node']);
+      expect(find).toHaveBeenCalledWith([
+        { pid: 4242, name: 'node' }, { pid: 1745, name: 'node' }, { pid: 9000, name: 'node' },
+      ]);
+    });
+
+    it('does not ask the locator when the process name already gives the gateway away', async () => {
+      const { collector, state } = fakeHost();
+      state.procs = procs(0);
+      const find = vi.fn(async () => 500);
+      sampler = createSampler({ collector, pid: 4242, gatewayLocator: { find } });
+      const { snapshot } = await firstRead(true);
+      expect(snapshot.processes!.gateway!.pid).toBe(77);
+      expect(find).not.toHaveBeenCalled();
+    });
+
+    it('shows no gateway when the locator finds none, finds one that is not in the table, or fails', async () => {
+      for (const find of [async () => null, async () => 31337, async () => { throw new Error('boom'); }]) {
+        const { collector, state } = fakeHost();
+        state.procs = procs(0).filter((p) => p.pid !== 77);
+        sampler = createSampler({ collector, pid: 4242, gatewayLocator: { find } });
+        const { snapshot } = await firstRead(true);
+        expect(snapshot.processes!.gateway).toBeNull();
+        expect(snapshot.processes!.nerve).not.toBeNull();
+        sampler.stop();
+      }
     });
 
     it('hides the gateway when it does not run on this host', async () => {

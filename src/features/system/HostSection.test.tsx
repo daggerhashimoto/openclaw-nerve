@@ -43,8 +43,8 @@ function fullSnapshot(): ResourcesSnapshot {
     disks: { mounts: [mount('/', 48), mount('/boot', 96, { inodesPercent: 97 })], readBytesPerSec: 2048, writeBytesPerSec: 1024 },
     network: { interfaces: [{ name: 'ens3', rxBytesPerSec: 1024, txBytesPerSec: 2048 }] },
     processes: {
-      nerve: { pid: 100, name: 'node', cpuPercent: 2.5, memoryBytes: 120 * 1024 ** 2 },
-      gateway: { pid: 200, name: 'openclaw-gatewa', cpuPercent: 8, memoryBytes: 300 * 1024 ** 2 },
+      nerve: { pid: 100, name: 'Nerve', cpuPercent: 2.5, memoryBytes: 120 * 1024 ** 2 },
+      gateway: { pid: 200, name: 'OpenClaw gateway', cpuPercent: 8, memoryBytes: 300 * 1024 ** 2 },
       topCpu: [{ pid: 300, name: 'builder', cpuPercent: 150, memoryBytes: 50 * 1024 ** 2 }],
       topMemory: [{ pid: 301, name: 'browser', cpuPercent: 1, memoryBytes: GIB }],
     },
@@ -109,7 +109,7 @@ describe('HostSection', () => {
     expect(within(network).getByText('in 1.00 KiB/s · out 2.00 KiB/s')).toBeInTheDocument();
 
     const processes = screen.getByRole('region', { name: 'Processes' });
-    expect(within(processes).getByText('Nerve server')).toBeInTheDocument();
+    expect(within(processes).getByText('Nerve')).toBeInTheDocument();
     expect(within(processes).getByText('OpenClaw gateway')).toBeInTheDocument();
     expect(within(processes).getByText('builder')).toBeInTheDocument();
     expect(within(processes).getByText('browser')).toBeInTheDocument();

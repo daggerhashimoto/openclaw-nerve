@@ -102,4 +102,26 @@ describe('SettingsDrawer host section', () => {
     expect(screen.getByText('Appearance panel')).toBeInTheDocument();
     expect(screen.queryByLabelText('Host section')).not.toBeInTheDocument();
   });
+
+  it('scrolls to the Host section once per request, not every time Connection shows again', () => {
+    const focus = { id: 7, section: 'host' as const };
+    const { rerender } = renderDrawer({ focus });
+    expect(hostProps.at(-1)!.scrollRequest).toBe(7);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
+    rerender(drawer({ focus }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Connection' }));
+    rerender(drawer({ focus }));
+
+    expect(screen.getByLabelText('Host section')).toBeInTheDocument();
+    expect(hostProps.at(-1)!.scrollRequest).toBeUndefined();
+  });
+
+  it('does not scroll when Settings opens plainly after a Host visit', () => {
+    const { rerender } = renderDrawer({ focus: { id: 1, section: 'host' } });
+    rerender(drawer({ open: false, focus: null }));
+    rerender(drawer({ open: true, focus: null }));
+
+    expect(hostProps.at(-1)!.scrollRequest).toBeUndefined();
+  });
 });

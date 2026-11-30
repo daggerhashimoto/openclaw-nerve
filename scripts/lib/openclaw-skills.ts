@@ -20,7 +20,7 @@ import {
   readdirSync,
   rmSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -79,9 +79,10 @@ function resolveOpenClawHome(env: Env, osHome: string): string {
 /**
  * OpenClaw's state directory, in the order its docs give:
  * 1. `OPENCLAW_STATE_DIR`;
- * 2. the directory of `OPENCLAW_CONFIG_PATH` (shared skills live beside the config file);
- * 3. `~/.openclaw-<name>` for `OPENCLAW_PROFILE=<name>` (the profile `default` is no profile);
- * 4. `~/.openclaw`.
+ * 2. `~/.openclaw-<name>` for `OPENCLAW_PROFILE=<name>` (the profile `default` is no profile);
+ * 3. `~/.openclaw`.
+ * `OPENCLAW_CONFIG_PATH` plays no part: OpenClaw keeps the config file and the state
+ * directory apart, so a config file kept elsewhere does not move the state.
  * `~` is the OpenClaw home (see `resolveOpenClawHome`).
  */
 export function resolveOpenClawStateDir(env: Env, osHome: string): string {
@@ -89,9 +90,6 @@ export function resolveOpenClawStateDir(env: Env, osHome: string): string {
 
   const stateDir = envValue(env, 'OPENCLAW_STATE_DIR');
   if (stateDir) return resolve(expandTilde(stateDir, home));
-
-  const configPath = envValue(env, 'OPENCLAW_CONFIG_PATH');
-  if (configPath) return dirname(resolve(expandTilde(configPath, home)));
 
   const profile = envValue(env, 'OPENCLAW_PROFILE');
   if (profile && profile.toLowerCase() !== 'default') return join(home, `.openclaw-${profile}`);

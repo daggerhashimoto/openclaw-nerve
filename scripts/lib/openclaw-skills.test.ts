@@ -79,8 +79,9 @@ describe('resolveOpenClawStateDir', () => {
     })).toBe('/data/state');
   });
 
-  it('puts the state beside OPENCLAW_CONFIG_PATH when no state dir is set', () => {
-    expect(state({ OPENCLAW_CONFIG_PATH: '/etc/oc/openclaw.json', OPENCLAW_PROFILE: 'work' })).toBe('/etc/oc');
+  it('does not move the state with OPENCLAW_CONFIG_PATH, which OpenClaw keeps apart from it', () => {
+    expect(state({ OPENCLAW_CONFIG_PATH: '/etc/oc/openclaw.json' })).toBe(path.join('/os/home', '.openclaw'));
+    expect(state({ OPENCLAW_CONFIG_PATH: '/etc/oc/openclaw.json', OPENCLAW_PROFILE: 'work' })).toBe(path.join('/os/home', '.openclaw-work'));
   });
 
   it('uses ~/.openclaw-<name> for a named profile, and ~/.openclaw for the default one', () => {
@@ -309,14 +310,15 @@ describe('installBundledSkills: a custom state directory', () => {
     expect(existsSync(path.join(home, '.openclaw', 'workspace', 'skills', 'nerve-kanban', 'SKILL.md'))).toBe(true);
   });
 
-  it('installs beside OPENCLAW_CONFIG_PATH', () => {
+  it('installs into the home-derived state dir even when OPENCLAW_CONFIG_PATH points elsewhere', () => {
     bundle('nerve-kanban', 'v2');
     const configDir = path.join(root, 'etc', 'openclaw');
 
     const result = install({ OPENCLAW_CONFIG_PATH: path.join(configDir, 'openclaw.json') });
 
-    expect(result.skillsDir).toBe(path.join(configDir, 'skills'));
-    expect(existsSync(path.join(configDir, 'skills', 'nerve-kanban', 'SKILL.md'))).toBe(true);
+    expect(result.skillsDir).toBe(path.join(home, '.openclaw', 'skills'));
+    expect(existsSync(path.join(home, '.openclaw', 'skills', 'nerve-kanban', 'SKILL.md'))).toBe(true);
+    expect(existsSync(configDir)).toBe(false);
   });
 
   it('installs into ~/.openclaw-<profile> for OPENCLAW_PROFILE', () => {

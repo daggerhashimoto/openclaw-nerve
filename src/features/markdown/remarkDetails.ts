@@ -33,6 +33,22 @@ const OPEN_TAG = '<details(?:\\s+(open))?\\s*>';
 const SUMMARY = '<summary\\s*>([\\s\\S]*?)</summary\\s*>';
 /** Any details tag at all; a fragment that still holds one is not a shape this plugin reads. */
 const ANY_DETAILS_TAG = /<\/?details(?=[\s>/])/i;
+const DETAILS_TAGS = /<(\/?)details(?=[\s>/])/gi;
+
+/**
+ * Whether the details tags in a fragment pair off: none closes what the fragment did not
+ * open, and none is left open. The body of a complete disclosure runs to the last
+ * `</details>` on its line, so a line with two disclosures, or one that opens a second
+ * disclosure it never closes, hands over a body that fails this and stays text.
+ */
+function hasPairedDetailsTags(fragment: string): boolean {
+  let depth = 0;
+  for (const tag of fragment.matchAll(DETAILS_TAGS)) {
+    depth += tag[1] ? -1 : 1;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+}
 
 /** A whole disclosure in one `html` node. */
 const COMPLETE = new RegExp(`^${OPEN_TAG}\\s*(?:${SUMMARY})?([\\s\\S]*?)</details\\s*>$`, 'i');
@@ -70,7 +86,7 @@ function classify(node: RootContent): Piece | null {
   const complete = COMPLETE.exec(value);
   if (complete) {
     const [, open, summary, body] = complete;
-    if (ANY_DETAILS_TAG.test(summary ?? '')) return null;
+    if (ANY_DETAILS_TAG.test(summary ?? '') || !hasPairedDetailsTags(body)) return null;
     return { kind: 'complete', open: Boolean(open), summary, body };
   }
 

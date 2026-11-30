@@ -178,6 +178,22 @@ describe('details disclosures', () => {
       expect(container.textContent).toContain('<details>like this</details>');
     });
 
+    it('leaves two disclosures on one line as text, not one disclosure with the second one\'s tags in its body', () => {
+      const container = renderMarkdown(
+        '<details><summary>a</summary>x</details> y <details><summary>b</summary>z</details>',
+      );
+
+      expect(container.querySelector('details')).toBeNull();
+      expect(container.textContent).toContain('</details> y <details>');
+    });
+
+    it('leaves a disclosure that opens a second one and never closes itself as text', () => {
+      const container = renderMarkdown('<details><summary>a</summary> <details><summary>b</summary>z</details>');
+
+      expect(container.querySelector('details')).toBeNull();
+      expect(container.textContent).toContain('<details><summary>a</summary> <details>');
+    });
+
     it('does not read a details tag inside a code fence or code span', () => {
       const fenced = renderMarkdown('```html\n<details><summary>x</summary>y</details>\n```');
       expect(fenced.querySelector('details')).toBeNull();

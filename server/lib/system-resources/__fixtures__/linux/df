@@ -1,0 +1,13 @@
+Filesystem     Type      1-blocks        Used   Available Capacity Mounted on
+tmpfs          tmpfs   2447659008     1142784  2446516224       1% /run
+/dev/sda1      ext4  102915489792 51156316160 51742396416      50% /
+tmpfs          tmpfs   6119141376           0  6119141376       0% /dev/shm
+tmpfs          tmpfs   6119141376   160489472  5958651904       3% /tmp
+/dev/sda13     ext4    1036431360   157286400   808734720      17% /boot
+/dev/sda15     vfat     109395456     6567424   102828032       7% /boot/efi
+none           tmpfs      1048576           0     1048576       0% /run/credentials/serial-getty@ttyS0.service
+none           tmpfs      1048576           0     1048576       0% /run/credentials/getty@tty1.service
+tmpfs          tmpfs   1223827456       12288  1223815168       1% /run/user/1000
+none           tmpfs      1048576           0     1048576       0% /run/credentials/systemd-journald.service
+none           tmpfs      1048576           0     1048576       0% /run/credentials/systemd-resolved.service
+none           tmpfs      1048576           0     1048576       0% /run/credentials/systemd-networkd.service

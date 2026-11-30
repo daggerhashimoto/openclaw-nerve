@@ -6,7 +6,7 @@
  */
 import { useRef, useCallback, useEffect, useMemo } from 'react';
 import { withoutStreamedReplies } from '@/features/chat/operations';
-import { readChatHistory, rowEntryId } from '@/features/chat/operations/historyPaging';
+import { rowEntryId } from '@/features/chat/operations/historyPaging';
 import type { ChatHistoryRead } from '@/features/chat/operations/historyPaging';
 import type { RecoveryReason } from '@/features/chat/operations';
 import type { RunState } from '@/features/chat/operations';
@@ -35,12 +35,13 @@ interface RecoveryState {
 // ─── Hook ───────────────────────────────────────────────────────────────────────
 
 interface UseChatRecoveryDeps {
-  rpc: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   currentSessionRef: React.RefObject<string>;
   isGeneratingRef: React.RefObject<boolean>;
   activeRunIdRef: React.RefObject<string | null>;
   runsRef: React.RefObject<Map<string, RunState>>;
   getAllMessages: () => ChatMsg[];
+  /** Read the newest entries of a room, and the pages back to what is held when they join none of it */
+  readTail: (room: string, limit: number) => Promise<ChatHistoryRead>;
   /** Unite a read with the room's transcript; nothing shows until the staged read is applied */
   stageRead: (room: string, read: ChatHistoryRead) => StagedRead;
   setStream: React.Dispatch<React.SetStateAction<ChatStreamState>>;
@@ -52,12 +53,12 @@ interface UseChatRecoveryDeps {
 }
 
 export function useChatRecovery({
-  rpc,
   currentSessionRef,
   isGeneratingRef,
   activeRunIdRef,
   runsRef,
   getAllMessages,
+  readTail,
   stageRead,
   setStream,
   onLatestHeartbeat,
@@ -107,7 +108,7 @@ export function useChatRecovery({
       try {
         const runEpoch = getRunEpoch();
         const room = currentSessionRef.current;
-        const read = await readChatHistory({ rpc, sessionKey: room, limit: RECOVERY_LIMITS[reason] });
+        const read = await readTail(room, RECOVERY_LIMITS[reason]);
         if (capturedGeneration === recoveryGenerationRef.current) onLatestHeartbeat?.(read.heartbeatAt);
         const runActive = read.run.active;
 
@@ -181,7 +182,7 @@ export function useChatRecovery({
       }
       if (confirmAgain) triggerRecoveryRef.current(reason);
     }, 180);
-  }, [clearRecoveryTimer, rpc, currentSessionRef, isGeneratingRef, activeRunIdRef, runsRef, getAllMessages, stageRead, setStream, onLatestHeartbeat, getRunEpoch, onRunOver]);
+  }, [clearRecoveryTimer, readTail, currentSessionRef, isGeneratingRef, activeRunIdRef, runsRef, getAllMessages, stageRead, setStream, onLatestHeartbeat, getRunEpoch, onRunOver]);
 
   useEffect(() => {
     triggerRecoveryRef.current = triggerRecovery;

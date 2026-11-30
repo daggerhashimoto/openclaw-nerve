@@ -53,7 +53,6 @@ import {
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
 import { chatErrorText } from '@/features/chat/operations/chatError';
-import { readChatHistory } from '@/features/chat/operations/historyPaging';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
 
@@ -110,6 +109,8 @@ interface ChatContextValue {
   olderHistory: OlderHistoryStatus;
   /** Read the older page again after it failed */
   retryOlderHistory: () => void;
+  /** The reader has seen that loaded pages were dropped: stop saying so */
+  dismissReloadedHistory: () => void;
   /** True once the current room's history has been fetched, so an empty room can say so */
   historyLoaded: boolean;
   /** Reset confirmation dialog state — rendered by the consumer, not the provider */
@@ -234,12 +235,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const ttsHook = useChatTTS({ soundEnabled: soundEnabledRef, speak: speakRef });
 
   const recoveryHook = useChatRecovery({
-    rpc,
     currentSessionRef,
     isGeneratingRef,
     activeRunIdRef,
     runsRef,
     getAllMessages: msgHook.getAllMessages,
+    readTail: msgHook.readTail,
     stageRead: msgHook.stageRead,
     setStream: streamHook.setStream,
     onLatestHeartbeat: recordHistoryHeartbeat,
@@ -251,6 +252,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     loadHistory,
     getAllMessages,
     applyMessageWindow,
+    readTail,
     stageRead,
   } = msgHook;
   const {
@@ -493,11 +495,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // to now; a frame during the request still invalidates the answer.
         const capturedRunEpoch = getRunEpoch();
         const seq = ++historyRefreshSeqRef.current;
-        const read = await readChatHistory({
-          rpc,
-          sessionKey: capturedSession,
-          limit: withRows ? 100 : QUIET_RUN_READ_ROWS,
-        });
+        // A read for the run alone is not united with the transcript, so it is not followed back to it
+        const read = await readTail(capturedSession, withRows ? 100 : QUIET_RUN_READ_ROWS, { join: withRows });
         if (capturedSession === currentSessionRef.current) recordHistoryHeartbeat(read.heartbeatAt);
         if (seq !== historyRefreshSeqRef.current) return;
         if (capturedSession !== currentSessionRef.current) return;
@@ -529,7 +528,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         ) triggerRecovery('chat-gap');
       } catch { /* best-effort */ }
     }, 300);
-  }, [rpc, getGeneration, getRunEpoch, stageRead, recordHistoryHeartbeat, restoreRun, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
+  }, [getGeneration, getRunEpoch, readTail, stageRead, recordHistoryHeartbeat, restoreRun, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
 
   // ─── Follow a run no frame reaches ────────────────────────────────────────
   // An isolated cron run streams to no one and frames can be lost, so a run on
@@ -598,7 +597,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       subagentPollInFlightRef.current = true;
       try {
         const sk = currentSessionRef.current;
-        const read = await readChatHistory({ rpc, sessionKey: sk, limit: 500 });
+        const read = await readTail(sk, 500);
         if (sk === currentSessionRef.current) recordHistoryHeartbeat(read.heartbeatAt);
         if (sk !== currentSessionRef.current) return;
         // Nothing is shown when the read says nothing new; prompts not sent yet are kept
@@ -612,7 +611,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       clearInterval(pollInterval);
       subagentPollInFlightRef.current = false;
     };
-  }, [isSubagentActive, connectionState, currentSession, rpc, stageRead, recordHistoryHeartbeat]);
+  }, [isSubagentActive, connectionState, currentSession, readTail, stageRead, recordHistoryHeartbeat]);
 
   // ─── Watchdog: if stream stalls, recover once ─────────────────────────────
   useEffect(() => {
@@ -1223,6 +1222,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     hasMore: msgHook.hasMore,
     olderHistory: msgHook.older,
     retryOlderHistory: msgHook.retryOlder,
+    dismissReloadedHistory: msgHook.dismissReloaded,
     historyLoaded: msgHook.historyLoaded,
     showResetConfirm,
     confirmReset,
@@ -1246,6 +1246,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.hasMore,
     msgHook.older,
     msgHook.retryOlder,
+    msgHook.dismissReloaded,
     msgHook.historyLoaded,
     showResetConfirm,
     confirmReset,

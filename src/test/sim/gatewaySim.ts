@@ -133,6 +133,11 @@ export class SimGateway {
   readonly historyRequests: Array<Record<string, unknown>> = [];
   /** Cursor reads left to fail with an error before the gateway answers them again. */
   failNextPages = 0;
+  /**
+   * How a run's final frame reads against the reply row the gateway recorded: `exact`, stamped
+   * 85 s `late`, or worded `different`ly and stamped half a second late; `mixed` takes them in turn.
+   */
+  finalSkew: 'exact' | 'late' | 'different' | 'mixed' = 'exact';
   /** The stored conversation's id, when paging is on; a new one invalidates every cursor. */
   sessionId = 'sim-session-1';
 
@@ -516,10 +521,17 @@ export class SimGateway {
         __openclaw: { runId: run.id, runTerminal: true },
       }, run.id);
     });
+    // A final frame does not always read like the row the gateway recorded: it can be stamped
+    // minutes late, or word the reply a little differently (no rng: seeds play the same)
+    const skew = this.finalSkew === 'mixed' ? (['late', 'different', 'exact'] as const)[n % 3] : this.finalSkew;
     const final = () => this.emit('chat', chat({
       state: 'final',
       stopReason: 'stop',
-      message: { role: 'assistant', content: [{ type: 'text', text: reply }], timestamp: replyRow!.timestamp },
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: skew === 'different' ? `${reply} Done.` : reply }],
+        timestamp: replyRow!.timestamp + (skew === 'late' ? 85_000 : skew === 'different' ? 500 : 0),
+      },
     }), audience);
     const end = () => this.emit('agent', agent('lifecycle', { phase: 'end', endedAt: Date.now() }), audience);
     // OpenClaw 2026.9 broadcasts the lifecycle end as soon as the agent turn

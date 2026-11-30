@@ -208,21 +208,34 @@ function unite(held: ChatMessage[], read: ChatMessage[]): ChatMessage[] | null {
 }
 
 /**
- * Unite a tail read with the room's transcript. `dropped` is set when it joined
+ * Whether a read shares an entry with the transcript held (or there is nothing held to
+ * share one with): a read that does not is the newest end of a transcript that grew by
+ * more than it holds, and the pages between it and what is held are still to be read.
+ */
+export function joinsHeld(held: RoomHistory | null, raw: ChatMessage[]): boolean {
+  if (!held || held.raw.length === 0 || raw.length === 0 || !hasEntryIds(raw)) return true;
+  const known = new Set(held.raw.map(entryId));
+  return raw.some((message) => known.has(entryId(message)!));
+}
+
+/**
+ * Unite a tail read with the room's transcript. `replaced` is set when it joined
  * nothing held (another conversation, or the transcript grew by more than the read
- * holds) and the transcript is the read alone: older pages that were loaded are gone.
+ * holds) and the transcript is the read alone; `dropped` when older pages that were
+ * loaded went with it.
  */
 export function absorbTail(
   held: RoomHistory | null,
   read: ChatHistoryRead,
   options: BuildOptions = {},
-): { history: RoomHistory; dropped: boolean } {
-  const fresh = () => ({ history: startHistory(read, options), dropped: Boolean(held && held.pages > 0) });
+): { history: RoomHistory; dropped: boolean; replaced: boolean } {
+  const fresh = () => ({ history: startHistory(read, options), dropped: Boolean(held && held.pages > 0), replaced: true });
   if (!held || held.raw.length === 0 || !hasEntryIds(read.raw)) {
-    return { history: startHistory(read, options), dropped: false };
+    return { history: startHistory(read, options), dropped: false, replaced: false };
   }
-  if (read.raw.length === 0) return { history: held, dropped: false };
+  // Another conversation, even an empty one: what is held belongs to the one that is gone
   if (held.sessionId && read.sessionId && held.sessionId !== read.sessionId) return fresh();
+  if (read.raw.length === 0) return { history: held, dropped: false, replaced: false };
   const united = unite(held.raw, read.raw);
   if (!united) return fresh();
 
@@ -239,8 +252,8 @@ export function absorbTail(
     && sessionId === held.sessionId
     && united.length === held.raw.length
     && united.every((message, i) => message === held.raw[i])
-  ) return { history: held, dropped: false };
-  return { history: { ...build(united, held, options), cursor, start, sessionId, pages: held.pages }, dropped: false };
+  ) return { history: held, dropped: false, replaced: false };
+  return { history: { ...build(united, held, options), cursor, start, sessionId, pages: held.pages }, dropped: false, replaced: false };
 }
 
 /**
@@ -279,20 +292,47 @@ export function rowEntryId(row: ChatMsg): string | null {
   return id ? id.slice(2).replace(/-\d+$/, '') : null;
 }
 
+/** The runs whose ending reply is among these rows. */
+function endedRuns(rows: readonly ChatMsg[]): Set<string> {
+  const runs = new Set<string>();
+  for (const row of rows) if (row.terminalRunId) runs.add(row.terminalRunId);
+  return runs;
+}
+
+/**
+ * Whether a row on screen is the live final of a run whose ending reply the transcript
+ * holds: a second copy of it, whatever its text and time say.
+ */
+function isRecordedLiveFinal(row: ChatMsg, runs: ReadonlySet<string>): boolean {
+  return Boolean(row.liveFinalRunId) && runs.has(row.liveFinalRunId!);
+}
+
+/** Whether the screen holds a live final the transcript has recorded since: showing the rows again removes it. */
+export function holdsRecordedLiveFinal(onScreen: ChatMsg[], history: RoomHistory): boolean {
+  if (!onScreen.some((row) => row.liveFinalRunId)) return false;
+  const runs = endedRuns(historyRows(history));
+  return onScreen.some((row) => isRecordedLiveFinal(row, runs));
+}
+
 /**
  * The rows to show for the transcript held: its rows, with what only this screen
  * holds put back on top (prompts not sent yet, replies history has not recorded,
  * notices). A row on screen made from an entry held is dropped first: the
- * transcript's rows stand for it, however they were cut when it was made. `without`
+ * transcript's rows stand for it, however they were cut when it was made. So is a
+ * live final once the transcript holds the reply that ended its run. `without`
  * names rows of the transcript that are not to be shown (a reply the live stream shows).
  */
 export function screenRows(onScreen: ChatMsg[], history: RoomHistory, without?: (row: ChatMsg) => boolean): ChatMsg[] {
   const held = new Set(history.raw.map(entryId));
+  const all = historyRows(history);
+  const rows = without ? all.filter((row) => !without(row)) : all;
+  // A live final goes only for a reply that is shown in its place
+  const runs = onScreen.some((row) => row.liveFinalRunId) ? endedRuns(rows) : new Set<string>();
   const local = onScreen.filter((row) => {
     const entry = rowEntryId(row);
-    return entry === null || !held.has(entry);
+    if (entry !== null) return !held.has(entry);
+    return !isRecordedLiveFinal(row, runs);
   });
-  const rows = historyRows(history);
   // A row never loses the images it showed because a read answers its entry without them
-  return keepUnsentMessages(local, keepingShownImages(without ? rows.filter((row) => !without(row)) : rows, onScreen));
+  return keepUnsentMessages(local, keepingShownImages(rows, onScreen));
 }

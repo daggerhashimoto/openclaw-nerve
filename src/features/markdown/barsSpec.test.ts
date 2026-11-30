@@ -124,14 +124,20 @@ describe('parseBarsSpec: values as shown', () => {
   it('shows every value with the same decimals, then the unit', () => {
     const parsed = spec({ items: [{ label: 'A', value: 3.8 }, { label: 'B', value: 3.65 }], unit: 'g' });
 
-    expect(formatBarsValue(3.8, parsed)).toBe('3.80\u00A0g');
-    expect(formatBarsValue(3.65, parsed)).toBe('3.65\u00A0g');
+    expect(formatBarsValue(3.8, parsed, 'en-US')).toBe('3.80\u00A0g');
+    expect(formatBarsValue(3.65, parsed, 'en-US')).toBe('3.65\u00A0g');
+  });
+
+  it('writes the number the way the reader\'s locale does', () => {
+    const parsed = spec({ items: [{ label: 'A', value: 3.8 }, { label: 'B', value: 3.65 }], unit: 'g' });
+
+    expect(formatBarsValue(3.8, parsed, 'de-DE')).toBe('3,80\u00A0g');
   });
 
   it('puts a percent or degree sign against the number, and shows no unit when there is none', () => {
-    expect(formatBarsValue(45, { decimals: 0, unit: '%' })).toBe('45%');
-    expect(formatBarsValue(21, { decimals: 0, unit: '°C' })).toBe('21°C');
-    expect(formatBarsValue(45, { decimals: 0 })).toBe('45');
+    expect(formatBarsValue(45, { decimals: 0, unit: '%' }, 'en-US')).toBe('45%');
+    expect(formatBarsValue(21, { decimals: 0, unit: '°C' }, 'en-US')).toBe('21°C');
+    expect(formatBarsValue(45, { decimals: 0 }, 'en-US')).toBe('45');
   });
 });
 

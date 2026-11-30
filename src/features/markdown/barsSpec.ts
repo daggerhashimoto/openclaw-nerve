@@ -223,9 +223,12 @@ export function parseBarsSpec(source: string): BarsParseResult {
   }
 }
 
-/** A value as the list shows it: fixed decimals, then the unit. */
-export function formatBarsValue(value: number, spec: Pick<BarsSpec, 'decimals' | 'unit'>): string {
-  const number = value.toLocaleString(undefined, {
+/**
+ * A value as the list shows it: fixed decimals, then the unit. The number follows the
+ * reader's locale; `locale` pins it (tests).
+ */
+export function formatBarsValue(value: number, spec: Pick<BarsSpec, 'decimals' | 'unit'>, locale?: string): string {
+  const number = value.toLocaleString(locale, {
     minimumFractionDigits: spec.decimals,
     maximumFractionDigits: spec.decimals,
   });

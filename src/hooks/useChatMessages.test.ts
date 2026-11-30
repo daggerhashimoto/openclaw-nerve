@@ -239,6 +239,26 @@ describe('mergeFinalMessages', () => {
         .toEqual(['Audit task 10', 'Task 10 audit is verified complete.', 'Task 10 audit failed.']);
     });
 
+    it('gives the recorded copy the images of the live final when history\'s has none', () => {
+      const existing = [
+        historyRow('user', 'Make an image', 'e1', T),
+        runReply('Here it is.', 'e2', T + 1000, 'run-1'),
+      ];
+      const image = { mimeType: 'image/png', content: 'AAAA', preview: 'data:,', name: 'image' };
+      const live = { ...liveRow('Here it is.', T + 2000), images: [image] };
+
+      for (const [name, runId, row] of [
+        ['the same run', 'run-1', live],
+        ['the same run, worded differently', 'run-1', { ...live, rawText: 'Here it is!' }],
+        ['another run, the same words, minutes late', 'client-run-9', { ...live, timestamp: new Date(T + 200_000) }],
+      ] as const) {
+        const result = mergeFinalMessages(existing, [row], runId);
+        expect(result, name).toHaveLength(2);
+        expect(result[1].images, name).toEqual([image]);
+        expect(result[1].msgId, name).toBe(existing[1].msgId);
+      }
+    });
+
     it('does not take an earlier turn\'s ending reply with the same words for a final of the current turn', () => {
       const existing = [
         historyRow('user', 'First request', 'e1', T),

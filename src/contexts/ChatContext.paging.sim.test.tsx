@@ -15,7 +15,7 @@ import { useEffect } from 'react';
 import type { useChat as UseChat } from './ChatContext';
 import type { ChatMessage } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
-import { processChatMessages, transcriptRowId } from '@/features/chat/operations';
+import { keepUnsentMessages, processChatMessages, transcriptRowId } from '@/features/chat/operations';
 import { SimGateway, SIM_SESSION, SIM_START } from '@/test/sim/gatewaySim';
 import { T0, longTranscript } from '@/test/fixtures/historyTranscripts';
 
@@ -48,7 +48,7 @@ function conversation(copies: number): ChatMessage[] {
 
 const shape = (rows: ChatMsg[]) => rows.map((row) => ({ ...row, msgId: transcriptRowId(row) ?? '(generated)' }));
 /** What one read of the whole transcript shows (rows only the screen holds left out). */
-const wholeTranscript = (gw: SimGateway) => shape(processChatMessages(structuredClone(gw.transcript) as unknown as ChatMessage[], { sessionKey: SIM_SESSION }));
+const wholeTranscript = (gw: SimGateway) => shape(keepUnsentMessages([], processChatMessages(structuredClone(gw.transcript) as unknown as ChatMessage[], { sessionKey: SIM_SESSION })));
 
 async function tick(ms: number) {
   await act(async () => {

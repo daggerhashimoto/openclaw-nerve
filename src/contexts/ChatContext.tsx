@@ -27,7 +27,6 @@ import {
   isTopLevelAgentSessionKey,
 } from '@/features/sessions/sessionKeys';
 import {
-  loadChatHistory,
   processChatMessages,
   buildUserMessage,
   sendChatMessage,
@@ -40,9 +39,6 @@ import {
   deriveProcessingStage,
   describeToolResult,
   isActiveAgentState,
-  mergeRecoveredTail,
-  isUnsentPrompt,
-  keepUnsentMessages,
   getOrCreateRunState,
   hasSeqGap,
   pruneRunRegistry,
@@ -57,10 +53,12 @@ import {
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
 import { chatErrorText } from '@/features/chat/operations/chatError';
+import { readChatHistory } from '@/features/chat/operations/historyPaging';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
 
 import { useChatMessages, mergeFinalMessages, patchThinkingDuration } from '@/hooks/useChatMessages';
+import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
 import { useChatStreaming } from '@/hooks/useChatStreaming';
 import { useChatRecovery } from '@/hooks/useChatRecovery';
 import { useChatTTS } from '@/hooks/useChatTTS';
@@ -108,6 +106,10 @@ interface ChatContextValue {
   loadMore: () => boolean;
   /** Whether there are older messages available to load */
   hasMore: boolean;
+  /** The way back to older messages: a page being read, a read that failed, the start reached */
+  olderHistory: OlderHistoryStatus;
+  /** Read the older page again after it failed */
+  retryOlderHistory: () => void;
   /** True once the current room's history has been fetched, so an empty room can say so */
   historyLoaded: boolean;
   /** Reset confirmation dialog state — rendered by the consumer, not the provider */
@@ -238,7 +240,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     activeRunIdRef,
     runsRef,
     getAllMessages: msgHook.getAllMessages,
-    applyMessageWindow: msgHook.applyMessageWindow,
+    stageRead: msgHook.stageRead,
     setStream: streamHook.setStream,
     onLatestHeartbeat: recordHistoryHeartbeat,
     getRunEpoch,
@@ -249,6 +251,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     loadHistory,
     getAllMessages,
     applyMessageWindow,
+    stageRead,
   } = msgHook;
   const {
     triggerRecovery,
@@ -490,22 +493,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // to now; a frame during the request still invalidates the answer.
         const capturedRunEpoch = getRunEpoch();
         const seq = ++historyRefreshSeqRef.current;
-        const run: { report: RunReport | null } = { report: null };
-        const recovered = await loadChatHistory({
+        const read = await readChatHistory({
           rpc,
           sessionKey: capturedSession,
           limit: withRows ? 100 : QUIET_RUN_READ_ROWS,
-          onLatestHeartbeat: (at) => {
-            if (capturedSession === currentSessionRef.current) recordHistoryHeartbeat(at);
-          },
-          onRunReport: (report) => { run.report = report; },
         });
+        if (capturedSession === currentSessionRef.current) recordHistoryHeartbeat(read.heartbeatAt);
         if (seq !== historyRefreshSeqRef.current) return;
         if (capturedSession !== currentSessionRef.current) return;
         if (capturedGeneration !== getGeneration()) return;
-        if (withRows && capturedRunEpoch === getRunEpoch() && recovered.length > 0) {
-          const merged = mergeRecoveredTail(getAllMessages(), recovered);
-          applyMessageWindow(merged, false);
+        // The read is united with the transcript held, and the rows made of it all
+        if (withRows && capturedRunEpoch === getRunEpoch() && read.raw.length > 0) {
+          stageRead(capturedSession, read).apply({ merge: true });
         }
         // A short read carries the run's whole snapshot: a long one leaves the
         // gateway little room for it. Tool calls a CLI run reports only in its
@@ -513,7 +512,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // The bare flag counts only while no run has ended on screen in this
         // visit: this read also follows a final, when the gateway may still be
         // letting go of the run.
-        const report = run.report;
+        const report: RunReport = read.run;
         if (report && (report.run || (report.active === true && endedRunsRef.current.size === 0))) {
           restoreRun(capturedSession, report, capturedGeneration);
         }
@@ -530,7 +529,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         ) triggerRecovery('chat-gap');
       } catch { /* best-effort */ }
     }, 300);
-  }, [rpc, getGeneration, getRunEpoch, getAllMessages, applyMessageWindow, recordHistoryHeartbeat, restoreRun, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
+  }, [rpc, getGeneration, getRunEpoch, stageRead, recordHistoryHeartbeat, restoreRun, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
 
   // ─── Follow a run no frame reaches ────────────────────────────────────────
   // An isolated cron run streams to no one and frames can be lost, so a run on
@@ -599,25 +598,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       subagentPollInFlightRef.current = true;
       try {
         const sk = currentSessionRef.current;
-        const result = await loadChatHistory({
-          rpc,
-          sessionKey: sk,
-          limit: 500,
-          onLatestHeartbeat: (at) => {
-            if (sk === currentSessionRef.current) recordHistoryHeartbeat(at);
-          },
-        });
+        const read = await readChatHistory({ rpc, sessionKey: sk, limit: 500 });
+        if (sk === currentSessionRef.current) recordHistoryHeartbeat(read.heartbeatAt);
         if (sk !== currentSessionRef.current) return;
-        const prev = getAllMessages();
-        // Compare against the rows history gave; prompts not sent yet are kept apart.
-        const shown = prev.filter((m) => !isUnsentPrompt(m));
-        if (
-          result.length === shown.length &&
-          result.length > 0 &&
-          result[result.length - 1]?.rawText === shown[shown.length - 1]?.rawText &&
-          result[result.length - 1]?.role === shown[shown.length - 1]?.role
-        ) return;
-        applyMessageWindow(keepUnsentMessages(prev, result), false);
+        // Nothing is shown when the read says nothing new; prompts not sent yet are kept
+        stageRead(sk, read).apply();
       } catch { /* best-effort */ } finally {
         subagentPollInFlightRef.current = false;
       }
@@ -627,7 +612,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       clearInterval(pollInterval);
       subagentPollInFlightRef.current = false;
     };
-  }, [isSubagentActive, connectionState, currentSession, rpc, applyMessageWindow, getAllMessages, recordHistoryHeartbeat]);
+  }, [isSubagentActive, connectionState, currentSession, rpc, stageRead, recordHistoryHeartbeat]);
 
   // ─── Watchdog: if stream stalls, recover once ─────────────────────────────
   useEffect(() => {
@@ -1202,6 +1187,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     try {
       await rpc('sessions.reset', { key: currentSessionRef.current });
       const msg = systemNotice('Session reset. Starting fresh.');
+      // What was loaded belongs to the conversation that is gone
+      msgHook.discardHistory();
       msgHook.setAllMessages([msg]);
       msgHook.applyMessageWindow([msg], true);
     } catch (e) {
@@ -1234,6 +1221,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     prefetchHistory: msgHook.prefetchHistory,
     loadMore: msgHook.loadMore,
     hasMore: msgHook.hasMore,
+    olderHistory: msgHook.older,
+    retryOlderHistory: msgHook.retryOlder,
     historyLoaded: msgHook.historyLoaded,
     showResetConfirm,
     confirmReset,
@@ -1255,6 +1244,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.prefetchHistory,
     msgHook.loadMore,
     msgHook.hasMore,
+    msgHook.older,
+    msgHook.retryOlder,
     msgHook.historyLoaded,
     showResetConfirm,
     confirmReset,

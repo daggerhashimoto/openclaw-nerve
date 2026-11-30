@@ -609,22 +609,38 @@ Runs that never finish end with `Run timed out (polling limit reached)`.
 
 ## Usage and limits
 
-### Claude Code limits show "Unavailable"
+### The usage panel says it could not read usage, or shows $0
 
-**Symptom:** In the usage panel, the rate limits under Anthropic say "Unavailable", and `GET /api/claude-code-limits` returns `"available": false` with an `error`.
+**Symptom:** The panel shows "Usage could not be read: ..." above an empty list, or the top bar reads `$0.00` while agents work.
 
-**Cause:** Nerve reads the limits by running the Claude CLI in a pseudo-terminal through node-pty and parsing its `/usage` output. The `error` says which step failed:
-
-- `posix_spawnp failed.`: node-pty's `spawn-helper` is not executable. node-pty 1.1.0 installs it on macOS without the execute bit. Nerve adds the bit before its first spawn; when it cannot, the server log shows `[pty] node-pty's spawn-helper is not executable and could not be fixed`, followed by the `chmod +x` command to run.
-- `Timeout waiting for Claude to start`: the CLI is not installed for the user that runs Nerve, or it did not reach its prompt. Nerve looks for `~/.local/bin/claude`, `~/.claude/local/claude`, `/usr/local/bin/claude` and `/opt/homebrew/bin/claude`, then `claude` on `PATH`.
-- `No usage data found in Claude output`: the CLI started but `/usage` printed nothing Nerve could read, for example when it is not signed in.
+**Cause:** Spend comes from the Gateway's `sessions.usage`, over the same connection Nerve uses for everything else. If that fails, the panel says why instead of reading as $0. The message is the Gateway's own, for example `Gateway connection not ready` (Nerve is not connected; check `GATEWAY_URL` and `GATEWAY_TOKEN`) or a timeout (a very large history can take longer than the Gateway's 15 second budget). Nerve no longer reads `~/.openclaw/agents/*/sessions/*.jsonl` for spend: current OpenClaw keeps transcripts in a per-agent SQLite database. It scans those files only when the Gateway answers `unknown method` for `sessions.usage`, which an older OpenClaw does.
 
 **Fix:**
 
-- For `posix_spawnp failed.`, run the `chmod +x` command from the log.
-- Otherwise install the Claude CLI and sign in by running `claude` once, as the user that runs Nerve on the Nerve host.
+- Check that the Gateway is reachable, then reload. `openclaw gateway call sessions.usage --params '{"agentScope":"all","range":"30d"}' --json` on the Gateway host shows what Nerve receives.
+- A top bar figure far below what you expect is usually correct: providers on a plan (a Claude Code CLI, ChatGPT Plus) show tokens, and their API-price estimate stays out of the total. See [Token usage](./API.md#token-usage).
 
-An unavailable result is cached for 30 seconds, so the panel updates shortly after.
+### The totals say "Totals may be short"
+
+**Cause:** Either OpenClaw is still refreshing its usage cache (it does after a restart or an upgrade, and a fresh install builds it from the whole history), or some messages have no price, for example a model without pricing configured. OpenClaw counts those as $0.
+
+**Fix:** Reload in a minute for the first case. For the second, configure pricing for the model in OpenClaw.
+
+### Plan limits are missing or say "Unavailable"
+
+**Symptom:** Under a provider in the usage panel, "Plan limits" is missing, or shows a reason, and `GET /api/codex-limits` or `GET /api/claude-code-limits` returns `"available": false`.
+
+**Cause:** Plan windows come from the Gateway's `usage.status`, so OpenAI's 5 hour and weekly windows show on any host once OpenClaw is signed in to ChatGPT. The panel hides the section when nothing on the host could report limits, and says the reason when a source failed. For Claude, the Gateway reports windows only for a plan credential it can read. Otherwise Nerve falls back to the `claude` CLI, and the `error` says which step failed:
+
+- `Claude Code is not installed for the user that runs Nerve`: no CLI was found. The panel hides the section in this case. Nerve looks in `~/.local/bin`, `~/.claude/local`, `/usr/local/bin`, `/opt/homebrew/bin`, the `PATH` of the server, the global folders of npm, pnpm, Volta, Bun and Yarn, nvm, fnm, asdf and mise, and finally asks your login shell. If the CLI lives elsewhere, set `CLAUDE_BIN` to its path.
+- `CLAUDE_BIN points to ..., which is not an executable file`: fix the path.
+- `Claude Code has not finished its first-run setup`: the CLI never completed its first start for this user. Nerve does not start it, because a first start writes onboarding state into `~/.claude`. Run `claude` once as the user that runs Nerve.
+- `Claude Code is not signed in`: run `claude` and sign in with `/login`.
+- `Claude Code did not reach its prompt within 10 seconds`: the CLI started but showed no prompt. Run `claude` in `~/.nerve/claude-usage` to see why.
+- `Claude Code printed no plan usage`: the CLI is up but has no usage screen. Plan limits need a full Claude login; a setup token (`CLAUDE_CODE_OAUTH_TOKEN`) or an API key may not show them. This result is kept for 5 minutes.
+- `posix_spawnp failed.`: node-pty's `spawn-helper` is not executable. node-pty 1.1.0 installs it on macOS without the execute bit. Nerve adds the bit before its first spawn; when it cannot, the server log shows `[pty] node-pty's spawn-helper is not executable and could not be fixed`, followed by the `chmod +x` command to run.
+
+**Fix:** Follow the line above that matches. The CLI runs in `${NERVE_DATA_DIR:-~/.nerve}/claude-usage`, a folder only Nerve uses. The CLI asks once whether to trust it, and Nerve accepts for that folder only. A failed check is retried after 30 seconds, so the panel updates shortly after you fix it.
 
 ## Rate limiting
 

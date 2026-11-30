@@ -104,32 +104,54 @@ export interface MemoryApiResponse {
   result?: unknown;
 }
 
-/** Aggregated token usage and cost data from the gateway. */
+/** The date ranges the usage panel offers. Each ends today. */
+export type TokenRange = 'today' | '7d' | '30d';
+
+/** Token usage and spend for one date range, from the gateway's `sessions.usage`. */
 export interface TokenData {
   entries?: TokenEntry[];
+  /** Spend billed per token, in dollars (OpenClaw's estimate). The top bar shows this. */
   totalCost?: number;
+  /** What subscription providers would cost at API prices. Not billed. */
+  subscriptionEstimate?: number;
   totalInput?: number;
   totalOutput?: number;
   totalCacheRead?: number;
   totalMessages?: number;
-  persistent?: {
-    totalCost: number;
-    totalInput: number;
-    totalOutput: number;
-    lastUpdated: string;
-  };
+  /** Errors across all providers; the gateway keeps no per-provider count. */
+  totalErrors?: number;
+  /** `files` is the transcript scan of a gateway without `sessions.usage`, which has no date range. */
+  source?: 'gateway' | 'files';
+  range?: TokenRange | 'all';
+  startDate?: string;
+  endDate?: string;
+  /** The totals may be short: OpenClaw is still refreshing, or some messages have no price. */
+  incomplete?: boolean;
+  /** OpenClaw's cache state: `fresh`, `refreshing`, `partial` or `stale`. */
+  cacheStatus?: string;
+  /** Messages with no price among the providers billed per token. */
+  missingCostEntries?: number;
+  /** Why usage could not be read; the numbers are the last good ones, or empty. */
+  error?: string;
+  stale?: boolean;
   updatedAt?: number;
 }
 
-/** Per-source breakdown of token usage and cost. */
+/** Per-provider breakdown of token usage and cost. */
 export interface TokenEntry {
   source: string;
+  /** OpenClaw's cost estimate. Billed only when `billing` is `per-token`. */
   cost: number;
   messageCount?: number;
   inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  totalTokens?: number;
   errorCount?: number;
+  /** `subscription` for a provider on a plan: tokens count, the estimate is not spend. */
+  billing?: 'per-token' | 'subscription';
+  missingCostEntries?: number;
 }
 
 /**

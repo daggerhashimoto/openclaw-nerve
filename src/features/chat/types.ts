@@ -195,6 +195,11 @@ export interface ChatMsg {
    * between the two rows; a merge drops it once the gateway row is in the transcript too.
    */
   importedPromptCopy?: boolean;
+  /**
+   * On a reply that came as its run's live final: the run's id. Once history holds that run's
+   * ending reply this row is a second copy of it, whatever its text or time say.
+   */
+  liveFinalRunId?: string;
   /** Grouped tool calls: when set, this is a grouped tool bubble */
   toolGroup?: ToolGroupEntry[];
   /**

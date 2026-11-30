@@ -77,7 +77,8 @@ function shownRows(messages: ChatMsg[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const m of messages) {
     if ((m.role !== 'user' && m.role !== 'assistant') || m.pending || m.failed || m.streaming) continue;
-    const key = `${m.role}: ${m.rawText}`;
+    // A final worded differently shows as its recorded reply once history holds it: the same row
+    const key = `${m.role}: ${m.rawText.replace(/ Done\.$/, '')}`;
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
@@ -163,6 +164,8 @@ async function simulate(seed: number, paged = false): Promise<SimResult> {
       { role: 'user', text: 'Earlier question' },
       { role: 'assistant', text: 'Earlier answer' },
     ]);
+  // The final frames of some runs are stamped late or word the reply differently
+  gw.finalSkew = 'mixed';
   const config = { ...randomConfig(gw.rng), ...(withDrops ? {} : { drops: 0 }) };
   gw.trace.push(`seed ${seed} ${JSON.stringify(config)}`);
   const app = await mount(gw);
@@ -246,7 +249,9 @@ async function simulate(seed: number, paged = false): Promise<SimResult> {
     const now = shownRows(app.getChat().messages);
     // With the room paged the window of 50 rows slides as the run adds rows: one leaving it is not one lost
     for (const [row, count] of paged ? [] : shown) {
-      if (!vanished && (now.get(row) ?? 0) < count) {
+      // Rows of the sim say something of their own, so one is expected on screen once it was shown (a second copy
+      // a live final left beside the recorded reply for a moment is taken away, and that is no row lost)
+      if (!vanished && (now.get(row) ?? 0) < Math.min(count, 1)) {
         vanished = `a row left the screen at step ${step}: ${JSON.stringify(row.slice(0, 70))}`;
         gw.trace.push(`!! ${vanished}`);
       }

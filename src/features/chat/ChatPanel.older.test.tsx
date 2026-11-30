@@ -112,7 +112,7 @@ const row = (n: number): ChatMsg => ({
 });
 const rows = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => row(from + i));
 
-const IDLE: OlderHistoryStatus = { state: 'idle', error: null, start: false, reloaded: false };
+const IDLE: OlderHistoryStatus = { state: 'idle', error: null, start: false, reloaded: false, hidden: false };
 
 interface PanelProps {
   messages: ChatMsg[];
@@ -120,9 +120,11 @@ interface PanelProps {
   hasMore?: boolean;
   loadMore?: () => boolean;
   onRetryOlder?: () => void;
+  onDismissReloaded?: () => void;
+  roomKey?: string;
 }
 
-function panel({ messages, older = IDLE, hasMore = false, loadMore, onRetryOlder }: PanelProps): ReactElement {
+function panel({ messages, older = IDLE, hasMore = false, loadMore, onRetryOlder, onDismissReloaded, roomKey }: PanelProps): ReactElement {
   rowKeys = messages.map((m) => m.msgId!);
   return (
     <ChatPanel
@@ -136,6 +138,8 @@ function panel({ messages, older = IDLE, hasMore = false, loadMore, onRetryOlder
       loadMore={loadMore}
       olderHistory={older}
       onRetryOlder={onRetryOlder}
+      onDismissReloaded={onDismissReloaded}
+      roomKey={roomKey}
     />
   );
 }
@@ -206,15 +210,29 @@ describe('the top of the transcript', () => {
     expect(screen.getByRole('separator', { name: 'Reloaded from the latest messages' })).toBeTruthy();
   });
 
-  it('asks for more when the sentinel comes into view, once, and not while a page is out or after a failure', () => {
+  it('asks for more when the sentinel comes into view, also while a page is out, so rows read ahead show', () => {
     const loadMore = vi.fn(() => true);
     const { rerender } = render(panel({ messages: rows(10, 14), hasMore: true, loadMore }));
     showSentinel();
     expect(loadMore).toHaveBeenCalledTimes(1);
 
-    rerender(panel({ messages: rows(10, 14), hasMore: true, loadMore, older: { ...IDLE, state: 'loading' } }));
+    rerender(panel({ messages: rows(10, 14), hasMore: true, loadMore, older: { ...IDLE, state: 'loading', hidden: true } }));
     showSentinel();
-    rerender(panel({ messages: rows(10, 14), hasMore: true, loadMore, older: { ...IDLE, state: 'error', error: 'x' } }));
+    expect(loadMore).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not ask after a failure while nothing is hidden: the Retry button asks', () => {
+    const loadMore = vi.fn(() => true);
+    render(panel({ messages: rows(10, 14), hasMore: true, loadMore, older: { ...IDLE, state: 'error', error: 'x' } }));
+    showSentinel();
+    expect(loadMore).not.toHaveBeenCalled();
+  });
+
+  it('keeps a sentinel after a failure while rows read before it are still hidden, so they can be shown', () => {
+    const loadMore = vi.fn(() => true);
+    render(panel({ messages: rows(10, 14), hasMore: true, loadMore, older: { ...IDLE, state: 'error', error: 'x', hidden: true } }));
+    expect(screen.getByRole('alert').textContent).toContain('Could not load older messages');
+    expect(screen.getByRole('separator', { name: 'Older messages' })).toBeTruthy();
     showSentinel();
     expect(loadMore).toHaveBeenCalledTimes(1);
   });
@@ -227,6 +245,36 @@ describe('the top of the transcript', () => {
     // The list changed at its top: the sentinel is watched again, and reports it is in view
     showSentinel();
     expect(loadMore).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the divider that says loaded pages were dropped', () => {
+  const reloaded = { ...IDLE, reloaded: true };
+
+  it('is brought into view when it appears while the reader is above the end', () => {
+    const { view } = openAndScrollTo(700);
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+    scrollIntoView.mockClear();
+    view.rerender(panel({ messages: rows(20, 30), hasMore: true, loadMore: vi.fn(() => true), older: reloaded }));
+    expect(screen.getByRole('separator', { name: 'Reloaded from the latest messages' })).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('is dismissed at once when the chat follows the conversation, and when the reader comes back to the end', () => {
+    const onDismissReloaded = vi.fn();
+    const following = render(panel({ messages: rows(10, 30), hasMore: true, loadMore: vi.fn(() => true) }));
+    layOut(screen.getByRole('log', { name: 'Chat messages' }));
+    following.rerender(panel({ messages: rows(10, 30), hasMore: true, loadMore: vi.fn(() => true), older: reloaded, onDismissReloaded }));
+    expect(onDismissReloaded).toHaveBeenCalledTimes(1);
+    following.unmount();
+
+    const dismissed = vi.fn();
+    const { view, list } = openAndScrollTo(700);
+    view.rerender(panel({ messages: rows(20, 30), hasMore: true, loadMore: vi.fn(() => true), older: reloaded, onDismissReloaded: dismissed }));
+    expect(dismissed).not.toHaveBeenCalled();
+    scrollTop = contentHeight() - VIEWPORT;
+    fireEvent.scroll(list);
+    expect(dismissed).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -304,6 +352,58 @@ describe('the reading position as rows come in above it', () => {
     scrollTop = contentHeight() - VIEWPORT;
     fireEvent.scroll(list);
     view.rerender(panel({ messages: rows(0, 30), hasMore: true, loadMore: vi.fn(() => true) }));
+    expect(scrollTop).toBe(contentHeight() - VIEWPORT);
+  });
+});
+
+describe('a room opened again', () => {
+  const more = () => vi.fn(() => true);
+
+  /** What App does on a switch: the panel gets the new room's key with the old rows, then the new rows. */
+  function switchTo(view: ReturnType<typeof render>, from: ChatMsg[], to: ChatMsg[], roomKey: string, hasMore = true) {
+    view.rerender(panel({ messages: from, hasMore, loadMore: more(), roomKey }));
+    view.rerender(panel({ messages: to, hasMore, loadMore: more(), roomKey }));
+  }
+
+  it('opens where the reader left it when it was left reading above the end', () => {
+    const view = render(panel({ messages: rows(10, 30), hasMore: true, loadMore: more(), roomKey: 'a' }));
+    const list = screen.getByRole('log', { name: 'Chat messages' });
+    layOut(list);
+    view.rerender(panel({ messages: rows(10, 30), hasMore: true, loadMore: more(), roomKey: 'a' }));
+    scrollTop = 700;
+    fireEvent.scroll(list);
+    const reading = rowKeys[7];
+    const topBefore = offsetOf(reading) - scrollTop;
+
+    switchTo(view, rows(10, 30), rows(100, 110), 'b');
+    // The other room opens at its newest message
+    expect(scrollTop).toBe(contentHeight() - VIEWPORT);
+
+    switchTo(view, rows(100, 110), rows(10, 30), 'a');
+    expect(offsetOf(reading) - scrollTop).toBe(topBefore);
+    expect(scrollTop).toBe(700);
+    // Reading above the end: the chat does not follow the conversation, so it shows the way down
+    expect(screen.queryByRole('button', { name: /^Scroll to bottom/ })).not.toBeNull();
+  });
+
+  it('opens at its newest message when it was left at the end', () => {
+    const view = render(panel({ messages: rows(10, 30), hasMore: true, loadMore: more(), roomKey: 'a' }));
+    layOut(screen.getByRole('log', { name: 'Chat messages' }));
+    view.rerender(panel({ messages: rows(10, 30), hasMore: true, loadMore: more(), roomKey: 'a' }));
+    switchTo(view, rows(10, 30), rows(100, 110), 'b');
+    switchTo(view, rows(100, 110), rows(10, 30), 'a');
+    expect(scrollTop).toBe(contentHeight() - VIEWPORT);
+  });
+
+  it('opens at its newest message when the rows it was left on are not there any more', () => {
+    const view = render(panel({ messages: rows(10, 30), hasMore: true, loadMore: more(), roomKey: 'a' }));
+    const list = screen.getByRole('log', { name: 'Chat messages' });
+    layOut(list);
+    view.rerender(panel({ messages: rows(10, 30), hasMore: true, loadMore: more(), roomKey: 'a' }));
+    scrollTop = 700;
+    fireEvent.scroll(list);
+    switchTo(view, rows(10, 30), rows(100, 110), 'b');
+    switchTo(view, rows(100, 110), rows(200, 220), 'a');
     expect(scrollTop).toBe(contentHeight() - VIEWPORT);
   });
 });

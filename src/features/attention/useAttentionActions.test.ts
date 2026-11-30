@@ -190,8 +190,9 @@ describe('useItemActions', () => {
 
   it('starts clean when another item takes its place, so a Stop confirmed for one run never reaches the next', async () => {
     const config = { kanbanEnabled: true, onDone: vi.fn() };
-    const runA = item('task-running', { key: 'tasks:t1:task-running:run-a' });
-    const runB = item('task-running', { key: 'tasks:t1:task-running:run-b' });
+    // The keys buildAttention gives two runs of one task
+    const runA = item('task-running', { key: 'tasks:t1:task-running:1795990000000' });
+    const runB = item('task-running', { key: 'tasks:t1:task-running:1795993600000' });
     const { result, rerender } = renderHook(({ current }) => useItemActions(current, config), { initialProps: { current: runA } });
     act(() => result.current.begin('stop'));
     expect(result.current.confirming).toBe(true);

@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { StatusBar } from './StatusBar';
+import { resetSystemResourcesStore } from '@/features/system/systemResourcesStore';
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({}),
@@ -185,5 +186,55 @@ describe('StatusBar', () => {
 
     expect(intervalId).toBeDefined();
     expect(clearIntervalSpy).toHaveBeenCalledWith(intervalId);
+  });
+
+  describe('host readout', () => {
+    afterEach(() => {
+      resetSystemResourcesStore();
+    });
+
+    function stubSummary(summary: Record<string, unknown>) {
+      const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => summary }) as Response);
+      vi.stubGlobal('fetch', fetchMock);
+      return fetchMock;
+    }
+
+    it('draws nothing and asks the host for nothing while the toggle is off', async () => {
+      const fetchMock = stubSummary({ sampledAt: 1, cpuPercent: 23, memoryPercent: 61, disk: { mount: '/', percent: 48 } });
+
+      renderStatusBar({ onOpenResources: vi.fn() });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+      expect(screen.queryByRole('button', { name: /System resources/ })).not.toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('shows CPU, RAM and Disk when the toggle is on, and a click opens the host details', async () => {
+      const fetchMock = stubSummary({ sampledAt: 1, cpuPercent: 23, memoryPercent: 61, disk: { mount: '/', percent: 48 } });
+      const onOpenResources = vi.fn();
+
+      renderStatusBar({ showResources: true, onOpenResources });
+
+      const readout = await screen.findByRole('button', { name: /System resources/ });
+      expect(readout).toHaveTextContent('CPU 23%·RAM 61%·Disk 48%');
+      expect(fetchMock).toHaveBeenCalledWith('/api/system/resources?view=summary', expect.anything());
+      expect(readout.parentElement).toHaveClass('hidden', 'sm:inline-flex');
+
+      fireEvent.click(readout);
+      expect(onOpenResources).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops asking once the toggle goes off', async () => {
+      const fetchMock = stubSummary({ sampledAt: 1, cpuPercent: 23, memoryPercent: 61, disk: null });
+      const { rerender } = renderStatusBar({ showResources: true, onOpenResources: vi.fn() });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+      rerender(<StatusBar connectionState="connected" sessionCount={2} showResources={false} onOpenResources={vi.fn()} />);
+
+      expect(screen.queryByRole('button', { name: /System resources/ })).not.toBeInTheDocument();
+      vi.useFakeTimers();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

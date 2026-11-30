@@ -470,10 +470,21 @@ The Settings drawer has four sections: **Connection**, **Audio**, **Appearance**
 | UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |
 | Font size, editor font size | Appearance | Browser |
 | Show events, activity log, hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
+| Show system resources in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host section) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
 | Install app (where the browser offers it) | App | Browser |
 | Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |
 
 Pinned sessions are also stored per browser.
+
+### Host section
+
+The end of **Connection** shows the machine Nerve runs on, not the browser's: CPU (total, per core, load average, iowait and steal where the platform has them), memory (used, available, buffers and cache, swap, RAM-backed mounts such as `/tmp`, and out-of-memory kills since boot on Linux), disks (each real filesystem with inodes, plus read and write rates), network rates per interface, Nerve's own process and the OpenClaw gateway with the busiest and largest processes (names and PIDs only), and the host's name, OS, kernel, uptime and temperatures. About 15 minutes of history draw as sparklines.
+
+- It reads only while Settings is open on Connection and the browser tab is visible, and it keeps still under performance mode and reduced motion. With the status bar toggle off and Settings closed, nothing is requested.
+- Colour only: a figure turns the operator colour at 85% or more and red at 95% or more, with the state in words ("high", "critical") beside it. Nothing alerts, notifies or raises an Attention item.
+- The numbers are for the signed-in operator. No agent can read them (see [`GET /api/system/resources`](./API.md#system-resources)).
+- A field the platform cannot provide is hidden. A VPS has no temperatures; a Mac has no iowait, steal or out-of-memory count, and its swap shows as a size without a percentage because macOS grows swap on demand.
+- On a Mac, memory used is app memory plus wired plus compressed, the way Activity Monitor counts it, so it reads lower than `top`'s PhysMem line, which counts cached files as used. The status bar's Disk is the root filesystem (the Data volume on a Mac).
 
 ---
 

@@ -17,6 +17,7 @@ vi.mock('./CodeBlockActions', () => ({ CodeBlockActions: () => null }));
 import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractImages } from '@/features/chat/extractImages';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { parseBarsSpec } from './barsSpec';
 import { parseFlowSpec } from './flowSpec';
 
 // Vitest runs from the repository root.
@@ -45,6 +46,21 @@ describe('nerve-rich-output examples', () => {
     expect(inner.length).toBeGreaterThanOrEqual(2);
     for (const source of inner) {
       expect(parseFlowSpec(source), source.slice(0, 40)).toMatchObject({ ok: true });
+    }
+  });
+
+  it('has a bars example that parses and draws as a bar list', () => {
+    const sources = fencedBlocks(SKILL, '').flatMap((block) => fencedBlocks(block, 'bars'));
+    expect(sources.length).toBeGreaterThanOrEqual(1);
+    for (const source of sources) {
+      const parsed = parseBarsSpec(source);
+      expect(parsed, source.slice(0, 40)).toMatchObject({ ok: true });
+      // The example uses the features the section teaches: unit, sort, a colour, a note and a source.
+      expect(parsed.ok && parsed.spec.sort).toBe('desc');
+      expect(parsed.ok && parsed.spec.items.some((item) => item.color)).toBe(true);
+      expect(parsed.ok && parsed.spec.sources).toHaveLength(1);
+      const { container } = render(<MarkdownRenderer content={'```bars\n' + source + '\n```'} />);
+      expect(container.querySelector('figure.markdown-bars')).not.toBeNull();
     }
   });
 

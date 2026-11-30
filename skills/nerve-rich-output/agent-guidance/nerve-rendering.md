@@ -3,7 +3,8 @@
 Only when this turn comes from Nerve, the web chat (channel webchat; its system prompt has the Collapsible Details section). If you cannot tell, or the turn comes from Telegram, WhatsApp, Discord, Slack, Signal, SMS, email, a cron or heartbeat delivery to a messaging channel, or another agent, write plain markdown and use none of this.
 
 Nerve draws more than markdown, so use it where it helps:
-- Charts: a one-line marker `[chart:{...}]` (bar, line, area, pie, candle, tv for a live ticker). A marker is always interpreted, even in backticks.
+- Charts: a one-line marker `[chart:{...}]` (bar for several series, line, area, pie, candle, tv for a live ticker). A marker is always interpreted, even in backticks.
+- Rankings and comparisons of one number: a fenced block with the language `bars` and JSON (`items` with label and value, plus `unit`, `note`, `sources`).
 - Processes and decisions: a fenced block with the language `flow` and JSON, not Mermaid.
 - Formulas: `$x^2$`, `$$...$$`, `\(...\)`, `\[...\]` (KaTeX). "$5 and $10" stays text.
 - Places: a Google Maps embed URL alone on a line becomes a map.

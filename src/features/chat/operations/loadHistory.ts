@@ -127,6 +127,17 @@ function extractBlockImages(
   return extracted;
 }
 
+/**
+ * Whether a message's content blocks hold an image to show: an inline image, gateway-hosted media,
+ * an image attachment, or one chat.history left out that can be looked up. A voice file named in
+ * the message's media fields is not one.
+ */
+function hasImageBlocks(message: ChatMessage, sessionKey: string | undefined, messageTimestampMs: number | undefined): boolean {
+  const content = message.content;
+  return Array.isArray(content)
+    && (extractImageBlocks(content).length > 0 || extractBlockImages(content, { sessionKey, messageTimestampMs }).length > 0);
+}
+
 function extractLegacyMessageImages(
   message: ChatMessage,
   options: { sessionKey?: string; messageTimestampMs?: number },
@@ -862,8 +873,8 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
     rawText = rawText.replace(/^\[voice\]\s*/, '');
     // After all decorations are removed, a voice-only message with no
     // transcription text becomes empty: drop it to avoid a ghost bubble
-    // (a prompt of files alone has its chips to show).
-    if (!rawText.trim() && mediaAttachmentChips(m).length === 0) return [];
+    // (a prompt of files alone has its chips to show, and one of images alone has its images).
+    if (!rawText.trim() && mediaAttachmentChips(m).length === 0 && !hasImageBlocks(m, options.sessionKey, hasPersistedTimestamp ? timestamp.getTime() : undefined)) return [];
   }
 
   const { cleanedText: uploadManifestStripped, uploadAttachments: manifestAttachments } = m.role === 'user'
@@ -940,12 +951,15 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
 
 // ─── Grouping ──────────────────────────────────────────────────────────────────
 
+const hasShownImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
+
 /** Collapse consecutive tool messages into grouped bubbles. */
 export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
   const grouped: ChatMsg[] = [];
   let toolBuffer: ChatMsg[] = [];
   // Images rescued from dropped tool results: attach to next assistant message
   let pendingImages: MessageImage[] = [];
+  let pendingExtracted: Array<{ url: string; alt?: string }> = [];
 
   const flushTools = () => {
     if (toolBuffer.length === 0) return;
@@ -965,10 +979,12 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
         const hasWrites = extractWriteBlocks(t.rawText).length > 0;
         if (hasEdits || hasWrites) {
           filtered.push(t);
-        } else if (t.images && t.images.length > 0) {
-          // Rescue images from tool results that would otherwise be dropped.
-          // These get attached to the next assistant message for display.
-          pendingImages.push(...t.images);
+        } else if (hasShownImages(t)) {
+          // Rescue images from tool results that would otherwise be dropped (inline ones, and
+          // gateway-hosted ones, which are extracted images). These get attached to the next
+          // assistant message for display.
+          if (t.images?.length) pendingImages.push(...t.images);
+          if (t.extractedImages?.length) pendingExtracted.push(...t.extractedImages);
         }
       }
     }
@@ -1007,9 +1023,14 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
     } else {
       flushTools();
       // Attach any rescued images from preceding tool results
-      if (pendingImages.length > 0 && msg.role === 'assistant') {
-        grouped.push({ ...msg, images: [...(msg.images || []), ...pendingImages] });
+      if ((pendingImages.length > 0 || pendingExtracted.length > 0) && msg.role === 'assistant') {
+        grouped.push({
+          ...msg,
+          ...(pendingImages.length > 0 ? { images: [...(msg.images || []), ...pendingImages] } : {}),
+          ...(pendingExtracted.length > 0 ? { extractedImages: dedupeExtractedImages([...(msg.extractedImages || []), ...pendingExtracted]) } : {}),
+        });
         pendingImages = [];
+        pendingExtracted = [];
       } else {
         grouped.push(msg);
       }
@@ -1019,16 +1040,18 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
 
   // If images remain after the last flush (no following assistant message),
   // create a standalone message for them
-  if (pendingImages.length > 0) {
+  if (pendingImages.length > 0 || pendingExtracted.length > 0) {
     const lastTs = grouped.length > 0 ? grouped[grouped.length - 1].timestamp : new Date();
     grouped.push({
       role: 'assistant',
       html: '',
       rawText: '',
       timestamp: lastTs,
-      images: pendingImages,
+      ...(pendingImages.length > 0 ? { images: pendingImages } : {}),
+      ...(pendingExtracted.length > 0 ? { extractedImages: dedupeExtractedImages(pendingExtracted) } : {}),
     });
     pendingImages = [];
+    pendingExtracted = [];
   }
 
   return grouped;

@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMsg } from '@/features/chat/types';
 import type { ChatMessage, ContentBlock } from '@/types';
-import { filterMessage, loadChatHistory, processChatMessages } from './loadHistory';
+import { filterMessage, groupToolMessages, loadChatHistory, processChatMessages } from './loadHistory';
 import { clearRecoveredRows } from './oversizedRows';
 
 const T = 1_795_990_000_000;
@@ -436,5 +436,83 @@ describe('a history read that holds an oversized row', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a prompt that is only an image', () => {
+  const imageAttachment: ContentBlock = {
+    type: 'attachment',
+    attachment: {
+      artifactId: 'artifact_managed_image_5f65fe78-1407-4fb1-afce-a1d652b04349',
+      url: '/api/chat/media/outgoing/agent%3Ataylor%3Amain/5f65fe78-1407-4fb1-afce-a1d652b04349/full',
+      kind: 'image',
+      label: 'photo.png',
+      mimeType: 'image/png',
+    },
+  };
+
+  it('shows a user entry whose only content is a gateway image attachment, or an inline image', () => {
+    const attached = processChatMessages([{ role: 'user', timestamp: T, content: [imageAttachment] }]);
+    expect(attached).toHaveLength(1);
+    expect(attached[0].role).toBe('user');
+    expect(attached[0].extractedImages).toEqual([{ url: proxied('5f65fe78-1407-4fb1-afce-a1d652b04349'), alt: 'photo.png' }]);
+
+    const inline = processChatMessages([{ role: 'user', timestamp: T, content: blocks([{ type: 'image', data: 'AAAA', mimeType: 'image/png' }]) }]);
+    expect(inline).toHaveLength(1);
+    expect(inline[0].images).toHaveLength(1);
+  });
+
+  it('shows the same entry beside tool results, where the entry is read in runs', () => {
+    const rows = processChatMessages([{
+      role: 'user',
+      timestamp: T,
+      content: blocks([{ type: 'tool_result', tool_use_id: 'c1', content: [{ type: 'text', text: 'ok' }] }, imageAttachment]),
+    }]);
+
+    expect(rows.find((m) => m.role === 'user')?.extractedImages).toHaveLength(1);
+  });
+
+  it('still drops a voice entry with no words and nothing displayable, a voice file included', () => {
+    expect(processChatMessages([{ role: 'user', content: '[voice] ' }])).toEqual([]);
+    expect(processChatMessages([{ role: 'user', content: '[voice] ', MediaPath: '/tmp/voice-note.ogg' }])).toEqual([]);
+    expect(processChatMessages([{ role: 'user', timestamp: T, content: blocks([{ type: 'text', text: '[voice] ' }, { type: 'attachment', attachment: { kind: 'document', mimeType: 'text/html', url: '/api/chat/media/outgoing/s/d1/full' } }]) }])).toEqual([]);
+  });
+});
+
+describe('images from tool results the chat does not show', () => {
+  const gatewayImage = { type: 'image', url: '/api/chat/media/outgoing/agent%3Ataylor%3Amain/img-7/full', alt: 'shot.png', mimeType: 'image/png' };
+
+  it('go to the next assistant row, whether they are inline or gateway-hosted', () => {
+    const rows = processChatMessages([
+      { role: 'user', content: 'Take a screenshot', timestamp: T },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'screenshot', timestamp: T + 1, content: blocks([gatewayImage]) },
+      { role: 'toolResult', toolCallId: 'c2', toolName: 'screenshot', timestamp: T + 2, content: blocks([{ type: 'image', data: 'AAAA', mimeType: 'image/png' }]) },
+      { role: 'assistant', content: 'Here you go.', timestamp: T + 3 },
+    ]);
+
+    const reply = rowWith(rows, 'Here you go.');
+    expect(reply.extractedImages).toEqual([{ url: proxied('img-7'), alt: 'shot.png' }]);
+    expect(reply.images).toHaveLength(1);
+  });
+
+  it('get a row of their own when no assistant row follows', () => {
+    const rows = processChatMessages([
+      { role: 'user', content: 'Take a screenshot', timestamp: T },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'screenshot', timestamp: T + 1, content: blocks([gatewayImage]) },
+    ]);
+
+    const last = rows[rows.length - 1];
+    expect(last.role).toBe('assistant');
+    expect(last.extractedImages).toEqual([{ url: proxied('img-7'), alt: 'shot.png' }]);
+  });
+
+  it('keep the rows\' own images and do not repeat an image the reply already has', () => {
+    const toolRow: ChatMsg = { role: 'toolResult', html: '', rawText: '', timestamp: new Date(T), extractedImages: [{ url: '/a.png' }, { url: '/b.png' }] };
+    const reply: ChatMsg = { role: 'assistant', html: '', rawText: 'Done.', timestamp: new Date(T + 1), extractedImages: [{ url: '/b.png' }] };
+
+    const grouped = groupToolMessages([toolRow, reply]);
+
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].extractedImages?.map((i) => i.url)).toEqual(['/b.png', '/a.png']);
   });
 });

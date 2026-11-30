@@ -305,15 +305,17 @@ export function detectSystemNotification(text: string): { match: boolean; label:
 }
 
 /**
- * Whether a content block can show anything: text, an image, a tool call or result
- * (a tool row), a subagent completion (a notification strip) or a thinking trace
- * that is not empty. A block of any other type (a hidden reasoning trace, a part
- * no renderer knows) shows nothing, so a message of only those is not a message.
+ * Whether a content block can show anything: text, an image (or an attachment that is a
+ * displayable image), a tool call or result (a tool row), a subagent completion (a
+ * notification strip) or a thinking trace that is not empty. A block of any other type (a
+ * hidden reasoning trace, a part no renderer knows, a document attachment) shows nothing,
+ * so a message of only those is not a message.
  */
 function isShownBlock(block: ContentBlock): boolean {
   if (block.type === 'text') return Boolean(block.text?.trim());
   if (block.type === 'thinking') return Boolean(((block as { thinking?: string }).thinking || block.text || '').trim());
   return block.type === 'image'
+    || attachmentImage(block) !== null
     || block.type === 'subagent_completion'
     || isToolCallBlock(block)
     || isToolResultBlock(block);
@@ -783,8 +785,9 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
         messageTimestampMs: hasPersistedTimestamp ? timestamp.getTime() : undefined,
       });
       if (contentImages.length > 0 || gatewayImages.length > 0) {
-        // Find last assistant message to attach images to, or create one
-        const lastAssistant = [...result].reverse().find(r => r.role === 'assistant' || r.role === m.role as ChatMsgRole);
+        // Find last assistant message to attach images to, or create one. A thinking row shows no
+        // images, so one on it would never be seen.
+        const lastAssistant = [...result].reverse().find(r => !r.isThinking && (r.role === 'assistant' || r.role === m.role as ChatMsgRole));
         if (lastAssistant) {
           if (contentImages.length > 0) lastAssistant.images = [...(lastAssistant.images || []), ...contentImages];
           if (gatewayImages.length > 0) {
@@ -820,7 +823,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
       const keepUnansweredResults = m.role !== 'toolResult' && m.role !== 'tool';
       let run: ContentBlock[] = [];
       const flushRun = () => {
-        const shown = run.some((b) => (b.type === 'text' && Boolean(b.text?.trim())) || b.type === 'image');
+        const shown = run.some((b) => (b.type === 'text' && Boolean(b.text?.trim())) || b.type === 'image' || attachmentImage(b) !== null);
         if (shown) rows.push(...splitToolCallMessage({ ...m, content: run }, options));
         run = [];
       };

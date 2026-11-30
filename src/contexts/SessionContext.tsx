@@ -1096,9 +1096,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       doneTimeoutsRef.current = {};
       setAgentStatus({});
+      // A heartbeat whose end was lost in the gap would read as under way and keep its session
+      // from being seeded; the frames that follow say again what is running.
+      heartbeatRuns.settle();
     }
     wasConnectedRef.current = true;
-  }, [connectionState]);
+  }, [connectionState, heartbeatRuns]);
 
   // A session the gateway lists as running but no frame has reached since the page loaded or the
   // connection came back has no status, so its pane cannot say whether it thinks, writes or runs a

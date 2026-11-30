@@ -2399,6 +2399,34 @@ describe('SessionContext', () => {
       expect(historyCalls()).toEqual([KEY, KEY]);
     });
 
+    it('seeds a run after a reconnect although a heartbeat on the session lost its end in the gap', async () => {
+      reviewerRunning = false;
+      // A new element each time, so the provider renders again with the new connection state
+      const tree = () => (
+        <SessionProvider>
+          <RunProbe />
+          <SessionRefreshProbe />
+        </SessionProvider>
+      );
+      const view = render(tree());
+      await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: KEY, runId: 'run-hb', isHeartbeat: true, stream: 'item', data: { kind: 'tool', phase: 'start', name: 'read' } } });
+      });
+      // The gateway drops; the heartbeat ends while we are away and a real run starts
+      act(() => {
+        connectionStateValue = 'reconnecting';
+        view.rerender(tree());
+      });
+      reviewerRunning = true;
+      act(() => {
+        connectionStateValue = 'connected';
+        view.rerender(tree());
+      });
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+    });
+
     it('drops a seeded status once the gateway lists the run over, when no frame came to end it', async () => {
       renderRun();
       await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));

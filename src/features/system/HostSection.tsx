@@ -14,7 +14,7 @@ import type {
 /** A reading with its state in words beside it, so colour is never the only signal. */
 function Reading({ percent, level = resourceLevel(percent) }: { percent: number | null | undefined; level?: ResourceLevel }) {
   const text = formatPercent(percent);
-  if (!text) return <span className="text-muted-foreground">&ndash;</span>;
+  if (!text) return <span className="text-muted-foreground">-</span>;
   const word = levelWord(level);
   return (
     <span className={`font-mono tabular ${levelTextClass(level)}`}>
@@ -197,7 +197,7 @@ function NetworkGroup({ snapshot, history, windowMs, gapMs }: { snapshot: Resour
       {network.interfaces.map((iface) => (
         <Stat key={iface.name} label={iface.name}>
           {iface.rxBytesPerSec === null && iface.txBytesPerSec === null
-            ? <span className="text-muted-foreground">&ndash;</span>
+            ? <span className="text-muted-foreground">-</span>
             : <>in {formatRate(iface.rxBytesPerSec) || '0 B/s'} · out {formatRate(iface.txBytesPerSec) || '0 B/s'}</>}
         </Stat>
       ))}

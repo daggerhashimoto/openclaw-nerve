@@ -421,7 +421,6 @@ describe('MANAGED_ENV_KEYS', () => {
       MEMORY_PATH: '/tmp/memory.md',
       MEMORY_DIR: '/tmp/memory',
       SESSIONS_DIR: '/tmp/sessions',
-      USAGE_FILE: '/tmp/usage.json',
       FILE_BROWSER_ROOT: '/tmp/files',
       TTS_CACHE_TTL_MS: '1000',
       TTS_CACHE_MAX: '10',

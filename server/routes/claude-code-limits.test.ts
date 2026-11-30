@@ -1,0 +1,124 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Hono } from 'hono';
+
+const rpc = vi.hoisted(() => ({ call: vi.fn() }));
+const cli = vi.hoisted(() => ({ getClaudeUsage: vi.fn() }));
+
+vi.mock('../lib/gateway-rpc.js', () => ({
+  gatewayRpcCall: (...args: unknown[]) => rpc.call(...args),
+}));
+
+vi.mock('../services/claude-usage.js', () => ({
+  getClaudeUsage: (...args: unknown[]) => cli.getClaudeUsage(...args),
+}));
+
+// Shape of the real `usage.status` response, with an invented account. Only OpenAI
+// carries windows here, as on the production Gateway.
+const OPENAI_ONLY = {
+  providers: [
+    { provider: 'openai', displayName: 'OpenAI', plan: 'plus', windows: [{ label: '5h', usedPercent: 20, resetAt: 1796068478000 }], accountEmail: 'owner@example.test' },
+  ],
+};
+
+const WITH_CLAUDE = {
+  providers: [
+    ...OPENAI_ONLY.providers,
+    {
+      provider: 'anthropic',
+      displayName: 'Claude',
+      plan: 'Max (20x)',
+      windows: [
+        { label: '5h', usedPercent: 41, resetAt: 1796068478000 },
+        { label: 'Week', usedPercent: 12, resetAt: 1796593022000 },
+        { label: 'Sonnet', usedPercent: 3, resetAt: 1796593022000 },
+      ],
+      accountEmail: 'owner@example.test',
+    },
+  ],
+};
+
+async function buildApp() {
+  vi.resetModules();
+  const mod = await import('./claude-code-limits.js');
+  const app = new Hono();
+  app.route('/', mod.default);
+  return app;
+}
+
+async function get(app: Hono) {
+  const res = await app.request('/api/claude-code-limits');
+  return { status: res.status, body: await res.json() };
+}
+
+beforeEach(() => {
+  rpc.call.mockReset();
+  cli.getClaudeUsage.mockReset();
+});
+
+describe('GET /api/claude-code-limits', () => {
+  it('reads the Claude windows from the Gateway and never starts the CLI', async () => {
+    rpc.call.mockResolvedValue(WITH_CLAUDE);
+    const { status, body } = await get(await buildApp());
+
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ available: true, source: 'gateway', plan: 'Max (20x)' });
+    expect(body.windows.map((w: { label: string }) => w.label)).toEqual(['5h', 'Week', 'Sonnet']);
+    expect(body.session_limit).toMatchObject({ used_percent: 41, left_percent: 59, resets_at_epoch: 1796068478000 });
+    expect(body.weekly_limit).toMatchObject({ used_percent: 12 });
+    expect(cli.getClaudeUsage).not.toHaveBeenCalled();
+    expect(JSON.stringify(body)).not.toContain('owner@example.test');
+  });
+
+  it('falls back to the CLI when the Gateway has no Claude windows, as an older Gateway does', async () => {
+    rpc.call.mockResolvedValue(OPENAI_ONLY);
+    cli.getClaudeUsage.mockResolvedValue({
+      available: true,
+      session_limit: { used_percent: 30, left_percent: 70, resets_at: '7:59pm (UTC)' },
+      weekly_limit: { used_percent: 8, left_percent: 92, resets_at: 'Feb 18, 6:59pm' },
+    });
+    const { body } = await get(await buildApp());
+
+    expect(body).toMatchObject({ available: true, source: 'claude-cli' });
+    expect(body.windows.map((w: { label: string; used_percent: number }) => [w.label, w.used_percent])).toEqual([
+      ['5h', 30],
+      ['Week', 8],
+    ]);
+    expect(body.session_limit.resets_at_raw).toBe('7:59pm (UTC)');
+  });
+
+  it('also falls back without error when the Gateway lacks usage.status', async () => {
+    rpc.call.mockRejectedValue(new Error('unknown method: usage.status'));
+    cli.getClaudeUsage.mockResolvedValue({ available: false, reason: 'not-installed', error: 'Claude Code is not installed.' });
+    const { status, body } = await get(await buildApp());
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ available: false, reason: 'no-source', failure: 'not-installed' });
+  });
+
+  it('says why when the CLI is there but cannot answer, so the panel can show it', async () => {
+    rpc.call.mockResolvedValue(OPENAI_ONLY);
+    cli.getClaudeUsage.mockResolvedValue({
+      available: false,
+      reason: 'first-run',
+      error: 'Claude Code has not finished its first-run setup. Run claude once as the user that runs Nerve, then check again.',
+    });
+    const { body } = await get(await buildApp());
+    expect(body).toMatchObject({ available: false, reason: 'error', failure: 'first-run' });
+    expect(body.error).toMatch(/first-run setup/);
+  });
+
+  it('remembers that a CLI without a usage screen has none, instead of re-running it every 30 seconds', async () => {
+    rpc.call.mockResolvedValue(OPENAI_ONLY);
+    cli.getClaudeUsage.mockResolvedValue({
+      available: false,
+      reason: 'no-data',
+      error: 'Claude Code printed no plan usage. Plan limits need a full Claude login; a setup token or an API key may not show them.',
+    });
+    const app = await buildApp();
+    const first = await get(app);
+    const second = await get(app);
+
+    expect(first.body.error).toMatch(/full Claude login/);
+    expect(second.body).toEqual(first.body);
+    expect(cli.getClaudeUsage).toHaveBeenCalledTimes(1);
+  });
+});

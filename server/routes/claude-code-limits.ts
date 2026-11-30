@@ -1,16 +1,20 @@
 /**
- * GET /api/claude-code-limits — Claude Code rate limit information.
+ * GET /api/claude-code-limits: Claude plan limits (session and weekly windows).
  *
- * Spawns the Claude CLI via PTY (see {@link getClaudeUsage}), captures the
- * `/usage` output, and normalises reset timestamps to epoch-ms so the
- * frontend doesn't need to parse Claude's human-readable time strings.
- * Results are cached via {@link createCachedFetch} (5 min TTL, 30 s on failure).
+ * Reads the Gateway's `usage.status` first. Only when it reports no Claude
+ * windows does this fall back to the Claude CLI: it spawns the CLI via PTY
+ * (see {@link getClaudeUsage}), captures the `/usage` output, and normalises
+ * reset timestamps to epoch-ms so the frontend doesn't need to parse Claude's
+ * human-readable time strings. The CLI result is cached via
+ * {@link createCachedFetch} (5 min TTL, 30 s on a failure worth retrying); the
+ * Gateway answer is cached for a minute in `gateway-usage`.
  * @module
  */
 
 import { Hono } from 'hono';
 import { createCachedFetch } from '../lib/cached-fetch.js';
-import { getClaudeUsage } from '../services/claude-usage.js';
+import { fetchUsageStatus, findProviderWindows, pickWindows, type LimitWindow as GatewayWindow } from '../lib/gateway-usage.js';
+import { getClaudeUsage, type ClaudeUsageFailure } from '../services/claude-usage.js';
 
 const app = new Hono();
 
@@ -29,11 +33,30 @@ interface NormalisedLimitWindow {
   resets_at_raw: string;
 }
 
+/** One quota window in the shape every limits source is turned into. */
+interface PlanWindow {
+  /** The label the source gave it, such as `5h` or `Week`. */
+  label: string;
+  used_percent: number;
+  left_percent: number;
+  /** Reset time in epoch milliseconds, or null when it could not be read. */
+  resets_at_epoch: number | null;
+}
+
 interface ClaudeCodeLimitsResponse {
   available: boolean;
+  source?: 'gateway' | 'claude-cli';
+  plan?: string | null;
+  /** Every window, in one shape for all sources. */
+  windows?: PlanWindow[];
   session_limit?: NormalisedLimitWindow;
   weekly_limit?: NormalisedLimitWindow;
+  /** Why there are no limits. */
   error?: string;
+  /** `no-source` when nothing here could have them (the panel hides the section); `error` when a source failed. */
+  reason?: 'no-source' | 'error';
+  /** What went wrong with the CLI, as a code: `not-installed`, `first-run`, `not-signed-in`, `start-timeout`, `no-data` or `spawn-failed`. */
+  failure?: ClaudeUsageFailure;
 }
 
 // ── Reset-time parser ────────────────────────────────────────────────
@@ -104,35 +127,77 @@ function normaliseWindow(w: RawLimitWindow): NormalisedLimitWindow {
   };
 }
 
-// ── Fetch + cache ────────────────────────────────────────────────────
+// ── Sources ──────────────────────────────────────────────────────────
 
-async function getClaudeCodeLimits(): Promise<ClaudeCodeLimitsResponse> {
+/** Provider ids the Gateway may use for the Claude plan. */
+const CLAUDE_PROVIDER_IDS = ['anthropic', 'claude-cli'];
+
+function legacyWindow(w: GatewayWindow | undefined): NormalisedLimitWindow | undefined {
+  if (!w) return undefined;
+  return {
+    used_percent: w.used_percent,
+    left_percent: w.left_percent,
+    resets_at_epoch: w.resets_at_epoch,
+    resets_at_raw: w.resets_at_epoch === null ? '' : new Date(w.resets_at_epoch).toISOString(),
+  };
+}
+
+/** The Claude CLI on this host: the fallback for a Gateway that reports no Claude windows. */
+async function getCliLimits(): Promise<ClaudeCodeLimitsResponse> {
   try {
     const raw = await getClaudeUsage();
-    return {
-      available: raw.available,
-      session_limit: raw.session_limit ? normaliseWindow(raw.session_limit) : undefined,
-      weekly_limit: raw.weekly_limit ? normaliseWindow(raw.weekly_limit) : undefined,
-      error: raw.error,
-    };
+    const session = raw.session_limit ? normaliseWindow(raw.session_limit) : undefined;
+    const week = raw.weekly_limit ? normaliseWindow(raw.weekly_limit) : undefined;
+    if (!raw.available) {
+      return {
+        available: false,
+        // A CLI that is not installed is no source at all; every other failure is worth saying.
+        reason: raw.reason === 'not-installed' ? 'no-source' : 'error',
+        failure: raw.reason,
+        error: raw.error,
+      };
+    }
+    const windows: PlanWindow[] = [];
+    if (session) windows.push({ label: '5h', used_percent: session.used_percent, left_percent: session.left_percent, resets_at_epoch: session.resets_at_epoch });
+    if (week) windows.push({ label: 'Week', used_percent: week.used_percent, left_percent: week.left_percent, resets_at_epoch: week.resets_at_epoch });
+    return { available: true, source: 'claude-cli', windows, session_limit: session, weekly_limit: week };
   } catch (error) {
     console.error('Error fetching Claude Code limits:', error);
     return {
       available: false,
+      reason: 'error',
       error: error instanceof Error ? error.message : 'Unknown error',
     };
   }
 }
 
-const getClaudeCodeLimitsCached = createCachedFetch(getClaudeCodeLimits, undefined, {
-  isValid: (r) => r.available,
+// A run that found the CLI but no usage screen will find the same next time, so it is kept as long as a success.
+const getCliLimitsCached = createCachedFetch(getCliLimits, undefined, {
+  isValid: (r) => r.available || r.failure === 'no-data',
 });
+
+async function getClaudeCodeLimits(): Promise<ClaudeCodeLimitsResponse> {
+  const status = await fetchUsageStatus();
+  const claude = findProviderWindows(status.providers, CLAUDE_PROVIDER_IDS);
+  if (claude) {
+    const { short, week } = pickWindows(claude.windows);
+    return {
+      available: true,
+      source: 'gateway',
+      plan: claude.plan,
+      windows: claude.windows,
+      session_limit: legacyWindow(short),
+      weekly_limit: legacyWindow(week),
+    };
+  }
+  return getCliLimitsCached();
+}
 
 // ── Route ────────────────────────────────────────────────────────────
 
 app.get('/api/claude-code-limits', async (c) => {
   try {
-    return c.json(await getClaudeCodeLimitsCached());
+    return c.json(await getClaudeCodeLimits());
   } catch (error) {
     console.error('Error in claude-code-limits endpoint:', error);
     return c.json({ available: false, error: 'Failed to fetch Claude Code limits' }, 500);

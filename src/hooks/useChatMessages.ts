@@ -572,13 +572,14 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   const prefetchHistory = useCallback((room: string) => {
     if (!room || room === currentSessionRef.current || prefetchesRef.current.has(room)) return;
     const kept = roomCacheRef.current.get(room);
-    if (kept && Date.now() - kept.at < PREFETCH_FRESH_MS) return;
+    // A room kept with its older pages shows them all when it opens: a first page would only replace them
+    if (kept && (kept.history || Date.now() - kept.at < PREFETCH_FRESH_MS)) return;
     const epoch = keptEpochRef.current;
     const opens = roomOpensRef.current.get(room) ?? 0;
     const read = readHistory(room, FIRST_PAGE_LIMIT)
       .then((page) => {
         // A room opened meanwhile takes this page through its load, and keeps what it shows when left
-        if (epoch === keptEpochRef.current && opens === (roomOpensRef.current.get(room) ?? 0)) {
+        if (epoch === keptEpochRef.current && opens === (roomOpensRef.current.get(room) ?? 0) && !roomCacheRef.current.get(room)?.history) {
           const rows = hasEntryIds(page.read.raw)
             ? historyRows(startHistory(page.read, { sessionKey: room }))
             : processChatMessages(page.read.raw, { sessionKey: room });

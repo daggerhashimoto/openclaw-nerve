@@ -104,6 +104,21 @@ describe.each(TRANSCRIPTS)('history of %s', (_name, build) => {
     }
   });
 
+  it('shows the rows of the whole transcript on screen after any two reads, whichever came first, cut at every entry', () => {
+    // As the hook chains them: what is on screen from the first read goes in with the second
+    for (const cut of cuts) {
+      const part = read(all.slice(cut));
+      const full = read(all, { olderCursor: 'cursor-of-full' });
+      const partHeld = startHistory(part, OPTIONS);
+      const fullHeld = startHistory(full, OPTIONS);
+      const partOnScreen = screenRows([], partHeld);
+      expect(shape(screenRows(partOnScreen, absorbTail(partHeld, full, OPTIONS).history)), `part from ${cut} on screen, then the full read`).toEqual(whole(all));
+      expect(shape(screenRows(screenRows([], fullHeld), absorbTail(fullHeld, part, OPTIONS).history)), `the full read on screen, then part from ${cut}`).toEqual(whole(all));
+      const paged = prependPage(partHeld, { raw: all.slice(0, cut), olderCursor: null, sessionId: 'session-1' }, OPTIONS)!;
+      expect(shape(screenRows(partOnScreen, paged)), `part from ${cut} on screen, then the page before it`).toEqual(whole(all));
+    }
+  });
+
   it('gives the rows of the union when two windows that overlap are united, in either order', () => {
     for (const end of cuts) {
       const start = Math.max(0, end - Math.ceil(all.length / 2));

@@ -442,7 +442,7 @@ export interface ChatHistoryResponse {
   newerCursor?: string;
   /** Entries in the whole conversation, as of a tail read. */
   totalMessages?: number;
-  /** Entries a tail read skipped from its newest end. */
+  /** Where a tail read ends in the conversation's entries, as the gateway counts them. */
   nextOffset?: number;
   /** The conversation changed under a cursor read (a reset, a compaction, another branch): `messages` is a new tail. */
   windowReset?: boolean;

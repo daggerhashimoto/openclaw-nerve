@@ -254,6 +254,26 @@ describe('the top of the transcript', () => {
   });
 });
 
+describe('the count of unread messages', () => {
+  it('counts only rows that arrived after the newest one, not older rows that came in above', () => {
+    const { view } = openAndScrollTo(700);
+    const button = () => screen.getByRole('button', { name: /^Scroll to bottom/ });
+    expect(button().getAttribute('aria-label')).toBe('Scroll to bottom');
+
+    // 10 older rows are shown above what the reader sees
+    view.rerender(panel({ messages: rows(0, 30), hasMore: true, loadMore: vi.fn(() => true) }));
+    expect(button().getAttribute('aria-label')).toBe('Scroll to bottom');
+
+    // Two replies arrive at the end
+    view.rerender(panel({ messages: rows(0, 32), hasMore: true, loadMore: vi.fn(() => true) }));
+    expect(button().getAttribute('aria-label')).toBe('Scroll to bottom, 2 unread messages');
+
+    // More older rows above, one more reply below
+    view.rerender(panel({ messages: [...rows(0, 5).map((m) => ({ ...m, msgId: `${m.msgId}-older` })), ...rows(0, 33)], hasMore: true, loadMore: vi.fn(() => true) }));
+    expect(button().getAttribute('aria-label')).toBe('Scroll to bottom, 3 unread messages');
+  });
+});
+
 describe('the divider that says loaded pages were dropped', () => {
   const reloaded = { ...IDLE, reloaded: true };
 

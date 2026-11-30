@@ -29,6 +29,7 @@ const reply = {
   timestamp: NOW + 5_000,
   __openclaw: { id: 'm2', seq: 2, runId: RUN, runTerminal: true },
 };
+const replyRow = reply;
 const linusRow = { role: 'user', content: 'Hello Linus', timestamp: NOW - 120_000, __openclaw: { id: 'l1', seq: 1 } };
 
 const runEvent = (seq: number, ts: number, data: Record<string, unknown>, stream = 'tool') => ({
@@ -55,6 +56,8 @@ interface Room {
   inFlightRun?: Omit<typeof IN_FLIGHT, 'events'> & { events: Array<ReturnType<typeof runEvent>> };
   /** The gateway fits the snapshot into what a long read leaves of its byte budget. */
   trimLongReads?: boolean;
+  /** The stored conversation the room's history belongs to */
+  sessionId?: string;
 }
 
 describe('ChatContext when coming back to a room mid-run', () => {
@@ -78,6 +81,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
     };
     const held: Array<() => void> = [];
     const hold = { reads: false };
+    const failing = { reset: false };
     const rpcMock = vi.fn<(method: string, params?: Record<string, unknown>) => Promise<unknown>>(async (method, params) => {
       if (method === 'chat.history') {
         const room: Room = rooms[params?.sessionKey as string] ?? { history: [] };
@@ -88,12 +92,14 @@ describe('ChatContext when coming back to a room mid-run', () => {
         // The answer is the room as it stood when the read went out.
         const answer = {
           messages: room.history.slice(-((params?.limit as number) || room.history.length)),
+          ...(room.sessionId ? { sessionId: room.sessionId } : {}),
           ...(room.sessionInfo ? { sessionInfo: { ...room.sessionInfo } } : {}),
           ...(snapshot ? { inFlightRun: structuredClone(snapshot) } : {}),
         };
         if (hold.reads) return new Promise((resolve) => held.push(() => resolve(answer)));
         return answer;
       }
+      if (method === 'sessions.reset' && failing.reset) throw new Error('reset refused');
       if (method === 'sessions.messages.subscribe') return { subscribed: true, key: params?.key };
       return {};
     });
@@ -176,7 +182,9 @@ describe('ChatContext when coming back to a room mid-run', () => {
     const chatFrame = (payload: Record<string, unknown>) => ({ runId: RUN, sessionKey: MAIN, ...payload });
     const agentFrame = (stream: string, data: Record<string, unknown>) => ({ runId: RUN, sessionKey: MAIN, stream, data });
 
-    return { getChat: () => chat!, emit, rerenderWith, goTo, settle, hold, held, releaseReads, runGoing, runOver, rooms, calls, chatFrame, agentFrame };
+    const failReset = () => { failing.reset = true; };
+
+    return { failReset, getChat: () => chat!, emit, rerenderWith, goTo, settle, hold, held, releaseReads, runGoing, runOver, rooms, calls, chatFrame, agentFrame };
   }
 
   const activity = (chat: ChatApi) => chat.activityLog.map((e) => [e.id, e.phase, e.startedAt]);
@@ -255,22 +263,109 @@ describe('ChatContext when coming back to a room mid-run', () => {
       await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
       const clientRun = (payload: Record<string, unknown>) => ({ ...t.chatFrame(payload), runId: 'client-run-9' });
       const final = clientRun({ state: 'final', seq: 10, stopReason: 'stop', message: { role: 'assistant', content: [{ type: 'text', text: 'Found it: the disk is full.' }], timestamp: NOW + 90_000 } });
+      /** The gateway records the reply, and the run is over */
+      const recordReply = () => {
+        t.rooms[MAIN].history.push(replyRow);
+        t.rooms[MAIN].sessionInfo = { hasActiveRun: false };
+        delete t.rooms[MAIN].inFlightRun;
+      };
+      /** A row the gateway committed makes the client read history: the way to bring a recorded reply on screen before the final */
+      const readHistory = async () => {
+        t.emit('session.message', { sessionKey: MAIN, message: { role: 'user', content: 'ping' } });
+        await t.settle();
+        await t.settle();
+      };
+      const reply = (rows: ReturnType<ChatApi['messages']['slice']>) => rows.filter((m) => m.rawText === 'Found it: the disk is full.');
 
       if (historyFirst) {
-        t.rooms[MAIN].history.push(reply);
+        // History records the reply and the client shows it, then the final comes
+        recordReply();
+        await readHistory();
+        expect(reply(t.getChat().messages)).toHaveLength(1);
+        expect(reply(t.getChat().messages)[0].msgId).toMatch(/^h-/);
         t.emit('chat', final);
       } else {
-        // The final reaches the screen first; the read it schedules finds the reply recorded
+        // The final reaches the screen first, as a live row; then history records the reply
         t.emit('chat', final);
         await waitFor(() => expect(t.getChat().isGenerating).toBe(false));
-        t.rooms[MAIN].history.push(reply);
+        expect(reply(t.getChat().messages)).toHaveLength(1);
+        expect(reply(t.getChat().messages)[0].msgId).not.toMatch(/^h-/);
+        recordReply();
+        await readHistory();
       }
       await waitFor(() => expect(t.getChat().isGenerating).toBe(false));
       await t.settle();
       await t.settle();
-      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs', 'Found it: the disk is full.']);
+      expect(t.getChat().messages.map((m) => m.rawText).filter((text) => text !== 'ping')).toEqual(['Check the logs', 'Found it: the disk is full.']);
+      expect(reply(t.getChat().messages)[0].msgId).toMatch(/^h-/);
     },
   );
+
+  it('clears the room when a refresh answers an empty read from another conversation', async () => {
+    const t = await setup(LINUS);
+    t.rooms[MAIN] = { history: [prompt], sessionId: 'session-1' };
+    await t.goTo(MAIN);
+    await waitFor(() => expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs']));
+
+    // The conversation was reset elsewhere: the room's transcript is another, and empty
+    t.rooms[MAIN] = { history: [], sessionId: 'session-2' };
+    t.emit('session.message', { sessionKey: MAIN, message: { role: 'user', content: 'ping' } });
+    await t.settle();
+    await t.settle();
+    expect(t.getChat().messages.map((m) => m.rawText)).toEqual([]);
+  });
+
+  describe('when the conversation is reset', () => {
+    const reset = async (t: Awaited<ReturnType<typeof setup>>) => {
+      await act(async () => { await t.getChat().confirmReset(); });
+    };
+
+    it('a history load that was out does not bring the old transcript back', async () => {
+      const t = await setup(LINUS);
+      t.rooms[MAIN] = { history: [prompt] };
+      await t.goTo(MAIN);
+      await t.goTo(LINUS);
+      // MAIN opens again from what was kept of it, and its history load is out
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs']);
+
+      await reset(t);
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Session reset. Starting fresh.']);
+      await t.releaseReads();
+      await t.settle();
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Session reset. Starting fresh.']);
+    });
+
+    it('a refresh that was out does not bring the old transcript back', async () => {
+      const t = await setup(LINUS);
+      t.rooms[MAIN] = { history: [prompt] };
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs']));
+      t.hold.reads = true;
+      t.rooms[MAIN].history.push({ ...prompt, content: 'Another one', __openclaw: { id: 'm9', seq: 3 } });
+      t.emit('session.message', { sessionKey: MAIN, message: { role: 'user', content: 'ping' } });
+      // The refresh reads after its short delay: the read is out
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
+      expect(t.held.length).toBeGreaterThan(0);
+
+      await reset(t);
+      await t.releaseReads();
+      await t.settle();
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Session reset. Starting fresh.']);
+    });
+
+    it('a failed reset invalidates nothing: what was loaded stays', async () => {
+      const t = await setup(LINUS);
+      t.rooms[MAIN] = { history: [prompt] };
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs']));
+      t.failReset();
+      await reset(t);
+      expect(t.getChat().messages.map((m) => m.rawText)[0]).toBe('Check the logs');
+      expect(t.getChat().messages.at(-1)?.rawText).toMatch(/Reset failed/);
+    });
+  });
 
   it('a read just after the run ended does not bring it back while the gateway still lists it', async () => {
     const t = await setup(LINUS);

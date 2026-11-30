@@ -263,15 +263,28 @@ describe('when reading a page goes wrong', () => {
     expect(hook.result.current.older.state).toBe('idle');
   });
 
-  it('reads one page at a time', async () => {
-    const gateway = pagedGateway(entries);
-    const { hook, open } = setup(gateway);
-    await open();
-    const before = gateway.historyRequests.length;
+  it('reads one page at a time: the reader nearing the top again asks for nothing while a page is out', async () => {
+    // The first page is answered; the page before it is asked for and left unanswered
+    const cursorReads: Array<Record<string, unknown>> = [];
+    const rpc = vi.fn((_method: string, params?: Record<string, unknown>) => {
+      if (params?.cursor) {
+        cursorReads.push(params);
+        return new Promise(() => {});
+      }
+      return Promise.resolve({ messages: structuredClone(entries.slice(-30)), olderCursor: 'c1', hasMore: true, sessionId: 'session-1' });
+    });
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+    act(() => { hook.result.current.resetMessageState(ROOM); });
+    await act(async () => { await hook.result.current.loadHistory(ROOM); });
+    // Opening read the first page ahead: one cursor read, out
+    expect(cursorReads).toHaveLength(1);
+    expect(hook.result.current.older.state).toBe('loading');
+
     act(() => { hook.result.current.loadMore(); hook.result.current.loadMore(); hook.result.current.loadMore(); });
     act(() => { hook.result.current.loadMore(); });
-    expect(gateway.historyRequests.length - before).toBeLessThanOrEqual(1);
-    await pump(gateway);
+    await act(async () => { await Promise.resolve(); });
+    expect(cursorReads).toHaveLength(1);
+    expect(cursorReads[0]).toMatchObject({ cursor: 'c1', limit: OLDER_PAGE_LIMIT });
   });
 
   it('drops a page that lands after the room changed', async () => {
@@ -663,6 +676,66 @@ describe('a read of the newest entries that does not join what is loaded', () =>
   });
 });
 
+describe('reads that land out of order', () => {
+  const entries = embeddedTranscript();
+
+  it('does not let a read that went out before another was put on screen replace what that one showed', async () => {
+    const gateway = pagedGateway(entries, 10_000_000);
+    const { hook, open, all } = setup(gateway);
+    await open();
+    const since = hook.result.current.readsApplied();
+
+    // A read goes out; meanwhile another read, of a revised entry, is put on screen
+    const old = await act(async () => {
+      const pending = hook.result.current.readTail(ROOM, 100);
+      await pump(gateway);
+      return pending;
+    });
+    const revised = structuredClone(old) as typeof old;
+    revised.raw = revised.raw.map((entry, i, list) => (i === list.length - 1
+      ? { ...entry, content: [{ type: 'text', text: 'The diff touches a.ts and b.ts.' }] }
+      : entry));
+    await act(async () => { hook.result.current.stageRead(ROOM, revised).apply({ merge: true }); });
+    expect(all().at(-1)?.rawText).toBe('The diff touches a.ts and b.ts.');
+    expect(hook.result.current.readsApplied()).toBeGreaterThan(since);
+
+    // The read that went out first lands now: it is older than what is on screen
+    await act(async () => { hook.result.current.stageRead(ROOM, old).apply({ after: since }); });
+    expect(all().at(-1)?.rawText).toBe('The diff touches a.ts and b.ts.');
+    // Without the gate it would take the older copy
+    await act(async () => { hook.result.current.stageRead(ROOM, old).apply(); });
+    expect(all().at(-1)?.rawText).toBe('The diff touches a.ts only.');
+  });
+
+  it('does not clear the room for an empty read when nothing is held for it', async () => {
+    const gateway = pagedGateway(entries, 10_000_000);
+    const { hook, open, all } = setup(gateway);
+    await open();
+    const rows = all();
+    // Nothing held for the room (a room shown from its kept screen, say)
+    act(() => { hook.result.current.discardHistory(); });
+    await act(async () => {
+      hook.result.current.stageRead(ROOM, { raw: [], complete: true, olderCursor: null, sessionId: 'session-1', windowReset: false, run: { active: null, run: null }, heartbeatAt: null }).apply({ merge: true });
+    });
+    expect(all()).toEqual(rows);
+  });
+
+  it('drops a history load that was out when the conversation was reset', async () => {
+    const answers: Array<(value: object) => void> = [];
+    const rpc = vi.fn(() => new Promise((resolve) => { answers.push(resolve as (value: object) => void); }));
+    const currentSessionRef = { current: ROOM };
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef }));
+    act(() => { hook.result.current.resetMessageState(ROOM); });
+    let load!: Promise<void>;
+    act(() => { load = hook.result.current.loadHistory(ROOM); });
+
+    // The conversation is reset while the read is out
+    act(() => { hook.result.current.discardHistory(); hook.result.current.setAllMessages([]); hook.result.current.applyMessageWindow([], true); });
+    await act(async () => { answers[0]({ messages: structuredClone(entries.slice(0, 6)), hasMore: false, sessionId: 'session-1' }); await load; });
+    expect(hook.result.current.getAllMessages()).toEqual([]);
+  });
+});
+
 describe('a conversation reset somewhere else', () => {
   it('clears the room when the gateway answers an empty read from another conversation', async () => {
     const entries = embeddedTranscript();
@@ -696,6 +769,35 @@ describe('a conversation reset somewhere else', () => {
     const rows = hook.result.current.getAllMessages().length;
     await act(async () => { await hook.result.current.loadHistory(ROOM); });
     expect(hook.result.current.getAllMessages()).toHaveLength(rows);
+  });
+});
+
+describe('a read that adds nothing but comes with a display filter', () => {
+  it('still applies the filter, so a reply the live bubble shows does not show twice', async () => {
+    const entries = embeddedTranscript();
+    const gateway = pagedGateway(entries, 10_000_000);
+    const { hook, open, all } = setup(gateway);
+    await open();
+    const reply = all().find((row) => row.rawText === 'The diff touches a.ts only.')!;
+    expect(reply).toBeDefined();
+
+    await act(async () => {
+      const pending = hook.result.current.readTail(ROOM, 100);
+      await pump(gateway);
+      const read = await pending;
+      // Nothing new in the read: the transcript held is the same
+      const staged = hook.result.current.stageRead(ROOM, read);
+      staged.apply({ merge: true, without: (row) => row.msgId === reply.msgId });
+    });
+    expect(all().some((row) => row.msgId === reply.msgId)).toBe(false);
+
+    // The next read of the same entries comes without the filter (the run is over): the reply shows again
+    await act(async () => {
+      const pending = hook.result.current.readTail(ROOM, 100);
+      await pump(gateway);
+      hook.result.current.stageRead(ROOM, await pending).apply({ merge: true });
+    });
+    expect(all().some((row) => row.msgId === reply.msgId)).toBe(true);
   });
 });
 
@@ -801,6 +903,35 @@ describe('rows that arrive while older rows are shown', () => {
     await open('room-a');
     expect(hook.result.current.messages[0].msgId).toBe(top);
     expect(hook.result.current.messages.length).toBeGreaterThanOrEqual(shown + 12);
+  });
+});
+
+describe('the window when rows below its top are taken away', () => {
+  const row = (n: number): ChatMsg => ({ msgId: `h-r${String(n).padStart(3, '0')}-0`, role: 'assistant', html: `${n}`, rawText: `row ${n}`, timestamp: new Date(Date.UTC(2028, 0, 1) + n * 1000) });
+  const rows = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => row(from + i));
+
+  it('counts what is shown, so the rows above it can still be revealed', () => {
+    const rpc = vi.fn(async () => ({ messages: [] }));
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+    // 200 rows read, 130 of them shown: the window's top is row 70
+    act(() => { hook.result.current.applyMessageWindow(rows(0, 200), true); });
+    for (let i = 0; i < 3; i++) act(() => { hook.result.current.loadMore(); });
+    act(() => { hook.result.current.applyMessageWindow(rows(0, 200), false); });
+    expect(hook.result.current.messages).toHaveLength(140);
+    expect(hook.result.current.messages[0].msgId).toBe(row(60).msgId);
+
+    // Re-processing took 20 rows away below the top: the window shows what is left of it
+    const reprocessed = [...rows(0, 150), ...rows(170, 200)];
+    act(() => { hook.result.current.applyMessageWindow(reprocessed, false); });
+    expect(hook.result.current.messages[0].msgId).toBe(row(60).msgId);
+    expect(hook.result.current.messages).toHaveLength(120);
+    // Sixty rows are hidden above it, and more than one load shows them
+    expect(hook.result.current.hasMore).toBe(true);
+    act(() => { hook.result.current.loadMore(); });
+    expect(hook.result.current.messages).toHaveLength(150);
+    act(() => { hook.result.current.loadMore(); });
+    expect(hook.result.current.messages).toHaveLength(150 + 30);
+    expect(hook.result.current.messages[0].msgId).toBe(row(0).msgId);
   });
 });
 

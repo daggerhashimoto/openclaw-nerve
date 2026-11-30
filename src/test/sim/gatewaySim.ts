@@ -32,6 +32,7 @@ export const SIM_SESSION = 'agent:main:main';
 export const SIM_START = 1_700_000_015_000;
 /** The gateway's default page budget for `chat.history`. */
 export const SIM_PAGE_BYTES = 512 * 1024;
+const UTF8 = new TextEncoder();
 
 export class Rng {
   private state: number;
@@ -377,7 +378,8 @@ export class SimGateway {
     let start = end;
     let bytes = 0;
     while (start > 0 && end - start < limit) {
-      const size = JSON.stringify(this.transcript[start - 1]).length;
+      // The budget is bytes on the wire: UTF-8, as the gateway measures the serialized entry
+      const size = UTF8.encode(JSON.stringify(this.transcript[start - 1])).length;
       // A page always holds an entry, however large it is
       if (start < end && bytes + size > budget) break;
       bytes += size;

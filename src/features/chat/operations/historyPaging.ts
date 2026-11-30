@@ -297,67 +297,94 @@ function wordsOf(row: ChatMsg): string {
   return row.rawText.trim().replace(/\s+/g, ' ');
 }
 
-/** What the rows hold of the end of runs: the runs whose ending reply is among them, and the words of the current turn's. */
-function recordedEndings(rows: readonly ChatMsg[]): { runs: Set<string>; turnWords: Set<string> } {
-  const runs = new Set<string>();
-  for (const row of rows) if (row.terminalRunId) runs.add(row.terminalRunId);
-  // The current turn is the rows after the latest prompt
-  let turn = rows.length;
-  while (turn > 0 && rows[turn - 1].role !== 'user') turn -= 1;
-  const turnWords = new Set<string>();
-  for (const row of rows.slice(turn)) {
-    if (row.terminalRunId && row.role === 'assistant' && wordsOf(row)) turnWords.add(wordsOf(row));
-  }
-  return { runs, turnWords };
+const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
+
+/** Whether a recorded user row is the transcript's record of a prompt sent from here (see recordsPrompt in mergeRecoveredTail). */
+function recordsLocalPrompt(row: ChatMsg, prompt: ChatMsg): boolean {
+  return row.role === 'user' && Boolean(row.idempotencyKey) && Boolean(prompt.tempId)
+    && (row.idempotencyKey === `${prompt.tempId}:user` || row.idempotencyKey === prompt.tempId);
 }
 
-const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
+/**
+ * The rows of the turn a live final answers, as a range of `rows`: the turn that starts after the
+ * prompt before the live final on screen, to the next prompt. A prompt of the transcript starts it where
+ * its row is; a prompt sent from here starts it where the transcript recorded it, and when the
+ * transcript has not recorded it yet the turn is not in the transcript at all (null). A live final with
+ * no prompt before it answers the transcript's latest turn.
+ */
+function ownTurn(live: ChatMsg, onScreen: readonly ChatMsg[], rows: readonly ChatMsg[]): [number, number] | null {
+  let prompt: ChatMsg | undefined;
+  for (let i = onScreen.indexOf(live) - 1; i >= 0 && !prompt; i--) {
+    if (onScreen[i].role === 'user') prompt = onScreen[i];
+  }
+  let start: number;
+  if (!prompt) {
+    start = rows.length;
+    while (start > 0 && rows[start - 1].role !== 'user') start -= 1;
+  } else {
+    const at = rows.findIndex((row) => row.role === 'user' && (row.msgId === prompt!.msgId || recordsLocalPrompt(row, prompt!)));
+    if (at < 0) return null;
+    start = at + 1;
+  }
+  let end = start;
+  while (end < rows.length && rows[end].role !== 'user') end += 1;
+  return [start, end];
+}
+
+/** What a live final on screen has recorded for it in the transcript: the ending reply of the run its frame names, or one of its own turn with the same words. */
+function recordedCopyOf(live: ChatMsg, onScreen: readonly ChatMsg[], rows: readonly ChatMsg[]): number {
+  const frame = live.liveFinal;
+  if (!frame) return -1;
+  // Run ids are exact: the words do not matter
+  if (frame.runId) {
+    const byRun = rows.findIndex((row) => row.role === 'assistant' && row.terminalRunId === frame.runId);
+    if (byRun >= 0) return byRun;
+  }
+  // The frame names another run than the transcript does, or none: the words, in the live final's own turn only
+  const turn = ownTurn(live, onScreen, rows);
+  if (!turn || wordsOf(live) === '') return -1;
+  for (let i = turn[0]; i < turn[1]; i++) {
+    if (rows[i].role === 'assistant' && rows[i].terminalRunId && wordsOf(rows[i]) === wordsOf(live)) return i;
+  }
+  return -1;
+}
+
+/** The live finals on screen that the transcript holds the reply of, and the row each is the copy of. */
+function recordedLiveFinals(onScreen: readonly ChatMsg[], rows: readonly ChatMsg[]): Map<ChatMsg, number> {
+  const recorded = new Map<ChatMsg, number>();
+  for (const row of onScreen) {
+    if (!row.liveFinal) continue;
+    const at = recordedCopyOf(row, onScreen, rows);
+    if (at >= 0) recorded.set(row, at);
+  }
+  return recorded;
+}
 
 /**
  * A live final that has images gives them to the reply the transcript recorded for it when that has
  * none, before the live row goes: the recorded copy is the one row left, with the images the reader saw.
- * The copy is the run's ending reply the frame names, or the current turn's with the same words (whenever
- * it was recorded); master's keepingShownImages, which follows, covers the same words close in time.
+ * Master's keepingShownImages, which follows, covers the same words close in time.
  */
-function carryingLiveFinalImages(rows: ChatMsg[], onScreen: readonly ChatMsg[]): ChatMsg[] {
-  const lives = onScreen.filter((row) => row.liveFinal && row.role === 'assistant' && hasImages(row));
-  if (lives.length === 0) return rows;
-  let turn = rows.length;
-  while (turn > 0 && rows[turn - 1].role !== 'user') turn -= 1;
-  const claimed = new Set<ChatMsg>();
-  return rows.map((row, i) => {
-    if (row.role !== 'assistant' || !row.terminalRunId || hasImages(row)) return row;
-    const live = lives.find((candidate) => !claimed.has(candidate) && (
-      (candidate.liveFinal!.runId !== undefined && candidate.liveFinal!.runId === row.terminalRunId)
-      || (i >= turn && wordsOf(candidate) !== '' && wordsOf(candidate) === wordsOf(row))
-    ));
-    if (!live) return row;
-    claimed.add(live);
-    return {
-      ...row,
+function carryingLiveFinalImages(rows: ChatMsg[], recorded: ReadonlyMap<ChatMsg, number>): ChatMsg[] {
+  let result = rows;
+  const claimed = new Set<number>();
+  for (const [live, at] of recorded) {
+    if (!hasImages(live) || claimed.has(at) || hasImages(result[at])) continue;
+    claimed.add(at);
+    if (result === rows) result = [...rows];
+    result[at] = {
+      ...result[at],
       ...(live.images?.length ? { images: live.images } : {}),
       ...(live.extractedImages?.length ? { extractedImages: live.extractedImages } : {}),
     };
-  });
-}
-
-/**
- * Whether a row on screen is a live final the transcript holds the reply of: the one that
- * ended the run the frame names, or, when the frame names another run or none, the one that
- * ended the current turn with the same words. A second copy, whatever its time says.
- */
-function isRecordedLiveFinal(row: ChatMsg, held: ReturnType<typeof recordedEndings>): boolean {
-  const live = row.liveFinal;
-  if (!live) return false;
-  if (live.runId && held.runs.has(live.runId)) return true;
-  return held.turnWords.has(wordsOf(row));
+  }
+  return result;
 }
 
 /** Whether the screen holds a live final the transcript has recorded since: showing the rows again removes it. */
 export function holdsRecordedLiveFinal(onScreen: ChatMsg[], history: RoomHistory): boolean {
   if (!onScreen.some((row) => row.liveFinal)) return false;
-  const held = recordedEndings(historyRows(history));
-  return onScreen.some((row) => isRecordedLiveFinal(row, held));
+  return recordedLiveFinals(onScreen, historyRows(history)).size > 0;
 }
 
 /**
@@ -373,14 +400,14 @@ export function screenRows(onScreen: ChatMsg[], history: RoomHistory, without?: 
   const all = historyRows(history);
   const rows = without ? all.filter((row) => !without(row)) : all;
   // A live final goes only for a reply that is shown in its place
-  const endings = onScreen.some((row) => row.liveFinal) ? recordedEndings(rows) : null;
+  const recorded = onScreen.some((row) => row.liveFinal) ? recordedLiveFinals(onScreen, rows) : new Map<ChatMsg, number>();
   const local = onScreen.filter((row) => {
     const entry = rowEntryId(row);
     if (entry !== null) return !held.has(entry);
-    return !(endings && isRecordedLiveFinal(row, endings));
+    return !recorded.has(row);
   });
   // A row never loses the images it showed because a read answers its entry without them
-  return keepUnsentMessages(local, keepingShownImages(carryingLiveFinalImages(rows, onScreen), onScreen));
+  return keepUnsentMessages(local, keepingShownImages(carryingLiveFinalImages(rows, recorded), onScreen));
 }
 
 /**

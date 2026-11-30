@@ -232,10 +232,29 @@ export function mixedTranscript(): ChatMessage[] {
   return [...embeddedTranscript(), ...laterEntries(claudeCliTranscript(), 1_000, 'cli')];
 }
 
-/** The entries again, with ids and times that follow an earlier transcript. */
+const TOOL_CALL_TYPES = new Set(['toolcall', 'toolCall', 'tool_use']);
+
+/** A tool id of one copy of a transcript: another copy's calls and results never pair with it. */
+const inCopy = (id: unknown, prefix: string) => (typeof id === 'string' ? `${prefix}-${id}` : id);
+
+/** An entry with the ids of its tool calls, and of the results that answer them, namespaced. */
+function withToolIdsIn(row: ChatMessage, prefix: string): ChatMessage {
+  const entry = row as unknown as Record<string, unknown>;
+  const content = Array.isArray(entry.content)
+    ? entry.content.map((block: Record<string, unknown>) => ({
+      ...block,
+      ...(TOOL_CALL_TYPES.has(String(block.type)) && block.id !== undefined ? { id: inCopy(block.id, prefix) } : {}),
+      ...(block.tool_use_id !== undefined ? { tool_use_id: inCopy(block.tool_use_id, prefix) } : {}),
+      ...(block.toolCallId !== undefined ? { toolCallId: inCopy(block.toolCallId, prefix) } : {}),
+    }))
+    : entry.content;
+  return { ...entry, content, ...(entry.toolCallId !== undefined ? { toolCallId: inCopy(entry.toolCallId, prefix) } : {}) } as unknown as ChatMessage;
+}
+
+/** The entries again, with ids and times that follow an earlier transcript, and tool call ids of their own. */
 function laterEntries(rows: ChatMessage[], seconds: number, prefix: string): ChatMessage[] {
   return rows.map((row) => ({
-    ...row,
+    ...withToolIdsIn(row, prefix),
     timestamp: Number(row.timestamp) + seconds * 1000,
     __openclaw: { ...row.__openclaw, id: `${prefix}-${row.__openclaw?.id}` },
   })) as ChatMessage[];

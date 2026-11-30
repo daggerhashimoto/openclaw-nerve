@@ -259,6 +259,18 @@ describe('mergeFinalMessages', () => {
       }
     });
 
+    it('does not take a user row of a multi-message final for the recorded reply with the same words', () => {
+      const existing = [
+        historyRow('user', 'Say it', 'e1', T),
+        runReply('Done.', 'e2', T + 1000, 'run-1'),
+      ];
+      const user = { ...liveRow('Done.', T + 2000), role: 'user' as const };
+
+      const result = mergeFinalMessages(existing, [user], 'client-run-9');
+
+      expect(result.map((row) => [row.role, row.rawText])).toEqual([['user', 'Say it'], ['assistant', 'Done.'], ['user', 'Done.']]);
+    });
+
     it('does not take an earlier turn\'s ending reply with the same words for a final of the current turn', () => {
       const existing = [
         historyRow('user', 'First request', 'e1', T),

@@ -253,6 +253,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     getAllMessages,
     applyMessageWindow,
     readTail,
+    readsApplied,
     stageRead,
   } = msgHook;
   const {
@@ -502,7 +503,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (capturedSession !== currentSessionRef.current) return;
         if (capturedGeneration !== getGeneration()) return;
         // The read is united with the transcript held, and the rows made of it all
-        if (withRows && capturedRunEpoch === getRunEpoch() && read.raw.length > 0) {
+        // (an empty read is staged too: it can be the answer of another conversation, which absorbTail tells)
+        if (withRows && capturedRunEpoch === getRunEpoch()) {
           stageRead(capturedSession, read).apply({ merge: true });
         }
         // A short read carries the run's whole snapshot: a long one leaves the
@@ -597,11 +599,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       subagentPollInFlightRef.current = true;
       try {
         const sk = currentSessionRef.current;
+        // A read put on screen while this one is out (a refresh) is newer than what this one answers
+        const readsBefore = readsApplied();
         const read = await readTail(sk, 500);
         if (sk === currentSessionRef.current) recordHistoryHeartbeat(read.heartbeatAt);
         if (sk !== currentSessionRef.current) return;
         // Nothing is shown when the read says nothing new; prompts not sent yet are kept
-        stageRead(sk, read).apply();
+        stageRead(sk, read).apply({ after: readsBefore });
       } catch { /* best-effort */ } finally {
         subagentPollInFlightRef.current = false;
       }
@@ -611,7 +615,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       clearInterval(pollInterval);
       subagentPollInFlightRef.current = false;
     };
-  }, [isSubagentActive, connectionState, currentSession, readTail, stageRead, recordHistoryHeartbeat]);
+  }, [isSubagentActive, connectionState, currentSession, readTail, readsApplied, stageRead, recordHistoryHeartbeat]);
 
   // ─── Watchdog: if stream stalls, recover once ─────────────────────────────
   useEffect(() => {
@@ -1188,8 +1192,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     try {
       await rpc('sessions.reset', { key: currentSessionRef.current });
       const msg = systemNotice('Session reset. Starting fresh.');
-      // What was loaded belongs to the conversation that is gone
+      // What was loaded belongs to the conversation that is gone, and so does every read still out for it
+      // (a history load, a refresh, a recovery, a poll): none may bring it back
       msgHook.discardHistory();
+      if (historyRefreshRef.current) {
+        clearTimeout(historyRefreshRef.current);
+        historyRefreshRef.current = null;
+      }
+      historyRefreshSeqRef.current += 1;
+      recoveryHook.resetRecoveryState();
       msgHook.setAllMessages([msg]);
       msgHook.applyMessageWindow([msg], true);
     } catch (e) {
@@ -1198,7 +1209,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => [...prev, msg]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
-  }, [msgHook, rpc]);
+  }, [msgHook, recoveryHook, rpc]);
 
   const cancelReset = useCallback(() => {
     setShowResetConfirm(false);

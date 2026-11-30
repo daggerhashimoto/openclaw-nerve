@@ -246,6 +246,24 @@ describe('uniting a read with the transcript held', () => {
     });
   });
 
+  it('takes the cursor and the start from a read that begins at the first entry held', () => {
+    const [, b, c, d] = all;
+    // [B, C] with a cursor; a complete read of [B, C, D] has none: nothing older is left
+    const withCursor = startHistory(read([b, c], { olderCursor: 'c', complete: false }), OPTIONS);
+    expect(withCursor.cursor).toBe('c');
+    const complete = absorbTail(withCursor, read([b, c, d], { olderCursor: null, complete: true }), OPTIONS).history;
+    expect(complete).toMatchObject({ cursor: null, start: true });
+
+    // [B, C] with no cursor (an older gateway answered it); the read of [B, C, D] has one
+    const withoutCursor = startHistory(read([b, c], { olderCursor: null, complete: false }), OPTIONS);
+    expect(withoutCursor.cursor).toBeNull();
+    const supplied = absorbTail(withoutCursor, read([b, c, d], { olderCursor: 'c2', complete: false }), OPTIONS).history;
+    expect(supplied).toMatchObject({ cursor: 'c2', start: false });
+
+    // A read that begins after the first entry held says nothing of what is before it
+    expect(absorbTail(withCursor, read([c, d], { olderCursor: 'later', complete: false }), OPTIONS).history.cursor).toBe('c');
+  });
+
   it('reads an empty page as no change, and joins the entries of a page only once', () => {
     const tail = startHistory(read(all.slice(30)), OPTIONS);
     expect(absorbTail(tail, read([]), OPTIONS).history).toBe(tail);
@@ -364,18 +382,25 @@ describe('rows on screen', () => {
     const rows = historyRows(history);
     const streamed = 'The build box has 80G free on /srv.';
     const reply = rows.find((row) => row.rawText === streamed)!;
-    const delivered: ChatMsg = { ...reply, msgId: 'h-e777-0', delivered: true };
-    const withImage: ChatMsg = { ...reply, msgId: 'h-e778-0', images: [{ mimeType: 'image/png', content: 'AAAA', preview: 'data:,', name: 'image' }] };
-    const thinking: ChatMsg = { ...reply, msgId: 'h-e779-0', isThinking: true };
-    const stack = [...rows, delivered, withImage, thinking];
-    const readEntries = all.filter((entry) => entry.__openclaw?.id === reply.msgId!.slice(2).replace(/-\d+$/, ''));
+    // Rows of the same entry as the reply, so they are rows of the read; each holds more than its text, or is not a reply
+    const entry = reply.msgId!.slice(2).replace(/-\d+$/, '');
+    const variant = (n: number, patch: Partial<ChatMsg>): ChatMsg => ({ ...reply, msgId: `h-${entry}-${n}`, ...patch });
+    const delivered = variant(11, { delivered: true });
+    const withImage = variant(12, { images: [{ mimeType: 'image/png', content: 'AAAA', preview: 'data:,', name: 'image' }] });
+    const thinking = variant(13, { isThinking: true });
+    const narration = variant(14, { intermediate: true });
+    const toolRow = variant(15, { role: 'tool', rawText: streamed, html: streamed });
+    const stack = [...rows, delivered, withImage, thinking, narration, toolRow];
+    const readEntries = all.filter((message) => message.__openclaw?.id === entry);
+    expect(readEntries).toHaveLength(1);
 
     const without = streamedRowsOfRead(stack, readEntries, [], streamed);
     expect(without(reply)).toBe(true);
-    // Rows that hold more than the text the bubble shows stay (and are not of this read in any case)
-    expect(without(delivered)).toBe(false);
-    expect(without(withImage)).toBe(false);
-    expect(without(thinking)).toBe(false);
+    // Rows that hold more than the text the bubble shows stay, though they are rows of this read
+    for (const row of [delivered, withImage, thinking, narration, toolRow]) {
+      expect(rowEntryId(row), row.msgId).toBe(entry);
+      expect(without(row), row.msgId).toBe(false);
+    }
     // A row of an older read is never taken out
     expect(streamedRowsOfRead(stack, [], [], streamed)(reply)).toBe(false);
     // Nor is a reply the screen already shows

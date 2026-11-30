@@ -133,6 +133,11 @@ interface LeftRoom {
 /** How long the search waits for a match's highlight to render (a lazy body) before it stops watching. */
 const SEARCH_MARK_WAIT_MS = 2000;
 
+/** Whether the list has no layout box: another view hides the mounted panel, so nothing in it can be measured. */
+function hasNoLayout(el: HTMLElement): boolean {
+  return !el.isConnected || (el.clientHeight === 0 && el.getBoundingClientRect().height === 0);
+}
+
 /** What a row is known by across renders, or an empty string for a row with no id. */
 function rowKeyOf(msg: ChatMsg | undefined): string {
   return msg?.msgId || msg?.tempId || '';
@@ -230,6 +235,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       anchorRef.current = null;
       return;
     }
+    // A hidden panel measures every row as zero: the row that was being read stays remembered until it shows again
+    if (hasNoLayout(el)) return;
     const nodes = rowNodesRef.current;
     const edge = el.getBoundingClientRect().top;
     const first = firstVisibleIndex(nodes.length, (i) => nodes[i].getBoundingClientRect().bottom, edge);
@@ -242,7 +249,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const restoreAnchor = useCallback(() => {
     const el = scrollRef.current;
     const anchor = anchorRef.current;
-    if (!el || !anchor || followingRef.current) return;
+    if (!el || !anchor || followingRef.current || hasNoLayout(el)) return;
     const nodes = rowNodesRef.current;
     const edge = el.getBoundingClientRect().top;
     const shift = anchorShift(anchor, (key) => {

@@ -1212,9 +1212,13 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
 /**
  * The turns of a raw history read, after the steps that look across entries: heartbeat
  * calls are taken out, an imported copy of a prompt is dropped, a tool result moves to
- * its call, a search call learns its query. A turn read from these is the same whatever
- * is loaded before it, so a transcript read in pages is cut into the turns a read of the
- * whole transcript gives (see historyPaging).
+ * its call, a search call learns its query.
+ *
+ * Entries before a turn can change it: the CLI's copy of a prompt is dropped once an older
+ * page brings the gateway's row of it, and a result moves to a call an older page holds. So
+ * a read in pages gives the turns a read of the whole transcript gives only for the same set
+ * of entries held, which is why historyPaging prepares all the entries it holds again with
+ * every read and process again only the turns that came out different.
  */
 export function prepareTurns(messages: ChatMessage[]): ChatMessage[][] {
   return splitIntoTurns(withSearchQueries(withPairedToolResults(withoutImportedPromptTwins(stripHeartbeatToolCalls(messages)))));

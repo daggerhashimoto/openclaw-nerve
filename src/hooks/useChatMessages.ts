@@ -158,10 +158,11 @@ function currentTurnStart(msgs: ChatMsg[]): number {
  * marks one such reply per run, so it is this final wherever it sits, however far apart
  * their times are and however the words differ: a compaction can hold the final back for
  * minutes, a prompt sent meanwhile starts a new turn, and the final's text can be worded
- * a little differently from the record. A reply with the live final's words comes first.
+ * a little differently from the record (`endsRun`: the last reply of the frame, which is the one
+ * that ends the run). A reply with the live final's words comes first.
  * The history copy can also carry an attachment the final lacks.
  */
-function runTerminalCopy(msgs: ChatMsg[], live: ChatMsg, runId: string | undefined, claimed: Set<ChatMsg>): number {
+function runTerminalCopy(msgs: ChatMsg[], live: ChatMsg, runId: string | undefined, claimed: Set<ChatMsg>, endsRun: boolean): number {
   if (!runId || live.role !== 'assistant' || live.isThinking) return -1;
   const text = normalizeComparableText(live.rawText);
   let found = -1;
@@ -170,7 +171,8 @@ function runTerminalCopy(msgs: ChatMsg[], live: ChatMsg, runId: string | undefin
     if (normalizeComparableText(msgs[i].rawText) === text) return i;
     if (found < 0) found = i;
   }
-  return found;
+  // The run id alone says it only for the reply that ends the run; an earlier reply of the frame has its words or nothing
+  return endsRun ? found : -1;
 }
 
 /**
@@ -205,8 +207,11 @@ export function mergeFinalMessages(existing: ChatMsg[], incoming: ChatMsg[], run
   // Rows that already took an incoming row's place, so one row never stands in for two.
   const claimed = new Set<ChatMsg>();
 
-  for (const msg of incoming) {
-    let match = runTerminalCopy(merged, msg, runId, claimed);
+  // The reply that ends the run is the last of the frame that is not thinking
+  const endsRun = incoming.map((row) => row.role === 'assistant' && !row.isThinking).lastIndexOf(true);
+
+  for (const [index, msg] of incoming.entries()) {
+    let match = runTerminalCopy(merged, msg, runId, claimed, index === endsRun);
     // Otherwise a history read can show the reply before its live final arrives, and
     // by then other rows can follow it (a tool result, a system line), so the whole
     // turn is searched, not just the last row. A live final carries no transcript id,

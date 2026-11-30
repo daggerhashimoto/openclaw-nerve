@@ -270,7 +270,7 @@ Markdown works in here: **bold**, lists, tables and code fences.
 
 **Limits:**
 - Put a blank line after the summary line and before `</details>`. Without blank lines the inner markdown can break.
-- Only `<details>` (or `<details open>`), `<summary>` and their closing tags are read. Any other attribute, and every other HTML tag, is shown as text.
+- Only `<details>` (or `<details open>`), `<summary>` and their closing tags are read. Any other attribute, and every other HTML tag, is shown as text. Write the summary as plain text or markdown (`**bold**`, `` `code` ``), not with `<b>` or `<code>` tags, which would show as text.
 - A section that is never closed stays as text. While a reply streams the tags show as text until it finishes.
 
 ## Code, tables and other markdown

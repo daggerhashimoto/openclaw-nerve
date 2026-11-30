@@ -18,7 +18,7 @@ import type {
   ProcessesInfo, ProcSample, ResourcesSnapshot, ResourcesSummary, Temperature,
 } from './types.js';
 import { counterRate, cpuDelta, processCpuPercent } from './calc.js';
-import { createCollector, type Collector, type CpuReading, type LightReading, type StaticInfo } from './collectors.js';
+import { createCollector, type Collector, type CpuReading, type DiskIoReading, type LightReading, type StaticInfo } from './collectors.js';
 import { MAC_DATA_VOLUME } from './darwin-parsers.js';
 
 export const TICK_MS = 2000;
@@ -101,9 +101,10 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
   // Raw counters of the previous reading of each group, for deltas.
   let prevCpu: Stamped<CpuReading> | null = null;
   let prevNet: Stamped<Map<string, NetCounter>> | null = null;
-  let prevIo: Stamped<{ readBytes: number; writeBytes: number }> | null = null;
+  let prevIo: Stamped<DiskIoReading> | null = null;
   let prevProc: Stamped<Map<number, number>> | null = null;
   let lastMeteredAt = 0;
+  let lastIoAt = 0;
   let lastDisksAt = 0;
   let lastProcAt = 0;
   let procRunsSinceDemand = 0;
@@ -124,7 +125,7 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
 
   function resetState(): void {
     prevCpu = null; prevNet = null; prevIo = null; prevProc = null;
-    lastMeteredAt = 0; lastDisksAt = 0; lastProcAt = 0; procRunsSinceDemand = 0;
+    lastMeteredAt = 0; lastIoAt = 0; lastDisksAt = 0; lastProcAt = 0; procRunsSinceDemand = 0;
     light = null; cpuInfo = null; memory = null; network = null;
     diskRates = { read: null, write: null };
     mounts = null; ramMounts = null; processes = null; temperatures = null;
@@ -166,13 +167,19 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
     prevCpu = { t, value: reading };
   }
 
+  /** A previous reading older than a few rounds of its group says nothing about the last moments (the group was not being read). */
+  function fresh(prev: Stamped<unknown> | null, everyMs: number, t: number): boolean {
+    return prev !== null && t - prev.t <= everyMs * 3 + tickMs;
+  }
+
   function applyNet(counters: NetCounter[] | null, t: number): void {
-    if (!counters) { network = null; return; }
+    if (!counters) { network = null; prevNet = null; return; }
+    const previous = fresh(prevNet, collector.meteredEveryMs, t) ? prevNet : null;
     const interfaces = counters
       .filter((c) => c.rxBytes + c.txBytes > 0)
       .map((c) => {
-        const before = prevNet?.value.get(c.name);
-        const elapsed = prevNet ? t - prevNet.t : 0;
+        const before = previous?.value.get(c.name);
+        const elapsed = previous ? t - previous.t : 0;
         return {
           name: c.name,
           rxBytesPerSec: before ? counterRate(before.rxBytes, c.rxBytes, elapsed) : null,
@@ -185,10 +192,11 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
     prevNet = { t, value: new Map(counters.map((c) => [c.name, c])) };
   }
 
-  function applyDiskIo(io: { readBytes: number; writeBytes: number } | null, t: number): void {
-    if (!io) { diskRates = { read: null, write: null }; return; }
-    diskRates = prevIo
-      ? { read: counterRate(prevIo.value.readBytes, io.readBytes, t - prevIo.t), write: counterRate(prevIo.value.writeBytes, io.writeBytes, t - prevIo.t) }
+  function applyDiskIo(io: DiskIoReading | null, t: number): void {
+    if (!io) { diskRates = { read: null, write: null }; prevIo = null; return; }
+    const previous = fresh(prevIo, collector.diskIoEveryMs, t) ? prevIo : null;
+    diskRates = previous
+      ? { read: counterRate(previous.value.readBytes, io.readBytes, t - previous.t), write: counterRate(previous.value.writeBytes, io.writeBytes, t - previous.t) }
       : { read: null, write: null };
     prevIo = { t, value: io };
   }
@@ -196,9 +204,10 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
   async function sampleProcesses(t: number): Promise<void> {
     const table = await collector.readProcesses();
     if (!table) { processes = null; return; }
-    const elapsed = prevProc ? t - prevProc.t : 0;
+    const previous = fresh(prevProc, collector.processesEveryMs, t) ? prevProc : null;
+    const elapsed = previous ? t - previous.t : 0;
     const infos = table.map((sample) => {
-      const before = prevProc?.value.get(sample.pid);
+      const before = previous?.value.get(sample.pid);
       return toProcessInfo(sample, before === undefined ? null : processCpuPercent(before, sample.cpuSeconds, elapsed));
     });
     const gateway = infos.find((p) => p.name.startsWith(GATEWAY_NAME_PREFIX)) ?? null;
@@ -231,20 +240,29 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
     // The second tick is the quick one that completes the first deltas, so it reads every group.
     const prime = ticks === 1;
 
+    const detail = t < detailUntil;
+
     if (prime || due(lastMeteredAt, collector.meteredEveryMs, t)) {
-      const metered = await collector.readMetered();
+      const metered = await collector.readMetered({ detail });
       if (gen !== generation) return;
       t = Date.now();
       memory = metered.memory ? { ...metered.memory, tmpfs: ramMounts } : null;
       applyNet(metered.net, t);
-      applyDiskIo(metered.diskIo, t);
       lastMeteredAt = t;
+    }
+
+    if (detail && (prime || due(lastIoAt, collector.diskIoEveryMs, t))) {
+      const io = await collector.readDiskIo();
+      if (gen !== generation) return;
+      t = Date.now();
+      applyDiskIo(io, t);
+      lastIoAt = t;
     }
 
     if (due(lastDisksAt, DISKS_EVERY_MS, t)) {
       const [disks, temps] = await Promise.all([
         collector.readDisks(),
-        t < detailUntil ? collector.readTemperatures() : Promise.resolve(temperatures),
+        detail ? collector.readTemperatures() : Promise.resolve(temperatures),
       ]);
       if (gen !== generation) return;
       t = Date.now();
@@ -337,7 +355,12 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
       const detailWasOff = now >= detailUntil;
       if (detail) {
         detailUntil = now + idleStopMs;
-        if (detailWasOff) procRunsSinceDemand = 0;
+        if (detailWasOff) {
+          // Groups that only the detail view reads start over, so its first numbers are not a stale average.
+          procRunsSinceDemand = 0;
+          lastMeteredAt = 0;
+          lastIoAt = 0;
+        }
       }
       const wasRunning = running;
       if (!running) start();

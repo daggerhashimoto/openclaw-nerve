@@ -360,6 +360,7 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
           procRunsSinceDemand = 0;
           lastMeteredAt = 0;
           lastIoAt = 0;
+          lastDisksAt = 0;
         }
       }
       const wasRunning = running;

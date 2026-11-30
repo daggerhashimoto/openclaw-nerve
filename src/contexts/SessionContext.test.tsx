@@ -2302,6 +2302,43 @@ describe('SessionContext', () => {
       expect(screen.getByTestId('run')).toHaveTextContent('STREAMING|-|0');
     });
 
+    it('drops a seed that the first heartbeat frame on the session shows to be the heartbeat\'s', async () => {
+      renderRun();
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: KEY, runId: 'run-hb', isHeartbeat: true, stream: 'item', data: { kind: 'tool', phase: 'start', name: 'exec' } } });
+      });
+      expect(screen.getByTestId('run')).toHaveTextContent('NONE');
+      // It is not read again while the heartbeat still runs
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(rpcMock.mock.calls.filter(([method]) => method === 'sessions.list').length).toBeGreaterThan(1));
+      expect(historyCalls()).toEqual([KEY]);
+    });
+
+    it('asks again a little later when the read fails, not on every frame', async () => {
+      let fail: (reason: unknown) => void = () => {};
+      historyAnswer = new Promise((_resolve, reject) => { fail = reject; });
+      renderRun();
+      await waitFor(() => expect(historyCalls()).toEqual([KEY]));
+      vi.useFakeTimers();
+      await act(async () => {
+        fail(new Error('gateway busy'));
+        await historyAnswer.catch(() => {});
+      });
+      historyAnswer = Promise.resolve(snapshot);
+      // Frames before the retry is due do not ask again
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: 'agent:main:main', runId: 'run-x', stream: 'lifecycle', data: { phase: 'start' } } });
+      });
+      expect(historyCalls()).toEqual([KEY]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      vi.useRealTimers();
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      expect(historyCalls()).toEqual([KEY, KEY]);
+    });
+
     it('drops a seeded status once the gateway lists the run over, when no frame came to end it', async () => {
       renderRun();
       await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));

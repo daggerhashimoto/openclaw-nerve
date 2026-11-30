@@ -12,7 +12,7 @@ import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinned
 import { setAgentRoster } from '@/lib/agentColors';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
-import { QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
+import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
 import { isSessionLive } from '@/lib/paneState';
 import {
   buildAgentRootSessionKey,
@@ -226,6 +226,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const seededKeysRef = useRef(new Set<string>());
   const seedAskedRef = useRef(new Set<string>());
   const seedEpochRef = useRef(0);
+  // Bumped when a failed seed read may be asked again, so the seeding effect runs for it.
+  const [seedRetries, setSeedRetries] = useState(0);
 
   // Derive busyState from agentStatus for backward compatibility. A failed run is over, not busy.
   const busyState = useMemo(() => {
@@ -924,7 +926,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       addEvent(msg);
 
       // A heartbeat is not work to show: it leaves the session dark and the agent log alone.
-      if (heartbeatRuns.observe(msg)) return;
+      const beat = heartbeatRuns.observe(msg);
+      if (beat) {
+        // A page opened mid-heartbeat cannot tell it from the snapshot, so a status seeded on the
+        // session was the heartbeat's: it goes with the first frame that says so.
+        const key = beat.sessionKey;
+        if (key && seededKeysRef.current.delete(key)) {
+          setAgentStatus((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+        }
+        return;
+      }
 
       // Session granular status tracking + state sync from agent/chat events
       if ((evt === 'agent' || evt === 'chat') && p.sessionKey) {
@@ -1124,9 +1140,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             return { ...prev, [key]: seed.status };
           });
         })
-        .catch(() => {});
+        .catch(() => {
+          // A failed read (a busy gateway, a lost request) is asked again a little later, not on
+          // every frame: a long call or think would otherwise stay still to its end.
+          setTimeout(() => {
+            if (!mountedRef.current || epoch !== seedEpochRef.current) return;
+            seedAskedRef.current.delete(key);
+            setSeedRetries((count) => count + 1);
+          }, QUIET_RUN_POLL_MS);
+        });
     }
-  }, [agentStatus, connectionState, heartbeatRuns, rpc, sessions]);
+  }, [agentStatus, connectionState, heartbeatRuns, rpc, seedRetries, sessions]);
 
   // Poll sessions when connected (reduced to 30s - WebSocket events provide real-time updates)
   useEffect(() => {

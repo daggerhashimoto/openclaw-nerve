@@ -217,9 +217,11 @@ describe('attention routes', () => {
       expect((await postLater(app, { key: 'crons:c1:cron-failed:9', wake: 'change', stamp: 9 })).status).toBe(200);
 
       const listed = await (await app.request('/api/attention/later')).json() as { later: Array<{ key: string; wake: string }> };
-      expect(listed.later.map((entry) => [entry.key, entry.wake])).toEqual([
-        ['tasks:t1:review', 'time'],
+      // Both can be parked in the same millisecond, when the list orders them by key, so the test
+      // does not lean on which comes first.
+      expect(listed.later.map((entry) => [entry.key, entry.wake]).sort()).toEqual([
         ['crons:c1:cron-failed:9', 'change'],
+        ['tasks:t1:review', 'time'],
       ]);
 
       const removed = await app.request(`/api/attention/later?key=${encodeURIComponent('tasks:t1:review')}`, { method: 'DELETE' });

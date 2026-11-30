@@ -922,7 +922,6 @@ async function collectInteractive(
     if (existing.MEMORY_PATH) config.MEMORY_PATH = existing.MEMORY_PATH;
     if (existing.MEMORY_DIR) config.MEMORY_DIR = existing.MEMORY_DIR;
     if (existing.SESSIONS_DIR) config.SESSIONS_DIR = existing.SESSIONS_DIR;
-    if (existing.USAGE_FILE) config.USAGE_FILE = existing.USAGE_FILE;
   }
 
   return config;

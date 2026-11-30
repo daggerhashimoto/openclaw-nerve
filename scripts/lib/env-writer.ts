@@ -20,7 +20,6 @@ export interface EnvConfig {
   MEMORY_PATH?: string;
   MEMORY_DIR?: string;
   SESSIONS_DIR?: string;
-  USAGE_FILE?: string;
   FILE_BROWSER_ROOT?: string;
   TTS_CACHE_TTL_MS?: string;
   TTS_CACHE_MAX?: string;
@@ -70,7 +69,6 @@ export const MANAGED_ENV_KEYS: readonly string[] = [
   'MEMORY_PATH',
   'MEMORY_DIR',
   'SESSIONS_DIR',
-  'USAGE_FILE',
   'FILE_BROWSER_ROOT',
 ];
 
@@ -208,7 +206,6 @@ export function generateEnvContent(config: EnvConfig, existingContent = ''): str
   if (config.MEMORY_PATH) advLines.push(`MEMORY_PATH=${config.MEMORY_PATH}`);
   if (config.MEMORY_DIR) advLines.push(`MEMORY_DIR=${config.MEMORY_DIR}`);
   if (config.SESSIONS_DIR) advLines.push(`SESSIONS_DIR=${config.SESSIONS_DIR}`);
-  if (config.USAGE_FILE) advLines.push(`USAGE_FILE=${config.USAGE_FILE}`);
   if (config.FILE_BROWSER_ROOT) advLines.push(`FILE_BROWSER_ROOT=${config.FILE_BROWSER_ROOT}`);
   if (advLines.length > 0) {
     lines.push('# Advanced');

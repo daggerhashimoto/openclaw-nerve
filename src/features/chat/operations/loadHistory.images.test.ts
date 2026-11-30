@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMsg } from '@/features/chat/types';
 import type { ChatMessage, ContentBlock } from '@/types';
-import { filterMessage, groupToolMessages, loadChatHistory, processChatMessages } from './loadHistory';
+import { filterMessage, groupToolMessages, loadChatHistory, processChatMessages, splitIntoTurns } from './loadHistory';
 import { clearRecoveredRows } from './oversizedRows';
 
 const T = 1_795_990_000_000;
@@ -514,5 +514,80 @@ describe('images from tool results the chat does not show', () => {
 
     expect(grouped).toHaveLength(1);
     expect(grouped[0].extractedImages?.map((i) => i.url)).toEqual(['/b.png', '/a.png']);
+  });
+
+  it('are kept for the reply, not given to a thinking row between the result and the reply', () => {
+    const rows = processChatMessages([
+      { role: 'user', content: 'Take a screenshot', timestamp: T },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'screenshot', timestamp: T + 1, content: blocks([gatewayImage]) },
+      { role: 'assistant', timestamp: T + 2, content: blocks([{ type: 'thinking', thinking: 'The screenshot is in.' }]) },
+      { role: 'assistant', content: 'Here you go.', timestamp: T + 3 },
+    ]);
+
+    const thinking = rows.find((m) => m.isThinking)!;
+    expect(thinking.extractedImages).toBeUndefined();
+    expect(thinking.images).toBeUndefined();
+    expect(rowWith(rows, 'Here you go.').extractedImages).toEqual([{ url: proxied('img-7'), alt: 'shot.png' }]);
+  });
+
+  it('get a row of their own when only thinking follows them', () => {
+    const rows = processChatMessages([
+      { role: 'user', content: 'Take a screenshot', timestamp: T },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'screenshot', timestamp: T + 1, content: blocks([gatewayImage]) },
+      { role: 'assistant', timestamp: T + 2, content: blocks([{ type: 'thinking', thinking: 'Now what.' }]) },
+    ]);
+
+    expect(rows.find((m) => m.isThinking)!.extractedImages).toBeUndefined();
+    const last = rows[rows.length - 1];
+    expect(last.isThinking).toBeFalsy();
+    expect(last.role).toBe('assistant');
+    expect(last.extractedImages).toEqual([{ url: proxied('img-7'), alt: 'shot.png' }]);
+  });
+});
+
+describe('a prompt that is only an image attachment', () => {
+  const imageAttachmentPrompt = (at: number): ChatMessage => ({
+    role: 'user',
+    timestamp: T + at,
+    content: blocks([{
+      type: 'attachment',
+      attachment: {
+        artifactId: 'artifact_managed_image_5f65fe78-1407-4fb1-afce-a1d652b04349',
+        url: '/api/chat/media/outgoing/agent%3Ataylor%3Amain/5f65fe78-1407-4fb1-afce-a1d652b04349/full',
+        kind: 'image',
+        label: 'photo.png',
+        mimeType: 'image/png',
+      },
+    }]),
+    __openclaw: { id: `prompt-${at}` },
+  });
+  const tools = (at: number): ChatMessage => ({
+    role: 'assistant',
+    timestamp: T + at,
+    content: blocks([{ type: 'toolCall', id: `c${at}`, name: 'exec', arguments: { command: 'ls' } }]),
+    __openclaw: { id: `tools-${at}` },
+  });
+  const sequence = (): ChatMessage[] => [
+    { role: 'user', content: 'Go', timestamp: T, __openclaw: { id: 'u0' } },
+    { role: 'assistant', content: 'Here is the answer.', timestamp: T + 10, __openclaw: { id: 'a0' } },
+    imageAttachmentPrompt(20),
+    tools(30),
+  ];
+
+  it('starts a turn, as a prompt with text or an image block does', () => {
+    expect(splitIntoTurns(sequence()).map((turn) => turn.length)).toEqual([2, 2]);
+  });
+
+  it('leaves the reply before it out of the narration rows when the next run uses tools', () => {
+    const rows = processChatMessages(sequence());
+
+    expect(rowWith(rows, 'Here is the answer.').intermediate).toBeFalsy();
+    expect(rows.find((m) => m.role === 'user' && m.extractedImages?.length)).toBeDefined();
+  });
+
+  it('does not start a turn for a document attachment, or an SVG, which show nothing', () => {
+    const document: ChatMessage = { role: 'user', timestamp: T + 20, content: blocks([{ type: 'attachment', attachment: { kind: 'document', mimeType: 'text/html', url: '/api/chat/media/outgoing/s/d1/full' } }]) };
+
+    expect(splitIntoTurns([...sequence().slice(0, 2), document, tools(30)]).map((turn) => turn.length)).toEqual([4]);
   });
 });

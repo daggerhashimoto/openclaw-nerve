@@ -11,6 +11,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Authentication](#authentication)
 - [Health](#health)
 - [Server info](#server-info)
+- [System resources](#system-resources)
 - [Version](#version)
 - [Connect defaults](#connect-defaults)
 - [Events (SSE)](#events-sse)
@@ -170,6 +171,78 @@ Returns server time, gateway process start time, timezone, agent name and the de
 | `timezone` | `string` | IANA timezone of the server |
 | `agentName` | `string` | Configured agent display name |
 | `defaultAgentWorkspaceRoot` | `string \| null` | `agents.defaults.workspace` from the active OpenClaw config, resolved to an absolute path. `null` when it is not set. |
+
+---
+
+## System resources
+
+### `GET /api/system/resources`
+
+The host Nerve runs on: CPU, memory, disks, network, processes and temperatures, plus about 15 minutes of history for the Host section's sparklines. It serves the signed-in operator's browser (Settings > Connection > Host, and the optional status bar readout) and nothing else: it needs the session cookie when `NERVE_AUTH=true`, and a calls token for `/api/calls` does not open it. No agent tool reads it. Like every other route, it is open to any local caller when `NERVE_AUTH=false`.
+
+One sampler serves every caller. It starts on the first request, samples every 2 seconds while somebody keeps asking, and stops 30 seconds after the last request, so Nerve does nothing for this while nobody looks. CPU and the rates come from the change between two samples over the time that really passed. The first request after a start waits up to about a second for the first change, so it already carries percentages.
+
+Linux reads `/proc` and `/sys`; macOS runs `vm_stat`, `sysctl`, `df`, `netstat`, `ioreg` and `ps`, which cost real CPU, so on a Mac the status bar view starts only `vm_stat` and `df`, and the process table and disk rates refresh every 10 seconds. Any other platform gets CPU, load and plain memory from Node's `os` module. A field the platform cannot provide is `null` (or left out of a list), never an error.
+
+**Rate limit:** 150/min, room for several tabs polling every couple of seconds
+
+**Query parameters:**
+
+| Parameter | Description |
+|-----------|-------------|
+| `view=summary` | Return only `{ sampledAt, cpuPercent, memoryPercent, disk }`, and leave the process table unread. The status bar readout uses this. `disk` is `{ mount, percent }` for the root filesystem, or the Data volume on a Mac |
+| `since` | Epoch ms of the newest history point the caller already has. `history` then holds only newer points |
+
+**Response (full view, trimmed):**
+
+```json
+{
+  "platform": "linux",
+  "sampledAt": 1796052043059,
+  "intervalMs": 2000,
+  "historyWindowMs": 900000,
+  "cpu": { "percent": 23.4, "perCore": [20.1, 26.7], "cores": 2, "model": "Intel Core Processor", "load": [0.24, 0.23, 0.26], "iowait": 0.4, "steal": 0.1 },
+  "memory": {
+    "totalBytes": 12238282752, "usedBytes": 4338503680, "availableBytes": 7899779072, "usedPercent": 35.4,
+    "cachedBytes": 3466399744, "wiredBytes": null, "compressedBytes": null,
+    "swap": { "totalBytes": 8589930496, "usedBytes": 896460800, "usedPercent": 10.4 },
+    "tmpfs": [{ "mount": "/tmp", "fsType": "tmpfs", "totalBytes": 6119141376, "usedBytes": 160489472, "availableBytes": 5958651904, "usedPercent": 2.6, "inodesTotal": 1048576, "inodesUsed": 12149, "inodesPercent": 1.2 }],
+    "oomKills": 2
+  },
+  "disks": {
+    "mounts": [{ "mount": "/", "fsType": "ext4", "totalBytes": 102915489792, "usedBytes": 51156316160, "availableBytes": 51742396416, "usedPercent": 49.7, "inodesTotal": 12418560, "inodesUsed": 990764, "inodesPercent": 8.0 }],
+    "readBytesPerSec": 0, "writeBytesPerSec": 18432
+  },
+  "network": { "interfaces": [{ "name": "ens3", "rxBytesPerSec": 1024, "txBytesPerSec": 2048 }] },
+  "processes": {
+    "nerve": { "pid": 1234, "name": "node", "cpuPercent": 1.2, "memoryBytes": 94371840 },
+    "gateway": { "pid": 987, "name": "openclaw-gatewa", "cpuPercent": 0.4, "memoryBytes": 412000000 },
+    "topCpu": [{ "pid": 4321, "name": "node", "cpuPercent": 85.3, "memoryBytes": 120000000 }],
+    "topMemory": [{ "pid": 555, "name": "chrome", "cpuPercent": 3.1, "memoryBytes": 900000000 }]
+  },
+  "host": { "hostname": "box", "os": "Ubuntu 26.04 LTS", "kernel": "Linux 7.0.0-28-generic", "uptimeSeconds": 4772802, "nodeVersion": "v22.22.3", "temperatures": null },
+  "history": [{ "t": 1796052043059, "cpu": 23.4, "mem": 35.4, "rx": 1024, "tx": 2048 }]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `cpu.percent` | Busy share of all CPUs since the previous sample: everything except idle and iowait, steal included (the reading `htop` gives). `null` until two samples exist |
+| `cpu.iowait`, `cpu.steal` | Percent of CPU time waiting on disk and taken by the hypervisor. Linux only, `null` elsewhere |
+| `memory.usedBytes` | Linux: `MemTotal - MemAvailable`, which is what `free` calls used. macOS: app memory plus wired plus compressed, as Activity Monitor counts it (`top`'s PhysMem also counts cached files as used) |
+| `memory.cachedBytes` | Buffers plus page cache (Linux) or file-backed pages (macOS) |
+| `memory.wiredBytes`, `memory.compressedBytes` | macOS only, so the figures reconcile with `top` |
+| `memory.swap.usedPercent` | `null` on macOS, where swap grows on demand |
+| `memory.tmpfs` | RAM-backed mounts (`/tmp`, `/dev/shm`) of at least 64 MiB, largest first. Their files are held in memory. Linux only |
+| `memory.oomKills` | Processes the kernel's OOM killer has ended since boot. Linux only |
+| `disks.mounts` | Real filesystems with `df`'s numbers. `usedPercent` is `used / (used + available)`, df's Capacity. Pseudo filesystems, snap images, repeats of one device and (on a Mac) the APFS helper volumes are left out |
+| `disks.readBytesPerSec`, `writeBytesPerSec` | Summed over whole disks |
+| `network.interfaces` | Up to 6 interfaces that have carried traffic, busiest first. Loopback and container plumbing are left out |
+| `processes` | Present for the full view only. Names and PIDs: never a command line, an argument or an environment. `cpuPercent` is percent of one core as `top` shows it, so it can pass 100. `gateway` is the `openclaw-gateway` process when it runs on this host |
+| `host.temperatures` | Linux `thermal_zone*` and `hwmon` sensors, up to 6; `null` when there are none (most VPSes) and on macOS |
+| `history` | Up to `historyWindowMs` of points, one per sample: `cpu` and `mem` in percent, `rx` and `tx` in bytes per second summed over interfaces. A gap in `t` means nobody was reading |
+
+The client colours a figure with the operator colour from 85% and red from 95%, with the state in words beside it. Nothing alerts or notifies.
 
 ---
 

@@ -1450,7 +1450,7 @@ html[data-theme="light"] .nerve-horizon {
   max-width: 100%;
 }
 .msg-body > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl),
-.msg-body > .markdown-content > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl) {
+.msg-body > .markdown-content > :is(p, ul, ol, blockquote, details, h1, h2, h3, h4, h5, h6, hr, dl) {
   max-width: var(--reading-measure);
 }
 .msg-body .markdown-content {
@@ -1931,6 +1931,46 @@ html[data-theme="light"] .nerve-horizon {
 }
 .markdown-content p {
   @apply my-2;
+}
+/* A <details> disclosure (remarkDetails): the summary is a row on the row unit with a chevron that
+ * turns when it opens, in the secondary colour, Raised on hover; the content sits under the chevron. */
+.markdown-content details {
+  @apply my-2;
+}
+.markdown-content details > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--row-unit);
+  padding-inline: 0.25rem;
+  border-radius: 3px;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+  list-style: none;
+  transition: color 120ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.markdown-content details > summary::-webkit-details-marker {
+  display: none;
+}
+.markdown-content details > summary::before {
+  content: '';
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.markdown-content details[open] > summary::before {
+  transform: rotate(45deg);
+}
+.markdown-content details > summary:hover {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+}
+.markdown-content details > :not(summary) {
+  margin-inline-start: 1.15rem;
 }
 .markdown-content ul,
 .markdown-content ol {

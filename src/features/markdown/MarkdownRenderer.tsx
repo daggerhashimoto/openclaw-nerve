@@ -14,6 +14,7 @@ import { FlowBlock } from './FlowBlock';
 import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
 import { renderInlinePathReferences } from './inlineReferences';
+import { remarkDetails } from './remarkDetails';
 import { remarkTexMath } from './remarkTexMath';
 
 // KaTeX options (D4): trust=false blocks \href and other vector commands;
@@ -58,7 +59,9 @@ function rehypeRenameFencedMathToLatex() {
 
 // remarkTexMath parses $...$, $$...$$, \(...\) and \[...\] with Pandoc's
 // single-dollar rule, so currency prose ("$5 and $10") stays text.
-const REMARK_PLUGINS: PluggableList = [remarkGfm, remarkTexMath, remarkStableHeadingIds];
+// remarkDetails turns <details><summary> into a disclosure and reads no other
+// HTML; it runs before the heading ids so headings inside one get theirs.
+const REMARK_PLUGINS: PluggableList = [remarkGfm, remarkTexMath, remarkDetails, remarkStableHeadingIds];
 const REHYPE_PLUGINS: PluggableList = [
   rehypeRenameFencedMathToLatex,
   [rehypeKatex, REHYPE_KATEX_OPTIONS],

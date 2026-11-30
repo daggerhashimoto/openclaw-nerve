@@ -153,7 +153,7 @@ export default function App({ onLogout }: AppProps) {
     lastEventTimestamp, runStartedAt, activityLog, currentToolDescription,
     lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
-    loadMore, hasMore, historyLoaded, prefetchHistory,
+    loadMore, hasMore, olderHistory, retryOlderHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
 
@@ -1139,6 +1139,8 @@ export default function App({ onLogout }: AppProps) {
             sessionName={chatRoomNames.sessionName}
             agentHue={currentAgentHue}
             loadMore={loadMore}
+            olderHistory={olderHistory}
+            onRetryOlder={retryOlderHistory}
             hasMore={hasMore}
             historyLoaded={historyLoaded}
             roomKey={currentSession}

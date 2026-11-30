@@ -3,12 +3,34 @@ import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/conte
 import { ToolCallBlock } from './ToolCallBlock';
 import { MessageBubble } from './MessageBubble';
 import { dayKey, dayLabel, extractMemories } from './utils';
+import { anchorOf, anchorShift, firstVisibleIndex } from './scrollAnchor';
+import type { ScrollAnchor } from './scrollAnchor';
+import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
 
 /** A hairline across the transcript with a word on it: a day, or the way to older messages */
 function TranscriptDivider({ label }: { label: string }) {
   return (
     <div className="nerve-divider" role="separator" aria-label={label}>
       <span>{label}</span>
+    </div>
+  );
+}
+/** The top of the transcript when reading older messages failed: the reason is in the title, the way on is the button */
+function OlderHistoryError({ error, onRetry }: { error: string | null; onRetry?: () => void }) {
+  return (
+    <div className="nerve-divider" role="alert" title={error ?? undefined}>
+      <span>
+        Could not load older messages.{' '}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="cursor-pointer rounded-sm text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            Retry
+          </button>
+        )}
+      </span>
     </div>
   );
 }
@@ -51,6 +73,10 @@ interface ChatPanelProps {
   loadMore?: () => boolean;
   /** Whether there are older messages to load */
   hasMore?: boolean;
+  /** The way back to older messages: a page being read, a read that failed, the start of the conversation */
+  olderHistory?: OlderHistoryStatus;
+  /** Read the older page again after it failed */
+  onRetryOlder?: () => void;
   /** True once this room's history has been fetched; an empty room says so only then */
   historyLoaded?: boolean;
   /** The open room; a new one opens at its latest message. */
@@ -93,6 +119,8 @@ function isCollapsedByDefault(msg: ChatMsg): boolean {
   return Boolean(msg.isThinking) || Boolean(msg.isSystemNotification) || isMessageCollapsible(msg);
 }
 
+const NO_OLDER_HISTORY: OlderHistoryStatus = { state: 'idle', error: null, start: false, reloaded: false };
+
 /** How long the search waits for a match's highlight to render (a lazy body) before it stops watching. */
 const SEARCH_MARK_WAIT_MS = 2000;
 
@@ -115,7 +143,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   processingStage,
   lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
-  loadMore, hasMore = false, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
+  loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath,
   pathLinkPrefixes,
@@ -142,17 +170,71 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const processingStart = useRef<number | null>(null);
   const prevMessageCount = useRef(0);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const isLoadingMore = useRef(false);
   // The room on screen, as of the last commit
   const roomRef = useRef(roomKey);
   const loadMoreRef = useRef(loadMore);
   const hasMoreRef = useRef(hasMore);
 
+  // The way back to older messages as the observer callback should see it
+  const olderStateRef = useRef(olderHistory.state);
+  // The first row in view and where it stands, so rows that come in above it (a page of older
+  // messages, rows shown from above the window, an image that loads) never move what is read
+  const anchorRef = useRef<ScrollAnchor | null>(null);
+  const rowNodesRef = useRef<HTMLElement[]>([]);
+
   // Keep refs in sync so the observer callback always sees current values
   useEffect(() => { loadMoreRef.current = loadMore; }, [loadMore]);
   useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
+  useEffect(() => { olderStateRef.current = olderHistory.state; }, [olderHistory.state]);
 
-  // Infinite scroll: load older messages when sentinel enters viewport
+  /** The rows on the page, from top to bottom */
+  const readRowNodes = useCallback(() => {
+    const content = contentRef.current;
+    rowNodesRef.current = content ? Array.from(content.querySelectorAll<HTMLElement>('[data-row-key]')) : [];
+    return rowNodesRef.current;
+  }, []);
+
+  /** Remember the first row in view and where it stands. Nothing is held while the chat follows the conversation. */
+  const captureAnchor = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || followingRef.current) {
+      anchorRef.current = null;
+      return;
+    }
+    const nodes = rowNodesRef.current;
+    const edge = el.getBoundingClientRect().top;
+    const first = firstVisibleIndex(nodes.length, (i) => nodes[i].getBoundingClientRect().bottom, edge);
+    anchorRef.current = first < 0
+      ? null
+      : anchorOf(nodes.slice(first, first + 4).map((node) => ({ key: node.dataset.rowKey ?? '', top: node.getBoundingClientRect().top - edge })));
+  }, []);
+
+  /** Scroll until the remembered row stands where it did. */
+  const restoreAnchor = useCallback(() => {
+    const el = scrollRef.current;
+    const anchor = anchorRef.current;
+    if (!el || !anchor || followingRef.current) return;
+    const nodes = rowNodesRef.current;
+    const edge = el.getBoundingClientRect().top;
+    const shift = anchorShift(anchor, (key) => {
+      const node = nodes.find((candidate) => candidate.dataset.rowKey === key);
+      return node && node.isConnected ? node.getBoundingClientRect().top - edge : null;
+    });
+    if (Math.abs(shift) < 1) return;
+    el.scrollTop += shift;
+    lastScrollTop.current = el.scrollTop;
+  }, []);
+
+  // The rows changed above or below the view: read them again and hold the row in view where it was
+  useLayoutEffect(() => {
+    readRowNodes();
+    restoreAnchor();
+    captureAnchor();
+  }, [messages, olderHistory.state, hasMore, readRowNodes, restoreAnchor, captureAnchor]);
+
+  // Infinite scroll: load older messages when the sentinel enters the view. It is observed again
+  // whenever the top of the list changes, so a sentinel still in view after rows came in asks for more.
+  const topKey = `${messages[0]?.msgId ?? ''}:${messages.length}:${olderHistory.state}`;
   useEffect(() => {
     if (!loadMoreRef.current || !hasMoreRef.current) return;
     const sentinel = sentinelRef.current;
@@ -161,35 +243,18 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries[0].isIntersecting || isLoadingMore.current || !loadMoreRef.current || !hasMoreRef.current) return;
-        isLoadingMore.current = true;
-
-        // Preserve scroll position: record distance from bottom before prepend
-        const prevScrollHeight = container.scrollHeight;
-        const prevScrollTop = container.scrollTop;
-        const room = roomRef.current;
-
+        if (!entries[0].isIntersecting || !loadMoreRef.current || !hasMoreRef.current) return;
+        // A page is being read, or reading failed: the Retry button asks again
+        if (olderStateRef.current !== 'idle') return;
+        captureAnchor();
         loadMoreRef.current();
-
-        // After React commits DOM updates, restore scroll position.
-        // Double-rAF ensures we run after React's commit + browser layout.
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            isLoadingMore.current = false;
-            // A room opened meanwhile starts at its own latest message, not at this one's place
-            if (roomRef.current !== room) return;
-            const newScrollHeight = container.scrollHeight;
-            const delta = newScrollHeight - prevScrollHeight;
-            container.scrollTop = prevScrollTop + delta;
-          });
-        });
       },
       { root: container, rootMargin: '200px 0px 0px 0px', threshold: 0 },
     );
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loadMore, hasMore]);
+  }, [loadMore, hasMore, topKey, captureAnchor]);
 
   // Expose focusInput to parent
   useImperativeHandle(ref, () => ({
@@ -277,6 +342,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   useLayoutEffect(() => {
     if (roomRef.current === roomKey) return;
     roomRef.current = roomKey;
+    anchorRef.current = null;
     followingRef.current = true;
     setAutoScroll(true);
     setUnreadCount(0);
@@ -293,13 +359,17 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      if (!followingRef.current) return;
+      if (!followingRef.current) {
+        // Something above the view grew or shrank (an image loaded, a row opened): the row being read stays
+        restoreAnchor();
+        return;
+      }
       el.scrollTop = el.scrollHeight;
       lastScrollTop.current = el.scrollTop;
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+  }, [restoreAnchor]);
 
   // NOTE: Cmd+F and Escape are now handled globally in App.tsx via useKeyboardShortcuts
 
@@ -374,6 +444,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       followingRef.current = false;
       setAutoScroll(false);
     }
+    captureAnchor();
   };
 
   const handleScrollToBottom = () => {
@@ -426,6 +497,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       return (
         <div
           key={stableKey}
+          data-row-key={stableKey}
           ref={(el) => { if (el) messageRefs.current.set(i, el); }}
         >
           {msg.toolGroup ? (
@@ -456,6 +528,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     return (
       <div
         key={stableKey}
+        data-row-key={stableKey}
         ref={(el) => { if (el) messageRefs.current.set(i, el); }}
       >
         <MessageBubble
@@ -565,15 +638,22 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         role="log"
         aria-label="Chat messages"
         className="nerve-room flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6"
+        // The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well
+        style={{ overflowAnchor: 'none' }}
       >
         {/* The transcript takes the whole column; prose is capped only on very wide screens (--reading-measure) */}
         <div ref={contentRef} className="flex w-full flex-col gap-1 py-4">
-          {/* Infinite scroll sentinel + "load more" indicator */}
-          {hasMore && (
+          {/* The way back to older messages: the sentinel that asks for more, a page being read, a read that failed, the start */}
+          {olderHistory.state === 'error' && <OlderHistoryError error={olderHistory.error} onRetry={onRetryOlder} />}
+          {olderHistory.state !== 'error' && hasMore && (
             <div ref={sentinelRef}>
-              <TranscriptDivider label="Older messages" />
+              <TranscriptDivider label={olderHistory.state === 'loading' ? 'Loading older messages' : 'Older messages'} />
             </div>
           )}
+          {!hasMore && olderHistory.state === 'idle' && olderHistory.start && messages.length > 0 && (
+            <TranscriptDivider label="Start of conversation" />
+          )}
+          {olderHistory.reloaded && <TranscriptDivider label="Reloaded from the latest messages" />}
 
           {/* The empty room: said only once history has been fetched, never while it loads */}
           {historyLoaded && messages.length === 0 && !isGenerating && (

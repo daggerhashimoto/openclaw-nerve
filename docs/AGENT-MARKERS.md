@@ -1,14 +1,57 @@
-# Agent markers
+# Agent markers and rich output
 
-Nerve parses a few special markers in agent output and replaces them with richer UI. Markers are stripped from the visible text.
+Nerve renders more than plain markdown in agent replies: charts, flow diagrams, math, maps, image galleries, clickable file paths, collapsible sections and a few markers. This page is the index of all of them and of how they are implemented.
 
-| Marker | Parsed by | Applies to |
-|--------|-----------|------------|
-| `[tts:...]` | Browser | Chat replies |
-| `[chart:{...}]` | Browser | Chat replies |
-| `[kanban:create]` / `[kanban:update]` | Server | Results of kanban task runs only |
+The agent-facing reference, with the syntax, limits and a copy-paste example for each, is the **`nerve-rich-output` skill** (`skills/nerve-rich-output/`). The installer puts it, with `nerve-kanban`, into OpenClaw's shared skills directory so every agent has it (see [How agents learn about them](#how-agents-learn-about-them)). Keep agent-facing syntax in the skill and implementation details here, so the two do not drift.
 
-The last three sections (math, Google Maps embeds, images) are not markers. They are ordinary markdown that Nerve renders specially, and they are listed here because an agent has to use the right syntax to get them.
+| Renderer | Written as | Parsed by | Applies to | Details |
+|----------|------------|-----------|------------|---------|
+| Chart markers | `[chart:{...}]` | Browser | Chat replies | [Chart markers](#chart-markers) |
+| Flow diagrams | A ` ```flow ` fence with JSON | Markdown renderer | Anywhere markdown renders | [Flow diagrams](#flow-diagrams) |
+| Math | `$...$`, `$$...$$`, `\(...\)`, `\[...\]` | Markdown renderer | Anywhere markdown renders | [Math](#math) |
+| Google Maps | A standalone `https://www.google.com/maps/embed?pb=...` link | Markdown renderer | Chat messages | [Google Maps embeds](#google-maps-embeds) |
+| Images | `![alt](path)`, `MEDIA: path`, a bare image URL, gateway attachments | Browser | Assistant chat messages | [Images](#images) |
+| Workspace path links | `/workspace/<path>`, configured prefixes and aliases | Markdown renderer | Chat and documents | [Links](#workspace-path-links-and-bead-links) |
+| Bead links | `[id](bead:<id>)` | Markdown renderer | Chat and documents | [Links](#workspace-path-links-and-bead-links) |
+| Collapsible sections | `<details><summary>...</summary>...</details>` | Markdown renderer | Anywhere markdown renders | [Collapsible sections](#collapsible-sections) |
+| Code, tables and GFM | Fenced code, tables, task lists, strikethrough, footnotes, autolinks | Markdown renderer | Anywhere markdown renders | [Code, tables and GFM](#code-tables-and-gfm) |
+| Voice replies | `[tts:...]` | Browser | Chat replies | [TTS markers](#tts-markers) |
+| Kanban markers | `[kanban:create]` / `[kanban:update]` | Server | Results of kanban task runs only | [Kanban markers](#kanban-markers) |
+
+"Anywhere markdown renders" means chat, the kanban task drawer, the bead viewer and markdown documents in the file browser. Chart markers, image galleries and map embeds belong to chat only. All of this is for the web chat (the `webchat` channel). On Telegram, WhatsApp and other channels an agent has to write plain markdown, which the skill says.
+
+Not rendered: Mermaid and other diagram languages, raw HTML other than the two disclosure tags, remote image URLs (Nerve's content security policy loads images only from its own origin), and ordinary Google Maps links as maps.
+
+Only the TTS, chart and Kanban renderers are markers that Nerve strips from the text. The others are ordinary markdown, text or links that Nerve renders specially, and they are listed because an agent has to use the right syntax to get them.
+
+### How agents learn about them
+
+Nerve injects nothing into the prompt except the voice hint for `[tts:...]`, so an agent only uses a renderer it has been taught. Two things teach it:
+
+1. **The `nerve-rich-output` skill.** `install.sh`, `npm run setup`, `npm run skills:install` and `npm run update` put it into `<OpenClaw state dir>/skills`, which every agent reads, together with `nerve-kanban`. Its description lists the cases (data, comparisons, processes, formulas, places, images, files), so an agent loads it when it presents one.
+2. **An always-on pointer, optional.** `skills/nerve-rich-output/agent-guidance/nerve-rendering.md` is a short file (15 lines, about 320 tokens) that says what renders in Nerve and points to the skill, with the webchat-only rule first. OpenClaw's Agent Guidance plugin adds it to the prompt of the agents you list. It is off by default; to turn it on, copy the file to a directory outside every agent workspace and add the plugin entry (add `agent-guidance` to `plugins.allow` too if you use that list), then `openclaw plugins reload agent-guidance`:
+
+```json
+{
+  "plugins": {
+    "entries": {
+      "agent-guidance": {
+        "enabled": true,
+        "hooks": { "allowConversationAccess": true, "allowPromptModification": true },
+        "config": {
+          "directory": "/home/you/.openclaw/agent-guidance",
+          "agents": ["main"],
+          "append": ["nerve-rendering.md"]
+        }
+      }
+    }
+  }
+}
+```
+
+Without the pointer agents still find the skill from its description, but a model that does not think of a chart or diagram will not look for one.
+
+To add a renderer: implement it, add a row to the skill's "Which one to use" table and a section with the same subheadings as the others (use for, syntax, limits, example), add it to the table above, and give it a section here.
 
 ---
 
@@ -157,9 +200,7 @@ The widget loads TradingView's embed script in the browser, so the browser needs
 
 ### How agents learn about charts
 
-Unlike TTS markers, chart markers are not injected by Nerve at runtime.
-
-Agents only use `[chart:{...}]` markers when that syntax is already present in their own instructions or workspace context, for example in `TOOLS.md`, `AGENTS.md`, or another prompt source you manage.
+The `nerve-rich-output` skill documents the chart markers, with the TradingView symbols in its `references/charts.md`. See [How agents learn about them](#how-agents-learn-about-them).
 
 ### Implementation
 
@@ -278,7 +319,7 @@ Two proposals are created for the operator to review.
 1. TTS markers are stripped (`extractTTSMarkers`).
 2. Chart markers are extracted and attached to the message (`extractCharts.ts`).
 3. Image references are extracted (assistant messages only, see Images below).
-4. The remaining text is rendered with `src/features/markdown/MarkdownRenderer.tsx`: GitHub-flavoured markdown, math, highlighted code and Google Maps embeds.
+4. The remaining text is rendered with `src/features/markdown/MarkdownRenderer.tsx`: GitHub-flavoured markdown, math, `<details>` disclosures, flow diagrams, highlighted code, workspace path links and Google Maps embeds.
 
 The visible text has no markers. Charts and extracted images are drawn below the message text. The speech for a live reply comes from the TTS text that `extractFinalMessage()` pulls out of the final event. Kanban markers are not part of this pipeline.
 
@@ -321,7 +362,13 @@ A Google Maps embed link is shown as an inline map. This is plain markdown rende
 [View map](https://www.google.com/maps/embed?pb=...)
 ```
 
-Use the `src` URL of the iframe that Google Maps gives under Share, "Embed a map".
+Use the `src` URL of the iframe that Google Maps gives under Share, "Embed a map". An agent cannot click through that, so the skill gives it a form it can write from a place's coordinates, which centres the map there (`!1d` is the visible width in meters, `!2d` the longitude and `!3d` the latitude):
+
+```
+https://www.google.com/maps/embed?pb=!1m14!1m12!1m3!1d3000!2d-74.0445!3d40.6892!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!5e0!3m2!1sen!2sus!4v1700000000000
+```
+
+This form was checked in a browser. Nerve only tests the URL shape, so wrong coordinates draw a map of the wrong place.
 
 ### Rules for agents
 
@@ -369,3 +416,63 @@ In all three the URL, ignoring any `?query`, must end in `.png`, `.jpg`, `.jpeg`
 - `src/features/chat/extractImages.ts`, `extractImages()`, called from `loadHistory.ts` for assistant messages.
 - `src/features/chat/operations/loadHistory.ts`, `gatewayMediaImage()` for gateway attachments.
 - `server/routes/files.ts` (`/api/files`) and `server/routes/chat-media.ts` (`/api/chat-media`).
+
+---
+
+## Flow diagrams
+
+A fenced code block whose language is exactly `flow` holds a JSON object of nodes and edges, and is drawn as a diagram of rows with connectors. An invalid block, or one with an unknown field, is shown as a code block. The field reference is `src/features/markdown/FLOW_SPEC.md`, and the agent-facing copy is `skills/nerve-rich-output/references/flow.md`.
+
+### Implementation
+
+- **Parser and layout**: `src/features/markdown/flowSpec.ts`, `parseFlowSpec()`.
+- **Drawing**: `src/features/markdown/FlowBlock.tsx`, reached from the `code` component of `MarkdownRenderer.tsx` for the `flow` language class.
+
+---
+
+## Collapsible sections
+
+OpenClaw tells every webchat turn that the surface renders `<details>`, so agents write it.
+
+```
+<details>
+<summary>Full output</summary>
+
+Markdown works in here.
+
+</details>
+```
+
+### Rules for agents
+
+- Put a blank line after the summary line and before `</details>`. A single line (`<details><summary>S</summary>text</details>`) and a block with no blank lines also work, but the blank-line form is the one with predictable markdown.
+- Only `<details>` (or `<details open>`), `<summary>` and the closing tags are read. A tag with any other attribute does not match, and every other HTML tag is shown as text. An unclosed `<details>` stays text.
+- Like math, a disclosure is built when the reply is finished; while it streams the tags show as text.
+
+### Implementation
+
+- `src/features/markdown/remarkDetails.ts`, a remark plugin on the markdown tree (not `rehype-raw`). It matches the five tags exactly, builds `details` and `summary` nodes itself without copying attributes, and re-parses the markdown inside the fragments micromark leaves in `html` nodes, so GFM, math and code fences work inside and disclosures nest.
+- Styling: `.markdown-content details` in `src/index.css`.
+- Tests: `src/features/markdown/remarkDetails.test.tsx`, including `<script>`, `<img onerror>`, `<iframe>`, event-handler attributes and `javascript:` links, which all stay inert.
+
+---
+
+## Workspace path links and bead links
+
+- **Workspace paths.** With a handler (chat, the bead viewer and documents have one), text such as `/workspace/notes/plan.md`, `workspace/notes/plan.md` or `file:///workspace/notes/plan.md` becomes a link that opens the file in the workspace browser. So do absolute host paths under a configured prefix, and shorthand aliases. The path must be a whole whitespace-delimited token (trailing punctuation, backticks, quotes and `<>` around it are fine), in text or in an inline code span. A markdown link to a path without a scheme (`[plan](notes/plan.md)`, `[plan](/workspace/notes/plan.md#risks)`) opens the same way, and a `#fragment` is split off first. Prefixes and aliases come from the agent's `CHAT_PATH_LINKS.json` (seeded with `/workspace/`, the workspace root and the home workspace folders).
+- **Bead links.** `[label](bead:<id>)` opens the bead in the beads viewer. The id is a prefix, a dash and a suffix with no dots or slashes. `bead:///absolute/repo/.beads#<id>` names a repository.
+
+### Implementation
+
+- `src/features/markdown/inlineReferences.tsx` (`renderInlinePathReferences`) and the `a` component in `MarkdownRenderer.tsx`.
+- `src/features/chat/chatPathLinksConfig.ts` (prefixes and aliases) and `src/features/beads/links.ts` (`parseBeadLinkHref`).
+
+---
+
+## Code, tables and GFM
+
+Fenced code blocks with a language are highlighted with `highlight.js` (output sanitised) and get copy and save-to-file buttons; a language `highlight.js` does not know is auto-detected. `remark-gfm` adds tables (wrapped so wide ones scroll), task lists, strikethrough, footnotes and bare-URL autolinks. Headings get stable ids, so `[text](#heading-id)` scrolls inside the message. A fence with the language `math` is shown as LaTeX source, and one with the language `flow` is a diagram.
+
+### Implementation
+
+- `src/features/markdown/MarkdownRenderer.tsx` (`CodeBlock`, `remarkStableHeadingIds`) and `src/features/markdown/CodeBlockActions.tsx`.

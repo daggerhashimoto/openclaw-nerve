@@ -10,6 +10,7 @@ import {
   GONE_QUIET_MS,
 } from './buildAttention';
 import type { AttentionInput, AttentionItem, AttentionSource, SourceStatus } from './types';
+import type { CronRunEntry } from './today/buildDay';
 
 const NOW = Date.UTC(2026, 10, 27, 8, 22);
 const HOUR = 3_600_000;
@@ -531,6 +532,26 @@ describe('buildAttention', () => {
       sessions: [session({ key, status: 'failed', startedAt: NOW - 30 * 60_000, endedAt: NOW - 5 * 60_000, updatedAt: NOW - 5 * 60_000 })],
     }));
     expect(brief.blocked.map((i) => i.kind)).toEqual(['session-failed']);
+  });
+
+  it('names a failed cron by when its run started, so a new failure is not hidden by one already seen', () => {
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const keyOf = (job: ReturnType<typeof cron>, cronRuns?: Record<string, CronRunEntry[]>) =>
+      buildAttention(input({ crons: [job], cronRuns })).blocked.map((i) => i.key);
+    const first = NOW - 2 * HOUR;
+    const second = NOW - HOUR;
+    // The job says its 10:00 run failed; the history has that run, timed by its end, with runAtMs
+    const firstRun = { at: first + 15_000, runAt: first, status: 'error' };
+    const job = cron({ lastStatus: 'error', lastRun: iso(first) });
+    expect(keyOf(job)).toEqual([`crons:c1:cron-failed:${iso(first)}`]);
+    expect(keyOf(job, { c1: [firstRun] })).toEqual([`crons:c1:cron-failed:${iso(first)}`]);
+    // The history has a newer failed run before the job says so: it is a new alert
+    const secondRun = { at: second + 15_000, runAt: second, status: 'error' };
+    expect(keyOf(job, { c1: [firstRun, secondRun] })).toEqual([`crons:c1:cron-failed:${iso(second)}`]);
+    // ...and keeps that key once the job catches up
+    expect(keyOf(cron({ lastStatus: 'error', lastRun: iso(second) }), { c1: [firstRun, secondRun] })).toEqual([`crons:c1:cron-failed:${iso(second)}`]);
+    // A history entry without runAtMs never re-keys the job's own last run
+    expect(keyOf(job, { c1: [{ at: first + 15_000, status: 'error' }] })).toEqual([`crons:c1:cron-failed:${iso(first)}`]);
   });
 
   it('a failing cron with no run time and no history is one stable item', () => {

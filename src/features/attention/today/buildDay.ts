@@ -60,6 +60,8 @@ export type DayKind = 'task' | 'cron' | 'session';
 /** One cron run as `/api/crons/:id/runs` reports it, normalized. */
 export interface CronRunEntry {
   at: number;
+  /** When the run started (the gateway's runAtMs), the time the job's own lastRun names */
+  runAt?: number;
   status: string;
   error?: string;
   summary?: string;

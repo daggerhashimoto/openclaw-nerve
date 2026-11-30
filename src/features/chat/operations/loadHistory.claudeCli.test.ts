@@ -229,11 +229,11 @@ describe('claude-cli tool calls', () => {
       userResults('r-2', 3, result('toolu_a', 'mcp__openclaw__exec', 'second')),
     ]);
 
-    expect(rows.map((row) => [row.role, row.toolResult])).toEqual([
-      ['user', undefined],
-      ['tool', 'first'],
-      ['toolResult', 'second'],
-    ]);
+    // The result-only user entries belong to the run, so the call and the stray
+    // second result group as one "Used 2 tools" row: the call keeps the first answer,
+    // the second stays an entry of its own
+    expect(rows.map((row) => row.role)).toEqual(['user', 'tool']);
+    expect(rows[1].toolGroup?.map((entry) => entry.result)).toEqual(['first', 'second']);
   });
 
   it('keeps each tool block id key working: tool_use_id, toolUseId, tool_call_id and toolCallId', () => {

@@ -216,8 +216,6 @@ export interface ChatMessage {
   };
   /** On a cron or other automation result mirrored into the session. */
   openclawAutomation?: { kind?: string; jobId?: string; runId?: string };
-  /** On a subagent completion report: the subagent runs it reports. */
-  subagentCompletions?: Array<{ runId?: string; sessionKey?: string; label?: string }>;
   /** Gateway transcript metadata (chat.history). */
   __openclaw?: {
     /** The same key as the message's own idempotencyKey, when the gateway copies it here. */

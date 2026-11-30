@@ -25,6 +25,7 @@ import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-blocks';
 import { extractImages } from '@/features/chat/extractImages';
 import { readRunReport } from './inFlightRun';
+import { isClaudeCliImport, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
 import type { RunReport } from './inFlightRun';
 import type { MessageImage } from '@/features/chat/types';
 
@@ -815,6 +816,11 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
     rawText = stripInternalRuntimeContext(rawText);
   }
 
+  // A prompt the Claude CLI session import wrote: what the CLI backend added is not what was typed
+  if (m.role === 'user' && isClaudeCliImport(m)) {
+    rawText = stripCliImportedPrompt(rawText);
+  }
+
   // Strip gateway decorations from user messages
   let isVoice = false;
   if (m.role === 'user') {
@@ -1140,7 +1146,7 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
  * turn's final answer as intermediate.
  */
 export function processChatMessages(messages: ChatMessage[], options: { sessionKey?: string } = {}): ChatMsg[] {
-  const tagged = splitIntoTurns(withSearchQueries(withPairedToolResults(stripHeartbeatToolCalls(messages)))).flatMap((turn) => {
+  const tagged = splitIntoTurns(withSearchQueries(withPairedToolResults(withoutImportedPromptTwins(stripHeartbeatToolCalls(messages))))).flatMap((turn) => {
     const chatMsgs: ChatMsg[] = turn
       .filter(filterMessage)
       .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message), message));

@@ -228,6 +228,10 @@ export interface ChatMessage {
     turnBoundary?: boolean;
     /** The transcript entry's own id; the same on every chat.history read. */
     id?: string;
+    /** The entry was written by a CLI session import (`claude-cli`), not by the gateway when it took the message. */
+    importedFrom?: string;
+    /** On an imported prompt that came with images: the key of the turn they belong to. */
+    cliImageTurnKey?: string;
     /** The entry's position in the session transcript. */
     seq?: number;
     /** Set on a row imported from a Claude CLI session; these rows carry no runId. */

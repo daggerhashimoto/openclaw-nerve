@@ -7,6 +7,12 @@ let readFileImpl: (...args: unknown[]) => Promise<string>;
 
 const runtime = vi.hoisted(() => ({
   platform: 'linux' as NodeJS.Platform,
+  /** What the port-based gateway lookup answers; null means it finds nothing and the name lookups run. */
+  listeningPid: null as number | null,
+}));
+
+vi.mock('../lib/gateway-locator.js', () => ({
+  gatewayLocator: { find: async () => runtime.listeningPid },
 }));
 
 vi.mock('node:os', async (importOriginal) => {
@@ -55,6 +61,7 @@ async function buildApp(platform: NodeJS.Platform) {
 }
 
 afterEach(() => {
+  runtime.listeningPid = null;
   vi.clearAllMocks();
   vi.resetModules();
 });
@@ -123,5 +130,27 @@ describe('GET /api/server-info', () => {
       { file: 'ps', args: ['-axo', 'pid=,comm='] },
       { file: 'ps', args: ['-p', '72246', '-o', 'lstart='] },
     ]);
+  });
+
+  it('takes the gateway from the port it listens on, so a MainThread process name is no obstacle', async () => {
+    runtime.listeningPid = 1745659;
+    execFileImpl = () => {
+      throw new Error('no pgrep or ps when the listening process is known');
+    };
+    readFileImpl = async (filePath) => {
+      if (filePath === '/proc/1745659/stat') {
+        const afterCommFields = [
+          'S', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+          '10', '11', '12', '13', '14', '15', '16', '17', '18', '1234',
+        ];
+        return `1745659 (MainThread) ${afterCommFields.join(' ')}`;
+      }
+      if (filePath === '/proc/stat') return 'cpu 1 2 3 4\nbtime 1700000000\n';
+      throw new Error(`Unexpected read: ${String(filePath)}`);
+    };
+
+    const app = await buildApp('linux');
+    const json = (await (await app.request('/api/server-info')).json()) as Record<string, unknown>;
+    expect(json.gatewayStartedAt).toBe(Math.round((1700000000 + 12.34) * 1000));
   });
 });

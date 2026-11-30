@@ -32,7 +32,7 @@ async function buildApp() {
   vi.doMock('../lib/session.js', () => ({
     verifySession: (token: string) => (token === 'valid-session' ? { exp: Date.now() + 60_000, iat: Date.now() } : null),
   }));
-  vi.doMock('../lib/system-resources/sampler.js', () => ({ getSharedSampler: () => ({ read }) }));
+  vi.doMock('../lib/system-resources/shared-sampler.js', () => ({ getSharedSampler: () => ({ read }) }));
 
   const { authMiddleware } = await import('../middleware/auth.js');
   const route = await import('./system-resources.js');

@@ -247,7 +247,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | Area | Modules |
 |------|---------|
 | Config and auth | `config.ts` (env, defaults, startup validation, refuses `HOST=0.0.0.0` without auth unless `NERVE_ALLOW_INSECURE=true`), `constants.ts`, `session.ts` (HMAC-SHA256 session tokens, scrypt passwords), `trust-utils.ts`, `origin-utils.ts`, `env-file.ts` |
-| Gateway | `ws-proxy.ts`, `ws-backpressure.ts`, `device-identity.ts` (Ed25519 keypair in `${NERVE_DATA_DIR:-~/.nerve}/device-identity.json`), `gateway-rpc.ts`, `gateway-client.ts`, `subagent-spawn.ts`, `openclaw-config.ts`, `openclaw-bin.ts` |
+| Gateway | `gateway-process.ts` and `gateway-locator.ts` (find the gateway's PID by the port it listens on, for `server-info` and the Host section), `ws-proxy.ts`, `ws-backpressure.ts`, `device-identity.ts` (Ed25519 keypair in `${NERVE_DATA_DIR:-~/.nerve}/device-identity.json`), `gateway-rpc.ts`, `gateway-client.ts`, `subagent-spawn.ts`, `openclaw-config.ts`, `openclaw-bin.ts` |
 | Workspace and files | `agent-workspace.ts`, `workspace-detect.ts`, `file-utils.ts`, `file-ops.ts` (rename, move, trash, restore), `file-watcher.ts`, `files.ts`, `upload-config.ts`, `upload-reference.ts`, `chat-path-links-config.ts` |
 | Kanban | `kanban-store.ts`, `kanban-assignee.ts`, `kanban-subagent-fallback.ts`, `parseMarkers.ts` |
 | Beads and plans | `beads.ts`, `plans.ts` |

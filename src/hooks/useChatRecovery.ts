@@ -5,8 +5,7 @@
  * generation-based stale-guard, and reconnect state tracking.
  */
 import { useRef, useCallback, useEffect, useMemo } from 'react';
-import { withoutStreamedReplies } from '@/features/chat/operations';
-import { rowEntryId } from '@/features/chat/operations/historyPaging';
+import { streamedRowsOfRead } from '@/features/chat/operations/historyPaging';
 import type { ChatHistoryRead } from '@/features/chat/operations/historyPaging';
 import type { RecoveryReason } from '@/features/chat/operations';
 import type { RunState } from '@/features/chat/operations';
@@ -154,14 +153,6 @@ export function useChatRecovery({
           ? runsRef.current.get(activeRun)?.bufferText || ''
           : '';
         const existingMessages = getAllMessages();
-        // The rows of this read that the stream bubble already shows: the filter that keeps deliveries,
-        // images, thinking and tool rows, and replies already on screen, drops the rest
-        const readEntries = new Set(read.raw.map((entry) => entry.__openclaw?.id));
-        const ofThisRead = (msg: ChatMsg) => readEntries.has(rowEntryId(msg) ?? '');
-        const kept = activeBuffer.length > 0
-          ? new Set(withoutStreamedReplies(recovered.filter(ofThisRead), existingMessages, activeBuffer))
-          : null;
-
         if (!runEpochStale) {
           // When streaming is active, the recovered transcript may include the
           // partial assistant text that the streaming bubble is already showing.
@@ -169,7 +160,7 @@ export function useChatRecovery({
           // user can see reasoning in real time. Only rows of this read are looked at.
           staged.apply({
             merge: true,
-            without: kept ? (msg) => ofThisRead(msg) && !kept.has(msg) : undefined,
+            without: activeBuffer.length > 0 ? streamedRowsOfRead(recovered, read.raw, existingMessages, activeBuffer) : undefined,
           });
         }
         if (runOver) onRunOver();

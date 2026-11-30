@@ -23,7 +23,7 @@ import type { ChatMsg } from '@/features/chat/types';
 import { latestHeartbeatAt, prepareTurns, processTurns, transcriptRowId } from './loadHistory';
 import { readRunReport } from './inFlightRun';
 import type { RunReport } from './inFlightRun';
-import { keepingShownImages, keepUnsentMessages } from './mergeRecoveredTail';
+import { keepingShownImages, keepUnsentMessages, withoutStreamedReplies } from './mergeRecoveredTail';
 import { withWholeRows } from './oversizedRows';
 
 type RpcFn = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -351,4 +351,23 @@ export function screenRows(onScreen: ChatMsg[], history: RoomHistory, without?: 
   });
   // A row never loses the images it showed because a read answers its entry without them
   return keepUnsentMessages(local, keepingShownImages(rows, onScreen));
+}
+
+/**
+ * The rows of a read the stream bubble of the run going already shows: the predicate for
+ * `screenRows`' `without`. `rows` are the rows of everything held, `read` the entries just read
+ * and `streamed` the text streamed so far. Only rows of this read are looked at; thinking, tool rows,
+ * what the agent delivered (a post, an image), anything with an image and a reply already on
+ * screen always stay (see withoutStreamedReplies).
+ */
+export function streamedRowsOfRead(
+  rows: readonly ChatMsg[],
+  read: readonly ChatMessage[],
+  onScreen: readonly ChatMsg[],
+  streamed: string,
+): (row: ChatMsg) => boolean {
+  const entries = new Set(read.map(entryId));
+  const ofRead = (row: ChatMsg) => entries.has(rowEntryId(row) ?? undefined);
+  const kept = new Set(withoutStreamedReplies(rows.filter(ofRead), onScreen, streamed));
+  return (row) => ofRead(row) && !kept.has(row);
 }

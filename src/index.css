@@ -288,7 +288,14 @@ html[data-theme="light"] {
   transform: scaleY(0.5);
 }
 .pane-morph[data-activity="tool"] .pane-fill {
-  animation: pane-fill 2.2s linear forwards;
+  /* Repeats for as long as the call runs: the level rises in from below, then runs out through the
+     top, so each loop starts and ends on an empty track and has no seam. */
+  animation: pane-fill 2.2s ease-in-out infinite;
+}
+.pane-morph[data-activity="streaming"] .pane-pop {
+  /* Writing keeps a rhythm of its own, on top of the token-rate stretch: the pill draws in from
+     its right end and stretches back, held inside its width so it never leaves the slot. */
+  animation: pane-write 1s ease-in-out infinite;
 }
 .pane-morph[data-activity="thinking"] .pane-turn {
   animation: pane-turn 1.2s var(--spring-x) infinite;
@@ -301,7 +308,8 @@ html[data-theme="light"] {
 }
 /* A quarter turn lands on the same square, so the loop has no seam */
 @keyframes pane-turn { 0% { transform: rotate(0deg); } 40%, 100% { transform: rotate(90deg); } }
-@keyframes pane-fill { from { transform: scaleY(0.08); } to { transform: scaleY(1); } }
+@keyframes pane-fill { 0% { transform: translateY(100%); } 55% { transform: translateY(0); } 100% { transform: translateY(-100%); } }
+@keyframes pane-write { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.7); } }
 /* The pop widens the 6px bar to 10px and settles back; two names so the next call restarts it */
 @keyframes pane-pop-a { 0%, 100% { transform: scaleX(1); } 24% { transform: scaleX(1.666667); } }
 @keyframes pane-pop-b { 0%, 100% { transform: scaleX(1); } 24% { transform: scaleX(1.666667); } }

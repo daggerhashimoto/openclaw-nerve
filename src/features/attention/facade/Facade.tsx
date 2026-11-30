@@ -12,7 +12,10 @@
  * A cell is a 10x14 pane inside a hit target (the row unit tall at the desk, 44px tall on phones): a dark pane
  * where the agent worked, nothing but the ruler's tick where nothing ran, a dotted node where
  * there is no data, red where something still failing arose, Cantaloupe where something still
- * waiting on the operator arose, and the live blue on the current hour while the agent works.
+ * waiting on the operator arose, and the live blue on the current hour while the agent works: the
+ * agents column's live pane when the session its lead work runs in reports live (it turns while the
+ * agent thinks, keeps a writing rhythm while it writes, keeps filling while a tool call runs), and the line
+ * then names the tool.
  * Lit cells are buttons ("Linus, 15:00, worked, 1 waiting") that jump to that agent's rows from
  * that hour; in a row the arrow keys move between them. A notch on the ruler marks where the
  * operator last looked.
@@ -29,9 +32,35 @@ import { agentNavKey, runItemCommand } from '../itemCommands';
 import { useHints, useItemCommands, useTriage } from '../triage';
 import { KeyHint } from '../KeyHint';
 import { useItemActions, type AttentionActionsConfig, type ItemActionsState } from '../useAttentionActions';
+import { MetaSwap, type MetaParts } from '@/components/ui/MetaSwap';
+import { MorphPane } from '@/components/ui/MorphPane';
+import { getStatusMeta } from '@/features/sessions/statusUtils';
+import { paneActivity, paneActivityLabel } from '@/lib/paneState';
+import type { GranularAgentState } from '@/types';
 import type { AgentLine } from '../buildAgents';
 import type { AttentionItem, OpenTarget } from '../types';
 import { cellWords, type Facade as FacadeModel, type FacadeCell, type FacadeRow } from './buildFacade';
+
+/** The live state of the session a working line's lead runs in: what its pane and words show. */
+export interface LiveWork {
+  status: GranularAgentState;
+  /** The session's token total, from which the pane's pill reads the writing rate. */
+  tokens: number;
+}
+
+/** A working line's live work, resolved by the board; null where the session has no live status. */
+type LiveOf = (sessionKey: string) => LiveWork | null;
+
+/**
+ * The tool words for a line: the tool's name and what it does. The gateway's description often
+ * repeats the name ("exec: sleep 25"), which would read "exec exec: sleep 25" after the name.
+ */
+function toolWords(status: GranularAgentState): MetaParts {
+  const meta = getStatusMeta(status);
+  if (!meta.name) return meta;
+  const prefix = `${meta.name}: `;
+  return meta.text.startsWith(prefix) ? { name: meta.name, text: meta.text.slice(prefix.length) } : meta;
+}
 
 function since(ts: number | undefined, now: number): string | null {
   if (ts === undefined) return null;
@@ -79,7 +108,7 @@ const PLACEHOLDER: AttentionItem = {
  * At the desk the words sit a work column away from the row's name, so they lead with the name
  * again in its hue ("Gizmo · replying on cli"), as the rail's Done rows do.
  */
-function Doing({ line, now, muted = false, named = false, hue }: { line: AgentLine; now: number; muted?: boolean; named?: boolean; hue?: string }) {
+function Doing({ line, now, muted = false, named = false, hue, tool }: { line: AgentLine; now: number; muted?: boolean; named?: boolean; hue?: string; tool?: MetaParts | null }) {
   const age = since(line.since, now);
   const quietFor = line.quietSince !== undefined ? timeAgo(line.quietSince, now) : null;
   const who = named && line.agentId ? (
@@ -98,12 +127,32 @@ function Doing({ line, now, muted = false, named = false, hue }: { line: AgentLi
       </span>
     );
   }
+  const ageEl = line.state === 'working' && age ? <span className="shrink-0 pl-1.5 font-mono tabular text-live-text">{age}</span> : null;
+  if (tool) {
+    // What the lead session is doing right now, as the agents column says it. The tool words give
+    // way first (down to nothing) so the row keeps one line, the age stays whole and the task
+    // words only wrap once the tool has gone.
+    return (
+      <span className={cn('flex min-w-0 items-baseline', muted ? 'text-muted-foreground' : 'text-foreground')}>
+        <span className="min-w-0">
+          {who}
+          {line.activity}
+          {line.more > 0 && <span className="text-muted-foreground">{` and ${line.more} more`}</span>}
+        </span>
+        <span className="flex min-w-0 shrink-[1000] items-baseline">
+          <span aria-hidden="true" className="shrink-0 whitespace-pre text-muted-foreground">{' · '}</span>
+          <MetaSwap name={tool.name} text={tool.text} className="facade-tool min-w-0 max-w-[14rem] text-muted-foreground" />
+        </span>
+        {ageEl}
+      </span>
+    );
+  }
   return (
     <span className={cn('min-w-0', muted ? 'text-muted-foreground' : 'text-foreground')}>
       {who}
       {line.activity}
       {line.more > 0 && <span className="text-muted-foreground">{` and ${line.more} more`}</span>}
-      {line.state === 'working' && age && <span className="pl-1.5 font-mono tabular text-live-text">{age}</span>}
+      {ageEl}
       {quietFor && (
         <span className="pl-1.5">
           quiet <span className="font-mono tabular">{quietFor}</span>
@@ -119,6 +168,7 @@ function LineEnd({
   now,
   compact,
   hue,
+  live,
   onOpen,
   actions,
   hints,
@@ -127,6 +177,7 @@ function LineEnd({
   now: number;
   compact: boolean;
   hue?: string;
+  live: LiveWork | null;
   onOpen: (target: OpenTarget) => void;
   actions: AttentionActionsConfig;
   hints: boolean;
@@ -160,7 +211,7 @@ function LineEnd({
           compact ? 'min-h-[2.933rem] px-1 py-1.5' : 'min-h-[var(--row-unit)] px-1.5 py-1',
         )}
       >
-        <Doing line={line} now={now} muted={compact} named={!compact} hue={hue} />
+        <Doing line={line} now={now} muted={compact} named={!compact} hue={hue} tool={live ? toolWords(live.status) : null} />
         <KeyHint show={hints && Boolean(target)} k="o" />
       </button>
       {line.stopItem && (
@@ -170,7 +221,7 @@ function LineEnd({
   );
 }
 
-function CellMark({ cell }: { cell: FacadeCell }) {
+function CellMark({ cell, live, liveKey }: { cell: FacadeCell; live?: LiveWork | null; liveKey?: string }) {
   switch (cell.state) {
     case 'quiet':
       return <span aria-hidden="true" className="facade-tick" />;
@@ -183,7 +234,11 @@ function CellMark({ cell }: { cell: FacadeCell }) {
     case 'waiting':
       return <span aria-hidden="true" className="pane" data-state="operator" />;
     case 'live':
-      return <span aria-hidden="true" className="pane" data-state="live" />;
+      // The current hour of a working agent: the agents column's live pane, which also says what the
+      // work is (thinking, writing, a tool call). Keyed by the session, so a new lead starts it fresh.
+      return live
+        ? <MorphPane key={liveKey} state="live" activity={paneActivity(live.status)} toolSeq={live.status.toolSeq} tokens={live.tokens} />
+        : <span aria-hidden="true" className="pane" data-state="live" />;
   }
 }
 
@@ -193,11 +248,14 @@ function clock(at: number): string {
 
 function Cells({
   row,
+  live,
   onCell,
 }: {
   row: FacadeRow;
+  live: LiveWork | null;
   onCell: (row: FacadeRow, cell: FacadeCell) => void;
 }) {
+  const liveKey = row.line?.liveSessionKey;
   const ref = useRef<HTMLSpanElement>(null);
   const lit = row.cells.filter((cell) => cell.state !== 'quiet' && cell.state !== 'nodata');
   // One cell per row is in the tab order (the latest lit one); the arrow keys reach the rest.
@@ -213,7 +271,9 @@ function Cells({
   return (
     <span ref={ref} className="facade-cells" onKeyDown={move}>
       {row.cells.map((cell) => {
-        const label = `${row.name}, ${clock(cell.at)}, ${cellWords(cell)}`;
+        const words = cellWords(cell);
+        const doing = cell.state === 'live' && live ? paneActivityLabel(paneActivity(live.status), live.status.toolName).toLowerCase() : null;
+        const label = `${row.name}, ${clock(cell.at)}, ${doing ? `${words}, ${doing}` : words}`;
         if (cell.state === 'quiet') {
           return <span key={cell.hour} className="facade-cell" data-state="quiet"><CellMark cell={cell} /></span>;
         }
@@ -236,7 +296,7 @@ function Cells({
             tabIndex={cell.hour === tabbable ? 0 : -1}
             onClick={() => onCell(row, cell)}
           >
-            <CellMark cell={cell} />
+            <CellMark cell={cell} live={live} liveKey={liveKey} />
           </button>
         );
       })}
@@ -249,6 +309,7 @@ function RowView({
   now,
   compact,
   hueFor,
+  liveOf,
   onOpen,
   actions,
   onCell,
@@ -257,11 +318,14 @@ function RowView({
   now: number;
   compact: boolean;
   hueFor: (agentId: string) => string;
+  liveOf?: LiveOf;
   onOpen: (target: OpenTarget) => void;
   actions: AttentionActionsConfig;
   onCell: (row: FacadeRow, cell: FacadeCell) => void;
 }) {
   const line = row.line;
+  // Only a working line whose lead session is itself live says what the work is.
+  const live = line?.state === 'working' && line.liveSessionKey ? liveOf?.(line.liveSessionKey) ?? null : null;
   const navKey = line ? agentNavKey(line) : undefined;
   const hints = useHints(navKey) && !compact;
   const hue = row.agentId ? hueFor(row.agentId) : undefined;
@@ -275,7 +339,7 @@ function RowView({
     </span>
   );
   const end = line
-    ? <LineEnd line={line} now={now} compact={compact} hue={hue} onOpen={onOpen} actions={actions} hints={hints} />
+    ? <LineEnd line={line} now={now} compact={compact} hue={hue} live={live} onOpen={onOpen} actions={actions} hints={hints} />
     : <span />;
   return (
     <li
@@ -290,13 +354,13 @@ function RowView({
         // muted line only while it works.
         <>
           {name}
-          <Cells row={row} onCell={onCell} />
+          <Cells row={row} live={live} onCell={onCell} />
           {line && line.state !== 'idle' && end}
         </>
       ) : (
         <>
           {name}
-          <Cells row={row} onCell={onCell} />
+          <Cells row={row} live={live} onCell={onCell} />
           {end}
         </>
       )}
@@ -309,6 +373,7 @@ export function Facade({
   now,
   compact,
   hueFor,
+  liveOf,
   onOpen,
   actions,
   onCell,
@@ -317,6 +382,8 @@ export function Facade({
   now: number;
   compact: boolean;
   hueFor: (agentId: string) => string;
+  /** The live state of a working line's lead session; without it the current hour is the plain live pane. */
+  liveOf?: LiveOf;
   onOpen: (target: OpenTarget) => void;
   actions: AttentionActionsConfig;
   onCell: (row: FacadeRow, cell: FacadeCell) => void;
@@ -351,7 +418,7 @@ export function Facade({
       {facade.notch && <p className="sr-only">{`You last looked at ${formatClock(facade.notch.at)}.`}</p>}
       <ul className="m-0 flex list-none flex-col p-0" aria-label="Agents">
         {facade.rows.map((row) => (
-          <RowView key={row.key} row={row} now={now} compact={compact} hueFor={hueFor} onOpen={onOpen} actions={actions} onCell={onCell} />
+          <RowView key={row.key} row={row} now={now} compact={compact} hueFor={hueFor} liveOf={liveOf} onOpen={onOpen} actions={actions} onCell={onCell} />
         ))}
       </ul>
       <span className="sr-only">{`Hours from ${facade.firstClock} to now.`}</span>

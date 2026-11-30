@@ -26,6 +26,8 @@ vi.mock('./SettingsContext', () => ({
 
 vi.mock('@/features/voice/audio-feedback', () => ({
   playPing: (...args: unknown[]) => playPingMock(...args),
+  // The session state now reads run snapshots, which brings in the TTS module and its unlock on a click.
+  ensureAudioContext: vi.fn(),
 }));
 
 function jsonResponse(data: unknown): Response {
@@ -2224,6 +2226,214 @@ describe('SessionContext', () => {
       );
     });
     expect(screen.getByTestId('reviewer-status')).toHaveTextContent('NONE');
+  });
+
+  describe('a session running when the page opens', () => {
+    const KEY = 'agent:reviewer:main';
+    const CRON = 'agent:main:cron:daily-digest';
+    const T0 = Date.now() - 60_000;
+    let reviewerRunning = true;
+    let historyAnswer: Promise<unknown>;
+
+    function RunProbe() {
+      const { agentStatus } = useSessionContext();
+      const state = agentStatus[KEY];
+      return <div data-testid="run">{state ? `${state.status}|${state.toolName ?? '-'}|${state.toolSeq ?? 0}` : 'NONE'}</div>;
+    }
+    const tool = (seq: number, phase: string, id: string, name: string) => ({
+      runId: 'run-1', seq, stream: 'tool', ts: T0 + seq * 1_000, sessionKey: KEY, data: { phase, name, toolCallId: id, args: { command: 'sleep 25' } },
+    });
+    const snapshot = {
+      messages: [],
+      sessionInfo: { hasActiveRun: true },
+      inFlightRun: { runId: 'run-1', text: '', startedAt: T0, events: [tool(1, 'start', 'tc-1', 'read'), tool(2, 'result', 'tc-1', 'read'), tool(3, 'start', 'tc-2', 'exec')] },
+    };
+    const historyCalls = () => rpcMock.mock.calls.filter(([method]) => method === 'chat.history').map(([, params]) => (params as { sessionKey: string }).sessionKey);
+    const renderRun = () => render(
+      <SessionProvider>
+        <RunProbe />
+        <SessionRefreshProbe />
+      </SessionProvider>,
+    );
+
+    beforeEach(() => {
+      reviewerRunning = true;
+      historyAnswer = Promise.resolve(snapshot);
+      rpcMock.mockImplementation(async (method: string) => {
+        if (method === 'sessions.list') {
+          return {
+            sessions: [
+              { sessionKey: 'agent:main:main', label: 'Main', status: 'done', hasActiveRun: false },
+              { sessionKey: KEY, label: 'Reviewer', ...(reviewerRunning ? { status: 'running', hasActiveRun: true } : { status: 'done', hasActiveRun: false }) },
+              { sessionKey: CRON, label: 'Cron: Daily Digest', status: 'running', hasActiveRun: true },
+            ],
+          };
+        }
+        if (method === 'chat.history') return historyAnswer;
+        return {};
+      });
+    });
+
+    it('starts from the run the gateway reports, a tool call out included, and reads each running session once', async () => {
+      renderRun();
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      // Only the running chat is read: not the idle one, and not the cron, which has no granular status
+      expect(historyCalls()).toEqual([KEY]);
+
+      // The next frame takes over, the run's call count carried on
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: KEY, runId: 'run-1', stream: 'tool', data: { phase: 'result', name: 'exec', toolCallId: 'tc-2' } } });
+      });
+      expect(screen.getByTestId('run')).toHaveTextContent('THINKING|-|2');
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(rpcMock.mock.calls.filter(([method]) => method === 'sessions.list').length).toBeGreaterThan(1));
+      expect(historyCalls()).toEqual([KEY]);
+    });
+
+    it('lets a frame that lands during the read win over the snapshot', async () => {
+      let answer: (value: unknown) => void = () => {};
+      historyAnswer = new Promise((resolve) => { answer = resolve; });
+      renderRun();
+      await waitFor(() => expect(historyCalls()).toEqual([KEY]));
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: KEY, runId: 'run-1', state: 'delta', message: { role: 'assistant', content: 'Done' } } });
+      });
+      await act(async () => { answer(snapshot); await historyAnswer; });
+      expect(screen.getByTestId('run')).toHaveTextContent('STREAMING|-|0');
+    });
+
+    it('drops a seed that the first heartbeat frame on the session shows to be the heartbeat\'s', async () => {
+      renderRun();
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: KEY, runId: 'run-hb', isHeartbeat: true, stream: 'item', data: { kind: 'tool', phase: 'start', name: 'exec' } } });
+      });
+      expect(screen.getByTestId('run')).toHaveTextContent('NONE');
+      // It is not read again while the heartbeat still runs
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(rpcMock.mock.calls.filter(([method]) => method === 'sessions.list').length).toBeGreaterThan(1));
+      expect(historyCalls()).toEqual([KEY]);
+    });
+
+    it('asks again a little later when the read fails, not on every frame', async () => {
+      let fail: (reason: unknown) => void = () => {};
+      historyAnswer = new Promise((_resolve, reject) => { fail = reject; });
+      renderRun();
+      await waitFor(() => expect(historyCalls()).toEqual([KEY]));
+      vi.useFakeTimers();
+      await act(async () => {
+        fail(new Error('gateway busy'));
+        await historyAnswer.catch(() => {});
+      });
+      historyAnswer = Promise.resolve(snapshot);
+      // Frames before the retry is due do not ask again
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: 'agent:main:main', runId: 'run-x', stream: 'lifecycle', data: { phase: 'start' } } });
+      });
+      expect(historyCalls()).toEqual([KEY]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      vi.useRealTimers();
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      expect(historyCalls()).toEqual([KEY, KEY]);
+    });
+
+    it('drops an answer for a run that ended while it was read, and seeds the next run from its own read', async () => {
+      let answerA: (value: unknown) => void = () => {};
+      let answerB: (value: unknown) => void = () => {};
+      const readA = new Promise((resolve) => { answerA = resolve; });
+      const readB = new Promise((resolve) => { answerB = resolve; });
+      const listCalls = () => rpcMock.mock.calls.filter(([method]) => method === 'sessions.list').length;
+      historyAnswer = readA;
+      renderRun();
+      await waitFor(() => expect(historyCalls()).toEqual([KEY]));
+
+      // The run ends and the next one starts before the first read answers
+      reviewerRunning = false;
+      let lists = listCalls();
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(listCalls()).toBeGreaterThan(lists));
+      await act(async () => { await Promise.resolve(); });
+      historyAnswer = readB;
+      reviewerRunning = true;
+      lists = listCalls();
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(historyCalls()).toEqual([KEY, KEY]));
+
+      await act(async () => { answerA(snapshot); await readA; });
+      expect(screen.getByTestId('run')).toHaveTextContent('NONE');
+      await act(async () => {
+        answerB({ messages: [], sessionInfo: { hasActiveRun: true }, inFlightRun: { runId: 'run-2', text: '', startedAt: T0, events: [] } });
+        await readB;
+      });
+      expect(screen.getByTestId('run')).toHaveTextContent('THINKING|-|0');
+    });
+
+    it('reads a queued session again once the list shows its run started, and not on every refresh', async () => {
+      let reviewer: Record<string, unknown> = { status: 'queued', hasActiveRun: false };
+      rpcMock.mockImplementation(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: KEY, label: 'Reviewer', ...reviewer }] };
+        if (method === 'chat.history') return historyAnswer;
+        return {};
+      });
+      const listCalls = () => rpcMock.mock.calls.filter(([method]) => method === 'sessions.list').length;
+      historyAnswer = Promise.resolve({ messages: [], sessionInfo: { hasActiveRun: false } });
+      renderRun();
+      await waitFor(() => expect(historyCalls()).toEqual([KEY]));
+      expect(screen.getByTestId('run')).toHaveTextContent('NONE');
+
+      // The same queued listing again: no new read
+      let lists = listCalls();
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(listCalls()).toBeGreaterThan(lists));
+      await act(async () => { await Promise.resolve(); });
+      expect(historyCalls()).toEqual([KEY]);
+
+      // The run starts and no frame reaches the page: the changed listing reads it again
+      reviewer = { status: 'running', hasActiveRun: true, startedAt: T0 };
+      historyAnswer = Promise.resolve(snapshot);
+      lists = listCalls();
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      expect(historyCalls()).toEqual([KEY, KEY]);
+    });
+
+    it('seeds a run after a reconnect although a heartbeat on the session lost its end in the gap', async () => {
+      reviewerRunning = false;
+      // A new element each time, so the provider renders again with the new connection state
+      const tree = () => (
+        <SessionProvider>
+          <RunProbe />
+          <SessionRefreshProbe />
+        </SessionProvider>
+      );
+      const view = render(tree());
+      await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: KEY, runId: 'run-hb', isHeartbeat: true, stream: 'item', data: { kind: 'tool', phase: 'start', name: 'read' } } });
+      });
+      // The gateway drops; the heartbeat ends while we are away and a real run starts
+      act(() => {
+        connectionStateValue = 'reconnecting';
+        view.rerender(tree());
+      });
+      reviewerRunning = true;
+      act(() => {
+        connectionStateValue = 'connected';
+        view.rerender(tree());
+      });
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+    });
+
+    it('drops a seeded status once the gateway lists the run over, when no frame came to end it', async () => {
+      renderRun();
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      reviewerRunning = false;
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('NONE'));
+    });
   });
 
   describe('cron sessions from sessions.json', () => {

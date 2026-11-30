@@ -5,6 +5,7 @@ import { MessageBubble } from './MessageBubble';
 import { dayKey, dayLabel, extractMemories } from './utils';
 import { anchorOf, anchorShift, firstVisibleIndex } from './scrollAnchor';
 import type { ScrollAnchor } from './scrollAnchor';
+import { DEFAULT_VISIBLE_COUNT } from '@/hooks/useChatMessages';
 import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
 
 /** A hairline across the transcript with a word on it: a day, or the way to older messages */
@@ -123,6 +124,12 @@ function isCollapsedByDefault(msg: ChatMsg): boolean {
 
 const NO_OLDER_HISTORY: OlderHistoryStatus = { state: 'idle', error: null, start: false, reloaded: false, hidden: false };
 
+/** A room left reading older rows: the row being read, and the last row it showed (what arrived after is news) */
+interface LeftRoom {
+  anchor: ScrollAnchor;
+  lastKey: string | null;
+}
+
 /** How long the search waits for a match's highlight to render (a lazy body) before it stops watching. */
 const SEARCH_MARK_WAIT_MS = 2000;
 
@@ -188,8 +195,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const anchorRef = useRef<ScrollAnchor | null>(null);
   const rowNodesRef = useRef<HTMLElement[]>([]);
   // Where each room was left, when it was left reading above its end; and where the room just opened was
-  const anchorsByRoomRef = useRef(new Map<string, ScrollAnchor>());
-  const leftAnchorRef = useRef<ScrollAnchor | null>(null);
+  const anchorsByRoomRef = useRef(new Map<string, LeftRoom>());
+  const leftAnchorRef = useRef<LeftRoom | null>(null);
+  // What the room on screen shows, as of the last commit: what is remembered of it when it is left
+  const shownRef = useRef<{ count: number; lastKey: string | null }>({ count: 0, lastKey: null });
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   // Keep refs in sync so the observer callback always sees current values
   useEffect(() => { loadMoreRef.current = loadMore; }, [loadMore]);
@@ -246,11 +257,16 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const left = leftAnchorRef.current;
     const nodes = rowNodesRef.current;
     if (!left || nodes.length === 0) return;
-    if (left.rows.some((row) => nodes.some((node) => node.dataset.rowKey === row.key))) {
+    if (left.anchor.rows.some((row) => nodes.some((node) => node.dataset.rowKey === row.key))) {
       leftAnchorRef.current = null;
       followingRef.current = false;
       setAutoScroll(false);
-      anchorRef.current = left;
+      anchorRef.current = left.anchor;
+      // What arrived while the room was away is below the row being read: the way down says how much
+      const rowsNow = messagesRef.current;
+      const last = left.lastKey === null ? -1 : rowsNow.findIndex((row) => (row.msgId || row.tempId) === left.lastKey);
+      setUnreadCount(last >= 0 ? rowsNow.length - last - 1 : 0);
+      prevMessageCount.current = rowsNow.length;
     } else if (final) {
       leftAnchorRef.current = null;
     }
@@ -260,6 +276,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   useLayoutEffect(() => {
     // A room just opened: the room effect below places the view
     if (roomRef.current !== roomKey) return;
+    const lastRow = messages[messages.length - 1];
+    shownRef.current = { count: messages.length, lastKey: lastRow ? lastRow.msgId || lastRow.tempId || null : null };
     readRowNodes();
     takeLeftAnchor(true);
     restoreAnchor();
@@ -299,6 +317,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       return;
     }
     reloadedDividerRef.current?.scrollIntoView({ block: 'start' });
+    // That scroll is the panel's own: it is not the reader moving up
+    if (scrollRef.current) lastScrollTop.current = scrollRef.current.scrollTop;
   }, [olderHistory.reloaded]);
 
   // Expose focusInput to parent
@@ -391,12 +411,11 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const leftRoom = roomRef.current;
     const anchors = anchorsByRoomRef.current;
     if (leftRoom !== undefined) {
-      if (!followingRef.current && anchorRef.current) {
-        anchors.delete(leftRoom);
-        anchors.set(leftRoom, anchorRef.current);
+      anchors.delete(leftRoom);
+      // Only a room left with older rows shown (beyond the default window) is worth coming back to where it was
+      if (!followingRef.current && anchorRef.current && shownRef.current.count > DEFAULT_VISIBLE_COUNT) {
+        anchors.set(leftRoom, { anchor: anchorRef.current, lastKey: shownRef.current.lastKey });
         while (anchors.size > 12) anchors.delete(anchors.keys().next().value as string);
-      } else {
-        anchors.delete(leftRoom);
       }
     }
     leftAnchorRef.current = roomKey !== undefined ? anchors.get(roomKey) ?? null : null;
@@ -508,6 +527,11 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     } else if (movedUp) {
       followingRef.current = false;
       setAutoScroll(false);
+    }
+    // The reader scrolled up past the divider that says pages were dropped: it was seen
+    if (movedUp && reloadedRef.current) {
+      const divider = reloadedDividerRef.current;
+      if (divider && divider.getBoundingClientRect().top > el.getBoundingClientRect().top) onDismissReloadedRef.current?.();
     }
     captureAnchor();
   };
@@ -719,7 +743,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
             <TranscriptDivider label="Start of conversation" />
           )}
           {olderHistory.reloaded && (
-            <div ref={reloadedDividerRef}>
+            <div ref={reloadedDividerRef} data-reloaded-divider>
               <TranscriptDivider label="Reloaded from the latest messages" />
             </div>
           )}

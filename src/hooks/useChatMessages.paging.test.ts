@@ -11,7 +11,7 @@ import { isUnsentPrompt, processChatMessages, transcriptRowId } from '@/features
 import { readChatHistory } from '@/features/chat/operations/historyPaging';
 import { SimGateway } from '@/test/sim/gatewaySim';
 import { embeddedTranscript, longTranscript, mixedTranscript } from '@/test/fixtures/historyTranscripts';
-import { FIRST_PAGE_LIMIT, FIRST_PAGE_MAX_BYTES, HISTORY_LIMIT, MAX_JOIN_PAGES, OLDER_PAGE_LIMIT, mergeFinalMessages, useChatMessages } from './useChatMessages';
+import { FIRST_PAGE_LIMIT, FIRST_PAGE_MAX_BYTES, HISTORY_LIMIT, MAX_JOIN_PAGES, OLDER_PAGE_LIMIT, markLiveFinal, mergeFinalMessages, useChatMessages } from './useChatMessages';
 
 const ROOM = 'agent:main:main';
 
@@ -233,6 +233,33 @@ describe('when reading a page goes wrong', () => {
     for (let i = 0; i < 60 && older().hidden; i++) { act(() => { hook.result.current.loadMore(); }); await pump(gateway); }
     // Everything read is shown; only a page can add more
     expect(older().hidden).toBe(hook.result.current.getAllMessages().length > hook.result.current.messages.length);
+  });
+
+  it('stops saying a page is being read when a read replaces the transcript it was read for', async () => {
+    // The first page is read, and the page before it is out (the gateway has not answered it)
+    const rpc = vi.fn(async (_method: string, params?: Record<string, unknown>) => (
+      params?.cursor
+        ? new Promise(() => {})
+        : { messages: structuredClone(entries.slice(-30)), olderCursor: 'c1', hasMore: true, sessionId: 'session-1' }
+    ));
+    const currentSessionRef = { current: ROOM };
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef }));
+    act(() => { hook.result.current.resetMessageState(ROOM); });
+    await act(async () => { await hook.result.current.loadHistory(ROOM); });
+    await act(async () => { await Promise.resolve(); });
+    expect(hook.result.current.older.state).toBe('loading');
+
+    const other = {
+      raw: structuredClone(entries.slice(-6)) as ChatMessage[],
+      complete: true,
+      olderCursor: null,
+      sessionId: 'another-session',
+      windowReset: false,
+      run: { active: null, run: null },
+      heartbeatAt: null,
+    };
+    act(() => { hook.result.current.stageRead(ROOM, other).apply({ force: true }); });
+    expect(hook.result.current.older.state).toBe('idle');
   });
 
   it('reads one page at a time', async () => {
@@ -519,15 +546,98 @@ describe('a read of the newest entries that does not join what is loaded', () =>
     expect(older().reloaded).toBe(false);
   });
 
-  it('stops saying pages were dropped once older pages load again', async () => {
+  it('goes on saying pages were dropped when an older page lands: the reader\'s own scroll ends it', async () => {
     const scene = await scrolledUp();
     const { gateway, hook, older } = scene;
     gateway.transcript.push(...(arrivals(entries, 600) as never[]));
     await recover(scene, 120);
     expect(older().reloaded).toBe(true);
 
-    for (let i = 0; i < 40 && older().reloaded; i++) { act(() => { hook.result.current.loadMore(); }); await pump(gateway); }
-    expect(older().reloaded).toBe(false);
+    const pagesBefore = gateway.historyRequests.length;
+    for (let i = 0; i < 40 && gateway.historyRequests.length === pagesBefore; i++) { act(() => { hook.result.current.loadMore(); }); await pump(gateway); }
+    expect(gateway.historyRequests.length).toBeGreaterThan(pagesBefore);
+    expect(older().reloaded).toBe(true);
+  });
+
+  it('applies the read as it stands when a page read back for it fails', async () => {
+    const scene = await scrolledUp();
+    const { gateway, hook, all, older } = scene;
+    gateway.transcript.push(...(arrivals(entries, 100) as never[]));
+    gateway.failNextPages = 1;
+
+    let read: Awaited<ReturnType<typeof hook.result.current.readTail>> | null = null;
+    await act(async () => {
+      const pending = hook.result.current.readTail(ROOM, 120);
+      await pump(gateway);
+      read = await pending;
+    });
+    // The read that succeeded is not thrown away with the page that did not
+    expect(read).not.toBeNull();
+    expect(read!.raw.at(-1)?.__openclaw?.id).toBe('arrived-99');
+    await act(async () => { hook.result.current.stageRead(ROOM, read!).apply({ merge: true }); });
+    // It joined nothing, so the rules for that apply: what arrived is shown, the pages are given up
+    expect(all().every((row) => row.rawText.includes('arrived'))).toBe(true);
+    expect(older().reloaded).toBe(true);
+  });
+
+  it('does not read the pages of a walk again when the read it was for was thrown away', async () => {
+    const scene = await scrolledUp();
+    const { gateway, hook } = scene;
+    gateway.transcript.push(...(arrivals(entries, 100) as never[]));
+    const cursorReads = () => gateway.historyRequests.filter((request) => request.cursor).length;
+    const before = cursorReads();
+
+    // A run frame came while the read was out: it never reaches the screen
+    await act(async () => {
+      const pending = hook.result.current.readTail(ROOM, 120);
+      await pump(gateway);
+      await pending;
+    });
+    const walked = cursorReads() - before;
+    expect(walked).toBeGreaterThan(0);
+
+    // The next read of the room finds those pages where it left them
+    let read: Awaited<ReturnType<typeof hook.result.current.readTail>> | null = null;
+    await act(async () => {
+      const pending = hook.result.current.readTail(ROOM, 120);
+      await pump(gateway);
+      read = await pending;
+    });
+    expect(cursorReads() - before).toBe(walked);
+    await act(async () => { hook.result.current.stageRead(ROOM, read!).apply({ merge: true }); });
+    expect(scene.older().reloaded).toBe(false);
+  });
+
+  it('goes on from the pages of a walk that did not join, not from its start again', async () => {
+    const scene = await scrolledUp();
+    const { gateway, hook } = scene;
+    gateway.transcript.push(...(arrivals(entries, 3_000) as never[]));
+    const start = gateway.historyRequests.length;
+
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        const pending = hook.result.current.readTail(ROOM, 120);
+        await pump(gateway);
+        await pending;
+      });
+    }
+    const cursors = gateway.historyRequests.slice(start).filter((request) => request.cursor).map((request) => request.cursor);
+    expect(cursors).toHaveLength(MAX_JOIN_PAGES * 3);
+    expect(new Set(cursors).size).toBe(cursors.length);
+  });
+
+  it('forgets the pages of a walk when the room changes', async () => {
+    const scene = await scrolledUp();
+    const { gateway, hook } = scene;
+    gateway.transcript.push(...(arrivals(entries, 100) as never[]));
+    const cursorReads = () => gateway.historyRequests.filter((request) => request.cursor).length;
+    await act(async () => { const pending = hook.result.current.readTail(ROOM, 120); await pump(gateway); await pending; });
+    const walked = cursorReads();
+
+    act(() => { hook.result.current.discardHistory(); });
+    await act(async () => { const pending = hook.result.current.readTail(ROOM, 120); await pump(gateway); await pending; });
+    // Nothing is held for the room any more: nothing to walk back to
+    expect(cursorReads()).toBe(walked);
   });
 
   it('does not walk when the gateway says the conversation changed', async () => {
@@ -595,14 +705,15 @@ describe('a live final and the transcript', () => {
     const { hook, open, all } = setup(gateway);
     await open();
     const rows = all().length;
-    const live = mergeFinalMessages(all(), [{
+    // A final that came while the room was away and was shown beside the recorded reply (another run id, reworded)
+    const live = [...all(), ...markLiveFinal([{
       msgId: 'live-final',
       role: 'assistant',
       html: 'x',
       rawText: 'The diff touches a.ts only. Done.',
       timestamp: new Date(Number(entries.at(-1)!.timestamp) + 90_000),
-    }], 'r4');
-    expect(live.at(-1)?.liveFinalRunId).toBe('r4');
+    }], 'r4')];
+    expect(live.at(-1)?.liveFinal).toEqual({ runId: 'r4' });
     act(() => { hook.result.current.applyMessageWindow(live, false); });
     expect(all()).toHaveLength(rows + 1);
 
@@ -621,13 +732,13 @@ describe('a live final and the transcript', () => {
     const gateway = pagedGateway(entries, 10_000_000);
     const { hook, open, all } = setup(gateway);
     await open();
-    const live = mergeFinalMessages(all(), [{
+    const live = mergeFinalMessages(all(), markLiveFinal([{
       msgId: 'live-final',
       role: 'assistant',
       html: 'x',
       rawText: 'The diff touches a.ts only.',
       timestamp: new Date(Number(entries.at(-1)!.timestamp) + 5_000),
-    }], 'r4');
+    }], 'r4'), 'r4');
     act(() => { hook.result.current.applyMessageWindow(live, false); });
     await act(async () => {
       const pending = readChatHistory({ rpc: gateway.rpc, sessionKey: ROOM, limit: 100 });
@@ -635,6 +746,60 @@ describe('a live final and the transcript', () => {
       hook.result.current.stageRead(ROOM, await pending).apply({ merge: true });
     });
     expect(all().at(-1)?.msgId).toBe('live-final');
+  });
+});
+
+describe('rows that arrive while older rows are shown', () => {
+  const entries = longTranscript(5);
+  const rowAt = (n: number): ChatMsg => ({ msgId: `live-${n}`, role: 'assistant', html: `${n}`, rawText: `arrived ${n}`, timestamp: new Date(Date.UTC(2028, 0, 1) + n * 1000) });
+
+  it('keeps the top of the window where it is, so the reader\'s row does not slip out', async () => {
+    const gateway = pagedGateway(entries, 200_000);
+    const { hook, open, all } = setup(gateway);
+    await open();
+    for (let i = 0; i < 4; i++) { act(() => { hook.result.current.loadMore(); }); await pump(gateway); }
+    const shown = hook.result.current.messages.length;
+    expect(shown).toBeGreaterThan(130);
+    const top = hook.result.current.messages[0].msgId;
+
+    act(() => { hook.result.current.applyMessageWindow([...all(), ...Array.from({ length: 12 }, (_, i) => rowAt(i))], false); });
+    expect(hook.result.current.messages[0].msgId).toBe(top);
+    expect(hook.result.current.messages).toHaveLength(shown + 12);
+  });
+
+  it('slides the window as before while only the default number of rows is shown', async () => {
+    const gateway = pagedGateway(entries, 200_000);
+    const { hook, open, all } = setup(gateway);
+    await open();
+    expect(hook.result.current.messages).toHaveLength(50);
+    const top = hook.result.current.messages[0].msgId;
+    act(() => { hook.result.current.applyMessageWindow([...all(), ...Array.from({ length: 12 }, (_, i) => rowAt(i))], false); });
+    expect(hook.result.current.messages).toHaveLength(50);
+    expect(hook.result.current.messages[0].msgId).not.toBe(top);
+  });
+
+  it('keeps the top of a room that is opened again after rows arrived while it was away', async () => {
+    const a = pagedGateway(entries, 200_000);
+    const b = pagedGateway(mixedTranscript(), 10_000_000);
+    const rpc = (method: string, params: Record<string, unknown> = {}) => (params.sessionKey === 'room-b' ? b.rpc(method, params) : a.rpc(method, params));
+    const currentSessionRef = { current: 'room-a' };
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef }));
+    const open = async (room: string) => {
+      act(() => { currentSessionRef.current = room; hook.result.current.resetMessageState(room); });
+      act(() => { void hook.result.current.loadHistory(room); });
+      await pump(a);
+      await pump(b);
+    };
+    await open('room-a');
+    for (let i = 0; i < 4; i++) { act(() => { hook.result.current.loadMore(); }); await pump(a); }
+    const top = hook.result.current.messages[0].msgId;
+    const shown = hook.result.current.messages.length;
+
+    await open('room-b');
+    a.transcript.push(...(arrivals(entries, 12) as never[]));
+    await open('room-a');
+    expect(hook.result.current.messages[0].msgId).toBe(top);
+    expect(hook.result.current.messages.length).toBeGreaterThanOrEqual(shown + 12);
   });
 });
 

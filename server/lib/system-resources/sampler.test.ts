@@ -177,6 +177,24 @@ describe('sampler', () => {
     expect(history.at(-1)!.rx).toBeCloseTo(500, 5);
   });
 
+  it('does not hand back history from before a long stop, so the sparklines never span the gap', async () => {
+    const { collector } = fakeHost();
+    sampler = createSampler({ collector });
+    const first = await firstRead();
+    expect(first.history.length).toBeGreaterThan(0);
+    const lastBefore = first.history.at(-1)!.t;
+
+    sampler.stop();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    const pending = sampler.read({ detail: false });
+    await vi.advanceTimersByTimeAsync(600);
+    const { history } = await pending;
+
+    expect(history.length).toBeGreaterThan(0);
+    expect(history.every((p) => p.t > lastBefore)).toBe(true);
+    expect(history.every((p) => p.t >= Date.now() - HISTORY_WINDOW_MS)).toBe(true);
+  });
+
   it('survives a failing read and recovers', async () => {
     const { collector, state } = fakeHost();
     sampler = createSampler({ collector });

@@ -116,9 +116,13 @@ function addReader(reader: Reader): () => void {
   const first = readers.size === 0;
   const upgradesToDetail = reader.detail && !wantsDetail();
   readers.add(reader);
+  // Whatever an earlier visit left behind is out of date, and would stay on screen if the new request failed.
+  // The first reader starts from nothing; a detail reader joining summary readers loses only the old snapshot,
+  // since the readers still mounted keep showing their current summary. The history stays: it carries its own timestamps.
+  if (first || upgradesToDetail) {
+    publish({ ...state, snapshot: null, summary: first ? null : state.summary, error: false });
+  }
   if (first) {
-    // Whatever an earlier visit left behind is out of date; keep only the history, which carries its own timestamps.
-    publish({ ...state, snapshot: null, error: false });
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibility);
       listening = true;

@@ -129,6 +129,20 @@ describe('Linux collector', () => {
     expect(disks.ramMounts![0]).toMatchObject({ mount: '/tmp', fsType: 'tmpfs', usedBytes: 160489472 });
   });
 
+  it('never reads a network or FUSE network mount, so a hung server cannot hold a thread', async () => {
+    const network = ['nfs', 'nfs4', 'cifs', 'smb3', 'smbfs', 'fuse.sshfs', 'fuse.rclone', '9p', 'ceph', 'glusterfs', 'afs'];
+    const lines = [linuxFixture('mounts').trimEnd(), ...network.map((type) => `remote:/x /mnt/${type} ${type} rw 0 0`)];
+    const host = linuxHost({ '/proc/mounts': lines.join('\n') });
+    const asked: string[] = [];
+    const statfs = host.deps.statfs;
+    host.deps.statfs = async (path) => { asked.push(path); return statfs(path); };
+
+    const disks = (await createLinuxCollector(host.deps).readDisks())!;
+
+    expect(disks.mounts.map((m) => m.mount)).toEqual(['/', '/boot', '/boot/efi']);
+    expect(asked.filter((path) => path.startsWith('/mnt/'))).toEqual([]);
+  });
+
   it('leaves out a mount whose statfs fails or hangs', async () => {
     vi.useFakeTimers();
     const host = linuxHost();

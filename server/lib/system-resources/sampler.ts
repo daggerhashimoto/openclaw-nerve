@@ -129,6 +129,18 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
   let sampledAt = 0;
   const history: HistoryPoint[] = [];
 
+  /**
+   * The sparklines show the last window and nothing older: points past it are dropped, so a sampler
+   * that slept overnight does not hand back yesterday's points next to today's. The count only bounds memory.
+   */
+  function trimHistory(now: number): void {
+    const oldestAllowed = now - HISTORY_WINDOW_MS;
+    let drop = 0;
+    while (drop < history.length && history[drop]!.t < oldestAllowed) drop++;
+    drop = Math.max(drop, history.length - historySize);
+    if (drop > 0) history.splice(0, drop);
+  }
+
   function resetState(): void {
     prevCpu = null; prevNet = null; prevIo = null; prevProc = null;
     lastMeteredAt = 0; lastIoAt = 0; lastDisksAt = 0; lastProcAt = 0; procRunsSinceDemand = 0;
@@ -307,7 +319,7 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
       rx: sumRates(network?.interfaces.map((i) => i.rxBytesPerSec) ?? []),
       tx: sumRates(network?.interfaces.map((i) => i.txBytesPerSec) ?? []),
     });
-    if (history.length > historySize) history.splice(0, history.length - historySize);
+    trimHistory(t);
     ticks++;
     if (ticks >= 2) releaseWaiters();
   }
@@ -398,6 +410,7 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
         });
       }
       const at = Date.now();
+      trimHistory(at);
       const snap = snapshot(at);
       const disk = primaryDisk(snap.disks?.mounts ?? []);
       return {

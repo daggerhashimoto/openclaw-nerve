@@ -151,6 +151,23 @@ const PSEUDO_FS = new Set([
   'rpc_pipefs', 'selinuxfs', 'squashfs', 'iso9660', 'devfs', 'fuse.gvfsd-fuse', 'fuse.portal',
 ]);
 
+/**
+ * Network and FUSE-network filesystems. They are not read at all: a statfs on a mount
+ * whose server has stopped answering blocks a thread of Node's pool until the server
+ * comes back, and a timeout only gives up waiting for it. A few hung mounts would starve
+ * Nerve's own file reads, and the status of someone else's server is not a host resource.
+ */
+const NETWORK_FS = new Set([
+  'nfs', 'nfs4', 'cifs', 'smb', 'smb3', 'smbfs', 'ncpfs', 'afs', 'coda', '9p', 'ceph', 'glusterfs', 'lustre',
+  'beegfs', 'orangefs', 'panfs', 'davfs', 'webdav',
+  'fuse.sshfs', 'fuse.rclone', 'fuse.s3fs', 'fuse.goofys', 'fuse.gcsfuse', 'fuse.davfs2', 'fuse.glusterfs',
+  'fuse.ceph', 'fuse.ceph-fuse', 'fuse.nfs', 'fuse.smbnetfs', 'fuse.curlftpfs', 'fuse.mount-s3',
+]);
+
+export function isNetworkFs(fsType: string): boolean {
+  return NETWORK_FS.has(fsType);
+}
+
 /** RAM-backed filesystems: their files live in memory, so they belong to the memory readout. */
 const RAM_FS = new Set(['tmpfs', 'ramfs']);
 
@@ -161,12 +178,12 @@ export function isRamFs(fsType: string): boolean {
   return RAM_FS.has(fsType);
 }
 
-/** True for mounts shown under Disks: real storage, one row per device, no snap or loop images. */
+/** True for mounts shown under Disks: local storage, one row per device, no snap or loop images, nothing on the network. */
 export function selectDiskMounts(mounts: MountEntry[]): MountEntry[] {
   const seen = new Set<string>();
   const out: MountEntry[] = [];
   for (const entry of mounts) {
-    if (PSEUDO_FS.has(entry.fsType) || RAM_FS.has(entry.fsType)) continue;
+    if (PSEUDO_FS.has(entry.fsType) || RAM_FS.has(entry.fsType) || NETWORK_FS.has(entry.fsType)) continue;
     if (entry.device.startsWith('/dev/loop')) continue;
     // A bind mount or a btrfs subvolume repeats its device; the first mount stands for it.
     const key = entry.device.startsWith('/') ? entry.device : `${entry.device}:${entry.mount}`;

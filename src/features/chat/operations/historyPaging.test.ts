@@ -13,6 +13,8 @@ import {
   absorbTail,
   hasEntryIds,
   historyRows,
+  holdsRecordedLiveFinal,
+  joinsHeld,
   prependPage,
   readChatHistory,
   rowEntryId,
@@ -200,10 +202,30 @@ describe('uniting a read with the transcript held', () => {
     expect(result.history.raw).toHaveLength(all.length - 25);
   });
 
+  it('starts over, even for an empty read, when the gateway names another conversation', () => {
+    const held = startHistory(read(all.slice(30), { sessionId: 'session-1' }), OPTIONS);
+    const result = absorbTail(held, read([], { sessionId: 'session-2', complete: true, olderCursor: null }), OPTIONS);
+    expect(result.history.raw).toEqual([]);
+    expect(result.replaced).toBe(true);
+    // An empty read that names no conversation says nothing
+    expect(absorbTail(held, read([], { sessionId: null }), OPTIONS)).toMatchObject({ history: held, replaced: false });
+  });
+
+  it('knows whether a read shares an entry with what is held', () => {
+    const held = startHistory(read(all.slice(20)), OPTIONS);
+    expect(joinsHeld(held, all.slice(25))).toBe(true);
+    expect(joinsHeld(held, all.slice(5, 21))).toBe(true);
+    expect(joinsHeld(held, all.slice(2, 8))).toBe(false);
+    // Nothing held, nothing to join
+    expect(joinsHeld(null, all.slice(2, 8))).toBe(true);
+    expect(joinsHeld(held, [])).toBe(true);
+  });
+
   it('does not say anything was dropped when no older page was loaded', () => {
     const held = startHistory(read(all.slice(30)), OPTIONS);
     const result = absorbTail(held, read(all.slice(2, 8)), OPTIONS);
     expect(result.dropped).toBe(false);
+    expect(result.replaced).toBe(true);
     expect(result.history.raw).toHaveLength(6);
   });
 
@@ -260,6 +282,31 @@ describe('rows on screen', () => {
     expect(shape(rows.slice(0, -1))).toEqual(whole(all));
     expect(rows.at(-1)).toBe(live);
     expect(new Set(rows.map((row) => row.msgId)).size).toBe(rows.length);
+  });
+
+  it('drops a live final once the transcript holds the reply that ended its run, whatever its text and time say', () => {
+    const history = startHistory(read(all), OPTIONS);
+    const final = (runId: string, text: string, late: number): ChatMsg => ({
+      msgId: `live-${runId}-${late}`,
+      role: 'assistant',
+      html: text,
+      rawText: text,
+      timestamp: new Date(Number(all.at(-1)!.timestamp) + late),
+      liveFinalRunId: runId,
+    });
+    // run-2's reply is in the transcript; run-99's is not
+    const late = final('run-2', 'The preview is up on port 3197.', 85_000);
+    const reworded = final('run-2', 'The preview is up on port 3197. Done.', 500);
+    const unrecorded = final('run-99', 'A reply history does not hold', 1_000);
+    expect(holdsRecordedLiveFinal([late], history)).toBe(true);
+    expect(holdsRecordedLiveFinal([unrecorded], history)).toBe(false);
+    expect(holdsRecordedLiveFinal([], history)).toBe(false);
+
+    const rows = screenRows([late, reworded, unrecorded], history);
+    expect(rows).not.toContain(late);
+    expect(rows).not.toContain(reworded);
+    expect(rows.at(-1)).toBe(unrecorded);
+    expect(rows.filter((row) => row.rawText.startsWith('The preview is up on port 3197'))).toHaveLength(1);
   });
 
   it('reads the entry a row was made from', () => {

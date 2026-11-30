@@ -176,7 +176,7 @@ export function startHistory(read: Pick<ChatHistoryRead, 'raw' | 'olderCursor' |
  * entry is in both: nothing says where the read belongs. An entry the read holds the
  * same as the one held stays the one held.
  */
-function unite(held: ChatMessage[], read: ChatMessage[]): ChatMessage[] | null {
+export function uniteEntries(held: ChatMessage[], read: ChatMessage[]): ChatMessage[] | null {
   const at = new Map<string, number>();
   read.forEach((message, i) => at.set(entryId(message)!, i));
   let first = -1;
@@ -236,7 +236,7 @@ export function absorbTail(
   // Another conversation, even an empty one: what is held belongs to the one that is gone
   if (held.sessionId && read.sessionId && held.sessionId !== read.sessionId) return fresh();
   if (read.raw.length === 0) return { history: held, dropped: false, replaced: false };
-  const united = unite(held.raw, read.raw);
+  const united = uniteEntries(held.raw, read.raw);
   if (!united) return fresh();
 
   // The read reaches above what is held when it holds the first entry held and entries before it
@@ -292,26 +292,42 @@ export function rowEntryId(row: ChatMsg): string | null {
   return id ? id.slice(2).replace(/-\d+$/, '') : null;
 }
 
-/** The runs whose ending reply is among these rows. */
-function endedRuns(rows: readonly ChatMsg[]): Set<string> {
+/** What a reply says, for telling copies of it apart from other replies: its words, whitespace aside. */
+function wordsOf(row: ChatMsg): string {
+  return row.rawText.trim().replace(/\s+/g, ' ');
+}
+
+/** What the rows hold of the end of runs: the runs whose ending reply is among them, and the words of the current turn's. */
+function recordedEndings(rows: readonly ChatMsg[]): { runs: Set<string>; turnWords: Set<string> } {
   const runs = new Set<string>();
   for (const row of rows) if (row.terminalRunId) runs.add(row.terminalRunId);
-  return runs;
+  // The current turn is the rows after the latest prompt
+  let turn = rows.length;
+  while (turn > 0 && rows[turn - 1].role !== 'user') turn -= 1;
+  const turnWords = new Set<string>();
+  for (const row of rows.slice(turn)) {
+    if (row.terminalRunId && row.role === 'assistant' && wordsOf(row)) turnWords.add(wordsOf(row));
+  }
+  return { runs, turnWords };
 }
 
 /**
- * Whether a row on screen is the live final of a run whose ending reply the transcript
- * holds: a second copy of it, whatever its text and time say.
+ * Whether a row on screen is a live final the transcript holds the reply of: the one that
+ * ended the run the frame names, or, when the frame names another run or none, the one that
+ * ended the current turn with the same words. A second copy, whatever its time says.
  */
-function isRecordedLiveFinal(row: ChatMsg, runs: ReadonlySet<string>): boolean {
-  return Boolean(row.liveFinalRunId) && runs.has(row.liveFinalRunId!);
+function isRecordedLiveFinal(row: ChatMsg, held: ReturnType<typeof recordedEndings>): boolean {
+  const live = row.liveFinal;
+  if (!live) return false;
+  if (live.runId && held.runs.has(live.runId)) return true;
+  return held.turnWords.has(wordsOf(row));
 }
 
 /** Whether the screen holds a live final the transcript has recorded since: showing the rows again removes it. */
 export function holdsRecordedLiveFinal(onScreen: ChatMsg[], history: RoomHistory): boolean {
-  if (!onScreen.some((row) => row.liveFinalRunId)) return false;
-  const runs = endedRuns(historyRows(history));
-  return onScreen.some((row) => isRecordedLiveFinal(row, runs));
+  if (!onScreen.some((row) => row.liveFinal)) return false;
+  const held = recordedEndings(historyRows(history));
+  return onScreen.some((row) => isRecordedLiveFinal(row, held));
 }
 
 /**
@@ -327,11 +343,11 @@ export function screenRows(onScreen: ChatMsg[], history: RoomHistory, without?: 
   const all = historyRows(history);
   const rows = without ? all.filter((row) => !without(row)) : all;
   // A live final goes only for a reply that is shown in its place
-  const runs = onScreen.some((row) => row.liveFinalRunId) ? endedRuns(rows) : new Set<string>();
+  const endings = onScreen.some((row) => row.liveFinal) ? recordedEndings(rows) : null;
   const local = onScreen.filter((row) => {
     const entry = rowEntryId(row);
     if (entry !== null) return !held.has(entry);
-    return !isRecordedLiveFinal(row, runs);
+    return !(endings && isRecordedLiveFinal(row, endings));
   });
   // A row never loses the images it showed because a read answers its entry without them
   return keepUnsentMessages(local, keepingShownImages(rows, onScreen));

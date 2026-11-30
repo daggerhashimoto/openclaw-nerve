@@ -196,10 +196,11 @@ export interface ChatMsg {
    */
   importedPromptCopy?: boolean;
   /**
-   * On a reply that came as its run's live final: the run's id. Once history holds that run's
-   * ending reply this row is a second copy of it, whatever its text or time say.
+   * On a reply that came as a run's live final (a chat final frame): the run the frame names, when it
+   * names one. Once history holds the reply that ended the run, or the current turn's recorded ending
+   * reply has this row's words, this row is a second copy of it.
    */
-  liveFinalRunId?: string;
+  liveFinal?: { runId?: string };
   /** Grouped tool calls: when set, this is a grouped tool bubble */
   toolGroup?: ToolGroupEntry[];
   /**

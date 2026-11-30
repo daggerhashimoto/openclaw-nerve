@@ -246,6 +246,32 @@ describe('ChatContext when coming back to a room mid-run', () => {
     await waitFor(() => expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs', 'Found it: the disk is full.']));
   });
 
+  it.each([[true, 'history first'], [false, 'the final first']])(
+    'shows the reply once when the final frame names another run and comes 85 s after the recorded reply (%s, %s)',
+    async (historyFirst) => {
+      const t = await setup(LINUS);
+      t.runGoing();
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+      const clientRun = (payload: Record<string, unknown>) => ({ ...t.chatFrame(payload), runId: 'client-run-9' });
+      const final = clientRun({ state: 'final', seq: 10, stopReason: 'stop', message: { role: 'assistant', content: [{ type: 'text', text: 'Found it: the disk is full.' }], timestamp: NOW + 90_000 } });
+
+      if (historyFirst) {
+        t.rooms[MAIN].history.push(reply);
+        t.emit('chat', final);
+      } else {
+        // The final reaches the screen first; the read it schedules finds the reply recorded
+        t.emit('chat', final);
+        await waitFor(() => expect(t.getChat().isGenerating).toBe(false));
+        t.rooms[MAIN].history.push(reply);
+      }
+      await waitFor(() => expect(t.getChat().isGenerating).toBe(false));
+      await t.settle();
+      await t.settle();
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Check the logs', 'Found it: the disk is full.']);
+    },
+  );
+
   it('a read just after the run ended does not bring it back while the gateway still lists it', async () => {
     const t = await setup(LINUS);
     t.runGoing();

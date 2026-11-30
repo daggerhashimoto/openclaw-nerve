@@ -292,7 +292,7 @@ describe('rows on screen', () => {
       html: text,
       rawText: text,
       timestamp: new Date(Number(all.at(-1)!.timestamp) + late),
-      liveFinalRunId: runId,
+      liveFinal: runId ? { runId } : {},
     });
     // run-2's reply is in the transcript; run-99's is not
     const late = final('run-2', 'The preview is up on port 3197.', 85_000);
@@ -307,6 +307,32 @@ describe('rows on screen', () => {
     expect(rows).not.toContain(reworded);
     expect(rows.at(-1)).toBe(unrecorded);
     expect(rows.filter((row) => row.rawText.startsWith('The preview is up on port 3197'))).toHaveLength(1);
+  });
+
+  it('drops a live final whose frame names another run, or none, when the current turn\'s recorded ending reply has its words', () => {
+    const history = startHistory(read(all), OPTIONS);
+    const final = (runId: string | undefined, text: string, late: number): ChatMsg => ({
+      msgId: `live-${runId}-${late}`,
+      role: 'assistant',
+      html: text,
+      rawText: text,
+      timestamp: new Date(Number(all.at(-1)!.timestamp) + late),
+      liveFinal: runId ? { runId } : {},
+    });
+    // The newest turn ends with "You are welcome." (run-7); an older one with "The preview is up on port 3197." (run-2)
+    const otherRun = final('client-run-9', 'You are welcome.', 85_000);
+    const noRun = final(undefined, 'You are  welcome.', 300_000);
+    const reworded = final('client-run-9', 'You are very welcome.', 500);
+    const olderTurn = final('client-run-9', 'The preview is up on port 3197.', 1_000);
+    expect(holdsRecordedLiveFinal([otherRun], history)).toBe(true);
+    expect(holdsRecordedLiveFinal([reworded], history)).toBe(false);
+
+    const rows = screenRows([otherRun, noRun, reworded, olderTurn], history);
+    expect(rows).not.toContain(otherRun);
+    expect(rows).not.toContain(noRun);
+    // Other words, or the words of an older turn's reply, are another reply
+    expect(rows).toContain(reworded);
+    expect(rows).toContain(olderTurn);
   });
 
   it('reads the entry a row was made from', () => {

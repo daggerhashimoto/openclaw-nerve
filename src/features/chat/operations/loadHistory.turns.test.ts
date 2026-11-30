@@ -396,7 +396,7 @@ describe('an embedded session', () => {
     expect(rowWith(rows, 'Revenue is up.').terminalRunId).toBe('run-a');
   });
 
-  it('does not take an assistant reply the gateway did not mark as the run\'s last for a final', () => {
+  it('does not take a post the run made along the way for the run\'s final reply, though it stays out of the narration rows', () => {
     const rows = processChatMessages([
       { role: 'user', content: 'Go', __openclaw: embedded('run-a') },
       { role: 'assistant', content: blocks([{ type: 'text', text: 'Posted an update.' }]), stopReason: 'stop', idempotencyKey: 'run-a:message-tool:abc', __openclaw: embedded('run-a', { idempotencyKey: 'run-a:message-tool:abc' }) },
@@ -404,9 +404,10 @@ describe('an embedded session', () => {
       { role: 'toolResult', toolCallId: 'c1', toolName: 'exec', content: blocks([{ type: 'text', text: 'ok' }]), __openclaw: embedded('run-a') },
     ]);
 
+    // A message tool post is written to the operator: never narration, but not the run's last reply either
     const update = rowWith(rows, 'Posted an update.');
     expect(update.terminalRunId).toBeUndefined();
-    expect(update.intermediate).toBe(true);
+    expect(update.intermediate).toBeFalsy();
   });
 });
 

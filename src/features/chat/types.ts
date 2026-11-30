@@ -177,7 +177,8 @@ export interface ChatMsg {
   intermediate?: boolean;
   /**
    * A message that arrived on its own: another agent's forwarded message, a subagent
-   * completion report, a cron result. It is never narration, whatever tool rows follow it.
+   * completion report, a cron result, or a post the agent sent the operator with the
+   * message tool. It is never narration, whatever tool rows follow it.
    */
   delivered?: boolean;
   /** Extracted chart data for inline rendering */

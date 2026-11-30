@@ -25,6 +25,7 @@ import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-blocks';
 import { extractImages } from '@/features/chat/extractImages';
 import { readRunReport } from './inFlightRun';
+import { withWholeRows } from './oversizedRows';
 import type { RunReport } from './inFlightRun';
 import type { MessageImage } from '@/features/chat/types';
 
@@ -60,24 +61,68 @@ function dedupeExtractedImages(images: Array<{ url: string; alt?: string }>): Ar
 const GATEWAY_CHAT_MEDIA_PREFIX = '/api/chat/media/outgoing/';
 
 /**
- * An image block that points at gateway-hosted media, as a displayable image. The gateway path
- * needs the gateway token, so the browser loads it through Nerve's /api/chat-media proxy.
+ * A gateway-hosted image as a displayable image. The gateway path needs the gateway token,
+ * so the browser loads it through Nerve's /api/chat-media proxy.
  */
-function gatewayMediaImage(block: ContentBlock): { url: string; alt?: string } | null {
-  const ref = [block.url, block.openUrl].find(
+function gatewayMediaImage(source: { url?: string; openUrl?: string }, alt: string): { url: string; alt?: string } | null {
+  const ref = [source.url, source.openUrl].find(
     (value): value is string => typeof value === 'string' && value.startsWith(GATEWAY_CHAT_MEDIA_PREFIX),
   );
   if (!ref) return null;
-  return { url: `/api/chat-media?path=${encodeURIComponent(ref)}`, alt: block.alt || 'Agent image' };
+  return { url: `/api/chat-media?path=${encodeURIComponent(ref)}`, alt };
 }
 
-/** Every gateway-hosted image in a message's content blocks. */
-function extractGatewayMediaImages(content: ContentBlock[]): Array<{ url: string; alt?: string }> {
-  return content.flatMap((block) => {
-    if (block.type !== 'image') return [];
-    const image = gatewayMediaImage(block);
-    return image ? [image] : [];
-  });
+/**
+ * An `attachment` block (a message tool post carries its files this way) as an image, when the
+ * file is one. Other files (the real ones seen are HTML documents) have no inline view here.
+ */
+function attachmentImage(block: ContentBlock): { url: string; alt?: string } | null {
+  const attachment = block.type === 'attachment' ? block.attachment : undefined;
+  if (!attachment) return null;
+  const mime = attachment.mimeType?.toLowerCase();
+  const isImage = mime ? mime.startsWith('image/') && mime !== 'image/svg+xml' : attachment.kind === 'image';
+  return isImage ? gatewayMediaImage(attachment, attachment.label || 'Agent image') : null;
+}
+
+/**
+ * The images a message's content blocks point at, in block order:
+ * - gateway-hosted media, from an image block or an image attachment;
+ * - an image chat.history left out (`omitted`), which loads through /api/sessions/media. That
+ *   needs the session and the message's time, and takes the artifact id current OpenClaw gives it.
+ * Inline base64 images are read elsewhere (extractImageBlocks).
+ */
+function extractBlockImages(
+  content: ContentBlock[],
+  options: { sessionKey?: string; messageTimestampMs?: number },
+): Array<{ url: string; alt?: string }> {
+  const extracted: Array<{ url: string; alt?: string }> = [];
+  // Omitted images are looked up in the transcript, which needs the session and timestamp;
+  // gateway-hosted images carry their own path and render without either (live finals too).
+  const hasTimestamp = Number.isFinite(options.messageTimestampMs);
+  const timestampMs = options.messageTimestampMs as number;
+  let imageIndex = 0;
+  for (const block of content) {
+    const attached = attachmentImage(block);
+    if (attached) extracted.push(attached);
+    if (block.type !== 'image') continue;
+    const gatewayImage = gatewayMediaImage(block, block.alt || 'Agent image');
+    if (gatewayImage) {
+      extracted.push(gatewayImage);
+    } else if (block.omitted && hasTimestamp && options.sessionKey) {
+      const extension = imageExtensionFromMimeType(block.mimeType || block.source?.media_type);
+      // Current OpenClaw names the stored image with an artifact id the server downloads it by;
+      // older gateways leave the server to find it in the transcript by timestamp and index.
+      const artifactParam = typeof block.artifactId === 'string' && block.artifactId
+        ? `&artifactId=${encodeURIComponent(block.artifactId)}`
+        : '';
+      extracted.push({
+        url: `/api/sessions/media?sessionKey=${encodeURIComponent(options.sessionKey)}&timestamp=${timestampMs}&imageIndex=${imageIndex}${artifactParam}`,
+        alt: `message-${timestampMs}-image-${imageIndex}.${extension}`,
+      });
+    }
+    imageIndex += 1;
+  }
+  return extracted;
 }
 
 function extractLegacyMessageImages(
@@ -104,32 +149,7 @@ function extractLegacyMessageImages(
     });
   }
 
-  if (Array.isArray(message.content)) {
-    // Omitted images are looked up in the transcript, which needs the session and timestamp;
-    // gateway-hosted images carry their own path and render without either (live finals too).
-    const hasTimestamp = Number.isFinite(options.messageTimestampMs);
-    const timestampMs = options.messageTimestampMs as number;
-    let imageIndex = 0;
-    for (const block of message.content) {
-      if (block.type !== 'image') continue;
-      const gatewayImage = gatewayMediaImage(block);
-      if (gatewayImage) {
-        extracted.push(gatewayImage);
-      } else if (block.omitted && hasTimestamp && options.sessionKey) {
-        const extension = imageExtensionFromMimeType(block.mimeType || block.source?.media_type);
-        // Current OpenClaw names the stored image with an artifact id the server downloads it by;
-        // older gateways leave the server to find it in the transcript by timestamp and index.
-        const artifactParam = typeof block.artifactId === 'string' && block.artifactId
-          ? `&artifactId=${encodeURIComponent(block.artifactId)}`
-          : '';
-        extracted.push({
-          url: `/api/sessions/media?sessionKey=${encodeURIComponent(options.sessionKey)}&timestamp=${timestampMs}&imageIndex=${imageIndex}${artifactParam}`,
-          alt: `message-${timestampMs}-image-${imageIndex}.${extension}`,
-        });
-      }
-      imageIndex += 1;
-    }
-  }
+  if (Array.isArray(message.content)) extracted.push(...extractBlockImages(message.content, options));
 
   return extracted;
 }
@@ -751,9 +771,13 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
       }
       flushText(); // Final text block
 
-      // Attach any image content blocks to the result: inline data as images, gateway-hosted
-      // attachments (generated images) as extracted images loaded through the media proxy.
-      const gatewayImages = extractGatewayMediaImages(m.content as ContentBlock[]);
+      // Attach any image content blocks to the result: inline data as images; gateway-hosted media
+      // (generated images) and images chat.history left out as extracted images, which load through
+      // the media proxy and the session media route.
+      const gatewayImages = extractBlockImages(m.content as ContentBlock[], {
+        sessionKey: options.sessionKey,
+        messageTimestampMs: hasPersistedTimestamp ? timestamp.getTime() : undefined,
+      });
       if (contentImages.length > 0 || gatewayImages.length > 0) {
         // Find last assistant message to attach images to, or create one
         const lastAssistant = [...result].reverse().find(r => r.role === 'assistant' || r.role === m.role as ChatMsgRole);
@@ -1075,6 +1099,18 @@ function arrivesOnItsOwn(message: ChatMessage): boolean {
     || Boolean(message.openclawAutomation);
 }
 
+/**
+ * A message the agent sent to the operator along the way (the message tool's post, a
+ * generated image), which the gateway mirrors into the transcript as a delivery. It is
+ * written to the operator, not narration, though the run goes on with tools after it.
+ */
+function isDeliveryMirror(message: ChatMessage): boolean {
+  const key = message.idempotencyKey ?? message.__openclaw?.idempotencyKey;
+  return Boolean(message.openclawDeliveryMirror)
+    || message.model === 'delivery-mirror'
+    || Boolean(key?.includes(':message-tool:'));
+}
+
 /** An entry that begins agent work on its own, with no prompt of the operator's in front of it. */
 function startsWork(message: ChatMessage): boolean {
   return arrivesOnItsOwn(message) || Boolean(message.__openclaw?.continuation);
@@ -1298,9 +1334,13 @@ function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, terminalRunId: runId } : part));
 }
 
-/** A forwarded message, a completion report or a cron result is never narration of the run after it. */
+/**
+ * A forwarded message, a completion report, a cron result or an agent's post to the
+ * operator is never narration, whatever tool rows follow it. Only the first kind starts
+ * a turn (see startsWork): a post comes in the middle of its run.
+ */
 function withDelivered(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
-  if (source.role !== 'assistant' || !arrivesOnItsOwn(source)) return parts;
+  if (source.role !== 'assistant' || !(arrivesOnItsOwn(source) || isDeliveryMirror(source))) return parts;
   return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, delivered: true } : part));
 }
 
@@ -1343,7 +1383,8 @@ export async function loadChatHistory(params: {
   const { rpc, sessionKey, limit = 100, onLatestHeartbeat, onRunActive, onRunReport, onComplete } = params;
 
   const res = await rpc('chat.history', { sessionKey, limit }) as ChatHistoryResponse;
-  const msgs = res?.messages || [];
+  // A row the gateway cut short is read whole, so its text and images show
+  const msgs = await withWholeRows(rpc, sessionKey, res?.sessionId, res?.messages || []);
   // A reply can be cut short by the gateway's size budget, so its own word comes first
   onComplete?.(typeof res?.hasMore === 'boolean' ? !res.hasMore : msgs.length < limit);
   onLatestHeartbeat?.(latestHeartbeatAt(msgs));

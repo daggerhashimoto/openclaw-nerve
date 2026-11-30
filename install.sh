@@ -1066,7 +1066,7 @@ else
   # Into OpenClaw's shared skills directory, so every agent has them. A step of its
   # own, because a rerun with an existing .env never reaches the setup wizard.
   if ! npm run --silent skills:install; then
-    warn "Could not install the bundled agent skills — run: npm run skills:install"
+    warn "Could not install the bundled agent skills. Run: npm run skills:install"
   fi
 fi
 

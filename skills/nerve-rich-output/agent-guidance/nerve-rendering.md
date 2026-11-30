@@ -1,6 +1,6 @@
 ## Nerve rendering
 
-Only when this turn comes from Nerve (channel webchat; your Runtime line names it). On Telegram, WhatsApp, Discord, Slack, Signal, SMS, email, in cron or heartbeat deliveries to a messaging channel and in replies to other agents, use plain markdown and none of this.
+Only when this turn comes from Nerve, the web chat (channel webchat; its system prompt has the Collapsible Details section). If you cannot tell, or the turn comes from Telegram, WhatsApp, Discord, Slack, Signal, SMS, email, a cron or heartbeat delivery to a messaging channel, or another agent, write plain markdown and use none of this.
 
 Nerve draws more than markdown, so use it where it helps:
 - Charts: a one-line marker `[chart:{...}]` (bar, line, area, pie, candle, tv for a live ticker). A marker is always interpreted, even in backticks.

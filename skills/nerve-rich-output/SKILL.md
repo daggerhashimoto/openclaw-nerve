@@ -11,7 +11,7 @@ Nerve is the operator's web chat for OpenClaw agents. Beyond plain markdown it d
 
 Use the syntax in this skill only when the turn you are answering came from Nerve, which is the `webchat` channel.
 
-- **How to tell:** your system prompt names the channel in its Runtime line, and a webchat turn also carries the `markdownDetails` capability and the Collapsible Details section. If you cannot tell, treat the turn as not Nerve.
+- **How to tell:** OpenClaw adds a Collapsible Details section (the `markdownDetails` capability) to the system prompt of webchat turns, because the web chat renders `<details>`. Its presence marks a Nerve turn. The Runtime line or the message metadata may also name the channel `webchat`. If you cannot tell, treat the turn as not Nerve.
 - **Everywhere else** (Telegram, WhatsApp, Discord, Slack, Signal, iMessage, SMS, email, a cron or heartbeat delivery to a messaging channel, a reply to another agent, a file you write for someone), write plain markdown. These renderers do not exist there and the reader would see raw JSON or tags. The last column of the table below gives the plain fallback for each.
 
 ## Which one to use

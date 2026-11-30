@@ -1,0 +1,294 @@
+/**
+ * The invariant that loading history in pieces rests on: whatever is read, in whatever
+ * order and cut anywhere, the rows of the transcript held are the rows one read of the
+ * entries held gives. Checked at every cut point, with the shapes that make a turn
+ * depend on entries a boundary can cut away (see src/test/fixtures/historyTranscripts.ts).
+ */
+import { describe, it, expect } from 'vitest';
+import type { ChatMessage } from '@/types';
+import type { ChatMsg } from '@/features/chat/types';
+import { claudeCliTranscript, embeddedTranscript, mixedTranscript } from '@/test/fixtures/historyTranscripts';
+import { processChatMessages, transcriptRowId } from './loadHistory';
+import {
+  absorbTail,
+  hasEntryIds,
+  historyRows,
+  prependPage,
+  readChatHistory,
+  rowEntryId,
+  screenRows,
+  startHistory,
+} from './historyPaging';
+import type { ChatHistoryRead, RoomHistory } from './historyPaging';
+
+const OPTIONS = { sessionKey: 'agent:main:main' };
+
+/** Rows as a person sees them: ids that come from the transcript stay, generated ones do not matter. */
+function shape(rows: ChatMsg[]): unknown[] {
+  return rows.map((row) => ({ ...row, msgId: transcriptRowId(row) ?? '(generated)' }));
+}
+
+function read(raw: ChatMessage[], extra: Partial<ChatHistoryRead> = {}): ChatHistoryRead {
+  return {
+    raw,
+    complete: false,
+    olderCursor: 'cursor',
+    sessionId: 'session-1',
+    windowReset: false,
+    run: { active: null, run: null },
+    heartbeatAt: null,
+    ...extra,
+  };
+}
+
+const whole = (raw: ChatMessage[]) => shape(processChatMessages(raw, OPTIONS));
+const shown = (history: RoomHistory) => shape(historyRows(history));
+
+const TRANSCRIPTS: Array<[string, () => ChatMessage[]]> = [
+  ['a Claude CLI agent', claudeCliTranscript],
+  ['an embedded agent', embeddedTranscript],
+  ['both in one session', mixedTranscript],
+];
+
+describe.each(TRANSCRIPTS)('history of %s', (_name, build) => {
+  const all = build();
+  const cuts = Array.from({ length: all.length - 1 }, (_, i) => i + 1);
+
+  it('has entries with ids, and turns that need the invariant', () => {
+    expect(hasEntryIds(all)).toBe(true);
+    expect(processChatMessages(all, OPTIONS).length).toBeGreaterThan(10);
+  });
+
+  it('gives the rows of the whole transcript when an older page joins a tail, cut at every entry', () => {
+    for (const cut of cuts) {
+      const tail = startHistory(read(all.slice(cut)), OPTIONS);
+      expect(shown(tail), `tail from entry ${cut}`).toEqual(whole(all.slice(cut)));
+      const joined = prependPage(tail, { raw: all.slice(0, cut), olderCursor: null, sessionId: 'session-1' }, OPTIONS)!;
+      expect(shown(joined), `tail from entry ${cut}, then the page before it`).toEqual(whole(all));
+      expect(joined.start).toBe(true);
+    }
+  });
+
+  it('gives the rows of the whole transcript after two older pages, cut at every pair of entries', () => {
+    // Every pair for the short transcript; every third entry for the longer ones
+    const stride = all.length > 30 ? 3 : 1;
+    for (const second of cuts.filter((c) => c % stride === 0 || stride === 1)) {
+      for (let first = 1; first < second; first += stride) {
+        const tail = startHistory(read(all.slice(second)), OPTIONS);
+        const one = prependPage(tail, { raw: all.slice(first, second), olderCursor: 'c2', sessionId: 'session-1' }, OPTIONS)!;
+        expect(shown(one), `pages cut at ${first} and ${second}, after one page`).toEqual(whole(all.slice(first)));
+        const two = prependPage(one, { raw: all.slice(0, first), olderCursor: null, sessionId: 'session-1' }, OPTIONS)!;
+        expect(shown(two), `pages cut at ${first} and ${second}`).toEqual(whole(all));
+      }
+    }
+  });
+
+  it('gives the rows of the whole transcript when the pages are one entry each', () => {
+    let history = startHistory(read(all.slice(-1)), OPTIONS);
+    for (let i = all.length - 2; i >= 0; i--) {
+      history = prependPage(history, { raw: [all[i]], olderCursor: i > 0 ? `c${i}` : null, sessionId: 'session-1' }, OPTIONS)!;
+      expect(shown(history), `back to entry ${i}`).toEqual(whole(all.slice(i)));
+    }
+    expect(history.start).toBe(true);
+    expect(history.pages).toBe(all.length - 1);
+  });
+
+  it('gives the rows of the union when a narrower read and a wider one are united, in either order, cut at every entry', () => {
+    for (const cut of cuts) {
+      const part = read(all.slice(cut));
+      const full = read(all, { olderCursor: 'cursor-of-full' });
+      const partThenFull = absorbTail(startHistory(part, OPTIONS), full, OPTIONS).history;
+      expect(shown(partThenFull), `part from ${cut}, then the full read`).toEqual(whole(all));
+      const fullThenPart = absorbTail(startHistory(full, OPTIONS), part, OPTIONS).history;
+      expect(shown(fullThenPart), `the full read, then part from ${cut}`).toEqual(whole(all));
+    }
+  });
+
+  it('gives the rows of the union when two windows that overlap are united, in either order', () => {
+    for (const end of cuts) {
+      const start = Math.max(0, end - Math.ceil(all.length / 2));
+      const older = read(all.slice(0, end));
+      const newer = read(all.slice(start));
+      if (start >= end) continue;
+      const union = whole(all);
+      expect(shown(absorbTail(startHistory(older, OPTIONS), newer, OPTIONS).history), `[0,${end}) then [${start},end)`).toEqual(union);
+      expect(shown(absorbTail(startHistory(newer, OPTIONS), older, OPTIONS).history), `[${start},end) then [0,${end})`).toEqual(union);
+    }
+  });
+
+  it('gives the rows of the whole transcript for the two reads a room opens with, the second wider', () => {
+    for (const first of [3, 7, 12, 20]) {
+      if (first >= all.length) continue;
+      for (const second of [first + 1, first + 9, all.length]) {
+        const opened = startHistory(read(all.slice(-first)), OPTIONS);
+        const full = absorbTail(opened, read(all.slice(-Math.min(second, all.length)), { complete: second >= all.length }), OPTIONS).history;
+        expect(shown(full), `first ${first}, then ${second}`).toEqual(whole(all.slice(-Math.min(second, all.length))));
+      }
+    }
+  });
+
+  it('keeps the rows of turns an arriving read leaves as they are, the same objects', () => {
+    const cut = Math.floor(all.length / 2);
+    const tail = startHistory(read(all.slice(cut)), OPTIONS);
+    const joined = prependPage(tail, { raw: all.slice(0, cut), olderCursor: null, sessionId: 'session-1' }, OPTIONS)!;
+    const before = new Set(historyRows(tail));
+    const kept = historyRows(joined).filter((row) => before.has(row));
+    // Everything but the turn the page cut shows the rows the tail already had
+    expect(kept.length).toBeGreaterThanOrEqual(historyRows(tail).length - 8);
+    const again = absorbTail(joined, read(all.slice(cut)), OPTIONS).history;
+    expect(historyRows(again).every((row, i) => row === historyRows(joined)[i])).toBe(true);
+  });
+});
+
+describe('uniting a read with the transcript held', () => {
+  const all = claudeCliTranscript();
+
+  it('keeps entries newer than a stale read, and takes the newest copy of an entry the read holds', () => {
+    const held = startHistory(read(all), OPTIONS);
+    const stale = all.slice(5, 20).map((entry, i) => (i === 3 ? { ...entry, text: 'revised' } : entry)) as ChatMessage[];
+    const united = absorbTail(held, read(stale), OPTIONS).history;
+    expect(united.raw.map((entry) => entry.__openclaw?.id)).toEqual(all.map((entry) => entry.__openclaw?.id));
+    expect(united.raw[8]).toBe(stale[3]);
+  });
+
+  it('drops entries inside the read that the read no longer holds', () => {
+    const held = startHistory(read(all), OPTIONS);
+    const without = [...all.slice(10, 14), ...all.slice(15, 30)];
+    const united = absorbTail(held, read(without), OPTIONS).history;
+    expect(united.raw.map((entry) => entry.__openclaw?.id)).not.toContain(all[14].__openclaw?.id);
+    expect(united.raw).toHaveLength(all.length - 1);
+  });
+
+  it('starts over, and says older pages were dropped, when the read shares no entry with what is held', () => {
+    const held = prependPage(
+      startHistory(read(all.slice(30)), OPTIONS),
+      { raw: all.slice(10, 30), olderCursor: 'c-before', sessionId: 'session-1' },
+      OPTIONS,
+    )!;
+    expect(held.pages).toBe(1);
+    const elsewhere = read(all.slice(2, 8), { olderCursor: 'c-elsewhere' });
+    const result = absorbTail(held, elsewhere, OPTIONS);
+    expect(result.dropped).toBe(true);
+    expect(result.history.raw).toEqual(elsewhere.raw);
+    expect(result.history.cursor).toBe('c-elsewhere');
+    expect(result.history.pages).toBe(0);
+  });
+
+  it('starts over when the gateway names another conversation', () => {
+    const held = prependPage(
+      startHistory(read(all.slice(30)), OPTIONS),
+      { raw: all.slice(10, 30), olderCursor: 'c-before', sessionId: 'session-1' },
+      OPTIONS,
+    )!;
+    const result = absorbTail(held, read(all.slice(25), { sessionId: 'session-2' }), OPTIONS);
+    expect(result.dropped).toBe(true);
+    expect(result.history.raw).toHaveLength(all.length - 25);
+  });
+
+  it('does not say anything was dropped when no older page was loaded', () => {
+    const held = startHistory(read(all.slice(30)), OPTIONS);
+    const result = absorbTail(held, read(all.slice(2, 8)), OPTIONS);
+    expect(result.dropped).toBe(false);
+    expect(result.history.raw).toHaveLength(6);
+  });
+
+  it('keeps the cursor of the oldest page loaded when a tail read lands, and takes the read\'s when it reaches higher', () => {
+    const tail = startHistory(read(all.slice(30), { olderCursor: 'c-tail' }), OPTIONS);
+    const paged = prependPage(tail, { raw: all.slice(10, 30), olderCursor: 'c-page', sessionId: 'session-1' }, OPTIONS)!;
+    expect(absorbTail(paged, read(all.slice(35), { olderCursor: 'c-newer' }), OPTIONS).history.cursor).toBe('c-page');
+
+    const narrow = startHistory(read(all.slice(40), { olderCursor: 'c-40' }), OPTIONS);
+    expect(absorbTail(narrow, read(all.slice(25), { olderCursor: 'c-25' }), OPTIONS).history.cursor).toBe('c-25');
+    expect(absorbTail(narrow, read(all, { olderCursor: null, complete: true }), OPTIONS)).toMatchObject({
+      history: { cursor: null, start: true },
+    });
+  });
+
+  it('reads an empty page as no change, and joins the entries of a page only once', () => {
+    const tail = startHistory(read(all.slice(30)), OPTIONS);
+    expect(absorbTail(tail, read([]), OPTIONS).history).toBe(tail);
+    const joined = prependPage(tail, { raw: all.slice(10, 40), olderCursor: 'c', sessionId: null }, OPTIONS)!;
+    expect(joined.raw.map((entry) => entry.__openclaw?.id)).toEqual(all.slice(10).map((entry) => entry.__openclaw?.id));
+    const empty = prependPage(joined, { raw: [], olderCursor: 'c-more', sessionId: null }, OPTIONS)!;
+    expect(empty.raw).toBe(joined.raw);
+    expect(empty.cursor).toBe('c-more');
+    expect(empty.pages).toBe(joined.pages);
+  });
+
+  it('pages nothing for entries without ids', () => {
+    const noIds = all.slice(0, 5).map((entry) => ({ ...entry, __openclaw: undefined })) as ChatMessage[];
+    expect(startHistory(read(noIds), OPTIONS).cursor).toBeNull();
+    expect(prependPage(startHistory(read(all.slice(5)), OPTIONS), { raw: noIds, olderCursor: 'c', sessionId: null }, OPTIONS)).toBeNull();
+  });
+});
+
+describe('rows on screen', () => {
+  const all = claudeCliTranscript();
+
+  it('are the rows of the transcript held when nothing local is on screen', () => {
+    const history = startHistory(read(all), OPTIONS);
+    expect(shape(screenRows([], history))).toEqual(whole(all));
+  });
+
+  it('drop rows an earlier, narrower read made of entries held now, and keep rows only this screen holds', () => {
+    const part = startHistory(read(all.slice(12)), OPTIONS);
+    const onScreen = screenRows([], part);
+    const live: ChatMsg = {
+      msgId: 'live-1',
+      role: 'assistant',
+      html: 'late',
+      rawText: 'A reply history does not hold yet',
+      timestamp: new Date(Number(all[all.length - 1].timestamp) + 60_000),
+    };
+    const full = absorbTail(part, read(all), OPTIONS).history;
+    const rows = screenRows([...onScreen, live], full);
+    expect(shape(rows.slice(0, -1))).toEqual(whole(all));
+    expect(rows.at(-1)).toBe(live);
+    expect(new Set(rows.map((row) => row.msgId)).size).toBe(rows.length);
+  });
+
+  it('reads the entry a row was made from', () => {
+    const rows = processChatMessages(all, OPTIONS);
+    const ids = new Set(all.map((entry) => entry.__openclaw?.id));
+    for (const row of rows) expect(ids.has(rowEntryId(row) ?? '')).toBe(true);
+    expect(rowEntryId({ role: 'assistant', html: '', rawText: '', timestamp: new Date(), msgId: 'live-1' })).toBeNull();
+  });
+});
+
+describe('reading a page', () => {
+  const entries = claudeCliTranscript().slice(0, 4);
+
+  it('asks for the newest entries, or with a cursor for the page before them', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const rpc = async (_method: string, params: Record<string, unknown>) => {
+      calls.push(params);
+      return { messages: entries, olderCursor: 'history-page:abc', sessionId: 'sid', hasMore: true };
+    };
+    const tail = await readChatHistory({ rpc, sessionKey: 'k', limit: 100, maxBytes: 262_144 });
+    expect(calls[0]).toEqual({ sessionKey: 'k', limit: 100, maxBytes: 262_144 });
+    expect(tail).toMatchObject({ complete: false, olderCursor: 'history-page:abc', sessionId: 'sid', windowReset: false });
+    expect(tail.raw).toBe(entries);
+
+    await readChatHistory({ rpc, sessionKey: 'k', limit: 200, cursor: 'history-page:abc' });
+    expect(calls[1]).toEqual({ sessionKey: 'k', limit: 200, cursor: 'history-page:abc' });
+  });
+
+  it('knows a tail read holds the whole transcript by hasMore, or by fewer entries than asked for', async () => {
+    const answer = (res: object) => async () => res;
+    expect((await readChatHistory({ rpc: answer({ messages: entries, hasMore: false }), sessionKey: 'k', limit: 2 })).complete).toBe(true);
+    expect((await readChatHistory({ rpc: answer({ messages: entries, hasMore: true }), sessionKey: 'k', limit: 100 })).complete).toBe(false);
+    expect((await readChatHistory({ rpc: answer({ messages: entries }), sessionKey: 'k', limit: 100 })).complete).toBe(true);
+    expect((await readChatHistory({ rpc: answer({ messages: entries }), sessionKey: 'k', limit: 4 })).complete).toBe(false);
+  });
+
+  it('knows a cursor page reaches the start only by the cursor it lacks, and reads a window reset', async () => {
+    const answer = (res: object) => async () => res;
+    const more = await readChatHistory({ rpc: answer({ messages: [], olderCursor: 'c' }), sessionKey: 'k', limit: 200, cursor: 'x' });
+    expect(more).toMatchObject({ complete: false, olderCursor: 'c', raw: [] });
+    const start = await readChatHistory({ rpc: answer({ messages: entries }), sessionKey: 'k', limit: 200, cursor: 'x' });
+    expect(start).toMatchObject({ complete: true, olderCursor: null });
+    const reset = await readChatHistory({ rpc: answer({ messages: entries, windowReset: true, olderCursor: 'n' }), sessionKey: 'k', limit: 200, cursor: 'x' });
+    expect(reset.windowReset).toBe(true);
+    expect((await readChatHistory({ rpc: answer(null as unknown as object), sessionKey: 'k', limit: 2 })).raw).toEqual([]);
+  });
+});

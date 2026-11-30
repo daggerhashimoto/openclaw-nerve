@@ -105,7 +105,7 @@ function isLiveCopyOf(live: ChatMsg, recorded: ChatMsg): boolean {
  * row gives its images to one copy only. Carrying them over also makes the two rows look alike to the
  * matcher (see messageSignature), so a merge sees one row where it would see two.
  */
-function keepingShownImages(rows: ChatMsg[], shown: readonly ChatMsg[]): ChatMsg[] {
+export function keepingShownImages(rows: ChatMsg[], shown: readonly ChatMsg[]): ChatMsg[] {
   const withImages = shown.filter(hasImages);
   if (withImages.length === 0) return rows;
   const byId = new Map<string, ChatMsg>();

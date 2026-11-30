@@ -4,8 +4,8 @@
  *
  * Usage: npm run skills:install
  *
- * The directory follows OpenClaw's own rules: OPENCLAW_STATE_DIR, the directory
- * of OPENCLAW_CONFIG_PATH, then OPENCLAW_PROFILE, then ~/.openclaw. The installer
+ * The directory follows OpenClaw's own rules: OPENCLAW_STATE_DIR, then
+ * OPENCLAW_PROFILE, then ~/.openclaw (OPENCLAW_CONFIG_PATH does not move it). The installer
  * (install.sh), the setup wizard and the updater all run this. Exits 1 when a
  * skill could not be installed, which those callers report as a warning.
  */

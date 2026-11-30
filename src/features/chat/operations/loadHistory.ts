@@ -1210,17 +1210,23 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
 }
 
 /**
- * Run an arbitrary ChatMessage[] through the same transcript processing pipeline
- * used by chat.history:
- *
- * turns → filter → split → group → tag
- *
- * Each turn is processed on its own: otherwise the tool calls of a background
- * turn with a hidden prompt (heartbeat, wake event) would tag the previous
- * turn's final answer as intermediate.
+ * The turns of a raw history read, after the steps that look across entries: heartbeat
+ * calls are taken out, an imported copy of a prompt is dropped, a tool result moves to
+ * its call, a search call learns its query. A turn read from these is the same whatever
+ * is loaded before it, so a transcript read in pages is cut into the turns a read of the
+ * whole transcript gives (see historyPaging).
  */
-export function processChatMessages(messages: ChatMessage[], options: { sessionKey?: string } = {}): ChatMsg[] {
-  const tagged = splitIntoTurns(withSearchQueries(withPairedToolResults(withoutImportedPromptTwins(stripHeartbeatToolCalls(messages))))).flatMap((turn) => {
+export function prepareTurns(messages: ChatMessage[]): ChatMessage[][] {
+  return splitIntoTurns(withSearchQueries(withPairedToolResults(withoutImportedPromptTwins(stripHeartbeatToolCalls(messages)))));
+}
+
+/**
+ * The rows of each prepared turn. Each turn is processed on its own: otherwise the tool
+ * calls of a background turn with a hidden prompt (heartbeat, wake event) would tag the
+ * previous turn's final answer as intermediate.
+ */
+export function processTurns(turns: ChatMessage[][], options: { sessionKey?: string } = {}): ChatMsg[][] {
+  const rows = turns.map((turn) => {
     const chatMsgs: ChatMsg[] = turn
       .filter(filterMessage)
       .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message), message));
@@ -1228,10 +1234,22 @@ export function processChatMessages(messages: ChatMessage[], options: { sessionK
   });
 
   // Messages the gateway gave no id (older gateways) still need one for React keys.
-  for (const msg of tagged) {
-    if (!msg.msgId) msg.msgId = generateMsgId();
+  for (const turnRows of rows) {
+    for (const msg of turnRows) {
+      if (!msg.msgId) msg.msgId = generateMsgId();
+    }
   }
-  return tagged;
+  return rows;
+}
+
+/**
+ * Run an arbitrary ChatMessage[] through the same transcript processing pipeline
+ * used by chat.history:
+ *
+ * turns → filter → split → group → tag
+ */
+export function processChatMessages(messages: ChatMessage[], options: { sessionKey?: string } = {}): ChatMsg[] {
+  return processTurns(prepareTurns(messages), options).flat();
 }
 
 /**

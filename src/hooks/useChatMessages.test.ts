@@ -259,6 +259,20 @@ describe('mergeFinalMessages', () => {
       }
     });
 
+    it('gives the run id alone to the reply that ends the run, the last of the frame, and matches the others by their words', () => {
+      const existing = [
+        historyRow('user', 'Check the logs', 'e1', T),
+        runReply('Done.', 'e2', T + 1000, 'run-1'),
+      ];
+
+      const result = mergeFinalMessages(existing, [liveRow('I checked the logs.', T + 2000), liveRow('Done.', T + 2500)], 'run-1');
+
+      // "Done." is the recorded reply; the narration before it is a row of its own, not the recorded reply's copy
+      expect(texts(result).filter((text) => text === 'Done.')).toHaveLength(1);
+      expect(texts(result)).toContain('I checked the logs.');
+      expect(result.find((row) => row.rawText === 'Done.')?.msgId).toBe(existing[1].msgId);
+    });
+
     it('does not take a user row of a multi-message final for the recorded reply with the same words', () => {
       const existing = [
         historyRow('user', 'Say it', 'e1', T),

@@ -74,6 +74,8 @@ let scrollTop = 0;
 let rowKeys: string[] = [];
 /** Where the divider that says pages were dropped stands in the view */
 let dividerTop = 0;
+/** The panel is mounted but hidden (another view is on): it has no layout box */
+let hiddenPanel = false;
 
 const heightOf = (key: string) => heights.get(key) ?? ROW;
 const offsetOf = (key: string) => rowKeys.slice(0, rowKeys.indexOf(key)).reduce((sum, k) => sum + heightOf(k), 0);
@@ -83,6 +85,7 @@ beforeEach(() => {
   heights.clear();
   scrollTop = 0;
   dividerTop = 0;
+  hiddenPanel = false;
   resizeObservers.length = 0;
   intersections.length = 0;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0; });
@@ -91,6 +94,7 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
   Element.prototype.scrollIntoView = vi.fn();
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (hiddenPanel) return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) };
     if ((this as HTMLElement).dataset?.reloadedDivider !== undefined) {
       return { top: dividerTop, bottom: dividerTop + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: dividerTop, toJSON: () => ({}) };
     }
@@ -153,7 +157,7 @@ function panel({ messages, older = IDLE, hasMore = false, loadMore, onRetryOlder
 /** Give the scrolling list the viewport and the content of the model, with a scroll position clamped to them. */
 function layOut(list: HTMLElement) {
   Object.defineProperties(list, {
-    clientHeight: { configurable: true, get: () => VIEWPORT },
+    clientHeight: { configurable: true, get: () => (hiddenPanel ? 0 : VIEWPORT) },
     scrollHeight: { configurable: true, get: () => contentHeight() },
     scrollTop: {
       configurable: true,
@@ -271,6 +275,24 @@ describe('the count of unread messages', () => {
     // More older rows above, one more reply below
     view.rerender(panel({ messages: [...rows(0, 5).map((m) => ({ ...m, msgId: `${m.msgId}-older` })), ...rows(0, 33)], hasMore: true, loadMore: vi.fn(() => true) }));
     expect(button().getAttribute('aria-label')).toBe('Scroll to bottom, 3 unread messages');
+  });
+});
+
+describe('the reading position while the panel is hidden', () => {
+  it('is kept when older rows come in while another view hides the panel, and held once it shows again', () => {
+    const { view } = openAndScrollTo(700);
+    const reading = rowKeys[7];
+    const topBefore = offsetOf(reading) - scrollTop;
+
+    // The panel is hidden: it has no layout, and the browser forgets its scroll position
+    hiddenPanel = true;
+    scrollTop = 0;
+    view.rerender(panel({ messages: rows(0, 30), hasMore: true, loadMore: vi.fn(() => true) }));
+
+    // It shows again: the row that was being read stands where it did
+    hiddenPanel = false;
+    runResizeObservers();
+    expect(offsetOf(reading) - scrollTop).toBe(topBefore);
   });
 });
 

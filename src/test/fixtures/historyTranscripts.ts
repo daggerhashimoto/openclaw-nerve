@@ -237,27 +237,57 @@ const TOOL_CALL_TYPES = new Set(['toolcall', 'toolCall', 'tool_use']);
 /** A tool id of one copy of a transcript: another copy's calls and results never pair with it. */
 const inCopy = (id: unknown, prefix: string) => (typeof id === 'string' ? `${prefix}-${id}` : id);
 
-/** An entry with the ids of its tool calls, and of the results that answer them, namespaced. */
-function withToolIdsIn(row: ChatMessage, prefix: string): ChatMessage {
+/** A key of one copy: `k1:user` becomes `k1-c2:user`, `cli-assistant:run-1` becomes `cli-assistant:run-1-c2`. */
+const keyInCopy = (key: unknown, prefix: string) => {
+  if (typeof key !== 'string') return key;
+  return key.endsWith(':user') ? `${key.slice(0, -':user'.length)}-${prefix}:user` : `${key}-${prefix}`;
+};
+
+/**
+ * An entry for one copy of a transcript: its tool calls and the results that answer them have ids of their
+ * own, and each result's text names the call it answers (so a result that pairs with another copy's call shows),
+ * its run and its send key are the copy's too.
+ */
+function inCopyOf(row: ChatMessage, prefix: string): ChatMessage {
   const entry = row as unknown as Record<string, unknown>;
+  const meta = (entry.__openclaw ?? {}) as Record<string, unknown>;
   const content = Array.isArray(entry.content)
-    ? entry.content.map((block: Record<string, unknown>) => ({
-      ...block,
-      ...(TOOL_CALL_TYPES.has(String(block.type)) && block.id !== undefined ? { id: inCopy(block.id, prefix) } : {}),
-      ...(block.tool_use_id !== undefined ? { tool_use_id: inCopy(block.tool_use_id, prefix) } : {}),
-      ...(block.toolCallId !== undefined ? { toolCallId: inCopy(block.toolCallId, prefix) } : {}),
-    }))
+    ? entry.content.map((block: Record<string, unknown>) => {
+      const isCall = TOOL_CALL_TYPES.has(String(block.type)) && block.id !== undefined;
+      const callId = isCall ? inCopy(block.id, prefix) : inCopy(block.tool_use_id ?? block.toolCallId, prefix);
+      const answers = !isCall && callId !== undefined;
+      return {
+        ...block,
+        ...(isCall ? { id: callId, ...(block.arguments ? { arguments: { ...(block.arguments as object), callId } } : {}) } : {}),
+        ...(block.tool_use_id !== undefined ? { tool_use_id: callId } : {}),
+        ...(block.toolCallId !== undefined ? { toolCallId: callId } : {}),
+        ...(answers && Array.isArray(block.content)
+          ? { content: (block.content as Array<Record<string, unknown>>).map((part) => (part.type === 'text' && typeof part.text === 'string' ? { ...part, text: `${part.text} [${callId}]` } : part)) }
+          : {}),
+      };
+    })
     : entry.content;
-  return { ...entry, content, ...(entry.toolCallId !== undefined ? { toolCallId: inCopy(entry.toolCallId, prefix) } : {}) } as unknown as ChatMessage;
+  const answeredId = entry.toolCallId !== undefined ? inCopy(entry.toolCallId, prefix) : undefined;
+  return {
+    ...entry,
+    content: answeredId !== undefined && Array.isArray(content)
+      ? (content as Array<Record<string, unknown>>).map((part) => (part.type === 'text' && typeof part.text === 'string' ? { ...part, text: `${part.text} [${answeredId}]` } : part))
+      : content,
+    ...(answeredId !== undefined ? { toolCallId: answeredId } : {}),
+    ...(entry.idempotencyKey !== undefined ? { idempotencyKey: keyInCopy(entry.idempotencyKey, prefix) } : {}),
+    ...(entry.subagentCompletions ? { subagentCompletions: (entry.subagentCompletions as Array<Record<string, unknown>>).map((done) => ({ ...done, runId: inCopy(done.runId, prefix) })) } : {}),
+    __openclaw: {
+      ...meta,
+      id: `${prefix}-${meta.id}`,
+      ...(meta.runId !== undefined ? { runId: `${String(meta.runId)}-${prefix}` } : {}),
+      ...(meta.idempotencyKey !== undefined ? { idempotencyKey: keyInCopy(meta.idempotencyKey, prefix) } : {}),
+    },
+  } as unknown as ChatMessage;
 }
 
-/** The entries again, with ids and times that follow an earlier transcript, and tool call ids of their own. */
+/** The entries again, with ids and times that follow an earlier transcript, and tool calls, runs and keys of their own. */
 function laterEntries(rows: ChatMessage[], seconds: number, prefix: string): ChatMessage[] {
-  return rows.map((row) => ({
-    ...withToolIdsIn(row, prefix),
-    timestamp: Number(row.timestamp) + seconds * 1000,
-    __openclaw: { ...row.__openclaw, id: `${prefix}-${row.__openclaw?.id}` },
-  })) as ChatMessage[];
+  return rows.map((row) => ({ ...inCopyOf(row, prefix), timestamp: Number(row.timestamp) + seconds * 1000 })) as ChatMessage[];
 }
 
 /** A long conversation: the same turns repeated under new ids, as a room with thousands of entries holds them. */

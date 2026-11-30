@@ -239,11 +239,13 @@ export function absorbTail(
   const united = uniteEntries(held.raw, read.raw);
   if (!united) return fresh();
 
-  // The read reaches above what is held when it holds the first entry held and entries before it
+  // A read that begins where what is held begins, or above it (it holds the first entry held and entries
+  // before it), speaks for what is before the transcript: its cursor and its start are the transcript's now
   const heldIds = new Set(held.raw.map(entryId));
-  const reachesUp = !heldIds.has(entryId(read.raw[0])) && read.raw.some((message) => entryId(message) === entryId(held.raw[0]));
-  const cursor = reachesUp ? read.olderCursor : held.cursor;
-  const start = reachesUp ? read.complete : held.start || read.complete;
+  const atTop = entryId(read.raw[0]) === entryId(held.raw[0])
+    || (!heldIds.has(entryId(read.raw[0])) && read.raw.some((message) => entryId(message) === entryId(held.raw[0])));
+  const cursor = atTop ? read.olderCursor : held.cursor;
+  const start = atTop ? read.complete : held.start || read.complete;
   const sessionId = held.sessionId ?? read.sessionId;
   // A read that says nothing new leaves the transcript as it is: the same object
   if (

@@ -1,8 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { dirname } from 'node:path';
 
-const { spawnMock, ensureSpawnHelperExecutableMock } = vi.hoisted(() => ({
+const { spawnMock, ensureSpawnHelperExecutableMock, cli } = vi.hoisted(() => ({
   spawnMock: vi.fn(),
   ensureSpawnHelperExecutableMock: vi.fn(),
+  // Stand-ins for the lookups in lib/claude-cli.ts, which have their own tests. These keep
+  // the tests off the real ~/.claude.json and off whatever claude is installed on this machine.
+  cli: {
+    bin: '/fake/npm-global/bin/claude' as string | null,
+    loginShellBin: null as string | null,
+    override: null as string | null,
+    onboarded: true,
+    usageDir: '/fake/nerve-data/claude-usage',
+  },
 }));
 
 vi.mock('node-pty', () => ({
@@ -11,6 +21,15 @@ vi.mock('node-pty', () => ({
 
 vi.mock('../lib/pty-spawn-helper.js', () => ({
   ensureSpawnHelperExecutable: ensureSpawnHelperExecutableMock,
+}));
+
+vi.mock('../lib/claude-cli.js', () => ({
+  findClaudeBin: () => cli.bin,
+  findClaudeBinViaLoginShell: async () => cli.loginShellBin,
+  claudeBinOverride: () => cli.override,
+  hasCompletedOnboarding: () => cli.onboarded,
+  ensureClaudeUsageDir: () => cli.usageDir,
+  claudeUsageDir: () => cli.usageDir,
 }));
 
 import { getClaudeUsage, getTrustPromptKeys, stripAnsi } from './claude-usage.js';
@@ -63,6 +82,10 @@ describe('claude-usage', () => {
     vi.useFakeTimers();
     spawnMock.mockReset();
     ensureSpawnHelperExecutableMock.mockReset();
+    cli.bin = '/fake/npm-global/bin/claude';
+    cli.loginShellBin = null;
+    cli.override = null;
+    cli.onboarded = true;
   });
 
   afterEach(() => {
@@ -275,7 +298,8 @@ describe('claude-usage', () => {
       expect(pty.writes).toEqual([]);
       expect(result).toEqual({
         available: false,
-        error: 'Timeout waiting for Claude to start',
+        reason: 'start-timeout',
+        error: 'Claude Code did not reach its prompt within 10 seconds.',
       });
     });
 
@@ -413,6 +437,123 @@ describe('claude-usage', () => {
 
       expect(pty.writes).toEqual(['\x1b[B', '\r', '/usage\r', '\r']);
       expect(result.available).toBe(true);
+    });
+  });
+
+  describe('getClaudeUsage without starting a CLI', () => {
+    it('reports a missing CLI at once, naming CLAUDE_BIN, and spawns nothing', async () => {
+      cli.bin = null;
+      const result = await getClaudeUsage();
+      expect(result).toMatchObject({ available: false, reason: 'not-installed' });
+      expect(result.error).toMatch(/CLAUDE_BIN/);
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    it('asks the login shell when the usual places have no CLI', async () => {
+      cli.bin = null;
+      cli.loginShellBin = '/home/ops/.nvm/versions/node/v22.0.0/bin/claude';
+      const pty = createFakePty((data, self) => {
+        if (data === '/usage\r') self.emit(SAMPLE_USAGE_OUTPUT);
+      });
+      const promise = getClaudeUsage();
+      await vi.advanceTimersByTimeAsync(0);
+      pty.emit('❯ Try "refactor <filepath>"');
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await promise;
+
+      expect(spawnMock.mock.calls[0][0]).toBe('/home/ops/.nvm/versions/node/v22.0.0/bin/claude');
+      expect(result.available).toBe(true);
+    });
+
+    it('does not search past a CLAUDE_BIN that points nowhere', async () => {
+      cli.bin = null;
+      cli.override = '/opt/missing/claude';
+      cli.loginShellBin = '/should/not/be/used';
+      const result = await getClaudeUsage();
+      expect(result).toMatchObject({ available: false, reason: 'not-installed' });
+      expect(result.error).toContain('/opt/missing/claude');
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    it('does not start a CLI that has never finished its first-run setup', async () => {
+      cli.onboarded = false;
+      const result = await getClaudeUsage();
+      expect(result).toMatchObject({ available: false, reason: 'first-run' });
+      expect(result.error).toMatch(/first-run setup/);
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getClaudeUsage spawn', () => {
+    it('runs in Nerve\'s private folder, never /tmp, with the CLI and Node folders on PATH', async () => {
+      const pty = createFakePty((data, self) => {
+        if (data === '/usage\r') self.emit(SAMPLE_USAGE_OUTPUT);
+      });
+      const originalPath = process.env.PATH;
+      process.env.PATH = '/usr/bin:/bin';
+      try {
+        const promise = getClaudeUsage();
+        pty.emit('❯ ');
+        await vi.advanceTimersByTimeAsync(5_000);
+        await promise;
+      } finally {
+        process.env.PATH = originalPath;
+      }
+
+      const [bin, args, options] = spawnMock.mock.calls[0];
+      expect(bin).toBe('/fake/npm-global/bin/claude');
+      expect(args).toEqual([]);
+      expect(options.cwd).toBe('/fake/nerve-data/claude-usage');
+      expect(options.cwd).not.toMatch(/^\/(private\/)?(var\/)?tmp/);
+      const pathParts = options.env.PATH.split(':');
+      expect(pathParts[0]).toBe('/fake/npm-global/bin');
+      expect(pathParts).toContain(dirname(process.execPath));
+      expect(pathParts).toContain('/usr/bin');
+    });
+  });
+
+  describe('getClaudeUsage screens that mean the CLI is not ready', () => {
+    it('stops on the first-run theme picker instead of mistaking its cursor for the prompt', async () => {
+      const pty = createFakePty();
+      const promise = getClaudeUsage();
+      pty.emit(
+        [
+          "Welcome to Claude Code. Let's get started.",
+          'Choose the text style that looks best with your terminal',
+          '❯ 1. Dark mode',
+          '  2. Light mode',
+        ].join('\n'),
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = await promise;
+
+      expect(pty.writes).toEqual([]);
+      expect(result).toMatchObject({ available: false, reason: 'first-run' });
+      expect(pty.kill).toHaveBeenCalledOnce();
+    });
+
+    it('reports a CLI that is not signed in', async () => {
+      const pty = createFakePty();
+      const promise = getClaudeUsage();
+      pty.emit('Select login method:\n❯ 1. Claude account with subscription\n  2. Anthropic Console account');
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = await promise;
+
+      expect(pty.writes).toEqual([]);
+      expect(result).toMatchObject({ available: false, reason: 'not-signed-in' });
+    });
+
+    it('says plan limits need a full login when /usage shows only the command menu', async () => {
+      const pty = createFakePty((data, self) => {
+        if (data === '/usage\r') self.emit('/usage  Show plan usage limits\n/cost   Show session cost');
+      });
+      const promise = getClaudeUsage();
+      pty.emit('❯ Try "refactor <filepath>"');
+      await vi.advanceTimersByTimeAsync(20_000);
+      const result = await promise;
+
+      expect(result).toMatchObject({ available: false, reason: 'no-data' });
+      expect(result.error).toMatch(/full Claude login/);
     });
   });
 });

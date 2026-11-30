@@ -78,11 +78,32 @@ function isExactMatch(existingRow: ChatMsg, recoveredRow: ChatMsg): boolean {
 
 const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
 
+/** How far apart a live reply and history's copy of it may be in time (the live final comes stamped when it arrived). */
+const SAME_REPLY_WINDOW_MS = 60_000;
+
+function comparableText(row: ChatMsg): string {
+  return (row.rawText || '').trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Whether `live`, a reply on screen that has no transcript id (a chat final), is the reply
+ * history recorded as `recorded`: the same words close in time, or the same run's last reply.
+ */
+function isLiveCopyOf(live: ChatMsg, recorded: ChatMsg): boolean {
+  if (live.terminalRunId && live.terminalRunId === recorded.terminalRunId) return true;
+  const text = comparableText(live);
+  return text !== '' && text === comparableText(recorded)
+    && Math.abs(live.timestamp.getTime() - recorded.timestamp.getTime()) < SAME_REPLY_WINDOW_MS;
+}
+
 /**
  * History's copy of each row already on screen, with the images the screen's copy has when history's
  * has none. A read can answer a message without them (an entry cut down to a placeholder, images the
  * gateway left out), and a row never loses its images that way. A prompt sent from here and history's
- * record of it count as one row, so a prompt's local preview carries over to the recorded copy.
+ * record of it count as one row, so a prompt's local preview carries over to the recorded copy, and so
+ * do a live reply (a chat final has no transcript id) and the reply history recorded for it: each live
+ * row gives its images to one copy only. Carrying them over also makes the two rows look alike to the
+ * matcher (see messageSignature), so a merge sees one row where it would see two.
  */
 function keepingShownImages(rows: ChatMsg[], shown: readonly ChatMsg[]): ChatMsg[] {
   const withImages = shown.filter(hasImages);
@@ -92,10 +113,19 @@ function keepingShownImages(rows: ChatMsg[], shown: readonly ChatMsg[]): ChatMsg
     const id = transcriptRowId(row);
     if (id) byId.set(id, row);
   }
+  const liveReplies = withImages.filter((row) => row.role === 'assistant' && transcriptRowId(row) === null);
+  const claimed = new Set<ChatMsg>();
   return rows.map((row) => {
     if (hasImages(row)) return row;
     const id = transcriptRowId(row);
-    const before = (id ? byId.get(id) : undefined) ?? withImages.find((prompt) => recordsPrompt(row, prompt));
+    let before = (id ? byId.get(id) : undefined) ?? withImages.find((prompt) => recordsPrompt(row, prompt));
+    if (!before && id && row.role === 'assistant') {
+      // The nearest unclaimed live reply that is this reply
+      before = liveReplies
+        .filter((live) => !claimed.has(live) && isLiveCopyOf(live, row))
+        .sort((a, b) => Math.abs(a.timestamp.getTime() - row.timestamp.getTime()) - Math.abs(b.timestamp.getTime() - row.timestamp.getTime()))[0];
+      if (before) claimed.add(before);
+    }
     if (!before) return row;
     return {
       ...row,

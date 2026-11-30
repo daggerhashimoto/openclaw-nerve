@@ -139,3 +139,70 @@ describe('a recovery read while a run is streaming', () => {
     expect(withoutStreamedReplies(post, [], streamed)).toHaveLength(1);
   });
 });
+
+describe('a live reply and history\'s copy of it', () => {
+  // The live final has no transcript id; history's copy of the same reply has one, and no images
+  const liveReply = (text: string, ts: number): ChatMsg => ({
+    ...rows(withoutImage('tmp', text, ts))[0],
+    msgId: 'm-live-1',
+    extractedImages: [image],
+  });
+  const historyCopy = (id: string, text: string, ts: number) => rows(withoutImage(id, text, ts));
+
+  it('a full read keeps the live reply\'s images on history\'s copy, as one row', () => {
+    const shown = [...rows(prompt('u1', 'Make a sheet', T)), liveReply('Here it is.', T + 2000)];
+    const history = [...rows(prompt('u1', 'Make a sheet', T)), ...historyCopy('a1', 'Here it is.', T + 1000)];
+
+    const result = keepUnsentMessages(shown, history);
+
+    expect(texts(result)).toEqual(['Make a sheet', 'Here it is.']);
+    expect(result[1].extractedImages).toEqual([image]);
+    expect(result[1].msgId).toBe('h-a1-0');
+  });
+
+  it('a recovered tail that starts at the reply sees it as the row on screen, with its images', () => {
+    const shown = [...rows(prompt('u1', 'Make a sheet', T)), liveReply('Here it is.', T + 2000)];
+    const recovered = historyCopy('a1', 'Here it is.', T + 1000);
+
+    const result = mergeRecoveredTail(shown, recovered);
+
+    // The overlap path takes history's copy and the reply on screen for one row, and keeps the one on screen
+    expect(texts(result)).toEqual(['Make a sheet', 'Here it is.']);
+    expect(result[1].msgId).toBe('m-live-1');
+    expect(result[1].extractedImages).toEqual([image]);
+  });
+
+  it('a recovered tail replacing the screen keeps the images too', () => {
+    const shown = [liveReply('Here it is.', T + 2000)];
+    const recovered = [...historyCopy('a1', 'Here it is.', T + 1000), ...rows(prompt('u2', 'Thanks', T + 9000))];
+
+    const result = mergeRecoveredTail(shown, recovered);
+
+    expect(texts(result)).toEqual(['Here it is.', 'Thanks']);
+    expect(result[0].extractedImages).toEqual([image]);
+  });
+
+  it('gives the images to no other reply: other text, far in time, or already given to another copy', () => {
+    const shown = [liveReply('Here it is.', T + 2000)];
+    const history = [
+      ...historyCopy('a0', 'Something else.', T + 1000),
+      ...historyCopy('a-old', 'Here it is.', T - 10 * 60_000),
+      ...historyCopy('a1', 'Here it is.', T + 1000),
+      ...historyCopy('a2', 'Here it is.', T + 1500),
+    ];
+
+    const result = keepUnsentMessages(shown, history);
+
+    const withImages = result.filter((m) => m.extractedImages?.length).map((m) => m.msgId);
+    expect(withImages).toEqual(['h-a1-0']);
+  });
+
+  it('leaves a user row and a reply with no images of its own alone', () => {
+    const shown = [liveReply('Here it is.', T)];
+    const history = [...rows(prompt('u1', 'Here it is.', T + 500)), ...historyCopy('a1', 'Other.', T + 600)];
+
+    const result = keepUnsentMessages(shown, history);
+
+    expect(result.filter((m) => m.extractedImages?.length)).toHaveLength(0);
+  });
+});

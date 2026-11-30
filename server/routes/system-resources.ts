@@ -1,5 +1,5 @@
 /**
- * GET /api/system/resources — the host Nerve runs on: CPU, memory, disks,
+ * GET /api/system/resources: the host Nerve runs on: CPU, memory, disks,
  * network, processes and temperatures, plus a short history for sparklines.
  *
  * The route serves the signed-in operator's browser only. It sits behind the

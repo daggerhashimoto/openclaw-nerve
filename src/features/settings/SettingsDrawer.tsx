@@ -130,10 +130,14 @@ export function SettingsDrawer({
   // The status bar readout opens Settings on Connection, where the Host section is. Each new request moves
   // the tab once, so picking another tab afterwards still works.
   const [seenFocus, setSeenFocus] = useState<typeof focus>(null);
+  // The Host section scrolls into view for the request that opened it only, not each time Connection shows again.
+  const [hostScrollId, setHostScrollId] = useState<number | undefined>(undefined);
   if (open && focus && focus !== seenFocus) {
     setSeenFocus(focus);
+    setHostScrollId(focus.id);
     setActiveCategory('advanced');
   }
+  if (!open && hostScrollId !== undefined) setHostScrollId(undefined);
 
   // Persist the user's preferred category once connected.
   useEffect(() => {
@@ -232,7 +236,10 @@ export function SettingsDrawer({
                 role="tab"
                 aria-selected={isActive}
                 disabled={disabled}
-                onClick={() => setActiveCategory(category.key)}
+                onClick={() => {
+                  setActiveCategory(category.key);
+                  setHostScrollId(undefined);
+                }}
                 data-active={isActive}
                 className={`-mb-px flex min-h-11 items-center border-b-2 px-3 text-[0.867rem] transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:min-h-[var(--row-unit)] ${
                   isActive
@@ -292,7 +299,7 @@ export function SettingsDrawer({
               connectionState={connectionState}
               onGatewayRestart={onGatewayRestart}
               gatewayRestarting={gatewayRestarting}
-              hostScrollRequest={focus?.section === 'host' ? focus.id : undefined}
+              hostScrollRequest={hostScrollId}
             />
           )}
         </div>

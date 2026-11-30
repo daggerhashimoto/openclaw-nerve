@@ -1,5 +1,6 @@
 import type { ChatMsg } from '@/features/chat/types';
 import { transcriptRowId } from './loadHistory';
+import { TWIN_WINDOW_MS, normalizePromptText } from './cliImportedPrompt';
 
 function hashString(input: string): number {
   let hash = 0;
@@ -371,7 +372,36 @@ function restoreRowsAfterWindow(merged: ChatMsg[], previous: ChatMsg[], history:
  */
 export function keepUnsentMessages(previous: ChatMsg[], history: ChatMsg[]): ChatMsg[] {
   const kept = restoreUnsentPrompts(restoreRowsAfterWindow(history, previous, history), previous, 0);
-  return restoreLocalNotices(kept, previous);
+  return withoutRepeatedPromptCopies(restoreLocalNotices(kept, previous));
+}
+
+/**
+ * Drop the Claude CLI import's copy of a prompt once the transcript also holds the gateway's
+ * row of it. A read that begins between the two rows shows the copy alone (loadHistory keeps
+ * it, marked); another read then brings the gateway row, under another transcript id, so the
+ * merge cannot tell they are one prompt. The gateway's row is a user row with a send key and
+ * the same words, at most a few minutes from the copy; each answers one copy.
+ */
+function withoutRepeatedPromptCopies(rows: ChatMsg[]): ChatMsg[] {
+  if (!rows.some((row) => row.importedPromptCopy)) return rows;
+  const claimed = new Set<ChatMsg>();
+  const dropped = new Set<ChatMsg>();
+  for (const copy of rows) {
+    if (!copy.importedPromptCopy) continue;
+    const words = normalizePromptText(copy.rawText || '');
+    const twin = rows.find((row) => (
+      row.role === 'user'
+      && !row.importedPromptCopy
+      && Boolean(row.idempotencyKey)
+      && !claimed.has(row)
+      && Math.abs(row.timestamp.getTime() - copy.timestamp.getTime()) <= TWIN_WINDOW_MS
+      && normalizePromptText(row.rawText || '') === words
+    ));
+    if (!twin) continue;
+    claimed.add(twin);
+    dropped.add(copy);
+  }
+  return dropped.size === 0 ? rows : rows.filter((row) => !dropped.has(row));
 }
 
 /**
@@ -399,7 +429,7 @@ function restoreLocalNotices(merged: ChatMsg[], previous: readonly ChatMsg[]): C
  * unaffected prefix messages.
  */
 export function mergeRecoveredTail(existing: ChatMsg[], recovered: ChatMsg[]): ChatMsg[] {
-  return restoreLocalNotices(mergeTail(existing, recovered), existing);
+  return withoutRepeatedPromptCopies(restoreLocalNotices(mergeTail(existing, recovered), existing));
 }
 
 function mergeTail(existing: ChatMsg[], recovered: ChatMsg[]): ChatMsg[] {

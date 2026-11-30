@@ -26,7 +26,7 @@ import { extractText } from '@/utils/helpers';
  * follows within seconds; a prompt that queued behind a running turn reaches the
  * CLI later. OpenClaw's own merge allows the same.
  */
-const TWIN_WINDOW_MS = 5 * 60_000;
+export const TWIN_WINDOW_MS = 5 * 60_000;
 
 /** Where OpenClaw keeps the images it hands a CLI agent (the same test OpenClaw's importer makes). */
 function isCliImageCachePath(path: string): boolean {
@@ -107,7 +107,18 @@ function timeOf(message: ChatMessage): number | null {
   return null;
 }
 
-const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** A prompt's words for comparing two copies of it: runs of whitespace as one space. */
+export const normalizePromptText = (text: string) => text.replace(/\s+/g, ' ').trim();
+const normalize = normalizePromptText;
+
+/**
+ * An imported Claude CLI user row with no send key: the copy of a prompt the gateway also
+ * records (see the top of this file). Read on its own it cannot be told from a prompt typed
+ * in the CLI; the gateway's row is what shows it for a copy.
+ */
+export function isImportedPromptCopy(message: ChatMessage): boolean {
+  return message.role === 'user' && isClaudeCliImport(message) && !sendKeyOf(message);
+}
 
 /**
  * Drop the imported copy of a prompt the gateway's own row already holds. A copy
@@ -120,7 +131,7 @@ const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
  * of its own, so the turn it would have started is the gateway row's turn.
  */
 export function withoutImportedPromptTwins(messages: ChatMessage[]): ChatMessage[] {
-  const isCopy = (message: ChatMessage) => message.role === 'user' && isClaudeCliImport(message) && !sendKeyOf(message);
+  const isCopy = isImportedPromptCopy;
   if (!messages.some(isCopy)) return messages;
 
   const taken = new Set<number>();

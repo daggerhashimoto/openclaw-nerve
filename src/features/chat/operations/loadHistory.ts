@@ -25,7 +25,7 @@ import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-blocks';
 import { extractImages } from '@/features/chat/extractImages';
 import { readRunReport } from './inFlightRun';
-import { isClaudeCliImport, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
+import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
 import type { RunReport } from './inFlightRun';
 import type { MessageImage } from '@/features/chat/types';
 
@@ -857,6 +857,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
           ...(charts.length > 0 ? { charts } : {}),
           ...(isVoice && seg.role === 'user' ? { isVoice: true } : {}),
           ...(uploadAttachments && seg.role === 'user' ? { uploadAttachments } : {}),
+          ...(seg.role === 'user' && isImportedPromptCopy(m) ? { importedPromptCopy: true } : {}),
         };
       });
     }
@@ -897,6 +898,8 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
     ...(contentImages.length > 0 ? { images: contentImages } : {}),
     ...(uploadAttachments ? { uploadAttachments } : {}),
     ...(isVoice ? { isVoice: true } : {}),
+    // A copy that reached here had no gateway row in this read (see withoutImportedPromptTwins)
+    ...(isImportedPromptCopy(m) ? { importedPromptCopy: true } : {}),
     ...(sysNotif.match ? { isSystemNotification: true, systemLabel: sysNotif.label } : {}),
   }];
 }

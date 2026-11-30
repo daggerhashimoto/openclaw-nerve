@@ -175,6 +175,11 @@ export interface ChatMsg {
   toolError?: boolean;
   /** Intermediate assistant message (narration between tool calls, not the final answer) */
   intermediate?: boolean;
+  /**
+   * A message that arrived on its own: another agent's forwarded message, a subagent
+   * completion report, a cron result. It is never narration, whatever tool rows follow it.
+   */
+  delivered?: boolean;
   /** Extracted chart data for inline rendering */
   charts?: ChartData[];
   /** Extracted image URLs from agent messages (markdown, MEDIA:, bare URLs) */

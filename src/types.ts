@@ -220,8 +220,6 @@ export interface ChatMessage {
   openclawDeliveryMirror?: { kind?: string; final?: boolean };
   /** The model that wrote the entry; `delivery-mirror` on a delivery the gateway recorded. */
   model?: string;
-  /** On a row chat.history cut short or replaced with a placeholder: `chat.message.get` returns it whole. */
-  truncated?: boolean;
   /** Gateway transcript metadata (chat.history). */
   __openclaw?: {
     /** The same key as the message's own idempotencyKey, when the gateway copies it here. */
@@ -240,8 +238,12 @@ export interface ChatMessage {
     importedFrom?: string;
     /** On the first entry of a run the gateway woke itself (a subagent, an async exec). */
     continuation?: { source?: string };
-    /** Set where the gateway cut a row short or replaced it with a placeholder (the same flag may sit on the entry itself). */
+    /**
+     * Set where the gateway cut a row short, with the reason. Long tool rows carry it with `display-cap`
+     * and are otherwise ordinary; an oversized row is replaced with a placeholder (see oversizedRows).
+     */
     truncated?: boolean;
+    reason?: string;
   };
 }
 

@@ -471,3 +471,33 @@ function mergeTail(existing: ChatMsg[], recoveredRows: ChatMsg[]): ChatMsg[] {
   // that no longer matches, so keeping it could show it twice.
   return restoreUnsentPrompts(recovered, existing, 0);
 }
+
+/**
+ * The recovered rows without the replies the run's stream bubble is already showing:
+ * `streamed` is the text streamed so far. Rows that hold more than text always stay: thinking,
+ * tool rows, what the agent delivered (a post, an image) and anything with an image, which a
+ * text comparison cannot vouch for.
+ */
+export function withoutStreamedReplies(recovered: ChatMsg[], existing: readonly ChatMsg[], streamed: string): ChatMsg[] {
+  return recovered.filter((msg) => {
+    // Always keep non-assistant messages (user, system, etc.)
+    if (msg.role !== 'assistant') return true;
+    // Always keep thinking blocks
+    if (msg.isThinking) return true;
+    // Always keep tool groups / intermediate tool messages, deliveries and images
+    if (msg.toolGroup || msg.intermediate || msg.delivered || hasImages(msg)) return true;
+    const text = (msg.rawText || '').trim();
+    // A reply already in the transcript is not a duplicate of the stream
+    // bubble: the merge replaces the same row, while dropping it would
+    // remove it from the screen.
+    if (text && existing.some((row) => row.role === 'assistant'
+      && (row.rawText || '').trim() === text)) return true;
+    // Drop assistant text that duplicates the active stream buffer.
+    // Require minimum length to avoid suppressing short legitimate messages
+    // like "Yes." or "Done" that could be common substrings.
+    if (text.length >= 20 && streamed.includes(text)) return false;
+    // For short texts, require exact match with the buffer (normalized).
+    if (text && text.length < 20 && streamed.trim() === text) return false;
+    return true;
+  });
+}

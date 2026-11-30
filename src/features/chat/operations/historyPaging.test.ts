@@ -382,6 +382,46 @@ describe('rows on screen', () => {
     expect(streamedRowsOfRead(stack, readEntries, [reply], streamed)(reply)).toBe(false);
   });
 
+  it('matches a live final to a recorded reply by its words only within the live final\'s own turn', () => {
+    // The transcript ends at the first turn's reply ("The build box has 80G free on /srv."); the next prompt is
+    // on screen but not recorded yet, and the reply to it happens to have the same words
+    const history = startHistory(read(all.slice(0, 6)), OPTIONS);
+    const asTurn = screenRows([], history);
+    const prompt = (tempId: string): ChatMsg => ({ msgId: `local-${tempId}`, role: 'user', html: 'next', rawText: 'next', timestamp: new Date(Number(all[5].timestamp) + 5_000), tempId });
+    const final = (runId?: string): ChatMsg => ({
+      msgId: 'live-b',
+      role: 'assistant',
+      html: '',
+      rawText: 'The build box has 80G free on /srv.',
+      timestamp: new Date(Number(all[5].timestamp) + 60_000),
+      liveFinal: runId ? { runId } : {},
+    });
+
+    // Prompt B is on screen, not in the transcript: the final answers B, not A
+    for (const live of [final('client-run-9'), final()]) {
+      const rows = screenRows([...asTurn, prompt('k2'), live], history);
+      expect(rows).toContain(live);
+      expect(holdsRecordedLiveFinal([...asTurn, prompt('k2'), live], history)).toBe(false);
+    }
+    // Prompt A's own late final, with no prompt after it, is its copy
+    const late = final('client-run-9');
+    expect(screenRows([...asTurn, late], history)).not.toContain(late);
+    // The run the frame names is recorded: that is the same reply whatever the words
+    const exact = { ...final('run-1'), rawText: 'other words' };
+    expect(screenRows([...asTurn, prompt('k2'), exact], history)).not.toContain(exact);
+
+    // Prompt B recorded: its turn is the one that counts, and it has no reply yet
+    const next = startHistory(read([...all.slice(0, 6), {
+      role: 'user',
+      content: 'next',
+      timestamp: Number(all[5].timestamp) + 5_000,
+      idempotencyKey: 'k2:user',
+      __openclaw: { id: 'e-next', idempotencyKey: 'k2:user' },
+    } as unknown as ChatMessage]), OPTIONS);
+    const rowsNext = screenRows([...screenRows([], next), final('client-run-9')], next);
+    expect(rowsNext.at(-1)?.msgId).toBe('live-b');
+  });
+
   it('leaves one row, with the images of the live final, when the recorded copy of the reply has none', () => {
     const history = startHistory(read(all), OPTIONS);
     const image = { mimeType: 'image/png', content: 'AAAA', preview: 'data:image/png;base64,AAAA', name: 'image' };

@@ -133,6 +133,11 @@ interface LeftRoom {
 /** How long the search waits for a match's highlight to render (a lazy body) before it stops watching. */
 const SEARCH_MARK_WAIT_MS = 2000;
 
+/** What a row is known by across renders, or an empty string for a row with no id. */
+function rowKeyOf(msg: ChatMsg | undefined): string {
+  return msg?.msgId || msg?.tempId || '';
+}
+
 /** The key a row's open or folded state is kept under. */
 function collapseKeyOf(msg: ChatMsg | undefined, index: number): string | number {
   return msg?.msgId || msg?.tempId || index;
@@ -178,6 +183,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const [processingTime, setProcessingTime] = useState(0);
   const processingStart = useRef<number | null>(null);
   const prevMessageCount = useRef(0);
+  const prevNewestKey = useRef('');
   const sentinelRef = useRef<HTMLDivElement>(null);
   // The room on screen, as of the last commit
   const roomRef = useRef(roomKey);
@@ -267,6 +273,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       const last = left.lastKey === null ? -1 : rowsNow.findIndex((row) => (row.msgId || row.tempId) === left.lastKey);
       setUnreadCount(last >= 0 ? rowsNow.length - last - 1 : 0);
       prevMessageCount.current = rowsNow.length;
+      prevNewestKey.current = rowKeyOf(rowsNow[rowsNow.length - 1]);
     } else if (final) {
       leftAnchorRef.current = null;
     }
@@ -486,13 +493,19 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     return stop;
   }, [revealToken, matchIndex]);
 
-  // Track unread messages when scrolled up
+  // Track unread messages when scrolled up: the rows that came in after the newest one that was there.
+  // Older rows read above do not count, whatever their number.
   useEffect(() => {
-    if (!autoScroll && messages.length > prevMessageCount.current) {
-      setUnreadCount(prev => prev + (messages.length - prevMessageCount.current));
+    if (!autoScroll) {
+      const before = prevNewestKey.current;
+      const at = before ? messages.findIndex((m) => rowKeyOf(m) === before) : -1;
+      // When that row is gone (a live reply history has since recorded) the count is what the rows grew by
+      const added = at >= 0 ? messages.length - at - 1 : Math.max(0, messages.length - prevMessageCount.current);
+      if (added > 0) setUnreadCount(prev => prev + added);
     }
     prevMessageCount.current = messages.length;
-  }, [messages.length, autoScroll]);
+    prevNewestKey.current = rowKeyOf(messages[messages.length - 1]);
+  }, [messages, autoScroll]);
 
   // Processing timer: from the run's own start when it began before the room
   // opened, else from when it came on screen

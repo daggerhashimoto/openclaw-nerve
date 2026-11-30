@@ -109,6 +109,8 @@ export interface StagedRead {
     without?: (row: ChatMsg) => boolean;
     /** For entries with no ids, which a read cannot be united by: keep the rows on screen and merge into them */
     merge?: boolean;
+    /** Only if no read was put on screen since `readsApplied()` gave this count: a read that went out earlier is older */
+    after?: number;
   }) => ChatMsg[];
 }
 
@@ -177,7 +179,8 @@ function runTerminalCopy(msgs: ChatMsg[], live: ChatMsg, runId: string | undefin
  * how long ago it was recorded does not matter.
  */
 function isRecordedEndingReply(row: ChatMsg, live: ChatMsg): boolean {
-  return Boolean(row.terminalRunId)
+  return live.role === 'assistant'
+    && Boolean(row.terminalRunId)
     && Boolean(transcriptRowId(row))
     && row.role === 'assistant'
     && normalizeComparableText(row.rawText) === normalizeComparableText(live.rawText);
@@ -314,6 +317,10 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   const pageEpochRef = useRef<number | null>(null);
   // The gateway has answered with a cursor: it takes `maxBytes` too
   const cursorsRef = useRef(false);
+  // How many reads were put on screen, for a read that was out meanwhile to know it is older
+  const appliedReadsRef = useRef(0);
+  // The last read put on screen left rows out (a reply the live bubble shows)
+  const filteredRef = useRef(false);
   // The pages the last walk back through a cursor read, while no read of the room has used them
   const walkRef = useRef<{ room: string; epoch: number; read: ChatHistoryRead } | null>(null);
   // The last screen of each room left (or read by a hover), shown at once when it opens again
@@ -458,7 +465,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     }
     // The window can widen here (a room opened with a few rows gets its full read);
     // loading more starts from what is shown
-    visibleCountRef.current = Math.max(visibleCountRef.current, currentVisible);
+    // While rows are hidden above the window the count is what is shown, so loading more reveals them
+    // (rows taken away below the top make it smaller); with everything shown the wider count is kept
+    visibleCountRef.current = all.length > currentVisible ? currentVisible : Math.max(visibleCountRef.current, currentVisible);
     setHasMore(all.length > currentVisible || olderBeyond);
     setHidden(all.length > currentVisible);
     setMessages(all.slice(-currentVisible));
@@ -482,7 +491,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
       const fresh = processChatMessages(read.raw, { sessionKey: sk });
       return {
         rows: fresh,
-        apply: ({ resetVisible = false, merge = false } = {}) => {
+        apply: ({ resetVisible = false, merge = false, after } = {}) => {
+          if (after !== undefined && after !== appliedReadsRef.current) return allMessagesRef.current;
+          appliedReadsRef.current += 1;
           const onScreen = allMessagesRef.current;
           const rows = sk !== currentSessionRef.current
             ? fresh
@@ -497,12 +508,19 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     }
 
     const held = heldFor(sk);
+    // Nothing is held for the room to say another conversation is meant, and an empty read says nothing else: it changes nothing
+    if (!held && read.raw.length === 0) return { rows: [], apply: () => allMessagesRef.current };
     const { history, dropped, replaced } = absorbTail(held, read, { sessionKey: sk });
     return {
       rows: historyRows(history),
-      apply: ({ resetVisible = false, force = false, without } = {}) => {
+      apply: ({ resetVisible = false, force = false, without, after } = {}) => {
+        if (after !== undefined && after !== appliedReadsRef.current) return allMessagesRef.current;
         // A read that says nothing new changes nothing, unless a live final on screen is the copy of a reply it holds
-        if (history === held && !force && !holdsRecordedLiveFinal(allMessagesRef.current, history)) return allMessagesRef.current;
+        // ...and unless a display filter comes with it, or the last read had one (the rows it left out are due back)
+        const filtered = Boolean(without) || filteredRef.current;
+        if (history === held && !force && !filtered && !holdsRecordedLiveFinal(allMessagesRef.current, history)) return allMessagesRef.current;
+        filteredRef.current = Boolean(without);
+        appliedReadsRef.current += 1;
         // A page still out belongs to the transcript that was replaced
         if (replaced) heldEpochRef.current += 1;
         // What a walk read back is held now, or was left behind with the transcript it belonged to
@@ -660,6 +678,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   /** Read the older page again after it failed. */
   const retryOlder = useCallback(() => { void fetchOlderRef.current(true); }, []);
 
+  /** How many reads were put on screen so far (see `after` of a staged read). */
+  const readsApplied = useCallback(() => appliedReadsRef.current, []);
+
   /** The reader has seen that loaded pages were dropped. */
   const dismissReloaded = useCallback(() => {
     setOlder((prev) => (prev.reloaded ? { ...prev, reloaded: false } : prev));
@@ -675,6 +696,9 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
 
   /** Forget the transcript held for the room on screen (a reset: what it held is gone). */
   const discardHistory = useCallback(() => {
+    // A read that went out for the conversation that is gone must not bring it back, whichever way it lands
+    historyRequestRef.current += 1;
+    appliedReadsRef.current += 1;
     heldRef.current = null;
     heldEpochRef.current += 1;
     walkRef.current = null;
@@ -776,6 +800,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     loadMore,
     retryOlder,
     dismissReloaded,
+    readsApplied,
     getAllMessages,
     setAllMessages,
     discardHistory,
@@ -795,6 +820,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     loadMore,
     retryOlder,
     dismissReloaded,
+    readsApplied,
     getAllMessages,
     setAllMessages,
     discardHistory,

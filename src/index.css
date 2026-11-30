@@ -1450,7 +1450,8 @@ html[data-theme="light"] .nerve-horizon {
   max-width: 100%;
 }
 .msg-body > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl),
-.msg-body > .markdown-content > :is(p, ul, ol, blockquote, details, h1, h2, h3, h4, h5, h6, hr, dl) {
+.msg-body > .markdown-content > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl),
+.msg-body > .markdown-content > details > :is(summary, p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl) {
   max-width: var(--reading-measure);
 }
 .msg-body .markdown-content {

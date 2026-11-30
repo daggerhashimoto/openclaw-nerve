@@ -56,13 +56,15 @@ function linuxHost(extra: Record<string, string> = {}) {
   };
   const reads: string[] = [];
   const execs: string[] = [];
+  const read = (path: string): string => {
+    reads.push(path);
+    const text = files[path];
+    if (text === undefined) throw new Error(`ENOENT ${path}`);
+    return text;
+  };
   const deps: CollectorDeps = {
-    readFile: async (path) => {
-      reads.push(path);
-      const text = files[path];
-      if (text === undefined) throw new Error(`ENOENT ${path}`);
-      return text;
-    },
+    readFile: async (path) => read(path),
+    readFileSync: read,
     readdir: async (path) => {
       const names = dirs[path];
       if (!names) throw new Error(`ENOENT ${path}`);
@@ -186,6 +188,7 @@ describe('macOS collector', () => {
     const execs: string[] = [];
     const deps: CollectorDeps = {
       readFile: async () => { throw new Error('no /proc on a Mac'); },
+      readFileSync: () => { throw new Error('no /proc on a Mac'); },
       readdir: async () => { throw new Error('no /proc on a Mac'); },
       statfs: async () => { throw new Error('unused'); },
       exec: async (file, args) => {

@@ -89,6 +89,8 @@ export interface Collector {
 /** Everything a collector touches outside its own code, so a test can stand a host in. */
 export interface CollectorDeps {
   readFile(path: string): Promise<string>;
+  /** For the many tiny per-process reads, where an async read costs several times more CPU than the read itself. */
+  readFileSync(path: string): string;
   readdir(path: string): Promise<string[]>;
   statfs(path: string): Promise<StatfsLike>;
   exec(file: string, args: string[]): Promise<string>;
@@ -102,6 +104,7 @@ const MAX_TEMPERATURES = 6;
 
 export const realDeps: CollectorDeps = {
   readFile: (path) => fs.promises.readFile(path, 'utf8'),
+  readFileSync: (path) => fs.readFileSync(path, 'utf8'),
   readdir: (path) => fs.promises.readdir(path),
   statfs: (path) => fs.promises.statfs(path),
   exec: (file, args) => new Promise((resolve, reject) => {
@@ -301,16 +304,18 @@ export function createLinuxCollector(deps: CollectorDeps = realDeps): Collector 
       if (!entries) return null;
       pageSize ??= await getconf('PAGESIZE', 4096);
       ticksPerSecond ??= await getconf('CLK_TCK', 100);
-      const pids = entries.filter((name) => /^\d+$/.test(name));
       const out: ProcSample[] = [];
-      const BATCH = 64;
-      for (let i = 0; i < pids.length; i += BATCH) {
-        const texts = await Promise.all(pids.slice(i, i + BATCH).map((pid) => attempt(() => deps.readFile(`/proc/${pid}/stat`))));
-        for (const text of texts) {
-          const stat = text ? parsePidStat(text) : null;
-          // A kernel thread has no resident pages; leave it out of the lists.
-          if (stat && stat.rssPages > 0) out.push(procSampleFromPidStat(stat, ticksPerSecond, pageSize));
+      for (const name of entries) {
+        if (!/^\d+$/.test(name)) continue;
+        let text: string;
+        try {
+          text = deps.readFileSync(`/proc/${name}/stat`);
+        } catch {
+          continue; // the process ended since the listing
         }
+        const stat = parsePidStat(text);
+        // A kernel thread has no resident pages; leave it out of the lists.
+        if (stat && stat.rssPages > 0) out.push(procSampleFromPidStat(stat, ticksPerSecond, pageSize));
       }
       return out;
     },

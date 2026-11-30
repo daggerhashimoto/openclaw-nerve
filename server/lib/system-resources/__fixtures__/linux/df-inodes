@@ -1,0 +1,13 @@
+Filesystem       Inodes  IUsed    IFree IUse% Mounted on
+tmpfs            819200    877   818323    1% /run
+/dev/sda1      12418560 990764 11427796    8% /
+tmpfs           1493931      1  1493930    1% /dev/shm
+tmpfs           1048576  12149  1036427    2% /tmp
+/dev/sda13        65536    650    64886    1% /boot
+/dev/sda15            0      0        0     - /boot/efi
+none               1024      1     1023    1% /run/credentials/serial-getty@ttyS0.service
+none               1024      1     1023    1% /run/credentials/getty@tty1.service
+tmpfs            298786     63   298723    1% /run/user/1000
+none               1024      1     1023    1% /run/credentials/systemd-journald.service
+none               1024      1     1023    1% /run/credentials/systemd-resolved.service
+none               1024      1     1023    1% /run/credentials/systemd-networkd.service

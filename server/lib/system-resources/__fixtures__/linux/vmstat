@@ -1,0 +1,7 @@
+nr_free_pages 1173228
+pgpgin 3199147324
+pgpgout 333169951
+pswpin 2369133
+pswpout 4010178
+pgmajfault 2481076
+oom_kill 2

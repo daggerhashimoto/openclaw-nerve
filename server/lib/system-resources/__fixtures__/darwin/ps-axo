@@ -1,0 +1,7 @@
+    1  11:18.87  17696 /sbin/launchd
+   91   6:20.94  15424 /usr/libexec/logd
+  412 1234:56.78 812544 /Applications/Example App.app/Contents/MacOS/Example App
+  530   0:01.25  64128 /Users/someone/.nvm/versions/node/v22.22.3/bin/node
+  777  12:00.50 201232 /Applications/Example App.app/Contents/Frameworks/Example Helper (Renderer).app/Contents/MacOS/Example Helper (Renderer)
+  901   0:00.00      0 /usr/libexec/zombied
+ 4021   2:03:04.05 90112 openclaw-gateway

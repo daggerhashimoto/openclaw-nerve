@@ -226,6 +226,17 @@ describe('BarsBlock sources chip', () => {
     expect(onKeyDown).not.toHaveBeenCalled();
   });
 
+  it('claims Escape from the app\'s own shortcut only while the list is open', () => {
+    const { container } = render(<BarsBlock spec={SAMPLE} />);
+    const chip = screen.getByRole('button', { name: 'Power Brands +1' });
+
+    expect(container.querySelector('[data-owns-escape]')).toBeNull();
+    fireEvent.click(chip);
+    expect(chip.closest('[data-owns-escape]')).not.toBeNull();
+    fireEvent.click(chip);
+    expect(container.querySelector('[data-owns-escape]')).toBeNull();
+  });
+
   it('leaves Escape alone while the list is closed', () => {
     const onKeyDown = vi.fn();
     render(

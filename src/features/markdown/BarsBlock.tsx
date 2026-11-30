@@ -54,6 +54,9 @@ function BarsSources({
   return (
     <div
       className="markdown-bars-sources"
+      // While the list is open it owns Escape: the app's own Escape shortcut (which would stop a
+      // running reply) stands down for it, as for the other surfaces that mark themselves so.
+      data-owns-escape={open ? '' : undefined}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !open) return;
         // The chip's own list closes first; the key goes no further (search and dialogs listen for it too).

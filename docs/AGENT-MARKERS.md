@@ -465,7 +465,7 @@ Markdown works in here.
 ### Rules for agents
 
 - Put a blank line after the summary line and before `</details>`. A single line (`<details><summary>S</summary>text</details>`) and a block with no blank lines also work, but the blank-line form is the one with predictable markdown.
-- Only `<details>` (or `<details open>`), `<summary>` and the closing tags are read. A tag with any other attribute does not match, and every other HTML tag is shown as text. An unclosed `<details>` stays text.
+- Only `<details>` (or `<details open>`), `<summary>` and the closing tags are read. A tag with any other attribute does not match, and every other HTML tag is shown as text, including `<b>` or `<code>` inside the summary: write the summary as plain text or markdown. An unclosed `<details>` stays text.
 - Like math, a disclosure is built when the reply is finished; while it streams the tags show as text.
 
 ### Implementation

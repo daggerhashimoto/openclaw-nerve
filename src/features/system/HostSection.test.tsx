@@ -204,7 +204,7 @@ describe('HostSection', () => {
   it('keeps the previous numbers and says so when a read fails', () => {
     setState(fullSnapshot(), { error: true });
     render(<HostSection />);
-    expect(screen.getByText(/The last update failed/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('The last update failed. Showing the previous values.');
     expect(screen.getByRole('region', { name: 'CPU' })).toBeInTheDocument();
   });
 

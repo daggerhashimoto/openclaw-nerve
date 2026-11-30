@@ -309,7 +309,7 @@ export function HostSection({ scrollRequest }: HostSectionProps) {
       )}
       {snapshot && (
         <div className="pt-1">
-          {error && <p className="pb-1 text-[0.8rem] text-muted-foreground">The last update failed. Showing the previous values.</p>}
+          {error && <p role="status" className="pb-1 text-[0.8rem] text-muted-foreground">The last update failed. Showing the previous values.</p>}
           {snapshot.cpu && <CpuGroup cpu={snapshot.cpu} history={history} windowMs={windowMs} gapMs={gapMs} />}
           {snapshot.memory && <MemoryGroup memory={snapshot.memory} history={history} windowMs={windowMs} gapMs={gapMs} motion={motion} />}
           <DisksGroup snapshot={snapshot} motion={motion} />

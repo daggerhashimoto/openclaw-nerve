@@ -162,6 +162,9 @@ const NETWORK_FS = new Set([
   'beegfs', 'orangefs', 'panfs', 'davfs', 'webdav',
   'fuse.sshfs', 'fuse.rclone', 'fuse.s3fs', 'fuse.goofys', 'fuse.gcsfuse', 'fuse.davfs2', 'fuse.glusterfs',
   'fuse.ceph', 'fuse.ceph-fuse', 'fuse.nfs', 'fuse.smbnetfs', 'fuse.curlftpfs', 'fuse.mount-s3',
+  'fuse.juicefs', 'fuse.cephfs', 'fuse.s3ql', 'fuse.objectivefs', 'fuse.mfs', 'fuse.moosefs', 'fuse.lizardfs',
+  'fuse.weed', 'fuse.seaweedfs', 'fuse.alluxio-fuse', 'fuse.cvmfs2', 'fuse.blobfuse', 'fuse.blobfuse2',
+  'fuse.google-drive-ocamlfuse',
 ]);
 
 export function isNetworkFs(fsType: string): boolean {

@@ -11,6 +11,9 @@ import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
 import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinnedSessions';
 import { setAgentRoster } from '@/lib/agentColors';
 import { nextGranularState } from '@/features/sessions/statusUtils';
+import { seededRunStatus } from '@/features/sessions/runStatusSeed';
+import { QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
+import { isSessionLive } from '@/lib/paneState';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -24,6 +27,8 @@ import {
   getRootAgentId,
   getSessionAgentId,
   isPlaceholderIdentityName,
+  isCronSessionKey,
+  isCronRunSessionKey,
 } from '@/features/sessions/sessionKeys';
 
 const BUSY_STATES = new Set(['running', 'thinking', 'tool_use', 'delta', 'started']);
@@ -216,6 +221,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshStartedRef = useRef(0);
   const refreshLandedRef = useRef(0);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
+  // Statuses read from a run's snapshot rather than brought by a frame (see the seeding effect),
+  // the sessions read for this run, and a count bumped when the connection's statuses are dropped.
+  const seededKeysRef = useRef(new Set<string>());
+  const seedAskedRef = useRef(new Set<string>());
+  const seedEpochRef = useRef(0);
 
   // Derive busyState from agentStatus for backward compatibility. A failed run is over, not busy.
   const busyState = useMemo(() => {
@@ -578,6 +588,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // runStart: this event opens a run, so the session's tool-call count starts over.
   const setGranularStatus = useCallback((sessionKey: string, state: GranularAgentState, runStart = false) => {
     if (!sessionKey) return;
+    // A frame outranks the snapshot a status was seeded from.
+    seededKeysRef.current.delete(sessionKey);
     // Cancel any pending DONE→IDLE timeout for this session
     if (doneTimeoutsRef.current[sessionKey]) {
       clearTimeout(doneTimeoutsRef.current[sessionKey]);
@@ -1056,6 +1068,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // session snapshot decide until new events arrive.
   const wasConnectedRef = useRef(false);
   useEffect(() => {
+    // A seed read answering after the statuses are dropped would bring back the state they had.
+    seedEpochRef.current += 1;
+    seedAskedRef.current.clear();
+    seededKeysRef.current.clear();
     if (connectionState !== 'connected') return;
     if (wasConnectedRef.current) {
       for (const key of Object.keys(doneTimeoutsRef.current)) {
@@ -1066,6 +1082,51 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     wasConnectedRef.current = true;
   }, [connectionState]);
+
+  // A session the gateway lists as running but no frame has reached since the page loaded or the
+  // connection came back has no status, so its pane cannot say whether it thinks, writes or runs a
+  // tool until the next frame: a long call or a long think would sit still. Read its run once and
+  // start from the snapshot; any frame replaces that. Crons keep the plain live pane (their frames
+  // come under the run's own key), so they are not read.
+  useEffect(() => {
+    if (connectionState !== 'connected') return;
+    const running = new Set<string>();
+    for (const session of sessions) {
+      const key = getSessionKey(session);
+      if (key && !isCronSessionKey(key) && !isCronRunSessionKey(key) && isSessionLive(session)) running.add(key);
+    }
+    for (const key of seedAskedRef.current) {
+      if (!running.has(key)) seedAskedRef.current.delete(key);
+    }
+    // A seeded status whose run the gateway no longer lists as going: no frame came to end it.
+    const ended = [...seededKeysRef.current].filter((key) => !running.has(key));
+    if (ended.length > 0) {
+      for (const key of ended) seededKeysRef.current.delete(key);
+      setAgentStatus((prev) => {
+        if (!ended.some((key) => key in prev)) return prev;
+        const next = { ...prev };
+        for (const key of ended) delete next[key];
+        return next;
+      });
+    }
+    const epoch = seedEpochRef.current;
+    for (const key of running) {
+      if (agentStatus[key] || seedAskedRef.current.has(key)) continue;
+      seedAskedRef.current.add(key);
+      rpc('chat.history', { sessionKey: key, limit: QUIET_RUN_READ_ROWS })
+        .then((res) => {
+          if (!mountedRef.current || epoch !== seedEpochRef.current) return;
+          const seed = seededRunStatus(res as ChatHistoryResponse);
+          if (!seed || (seed.runId && heartbeatRuns.isHeartbeat(seed.runId)) || heartbeatRuns.running(key)) return;
+          setAgentStatus((prev) => {
+            if (prev[key]) return prev;
+            seededKeysRef.current.add(key);
+            return { ...prev, [key]: seed.status };
+          });
+        })
+        .catch(() => {});
+    }
+  }, [agentStatus, connectionState, heartbeatRuns, rpc, sessions]);
 
   // Poll sessions when connected (reduced to 30s - WebSocket events provide real-time updates)
   useEffect(() => {

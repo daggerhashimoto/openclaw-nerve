@@ -120,6 +120,8 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   tokenRangeRef.current = tokenRange;
 
   const setTokenRange = useCallback((range: TokenRange) => {
+    // The range on screen again: nothing changes, so the range effect would never refetch what is cleared here.
+    if (range === tokenRangeRef.current) return;
     setTokenRangeState(range);
     setTokenData(null); // Numbers for another range would read as this one's until the answer lands.
   }, []);

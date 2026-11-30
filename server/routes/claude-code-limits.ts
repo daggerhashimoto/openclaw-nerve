@@ -7,7 +7,8 @@
  * reset timestamps to epoch-ms so the frontend doesn't need to parse Claude's
  * human-readable time strings. The CLI result is cached via
  * {@link createCachedFetch} (5 min TTL, 30 s on a failure worth retrying); the
- * Gateway answer is cached for a minute in `gateway-usage`.
+ * Gateway answer is cached for a minute in `gateway-usage`. A Gateway that failed
+ * and a host with no CLI answer with the Gateway's error, not as "no source".
  * @module
  */
 
@@ -190,7 +191,14 @@ async function getClaudeCodeLimits(): Promise<ClaudeCodeLimitsResponse> {
       weekly_limit: legacyWindow(week),
     };
   }
-  return getCliLimitsCached();
+
+  const cli = await getCliLimitsCached();
+  // No CLI on this host hides the section, which would read as "no Claude source" when the Gateway is what failed.
+  // A Gateway that has no usage.status, or answered without Claude, is still no source.
+  if (cli.reason === 'no-source' && status.error && !status.unsupported) {
+    return { available: false, reason: 'error', error: `The Gateway could not report plan limits: ${status.error}` };
+  }
+  return cli;
 }
 
 // ── Route ────────────────────────────────────────────────────────────

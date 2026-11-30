@@ -52,7 +52,11 @@ export interface UploadPreparationMetadata {
 export interface FileUploadReference {
   kind: 'local_path';
   path: string;
-  uri: string;
+  /**
+   * The `file://` form of `path`. Not sent to the agent (see appendUploadManifest),
+   * so a prompt written since then has none; earlier ones in history do.
+   */
+  uri?: string;
 }
 
 export interface UploadAttachmentDescriptor {

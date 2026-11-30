@@ -19,12 +19,25 @@ export function applyVoiceTTSHint(text: string): string {
   return text + TTS_HINT;
 }
 
+/**
+ * A file reference as the agent reads it: the path, once. The `file://` URI of the
+ * same file is left out: an agent backend that attaches the images a prompt
+ * mentions (OpenClaw does, for a Claude CLI agent and an embedded one) finds a
+ * path and a URI as two references and attaches the image twice, at twice the
+ * tokens.
+ */
+function withoutFileUri(descriptor: UploadAttachmentDescriptor): UploadAttachmentDescriptor {
+  if (!descriptor.reference || descriptor.reference.uri === undefined) return descriptor;
+  const { kind, path } = descriptor.reference;
+  return { ...descriptor, reference: { kind, path } };
+}
+
 function sanitizeUploadDescriptor(
   descriptor: UploadAttachmentDescriptor,
   exposeInlineBase64ToAgent: boolean,
 ): UploadAttachmentDescriptor {
   if (descriptor.mode !== 'inline' || !descriptor.inline) {
-    return descriptor;
+    return withoutFileUri(descriptor);
   }
 
   const inline = {
@@ -33,10 +46,10 @@ function sanitizeUploadDescriptor(
     base64: exposeInlineBase64ToAgent ? descriptor.inline.base64 : '',
   };
 
-  return {
+  return withoutFileUri({
     ...descriptor,
     inline,
-  };
+  });
 }
 
 export function appendUploadManifest(

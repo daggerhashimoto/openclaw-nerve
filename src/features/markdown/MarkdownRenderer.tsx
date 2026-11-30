@@ -10,6 +10,8 @@ import { hljs } from '@/lib/highlight';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { escapeRegex } from '@/lib/constants';
 import { CodeBlockActions } from './CodeBlockActions';
+import { BarsBlock } from './BarsBlock';
+import { parseBarsSpec } from './barsSpec';
 import { FlowBlock } from './FlowBlock';
 import { parseFlowSpec } from './flowSpec';
 import { parseBeadLinkHref, type BeadLinkTarget } from '@/features/beads';
@@ -364,6 +366,11 @@ function hasFlowLanguageClass(className: string): boolean {
   return /(?:^|\s)language-flow(?:\s|$)/.test(className);
 }
 
+/** The same exact match for `bars`, so `bars-json` stays a code fence. */
+function hasBarsLanguageClass(className: string): boolean {
+  return /(?:^|\s)language-bars(?:\s|$)/.test(className);
+}
+
 function CodeBlock({ code, language, highlightedHtml }: {
   code: string;
   language: string;
@@ -388,6 +395,13 @@ function FlowFence({ code }: { code: string }) {
   const parsed = parseFlowSpec(code);
   if (!parsed.ok) return <CodeBlock code={code} language="flow" />;
   return <FlowBlock spec={parsed.spec} />;
+}
+
+/** A ```bars fence renders a bar list when its JSON is valid, otherwise a code block. */
+function BarsFence({ code, renderText }: { code: string; renderText: (text: string) => React.ReactNode }) {
+  const parsed = parseBarsSpec(code);
+  if (!parsed.ok) return <CodeBlock code={code} language="bars" />;
+  return <BarsBlock spec={parsed.spec} renderText={renderText} />;
 }
 
 /** Render markdown content with syntax highlighting, search highlighting, inline path refs, and in-doc anchors. */
@@ -504,16 +518,16 @@ export function MarkdownRenderer({
         void node;
         return <th {...props}>{processChildren(children, childOptions)}</th>;
       },
-      // FlowBlock is a figure, not a code plate. Drop react-markdown's outer
-      // <pre> only for flow fences so its padding/background cannot wrap the
-      // diagram; every other fence keeps the default <pre>.
+      // FlowBlock and BarsBlock are figures, not code plates. Drop react-markdown's
+      // outer <pre> only for flow and bars fences so its padding/background cannot
+      // wrap the figure; every other fence keeps the default <pre>.
       pre: ({ children, node, ...props }: PreProps) => {
         void node;
         const child = React.Children.toArray(children)[0];
         const childClassName = React.isValidElement<{ className?: string }>(child)
           ? child.props.className ?? ''
           : '';
-        if (hasFlowLanguageClass(childClassName)) {
+        if (hasFlowLanguageClass(childClassName) || hasBarsLanguageClass(childClassName)) {
           return <>{children}</>;
         }
         return <pre {...props}>{children}</pre>;
@@ -526,6 +540,10 @@ export function MarkdownRenderer({
 
         if (!inline && hasFlowLanguageClass(codeClassName || '')) {
           return <FlowFence code={codeString} />;
+        }
+
+        if (!inline && hasBarsLanguageClass(codeClassName || '')) {
+          return <BarsFence code={codeString} renderText={(text) => highlightText(text, childOptions.searchQuery ?? '')} />;
         }
 
         if (!inline && lang) {

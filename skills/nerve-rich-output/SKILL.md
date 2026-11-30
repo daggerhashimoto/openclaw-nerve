@@ -19,7 +19,8 @@ Use the syntax in this skill only when the turn you are answering came from Nerv
 | You want to show | Use in Nerve | Plain fallback elsewhere |
 |---|---|---|
 | Steps, a pipeline, a decision with branches | `flow` fence | Numbered list, branches spelled out |
-| A few categories compared by a number | `bar` chart marker | Table |
+| One number ranked or compared across 2 to 30 items | `bars` fence | Table, sorted, with the unit in the header |
+| Categories with several series each | `bar` chart marker | Table |
 | Parts of a whole | `pie` chart marker | Table with percentages |
 | A trend over time | `line` or `area` chart marker | Table of the key points, plus the change |
 | Price history (open, high, low, close) | `candle` chart marker | Table |
@@ -33,6 +34,53 @@ Use the syntax in this skill only when the turn you are answering came from Nerv
 | Code | Fenced block with a language | Same |
 
 One visual per idea. Say the point in a sentence first; the visual backs it up. For small data (up to about 5 values) a table is often better than a chart.
+
+## Bar list
+
+**Use for:** ranking or comparing one metric across 2 to 30 items (sodas by sugar, tools by price, services by latency). It reads like a leaderboard: label, value, and a bar under them. For several series per category, a trend over time or shares of a whole, use a chart marker instead.
+
+**Syntax:** a fenced block whose language is exactly `bars`, with a JSON object. `items` is required, everything else is optional.
+
+| Field | Meaning |
+|---|---|
+| `items` | 1 to 30 entries of `{ "label": "...", "value": 3.8 }`, plus an optional `"color"`. Labels up to 80 characters; values are numbers of at least 0, not strings. |
+| `title` | Caption above the list. |
+| `unit` | Suffix after every value (`g`, `ms`, `%`). Always give it when the number has one. |
+| `sort` | `desc`, `asc` or `none` (the default keeps your order). Use `desc` for a ranking. |
+| `max` | What a full bar stands for; defaults to the largest value. Set it when bars should be read against a fixed scale (100 for percentages). |
+| `decimals` | Decimals shown for every value, 0 to 4; defaults to the most precision you wrote, so `3.8` beside `3.65` shows `3.80`. |
+| `note` | A muted line under the list. |
+| `sources` | `[{ "title": "...", "url": "https://..." }]`, shown as a chip that opens the links. |
+
+**Rules:**
+- Label the unit, in `unit` or in the title.
+- Add a `note` when the figures are approximate, estimated or from different years.
+- Cite `sources` when the numbers came from the web or a document; use the page title and the real URL. Only `http` and `https` URLs are kept.
+- A `color` is `#RGB`, `#RRGGBB` or a token (`accent` for the warm highlight, `chart-1` to `chart-5`, `muted`). Use it to point at one or two items, such as the one the question is about; leave the rest neutral. Any other value is ignored.
+
+**Limits:**
+- Invalid JSON, a missing `items`, a value below 0 or not a number, a label over 80 characters or more than 30 items shows the plain code block. Unknown fields are ignored.
+- The list is drawn once the reply has finished; while it streams it shows as code.
+- Long labels are cut with an ellipsis on one line. Keep them short.
+
+**Example:**
+
+````
+```bars
+{
+  "title": "Sugar per 100 ml",
+  "unit": "g",
+  "sort": "desc",
+  "items": [
+    { "label": "Sprite", "value": 3.8 },
+    { "label": "Coca-Cola", "value": 3.65, "color": "#E41E2B" },
+    { "label": "Club soda", "value": 0 }
+  ],
+  "note": "Approximate industry figures, not official manufacturer specifications.",
+  "sources": [{ "title": "Power Brands", "url": "https://example.com/sugar" }]
+}
+```
+````
 
 ## Charts
 
@@ -63,6 +111,7 @@ Types and the data each needs:
 - The marker is always interpreted, even inside backticks or a code block. To show the syntax as text, break it (write `[chart :`).
 - 3 to 12 points read best. Keep labels short; they sit on the axis. The x axis is by position, not by date scale.
 - For a real market instrument prefer `tv`. Symbols and intervals are in `{baseDir}/references/charts.md`.
+- One metric ranked across items is a bar list, not a `bar` chart; the chart marker suits several series or a time axis.
 
 **Example:**
 

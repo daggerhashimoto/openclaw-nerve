@@ -8,6 +8,7 @@ The agent-facing reference, with the syntax, limits and a copy-paste example for
 |----------|------------|-----------|------------|---------|
 | Chart markers | `[chart:{...}]` | Browser | Chat replies | [Chart markers](#chart-markers) |
 | Flow diagrams | A ` ```flow ` fence with JSON | Markdown renderer | Anywhere markdown renders | [Flow diagrams](#flow-diagrams) |
+| Bar lists | A ` ```bars ` fence with JSON | Markdown renderer | Anywhere markdown renders | [Bar lists](#bar-lists) |
 | Math | `$...$`, `$$...$$`, `\(...\)`, `\[...\]` | Markdown renderer | Anywhere markdown renders | [Math](#math) |
 | Google Maps | A standalone `https://www.google.com/maps/embed?pb=...` link | Markdown renderer | Chat messages | [Google Maps embeds](#google-maps-embeds) |
 | Images | `![alt](path)`, `MEDIA: path`, a bare image URL, gateway attachments | Browser | Assistant chat messages | [Images](#images) |
@@ -29,7 +30,7 @@ Only the TTS, chart and Kanban renderers are markers that Nerve strips from the 
 Nerve injects nothing into the prompt except the voice hint for `[tts:...]`, so an agent only uses a renderer it has been taught. Two things teach it:
 
 1. **The `nerve-rich-output` skill.** `install.sh`, `npm run setup`, `npm run skills:install` and `npm run update` put it into `<OpenClaw state dir>/skills`, which every agent reads, together with `nerve-kanban`. Its description lists the cases (data, comparisons, processes, formulas, places, images, files), so an agent loads it when it presents one.
-2. **An always-on pointer, optional.** `skills/nerve-rich-output/agent-guidance/nerve-rendering.md` is a short file (15 lines, about 340 tokens) that says what renders in Nerve and points to the skill, with the webchat-only rule first. OpenClaw's Agent Guidance plugin adds it to the prompt of the agents you list. It is off by default; to turn it on, copy the file to a directory outside every agent workspace and add the plugin entry (add `agent-guidance` to `plugins.allow` too if you use that list), then `openclaw plugins reload agent-guidance`:
+2. **An always-on pointer, optional.** `skills/nerve-rich-output/agent-guidance/nerve-rendering.md` is a short file (16 lines, about 380 tokens) that says what renders in Nerve and points to the skill, with the webchat-only rule first. OpenClaw's Agent Guidance plugin adds it to the prompt of the agents you list. It is off by default; to turn it on, copy the file to a directory outside every agent workspace and add the plugin entry (add `agent-guidance` to `plugins.allow` too if you use that list), then `openclaw plugins reload agent-guidance`:
 
 ```json
 {
@@ -427,6 +428,24 @@ A fenced code block whose language is exactly `flow` holds a JSON object of node
 
 - **Parser and layout**: `src/features/markdown/flowSpec.ts`, `parseFlowSpec()`.
 - **Drawing**: `src/features/markdown/FlowBlock.tsx`, reached from the `code` component of `MarkdownRenderer.tsx` for the `flow` language class.
+
+---
+
+## Bar lists
+
+A fenced code block whose language is exactly `bars` renders a ranked list of labelled bars with values, optional per-item colours, a note and a source chip, at the fence's position in the reply. It is the form for one metric across 2 to 30 items (sorted comparisons, rankings); `[chart:{"type":"bar"}]` stays for grouped series and charts below the text. An invalid payload, or a `bars-json` fence, is shown as a code block. The field reference is `src/features/markdown/BARS_SPEC.md`, and the agent-facing copy is the "Bar list" section of the skill.
+
+### Rules for agents
+
+- Label the unit (`unit` or the title), add a `note` when figures are approximate, and cite `sources` (http or https URLs) when the data came from the web.
+- A `color` is `#RGB`, `#RRGGBB` or a theme token; anything else is ignored. Source URLs that are not http(s) are dropped.
+- Like flow and math, the list is drawn when the reply is final; while it streams the fence shows as code.
+
+### Implementation
+
+- **Parser**: `src/features/markdown/barsSpec.ts`, `parseBarsSpec()`; it keeps only validated colours and URLs, so nothing else reaches a `style` or `href`.
+- **Drawing**: `src/features/markdown/BarsBlock.tsx`, plain DOM styled by `.markdown-bars` in `src/index.css`, reached from the `code` component of `MarkdownRenderer.tsx` for the `bars` language class (which also drops the outer `<pre>`).
+- Tests: `barsSpec.test.ts` and `BarsBlock.test.tsx` (fills, colours, the source chip, hostile colours and URLs, inline placement, streaming, search).
 
 ---
 

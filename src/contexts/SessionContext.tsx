@@ -51,7 +51,7 @@ const IDENTITY_FILE_RETRY_MS = 60_000;
 // A refresh keeps a row's old object unless one of these differs, so every field the agents
 // column, the fleet pane and the session info panel read has to be here (run state included).
 const DIFFED_SESSION_FIELDS = [
-  'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'updatedAt',
+  'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'startedAt', 'updatedAt',
   'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'thinking', 'thinkingLevel', 'thinkingDefault',
   'label', 'displayName', 'channel', 'parentSessionKey', 'parentId', 'endedAt',
 ] as const satisfies readonly (keyof Session)[];
@@ -222,10 +222,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshLandedRef = useRef(0);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
   // Statuses read from a run's snapshot rather than brought by a frame (see the seeding effect),
-  // and the sessions read for the run they have going, each with the token of its read: an answer
-  // whose token is no longer the session's belongs to a run that ended or a connection that dropped.
+  // and the sessions read for the run they have going, each with the token of its read and what the
+  // list said of the run then: an answer whose token is no longer the session's belongs to a run that
+  // ended, a connection that dropped, or a list that has moved on (a queued run that started).
   const seededKeysRef = useRef(new Set<string>());
-  const seedAskedRef = useRef(new Map<string, number>());
+  const seedAskedRef = useRef(new Map<string, { token: number; listed: string }>());
   const seedTokenRef = useRef(0);
   // Bumped when a failed seed read may be asked again, so the seeding effect runs for it.
   const [seedRetries, setSeedRetries] = useState(0);
@@ -1106,10 +1107,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // come under the run's own key), so they are not read.
   useEffect(() => {
     if (connectionState !== 'connected') return;
-    const running = new Set<string>();
+    // Each running session with what the list says of its run: it is read again when that changes.
+    const running = new Map<string, string>();
     for (const session of sessions) {
       const key = getSessionKey(session);
-      if (key && !isCronSessionKey(key) && !isCronRunSessionKey(key) && isSessionLive(session)) running.add(key);
+      if (key && !isCronSessionKey(key) && !isCronRunSessionKey(key) && isSessionLive(session)) {
+        running.set(key, `${session.status ?? ''}|${session.startedAt ?? ''}`);
+      }
     }
     for (const key of seedAskedRef.current.keys()) {
       if (!running.has(key)) seedAskedRef.current.delete(key);
@@ -1125,11 +1129,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return next;
       });
     }
-    for (const key of running) {
-      if (agentStatus[key] || seedAskedRef.current.has(key)) continue;
+    for (const [key, listed] of running) {
+      if (agentStatus[key] || seedAskedRef.current.get(key)?.listed === listed) continue;
       const token = ++seedTokenRef.current;
-      seedAskedRef.current.set(key, token);
-      const current = () => mountedRef.current && seedAskedRef.current.get(key) === token;
+      seedAskedRef.current.set(key, { token, listed });
+      const current = () => mountedRef.current && seedAskedRef.current.get(key)?.token === token;
       rpc('chat.history', { sessionKey: key, limit: QUIET_RUN_READ_ROWS })
         .then((res) => {
           if (!current()) return;

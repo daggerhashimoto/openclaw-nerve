@@ -2370,6 +2370,35 @@ describe('SessionContext', () => {
       expect(screen.getByTestId('run')).toHaveTextContent('THINKING|-|0');
     });
 
+    it('reads a queued session again once the list shows its run started, and not on every refresh', async () => {
+      let reviewer: Record<string, unknown> = { status: 'queued', hasActiveRun: false };
+      rpcMock.mockImplementation(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: KEY, label: 'Reviewer', ...reviewer }] };
+        if (method === 'chat.history') return historyAnswer;
+        return {};
+      });
+      const listCalls = () => rpcMock.mock.calls.filter(([method]) => method === 'sessions.list').length;
+      historyAnswer = Promise.resolve({ messages: [], sessionInfo: { hasActiveRun: false } });
+      renderRun();
+      await waitFor(() => expect(historyCalls()).toEqual([KEY]));
+      expect(screen.getByTestId('run')).toHaveTextContent('NONE');
+
+      // The same queued listing again: no new read
+      let lists = listCalls();
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(listCalls()).toBeGreaterThan(lists));
+      await act(async () => { await Promise.resolve(); });
+      expect(historyCalls()).toEqual([KEY]);
+
+      // The run starts and no frame reaches the page: the changed listing reads it again
+      reviewer = { status: 'running', hasActiveRun: true, startedAt: T0 };
+      historyAnswer = Promise.resolve(snapshot);
+      lists = listCalls();
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));
+      expect(historyCalls()).toEqual([KEY, KEY]);
+    });
+
     it('drops a seeded status once the gateway lists the run over, when no frame came to end it', async () => {
       renderRun();
       await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));

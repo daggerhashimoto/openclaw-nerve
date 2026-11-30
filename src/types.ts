@@ -169,7 +169,7 @@ export type ChatMessageRole = 'user' | 'assistant' | 'tool' | 'toolResult' | 'sy
  */
 export type ContentBlockType =
   | 'text' | 'tool_use' | 'toolCall' | 'tool_result' | 'toolResult' | 'image' | 'thinking'
-  | 'toolcall' | 'tool_call' | 'tooluse' | 'toolresult' | 'tool_reference' | 'subagent_completion';
+  | 'toolcall' | 'tool_call' | 'tooluse' | 'toolresult' | 'tool_reference' | 'subagent_completion' | 'attachment';
 
 /** A subagent a session started, as the entry that reports it finished names it. */
 export interface SubagentCompletion {
@@ -228,6 +228,12 @@ export interface ChatMessage {
   };
   /** On a cron or other automation result mirrored into the session. */
   openclawAutomation?: { kind?: string; jobId?: string; runId?: string };
+  /** On a message the gateway mirrored into the transcript as a delivery (a message tool post). */
+  openclawDeliveryMirror?: { kind?: string; final?: boolean };
+  /** The model that wrote the entry; `delivery-mirror` on a delivery the gateway recorded. */
+  model?: string;
+  /** On a row chat.history cut short or replaced with a placeholder: `chat.message.get` returns it whole. */
+  truncated?: boolean;
   /** Gateway transcript metadata (chat.history). */
   __openclaw?: {
     /** The same key as the message's own idempotencyKey, when the gateway copies it here. */
@@ -253,6 +259,8 @@ export interface ChatMessage {
     seq?: number;
     /** On the first entry of a run the gateway woke itself (a subagent, an async exec). */
     continuation?: { source?: string };
+    /** Set where the gateway cut a row short or replaced it with a placeholder (the same flag may sit on the entry itself). */
+    truncated?: boolean;
   };
 }
 
@@ -277,6 +285,19 @@ export interface ContentBlock {
   tool_name?: string;
   arguments?: string | Record<string, unknown>;
   content?: string | ContentBlock[];
+  /** On an `attachment` block: a file the agent attached to a message (a message tool post). */
+  attachment?: {
+    /** `artifact_managed_media_*` for a file, `artifact_managed_image_*` for an image */
+    artifactId?: string;
+    /** Gateway path such as `/api/chat/media/outgoing/<sessionKey>/<id>/full` */
+    url?: string;
+    openUrl?: string;
+    /** `document`, `image`, ... */
+    kind?: string;
+    label?: string;
+    mimeType?: string;
+    sizeBytes?: number;
+  };
   /** Image content block fields (from gateway) */
   data?: string;       // base64 image data
   mimeType?: string;   // e.g. "image/jpeg"
@@ -399,6 +420,8 @@ export interface SessionsListResponse {
 /** Chat history RPC response */
 export interface ChatHistoryResponse {
   messages?: ChatMessage[];
+  /** The stored session the page was read from; `chat.message.get` takes it for a retained session. */
+  sessionId?: string;
   /** The session as the gateway saw it when it read the transcript (OpenClaw 2026.9+). */
   sessionInfo?: { hasActiveRun?: boolean };
   /** A run still in flight at that moment, when there is one. */

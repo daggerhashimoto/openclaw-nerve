@@ -1454,7 +1454,7 @@ If the transcript cannot be found, the endpoint returns 200 with `{ "ok": true, 
 
 ### `GET /api/sessions/media`
 
-Returns an image that chat history left out of a message. On current OpenClaw, `chat.history` puts an `artifactId` on each omitted image, and the server downloads the image from the gateway with `artifacts.download`. Without an `artifactId` (older OpenClaw), the server looks the session up in the main agent's `sessions.json`, opens its transcript, and returns the image block at the given index of the message with the given timestamp.
+Returns an image that chat history left out of a message. On current OpenClaw, `chat.history` puts an `artifactId` on each omitted image, and the server downloads the image from the gateway with `artifacts.download`. The gateway answers with the bytes (an image held in the transcript) or with a short-lived URL on its own origin (managed media), which the server then fetches without any gateway credential, accepting only images up to 12 MiB. Without an `artifactId` (older OpenClaw), the server looks the session up in the main agent's `sessions.json`, opens its transcript, and returns the image block at the given index of the message with the given timestamp.
 
 **Rate limit:** General (60/min)
 
@@ -1465,7 +1465,7 @@ Returns an image that chat history left out of a message. On current OpenClaw, `
 | `sessionKey` | `string` | Yes | Session key. Without `artifactId`, it must be present in `sessions.json` |
 | `timestamp` | `number` | Yes | `timestamp` of the transcript message |
 | `imageIndex` | `integer` | No | Zero-based index among the message's image blocks. Default `0` |
-| `artifactId` | `string` | No | The gateway's id for an omitted image: `artifact_transcript_image_` followed by base64url characters, at most 8192 characters. When present, the image is downloaded from the gateway and `sessions.json` is not read |
+| `artifactId` | `string` | No | The gateway's id for an omitted image: `artifact_transcript_image_` or `artifact_managed_image_` followed by base64url characters (a managed id ends in a UUID), at most 8192 characters. When present, the image is downloaded from the gateway and `sessions.json` is not read |
 
 **Response:** the raw image bytes, with `Content-Type` set to the recorded MIME type (lower-cased, parameters removed), `X-Content-Type-Options: nosniff`, `Content-Disposition: inline; filename="message-<timestamp>-image-<index>.<ext>"`. Only `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `image/avif` are served. The handler sets `Cache-Control: private, no-cache`; the API cache middleware preserves a route's non-public cache header, so clients receive that value and must revalidate protected media.
 

@@ -20,16 +20,22 @@ import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { spawnSubagent } from '../lib/subagent-spawn.js';
 import { normalizeAgentId } from '../lib/agent-workspace.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
-import { ALLOWED_IMAGE_TYPES } from './chat-media.js';
+import { ALLOWED_IMAGE_TYPES, gatewayOrigin } from './chat-media.js';
 
 const app = new Hono();
 const CRON_SESSION_RE = /^agent:[^:]+:cron:[^:]+(?::run:.+)?$/;
 
-/** The id current OpenClaw puts on an image block chat.history omitted: a prefix and a base64url reference. */
-const TRANSCRIPT_IMAGE_ARTIFACT_RE = /^artifact_transcript_image_[A-Za-z0-9_-]+$/;
+/**
+ * The id current OpenClaw puts on an image block chat.history omitted: a prefix and a reference.
+ * An image held in the transcript has `artifact_transcript_image_` and a base64url reference; an
+ * image the gateway stores as managed media has `artifact_managed_image_` and a UUID.
+ */
+const IMAGE_ARTIFACT_RE = /^artifact_(?:transcript|managed)_image_[A-Za-z0-9_-]+$/;
 /** The gateway refuses longer ids. */
 const MAX_ARTIFACT_ID_LENGTH = 8192;
 const ARTIFACT_DOWNLOAD_TIMEOUT_MS = 30_000;
+/** What the gateway's docs tell a client to accept of a downloaded image. */
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 /** Gateway errors that mean the image is gone, not that the gateway failed. */
 const ARTIFACT_MISSING_ERRORS = new Set([
   'artifact not found',
@@ -221,18 +227,77 @@ async function readImageBlockFromTranscript(
   });
 }
 
-/** An omitted image from current OpenClaw, by its artifact id; null when the gateway sends no inline bytes. */
+/** The body of a response, or null when it is longer than `limit` bytes. */
+async function readBodyUpTo(response: Response, limit: number): Promise<Buffer | null> {
+  const declared = Number(response.headers.get('Content-Length'));
+  if (Number.isFinite(declared) && declared > limit) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = response.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * An image the gateway holds as managed media: artifacts.download answers with a short-lived URL
+ * on the gateway's own origin, scoped to that one artifact and carrying its own ticket, so no
+ * gateway credential goes with the request. Null when the URL is somewhere else, the image is
+ * gone or it is too large.
+ */
+async function fetchTicketedImage(url: string, artifactMimeType: string): Promise<SessionImage | null> {
+  let origin: string;
+  let target: URL;
+  try {
+    origin = gatewayOrigin();
+    target = new URL(url, origin);
+  } catch {
+    return null;
+  }
+  if (target.origin !== origin) return null;
+  const response = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(ARTIFACT_DOWNLOAD_TIMEOUT_MS) });
+  if (response.status === 404 || response.status === 410) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`gateway answered ${response.status} for the image`);
+  }
+  const buffer = await readBodyUpTo(response, MAX_IMAGE_BYTES);
+  if (!buffer) return null;
+  return { buffer, mimeType: response.headers.get('Content-Type') || artifactMimeType };
+}
+
+/**
+ * An omitted image from current OpenClaw, by its artifact id. The gateway answers with the bytes
+ * inline (an image held in the transcript) or with a short-lived URL (managed media); null when
+ * it gives neither.
+ */
 async function downloadTranscriptImageArtifact(sessionKey: string, artifactId: string): Promise<SessionImage | null> {
   const result = await gatewayRpcCall(
     'artifacts.download',
     { sessionKey, artifactId },
     ARTIFACT_DOWNLOAD_TIMEOUT_MS,
-  ) as { artifact?: { mimeType?: unknown }; encoding?: unknown; data?: unknown } | null;
-  if (result?.encoding !== 'base64' || typeof result.data !== 'string') return null;
-  return {
-    buffer: Buffer.from(result.data, 'base64'),
-    mimeType: typeof result.artifact?.mimeType === 'string' ? result.artifact.mimeType : '',
-  };
+  ) as { artifact?: { mimeType?: unknown }; encoding?: unknown; data?: unknown; url?: unknown } | null;
+  const mimeType = typeof result?.artifact?.mimeType === 'string' ? result.artifact.mimeType : '';
+  if (result?.encoding === 'base64' && typeof result.data === 'string') {
+    return { buffer: Buffer.from(result.data, 'base64'), mimeType };
+  }
+  if (typeof result?.url === 'string') return fetchTicketedImage(result.url, mimeType);
+  return null;
 }
 
 app.get('/api/sessions/media', rateLimitGeneral, async (c) => {
@@ -247,7 +312,7 @@ app.get('/api/sessions/media', rateLimitGeneral, async (c) => {
     return c.json({ ok: false, error: 'Invalid media lookup params' }, 400);
   }
   if (artifactId !== undefined
-    && (artifactId.length > MAX_ARTIFACT_ID_LENGTH || !TRANSCRIPT_IMAGE_ARTIFACT_RE.test(artifactId))) {
+    && (artifactId.length > MAX_ARTIFACT_ID_LENGTH || !IMAGE_ARTIFACT_RE.test(artifactId))) {
     return c.json({ ok: false, error: 'Invalid media lookup params' }, 400);
   }
 

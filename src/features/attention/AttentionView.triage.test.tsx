@@ -6,7 +6,7 @@
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import type { Session } from '@/types';
@@ -280,7 +280,43 @@ describe('focus and announcements', () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it('closing the reply field gives focus back to Reply, after Send too, and a finished reply is announced', async () => {
+  it('a send the gateway turns down keeps the field open with the text, to try again', async () => {
+    setSources({ tasks: [task()] });
+    renderView();
+    const original = rpc.getMockImplementation()!;
+    onTestFinished(() => { rpc.mockImplementation(original); });
+    rpc.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'chat.send') throw new Error('Disconnected');
+      return original(method, params);
+    });
+    fireEvent.click(within(plate()).getByRole('button', { name: 'Reply' }));
+    const field = within(plate()).getByRole('textbox', { name: 'Reply to Forge' });
+    fireEvent.change(field, { target: { value: 'Ship it' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await pass(0);
+    expect(within(plate()).getByRole('textbox', { name: 'Reply to Forge' })).toHaveValue('Ship it');
+    expect(screen.getByTestId('inline-reply')).toHaveTextContent('Could not send: Disconnected');
+  });
+
+  it('a draft changed while its send is out keeps the field open with the new text', async () => {
+    setSources({ tasks: [task()] });
+    renderView();
+    let ack: (value: unknown) => void = () => {};
+    const original = rpc.getMockImplementation()!;
+    onTestFinished(() => { rpc.mockImplementation(original); });
+    rpc.mockImplementation((method: string, params?: Record<string, unknown>) => (
+      method === 'chat.send' ? new Promise((resolve) => { ack = resolve; }) : original(method, params)
+    ));
+    fireEvent.click(within(plate()).getByRole('button', { name: 'Reply' }));
+    const field = within(plate()).getByRole('textbox', { name: 'Reply to Forge' });
+    fireEvent.change(field, { target: { value: 'Ship it' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.change(field, { target: { value: 'Also bump the version' } });
+    await act(async () => { ack({ status: 'started' }); });
+    expect(within(plate()).getByRole('textbox', { name: 'Reply to Forge' })).toHaveValue('Also bump the version');
+  });
+
+  it('closing the reply field gives focus back to Reply, after Send to the item, and a finished reply is announced', async () => {
     setSources({ tasks: [task()] });
     renderView();
     const reply = within(plate()).getByRole('button', { name: 'Reply' });
@@ -293,9 +329,12 @@ describe('focus and announcements', () => {
     const field = within(plate()).getByRole('textbox', { name: 'Reply to Forge' });
     fireEvent.change(field, { target: { value: 'Ship it' } });
     fireEvent.keyDown(field, { key: 'Enter' });
-    expect(document.activeElement).toBe(within(plate()).getByRole('button', { name: 'Reply' }));
-
+    // The field closes once the gateway has the message. Reply is off while the agent answers, so
+    // focus goes to the item itself rather than to a button that cannot hold it.
     await pass(0);
+    expect(within(plate()).getByRole('button', { name: 'Reply' })).toBeDisabled();
+    expect(document.activeElement).toBe(plate());
+
     const send = rpc.mock.calls.find(([method]) => method === 'chat.send');
     const runId = send?.[1]?.idempotencyKey as string;
     // The reply's own region mounts empty, then says the run.

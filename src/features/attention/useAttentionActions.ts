@@ -233,6 +233,15 @@ export function useItemActions(item: AttentionItem, config: AttentionActionsConf
   const [confirming, setConfirming] = useState(false);
   const [localNoteOpen, setLocalNoteOpen] = useState(false);
   const [localNote, setLocalNote] = useState('');
+  // Another item in the same place (an agent's line whose task run changed under it) starts clean:
+  // a Stop confirmed for the old run must not reach the new one, nor its receipt or error show on it.
+  const [itemKey, setItemKey] = useState(item.key);
+  if (itemKey !== item.key) {
+    setItemKey(item.key);
+    setConfirming(false);
+    setDone(null);
+    setError(null);
+  }
   // On the board the note is one of its composers: opening it closes any other, and the draft stays.
   const field = useComposerField(item.key, 'note');
   const deferred = config?.deferred;

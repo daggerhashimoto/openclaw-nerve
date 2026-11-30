@@ -111,6 +111,26 @@ describe('useAttentionSummaries', () => {
     expect(result.current).toEqual({ a: { status: 'error', text: 'A.', updatedAt: 9 } });
   });
 
+  it('a refresh that leaves a key out, or sends it malformed, drops its earlier judgment too', async () => {
+    fetchMock.mockResolvedValueOnce(respond(200, { summaries: {
+      a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Ship it?', updatedAt: 9 },
+      b: { status: 'ready', text: 'B.', lastSpeaker: 'operator', judged: true, updatedAt: 7 },
+      c: { status: 'ready', text: 'C.', judged: true },
+    } }));
+    const { result, rerender } = renderHook(({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a', 'b', 'c'], signal }), { initialProps: { signal: '1' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toMatchObject({ status: 'ready', judged: true });
+    // a is left out, b comes malformed, c is answered afresh
+    fetchMock.mockResolvedValueOnce(respond(200, { summaries: { b: { status: 'weird' }, c: { status: 'ready', text: 'C again.', judged: true } } }));
+    rerender({ signal: '2' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current).toEqual({
+      a: { status: 'error', text: 'A.', updatedAt: 9 },
+      b: { status: 'error', text: 'B.', updatedAt: 7 },
+      c: { status: 'ready', text: 'C again.', judged: true },
+    });
+  });
+
   it('passes who spoke last and the judged ask through, and drops malformed fields', async () => {
     fetchMock.mockResolvedValue(respond(200, { summaries: {
       a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Should I merge it?' },

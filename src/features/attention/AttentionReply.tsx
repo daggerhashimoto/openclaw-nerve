@@ -43,13 +43,19 @@ const FIELD_MAX_PX = 128;
  */
 function useComposer(
   maxPx: number,
-  onSubmit: (text: string) => boolean,
+  onSubmit: (text: string) => false | Promise<boolean>,
   controlled?: { draft: string; setDraft: (text: string) => void },
+  /** After an accepted send whose text is still the draft (a field closes then). */
+  onAccepted?: () => void,
 ) {
   const [ownDraft, setOwnDraft] = useState('');
   const draft = controlled ? controlled.draft : ownDraft;
   const setDraft = controlled ? controlled.setDraft : setOwnDraft;
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const draftRef = useRef(draft);
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
 
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -58,8 +64,17 @@ function useComposer(
     el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
   }, [draft, maxPx]);
 
+  // The text goes once the gateway has it. A send it turns down keeps the text to try again (Send
+  // is off while a send is out), and a draft typed in the meantime stays, with its field open.
   const submit = () => {
-    if (onSubmit(draft)) setDraft('');
+    const text = draft;
+    const sending = onSubmit(text);
+    if (!sending) return;
+    void sending.then((accepted) => {
+      if (!accepted || draftRef.current !== text) return;
+      setDraft('');
+      onAccepted?.();
+    });
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -79,10 +94,10 @@ function canSend(config: ReplyConfig | undefined, sessionKey: string | undefined
   return Boolean(config?.connected && sessionKey && !busy && draft.trim());
 }
 
-function startSend(config: ReplyConfig | undefined, sessionKey: string | undefined, busy: boolean, text: string, origin: ReplyOrigin) {
+/** False when the send cannot start; otherwise whether the gateway took it. */
+function startSend(config: ReplyConfig | undefined, sessionKey: string | undefined, busy: boolean, text: string, origin: ReplyOrigin): false | Promise<boolean> {
   if (!config || !sessionKey || !canSend(config, sessionKey, busy, text)) return false;
-  void config.store.send(sessionKey, text, origin);
-  return true;
+  return config.store.send(sessionKey, text, origin);
 }
 
 export interface AskTarget {
@@ -264,13 +279,13 @@ export function ReplyField({
   const controlled = draftProp !== undefined && onDraftChange ? { draft: draftProp, setDraft: onDraftChange } : undefined;
   const { draft, setDraft, inputRef, submit, onKeyDown } = useComposer(FIELD_MAX_PX, (text) => {
     const message = context && text.trim() ? `${context}\n\n${text.trim()}` : text;
-    const sent = startSend(config, sessionKey, busy, message, 'item');
-    if (sent) {
-      onSent?.();
-      onClose();
-    }
-    return sent;
-  }, controlled);
+    const sending = startSend(config, sessionKey, busy, message, 'item');
+    if (!sending) return false;
+    // The reply shows where it was sent from at once; the field closes once the gateway has the
+    // message, and stays open with the text when it turns it down or the text changed meanwhile.
+    onSent?.();
+    return sending;
+  }, controlled, onClose);
   const ready = canSend(config, sessionKey, busy, draft);
   const placeholder = name ? `${verb} ${name}...` : `${verb} the agent...`;
   const cancel = () => {

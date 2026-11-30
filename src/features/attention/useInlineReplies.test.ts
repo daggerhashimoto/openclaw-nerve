@@ -174,10 +174,10 @@ describe('createInlineReplies', () => {
     expect(store.get(MAIN)).toMatchObject({ status: 'error', error: STOPPED_MESSAGE });
   });
 
-  it('surfaces a rejected send', async () => {
+  it('surfaces a rejected send, and says it was not taken so the composer keeps the text', async () => {
     const gateway = fakeGateway(async () => { throw new Error('Disconnected'); });
     const store = createInlineReplies(gateway);
-    await sendAndAck(store, MAIN, 'Status?');
+    expect(await store.send(MAIN, 'Status?', 'board')).toBe(false);
 
     expect(store.get(MAIN)).toMatchObject({ status: 'error', error: 'Could not send: Disconnected' });
     expect(store.isBusy(MAIN)).toBe(false);

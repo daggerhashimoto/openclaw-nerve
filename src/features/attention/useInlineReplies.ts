@@ -65,7 +65,10 @@ export interface InlineReplies {
   keys: () => string[];
   /** A reply is in flight for the session; a second send is refused. */
   isBusy: (sessionKey: string) => boolean;
-  /** Sends `text` into the session. Resolves false when nothing was sent (empty or busy). */
+  /**
+   * Sends `text` into the session. Resolves true once the gateway has taken it, false when nothing
+   * was sent (empty or busy) or the gateway turned it down (the reply then shows the error).
+   */
   send: (sessionKey: string, text: string, origin: ReplyOrigin) => Promise<boolean>;
   /** Forgets the session's reply. A run still in flight goes on in the session. */
   dismiss: (sessionKey: string) => void;
@@ -224,6 +227,7 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
         const message = err instanceof Error ? err.message : String(err);
         settle(sessionKey, { status: 'error', error: `Could not send: ${message}` });
       }
+      return false;
     }
     return true;
   };

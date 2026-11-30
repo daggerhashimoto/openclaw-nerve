@@ -207,7 +207,9 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
       const quiet = sources.sessions.state === 'live' && now - activity > GONE_QUIET_MS;
       items.push({
         ...base,
-        key: quiet ? `tasks:${task.id}:gone-quiet:${run.startedAt}` : `tasks:${task.id}:task-running`,
+        // Each run is its own item, as for failed and finished runs: a Stop confirmed for one run
+        // must never reach the next, and a new run is a new round.
+        key: quiet ? `tasks:${task.id}:gone-quiet:${run.startedAt}` : `tasks:${task.id}:task-running:${run.startedAt}`,
         kind: quiet ? 'gone-quiet' : 'task-running',
         section: quiet ? 'blocked' : 'progress',
         updatedAt: quiet ? activity : run.startedAt,
@@ -311,11 +313,16 @@ function cronItems(
 
     if (latestFailed) {
       const failedAt = newestIsLater ? newest.at : lastRun;
+      // The failure is named by when its run started: the job's lastRun, or the run's runAtMs when
+      // the history has a newer run than the job says. The gateway gives both the same time, so the
+      // key holds when the job catches up, and a new failure gets a new key even while it has not
+      // (one already seen never hides the next). A history entry without runAtMs is timed by its
+      // end, which would re-key the job's own last run, so it names the failure only when the job
+      // has no run time. A job that failed with no run time anywhere keeps one stable key.
+      const startedAt = newestIsLater && newest.runAt !== undefined ? newest.runAt : lastRun ?? newest?.at;
       items.push({
         ...base,
-        // The job's own last run names the failure, so reading the history never re-keys it.
-        // A job that failed with no run time anywhere keeps one stable key.
-        key: `crons:${job.id}:cron-failed:${job.lastRun ?? (newest ? new Date(newest.at).toISOString() : 'unknown')}`,
+        key: `crons:${job.id}:cron-failed:${startedAt !== undefined ? new Date(startedAt).toISOString() : job.lastRun ?? 'unknown'}`,
         kind: 'cron-failed',
         section: 'blocked',
         updatedAt: failedAt ?? now,

@@ -28,8 +28,10 @@ export function normalizeCronRun(raw: Record<string, unknown>): CronRunEntry | n
   const at = toMs(raw.ts) ?? toMs(raw.runAtMs) ?? toMs(raw.timestamp);
   if (at === undefined) return null;
   const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+  const runAt = toMs(raw.runAtMs);
   return {
     at,
+    ...(runAt !== undefined ? { runAt } : {}),
     status: text(raw.status) ?? 'unknown',
     error: text(raw.error),
     summary: text(raw.summary),

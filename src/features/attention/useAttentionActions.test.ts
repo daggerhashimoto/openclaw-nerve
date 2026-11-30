@@ -188,6 +188,25 @@ describe('useItemActions', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('starts clean when another item takes its place, so a Stop confirmed for one run never reaches the next', async () => {
+    const config = { kanbanEnabled: true, onDone: vi.fn() };
+    // The keys buildAttention gives two runs of one task
+    const runA = item('task-running', { key: 'tasks:t1:task-running:1795990000000' });
+    const runB = item('task-running', { key: 'tasks:t1:task-running:1795993600000' });
+    const { result, rerender } = renderHook(({ current }) => useItemActions(current, config), { initialProps: { current: runA } });
+    act(() => result.current.begin('stop'));
+    expect(result.current.confirming).toBe(true);
+
+    // The agent's line moves on to run B while A's confirm is open
+    rerender({ current: runB });
+    expect(result.current.confirming).toBe(false);
+
+    // A Stop on the same run keeps its confirm step across renders
+    act(() => result.current.begin('stop'));
+    rerender({ current: { ...runB } });
+    expect(result.current.confirming).toBe(true);
+  });
+
   it('has no actions without a config', () => {
     const { result } = renderHook(() => useItemActions(item('review'), undefined));
     expect(result.current.actions).toEqual({ primary: null, secondary: null });

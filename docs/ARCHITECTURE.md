@@ -97,7 +97,7 @@ Layout, left to right: the file explorer column (collapsible; on compact layouts
 | Context | File | Responsibilities |
 |---------|------|------------------|
 | `GatewayContext` | `src/contexts/GatewayContext.tsx` | Wraps `useWebSocket`: connection state, `connect`/`disconnect`, `rpc()`, event fan-out through `subscribe()`, model and thinking from the `status` RPC, activity sparkline. Saves the gateway URL and token in `localStorage` (`oc-config`) |
-| `SettingsContext` | `src/contexts/SettingsContext.tsx` | UI sounds and their volume, TTS provider and model, STT provider, input mode and model, wake word, panel ratio, theme, font, font sizes, panel visibility toggles, performance mode. Persists to `localStorage`; STT changes are also sent to the server |
+| `SettingsContext` | `src/contexts/SettingsContext.tsx` | UI sounds and their volume, TTS provider and model, STT provider, input mode and model, wake word, panel ratio, theme, font, font sizes, panel visibility toggles, performance mode, and the status bar system resources toggle. Persists to `localStorage`; STT changes are also sent to the server |
 | `SessionContext` | `src/contexts/SessionContext.tsx` | Session list (`sessions.list` RPC plus `/api/sessions/hidden`), per-session agent status (`IDLE`, `THINKING`, `STREAMING`, `DONE`, `ERROR`), busy and unread state, agent log and event log, and session actions: spawn, rename, delete, abort |
 | `ChatContext` | `src/contexts/ChatContext.tsx` | Run state and gateway event handling for the open session. Composes `useChatMessages` (message buffer, history, infinite scroll), `useChatStreaming` (stream rendering, processing stage, activity log), `useChatRecovery` (reconnect and gap recovery) and `useChatTTS` (spoken replies, completion sounds) |
 
@@ -123,6 +123,7 @@ Each feature keeps its components, hooks, types and pure logic together. Many ex
 | `memory/` | Memory dialogs (`AddMemoryDialog`, `ConfirmDeleteDialog`, `MemoryEditor`, `MemoryItem`) and `useMemories` |
 | `sessions/` | `SessionList`, `SessionNode`, `SessionInfoPanel`, `SpawnAgentDialog`, `sessionTree` (parent and child tree), `sessionKeys` (session key parsing and types), `pinnedSessions` (pins kept per browser in `localStorage`), `sessionDeletion` (which sessions the gateway refuses to delete), `statusUtils` |
 | `settings/` | `SettingsDrawer` with `ConnectionSettings`, `AudioSettings`, `AppearanceSettings`, and `VoicePhrasesModal` |
+| `system/` | The host's resources: `HostSection` (the end of Settings > Connection), `HostReadout` (the status bar line), `systemResourcesStore` (one shared poll that runs only while a reader is mounted and the page is visible), `Sparkline` and `sparklinePath` (inline SVG, nothing animated), `format` (units and the 85% and 95% levels) |
 | `tts/` | `useTTS` (plays `/api/tts` audio; providers `openai`, `replicate`, `edge`, `xiaomi`) and `useTTSConfig` (`/api/tts/config`) |
 | `voice/` | `useVoiceInput` (Web Speech API and MediaRecorder, wake word, stop and cancel phrases, server transcription through `/api/transcribe`), `audio-feedback` (UI sounds), `wakeWordSupport` |
 | `workspace/` | `WorkspacePanel` with tabs Memory, Crons, Tasks and Config (Skills is a view under Config), hooks `useWorkspaceFile`, `useCrons`, `useSkills`, plus `workspaceScope`, `workspaceSwitchGuard` and `persistedDrafts` |
@@ -213,6 +214,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | `events.ts` | `GET /api/events`, `POST /api/events/test` (development only) | SSE stream |
 | `version.ts`, `version-check.ts` | `GET /api/version`, `GET /api/version/check` | Running version; newer release check (GitHub release, then semver tag) |
 | `server-info.ts` | `GET /api/server-info` | Server time, timezone, gateway start time, agent name |
+| `system-resources.ts` | `GET /api/system/resources` | The host's CPU, memory, disks, network, processes and temperatures with 15 minutes of history, from one shared sampler. Operator session only, never an agent token |
 | `gateway.ts` | `GET /api/gateway/models`, `GET /api/gateway/session-info`, `POST /api/gateway/session-patch`, `POST /api/gateway/restart` | Config-backed model catalog, session model and thinking, HTTP model change, gateway restart |
 | `sessions.ts` | `GET /api/sessions/hidden`, `GET /api/sessions/runtime`, `GET /api/sessions/:id/model`, `GET /api/sessions/media`, `POST /api/sessions/spawn-subagent` | Hidden cron sessions, model and thinking read from transcripts, transcript images, and a server-side subagent spawn. `hidden` and `runtime` look sessions up in the agent's local `sessions.json`, which current OpenClaw (database-backed) and remote gateways do not provide: `hidden` then returns `storeMissing: true` and `runtime` returns `missing: true`. `media` downloads an omitted image from the gateway by its artifact id, so it works on current OpenClaw. Only a request without an `artifactId` (older OpenClaw) reads `sessions.json`, and a missing file answers `404` |
 | `chat-media.ts` | `GET /api/chat-media` | Proxies raster images the gateway hosts for chat replies, so the browser never needs the gateway token |
@@ -248,6 +250,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | Workspace and files | `agent-workspace.ts`, `workspace-detect.ts`, `file-utils.ts`, `file-ops.ts` (rename, move, trash, restore), `file-watcher.ts`, `files.ts`, `upload-config.ts`, `upload-reference.ts`, `chat-path-links-config.ts` |
 | Kanban | `kanban-store.ts`, `kanban-assignee.ts`, `kanban-subagent-fallback.ts`, `parseMarkers.ts` |
 | Beads and plans | `beads.ts`, `plans.ts` |
+| Host metrics | `system-resources/`: `sampler.ts` (the shared sampler: starts on the first read, stops 30 s after the last, deltas, history ring), `collectors.ts` (Linux `/proc`, macOS system tools, a generic `os` fallback), `linux-parsers.ts`, `darwin-parsers.ts`, `calc.ts` |
 | Usage, voice, utilities | `gateway-usage.ts` (`sessions.usage` and `usage.status` readers, and the rule for plan versus per-token billing), `token-usage.ts` (the legacy transcript scan), `claude-cli.ts` (finds the `claude` CLI without starting it), `tts-config.ts`, `language.ts`, `voice-phrases.ts`, `cached-fetch.ts`, `mutex.ts`, `sse-backpressure.ts`, `release-source.ts` |
 
 `file-watcher.ts` watches each agent's `MEMORY.md` and `memory/` directory, and the whole workspace recursively unless `NERVE_WATCH_WORKSPACE_RECURSIVE=false`. It broadcasts agent-tagged `memory.changed` and `file.changed` SSE events.

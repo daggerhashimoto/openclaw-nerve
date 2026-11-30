@@ -40,6 +40,7 @@ const {
     kanbanVisible: true,
     commandPaletteButtonVisible: true,
     performanceMode: false,
+    showSystemResources: false,
   };
   const uploadConfigState = {
     fileReferenceEnabled: true,
@@ -200,6 +201,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
     kanbanVisible: settingsContext.kanbanVisible,
     commandPaletteButtonVisible: settingsContext.commandPaletteButtonVisible,
     performanceMode: settingsContext.performanceMode,
+    showSystemResources: settingsContext.showSystemResources,
   }),
 }));
 
@@ -348,7 +350,9 @@ function seedChatLanding() {
 }
 
 vi.mock('@/components/StatusBar', () => ({
-  StatusBar: () => null,
+  StatusBar: ({ showResources, onOpenResources }: { showResources?: boolean; onOpenResources?: () => void }) => (
+    showResources ? <button type="button" onClick={onOpenResources}>Host readout</button> : null
+  ),
 }));
 
 vi.mock('@/components/ConfirmDialog', () => ({
@@ -403,8 +407,9 @@ vi.mock('@/features/sessions/SpawnAgentDialog', () => ({
 }));
 
 vi.mock('@/features/settings/SettingsDrawer', () => ({
-  SettingsDrawer: ({ open, onClose }: { open: boolean; onClose: () => void }) => (open ? (
+  SettingsDrawer: ({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { id: number; section: string } | null }) => (open ? (
     <div role="dialog" aria-modal="true" aria-label="Settings">
+      <span data-testid="settings-focus">{focus ? `${focus.section}:${focus.id}` : 'none'}</span>
       <button type="button" onClick={onClose}>Close settings</button>
     </div>
   ) : null),
@@ -529,6 +534,7 @@ describe('App save toast workspace scoping', () => {
     dirtyStateByAgent.alpha = false;
     dirtyStateByAgent.bravo = false;
     settingsContext.kanbanVisible = true;
+    settingsContext.showSystemResources = false;
     reloadCalls.length = 0;
     topBarRenderSnapshots.length = 0;
     tabRenderSnapshots.length = 0;
@@ -1260,6 +1266,31 @@ describe('App kanban visibility gating', () => {
 
     await swipeFromLeftEdge(screen.getByTestId('app-shell'), 34);
     expect(await screen.findByTestId('file-tree-panel')).toBeInTheDocument();
+  });
+
+  it('shows no host readout until the appearance toggle is on', () => {
+    render(<App />);
+
+    expect(screen.queryByRole('button', { name: 'Host readout' })).not.toBeInTheDocument();
+  });
+
+  it('opens Settings at the Host section from the status bar readout, and plain Settings stays plain', async () => {
+    settingsContext.showSystemResources = true;
+
+    render(<App />);
+    await act(async () => {});
+
+    fireEvent.click(screen.getByRole('button', { name: 'Host readout' }));
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByTestId('settings-focus')).toHaveTextContent('host:1');
+
+    // Another click asks again, so the drawer scrolls again.
+    fireEvent.click(screen.getByRole('button', { name: 'Host readout' }));
+    expect(screen.getByTestId('settings-focus')).toHaveTextContent('host:2');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
+    expect(screen.getByTestId('settings-focus')).toHaveTextContent('none');
   });
 
   it('hides the chatbox command trigger when the appearance toggle is disabled', () => {

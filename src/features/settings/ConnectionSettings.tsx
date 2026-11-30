@@ -3,6 +3,7 @@ import { RefreshCw, Eye, EyeOff, RotateCw } from 'lucide-react';
 import { DEFAULT_GATEWAY_WS } from '@/lib/constants';
 import { Pane } from '@/components/ui/Pane';
 import type { PaneState } from '@/lib/paneState';
+import { HostSection } from '@/features/system/HostSection';
 
 interface ConnectionSettingsProps {
   url: string;
@@ -13,6 +14,8 @@ interface ConnectionSettingsProps {
   connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
   onGatewayRestart?: () => void;
   gatewayRestarting?: boolean;
+  /** Changes when something (the status bar readout) asks to land on the Host section. */
+  hostScrollRequest?: number;
 }
 
 /* The gateway's pane follows the status bar: quiet when connected, cantaloupe while it is
@@ -31,7 +34,7 @@ const STATUS_LABELS: Record<string, string> = {
   disconnected: 'Disconnected',
 };
 
-/** Settings section for gateway URL, auth token, reconnection, and gateway restart. */
+/** Settings section for gateway URL, auth token, reconnection, gateway restart, and the host Nerve runs on. */
 export function ConnectionSettings({
   url,
   token,
@@ -41,6 +44,7 @@ export function ConnectionSettings({
   connectionState,
   onGatewayRestart,
   gatewayRestarting = false,
+  hostScrollRequest,
 }: ConnectionSettingsProps) {
   const [showToken, setShowToken] = useState(false);
   const busy = connectionState === 'connecting' || connectionState === 'reconnecting';
@@ -131,6 +135,9 @@ export function ConnectionSettings({
           </div>
         </>
       )}
+
+      {/* The machine Nerve runs on: it reads only while this tab is open */}
+      <HostSection scrollRequest={hostScrollRequest} />
     </div>
   );
 }

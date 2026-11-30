@@ -34,6 +34,73 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return <SettingsProvider>{children}</SettingsProvider>;
 }
 
+describe('SettingsContext system resources toggle', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('is off by default', () => {
+    const { result } = renderHook(() => useSettings(), { wrapper });
+
+    expect(result.current.showSystemResources).toBe(false);
+    expect(localStorage.getItem('nerve:showSystemResources')).toBeNull();
+  });
+
+  it('persists the choice and reads it back', () => {
+    const { result, unmount } = renderHook(() => useSettings(), { wrapper });
+
+    act(() => result.current.toggleShowSystemResources());
+
+    expect(result.current.showSystemResources).toBe(true);
+    expect(localStorage.getItem('nerve:showSystemResources')).toBe('true');
+    unmount();
+
+    const { result: reloaded } = renderHook(() => useSettings(), { wrapper });
+    expect(reloaded.current.showSystemResources).toBe(true);
+
+    act(() => reloaded.current.toggleShowSystemResources());
+    expect(reloaded.current.showSystemResources).toBe(false);
+    expect(localStorage.getItem('nerve:showSystemResources')).toBe('false');
+  });
+
+  it('keeps the toggle where it was when persisting fails', () => {
+    const { result } = renderHook(() => useSettings(), { wrapper });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+
+    expect(() => act(() => result.current.toggleShowSystemResources())).not.toThrow();
+
+    expect(result.current.showSystemResources).toBe(false);
+  });
+
+  it('follows another tab, and a cleared storage turns it off', () => {
+    const { result } = renderHook(() => useSettings(), { wrapper });
+
+    act(() => {
+      localStorage.setItem('nerve:showSystemResources', 'true');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'nerve:showSystemResources', newValue: 'true' }));
+    });
+    expect(result.current.showSystemResources).toBe(true);
+
+    act(() => {
+      localStorage.setItem('nerve:performanceMode', 'true');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'nerve:performanceMode', newValue: 'true' }));
+    });
+    expect(result.current.showSystemResources).toBe(true);
+
+    act(() => {
+      localStorage.clear();
+      window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    });
+    expect(result.current.showSystemResources).toBe(false);
+  });
+});
+
 describe('SettingsContext performance mode', () => {
   beforeEach(() => {
     localStorage.clear();

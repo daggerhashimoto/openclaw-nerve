@@ -38,7 +38,7 @@ function ToolCallBlockInner({ msg, index, isCollapsed, onToggleCollapse, searchQ
       <Collapsible open={!isCollapsed} onOpenChange={() => onToggleCollapse(index)}>
         <CollapsibleTrigger className={cn(toolRowClass, toolRowButtonClass)}>
           <ToolRowContent
-            state="off"
+            state={msg.toolError ? 'error' : 'off'}
             text={toolPreview}
             meta={timeStr}
             expandable
@@ -88,6 +88,7 @@ export const ToolCallBlock = memo(ToolCallBlockInner, (prev, next) => {
   if (prev.msg.rawText !== next.msg.rawText) return false;
   if (prev.msg.html !== next.msg.html) return false;
   if (prev.msg.toolResult !== next.msg.toolResult) return false;
+  if (prev.msg.toolError !== next.msg.toolError) return false;
   if (prev.isCollapsed !== next.isCollapsed) return false;
   if (prev.searchQuery !== next.searchQuery) return false;
   if (prev.isCurrentMatch !== next.isCurrentMatch) return false;

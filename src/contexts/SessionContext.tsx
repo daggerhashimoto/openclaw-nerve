@@ -5,6 +5,7 @@ import { useSettings } from './SettingsContext';
 import { getSessionKey, type Session, type AgentLogEntry, type EventEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
 import { playPing } from '@/features/voice/audio-feedback';
 import { describeToolUse } from '@/utils/helpers';
+import { describeLoggedToolCalls } from '@/lib/toolLog';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
@@ -714,24 +715,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const isMain = isTopLevelAgentSessionKey(sk);
 
     const processToolBlocks = (blocks: ContentBlock[]) => {
-      for (const block of blocks) {
-        if (block.type !== 'tool_use' && block.type !== 'toolCall') continue;
-        if (!block.name) continue;
-        let toolInput: Record<string, unknown> = typeof block.input === 'object' && block.input ? block.input : {};
-        if (!toolInput || Object.keys(toolInput).length === 0) {
-          const args = block.arguments;
-          if (typeof args === 'string') {
-            try { toolInput = JSON.parse(args); } catch { toolInput = {}; }
-          } else if (typeof args === 'object' && args) {
-            toolInput = args;
-          }
-        }
-        const toolId = String(block.id || block.toolCallId || block.name);
-        if (shouldLogTool(toolId)) {
-          const desc = describeToolUse(block.name, toolInput);
-          if (desc) addAgentLogEntry('🔧', desc);
-        }
-      }
+      for (const desc of describeLoggedToolCalls(blocks, shouldLogTool)) addAgentLogEntry('🔧', desc);
     };
 
     const processMessages = (msgs: ChatMessage[]) => {

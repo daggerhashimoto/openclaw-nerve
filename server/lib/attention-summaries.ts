@@ -122,7 +122,20 @@ export interface Transcript {
   newest: string;
 }
 
-const TOOL_CALL_TYPES = new Set(['toolCall', 'tool_use', 'toolUse', 'functionCall']);
+/**
+ * Block types that call a tool, compared case-insensitively and kept in step with isToolCallBlock in
+ * src/utils/helpers.ts (the server cannot import from src/): OpenClaw writes `toolCall`, Anthropic
+ * `tool_use`, Claude Code `toolcall`. `functionCall` is read here as well.
+ */
+const TOOL_CALL_TYPES = new Set(['toolcall', 'tool_call', 'tooluse', 'tool_use', 'functioncall']);
+/** A Claude CLI agent's OpenClaw tools are named mcp__openclaw__<tool>; they read as <tool>. */
+const OPENCLAW_MCP_PREFIX = 'mcp__openclaw__';
+
+function toolDisplayName(name: string): string {
+  return name.startsWith(OPENCLAW_MCP_PREFIX) && name.length > OPENCLAW_MCP_PREFIX.length
+    ? name.slice(OPENCLAW_MCP_PREFIX.length)
+    : name;
+}
 
 function blockText(content: HistoryMessage['content'], fallback?: string): string {
   if (typeof content === 'string') return content;
@@ -138,8 +151,8 @@ function blockText(content: HistoryMessage['content'], fallback?: string): strin
 function toolNames(content: HistoryMessage['content']): string[] {
   if (!Array.isArray(content)) return [];
   return content
-    .filter((block) => block?.type && TOOL_CALL_TYPES.has(block.type) && typeof block.name === 'string')
-    .map((block) => block.name as string);
+    .filter((block) => typeof block?.type === 'string' && TOOL_CALL_TYPES.has(block.type.toLowerCase()) && typeof block.name === 'string')
+    .map((block) => toolDisplayName(block.name as string));
 }
 
 function squash(text: string, max: number): string {

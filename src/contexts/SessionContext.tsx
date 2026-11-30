@@ -12,7 +12,7 @@ import { unpinSessions, unpinSessionsMatching } from '@/features/sessions/pinned
 import { setAgentRoster } from '@/lib/agentColors';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
-import { QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
+import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
 import { isSessionLive } from '@/lib/paneState';
 import {
   buildAgentRootSessionKey,
@@ -51,7 +51,7 @@ const IDENTITY_FILE_RETRY_MS = 60_000;
 // A refresh keeps a row's old object unless one of these differs, so every field the agents
 // column, the fleet pane and the session info panel read has to be here (run state included).
 const DIFFED_SESSION_FIELDS = [
-  'state', 'agentState', 'status', 'busy', 'processing', 'updatedAt',
+  'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'startedAt', 'updatedAt',
   'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'thinking', 'thinkingLevel', 'thinkingDefault',
   'label', 'displayName', 'channel', 'parentSessionKey', 'parentId', 'endedAt',
 ] as const satisfies readonly (keyof Session)[];
@@ -222,10 +222,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshLandedRef = useRef(0);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
   // Statuses read from a run's snapshot rather than brought by a frame (see the seeding effect),
-  // the sessions read for this run, and a count bumped when the connection's statuses are dropped.
+  // and the sessions read for the run they have going, each with the token of its read and what the
+  // list said of the run then: an answer whose token is no longer the session's belongs to a run that
+  // ended, a connection that dropped, or a list that has moved on (a queued run that started).
   const seededKeysRef = useRef(new Set<string>());
-  const seedAskedRef = useRef(new Set<string>());
-  const seedEpochRef = useRef(0);
+  const seedAskedRef = useRef(new Map<string, { token: number; listed: string }>());
+  const seedTokenRef = useRef(0);
+  // Bumped when a failed seed read may be asked again, so the seeding effect runs for it.
+  const [seedRetries, setSeedRetries] = useState(0);
 
   // Derive busyState from agentStatus for backward compatibility. A failed run is over, not busy.
   const busyState = useMemo(() => {
@@ -924,7 +928,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       addEvent(msg);
 
       // A heartbeat is not work to show: it leaves the session dark and the agent log alone.
-      if (heartbeatRuns.observe(msg)) return;
+      const beat = heartbeatRuns.observe(msg);
+      if (beat) {
+        // A page opened mid-heartbeat cannot tell it from the snapshot, so a status seeded on the
+        // session was the heartbeat's: it goes with the first frame that says so.
+        const key = beat.sessionKey;
+        if (key && seededKeysRef.current.delete(key)) {
+          setAgentStatus((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+        }
+        return;
+      }
 
       // Session granular status tracking + state sync from agent/chat events
       if ((evt === 'agent' || evt === 'chat') && p.sessionKey) {
@@ -1069,7 +1087,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const wasConnectedRef = useRef(false);
   useEffect(() => {
     // A seed read answering after the statuses are dropped would bring back the state they had.
-    seedEpochRef.current += 1;
     seedAskedRef.current.clear();
     seededKeysRef.current.clear();
     if (connectionState !== 'connected') return;
@@ -1079,9 +1096,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       doneTimeoutsRef.current = {};
       setAgentStatus({});
+      // A heartbeat whose end was lost in the gap would read as under way and keep its session
+      // from being seeded; the frames that follow say again what is running.
+      heartbeatRuns.settle();
     }
     wasConnectedRef.current = true;
-  }, [connectionState]);
+  }, [connectionState, heartbeatRuns]);
 
   // A session the gateway lists as running but no frame has reached since the page loaded or the
   // connection came back has no status, so its pane cannot say whether it thinks, writes or runs a
@@ -1090,12 +1110,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // come under the run's own key), so they are not read.
   useEffect(() => {
     if (connectionState !== 'connected') return;
-    const running = new Set<string>();
+    // Each running session with what the list says of its run: it is read again when that changes.
+    const running = new Map<string, string>();
     for (const session of sessions) {
       const key = getSessionKey(session);
-      if (key && !isCronSessionKey(key) && !isCronRunSessionKey(key) && isSessionLive(session)) running.add(key);
+      if (key && !isCronSessionKey(key) && !isCronRunSessionKey(key) && isSessionLive(session)) {
+        running.set(key, `${session.status ?? ''}|${session.startedAt ?? ''}`);
+      }
     }
-    for (const key of seedAskedRef.current) {
+    for (const key of seedAskedRef.current.keys()) {
       if (!running.has(key)) seedAskedRef.current.delete(key);
     }
     // A seeded status whose run the gateway no longer lists as going: no frame came to end it.
@@ -1109,13 +1132,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return next;
       });
     }
-    const epoch = seedEpochRef.current;
-    for (const key of running) {
-      if (agentStatus[key] || seedAskedRef.current.has(key)) continue;
-      seedAskedRef.current.add(key);
+    for (const [key, listed] of running) {
+      if (agentStatus[key] || seedAskedRef.current.get(key)?.listed === listed) continue;
+      const token = ++seedTokenRef.current;
+      seedAskedRef.current.set(key, { token, listed });
+      const current = () => mountedRef.current && seedAskedRef.current.get(key)?.token === token;
       rpc('chat.history', { sessionKey: key, limit: QUIET_RUN_READ_ROWS })
         .then((res) => {
-          if (!mountedRef.current || epoch !== seedEpochRef.current) return;
+          if (!current()) return;
           const seed = seededRunStatus(res as ChatHistoryResponse);
           if (!seed || (seed.runId && heartbeatRuns.isHeartbeat(seed.runId)) || heartbeatRuns.running(key)) return;
           setAgentStatus((prev) => {
@@ -1124,9 +1148,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             return { ...prev, [key]: seed.status };
           });
         })
-        .catch(() => {});
+        .catch(() => {
+          // A failed read (a busy gateway, a lost request) is asked again a little later, not on
+          // every frame: a long call or think would otherwise stay still to its end.
+          setTimeout(() => {
+            if (!current()) return;
+            seedAskedRef.current.delete(key);
+            setSeedRetries((count) => count + 1);
+          }, QUIET_RUN_POLL_MS);
+        });
     }
-  }, [agentStatus, connectionState, heartbeatRuns, rpc, sessions]);
+  }, [agentStatus, connectionState, heartbeatRuns, rpc, seedRetries, sessions]);
 
   // Poll sessions when connected (reduced to 30s - WebSocket events provide real-time updates)
   useEffect(() => {

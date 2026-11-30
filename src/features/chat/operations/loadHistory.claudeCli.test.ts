@@ -356,6 +356,22 @@ describe('replies with nothing to show', () => {
     expect(rows[0].extractedImages).toEqual([{ url: '/api/chat-media?path=%2Fapi%2Fchat%2Fmedia%2Foutgoing%2Fagent%253Amain%2Fabc%2Ffull', alt: 'shot.png' }]);
   });
 
+  it('keeps a chart-only reply in an entry that also holds a call, as the plain path does', () => {
+    const chart = { type: 'bar', data: { labels: ['A'], values: [1] } };
+    const marker = `[chart:${JSON.stringify(chart)}]`;
+    const rows = processChatMessages([
+      assistant('c-1', 1, { type: 'text', text: marker }, call('toolu_a', 'mcp__openclaw__exec', { command: 'ls' })),
+      assistant('c-2', 2, call('toolu_b', 'mcp__openclaw__exec', { command: 'pwd' }), { type: 'text', text: marker }),
+      finalText('a-1', 3, marker),
+    ]);
+
+    const replies = rows.filter((row) => row.role === 'assistant');
+    expect(replies).toHaveLength(3);
+    expect(replies.every((row) => row.rawText === '' && row.charts?.length === 1)).toBe(true);
+    expect(replies[0].charts?.[0]).toMatchObject(chart);
+    expect(blankReplies(rows)).toEqual([]);
+  });
+
   it('knows a blank assistant row from one with something in it', () => {
     const row = (patch: Partial<ChatMsg>): ChatMsg => ({ role: 'assistant', html: '', rawText: '', timestamp: new Date(), ...patch });
 

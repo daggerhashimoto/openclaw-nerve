@@ -480,38 +480,42 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     );
   };
 
+  // A reply with nothing in it is never a bubble, whatever put it in the list. The rows
+  // that remain keep their place in `messages`: search and collapse key on that index.
+  const shown = messages
+    .map((msg, index) => ({ msg, index, day: dayKey(msg.timestamp) }))
+    .filter(({ msg }) => !isBlankAssistantRow(msg));
+
   // Day dividers: only when the visible transcript spans more than one day, so a single
-  // day's room carries no label at all. The first group gets its label too.
-  const dayKeys = messages.map((m) => dayKey(m.timestamp));
-  const spansDays = new Set(dayKeys).size > 1;
-  const dividerBefore = (i: number): ReactNode | null => {
+  // day's room carries no label at all. The first group gets its label too. A row that
+  // is not drawn neither opens a day nor keeps one apart.
+  const spansDays = new Set(shown.map((row) => row.day)).size > 1;
+  const dividerBefore = (k: number): ReactNode | null => {
     if (!spansDays) return null;
-    if (i > 0 && dayKeys[i] === dayKeys[i - 1]) return null;
-    return <TranscriptDivider key={`day-${dayKeys[i]}-${i}`} label={dayLabel(messages[i].timestamp)} />;
+    if (k > 0 && shown[k].day === shown[k - 1].day) return null;
+    return <TranscriptDivider key={`day-${shown[k].day}-${shown[k].index}`} label={dayLabel(shown[k].msg.timestamp)} />;
   };
 
   // Consecutive tool messages share one bordered stack, rows split by 1px rules.
   const transcript: ReactNode[] = [];
-  for (let i = 0; i < messages.length; i++) {
-    const msg = messages[i];
-    const divider = dividerBefore(i);
+  for (let k = 0; k < shown.length; k++) {
+    const { msg, index } = shown[k];
+    const divider = dividerBefore(k);
     if (divider) transcript.push(divider);
-    // A reply with nothing in it is never a bubble, whatever put it in the list
-    if (isBlankAssistantRow(msg)) continue;
     if (!isToolMessage(msg)) {
-      transcript.push(renderMessage(msg, i));
+      transcript.push(renderMessage(msg, index));
       continue;
     }
-    const runStart = i;
+    const runStart = k;
     const run: ReactNode[] = [];
     // A stack never crosses a day boundary: the next day's tools start a new stack after its divider.
-    while (i < messages.length && isToolMessage(messages[i]) && (i === runStart || dayKeys[i] === dayKeys[i - 1])) {
-      run.push(renderMessage(messages[i], i));
-      i++;
+    while (k < shown.length && isToolMessage(shown[k].msg) && (k === runStart || shown[k].day === shown[k - 1].day)) {
+      run.push(renderMessage(shown[k].msg, shown[k].index));
+      k++;
     }
-    i--;
-    const first = messages[runStart];
-    const runKey = `tools-${first.msgId || first.tempId || `${first.timestamp.getTime()}-${runStart}`}`;
+    k--;
+    const first = shown[runStart].msg;
+    const runKey = `tools-${first.msgId || first.tempId || `${first.timestamp.getTime()}-${shown[runStart].index}`}`;
     transcript.push(
       <div key={runKey} className={`my-1.5 ml-6 ${toolStackClass}`}>
         {run}

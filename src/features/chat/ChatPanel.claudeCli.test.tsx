@@ -66,16 +66,16 @@ function panel(messages: ChatMsg[]) {
 /** Who speaks in each message header, in order: a reply with a body has the agent's name there. */
 const speakers = (container: HTMLElement) => [...container.querySelectorAll('.msg-speaker')].map((el) => el.textContent);
 
-describe('a claude-cli turn in the panel', () => {
-  const turn = [
-    prompt,
-    assistant('t-1', 1, { type: 'thinking', thinking: '', signature: 'c2ln' }),
-    assistant('c-1', 2, call('toolu_a', 'mcp__openclaw__sessions_search', { query: 'preview port' })),
-    assistant('c-2', 3, call('toolu_b', 'ToolSearch', { query: 'select:mcp__openclaw__gateway' })),
-    entry('r-1', 4, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_a', name: 'mcp__openclaw__sessions_search', content: [{ type: 'text', text: '{"results":[]}' }] }] }),
-    entry('r-2', 5, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_b', name: 'ToolSearch', content: [{ type: 'tool_reference', tool_name: 'mcp__openclaw__gateway' }] }] }),
-  ];
+const turn = [
+  prompt,
+  assistant('t-1', 1, { type: 'thinking', thinking: '', signature: 'c2ln' }),
+  assistant('c-1', 2, call('toolu_a', 'mcp__openclaw__sessions_search', { query: 'preview port' })),
+  assistant('c-2', 3, call('toolu_b', 'ToolSearch', { query: 'select:mcp__openclaw__gateway' })),
+  entry('r-1', 4, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_a', name: 'mcp__openclaw__sessions_search', content: [{ type: 'text', text: '{"results":[]}' }] }] }),
+  entry('r-2', 5, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_b', name: 'ToolSearch', content: [{ type: 'tool_reference', tool_name: 'mcp__openclaw__gateway' }] }] }),
+];
 
+describe('a claude-cli turn in the panel', () => {
   it('shows the calls as one named group, no empty reply bubble and no unnamed result row', () => {
     const { container } = render(panel(processChatMessages(turn)));
 
@@ -156,5 +156,56 @@ describe('a reply with nothing in it', () => {
     const { container } = render(panel([blank({ extractedImages: [{ url: '/a.png', alt: 'a.png' }] })]));
 
     expect(container.querySelector('.msg-assistant')).not.toBeNull();
+  });
+
+  describe('among the day dividers', () => {
+    const said = (id: string, role: 'user' | 'assistant', at: Date): ChatMsg => ({
+      msgId: id,
+      role,
+      html: id,
+      rawText: id,
+      timestamp: at,
+    });
+    const nov29 = new Date(2026, 10, 29, 12, 0);
+    const nov30 = new Date(2026, 10, 30, 12, 0);
+
+    it('opens no day on its own: a hidden reply of a later day leaves no divider with nothing under it', () => {
+      render(panel([said('user-1', 'user', nov29), blank({ timestamp: nov30 })]));
+
+      expect(screen.queryAllByRole('separator')).toHaveLength(0);
+    });
+
+    it('does not make a single visible day span two', () => {
+      render(panel([
+        said('user-1', 'user', nov29),
+        blank({ timestamp: nov30 }),
+        said('user-2', 'user', new Date(2026, 10, 29, 13, 0)),
+      ]));
+
+      expect(screen.queryAllByRole('separator')).toHaveLength(0);
+    });
+
+    it('does not split a day in two: the day is labelled once, where its first visible row is', () => {
+      const { container } = render(panel([
+        said('user-1', 'user', nov29),
+        blank({ msgId: 'blank-a', timestamp: nov30 }),
+        said('assistant-1', 'assistant', nov30),
+        blank({ msgId: 'blank-b', timestamp: nov30 }),
+        said('user-2', 'user', new Date(2026, 10, 30, 13, 0)),
+      ]));
+
+      const rows = [...container.querySelectorAll('[role="separator"], .msg-speaker')];
+      expect(rows.map((el) => el.getAttribute('role') ?? 'row')).toEqual(['separator', 'row', 'separator', 'row', 'row']);
+    });
+
+    it('leaves each visible row its place in the list, so a tool group after it still opens', () => {
+      const rows = processChatMessages(turn);
+      rows.splice(1, 0, blank({ msgId: 'blank-1', timestamp: new Date(T0 + 500) }));
+      const { container } = render(panel(rows));
+
+      fireEvent.click(screen.getByRole('button', { name: /Used 2 tools/ }));
+      fireEvent.click(screen.getByRole('button', { name: /searching sessions\s*preview port/ }));
+      expect(container.querySelector('.tool-result')?.textContent).toBe('{"results":[]}');
+    });
   });
 });

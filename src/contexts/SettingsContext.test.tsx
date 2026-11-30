@@ -108,6 +108,18 @@ describe('SettingsContext performance mode', () => {
     expect(result.current.performanceMode).toBe(false);
   });
 
+  it('marks the root while performance mode is on, so stylesheets can hold the still shapes', () => {
+    localStorage.setItem('nerve:performanceMode', 'true');
+    const { result, unmount } = renderHook(() => useSettings(), { wrapper });
+
+    expect(document.documentElement.getAttribute('data-performance')).toBe('on');
+
+    act(() => result.current.togglePerformanceMode());
+
+    expect(document.documentElement.hasAttribute('data-performance')).toBe(false);
+    unmount();
+  });
+
   it('ignores storage events for unrelated keys', () => {
     localStorage.setItem('nerve:performanceMode', 'true');
     const { result } = renderHook(() => useSettings(), { wrapper });

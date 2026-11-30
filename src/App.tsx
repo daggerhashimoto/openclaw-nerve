@@ -469,7 +469,7 @@ export default function App({ onLogout }: AppProps) {
   }, [handleFileChanged]);
 
   // Dashboard data (extracted hook) — single SSE connection handles all events
-  const { memories, memoriesLoading, tokenData, remoteWorkspace, refreshMemories } = useDashboardData({
+  const { memories, memoriesLoading, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: incomingCalls.handleServerEvent,
@@ -1352,6 +1352,8 @@ export default function App({ onLogout }: AppProps) {
           onSettings={openSettings}
           agentLogEntries={agentLogEntries}
           tokenData={tokenData}
+          tokenRange={tokenRange}
+          onTokenRangeChange={setTokenRange}
           logGlow={logGlow}
           eventEntries={eventEntries}
           eventsVisible={eventsVisible}

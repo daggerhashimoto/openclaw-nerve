@@ -1,11 +1,20 @@
 import { useState, useMemo, useEffect } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { TokenData, TokenEntry } from '@/types';
+import type { TokenData, TokenEntry, TokenRange } from '@/types';
 import { Pane } from '@/components/ui/Pane';
 import { fmtTokens } from '@/lib/formatting';
 import { useLimits } from './useLimits';
-import type { CodexLimits, ClaudeCodeLimits } from './useLimits';
-import { LIMIT_CRITICAL_PERCENT, LIMIT_WARNING_PERCENT, fmtDollars, providerName } from './usageWords';
+import type { ProviderLimits } from './useLimits';
+import {
+  LIMIT_CRITICAL_PERCENT,
+  LIMIT_WARNING_PERCENT,
+  USAGE_RANGES,
+  fmtDollars,
+  planName,
+  providerName,
+  rangePhrase,
+  windowLabel,
+} from './usageWords';
 
 // ── Times ────────────────────────────────────────────────────────────
 
@@ -66,7 +75,7 @@ function readoutClass(percent: number): string {
   return 'text-foreground';
 }
 
-// ── Rate limits ──────────────────────────────────────────────────────
+// ── Plan limits ──────────────────────────────────────────────────────
 
 interface LimitRowProps {
   label: string;
@@ -87,84 +96,66 @@ function LimitRow({ label, usedPercent, resetText }: LimitRowProps) {
   );
 }
 
-interface LimitsSectionProps {
-  lastChecked: number | null;
-  loading: boolean;
-  unavailable: boolean;
-  children?: React.ReactNode;
+/** A reset more than a day out names its date; a nearer one is a time of day. */
+function resetText(epochMs: number | null): string | undefined {
+  if (epochMs === null) return undefined;
+  return formatResetTime(epochMs, { withDate: epochMs - Date.now() > 18 * 3_600_000 });
 }
 
-/** The rate limits of one provider: a heading row, then one meter row per window. */
-function LimitsSection({ lastChecked, loading, unavailable, children }: LimitsSectionProps) {
+interface LimitsSectionProps {
+  limits: ProviderLimits | null;
+  lastChecked: number | null;
+}
+
+/**
+ * The plan limits of one provider: a heading row, then one meter row per window.
+ * A host with no source for them hides the section; a source that failed says why.
+ */
+function LimitsSection({ limits, lastChecked }: LimitsSectionProps) {
   useTick(10_000);
+  if (limits && !limits.available && limits.reason === 'no-source') return null;
+
+  const loading = limits === null;
+  const windows = limits?.available ? limits.windows ?? [] : [];
+  const heading = limits?.plan ? `Plan limits (${planName(limits.plan)})` : 'Plan limits';
 
   return (
     <div className="mt-1 border-t border-border pt-1.5">
       <div className="flex items-baseline justify-between gap-3 text-[0.8rem]">
-        <span className="font-medium text-foreground">Rate limits</span>
+        <span className="font-medium text-foreground">{heading}</span>
         {loading ? (
           <span className="text-muted-foreground">Checking</span>
-        ) : unavailable ? (
-          <span className="text-muted-foreground">Unavailable</span>
-        ) : lastChecked ? (
+        ) : limits.available && lastChecked ? (
           <span className="font-mono tabular text-muted-foreground">checked {formatTimeAgo(lastChecked)}</span>
         ) : null}
       </div>
-      {!loading && !unavailable && children}
+      {limits && !limits.available && (
+        <p className="m-0 py-1 text-[0.8rem] text-muted-foreground">{limits.error ?? 'Unavailable'}</p>
+      )}
+      {windows.map((w) => (
+        <LimitRow key={w.label} label={windowLabel(w.label)} usedPercent={w.used_percent} resetText={resetText(w.resets_at_epoch)} />
+      ))}
     </div>
-  );
-}
-
-function CodexLimitsSection({ limits, lastChecked }: { limits: CodexLimits | null; lastChecked: number | null }) {
-  const five = limits?.five_hour_limit;
-  const week = limits?.weekly_limit;
-  return (
-    <LimitsSection lastChecked={lastChecked} loading={limits === null} unavailable={!limits?.available || !five}>
-      {five && (
-        <LimitRow
-          label="5 hour window"
-          usedPercent={five.used_percent}
-          resetText={typeof five.resets_at === 'number' ? formatResetTime(five.resets_at * 1000) : undefined}
-        />
-      )}
-      {week && (
-        <LimitRow
-          label="Weekly"
-          usedPercent={week.used_percent}
-          resetText={typeof week.resets_at === 'number' ? formatResetTime(week.resets_at * 1000, { withDate: true }) : undefined}
-        />
-      )}
-    </LimitsSection>
-  );
-}
-
-function ClaudeLimitsSection({ limits, lastChecked }: { limits: ClaudeCodeLimits | null; lastChecked: number | null }) {
-  const session = limits?.session_limit;
-  const week = limits?.weekly_limit;
-  const sessionReset = session?.resets_at_epoch
-    ? formatResetTime(session.resets_at_epoch)
-    : session?.resets_at_raw?.replace(/\s*\(UTC\)\s*/g, '').trim();
-  const weekReset = week?.resets_at_epoch
-    ? formatResetTime(week.resets_at_epoch, { withDate: true })
-    : week?.resets_at_raw?.replace(/\s*\(UTC\)\s*/g, '').trim();
-  return (
-    <LimitsSection lastChecked={lastChecked} loading={limits === null} unavailable={!limits?.available || !session}>
-      {session && <LimitRow label="Session" usedPercent={session.used_percent} resetText={sessionReset || undefined} />}
-      {week && <LimitRow label="Weekly" usedPercent={week.used_percent} resetText={weekReset || undefined} />}
-    </LimitsSection>
   );
 }
 
 // ── Provider row ─────────────────────────────────────────────────────
 
+/** Provider ids that share one plan, best owner of its limits first. */
+const CODEX_IDS = ['openai-codex', 'openai', 'codex'];
+const CLAUDE_IDS = ['claude-cli', 'anthropic'];
+
+/** The one listed provider that carries a plan's limits, so a plan seen under two ids shows them once. */
+function limitsOwner(entries: TokenEntry[], ids: string[]): string | null {
+  return ids.find((id) => entries.some((e) => e.source === id)) ?? null;
+}
+
 interface ProviderRowProps {
   entry: TokenEntry;
-  /** Spend across the listed providers, for the share meter; undefined hides the meter (one provider has no share). */
+  /** Spend across the providers billed per token, for the share meter; undefined hides the meter (one provider has no share). */
   spendTotal?: number;
-  codexLimits: CodexLimits | null;
-  claudeLimits: ClaudeCodeLimits | null;
-  codexLastChecked: number | null;
-  claudeLastChecked: number | null;
+  /** The plan limits this row carries, when it is the owner of a plan. */
+  limits?: { limits: ProviderLimits | null; lastChecked: number | null };
 }
 
 /** A detail line: label in Slate, value in mono. */
@@ -177,13 +168,21 @@ function Detail({ label, value, tone }: { label: string; value: string; tone?: '
   );
 }
 
-function ProviderRow({ entry, spendTotal, codexLimits, claudeLimits, codexLastChecked, claudeLastChecked }: ProviderRowProps) {
+function ProviderRow({ entry, spendTotal, limits }: ProviderRowProps) {
   const [expanded, setExpanded] = useState(false);
   const name = providerName(entry.source);
   const errors = entry.errorCount || 0;
   const messages = entry.messageCount || 0;
+  const onPlan = entry.billing === 'subscription';
   const perMessage = messages ? entry.cost / messages : 0;
-  const hasLimits = entry.source === 'openai-codex' || entry.source === 'anthropic';
+  const totalTokens = entry.totalTokens ?? (entry.inputTokens || 0) + (entry.outputTokens || 0) + (entry.cacheReadTokens || 0);
+  const unpriced = entry.missingCostEntries || 0;
+
+  // A plan's spend is not billed, so its row leads with tokens and no dollar figure.
+  const value = onPlan ? `${fmtTokens(totalTokens)} tokens` : fmtDollars(entry.cost);
+  const accessibleName = onPlan
+    ? `${name}, on a plan, ${value}${errors > 0 ? `, ${errors} errors` : ''}`
+    : `${name}, ${value}${errors > 0 ? `, ${errors} errors` : ''}`;
 
   return (
     <div>
@@ -191,7 +190,7 @@ function ProviderRow({ entry, spendTotal, codexLimits, claudeLimits, codexLastCh
         type="button"
         onClick={() => setExpanded((open) => !open)}
         aria-expanded={expanded}
-        aria-label={`${name}, ${fmtDollars(entry.cost)}${errors > 0 ? `, ${errors} errors` : ''}`}
+        aria-label={accessibleName}
         className="group flex min-h-[var(--row-unit)] w-full cursor-pointer items-center gap-2 rounded-[2px] border-0 bg-transparent px-3 text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised focus-visible:outline-none"
       >
         <ChevronRight
@@ -201,10 +200,14 @@ function ProviderRow({ entry, spendTotal, codexLimits, claudeLimits, codexLastCh
         />
         {errors > 0 && <Pane state="error" size="sm" label={`${errors} errors`} />}
         <span className="min-w-0 truncate text-[0.867rem] text-foreground">{name}</span>
-        {spendTotal !== undefined && (
+        {!onPlan && spendTotal !== undefined && (
           <Meter percent={(entry.cost / spendTotal) * 100} label={`${name} share of spend`} />
         )}
-        <span className="ml-auto shrink-0 font-mono text-[0.867rem] tabular text-foreground">{fmtDollars(entry.cost)}</span>
+        <span
+          className={`ml-auto shrink-0 font-mono text-[0.867rem] tabular ${onPlan ? 'text-muted-foreground' : 'text-foreground'}`}
+        >
+          {value}
+        </span>
       </button>
 
       {expanded && (
@@ -215,16 +218,22 @@ function ProviderRow({ entry, spendTotal, codexLimits, claudeLimits, codexLastCh
             {(entry.cacheReadTokens || 0) > 0 && (
               <Detail label="Cached" value={`${fmtTokens(entry.cacheReadTokens || 0)} tokens`} />
             )}
+            {(entry.cacheWriteTokens || 0) > 0 && (
+              <Detail label="Cache writes" value={`${fmtTokens(entry.cacheWriteTokens || 0)} tokens`} />
+            )}
             <Detail label="Messages" value={messages.toLocaleString('en-US')} />
-            {messages > 0 && <Detail label="Per message" value={fmtDollars(perMessage, 4)} />}
+            {onPlan ? (
+              <>
+                <Detail label="Billing" value="Plan" />
+                <Detail label="At API prices" value={`${fmtDollars(entry.cost)} estimate`} />
+              </>
+            ) : (
+              messages > 0 && <Detail label="Per message" value={fmtDollars(perMessage, 4)} />
+            )}
+            {!onPlan && unpriced > 0 && <Detail label="No price" value={`${unpriced.toLocaleString('en-US')} messages`} />}
             {errors > 0 && <Detail label="Errors" value={errors.toLocaleString('en-US')} tone="error" />}
           </dl>
-          {hasLimits && entry.source === 'openai-codex' && (
-            <CodexLimitsSection limits={codexLimits} lastChecked={codexLastChecked} />
-          )}
-          {hasLimits && entry.source === 'anthropic' && (
-            <ClaudeLimitsSection limits={claudeLimits} lastChecked={claudeLastChecked} />
-          )}
+          {limits && <LimitsSection limits={limits.limits} lastChecked={limits.lastChecked} />}
         </div>
       )}
     </div>
@@ -233,27 +242,57 @@ function ProviderRow({ entry, spendTotal, codexLimits, claudeLimits, codexLastCh
 
 // ── Panel ────────────────────────────────────────────────────────────
 
+/** Why the totals may be short, in one sentence, or null when they are whole. */
+function incompleteNote(data: TokenData): string | null {
+  if (!data.incomplete) return null;
+  const parts: string[] = [];
+  if (data.cacheStatus && data.cacheStatus !== 'fresh') {
+    parts.push('OpenClaw is still refreshing its usage cache');
+  }
+  const unpriced = data.missingCostEntries || 0;
+  if (unpriced > 0) {
+    parts.push(`${unpriced.toLocaleString('en-US')} ${unpriced === 1 ? 'message has' : 'messages have'} no price and count as $0`);
+  }
+  return parts.length > 0 ? `Totals may be short: ${parts.join('; ')}.` : null;
+}
+
 interface TokenUsageProps {
   data: TokenData | null;
+  /** The range `data` covers. */
+  range?: TokenRange;
+  /** Without this the range switch is left out. */
+  onRangeChange?: (range: TokenRange) => void;
 }
 
 /**
  * The usage panel: what the fleet has spent, by provider, with each
- * provider's token counts and rate limits one click away. Sentence case,
- * numbers in mono, no decoration.
+ * provider's token counts and plan limits one click away. Spend is OpenClaw's
+ * estimate and counts only what is billed per token; a provider on a plan shows
+ * tokens, with its API-price estimate in the detail. Sentence case, numbers in
+ * mono, no decoration.
  */
-export function TokenUsage({ data }: TokenUsageProps) {
+export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsageProps) {
   const entries = useMemo(
-    () => (data?.entries || []).filter((e) => e.cost > 0 || (e.messageCount || 0) > 0 || (e.errorCount || 0) > 0),
+    () =>
+      (data?.entries || []).filter(
+        (e) => e.cost > 0 || (e.messageCount || 0) > 0 || (e.errorCount || 0) > 0 || (e.totalTokens || 0) > 0,
+      ),
     [data?.entries],
   );
-  const spendTotal = useMemo(() => entries.reduce((sum, e) => sum + e.cost, 0), [entries]);
+  const billed = useMemo(() => entries.filter((e) => e.billing !== 'subscription'), [entries]);
+  const spendTotal = useMemo(() => billed.reduce((sum, e) => sum + e.cost, 0), [billed]);
   const { codexLimits, claudeLimits, codexLastChecked, claudeLastChecked } = useLimits();
+  const codexOwner = limitsOwner(entries, CODEX_IDS);
+  const claudeOwner = limitsOwner(entries, CLAUDE_IDS);
 
-  const totalCost = data?.persistent?.totalCost ?? data?.totalCost ?? 0;
-  const totalInput = data?.persistent?.totalInput || data?.totalInput || 0;
-  const totalOutput = data?.persistent?.totalOutput || data?.totalOutput || 0;
+  const totalCost = data?.totalCost ?? 0;
+  const totalInput = data?.totalInput || 0;
+  const totalOutput = data?.totalOutput || 0;
   const totalMessages = data?.totalMessages ?? 0;
+  const totalErrors = data?.totalErrors ?? 0;
+  const planEstimate = data?.subscriptionEstimate ?? 0;
+  const note = data ? incompleteNote(data) : null;
+  const showRanges = Boolean(onRangeChange) && data?.source !== 'files';
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -262,29 +301,68 @@ export function TokenUsage({ data }: TokenUsageProps) {
         {data && (
           <span className="ml-auto text-[0.867rem]">
             <span className="font-mono tabular text-foreground">{fmtDollars(totalCost)}</span>
-            <span className="text-muted-foreground"> all time</span>
+            <span className="text-muted-foreground"> est. spend, {rangePhrase(data.range)}</span>
           </span>
         )}
       </div>
+
+      {showRanges && (
+        <div role="group" aria-label="Date range" className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1">
+          {USAGE_RANGES.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={range === id}
+              onClick={() => onRangeChange?.(id)}
+              className={`h-6 cursor-pointer rounded-[3px] border-0 px-2 text-[0.8rem] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:bg-raised ${
+                range === id ? 'bg-raised text-foreground' : 'bg-transparent text-muted-foreground hover:bg-raised'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {data?.error && (
+        <p role="alert" className="m-0 shrink-0 border-b border-border px-3 py-1.5 text-[0.8rem] text-destructive">
+          {data.stale ? 'Showing the last reading. ' : ''}Usage could not be read: {data.error}
+        </p>
+      )}
+      {note && <p className="m-0 shrink-0 border-b border-border px-3 py-1.5 text-[0.8rem] text-operator-text">{note}</p>}
 
       <div className="flex-1 overflow-y-auto">
         {!data ? (
           <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">Loading usage</div>
         ) : entries.length === 0 ? (
-          <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">No usage recorded yet.</div>
+          !data.error && (
+            <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">
+              {data.range === 'all' ? 'No usage recorded yet.' : 'No usage recorded in this range.'}
+            </div>
+          )
         ) : (
           <div className="py-1">
             {entries.map((entry) => (
               <ProviderRow
                 key={entry.source}
                 entry={entry}
-                spendTotal={entries.length > 1 && spendTotal > 0 ? spendTotal : undefined}
-                codexLimits={codexLimits}
-                claudeLimits={claudeLimits}
-                codexLastChecked={codexLastChecked}
-                claudeLastChecked={claudeLastChecked}
+                spendTotal={billed.length > 1 && spendTotal > 0 ? spendTotal : undefined}
+                limits={
+                  entry.source === codexOwner
+                    ? { limits: codexLimits, lastChecked: codexLastChecked }
+                    : entry.source === claudeOwner
+                      ? { limits: claudeLimits, lastChecked: claudeLastChecked }
+                      : undefined
+                }
               />
             ))}
+            {planEstimate > 0 && (
+              <p className="m-0 px-3 pb-1 pt-2 text-[0.8rem] text-muted-foreground">
+                Providers on a plan would have cost about{' '}
+                <span className="font-mono tabular text-foreground">{fmtDollars(planEstimate)}</span> at API prices. That is not billed
+                and is not in the total above.
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -295,6 +373,9 @@ export function TokenUsage({ data }: TokenUsageProps) {
           <span><span className="text-foreground">{fmtTokens(totalOutput)}</span> out</span>
           {totalMessages > 0 && (
             <span><span className="text-foreground">{totalMessages.toLocaleString('en-US')}</span> messages</span>
+          )}
+          {totalErrors > 0 && (
+            <span><span className="text-destructive">{totalErrors.toLocaleString('en-US')}</span> errors</span>
           )}
         </div>
       )}

@@ -17,7 +17,8 @@ import {
   Brain,
 } from "lucide-react";
 import type { ViewMode } from "@/features/command-palette/commands";
-import type { AgentLogEntry, EventEntry, TokenData } from "@/types";
+import type { AgentLogEntry, EventEntry, TokenData, TokenRange } from "@/types";
+import { rangePhrase } from "@/features/dashboard/usageWords";
 import { Pane } from "@/components/ui/Pane";
 import NerveLogo from "./NerveLogo";
 import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
@@ -94,6 +95,10 @@ interface TopBarProps {
   agentLogEntries: AgentLogEntry[];
   /** Token usage data for the usage panel (null while loading). */
   tokenData: TokenData | null;
+  /** The date range `tokenData` covers. The figure beside "Usage" is that range's spend. */
+  tokenRange?: TokenRange;
+  /** Called when the usage panel's range switch changes the range. */
+  onTokenRangeChange?: (range: TokenRange) => void;
   /** Whether the agent-log icon should pulse green to indicate recent activity. */
   logGlow: boolean;
   /** Event log entries for the events panel. */
@@ -147,6 +152,8 @@ export function TopBar({
   onSettings,
   agentLogEntries,
   tokenData,
+  tokenRange,
+  onTokenRangeChange,
   logGlow,
   eventEntries,
   eventsVisible,
@@ -250,7 +257,7 @@ export function TopBar({
 
   const totalCost = useMemo(() => {
     if (!tokenData) return null;
-    const cost = tokenData.persistent?.totalCost ?? tokenData.totalCost ?? 0;
+    const cost = tokenData.totalCost ?? 0;
     return "$" + cost.toLocaleString("en-US", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
@@ -419,7 +426,7 @@ export function TopBar({
           {/* Usage button */}
           <button
             onClick={() => togglePanel("usage")}
-            title="Token usage"
+            title={`Estimated spend billed per token, ${rangePhrase(tokenData?.range ?? tokenRange ?? '30d')}`}
             aria-label="Toggle usage panel"
             aria-expanded={visiblePanel === "usage"}
             aria-haspopup="true"
@@ -470,7 +477,9 @@ export function TopBar({
               <AgentLog entries={agentLogEntries} glow={logGlow} />
             )}
             {visiblePanel === "events" && <EventLog entries={eventEntries} />}
-            {visiblePanel === "usage" && <TokenUsage data={tokenData} />}
+            {visiblePanel === "usage" && (
+              <TokenUsage data={tokenData} range={tokenRange} onRangeChange={onTokenRangeChange} />
+            )}
             {visiblePanel === "sessions" && sessionsPanel}
             {visiblePanel === "workspace" && workspacePanel}
           </Suspense>

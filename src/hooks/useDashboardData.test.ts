@@ -83,7 +83,7 @@ describe('useDashboardData', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/tokens') {
+      if (url.startsWith('/api/tokens')) {
         return Promise.resolve(jsonResponse({ totalTokens: 0 }));
       }
       if (url === '/api/memories?agentId=alpha') {
@@ -140,7 +140,7 @@ describe('useDashboardData', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/tokens') {
+      if (url.startsWith('/api/tokens')) {
         return tokens.promise;
       }
       if (url === '/api/memories?agentId=alpha') {
@@ -186,7 +186,7 @@ describe('useDashboardData', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/tokens') {
+      if (url.startsWith('/api/tokens')) {
         return Promise.resolve(jsonResponse({ totalTokens: 0 }));
       }
       if (url === '/api/memories?agentId=alpha') {
@@ -226,5 +226,47 @@ describe('useDashboardData', () => {
       expect(fetchMock).toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
     });
     expect(onFileChanged).toHaveBeenCalledWith('memory/2026-03-19.md', 'alpha');
+  });
+
+  it('asks for the last 30 days on the browser\'s calendar, and loads a new range without letting the old one land late', async () => {
+    const thirty = deferred<FetchResponse>();
+    const seven = deferred<FetchResponse>();
+
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('/api/tokens?')) {
+        const params = new URL(url, 'http://localhost').searchParams;
+        expect(params.get('tz')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+        return params.get('range') === '30d' ? thirty.promise : seven.promise;
+      }
+      if (url.startsWith('/api/memories')) return Promise.resolve(jsonResponse([]));
+      if (url.startsWith('/api/workspace')) {
+        return Promise.resolve(jsonResponse({ ok: true, files: [], remoteWorkspace: false }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof globalThis.fetch;
+
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    expect(result.current.tokenRange).toBe('30d');
+
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringContaining('range=30d'), expect.any(Object));
+    });
+
+    act(() => result.current.setTokenRange('7d'));
+    expect(result.current.tokenRange).toBe('7d');
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringContaining('range=7d'), expect.any(Object));
+    });
+
+    await act(async () => {
+      seven.resolve(jsonResponse({ range: '7d', totalCost: 7 }));
+    });
+    await waitFor(() => expect(result.current.tokenData?.totalCost).toBe(7));
+
+    await act(async () => {
+      thirty.resolve(jsonResponse({ range: '30d', totalCost: 30 }));
+    });
+    expect(result.current.tokenData?.totalCost).toBe(7);
   });
 });

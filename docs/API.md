@@ -888,54 +888,83 @@ Custom phrase overrides are stored in `~/.nerve/voice-phrases.json` (created on 
 
 ### `GET /api/tokens`
 
-Returns token usage and cost, aggregated per provider from session transcript files, plus persistent cumulative totals.
+Returns token usage and OpenClaw's cost estimate for one date range, per provider. The numbers come from the Gateway's `sessions.usage` over the persistent Gateway connection, so they cover every agent and need no local files; Nerve and the Gateway can run on different hosts.
 
 **Rate limit:** General (60/min)
+
+**Query parameters:**
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `range` | `30d` | `today`, `7d` or `30d`. Each ends today and counts days inclusive, so `30d` on Nov 30 is Nov 1 to Nov 30. Anything else returns 400 |
+| `tz` | the server's zone | An IANA time zone such as `Europe/Vienna`, used to decide where days start and end. An unknown zone falls back to the default |
 
 **Response:**
 
 ```json
 {
-  "totalCost": 1.2345,
-  "totalInput": 500000,
-  "totalOutput": 120000,
-  "totalMessages": 85,
+  "source": "gateway",
+  "range": "30d",
+  "startDate": "2026-11-01",
+  "endDate": "2026-11-30",
+  "totalCost": 0.96,
+  "subscriptionEstimate": 293.21,
+  "totalInput": 27842056,
+  "totalOutput": 6195421,
+  "totalCacheRead": 1195102236,
+  "totalMessages": 7936,
+  "totalErrors": 176,
   "entries": [
     {
-      "source": "anthropic",
-      "cost": 0.9812,
-      "messageCount": 60,
-      "inputTokens": 400000,
-      "outputTokens": 100000,
-      "cacheReadTokens": 250000,
-      "errorCount": 2
+      "source": "claude-cli",
+      "cost": 287.17,
+      "billing": "subscription",
+      "messageCount": 479,
+      "inputTokens": 5232,
+      "outputTokens": 3621583,
+      "cacheReadTokens": 358375339,
+      "cacheWriteTokens": 20831728,
+      "totalTokens": 382833882,
+      "missingCostEntries": 4
     }
   ],
-  "persistent": {
-    "totalInput": 1500000,
-    "totalOutput": 400000,
-    "totalCost": 5.6789,
-    "lastUpdated": "2025-02-15T10:00:00.000Z"
-  },
-  "updatedAt": 1708100000000
+  "incomplete": false,
+  "cacheStatus": "fresh",
+  "missingCostEntries": 0,
+  "updatedAt": 1796050488643
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `totalCost`, `totalInput`, `totalOutput`, `totalMessages` | `number` | Totals across all providers. `totalCost` is rounded to 4 decimals |
-| `entries` | `object[]` | One entry per provider (`source`), sorted by cost, highest first. `cost` is rounded to 4 decimals. `errorCount` counts transcript error records for that provider |
-| `persistent` | `object` | High-water mark of input tokens, output tokens and cost. Values only ever increase, so they survive session compaction. `lastUpdated` is an ISO timestamp |
+| `source` | `"gateway" \| "files"` | `files` only for a Gateway without `sessions.usage`; see below |
+| `range`, `startDate`, `endDate` | `string` | The range answered and its first and last day. `files` answers with `range: "all"` and no dates |
+| `totalCost` | `number` | OpenClaw's estimate of the spend **billed per token**, in dollars. Providers on a plan are left out |
+| `subscriptionEstimate` | `number` | What the providers on a plan would have cost at API prices. Not billed, and not in `totalCost` |
+| `totalInput`, `totalOutput`, `totalCacheRead`, `totalMessages` | `number` | Totals across all listed providers |
+| `totalErrors` | `number` | Errors across the whole fleet. The Gateway keeps no per-provider error count, so entries carry no `errorCount` (the `files` source does) |
+| `entries` | `object[]` | One entry per provider (`source`), highest cost first. `OpenClaw`'s own delivery notes are left out |
+| `entries[].billing` | `"per-token" \| "subscription"` | See the rule below |
+| `entries[].missingCostEntries` | `number` | Messages OpenClaw had no price for; they count as $0 |
+| `incomplete` | `boolean` | The totals may be short: OpenClaw's usage cache is not `fresh`, or providers billed per token have unpriced messages |
+| `cacheStatus` | `string` | OpenClaw's cache state: `fresh`, `refreshing`, `partial` or `stale` |
+| `missingCostEntries` | `number` | Unpriced messages among the providers billed per token |
+| `error`, `stale` | `string`, `boolean` | Present when the Gateway could not answer. With `stale: true` the numbers are the last good ones; otherwise the entries are empty. The status stays 200 |
 | `updatedAt` | `number` | Time of the response, epoch ms |
 
-How the numbers are built:
+**Per token or on a plan.** OpenClaw does not say how a credential is billed, so Nerve decides per provider, in one place (`billingFor` in `server/lib/gateway-usage.ts`), following OpenClaw's own convention of showing tokens only for plans:
 
-- Nerve reads every `*.jsonl` transcript in `SESSIONS_DIR` (default `~/.openclaw/agents/main/sessions`). When the path has the form `.../agents/<id>/sessions`, it also scans the `sessions` folder of every other agent under `.../agents/`.
-- A line counts when it is a `message` record with `usage` data and a provider other than `openclaw`. `error` records only add to the provider's `errorCount`. Malformed lines and unreadable files are skipped.
-- The persistent totals are stored in `USAGE_FILE` (default `~/.openclaw/token-usage.json`). The file is rewritten on every request, so `lastUpdated` always shows the time of the latest request.
-- The transcript scan is cached for 60 seconds to avoid repeated filesystem scans.
+- A provider id ending in `-cli` (`claude-cli`, ...) is a CLI runtime that reuses a subscription: `subscription`.
+- A provider that `usage.status` reports with a plan and at least one quota window (for example OpenAI with ChatGPT Plus) has a plan credential: `subscription`. `openai-codex` and `codex` count as `openai`. A provider with both a plan and an API key is treated as a plan, as OpenClaw's composer does.
+- Everything else is `per-token`.
 
-**Errors:** an unexpected failure (for example, the usage file cannot be written) returns 500 with JSON `{ "error": "Internal server error" }`.
+If `usage.status` fails, only the first rule applies until it answers again.
+
+**Older Gateways.** When the Gateway answers `unknown method` for `sessions.usage`, Nerve scans the `*.jsonl` transcripts in `SESSIONS_DIR` (and the `sessions` folder of every other agent beside it) as before. That layout is no longer written by current OpenClaw releases, and the scan has no date range. Any other failure is reported in `error` instead of reading as $0.
+
+Results are cached per range and time zone for 60 seconds, and for 30 seconds while the cache is not `fresh`.
+
+**Errors:** an invalid `range` returns 400 with `{ "error": "Invalid range. Use today, 7d or 30d." }`.
 
 ---
 
@@ -2692,7 +2721,7 @@ The date is UTC. The upload directory can be moved with `NERVE_UPLOAD_STAGING_TE
 
 ### `GET /api/codex-limits`
 
-Returns OpenAI Codex rate limit information. Tries the ChatGPT usage API first (needs the access token in `~/.codex/auth.json`), then falls back to the newest local Codex session files (`~/.codex/sessions/**/*.jsonl`, latest 10 files). Results are cached for 5 minutes (30 seconds after an unavailable result).
+Returns the OpenAI plan limits (the ChatGPT or Codex windows). It reads the Gateway's `usage.status` first, which works on any host the Gateway can reach. Only when the Gateway reports no OpenAI windows does it use the local Codex CLI: the ChatGPT usage API (needs the access token in `~/.codex/auth.json`), then the newest local Codex session files (`~/.codex/sessions/**/*.jsonl`, latest 10 files). The Gateway answer is cached for 1 minute; the local fallback for 5 minutes (30 seconds after an unavailable result).
 
 **Rate limit:** None
 
@@ -2701,38 +2730,38 @@ Returns OpenAI Codex rate limit information. Tries the ChatGPT usage API first (
 ```json
 {
   "available": true,
-  "source": "api",
+  "source": "gateway",
+  "plan_type": "plus",
+  "windows": [
+    { "label": "5h", "used_percent": 20, "left_percent": 80, "resets_at_epoch": 1796068478000 },
+    { "label": "Week", "used_percent": 3, "left_percent": 97, "resets_at_epoch": 1796593022000 }
+  ],
   "five_hour_limit": {
-    "used_percent": 45.2,
-    "left_percent": 54.8,
-    "resets_at": 1708110000,
+    "used_percent": 20,
+    "left_percent": 80,
+    "resets_at": 1796068478,
     "resets_at_formatted": "14:00"
   },
   "weekly_limit": {
-    "used_percent": 12.0,
-    "left_percent": 88.0,
-    "resets_at": 1708300000,
-    "resets_at_formatted": "Feb 17, 14:00"
-  },
-  "credits": {
-    "has_credits": true,
-    "unlimited": false,
-    "balance": 50.0
-  },
-  "plan_type": "pro"
+    "used_percent": 3,
+    "left_percent": 97,
+    "resets_at": 1796593022,
+    "resets_at_formatted": "Dec 07, 14:00"
+  }
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `available` | `boolean` | `false` when no data source worked |
-| `source` | `"api" \| "local"` | Where the numbers came from |
-| `*_limit.resets_at` | `number \| null` | Reset time in epoch **seconds** |
-| `*_limit.resets_at_formatted` | `string \| null` | 24-hour time on the server, with day and month for the weekly window |
-| `credits.balance` | `number \| null` | Credit balance, when reported |
+| `available` | `boolean` | `false` when no source worked |
+| `source` | `"gateway" \| "api" \| "local"` | Where the numbers came from |
+| `windows` | `object[]` | Every window in one shape for all sources: the source's `label` (`5h`, `Week`, or a model name), `used_percent`, `left_percent` and `resets_at_epoch` (epoch **milliseconds**, or `null`) |
+| `five_hour_limit`, `weekly_limit` | `object` | The two main windows in the older shape. `resets_at` is epoch **seconds** and `resets_at_formatted` a 24-hour time on the server, with day and month for the weekly window |
+| `credits.balance` | `number \| null` | Credit balance, when reported (the `api` source) |
 | `plan_type` | `string \| null` | Plan name, when reported |
+| `reason` | `"no-source" \| "error"` | When `available` is `false`: `no-source` means nothing on this host could report plan limits (the panel hides the section); `error` means a source failed and `error` says why |
 
-When nothing is found the response is `{ "available": false, "error": "No Codex data found" }` with status 200. An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Codex limits" }`.
+When nothing is found the response is `{ "available": false, "reason": "no-source", "error": "No Codex data found" }` with status 200. When the Gateway itself failed, `reason` is `error` and `error` carries its message. An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Codex limits" }`. The Gateway's account email is never forwarded.
 
 ---
 
@@ -2740,7 +2769,14 @@ When nothing is found the response is `{ "available": false, "error": "No Codex 
 
 ### `GET /api/claude-code-limits`
 
-Returns Claude Code usage limits by running the Claude CLI in a pseudo-terminal and parsing its `/usage` output. The CLI prints reset times in UTC as text; Nerve converts them to epoch milliseconds. Results are cached for 5 minutes (30 seconds after an unavailable result).
+Returns the Claude plan limits. It reads the Gateway's `usage.status` first (a Claude plan credential in OpenClaw reports its session and weekly windows there). Only when the Gateway reports no Claude windows does it fall back to the Claude CLI, which Nerve runs in a pseudo-terminal to read its `/usage` screen; the CLI prints reset times in UTC as text and Nerve converts them to epoch milliseconds. The Gateway answer is cached for 1 minute; the CLI result for 5 minutes.
+
+The CLI fallback never starts a CLI that cannot answer, and fails at once with the reason:
+
+- It finds `claude` through `CLAUDE_BIN`, the usual install folders, `PATH`, npm, pnpm, Volta, Bun, Yarn, nvm, fnm, asdf and mise, and finally the user's login shell. Not found is `reason: "no-source"`, not an error.
+- It checks that the CLI finished its first-run setup (`hasCompletedOnboarding` in `~/.claude.json`) before spawning anything, because a first start writes onboarding state into `~/.claude`.
+- It runs in `${NERVE_DATA_DIR:-~/.nerve}/claude-usage` (owner only), never in `/tmp`. If the CLI asks to trust that folder, Nerve accepts for that folder only.
+- A first-run or sign-in screen on the CLI ends the check at once, and so does a CLI that shows no plan usage (a setup token or an API key may not have any).
 
 **Rate limit:** None
 
@@ -2749,30 +2785,39 @@ Returns Claude Code usage limits by running the Claude CLI in a pseudo-terminal 
 ```json
 {
   "available": true,
+  "source": "gateway",
+  "plan": "Max (20x)",
+  "windows": [
+    { "label": "5h", "used_percent": 41, "left_percent": 59, "resets_at_epoch": 1796068478000 },
+    { "label": "Week", "used_percent": 12, "left_percent": 88, "resets_at_epoch": 1796593022000 }
+  ],
   "session_limit": {
-    "used_percent": 30.0,
-    "left_percent": 70.0,
-    "resets_at_epoch": 1708110000000,
-    "resets_at_raw": "7:59pm (UTC)"
+    "used_percent": 41,
+    "left_percent": 59,
+    "resets_at_epoch": 1796068478000,
+    "resets_at_raw": "2026-11-30T19:34:38.000Z"
   },
   "weekly_limit": {
-    "used_percent": 8.5,
-    "left_percent": 91.5,
-    "resets_at_epoch": 1708300000000,
-    "resets_at_raw": "Feb 18, 6:59pm"
+    "used_percent": 12,
+    "left_percent": 88,
+    "resets_at_epoch": 1796593022000,
+    "resets_at_raw": "2026-12-06T21:17:02.000Z"
   }
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `available` | `boolean` | `false` when the CLI is missing or its output could not be read |
-| `session_limit`, `weekly_limit` | `object` | Present when the CLI reported that window |
-| `*.resets_at_epoch` | `number \| null` | Reset time in epoch milliseconds, `null` if the text could not be parsed |
-| `*.resets_at_raw` | `string` | The reset text as the CLI printed it |
-| `error` | `string` | Present when `available` is `false` |
+| `available` | `boolean` | `false` when no source gave limits |
+| `source` | `"gateway" \| "claude-cli"` | Where the numbers came from |
+| `plan` | `string \| null` | Plan name from the Gateway, such as `Max (20x)` |
+| `windows` | `object[]` | Every window in one shape for all sources: the source's `label` (`5h`, `Week`, or a model name), `used_percent`, `left_percent` and `resets_at_epoch` (epoch ms, or `null`) |
+| `session_limit`, `weekly_limit` | `object` | The two main windows in the older shape. `resets_at_raw` is the reset text as the CLI printed it (an ISO time from the Gateway) |
+| `error` | `string` | When `available` is `false`, why |
+| `reason` | `"no-source" \| "error"` | `no-source`: the CLI is not installed and the Gateway has no Claude plan, so the panel hides the section. `error`: a source failed and `error` says why |
+| `failure` | `string` | The CLI's failure as a code: `not-installed`, `first-run`, `not-signed-in`, `start-timeout`, `no-data` or `spawn-failed` |
 
-An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Claude Code limits" }`.
+An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Claude Code limits" }`. The Gateway's account email is never forwarded.
 
 ---
 

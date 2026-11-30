@@ -13,7 +13,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useServerEvents, type ServerEvent } from '@/hooks/useServerEvents';
-import type { Memory, TokenData, GatewayEvent } from '@/types';
+import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
 
 // Polling intervals - much longer now since SSE/WS provide real-time updates
 // These are just safety nets for edge cases
@@ -34,6 +34,9 @@ export interface DashboardDataState {
   memories: Memory[];
   memoriesLoading: boolean;
   tokenData: TokenData | null;
+  /** The date range `tokenData` covers; the usage panel and the top bar share it. */
+  tokenRange: TokenRange;
+  setTokenRange: (range: TokenRange) => void;
   remoteWorkspace: boolean;
   refreshMemories: (signal?: AbortSignal) => Promise<void>;
   refreshTokens: (signal?: AbortSignal) => Promise<void>;
@@ -54,6 +57,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const [memories, setMemories] = useState<Memory[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(true);
   const [tokenData, setTokenData] = useState<TokenData | null>(null);
+  const [tokenRange, setTokenRangeState] = useState<TokenRange>('30d');
   const [remoteWorkspace, setRemoteWorkspace] = useState(false);
   
   // Refs for callbacks (to avoid stale closures in subscriptions)
@@ -62,6 +66,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const onFileChangedRef = useRef(options.onFileChanged);
   const onServerEventRef = useRef(options.onServerEvent);
   const agentIdRef = useRef(activeAgentId);
+  const tokenRangeRef = useRef(tokenRange);
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
     const requestAgentId = activeAgentId;
@@ -84,10 +89,18 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   }, [activeAgentId]);
 
   const refreshTokens = useCallback(async (signal?: AbortSignal) => {
+    const requestRange = tokenRangeRef.current;
+    // Days start and end on the operator's calendar, so the server needs the browser's zone.
+    const params = new URLSearchParams({ range: requestRange });
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (timeZone) params.set('tz', timeZone);
+
     try {
-      const res = await fetch('/api/tokens', { signal });
+      const res = await fetch(`/api/tokens?${params.toString()}`, { signal });
       if (!signal?.aborted && res.ok) {
-        setTokenData(await res.json());
+        const data = (await res.json()) as TokenData;
+        // A slower answer for the range the operator just left must not replace this one's.
+        if (tokenRangeRef.current === requestRange) setTokenData(data);
       }
     } catch (err) {
       if (err instanceof Error && err.name !== 'AbortError') {
@@ -104,6 +117,12 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   onFileChangedRef.current = options.onFileChanged;
   onServerEventRef.current = options.onServerEvent;
   agentIdRef.current = activeAgentId;
+  tokenRangeRef.current = tokenRange;
+
+  const setTokenRange = useCallback((range: TokenRange) => {
+    setTokenRangeState(range);
+    setTokenData(null); // Numbers for another range would read as this one's until the answer lands.
+  }, []);
 
   useEffect(() => {
     setMemories([]);
@@ -171,7 +190,6 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     
     // Initial fetch
     refreshMemories(controller.signal);
-    refreshTokens(controller.signal);
 
     // Check if workspace is remote (one-time per agent switch)
     const params = new URLSearchParams({ agentId: activeAgentId });
@@ -192,19 +210,31 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     
     // Polling as safety net — SSE/WS provide real-time updates
     const memIv = setInterval(() => refreshMemories(controller.signal), MEMORY_POLL_INTERVAL);
-    const tokIv = setInterval(() => refreshTokens(controller.signal), TOKEN_POLL_INTERVAL);
     
     return () => {
       controller.abort();
       clearInterval(memIv);
+    };
+  }, [activeAgentId, refreshMemories]);
+
+  // Usage is per range, not per agent: a new range loads on its own and keeps its own poll.
+  useEffect(() => {
+    const controller = new AbortController();
+    refreshTokens(controller.signal);
+    const tokIv = setInterval(() => refreshTokens(controller.signal), TOKEN_POLL_INTERVAL);
+
+    return () => {
+      controller.abort();
       clearInterval(tokIv);
     };
-  }, [activeAgentId, refreshMemories, refreshTokens]);
+  }, [tokenRange, refreshTokens]);
 
   return {
     memories,
     memoriesLoading,
     tokenData,
+    tokenRange,
+    setTokenRange,
     remoteWorkspace,
     refreshMemories,
     refreshTokens,

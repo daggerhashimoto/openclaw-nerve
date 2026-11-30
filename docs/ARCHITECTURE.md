@@ -227,16 +227,16 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | `kanban.ts` | `/api/kanban/tasks` (CRUD, `reorder`, `execute`, `complete`, `approve`, `reject`, `abort`), `/api/kanban/proposals` (list, create, `approve`, `reject`), `/api/kanban/config` | Task board. See [Kanban subsystem](#kanban-subsystem) |
 | `skills.ts` | `GET /api/skills` | `openclaw skills list --json` for the agent's workspace |
 | `agent-log.ts` | `GET`/`POST /api/agentlog` | Persisted agent log (Zod-validated, mutex-protected) |
-| `tokens.ts` | `GET /api/tokens` | Token and cost totals from session transcripts, with a persisted high-water mark |
+| `tokens.ts` | `GET /api/tokens` | Token and spend totals for Today, 7 days or 30 days, from the Gateway's `sessions.usage` (every agent, any host). Only a Gateway without that method falls back to scanning `.jsonl` transcripts |
 | `tts.ts` | `POST /api/tts`, `GET`/`PUT /api/tts/config` | Speech synthesis and voice config |
 | `transcribe.ts` | `POST /api/transcribe`, `GET`/`PUT /api/transcribe/config`, `GET`/`PUT /api/language`, `GET /api/language/support` | Speech-to-text, STT config, language and provider support |
 | `voice-phrases.ts` | `GET /api/voice-phrases`, `GET /api/voice-phrases/status`, `GET`/`PUT /api/voice-phrases/:lang` | Wake, stop and cancel phrases per language |
 | `api-keys.ts` | `GET`/`PUT /api/keys` | Which API keys are set; writes keys to `.env` |
-| `claude-code-limits.ts`, `codex-limits.ts` | `GET /api/claude-code-limits`, `GET /api/codex-limits` | Claude Code limits from the `claude` CLI in a PTY; Codex limits from OpenAI with a local session-file fallback. Cached 5 minutes |
+| `claude-code-limits.ts`, `codex-limits.ts` | `GET /api/claude-code-limits`, `GET /api/codex-limits` | Plan limits from the Gateway's `usage.status` (cached 1 minute). Only when it reports none: Claude limits from the `claude` CLI in a PTY, OpenAI limits from the local Codex CLI. Those fallbacks are cached 5 minutes |
 
 ### How the server reaches the gateway
 
-- `server/lib/gateway-rpc.ts` (`gatewayRpcCall`): one persistent WebSocket to the gateway, signed with Nerve's device identity, negotiating protocol v4. Used for `cron.*`, `sessions.*`, `agents.files.*` (remote workspace fallback), `artifacts.download` (omitted history images) and the Kanban assignee launch path.
+- `server/lib/gateway-rpc.ts` (`gatewayRpcCall`): one persistent WebSocket to the gateway, signed with Nerve's device identity, negotiating protocol v4. Used for `cron.*`, `sessions.*`, `usage.status` and `sessions.usage` (the usage panel), `agents.files.*` (remote workspace fallback), `artifacts.download` (omitted history images) and the Kanban assignee launch path.
 - `server/lib/gateway-client.ts` (`invokeGatewayTool`): HTTP `POST /tools/invoke`. Still used for `sessions_spawn` (Kanban runs), `subagents` and `sessions_history` (Kanban polling), `sessions_list` and `session_status` (`/api/gateway/session-info` and `session-patch`), and `memory_store`.
 
 ### Server modules (`server/lib/`)
@@ -248,7 +248,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | Workspace and files | `agent-workspace.ts`, `workspace-detect.ts`, `file-utils.ts`, `file-ops.ts` (rename, move, trash, restore), `file-watcher.ts`, `files.ts`, `upload-config.ts`, `upload-reference.ts`, `chat-path-links-config.ts` |
 | Kanban | `kanban-store.ts`, `kanban-assignee.ts`, `kanban-subagent-fallback.ts`, `parseMarkers.ts` |
 | Beads and plans | `beads.ts`, `plans.ts` |
-| Usage, voice, utilities | `token-usage.ts`, `usage-tracker.ts`, `tts-config.ts`, `language.ts`, `voice-phrases.ts`, `cached-fetch.ts`, `mutex.ts`, `sse-backpressure.ts`, `release-source.ts` |
+| Usage, voice, utilities | `gateway-usage.ts` (`sessions.usage` and `usage.status` readers, and the rule for plan versus per-token billing), `token-usage.ts` (the legacy transcript scan), `claude-cli.ts` (finds the `claude` CLI without starting it), `tts-config.ts`, `language.ts`, `voice-phrases.ts`, `cached-fetch.ts`, `mutex.ts`, `sse-backpressure.ts`, `release-source.ts` |
 
 `file-watcher.ts` watches each agent's `MEMORY.md` and `memory/` directory, and the whole workspace recursively unless `NERVE_WATCH_WORKSPACE_RECURSIVE=false`. It broadcasts agent-tagged `memory.changed` and `file.changed` SSE events.
 

@@ -155,4 +155,15 @@ describe('TopBar', () => {
 
     expect(screen.getByRole('button', { name: /toggle workspace panel/i })).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('shows the spend billed per token for the range the usage panel is on, and says which range', () => {
+    renderTopBar({
+      tokenData: { totalCost: 3.5, subscriptionEstimate: 293.21, range: '7d', entries: [] },
+      tokenRange: '7d',
+    });
+    const usage = screen.getByRole('button', { name: /toggle usage panel/i });
+    expect(usage).toHaveTextContent('$3.50');
+    expect(usage).not.toHaveTextContent('293');
+    expect(usage).toHaveAttribute('title', 'Estimated spend billed per token, last 7 days');
+  });
 });

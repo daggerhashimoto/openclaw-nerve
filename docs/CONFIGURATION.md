@@ -393,7 +393,7 @@ A message can carry up to 4 attachments. All files picked at once that go as fil
 
 #### Downloading attached files from the chat
 
-A file attached to a prompt is listed in the chat with its name, size and type. The Gateway records it as a `media://inbound/<id>` reference and documents no call that returns its bytes to a client, so Nerve serves the download itself, from the Gateway's media store (`media/inbound/` in OpenClaw's state directory: `OPENCLAW_STATE_DIR`, else the directory of `OPENCLAW_CONFIG_PATH`, else `~/.openclaw`). That works when `GATEWAY_URL` points at this machine (`localhost`, `127.x.x.x` or `::1`) and the directory exists, or when `NERVE_INBOUND_MEDIA_DIR` is set. When the Gateway runs on another host, the chat still lists the file but offers no download link.
+A file attached to a prompt is listed in the chat with its name, size and type. The Gateway records it as a `media://inbound/<id>` reference and documents no call that returns its bytes to a client, so Nerve serves the download itself, from the Gateway's media store (`media/inbound/` in OpenClaw's state directory: `OPENCLAW_STATE_DIR`, else `~/.openclaw-<profile>` when `OPENCLAW_PROFILE` names a profile other than `default`, else `~/.openclaw`, with `OPENCLAW_HOME` taking the place of the home directory; the state directory does not follow `OPENCLAW_CONFIG_PATH`, which can point outside it). That works when `GATEWAY_URL` points at this machine (`localhost`, `127.x.x.x` or `::1`) and the directory exists, or when `NERVE_INBOUND_MEDIA_DIR` is set. When the Gateway runs on another host, the chat still lists the file but offers no download link.
 
 ### TTS cache
 

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mockConfig = { gatewayUrl: 'ws://127.0.0.1:18789', home: '', auth: false };
 vi.mock('./config.js', () => ({ config: mockConfig }));
 
-const ENV_KEYS = ['NERVE_INBOUND_MEDIA_DIR', 'OPENCLAW_STATE_DIR', 'OPENCLAW_CONFIG_PATH'] as const;
+const ENV_KEYS = ['NERVE_INBOUND_MEDIA_DIR', 'OPENCLAW_STATE_DIR', 'OPENCLAW_CONFIG_PATH', 'OPENCLAW_PROFILE', 'OPENCLAW_HOME'] as const;
 const originalEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 
 let root: string;
@@ -76,13 +76,59 @@ describe('where the files are', () => {
     expect(inboundMediaDir()).toBe(path.join(root, '.openclaw', 'media', 'inbound'));
   });
 
-  it('follows OPENCLAW_STATE_DIR, then the directory of OPENCLAW_CONFIG_PATH', async () => {
-    process.env.OPENCLAW_CONFIG_PATH = path.join(root, 'cfg', 'openclaw.json');
-    expect((await load()).inboundMediaDir()).toBe(path.join(root, 'cfg', 'media', 'inbound'));
+  async function stateDir() {
+    vi.resetModules();
+    return (await import('./openclaw-config.js')).resolveOpenClawStateDir();
+  }
+
+  it('follows OPENCLAW_STATE_DIR, and expands a ~ in it against the home', async () => {
+    process.env.OPENCLAW_STATE_DIR = path.join(root, 'state');
+    expect((await load()).inboundMediaDir()).toBe(path.join(root, 'state', 'media', 'inbound'));
+
+    process.env.OPENCLAW_STATE_DIR = '~/custom-state';
+    expect(await stateDir()).toBe(path.join(root, 'custom-state'));
+  });
+
+  it('is under ~/.openclaw-<profile> for a named OPENCLAW_PROFILE, and OPENCLAW_STATE_DIR still wins', async () => {
+    process.env.OPENCLAW_PROFILE = 'work';
+    expect(await stateDir()).toBe(path.join(root, '.openclaw-work'));
+    expect((await load()).inboundMediaDir()).toBe(path.join(root, '.openclaw-work', 'media', 'inbound'));
 
     process.env.OPENCLAW_STATE_DIR = path.join(root, 'state');
-    vi.resetModules();
-    expect((await load()).inboundMediaDir()).toBe(path.join(root, 'state', 'media', 'inbound'));
+    expect(await stateDir()).toBe(path.join(root, 'state'));
+  });
+
+  it('takes the profile `default`, in any case, and a name that is no valid profile, as no profile', async () => {
+    for (const profile of ['default', 'DEFAULT', ' default ', '', '   ', '../escape', 'a/b', '-lead']) {
+      process.env.OPENCLAW_PROFILE = profile;
+      expect(await stateDir(), JSON.stringify(profile)).toBe(path.join(root, '.openclaw'));
+    }
+  });
+
+  it('does not follow OPENCLAW_CONFIG_PATH, which can point outside the state directory', async () => {
+    process.env.OPENCLAW_CONFIG_PATH = path.join(root, 'cfg', 'openclaw.json');
+    expect(await stateDir()).toBe(path.join(root, '.openclaw'));
+    expect((await load()).inboundMediaDir()).toBe(path.join(root, '.openclaw', 'media', 'inbound'));
+  });
+
+  it('builds its defaults from OPENCLAW_HOME when that is set', async () => {
+    process.env.OPENCLAW_HOME = path.join(root, 'relocated');
+    expect(await stateDir()).toBe(path.join(root, 'relocated', '.openclaw'));
+
+    process.env.OPENCLAW_PROFILE = 'work';
+    expect(await stateDir()).toBe(path.join(root, 'relocated', '.openclaw-work'));
+
+    process.env.OPENCLAW_STATE_DIR = '~/from-state-dir';
+    expect(await stateDir()).toBe(path.join(root, 'relocated', 'from-state-dir'));
+  });
+
+  it('ignores an OPENCLAW_HOME that is blank or the text undefined or null, and reads ~ in it as the user\'s home', async () => {
+    for (const home of ['', '  ', 'undefined', 'null']) {
+      process.env.OPENCLAW_HOME = home;
+      expect(await stateDir(), JSON.stringify(home)).toBe(path.join(root, '.openclaw'));
+    }
+    process.env.OPENCLAW_HOME = '~/elsewhere';
+    expect(await stateDir()).toBe(path.join(root, 'elsewhere', '.openclaw'));
   });
 
   it('can be named outright with NERVE_INBOUND_MEDIA_DIR', async () => {

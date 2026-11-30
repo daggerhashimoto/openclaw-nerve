@@ -269,4 +269,30 @@ describe('useDashboardData', () => {
     });
     expect(result.current.tokenData?.totalCost).toBe(7);
   });
+
+  it('leaves the numbers on screen when the range already selected is chosen again', async () => {
+    const tokenCalls = vi.fn();
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('/api/tokens?')) {
+        tokenCalls(url);
+        return Promise.resolve(jsonResponse({ range: '30d', totalCost: 30 }));
+      }
+      if (url.startsWith('/api/memories')) return Promise.resolve(jsonResponse([]));
+      if (url.startsWith('/api/workspace')) {
+        return Promise.resolve(jsonResponse({ ok: true, files: [], remoteWorkspace: false }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof globalThis.fetch;
+
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    await waitFor(() => expect(result.current.tokenData?.totalCost).toBe(30));
+    const fetched = tokenCalls.mock.calls.length;
+
+    act(() => result.current.setTokenRange('30d'));
+
+    expect(result.current.tokenRange).toBe('30d');
+    expect(result.current.tokenData?.totalCost).toBe(30);
+    expect(tokenCalls).toHaveBeenCalledTimes(fetched);
+  });
 });

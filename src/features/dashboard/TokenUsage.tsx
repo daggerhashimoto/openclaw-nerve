@@ -105,19 +105,22 @@ function resetText(epochMs: number | null): string | undefined {
 interface LimitsSectionProps {
   limits: ProviderLimits | null;
   lastChecked: number | null;
+  /** Whose plan this is, when the section stands on its own and no provider row says so. */
+  name?: string;
 }
 
 /**
  * The plan limits of one provider: a heading row, then one meter row per window.
  * A host with no source for them hides the section; a source that failed says why.
  */
-function LimitsSection({ limits, lastChecked }: LimitsSectionProps) {
+function LimitsSection({ limits, lastChecked, name }: LimitsSectionProps) {
   useTick(10_000);
   if (limits && !limits.available && limits.reason === 'no-source') return null;
 
   const loading = limits === null;
   const windows = limits?.available ? limits.windows ?? [] : [];
-  const heading = limits?.plan ? `Plan limits (${planName(limits.plan)})` : 'Plan limits';
+  const plan = limits?.plan ? planName(limits.plan) : null;
+  const heading = name ? `${name} plan limits${plan ? ` (${plan})` : ''}` : plan ? `Plan limits (${plan})` : 'Plan limits';
 
   return (
     <div className="mt-1 border-t border-border pt-1.5">
@@ -284,6 +287,12 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
   const { codexLimits, claudeLimits, codexLastChecked, claudeLastChecked } = useLimits();
   const codexOwner = limitsOwner(entries, CODEX_IDS);
   const claudeOwner = limitsOwner(entries, CLAUDE_IDS);
+  // A plan with windows to show but no usage row in this range (Today, early in the day) has no row to open
+  // them from, so they stand on their own. A plan that has a row keeps them there, once.
+  const standalonePlans = [
+    { name: 'OpenAI', owner: codexOwner, limits: codexLimits, lastChecked: codexLastChecked },
+    { name: 'Claude', owner: claudeOwner, limits: claudeLimits, lastChecked: claudeLastChecked },
+  ].filter((plan) => plan.owner === null && plan.limits?.available && (plan.limits.windows?.length ?? 0) > 0);
 
   const totalCost = data?.totalCost ?? 0;
   const totalInput = data?.totalInput || 0;
@@ -363,6 +372,13 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
                 and is not in the total above.
               </p>
             )}
+          </div>
+        )}
+        {data && standalonePlans.length > 0 && (
+          <div className="px-3 pb-2">
+            {standalonePlans.map((plan) => (
+              <LimitsSection key={plan.name} name={plan.name} limits={plan.limits} lastChecked={plan.lastChecked} />
+            ))}
           </div>
         )}
       </div>

@@ -94,6 +94,27 @@ describe('GET /api/claude-code-limits', () => {
     expect(body).toMatchObject({ available: false, reason: 'no-source', failure: 'not-installed' });
   });
 
+  it('names a failed Gateway when there is no CLI either, instead of reading as no Claude source', async () => {
+    rpc.call.mockRejectedValue(new Error('gateway not connected'));
+    cli.getClaudeUsage.mockResolvedValue({ available: false, reason: 'not-installed', error: 'Claude Code is not installed.' });
+    const { status, body } = await get(await buildApp());
+
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ available: false, reason: 'error' });
+    expect(body.error).toBe('The Gateway could not report plan limits: gateway not connected');
+  });
+
+  it('keeps a working CLI answer when the Gateway failed', async () => {
+    rpc.call.mockRejectedValue(new Error('gateway not connected'));
+    cli.getClaudeUsage.mockResolvedValue({
+      available: true,
+      session_limit: { used_percent: 30, left_percent: 70, resets_at: '7:59pm (UTC)' },
+    });
+    const { body } = await get(await buildApp());
+
+    expect(body).toMatchObject({ available: true, source: 'claude-cli' });
+  });
+
   it('says why when the CLI is there but cannot answer, so the panel can show it', async () => {
     rpc.call.mockResolvedValue(OPENAI_ONLY);
     cli.getClaudeUsage.mockResolvedValue({

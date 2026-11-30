@@ -51,7 +51,7 @@ const IDENTITY_FILE_RETRY_MS = 60_000;
 // A refresh keeps a row's old object unless one of these differs, so every field the agents
 // column, the fleet pane and the session info panel read has to be here (run state included).
 const DIFFED_SESSION_FIELDS = [
-  'state', 'agentState', 'status', 'busy', 'processing', 'updatedAt',
+  'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'updatedAt',
   'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'thinking', 'thinkingLevel', 'thinkingDefault',
   'label', 'displayName', 'channel', 'parentSessionKey', 'parentId', 'endedAt',
 ] as const satisfies readonly (keyof Session)[];
@@ -222,10 +222,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refreshLandedRef = useRef(0);
   const [heartbeatRuns] = useState(() => new HeartbeatRuns());
   // Statuses read from a run's snapshot rather than brought by a frame (see the seeding effect),
-  // the sessions read for this run, and a count bumped when the connection's statuses are dropped.
+  // and the sessions read for the run they have going, each with the token of its read: an answer
+  // whose token is no longer the session's belongs to a run that ended or a connection that dropped.
   const seededKeysRef = useRef(new Set<string>());
-  const seedAskedRef = useRef(new Set<string>());
-  const seedEpochRef = useRef(0);
+  const seedAskedRef = useRef(new Map<string, number>());
+  const seedTokenRef = useRef(0);
   // Bumped when a failed seed read may be asked again, so the seeding effect runs for it.
   const [seedRetries, setSeedRetries] = useState(0);
 
@@ -1085,7 +1086,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const wasConnectedRef = useRef(false);
   useEffect(() => {
     // A seed read answering after the statuses are dropped would bring back the state they had.
-    seedEpochRef.current += 1;
     seedAskedRef.current.clear();
     seededKeysRef.current.clear();
     if (connectionState !== 'connected') return;
@@ -1111,7 +1111,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const key = getSessionKey(session);
       if (key && !isCronSessionKey(key) && !isCronRunSessionKey(key) && isSessionLive(session)) running.add(key);
     }
-    for (const key of seedAskedRef.current) {
+    for (const key of seedAskedRef.current.keys()) {
       if (!running.has(key)) seedAskedRef.current.delete(key);
     }
     // A seeded status whose run the gateway no longer lists as going: no frame came to end it.
@@ -1125,13 +1125,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return next;
       });
     }
-    const epoch = seedEpochRef.current;
     for (const key of running) {
       if (agentStatus[key] || seedAskedRef.current.has(key)) continue;
-      seedAskedRef.current.add(key);
+      const token = ++seedTokenRef.current;
+      seedAskedRef.current.set(key, token);
+      const current = () => mountedRef.current && seedAskedRef.current.get(key) === token;
       rpc('chat.history', { sessionKey: key, limit: QUIET_RUN_READ_ROWS })
         .then((res) => {
-          if (!mountedRef.current || epoch !== seedEpochRef.current) return;
+          if (!current()) return;
           const seed = seededRunStatus(res as ChatHistoryResponse);
           if (!seed || (seed.runId && heartbeatRuns.isHeartbeat(seed.runId)) || heartbeatRuns.running(key)) return;
           setAgentStatus((prev) => {
@@ -1144,7 +1145,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           // A failed read (a busy gateway, a lost request) is asked again a little later, not on
           // every frame: a long call or think would otherwise stay still to its end.
           setTimeout(() => {
-            if (!mountedRef.current || epoch !== seedEpochRef.current) return;
+            if (!current()) return;
             seedAskedRef.current.delete(key);
             setSeedRetries((count) => count + 1);
           }, QUIET_RUN_POLL_MS);

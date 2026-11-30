@@ -2339,6 +2339,37 @@ describe('SessionContext', () => {
       expect(historyCalls()).toEqual([KEY, KEY]);
     });
 
+    it('drops an answer for a run that ended while it was read, and seeds the next run from its own read', async () => {
+      let answerA: (value: unknown) => void = () => {};
+      let answerB: (value: unknown) => void = () => {};
+      const readA = new Promise((resolve) => { answerA = resolve; });
+      const readB = new Promise((resolve) => { answerB = resolve; });
+      const listCalls = () => rpcMock.mock.calls.filter(([method]) => method === 'sessions.list').length;
+      historyAnswer = readA;
+      renderRun();
+      await waitFor(() => expect(historyCalls()).toEqual([KEY]));
+
+      // The run ends and the next one starts before the first read answers
+      reviewerRunning = false;
+      let lists = listCalls();
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(listCalls()).toBeGreaterThan(lists));
+      await act(async () => { await Promise.resolve(); });
+      historyAnswer = readB;
+      reviewerRunning = true;
+      lists = listCalls();
+      act(() => screen.getByTestId('refresh-sessions').click());
+      await waitFor(() => expect(historyCalls()).toEqual([KEY, KEY]));
+
+      await act(async () => { answerA(snapshot); await readA; });
+      expect(screen.getByTestId('run')).toHaveTextContent('NONE');
+      await act(async () => {
+        answerB({ messages: [], sessionInfo: { hasActiveRun: true }, inFlightRun: { runId: 'run-2', text: '', startedAt: T0, events: [] } });
+        await readB;
+      });
+      expect(screen.getByTestId('run')).toHaveTextContent('THINKING|-|0');
+    });
+
     it('drops a seeded status once the gateway lists the run over, when no frame came to end it', async () => {
       renderRun();
       await waitFor(() => expect(screen.getByTestId('run')).toHaveTextContent('THINKING|exec|2'));

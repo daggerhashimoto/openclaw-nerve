@@ -34,7 +34,7 @@ Nerve is a **local-first** web cockpit for an AI agent. Its security model assum
 | Threat | Mitigation |
 |--------|------------|
 | **Cross-site requests (CSRF)** | Cross-origin requests that need a CORS preflight (JSON bodies, `PUT`, `PATCH`, `DELETE`) are allowed only from listed origins. With auth on, the session cookie is `SameSite=Strict`, so browsers do not send it on cross-site requests. |
-| **Cross-site scripting (XSS)** | CSP `script-src 'self' https://s3.tradingview.com` with no inline scripts. Markdown renders without raw HTML, and every place that injects HTML runs it through DOMPurify. KaTeX runs with `trust: false`. |
+| **Cross-site scripting (XSS)** | CSP `script-src 'self' https://s3.tradingview.com` with no inline scripts. Markdown renders without raw HTML, apart from one exception that builds elements itself (see Markdown below), and every place that injects HTML runs it through DOMPurify. KaTeX runs with `trust: false`. |
 | **Clickjacking** | `X-Frame-Options: SAMEORIGIN` and CSP `frame-ancestors 'self'`: only Nerve itself can frame its pages (the PDF viewer does). |
 | **Network sniffing** | Optional HTTPS. `Strict-Transport-Security` when `NODE_ENV=production`. |
 | **Abuse and resource exhaustion** | Per-client rate limits on most API routes, a global request body limit, and a 10,000-entry cap on the rate limit store. |
@@ -463,7 +463,7 @@ The setup wizard sets `.env` and its backups to mode `600`. Keys saved from Sett
 
 | Measure | Details |
 |---------|---------|
-| **Markdown** | Rendered with `react-markdown` without raw HTML |
+| **Markdown** | Rendered with `react-markdown` without raw HTML: an HTML tag in a message is shown as text. The one exception is `remarkDetails`, which reads exactly `<details>`, `<details open>`, `<summary>` and their closing tags and builds a `details` element with a `summary` from them. It copies no attribute (a tag with `onclick`, `style` or any attribute but a bare `open` does not match), re-parses the inside as markdown, and leaves an unclosed disclosure and every other tag as text |
 | **DOMPurify** | Every HTML injection (code highlighting, diffs, file previews, tool call output, streaming text) goes through `sanitizeHtml()`: a tag and attribute allowlist, with `script`, `style`, `iframe`, `object`, `embed`, `form`, `input`, `svg` and `math` forbidden |
 | **CSP** | `script-src 'self' https://s3.tradingview.com` blocks inline scripts and limits external scripts to the TradingView widget |
 | **No eval** | No `eval()`, `new Function()` or direct `innerHTML` assignment |

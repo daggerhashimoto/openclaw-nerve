@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   diskFromStatfs, isUserFacingInterface, isWholeDisk, parseDiskstats, parseLoadavg, parseMeminfo, parseMilliCelsius,
   parseMounts, parseNetDev, parseOsRelease, parsePidStat, parseProcStat, parseUptime, parseVmstat, procSampleFromPidStat,
-  selectDiskMounts, selectRamMounts, temperature, type StatfsLike,
+  isNetworkFs, selectDiskMounts, selectRamMounts, temperature, type StatfsLike,
 } from './linux-parsers.js';
 import { linuxFixture } from './fixtures.js';
 
@@ -114,7 +114,19 @@ describe('mounts', () => {
       'server:/export /mnt/nfs nfs4 rw 0 0',
     ].join('\n'));
     expect(parsed[0]!.mount).toBe('/mnt/My Disk');
-    expect(selectDiskMounts(parsed).map((m) => m.mount)).toEqual(['/mnt/My Disk', '/mnt/nfs']);
+    expect(selectDiskMounts(parsed).map((m) => m.mount)).toEqual(['/mnt/My Disk']);
+  });
+
+  it('leaves out network and FUSE network filesystems, whose statfs can hang', () => {
+    const network = ['nfs', 'nfs4', 'cifs', 'smb3', 'smbfs', 'fuse.sshfs', 'fuse.rclone', '9p', 'ceph', 'glusterfs', 'afs'];
+    const parsed = parseMounts([
+      '/dev/sda1 / ext4 rw 0 0',
+      ...network.map((type) => `remote:/${type} /mnt/${type} ${type} rw 0 0`),
+    ].join('\n'));
+    expect(selectDiskMounts(parsed).map((m) => m.mount)).toEqual(['/']);
+    expect(network.every(isNetworkFs)).toBe(true);
+    expect(isNetworkFs('ext4')).toBe(false);
+    expect(isNetworkFs('fuse.mergerfs')).toBe(false);
   });
 });
 

@@ -156,6 +156,43 @@ describe('system resources store', () => {
     expect(times.length).toBeGreaterThan(2);
   });
 
+  it('starts a detail reader that joins a mounted readout without the snapshot of its last visit', async () => {
+    const first = renderHook(() => useSystemResources(true, 2000));
+    await flush();
+    expect(first.result.current.snapshot).not.toBeNull();
+    const readout = renderHook(() => useSystemResources(false, 5000));
+    first.unmount();
+    // The readout stays mounted and keeps its numbers; the snapshot is out of date once nobody reads it.
+    expect(readout.result.current.summary).not.toBeNull();
+
+    fetchMock.mockImplementation(async () => json({}, false));
+    const second = renderHook(() => useSystemResources(true, 2000));
+    expect(second.result.current.snapshot).toBeNull();
+    expect(readout.result.current.summary).not.toBeNull();
+    await flush();
+    // The new request failed: the old snapshot does not come back.
+    expect(second.result.current.snapshot).toBeNull();
+    expect(second.result.current.error).toBe(true);
+  });
+
+  it('starts a returning readout without its last summary, and keeps the history', async () => {
+    const first = renderHook(() => useSystemResources(true, 2000));
+    await flush();
+    first.unmount();
+    const readout = renderHook(() => useSystemResources(false, 5000));
+    await flush();
+    expect(readout.result.current.summary).toEqual(SUMMARY);
+    readout.unmount();
+
+    fetchMock.mockImplementation(async () => json({}, false));
+    const returned = renderHook(() => useSystemResources(false, 5000));
+    expect(returned.result.current.summary).toBeNull();
+    await flush();
+    expect(returned.result.current.summary).toBeNull();
+    expect(returned.result.current.error).toBe(true);
+    expect(returned.result.current.history.map((p) => p.t)).toEqual([1000]);
+  });
+
   it('starts a returning reader without the numbers of its last visit', async () => {
     const first = renderHook(() => useSystemResources(true, 2000));
     await flush();

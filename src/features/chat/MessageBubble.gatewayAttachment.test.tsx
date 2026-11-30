@@ -96,6 +96,45 @@ describe('a gateway attachment in a message', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it('asks again on a later mount after a request that failed, instead of hiding the links until a reload', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    const { unmount } = render(bubble([chip()]));
+    expect(await screen.findByText('report.pdf')).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    unmount();
+
+    render(bubble([chip()]));
+    expect(await screen.findByRole('link', { name: 'Download report.pdf' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again on a later mount after an answer that was not a success', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({ available: true }) } as Response);
+    const { unmount } = render(bubble([chip()]));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('report.pdf')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    unmount();
+
+    render(bubble([chip()]));
+    expect(await screen.findByRole('link', { name: 'Download report.pdf' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an answer that said no for every later mount', async () => {
+    available = false;
+    const { unmount } = render(bubble([chip()]));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    unmount();
+
+    available = true;
+    render(bubble([chip()]));
+    expect(await screen.findByText('report.pdf')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('asks the server nothing for a message that has no such file, and gives a file with no reference no link', async () => {
     const { unmount } = render(bubble([chip({ mode: 'file_reference', mediaRef: undefined, reference: { kind: 'local_path', path: '/workspace/a.pdf' } })]));
     expect(await screen.findByText('Local file')).toBeInTheDocument();

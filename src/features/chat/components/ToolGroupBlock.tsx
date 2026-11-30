@@ -51,7 +51,7 @@ function ToolEntryRow({ entry, searchQuery, isCurrentMatch }: { entry: ToolGroup
   if (!hasExpandableContent) {
     return (
       <div className={cn(toolRowClass, entryIndentClass)}>
-        <ToolRowContent state="off" text={entry.preview} renderText={(text) => <SearchHighlight text={text} query={searchQuery} />} />
+        <ToolRowContent state={entry.error ? 'error' : 'off'} text={entry.preview} renderText={(text) => <SearchHighlight text={text} query={searchQuery} />} />
       </div>
     );
   }
@@ -60,7 +60,7 @@ function ToolEntryRow({ entry, searchQuery, isCurrentMatch }: { entry: ToolGroup
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <CollapsibleTrigger className={cn(toolRowClass, toolRowButtonClass, entryIndentClass)}>
         <ToolRowContent
-          state="off"
+          state={entry.error ? 'error' : 'off'}
           text={entry.preview}
           expandable
           expanded={open}

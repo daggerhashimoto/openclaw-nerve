@@ -17,7 +17,7 @@ import { InputBar, type InputBarHandle } from './InputBar';
 import { SearchBar } from './SearchBar';
 import { useMessageSearch } from './useMessageSearch';
 import { ActivityLog, ChatHeader, ProcessingIndicator, ScrollToBottomButton, StreamingMessage, ToolGroupBlock, toolStackClass } from './components';
-import { isMessageCollapsible } from './types';
+import { isBlankAssistantRow, isMessageCollapsible } from './types';
 import type { ChatMsg, ImageAttachment, OutgoingUploadPayload } from './types';
 import type { BeadLinkTarget } from '@/features/beads';
 
@@ -496,6 +496,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const msg = messages[i];
     const divider = dividerBefore(i);
     if (divider) transcript.push(divider);
+    // A reply with nothing in it is never a bubble, whatever put it in the list
+    if (isBlankAssistantRow(msg)) continue;
     if (!isToolMessage(msg)) {
       transcript.push(renderMessage(msg, i));
       continue;

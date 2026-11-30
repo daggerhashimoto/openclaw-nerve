@@ -139,8 +139,22 @@ export interface TokenEntry {
  */
 export type ChatMessageRole = 'user' | 'assistant' | 'tool' | 'toolResult' | 'system' | 'custom';
 
-/** Discriminated content block types */
-export type ContentBlockType = 'text' | 'tool_use' | 'toolCall' | 'tool_result' | 'toolResult' | 'image' | 'thinking';
+/**
+ * Discriminated content block types. OpenClaw reads tool call and result types
+ * case-insensitively (`toolcall`, `tool_call`, `tooluse` and `toolresult` as well),
+ * and a Claude CLI transcript records `toolcall`, `tool_result`, `tool_reference`
+ * (what ToolSearch loaded) and `subagent_completion` blocks.
+ */
+export type ContentBlockType =
+  | 'text' | 'tool_use' | 'toolCall' | 'tool_result' | 'toolResult' | 'image' | 'thinking'
+  | 'toolcall' | 'tool_call' | 'tooluse' | 'toolresult' | 'tool_reference' | 'subagent_completion';
+
+/** A subagent a session started, as the entry that reports it finished names it. */
+export interface SubagentCompletion {
+  runId?: string;
+  sessionKey?: string;
+  label?: string;
+}
 
 /** A single chat message (user, assistant, tool, or system). */
 export interface ChatMessage {
@@ -152,6 +166,8 @@ export interface ChatMessage {
   toolName?: string;
   /** On a tool result: the id of the call it answers. */
   toolCallId?: string;
+  /** On an entry that reports subagents done (its content holds a `subagent_completion` block). */
+  subagentCompletions?: SubagentCompletion[];
   text?: string;
   timestamp?: string | number;
   createdAt?: string | number;
@@ -191,9 +207,18 @@ export interface ContentBlock {
   name?: string;
   input?: Record<string, unknown>;
   id?: string;
+  /** On a tool result block: the id of the call it answers. Which key holds it depends on the writer (see toolBlockId). */
   toolCallId?: string;
+  tool_call_id?: string;
+  tool_use_id?: string;
+  toolUseId?: string;
+  /** On a tool result block: whether the tool failed (`is_error` is the Anthropic spelling). */
+  isError?: boolean;
+  is_error?: boolean;
   /** On a tool result block: the tool that produced it (OpenClaw nested tool entries say so). */
   toolName?: string;
+  /** On a `tool_reference` part of a ToolSearch result: the tool it loaded. */
+  tool_name?: string;
   arguments?: string | Record<string, unknown>;
   content?: string | ContentBlock[];
   /** Image content block fields (from gateway) */

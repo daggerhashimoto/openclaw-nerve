@@ -6,13 +6,17 @@
  */
 import { generateMsgId } from '@/features/chat/types';
 import type { ChatMsg, ChatMsgRole, ToolGroupEntry, UploadAttachmentDescriptor } from '@/features/chat/types';
-import type { ChatMessage, ContentBlock, ChatHistoryResponse } from '@/types';
+import type { ChatMessage, ContentBlock, ChatHistoryResponse, SubagentCompletion } from '@/types';
 import {
   extractText,
   describeToolUse,
   renderMarkdown,
   isToolCallBlock,
   isToolResultBlock,
+  isToolErrorBlock,
+  toolBlockId,
+  toolDisplayName,
+  toolResultName,
   toolResultText,
 } from '@/utils/helpers';
 import { decodeHtmlEntities, esc } from '@/lib/formatting';
@@ -278,14 +282,24 @@ export function detectSystemNotification(text: string): { match: boolean; label:
   return { match: false, label: '' };
 }
 
+/**
+ * Whether a content block can show anything: text, an image, a tool call or result
+ * (a tool row), a subagent completion (a notification strip) or a thinking trace
+ * that is not empty. A block of any other type (a hidden reasoning trace, a part
+ * no renderer knows) shows nothing, so a message of only those is not a message.
+ */
+function isShownBlock(block: ContentBlock): boolean {
+  if (block.type === 'text') return Boolean(block.text?.trim());
+  if (block.type === 'thinking') return Boolean(((block as { thinking?: string }).thinking || block.text || '').trim());
+  return block.type === 'image'
+    || block.type === 'subagent_completion'
+    || isToolCallBlock(block)
+    || isToolResultBlock(block);
+}
+
 function hasVisibleContent(message: ChatMessage, trimmedText: string): boolean {
   if (trimmedText) return true;
-  if (
-    Array.isArray(message.content)
-    && message.content.some((block) => block.type !== 'text' || Boolean(block.text?.trim()))
-  ) {
-    return true;
-  }
+  if (Array.isArray(message.content) && message.content.some(isShownBlock)) return true;
   return Boolean(
     message.MediaPath
     || message.MediaPaths?.length
@@ -335,13 +349,14 @@ export function filterMessage(m: ChatMessage): boolean {
 const HEARTBEAT_TOOL = 'heartbeat_respond';
 
 function isHeartbeatToolCall(block: ContentBlock): boolean {
-  return isToolCallBlock(block) && block.name === HEARTBEAT_TOOL;
+  return isToolCallBlock(block) && toolDisplayName(block.name ?? '') === HEARTBEAT_TOOL;
 }
 
 function isHeartbeatResultBlock(block: ContentBlock, callIds: Set<string>): boolean {
   if (!isToolResultBlock(block)) return false;
-  if (block.toolName === HEARTBEAT_TOOL) return true;
-  return block.toolCallId !== undefined && callIds.has(block.toolCallId);
+  if (toolResultName(block) === HEARTBEAT_TOOL) return true;
+  const callId = toolBlockId(block);
+  return callId !== undefined && callIds.has(callId);
 }
 
 function isHeartbeatResultMessage(message: ChatMessage, callIds: Set<string>): boolean {
@@ -351,7 +366,7 @@ function isHeartbeatResultMessage(message: ChatMessage, callIds: Set<string>): b
 }
 
 function isUnnamedResultBlock(block: ContentBlock): boolean {
-  return isToolResultBlock(block) && !block.toolName && !block.toolCallId;
+  return isToolResultBlock(block) && !toolResultName(block) && !toolBlockId(block);
 }
 
 function isUnnamedResultMessage(message: ChatMessage): boolean {
@@ -366,7 +381,8 @@ function heartbeatCallIds(messages: ChatMessage[]): Set<string> {
   for (const message of messages) {
     if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
-      if (isHeartbeatToolCall(block) && block.id) callIds.add(block.id);
+      const callId = toolBlockId(block);
+      if (isHeartbeatToolCall(block) && callId) callIds.add(callId);
     }
   }
   return callIds;
@@ -563,11 +579,12 @@ function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
   const args: Record<string, unknown> = typeof rawArgs === 'string'
     ? (() => { try { return JSON.parse(rawArgs); } catch { return { value: rawArgs }; } })()
     : rawArgs;
-  const desc = describeToolUse(block.name || 'unknown', args) || block.name || 'unknown';
+  const name = toolDisplayName(block.name || 'unknown');
+  const desc = describeToolUse(name, args) || name;
   return {
     role: 'tool',
     html: renderMarkdown(desc),
-    rawText: `**tool:** \`${block.name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``,
+    rawText: `**tool:** \`${name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``,
     timestamp,
     streaming: false,
   };
@@ -577,7 +594,8 @@ function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
 function resultRowDescription(block: ContentBlock, text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   const preview = flat.length > 80 ? flat.slice(0, 80) + '\u2026' : flat;
-  const label = block.toolName ? `${block.toolName} result` : 'tool result';
+  const toolName = toolResultName(block);
+  const label = toolName ? `${toolName} result` : 'tool result';
   return preview ? `${label}: ${preview}` : label;
 }
 
@@ -602,19 +620,23 @@ function appendToolBlock(
 ): void {
   if (isToolCallBlock(block)) {
     const row = toolCallRow(block, timestamp);
-    if (block.id) calls.set(block.id, row);
+    const id = toolBlockId(block);
+    if (id) calls.set(id, row);
     rows.push(row);
     return;
   }
 
   const text = toolResultText(block);
+  const failed = isToolErrorBlock(block);
   const previous = rows[rows.length - 1];
-  const named = block.toolCallId ? calls.get(block.toolCallId) : undefined;
+  const callId = toolBlockId(block);
+  const named = callId ? calls.get(callId) : undefined;
   // Only a call row: a text run of a tool-role entry is a tool row too
   const previousCall = previous?.role === 'tool' && previous.rawText.startsWith('**tool:**') ? previous : undefined;
   const call = named ?? previousCall;
   if (call && call.toolResult === undefined) {
     call.toolResult = text;
+    if (failed) call.toolError = true;
     return;
   }
   if (options.keepUnansweredResults) {
@@ -625,10 +647,32 @@ function appendToolBlock(
       timestamp,
       streaming: false,
       toolResult: text,
+      ...(failed ? { toolError: true } : {}),
     });
     return;
   }
   rows.push({ role: 'toolResult', html: renderMarkdown(text), rawText: text, timestamp, streaming: false });
+}
+
+/**
+ * A finished subagent as the notification strip a finished subagent gets from its
+ * announcement text: its label says what finished, and it opens to the run and session.
+ */
+function subagentCompletionRow(completion: SubagentCompletion | undefined, timestamp: Date): ChatMsg {
+  const label = `Subagent completed: ${completion?.label?.trim() || 'subagent'}`;
+  const details = [
+    completion?.sessionKey ? `Session: ${completion.sessionKey}` : '',
+    completion?.runId ? `Run: ${completion.runId}` : '',
+  ].filter(Boolean);
+  return {
+    role: 'system',
+    html: esc(label),
+    rawText: [label, ...details].join('\n'),
+    timestamp,
+    streaming: false,
+    isSystemNotification: true,
+    systemLabel: label,
+  };
 }
 
 export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: string } = {}): ChatMsg[] {
@@ -636,6 +680,18 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
   const parsedTimestamp = ts ? new Date(ts as string | number) : null;
   const hasPersistedTimestamp = Boolean(parsedTimestamp && Number.isFinite(parsedTimestamp.getTime()));
   const timestamp = hasPersistedTimestamp ? parsedTimestamp as Date : new Date();
+
+  // The entry that reports subagents done (`subagent_completion` blocks, the runs in
+  // `subagentCompletions`) holds no text: each run is a notification strip, and
+  // whatever else the entry holds is read as an entry of its own.
+  if (m.role === 'assistant' && Array.isArray(m.content) && m.content.some((b) => b.type === 'subagent_completion')) {
+    const completions = m.subagentCompletions?.length ? m.subagentCompletions : [undefined];
+    const rest = m.content.filter((b) => b.type !== 'subagent_completion');
+    return [
+      ...completions.map((completion) => subagentCompletionRow(completion, timestamp)),
+      ...(rest.some(isShownBlock) ? splitToolCallMessage({ ...m, content: rest }, options) : []),
+    ];
+  }
 
   // Interleave assistant messages with array content containing tool calls, results or thinking
   if (m.role === 'assistant' && Array.isArray(m.content)) {
@@ -815,6 +871,12 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
   // Extract image content blocks (base64 images from gateway)
   const contentImages = Array.isArray(m.content) ? extractImageBlocks(m.content as ContentBlock[]) : [];
 
+  // An assistant entry with nothing to show (blocks no renderer knows, blank text) is no row,
+  // the way a voice prompt with no words is none: an empty reply is not worth a header.
+  if (isAssistant && !text.trim() && combinedExtractedImages.length === 0 && contentImages.length === 0 && charts.length === 0) {
+    return [];
+  }
+
   // Tag system notifications (subagent/cron completions) for collapsible strip rendering
   const sysNotif = m.role === 'user' ? detectSystemNotification(rawText) : { match: false, label: '' };
 
@@ -878,6 +940,7 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
           rawText: t.rawText,
           preview: plainPreview || t.rawText.slice(0, 80),
           ...(t.toolResult !== undefined ? { result: t.toolResult } : {}),
+          ...(t.toolError ? { error: true } : {}),
           ...(t.msgId ? { entryId: t.msgId } : {}),
         };
       });
@@ -996,7 +1059,7 @@ function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
  * turn's final answer as intermediate.
  */
 export function processChatMessages(messages: ChatMessage[], options: { sessionKey?: string } = {}): ChatMsg[] {
-  const tagged = splitIntoTurns(withSearchQueries(stripHeartbeatToolCalls(messages))).flatMap((turn) => {
+  const tagged = splitIntoTurns(withSearchQueries(withPairedToolResults(stripHeartbeatToolCalls(messages)))).flatMap((turn) => {
     const chatMsgs: ChatMsg[] = turn
       .filter(filterMessage)
       .flatMap((message) => withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message));
@@ -1008,6 +1071,70 @@ export function processChatMessages(messages: ChatMessage[], options: { sessionK
     if (!msg.msgId) msg.msgId = generateMsgId();
   }
   return tagged;
+}
+
+/**
+ * Move each tool result to the entry that holds its call. Claude Code records a call
+ * and its result as separate entries (a result is a `user` entry, or the next
+ * `assistant` entry when the call stood alone), and parallel calls come before any
+ * of their results. A result with the id of an earlier call goes right after that
+ * call block, so the call's row carries it, whichever entries the two came in and
+ * wherever a turn is cut.
+ *
+ * The entry a result leaves stays in place (empty, so it is not shown) and keeps
+ * its place among the turns. A result whose call is not in the read stays where
+ * it is, and shows as a result row. Entries that are themselves tool results
+ * (role `toolResult` or `tool`) and a call with a result already beside it are left alone.
+ */
+function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
+  const callEntry = new Map<string, number>();
+  messages.forEach((message, index) => {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) return;
+    for (const block of message.content) {
+      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
+      if (id && !callEntry.has(id)) callEntry.set(id, index);
+    }
+  });
+  if (callEntry.size === 0) return messages;
+
+  // A call answered inside its own entry has its result; a later one is not another answer
+  const answered = new Set<string>();
+  messages.forEach((message, index) => {
+    if (!Array.isArray(message.content)) return;
+    for (const block of message.content) {
+      const id = isToolResultBlock(block) ? toolBlockId(block) : undefined;
+      if (id && callEntry.get(id) === index) answered.add(id);
+    }
+  });
+
+  const moved = new Map<string, ContentBlock>();
+  const result = messages.map((message, index) => {
+    if ((message.role !== 'user' && message.role !== 'assistant') || !Array.isArray(message.content)) return message;
+    const kept = message.content.filter((block) => {
+      const id = isToolResultBlock(block) ? toolBlockId(block) : undefined;
+      const callIndex = id ? callEntry.get(id) : undefined;
+      if (!id || callIndex === undefined || callIndex >= index || answered.has(id)) return true;
+      answered.add(id);
+      moved.set(id, block);
+      return false;
+    });
+    return kept.length === message.content.length ? message : { ...message, content: kept };
+  });
+  if (moved.size === 0) return messages;
+
+  return result.map((message, index) => {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) return message;
+    if (!message.content.some((block) => {
+      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
+      return id !== undefined && callEntry.get(id) === index && moved.has(id);
+    })) return message;
+    const content = message.content.flatMap((block) => {
+      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
+      const answer = id !== undefined && callEntry.get(id) === index ? moved.get(id) : undefined;
+      return answer ? [block, answer] : [block];
+    });
+    return { ...message, content };
+  });
 }
 
 /** What a web search result says it searched for or opened, or null when it says neither. */

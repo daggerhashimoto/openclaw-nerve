@@ -74,22 +74,84 @@ export function renderMarkdown(text: string): string {
   return s;
 }
 
-/** A content block that calls a tool (`toolCall` from OpenClaw, `tool_use` from Anthropic-style transcripts). */
+/**
+ * How OpenClaw's own transcript normalizer reads tool blocks: the type is compared
+ * case-insensitively, a call is `toolcall`, `tool_call`, `tooluse` or `tool_use`
+ * (Claude Code writes `toolcall`, pi-ai `toolCall`, Anthropic `tool_use`), and a
+ * result is `toolresult` or `tool_result`.
+ */
+const TOOL_CALL_TYPES = new Set(['toolcall', 'tool_call', 'tooluse', 'tool_use']);
+const TOOL_RESULT_TYPES = new Set(['toolresult', 'tool_result']);
+
+/** Where a tool block keeps its id. A call has `id`; a result names the call it answers by one of the rest. */
+const TOOL_ID_KEYS = ['toolCallId', 'tool_call_id', 'tool_use_id', 'toolUseId', 'id'] as const;
+
+function blockType(block: ContentBlock): string {
+  return typeof block.type === 'string' ? block.type.toLowerCase() : '';
+}
+
+/** A content block that calls a tool (`toolCall` from OpenClaw, `tool_use` from Anthropic-style transcripts, `toolcall` from Claude Code). */
 export function isToolCallBlock(block: ContentBlock): boolean {
-  return block.type === 'toolCall' || block.type === 'tool_use';
+  return TOOL_CALL_TYPES.has(blockType(block));
 }
 
 /** A content block that carries a tool's result (`toolResult` or `tool_result`). */
 export function isToolResultBlock(block: ContentBlock): boolean {
-  return block.type === 'toolResult' || block.type === 'tool_result';
+  return TOOL_RESULT_TYPES.has(blockType(block));
 }
 
-/** The plain text of a tool result block: its text, its text blocks joined, or its structured value as JSON. */
+/**
+ * The id of a tool block: a call's own id, or the id of the call a result answers,
+ * whichever key the transcript writer used. A result's specific keys come before
+ * `id`, so a result that has an id of its own still names its call.
+ */
+export function toolBlockId(block: ContentBlock): string | undefined {
+  for (const key of TOOL_ID_KEYS) {
+    const value = block[key];
+    if (typeof value === 'string' && value) return value;
+  }
+  return undefined;
+}
+
+/** Whether a tool result block says its tool failed (`isError`, or `is_error` as Anthropic writes it). */
+export function isToolErrorBlock(block: ContentBlock): boolean {
+  return (block.isError ?? block.is_error) === true;
+}
+
+const OPENCLAW_MCP_PREFIX = 'mcp__openclaw__';
+
+/**
+ * A tool's name as a person reads it. A Claude CLI agent reaches the OpenClaw
+ * tools through an MCP server, so `exec` arrives as `mcp__openclaw__exec`.
+ */
+export function toolDisplayName(name: string): string {
+  return name.startsWith(OPENCLAW_MCP_PREFIX) && name.length > OPENCLAW_MCP_PREFIX.length
+    ? name.slice(OPENCLAW_MCP_PREFIX.length)
+    : name;
+}
+
+/** The tool a result block says produced it: OpenClaw nested entries write `toolName`, Claude CLI `name`. */
+export function toolResultName(block: ContentBlock): string | undefined {
+  const name = block.toolName || block.name;
+  return typeof name === 'string' && name ? toolDisplayName(name) : undefined;
+}
+
+/**
+ * The plain text of a tool result block: its text, its text blocks joined, or its
+ * structured value as JSON. A ToolSearch result holds no text, only references to
+ * the tools it loaded; those read as their names.
+ */
 export function toolResultText(block: ContentBlock): string {
   const { content } = block;
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
-    return content.filter((part) => part.type === 'text').map((part) => part.text || '').join('\n');
+    const text = content.filter((part) => part.type === 'text').map((part) => part.text || '').join('\n');
+    const loaded = content
+      .filter((part) => part.type === 'tool_reference' && typeof part.tool_name === 'string' && part.tool_name)
+      .map((part) => toolDisplayName(part.tool_name as string));
+    if (loaded.length === 0) return text;
+    const line = `Loaded tools: ${loaded.join(', ')}`;
+    return text ? `${text}\n${line}` : line;
   }
   if (content === undefined || content === null) return block.text ?? '';
   return JSON.stringify(content);
@@ -343,7 +405,9 @@ function describeToolScript(script: string): string {
 export function describeToolUse(toolName: string, input: Record<string, unknown>): string | null {
   if (!toolName) return null;
   const p = input || {};
-  const tn = toolName.toLowerCase();
+  // A Claude CLI agent's OpenClaw tools are named mcp__openclaw__<tool>; they read as <tool>
+  const name = toolDisplayName(toolName);
+  const tn = name.toLowerCase();
   switch (tn) {
     case 'bash':
     case 'exec':
@@ -448,7 +512,7 @@ export function describeToolUse(toolName: string, input: Record<string, unknown>
       const detail = ['query', 'q', 'path', 'url', 'command', 'name']
         .map((key) => p[key])
         .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
-      return 'using ' + toolName + (detail ? ': ' + redactSecrets(detail.trim()) : '');
+      return 'using ' + name + (detail ? ': ' + redactSecrets(detail.trim()) : '');
     }
   }
 }

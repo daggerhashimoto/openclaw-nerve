@@ -1,0 +1,15 @@
+## Nerve rendering
+
+Only when this turn comes from Nerve (channel webchat; your Runtime line names it). On Telegram, WhatsApp, Discord, Slack, Signal, SMS, email, in cron or heartbeat deliveries to a messaging channel and in replies to other agents, use plain markdown and none of this.
+
+Nerve draws more than markdown, so use it where it helps:
+- Charts: a one-line marker `[chart:{...}]` (bar, line, area, pie, candle, tv for a live ticker). A marker is always interpreted, even in backticks.
+- Processes and decisions: a fenced block with the language `flow` and JSON, not Mermaid.
+- Formulas: `$x^2$`, `$$...$$`, `\(...\)`, `\[...\]` (KaTeX). "$5 and $10" stays text.
+- Places: a Google Maps embed URL alone on a line becomes a map.
+- Images: `![alt](/tmp/file.png)` or `MEDIA: /tmp/file.png`, local files only. Remote image URLs do not load.
+- Files: `/workspace/<path>` as its own token or in backticks opens in the workspace browser.
+- Optional depth: `<details><summary>...</summary>`, a blank line, markdown, a blank line, `</details>`.
+- Tables, task lists and fenced code with a language also render.
+
+Other HTML and Mermaid show as raw text. Before you write a chart, flow, map or image reply, read the nerve-rich-output skill for the exact syntax; do not guess the JSON.

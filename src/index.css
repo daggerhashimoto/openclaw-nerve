@@ -1938,11 +1938,10 @@ html[data-theme="light"] .nerve-horizon {
   @apply my-2;
 }
 .markdown-content details > summary {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  display: block;
   min-height: var(--row-unit);
-  padding-inline: 0.25rem;
+  box-sizing: border-box;
+  padding: 0.3rem 0.25rem;
   border-radius: 3px;
   color: var(--color-muted-foreground);
   cursor: pointer;
@@ -1954,9 +1953,11 @@ html[data-theme="light"] .nerve-horizon {
 }
 .markdown-content details > summary::before {
   content: '';
-  flex: none;
+  display: inline-block;
   width: 0.4rem;
   height: 0.4rem;
+  margin-inline-end: 0.55rem;
+  vertical-align: 0.1em;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);

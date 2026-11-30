@@ -205,11 +205,11 @@ function NetworkGroup({ snapshot, history, windowMs, gapMs }: { snapshot: Resour
   );
 }
 
-function ProcessRow({ label, process: p }: { label?: string; process: ProcessInfo }) {
+function ProcessRow({ process: p }: { process: ProcessInfo }) {
   return (
     <div className="flex min-h-[var(--row-unit)] items-center gap-3 text-[0.8rem]">
       <span className="min-w-0 flex-1 truncate">
-        <span className="text-foreground">{label ?? p.name}</span>
+        <span className="text-foreground">{p.name}</span>
         <span className="ml-1.5 font-mono tabular text-muted-foreground">{p.pid}</span>
       </span>
       <span className="w-14 shrink-0 text-right font-mono tabular text-foreground">{p.cpuPercent === null ? '' : formatPercent(p.cpuPercent)}</span>
@@ -229,8 +229,8 @@ function ProcessesGroup({ snapshot }: { snapshot: ResourcesSnapshot }) {
         <span className="w-14 shrink-0 text-right">CPU</span>
         <span className="w-[4.5rem] shrink-0 text-right">Memory</span>
       </div>
-      {nerve && <ProcessRow label="Nerve server" process={nerve} />}
-      {gateway && <ProcessRow label="OpenClaw gateway" process={gateway} />}
+      {nerve && <ProcessRow process={nerve} />}
+      {gateway && <ProcessRow process={gateway} />}
       {topCpu.length > 0 && (
         <>
           <div className="flex min-h-[var(--row-unit)] items-center text-[0.8rem] font-medium text-foreground">Busiest</div>

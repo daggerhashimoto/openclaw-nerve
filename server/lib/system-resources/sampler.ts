@@ -20,6 +20,7 @@ import type {
 import { counterRate, cpuDelta, processCpuPercent } from './calc.js';
 import { createCollector, type Collector, type CpuReading, type DiskIoReading, type LightReading, type StaticInfo } from './collectors.js';
 import { MAC_DATA_VOLUME } from './darwin-parsers.js';
+import { GATEWAY_COMM_PREFIX, type GatewayLocator } from '../gateway-process.js';
 
 export const TICK_MS = 2000;
 /** The first delta follows the baseline quickly so a fresh reader gets real percentages. */
@@ -32,13 +33,17 @@ const TOP_COUNT = 5;
 const MAX_INTERFACES = 6;
 /** A process using less than this is idle for a top-by-CPU list. */
 const MIN_TOP_CPU = 0.1;
-const GATEWAY_NAME_PREFIX = 'openclaw-gatewa';
+/** The names the two known processes carry in every list, whatever their program calls itself. */
+export const NERVE_PROCESS_NAME = 'Nerve';
+export const GATEWAY_PROCESS_NAME = 'OpenClaw gateway';
 /** Slack so a group due "every 4 s" runs on every second 2 s tick despite timer jitter. */
 const DUE_SLACK_MS = 250;
 const READY_TIMEOUT_MS = 1500;
 
 export interface SamplerOptions {
   collector?: Collector;
+  /** Finds the gateway by the port it listens on, for hosts where its process name says nothing (`MainThread`). */
+  gatewayLocator?: GatewayLocator;
   /** PID reported as Nerve's own process. */
   pid?: number;
   tickMs?: number;
@@ -85,6 +90,7 @@ function toProcessInfo(sample: ProcSample, cpuPercent: number | null): ProcessIn
 export function createSampler(options: SamplerOptions = {}): Sampler {
   const collector = options.collector ?? createCollector();
   const ownPid = options.pid ?? process.pid;
+  const gatewayLocator = options.gatewayLocator ?? null;
   const tickMs = options.tickMs ?? TICK_MS;
   const idleStopMs = options.idleStopMs ?? IDLE_STOP_MS;
   const historySize = Math.max(1, Math.round(HISTORY_WINDOW_MS / tickMs));
@@ -210,15 +216,29 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
       const before = previous?.value.get(sample.pid);
       return toProcessInfo(sample, before === undefined ? null : processCpuPercent(before, sample.cpuSeconds, elapsed));
     });
-    const gateway = infos.find((p) => p.name.startsWith(GATEWAY_NAME_PREFIX)) ?? null;
+    // The gateway by its process name where it sets one (cheap), else by the port it listens on.
+    let gatewayPid: number | null = infos.find((p) => p.name.startsWith(GATEWAY_COMM_PREFIX))?.pid ?? null;
+    if (gatewayPid === null && gatewayLocator) {
+      try {
+        gatewayPid = await gatewayLocator.find(infos.map((p) => ({ pid: p.pid, name: p.name })));
+      } catch {
+        gatewayPid = null;
+      }
+    }
+    // Nerve and the gateway keep one label in every list; other programs keep their own name.
+    const named = infos.map((p) => (
+      p.pid === ownPid ? { ...p, name: NERVE_PROCESS_NAME }
+        : p.pid === gatewayPid ? { ...p, name: GATEWAY_PROCESS_NAME }
+        : p
+    ));
     processes = {
-      nerve: infos.find((p) => p.pid === ownPid) ?? null,
-      gateway,
-      topCpu: infos
+      nerve: named.find((p) => p.pid === ownPid) ?? null,
+      gateway: gatewayPid === null ? null : named.find((p) => p.pid === gatewayPid) ?? null,
+      topCpu: named
         .filter((p) => p.cpuPercent !== null && p.cpuPercent >= MIN_TOP_CPU)
         .sort((a, b) => b.cpuPercent! - a.cpuPercent!)
         .slice(0, TOP_COUNT),
-      topMemory: [...infos].sort((a, b) => b.memoryBytes - a.memoryBytes).slice(0, TOP_COUNT),
+      topMemory: [...named].sort((a, b) => b.memoryBytes - a.memoryBytes).slice(0, TOP_COUNT),
     };
     prevProc = { t, value: new Map(table.map((sample) => [sample.pid, sample.cpuSeconds])) };
     lastProcAt = t;
@@ -394,18 +414,4 @@ export function createSampler(options: SamplerOptions = {}): Sampler {
     stop,
     isRunning: () => running,
   };
-}
-
-let shared: Sampler | null = null;
-
-/** The sampler the route shares among every reader. */
-export function getSharedSampler(): Sampler {
-  shared ??= createSampler();
-  return shared;
-}
-
-/** Stop and forget the shared sampler (tests, shutdown). */
-export function resetSharedSampler(): void {
-  shared?.stop();
-  shared = null;
 }

@@ -91,6 +91,8 @@ export interface CollectorDeps {
   readFile(path: string): Promise<string>;
   /** For the many tiny per-process reads, where an async read costs several times more CPU than the read itself. */
   readFileSync(path: string): string;
+  /** Where a symlink points; used for `/proc/<pid>/exe`, the program a process runs. */
+  readlinkSync(path: string): string;
   readdir(path: string): Promise<string[]>;
   statfs(path: string): Promise<StatfsLike>;
   exec(file: string, args: string[]): Promise<string>;
@@ -105,6 +107,7 @@ const MAX_TEMPERATURES = 6;
 export const realDeps: CollectorDeps = {
   readFile: (path) => fs.promises.readFile(path, 'utf8'),
   readFileSync: (path) => fs.readFileSync(path, 'utf8'),
+  readlinkSync: (path) => fs.readlinkSync(path),
   readdir: (path) => fs.promises.readdir(path),
   statfs: (path) => fs.promises.statfs(path),
   exec: (file, args) => new Promise((resolve, reject) => {
@@ -228,9 +231,38 @@ async function mountUsage(deps: CollectorDeps, entry: { device: string; mount: s
   }
 }
 
+/**
+ * Node names its main thread `MainThread` on some hosts, so the name in `/proc/<pid>/stat`
+ * says nothing there. The program's file name (`node`) comes from the `exe` link instead:
+ * its basename only, never the directory it sits in.
+ */
+const THREAD_NAME_ONLY = 'MainThread';
+
+function executableBasename(link: string): string | null {
+  const path = link.replace(/ \(deleted\)$/, '');
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  return name || null;
+}
+
 export function createLinuxCollector(deps: CollectorDeps = realDeps): Collector {
   let pageSize: number | null = null;
   let ticksPerSecond: number | null = null;
+  /** Program names of processes whose own name is only `MainThread`, by PID; a PID that is gone is forgotten. */
+  const exeNames = new Map<number, string | null>();
+
+  function programName(pid: number, comm: string): string {
+    if (comm !== THREAD_NAME_ONLY) return comm;
+    if (!exeNames.has(pid)) {
+      let name: string | null = null;
+      try {
+        name = executableBasename(deps.readlinkSync(`/proc/${pid}/exe`));
+      } catch {
+        // Another user's process: its exe link cannot be read, so the thread name stays.
+      }
+      exeNames.set(pid, name);
+    }
+    return exeNames.get(pid) ?? comm;
+  }
 
   async function getconf(name: string, fallback: number): Promise<number> {
     const text = await attempt(() => deps.exec('getconf', [name]));
@@ -305,6 +337,7 @@ export function createLinuxCollector(deps: CollectorDeps = realDeps): Collector 
       pageSize ??= await getconf('PAGESIZE', 4096);
       ticksPerSecond ??= await getconf('CLK_TCK', 100);
       const out: ProcSample[] = [];
+      const seen = new Set<number>();
       for (const name of entries) {
         if (!/^\d+$/.test(name)) continue;
         let text: string;
@@ -315,8 +348,12 @@ export function createLinuxCollector(deps: CollectorDeps = realDeps): Collector 
         }
         const stat = parsePidStat(text);
         // A kernel thread has no resident pages; leave it out of the lists.
-        if (stat && stat.rssPages > 0) out.push(procSampleFromPidStat(stat, ticksPerSecond, pageSize));
+        if (!stat || !(stat.rssPages > 0)) continue;
+        seen.add(stat.pid);
+        const sample = procSampleFromPidStat(stat, ticksPerSecond, pageSize);
+        out.push({ ...sample, name: programName(stat.pid, sample.name) });
       }
+      for (const pid of exeNames.keys()) if (!seen.has(pid)) exeNames.delete(pid);
       return out;
     },
 

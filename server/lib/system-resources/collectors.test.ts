@@ -48,11 +48,18 @@ function linuxHost(extra: Record<string, string> = {}) {
     '/proc/2/stat': '2 (kthreadd) S 0 0 0 0 -1 2129984 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0',
     '/proc/900/stat': '900 (node) S 1 900 900 0 -1 4194560 100 0 0 0 600 200 0 0 20 0 9 0 5000 1000 4096 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 2 0 0 0 0 0',
     '/proc/900/cmdline': `node\0--token\0${SENTINEL}\0`,
+    // Two Node processes whose own name is MainThread, and one it is not.
+    '/proc/910/stat': '910 (MainThread) S 1 910 910 0 -1 4194560 100 0 0 0 100 50 0 0 20 0 9 0 5000 1000 2048 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 2 0 0 0 0 0',
+    '/proc/920/stat': '920 (MainThread) S 1 920 920 0 -1 4194560 100 0 0 0 100 50 0 0 20 0 9 0 5000 1000 1024 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 2 0 0 0 0 0',
     '/proc/900/environ': `API_KEY=${SENTINEL}\0`,
     ...extra,
   };
   const dirs: Record<string, string[]> = {
-    '/proc': ['1', '2', '900', '2066234', 'self', 'cpuinfo', 'meminfo'],
+    '/proc': ['1', '2', '900', '910', '920', '2066234', 'self', 'cpuinfo', 'meminfo'],
+  };
+  const links: Record<string, string> = {
+    '/proc/910/exe': '/home/someone/.nvm/versions/node/v22.22.3/bin/node',
+    '/proc/920/exe': '/usr/lib/node_modules/openclaw/bin/openclaw-gateway (deleted)',
   };
   const reads: string[] = [];
   const execs: string[] = [];
@@ -65,6 +72,12 @@ function linuxHost(extra: Record<string, string> = {}) {
   const deps: CollectorDeps = {
     readFile: async (path) => read(path),
     readFileSync: read,
+    readlinkSync: (path) => {
+      reads.push(path);
+      const link = links[path];
+      if (link === undefined) throw new Error(`EACCES ${path}`);
+      return link;
+    },
     readdir: async (path) => {
       const names = dirs[path];
       if (!names) throw new Error(`ENOENT ${path}`);
@@ -133,10 +146,34 @@ describe('Linux collector', () => {
   it('lists processes by name and PID without ever reading a command line or an environment', async () => {
     const host = linuxHost();
     const table = (await createLinuxCollector(host.deps).readProcesses())!;
-    expect(table.map((p) => p.pid).sort((a, b) => a - b)).toEqual([900, 2066234]);
+    expect(table.map((p) => p.pid).sort((a, b) => a - b)).toEqual([900, 910, 920, 2066234]);
     expect(table.find((p) => p.pid === 900)).toEqual({ pid: 900, name: 'node', cpuSeconds: 8, rssBytes: 4096 * 4096 });
-    expect(host.reads.some((path) => /cmdline|environ|\/exe|\/cwd/.test(path))).toBe(false);
+    expect(host.reads.some((path) => /cmdline|environ|\/cwd/.test(path))).toBe(false);
+    // The program link is read for the two MainThread processes only, and only its file name leaves.
+    expect(host.reads.filter((path) => path.endsWith('/exe')).sort()).toEqual(['/proc/910/exe', '/proc/920/exe']);
     expect(JSON.stringify(table)).not.toContain(SENTINEL);
+  });
+
+  it('names a MainThread process by its program, the file name only, and remembers it', async () => {
+    const host = linuxHost();
+    const collector = createLinuxCollector(host.deps);
+    const table = (await collector.readProcesses())!;
+    expect(table.find((p) => p.pid === 910)!.name).toBe('node');
+    expect(table.find((p) => p.pid === 920)!.name).toBe('openclaw-gateway');
+    expect(table.find((p) => p.pid === 900)!.name).toBe('node');
+    expect(JSON.stringify(table)).not.toMatch(/someone|\.nvm|\/usr\/lib/);
+
+    const exeReads = () => host.reads.filter((p) => p.endsWith('/exe')).length;
+    expect(exeReads()).toBe(2);
+    await collector.readProcesses();
+    expect(exeReads()).toBe(2);
+  });
+
+  it('keeps the thread name when the program cannot be read', async () => {
+    const host = linuxHost();
+    host.deps.readlinkSync = () => { throw new Error('EACCES'); };
+    const table = (await createLinuxCollector(host.deps).readProcesses())!;
+    expect(table.find((p) => p.pid === 910)!.name).toBe('MainThread');
   });
 
   it('reads temperatures from thermal zones and hardware monitors, or reports none', async () => {
@@ -189,6 +226,7 @@ describe('macOS collector', () => {
     const deps: CollectorDeps = {
       readFile: async () => { throw new Error('no /proc on a Mac'); },
       readFileSync: () => { throw new Error('no /proc on a Mac'); },
+      readlinkSync: () => { throw new Error('no /proc on a Mac'); },
       readdir: async () => { throw new Error('no /proc on a Mac'); },
       statfs: async () => { throw new Error('unused'); },
       exec: async (file, args) => {

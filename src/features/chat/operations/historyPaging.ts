@@ -311,6 +311,36 @@ function recordedEndings(rows: readonly ChatMsg[]): { runs: Set<string>; turnWor
   return { runs, turnWords };
 }
 
+const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
+
+/**
+ * A live final that has images gives them to the reply the transcript recorded for it when that has
+ * none, before the live row goes: the recorded copy is the one row left, with the images the reader saw.
+ * The copy is the run's ending reply the frame names, or the current turn's with the same words (whenever
+ * it was recorded); master's keepingShownImages, which follows, covers the same words close in time.
+ */
+function carryingLiveFinalImages(rows: ChatMsg[], onScreen: readonly ChatMsg[]): ChatMsg[] {
+  const lives = onScreen.filter((row) => row.liveFinal && row.role === 'assistant' && hasImages(row));
+  if (lives.length === 0) return rows;
+  let turn = rows.length;
+  while (turn > 0 && rows[turn - 1].role !== 'user') turn -= 1;
+  const claimed = new Set<ChatMsg>();
+  return rows.map((row, i) => {
+    if (row.role !== 'assistant' || !row.terminalRunId || hasImages(row)) return row;
+    const live = lives.find((candidate) => !claimed.has(candidate) && (
+      (candidate.liveFinal!.runId !== undefined && candidate.liveFinal!.runId === row.terminalRunId)
+      || (i >= turn && wordsOf(candidate) !== '' && wordsOf(candidate) === wordsOf(row))
+    ));
+    if (!live) return row;
+    claimed.add(live);
+    return {
+      ...row,
+      ...(live.images?.length ? { images: live.images } : {}),
+      ...(live.extractedImages?.length ? { extractedImages: live.extractedImages } : {}),
+    };
+  });
+}
+
 /**
  * Whether a row on screen is a live final the transcript holds the reply of: the one that
  * ended the run the frame names, or, when the frame names another run or none, the one that
@@ -350,7 +380,7 @@ export function screenRows(onScreen: ChatMsg[], history: RoomHistory, without?: 
     return !(endings && isRecordedLiveFinal(row, endings));
   });
   // A row never loses the images it showed because a read answers its entry without them
-  return keepUnsentMessages(local, keepingShownImages(rows, onScreen));
+  return keepUnsentMessages(local, keepingShownImages(carryingLiveFinalImages(rows, onScreen), onScreen));
 }
 
 /**

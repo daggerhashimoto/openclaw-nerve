@@ -382,6 +382,27 @@ describe('rows on screen', () => {
     expect(streamedRowsOfRead(stack, readEntries, [reply], streamed)(reply)).toBe(false);
   });
 
+  it('leaves one row, with the images of the live final, when the recorded copy of the reply has none', () => {
+    const history = startHistory(read(all), OPTIONS);
+    const image = { mimeType: 'image/png', content: 'AAAA', preview: 'data:image/png;base64,AAAA', name: 'image' };
+    const lateBy = (ms: number) => new Date(Number(all.at(-1)!.timestamp) + ms);
+    // run-2's reply ends an earlier turn; run-7's ("You are welcome.") ends the newest
+    const finals: Array<[string, ChatMsg]> = [
+      ['the run the transcript names, the same words', { msgId: 'live-a', role: 'assistant', html: '', rawText: 'You are welcome.', timestamp: lateBy(2_000), liveFinal: { runId: 'run-7' }, images: [image] }],
+      ['the run the transcript names, other words, minutes late', { msgId: 'live-b', role: 'assistant', html: '', rawText: 'You are welcome. Done.', timestamp: lateBy(300_000), liveFinal: { runId: 'run-7' }, images: [image] }],
+      ['another run, the same words, minutes late', { msgId: 'live-c', role: 'assistant', html: '', rawText: 'You are  welcome.', timestamp: lateBy(300_000), liveFinal: { runId: 'client-run-9' }, images: [image] }],
+      ['no run, the same words, minutes late', { msgId: 'live-d', role: 'assistant', html: '', rawText: 'You are welcome.', timestamp: lateBy(300_000), liveFinal: {}, extractedImages: [{ url: '/api/files?path=a.png', alt: 'a' }] }],
+    ];
+    for (const [name, live] of finals) {
+      const rows = screenRows([live], history);
+      const copies = rows.filter((row) => row.role === 'assistant' && row.terminalRunId === 'run-7');
+      expect(copies, name).toHaveLength(1);
+      expect(rows, name).not.toContain(live);
+      expect(copies[0].images ?? copies[0].extractedImages, name).toEqual(live.images ?? live.extractedImages);
+      expect(rows.filter((row) => row.rawText.startsWith('You are')), name).toHaveLength(1);
+    }
+  });
+
   it('reads the entry a row was made from', () => {
     const rows = processChatMessages(all, OPTIONS);
     const ids = new Set(all.map((entry) => entry.__openclaw?.id));

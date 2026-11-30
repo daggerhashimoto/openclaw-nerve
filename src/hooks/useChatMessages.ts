@@ -114,6 +114,8 @@ export interface StagedRead {
 
 // ─── Pure helpers (exported for testing / reuse) ────────────────────────────────
 
+const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
+
 export function normalizeComparableText(text: string): string {
   return text.trim().replace(/\s+/g, ' ');
 }
@@ -216,6 +218,14 @@ export function mergeFinalMessages(existing: ChatMsg[], incoming: ChatMsg[], run
     if (match >= 0) {
       // The history copy stays: it has the transcript id and whatever history adds to it.
       if (transcriptRowId(merged[match])) {
+        // ...with the images the live reply carries, when history's copy has none
+        if (hasImages(msg) && !hasImages(merged[match])) {
+          merged[match] = {
+            ...merged[match],
+            ...(msg.images?.length ? { images: msg.images } : {}),
+            ...(msg.extractedImages?.length ? { extractedImages: msg.extractedImages } : {}),
+          };
+        }
         claimed.add(merged[match]);
       } else {
         merged[match] = msg;

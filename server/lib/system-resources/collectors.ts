@@ -41,7 +41,17 @@ export interface LightReading {
 export interface MeteredReading {
   memory: MemoryInfo | null;
   net: NetCounter[] | null;
-  diskIo: { readBytes: number; writeBytes: number } | null;
+}
+
+export interface DiskIoReading {
+  readBytes: number;
+  writeBytes: number;
+}
+
+/** What the caller needs from a reading, so a collector that must start a program per field can skip the rest. */
+export interface Wanted {
+  /** The detail view is open: network, swap and the like, not only the three status bar numbers. */
+  detail: boolean;
 }
 
 export interface DisksReading {
@@ -62,11 +72,14 @@ export interface Collector {
   platform: string;
   /** How often each costlier group is worth reading, in ms. */
   meteredEveryMs: number;
+  diskIoEveryMs: number;
   processesEveryMs: number;
   readStatic(): Promise<StaticInfo>;
   /** Cheap, in-process reads: runs every tick. */
   readLight(): Promise<LightReading>;
-  readMetered(): Promise<MeteredReading>;
+  readMetered(wanted: Wanted): Promise<MeteredReading>;
+  /** Cumulative bytes read and written by the disks; read only while the detail view is open. */
+  readDiskIo(): Promise<DiskIoReading | null>;
   readDisks(): Promise<DisksReading | null>;
   /** `null` where the platform cannot list processes. */
   readProcesses(): Promise<ProcSample[] | null>;
@@ -152,6 +165,7 @@ export function createGenericCollector(deps: CollectorDeps = realDeps): Collecto
   return {
     platform: deps.os.type().toLowerCase(),
     meteredEveryMs: 2000,
+    diskIoEveryMs: 2000,
     processesEveryMs: 4000,
     readStatic: async () => baseStatic(deps, `${deps.os.type()} ${deps.os.release()}`),
     readLight: async () => lightFromOs(deps),
@@ -165,9 +179,9 @@ export function createGenericCollector(deps: CollectorDeps = realDeps): Collecto
           cachedBytes: null, wiredBytes: null, compressedBytes: null, swap: null, tmpfs: null, oomKills: null,
         } : null,
         net: null,
-        diskIo: null,
       };
     },
+    readDiskIo: async () => null,
     readDisks: async () => null,
     readProcesses: async () => null,
     readTemperatures: async () => null,
@@ -224,6 +238,7 @@ export function createLinuxCollector(deps: CollectorDeps = realDeps): Collector 
   return {
     platform: 'linux',
     meteredEveryMs: 2000,
+    diskIoEveryMs: 2000,
     processesEveryMs: 2000,
 
     async readStatic() {
@@ -245,18 +260,22 @@ export function createLinuxCollector(deps: CollectorDeps = realDeps): Collector 
     },
 
     async readMetered() {
-      const [meminfo, vmstat, netDev, diskstats] = await Promise.all([
+      // Small file reads inside this process: cheap, so every reader gets everything.
+      const [meminfo, vmstat, netDev] = await Promise.all([
         attempt(() => deps.readFile('/proc/meminfo')),
         attempt(() => deps.readFile('/proc/vmstat')),
         attempt(() => deps.readFile('/proc/net/dev')),
-        attempt(() => deps.readFile('/proc/diskstats')),
       ]);
       const oom = vmstat ? parseVmstat(vmstat)['oom_kill'] : undefined;
       return {
         memory: meminfo ? memoryFromMeminfo(parseMeminfo(meminfo), oom ?? null) : null,
         net: netDev ? parseNetDev(netDev).filter((c) => isUserFacingInterface(c.name)) : null,
-        diskIo: diskstats ? parseDiskstats(diskstats) : null,
       };
+    },
+
+    async readDiskIo() {
+      const diskstats = await attempt(() => deps.readFile('/proc/diskstats'));
+      return diskstats ? parseDiskstats(diskstats) : null;
     },
 
     async readDisks() {
@@ -334,9 +353,11 @@ export function createDarwinCollector(deps: CollectorDeps = realDeps): Collector
 
   return {
     platform: 'darwin',
-    // Each reading below starts a system tool, so the group runs at half the rate.
+    // Each reading below starts a system tool (ps about 40 ms of CPU, ioreg about 20, the others about 3),
+    // so the groups run at their own slow pace to keep the sampler near 1% of a core.
     meteredEveryMs: 4000,
-    processesEveryMs: 4000,
+    diskIoEveryMs: 10_000,
+    processesEveryMs: 10_000,
 
     async readStatic() {
       if (version === undefined) version = (await attempt(() => deps.exec('/usr/bin/sw_vers', ['-productVersion'])))?.trim() || null;
@@ -347,20 +368,24 @@ export function createDarwinCollector(deps: CollectorDeps = realDeps): Collector
       return lightFromOs(deps);
     },
 
-    async readMetered() {
-      const [vmText, swapText, netText, ioText] = await Promise.all([
+    async readMetered({ detail }) {
+      // The status bar needs only memory, which is vm_stat alone.
+      const [vmText, swapText, netText] = await Promise.all([
         attempt(() => deps.exec('/usr/bin/vm_stat', [])),
-        attempt(() => deps.exec('/usr/sbin/sysctl', ['vm.swapusage'])),
-        attempt(() => deps.exec('/usr/sbin/netstat', ['-ibn'])),
-        attempt(() => deps.exec('/usr/sbin/ioreg', ['-c', 'IOBlockStorageDriver', '-r', '-w0', '-d1'])),
+        detail ? attempt(() => deps.exec('/usr/sbin/sysctl', ['vm.swapusage'])) : Promise.resolve(null),
+        detail ? attempt(() => deps.exec('/usr/sbin/netstat', ['-ibn'])) : Promise.resolve(null),
       ]);
       const vm = vmText ? parseVmStat(vmText) : null;
       const swap = swapText ? parseSwapUsage(swapText) : null;
       return {
         memory: vm ? memoryFromVmStat(vm, deps.os.totalmem(), swap) : null,
         net: netText ? parseNetstatIb(netText).filter((c) => isUserFacingDarwinInterface(c.name)) : null,
-        diskIo: ioText ? parseIoregStatistics(ioText) : null,
       };
+    },
+
+    async readDiskIo() {
+      const text = await attempt(() => deps.exec('/usr/sbin/ioreg', ['-c', 'IOBlockStorageDriver', '-r', '-w0', '-d1']));
+      return text ? parseIoregStatistics(text) : null;
     },
 
     async readDisks() {

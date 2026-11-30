@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { ChatMessage } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
-import { isUnsentPrompt, processChatMessages, transcriptRowId } from '@/features/chat/operations';
+import { isUnsentPrompt, keepUnsentMessages, processChatMessages, transcriptRowId } from '@/features/chat/operations';
 import { readChatHistory } from '@/features/chat/operations/historyPaging';
 import { SimGateway } from '@/test/sim/gatewaySim';
 import { embeddedTranscript, longTranscript, mixedTranscript } from '@/test/fixtures/historyTranscripts';
@@ -68,13 +68,14 @@ function setup(gateway: SimGateway, room = ROOM) {
 
 /** Rows as the transcript gives them: ids that come from it stay, generated ones do not matter. */
 const shape = (rows: ChatMsg[]) => rows.map((row) => ({ ...row, msgId: transcriptRowId(row) ?? '(generated)' }));
-const rowsOf = (entries: ChatMessage[]) => shape(processChatMessages(entries, { sessionKey: ROOM }));
+/** What a fresh load of these entries shows on screen */
+const rowsOf = (entries: ChatMessage[]) => shape(keepUnsentMessages([], processChatMessages(entries, { sessionKey: ROOM })));
 
 describe('reading older pages', () => {
   const entries = longTranscript(5);
 
   it('opens with the first page alone, reads the next page ahead, and asks for no full read', async () => {
-    const gateway = pagedGateway(entries);
+    const gateway = pagedGateway(entries, 20_000);
     const { hook, open, all } = setup(gateway);
     await open();
 

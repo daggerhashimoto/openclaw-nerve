@@ -9,6 +9,8 @@ import type { ChatMessage } from '@/types';
 import type { ChatMsg } from '@/features/chat/types';
 import { claudeCliTranscript, embeddedTranscript, mixedTranscript } from '@/test/fixtures/historyTranscripts';
 import { processChatMessages, transcriptRowId } from './loadHistory';
+import { keepUnsentMessages } from './mergeRecoveredTail';
+import { clearRecoveredRows } from './oversizedRows';
 import {
   absorbTail,
   hasEntryIds,
@@ -20,6 +22,7 @@ import {
   rowEntryId,
   screenRows,
   startHistory,
+  streamedRowsOfRead,
 } from './historyPaging';
 import type { ChatHistoryRead, RoomHistory } from './historyPaging';
 
@@ -44,6 +47,8 @@ function read(raw: ChatMessage[], extra: Partial<ChatHistoryRead> = {}): ChatHis
 }
 
 const whole = (raw: ChatMessage[]) => shape(processChatMessages(raw, OPTIONS));
+/** What a fresh load of these entries shows on screen: its rows with the guard that drops a prompt copy whose gateway row is there */
+const onScreenWhole = (raw: ChatMessage[]) => shape(keepUnsentMessages([], processChatMessages(raw, OPTIONS)));
 const shown = (history: RoomHistory) => shape(historyRows(history));
 
 const TRANSCRIPTS: Array<[string, () => ChatMessage[]]> = [
@@ -114,10 +119,10 @@ describe.each(TRANSCRIPTS)('history of %s', (_name, build) => {
       const partHeld = startHistory(part, OPTIONS);
       const fullHeld = startHistory(full, OPTIONS);
       const partOnScreen = screenRows([], partHeld);
-      expect(shape(screenRows(partOnScreen, absorbTail(partHeld, full, OPTIONS).history)), `part from ${cut} on screen, then the full read`).toEqual(whole(all));
-      expect(shape(screenRows(screenRows([], fullHeld), absorbTail(fullHeld, part, OPTIONS).history)), `the full read on screen, then part from ${cut}`).toEqual(whole(all));
+      expect(shape(screenRows(partOnScreen, absorbTail(partHeld, full, OPTIONS).history)), `part from ${cut} on screen, then the full read`).toEqual(onScreenWhole(all));
+      expect(shape(screenRows(screenRows([], fullHeld), absorbTail(fullHeld, part, OPTIONS).history)), `the full read on screen, then part from ${cut}`).toEqual(onScreenWhole(all));
       const paged = prependPage(partHeld, { raw: all.slice(0, cut), olderCursor: null, sessionId: 'session-1' }, OPTIONS)!;
-      expect(shape(screenRows(partOnScreen, paged)), `part from ${cut} on screen, then the page before it`).toEqual(whole(all));
+      expect(shape(screenRows(partOnScreen, paged)), `part from ${cut} on screen, then the page before it`).toEqual(onScreenWhole(all));
     }
   });
 
@@ -264,7 +269,7 @@ describe('rows on screen', () => {
 
   it('are the rows of the transcript held when nothing local is on screen', () => {
     const history = startHistory(read(all), OPTIONS);
-    expect(shape(screenRows([], history))).toEqual(whole(all));
+    expect(shape(screenRows([], history))).toEqual(onScreenWhole(all));
   });
 
   it('drop rows an earlier, narrower read made of entries held now, and keep rows only this screen holds', () => {
@@ -279,7 +284,7 @@ describe('rows on screen', () => {
     };
     const full = absorbTail(part, read(all), OPTIONS).history;
     const rows = screenRows([...onScreen, live], full);
-    expect(shape(rows.slice(0, -1))).toEqual(whole(all));
+    expect(shape(rows.slice(0, -1))).toEqual(onScreenWhole(all));
     expect(rows.at(-1)).toBe(live);
     expect(new Set(rows.map((row) => row.msgId)).size).toBe(rows.length);
   });
@@ -335,6 +340,48 @@ describe('rows on screen', () => {
     expect(rows).toContain(olderTurn);
   });
 
+  it('keeps the images a row showed when a read answers its entry without them, and a prompt\'s local preview on its recorded copy', () => {
+    const history = startHistory(read(all), OPTIONS);
+    const rows = screenRows([], history);
+    const image = { mimeType: 'image/png', content: 'AAAA', preview: 'data:image/png;base64,AAAA', name: 'image' };
+    const reply = rows.find((row) => row.role === 'assistant' && transcriptRowId(row) !== null)!;
+    const recorded = rows.find((row) => row.role === 'user' && row.idempotencyKey === 'k1:user')!;
+    const onScreen = rows.map((row) => {
+      if (row === reply) return { ...row, images: [image] };
+      return row;
+    });
+    const preview: ChatMsg = { msgId: 'local-1', role: 'user', html: 'x', rawText: recorded.rawText, timestamp: recorded.timestamp, tempId: 'k1', images: [image] };
+
+    const next = screenRows([...onScreen, preview], history);
+    expect(next.find((row) => row.msgId === reply.msgId)?.images).toEqual([image]);
+    expect(next.find((row) => row.msgId === recorded.msgId)?.images).toEqual([image]);
+    // Nothing else grew images
+    expect(next.filter((row) => row.images?.length).length).toBe(2);
+  });
+
+  it('drops the rows of a read the stream bubble shows, and keeps deliveries, images, thinking and tool rows', () => {
+    const history = startHistory(read(all), OPTIONS);
+    const rows = historyRows(history);
+    const streamed = 'The build box has 80G free on /srv.';
+    const reply = rows.find((row) => row.rawText === streamed)!;
+    const delivered: ChatMsg = { ...reply, msgId: 'h-e777-0', delivered: true };
+    const withImage: ChatMsg = { ...reply, msgId: 'h-e778-0', images: [{ mimeType: 'image/png', content: 'AAAA', preview: 'data:,', name: 'image' }] };
+    const thinking: ChatMsg = { ...reply, msgId: 'h-e779-0', isThinking: true };
+    const stack = [...rows, delivered, withImage, thinking];
+    const readEntries = all.filter((entry) => entry.__openclaw?.id === reply.msgId!.slice(2).replace(/-\d+$/, ''));
+
+    const without = streamedRowsOfRead(stack, readEntries, [], streamed);
+    expect(without(reply)).toBe(true);
+    // Rows that hold more than the text the bubble shows stay (and are not of this read in any case)
+    expect(without(delivered)).toBe(false);
+    expect(without(withImage)).toBe(false);
+    expect(without(thinking)).toBe(false);
+    // A row of an older read is never taken out
+    expect(streamedRowsOfRead(stack, [], [], streamed)(reply)).toBe(false);
+    // Nor is a reply the screen already shows
+    expect(streamedRowsOfRead(stack, readEntries, [reply], streamed)(reply)).toBe(false);
+  });
+
   it('reads the entry a row was made from', () => {
     const rows = processChatMessages(all, OPTIONS);
     const ids = new Set(all.map((entry) => entry.__openclaw?.id));
@@ -359,6 +406,29 @@ describe('reading a page', () => {
 
     await readChatHistory({ rpc, sessionKey: 'k', limit: 200, cursor: 'history-page:abc' });
     expect(calls[1]).toEqual({ sessionKey: 'k', limit: 200, cursor: 'history-page:abc' });
+  });
+
+  it('reads a row the gateway cut short whole, in the tail read and in a page, before anything is united with it', async () => {
+    clearRecoveredRows();
+    const placeholder = (id: string) => ({ role: 'assistant', content: [{ type: 'text', text: '[chat.history omitted: message too large]' }], timestamp: 1, __openclaw: { id, truncated: true } });
+    const whole = (id: string) => ({ role: 'assistant', content: [{ type: 'text', text: `the whole of ${id}` }, { type: 'image', url: '/api/chat/media/outgoing/x', alt: 'a' }], timestamp: 1, __openclaw: { id } });
+    const asked: Array<Record<string, unknown>> = [];
+    const rpc = async (method: string, params: Record<string, unknown>) => {
+      asked.push({ method, ...params });
+      if (method === 'chat.message.get') return { message: whole(String(params.messageId)) };
+      return params.cursor
+        ? { messages: [placeholder('old-1'), entries[1]], sessionId: 'sid' }
+        : { messages: [placeholder('new-1'), entries[2]], olderCursor: 'c', hasMore: true, sessionId: 'sid' };
+    };
+    const tail = await readChatHistory({ rpc, sessionKey: 'k', limit: 100 });
+    const page = await readChatHistory({ rpc, sessionKey: 'k', limit: 200, cursor: 'c' });
+
+    expect(tail.raw[0]).toMatchObject({ content: [{ text: 'the whole of new-1' }, { type: 'image' }], __openclaw: { id: 'new-1' } });
+    expect(page.raw[0]).toMatchObject({ content: [{ text: 'the whole of old-1' }, { type: 'image' }] });
+    expect(asked.filter((call) => call.method === 'chat.message.get').map((call) => call.messageId)).toEqual(['new-1', 'old-1']);
+    // It is the whole entry that is united, so the row made of it has its text and image
+    const history = prependPage(startHistory(tail, OPTIONS), page, OPTIONS)!;
+    expect(historyRows(history).some((row) => row.rawText.includes('the whole of old-1'))).toBe(true);
   });
 
   it('knows a tail read holds the whole transcript by hasMore, or by fewer entries than asked for', async () => {

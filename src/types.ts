@@ -422,7 +422,10 @@ export interface SessionsListResponse {
 /** Chat history RPC response */
 export interface ChatHistoryResponse {
   messages?: ChatMessage[];
-  /** The stored session the page was read from; `chat.message.get` takes it for a retained session. */
+  /**
+   * The stored session the page was read from; `chat.message.get` takes it for a retained session. A
+   * different one from an earlier read means the conversation was reset.
+   */
   sessionId?: string;
   /** The session as the gateway saw it when it read the transcript (OpenClaw 2026.9+). */
   sessionInfo?: { hasActiveRun?: boolean };
@@ -430,8 +433,6 @@ export interface ChatHistoryResponse {
   inFlightRun?: unknown;
   /** Whether older messages exist beyond this read (OpenClaw 2026.9+). Cursor pages do not set it. */
   hasMore?: boolean;
-  /** The id of the stored conversation the read came from; another one means the session was reset. */
-  sessionId?: string;
   /**
    * An opaque cursor to the page of entries right before this one. Passed back as
    * `cursor`, it reads that page. Present while older entries exist; its absence on

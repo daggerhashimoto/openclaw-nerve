@@ -59,6 +59,27 @@ function importedTools(at: number, command = 'ls'): ChatMessage {
   };
 }
 
+/** One call of a parallel batch: the CLI writes each call as its own assistant entry. */
+function importedCall(callId: string, at: number): ChatMessage {
+  return {
+    role: 'assistant',
+    content: blocks([{ type: 'toolcall', id: callId, name: 'exec', arguments: { command: `run ${callId}` } }]),
+    stopReason: 'tool_use',
+    timestamp: T + at,
+    __openclaw: { id: entryId(), importedFrom: 'claude-cli' },
+  };
+}
+
+/** A tool result as the CLI records it: a user entry whose only content is the result block. */
+function importedResult(callId: string, at: number): ChatMessage {
+  return {
+    role: 'user',
+    content: blocks([{ type: 'tool_result', tool_use_id: callId, name: 'exec', content: [{ type: 'text', text: 'ok' }] }]),
+    timestamp: T + at,
+    __openclaw: { id: entryId(), importedFrom: 'claude-cli' },
+  };
+}
+
 function importedThinking(at: number): ChatMessage {
   return {
     role: 'assistant',
@@ -252,6 +273,17 @@ describe('a turn that starts without an operator message', () => {
     expect(turns.map((turn) => turn.length)).toEqual([2, 2]);
   });
 
+  it('splits a turn at a continuation marker alone, as the first entry of a woken run carries it', () => {
+    // Neither a turn boundary nor a completion list: only the continuation says the gateway woke itself.
+    const woken: ChatMessage = {
+      ...importedNarration('Checking what finished.', 2000),
+      __openclaw: { id: entryId(), importedFrom: 'claude-cli', continuation: { source: 'exec' } },
+    };
+    const turns = splitIntoTurns([importedNarration('Working on it.', 0), importedTools(1000), woken, importedTools(3000), importedTools(4000)]);
+
+    expect(turns.map((turn) => turn.length)).toEqual([2, 3]);
+  });
+
   it('keeps a cron delivery plain when tools follow it, and the final before it', () => {
     const rows = processChatMessages([
       prompt('k1', 'Check my calendar', 0),
@@ -300,6 +332,51 @@ describe('a turn that starts without an operator message', () => {
   });
 });
 
+describe('tool results the CLI records as user entries', () => {
+  // Parallel calls: both calls first, then each result as a user entry holding only that result.
+  // The assertions hold whether or not a result has been paired into its call's entry (a paired
+  // entry stays behind with its content emptied).
+  const parallel = (): ChatMessage[] => [
+    prompt('k1', 'Compare the two files', 0),
+    importedNarration('Reading both files.', 1000),
+    importedCall('toolu_a', 2000),
+    importedCall('toolu_b', 2001),
+    importedResult('toolu_a', 2500),
+    importedResult('toolu_b', 2501),
+    importedNarration('Both files agree.', 3000),
+    cliFinal('run-1', 'The files are identical.', 4000),
+  ];
+
+  it('keeps parallel calls and their results in the turn of the run', () => {
+    expect(splitIntoTurns(parallel()).map((turn) => turn.length)).toEqual([8]);
+  });
+
+  it('keeps a result entry emptied by pairing in the turn of the run', () => {
+    const paired = parallel().map((entry) => (entry.role === 'user' && Array.isArray(entry.content) && entry.content.some((b) => b.type === 'tool_result')
+      ? { ...entry, content: [] }
+      : entry));
+
+    expect(splitIntoTurns(paired).map((turn) => turn.length)).toEqual([8]);
+  });
+
+  it('reads the narration before the calls as intermediate and the final as plain', () => {
+    const rows = processChatMessages(parallel());
+
+    expect(rowWith(rows, 'Reading both files.').intermediate).toBe(true);
+    expect(rowWith(rows, 'The files are identical.').intermediate).toBeFalsy();
+  });
+
+  it('still starts a turn at a user entry with text or an image', () => {
+    const withText: ChatMessage = { role: 'user', content: blocks([{ type: 'text', text: 'And the third?' }]), timestamp: T + 2200 };
+    const withImage: ChatMessage = { role: 'user', content: blocks([{ type: 'image', url: '/api/chat/media/outgoing/s/1/full' }]), timestamp: T + 2200 };
+
+    for (const entry of [withText, withImage]) {
+      const turns = splitIntoTurns([prompt('k1', 'Go', 0), importedCall('toolu_a', 2000), entry, importedResult('toolu_a', 2500)]);
+      expect(turns.map((turn) => turn.length)).toEqual([2, 2]);
+    }
+  });
+});
+
 describe('an embedded session', () => {
   const embedded = (runId: string, extra: Record<string, unknown> = {}) => ({ id: entryId(), runId, ...extra });
 
@@ -330,6 +407,28 @@ describe('an embedded session', () => {
     const update = rowWith(rows, 'Posted an update.');
     expect(update.terminalRunId).toBeUndefined();
     expect(update.intermediate).toBe(true);
+  });
+});
+
+describe('narration after a tool that returned an image', () => {
+  it('stays a full bubble, with the image the tool result carried', () => {
+    const meta = (extra: Record<string, unknown> = {}) => ({ id: entryId(), runId: 'run-a', ...extra });
+    const rows = processChatMessages([
+      { role: 'user', content: 'Check the page', __openclaw: meta() },
+      { role: 'assistant', content: blocks([{ type: 'text', text: 'Taking a screenshot.' }]), __openclaw: meta() },
+      { role: 'assistant', content: blocks([{ type: 'toolCall', id: 'c1', name: 'screenshot', arguments: {} }]), __openclaw: meta() },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'screenshot', content: blocks([{ type: 'image', data: 'AAAA', mimeType: 'image/png' }]), __openclaw: meta() },
+      { role: 'assistant', content: blocks([{ type: 'text', text: 'The page looks right.' }]), __openclaw: meta() },
+      { role: 'assistant', content: blocks([{ type: 'toolCall', id: 'c2', name: 'exec', arguments: {} }]), __openclaw: meta() },
+      { role: 'toolResult', toolCallId: 'c2', toolName: 'exec', content: blocks([{ type: 'text', text: 'done' }]), __openclaw: meta() },
+      { role: 'assistant', content: blocks([{ type: 'text', text: 'All done.' }]), __openclaw: meta({ runTerminal: true }) },
+    ]);
+
+    // The narration view shows text only, so the screenshot would have been dropped.
+    expect(rowWith(rows, 'Taking a screenshot.').intermediate).toBe(true);
+    const after = rowWith(rows, 'The page looks right.');
+    expect(after.intermediate).toBeFalsy();
+    expect(after.images).toHaveLength(1);
   });
 });
 

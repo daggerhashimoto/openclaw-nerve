@@ -1081,12 +1081,25 @@ function startsWork(message: ChatMessage): boolean {
 }
 
 /**
+ * A user entry the operator did not write: one with no text and no image, only tool
+ * results or nothing. The Claude CLI records a run's tool results as user entries, and
+ * pairing a result with its call leaves the entry behind empty. Such an entry is part
+ * of the run, so it does not start a turn.
+ */
+function carriesNoPrompt(message: ChatMessage): boolean {
+  return message.role === 'user'
+    && Array.isArray(message.content)
+    && !message.content.some((block) => block.type === 'image' || (block.type === 'text' && Boolean(block.text?.trim())));
+}
+
+/**
  * Split raw history into turns. A turn starts at a user message (including
- * prompts filterMessage hides), at the gateway's turnBoundary marker (left where
- * it stripped a heartbeat prompt), when the run changes (other prompts the
- * gateway hides without a marker), at an entry that begins agent work on its own
- * (a forwarded message, a subagent completion, a cron result, a wake), and at the
- * first entry after a run's final reply that is not part of that run.
+ * prompts filterMessage hides, but not an entry that only carries tool results), at
+ * the gateway's turnBoundary marker (left where it stripped a heartbeat prompt),
+ * when the run changes (other prompts the gateway hides without a marker), at an
+ * entry that begins agent work on its own (a forwarded message, a subagent
+ * completion, a cron result, a wake), and at the first entry after a run's final
+ * reply that is not part of that run.
  *
  * The last rule is for Claude CLI sessions: their imported narration and tool rows
  * carry no runId, so the run changes only at the next final. Rows that follow a final
@@ -1100,7 +1113,7 @@ export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
 
   for (const message of messages) {
     const runId = message.__openclaw?.runId;
-    const startsTurn = message.role === 'user'
+    const startsTurn = (message.role === 'user' && !carriesNoPrompt(message))
       || message.__openclaw?.turnBoundary === true
       || Boolean(runId && previousRunId && runId !== previousRunId)
       || startsWork(message)

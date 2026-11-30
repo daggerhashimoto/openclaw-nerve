@@ -66,6 +66,8 @@ interface Scenario {
   speechModel?: 'cached' | 'download-fails';
   npmCi?: 'ok' | 'fail';
   build?: 'ok' | 'fail';
+  /** `npm run skills:install`, which puts the bundled agent skills in OpenClaw's shared directory. */
+  skills?: 'ok' | 'fail';
   serviceStart?: 'ok' | 'fail';
   launchd?: 'ok' | 'fail';
   nerveHealth?: 'up' | 'down';
@@ -114,7 +116,9 @@ esac`,
 case "$1" in
   -v) echo "10.9.0" ;;
   ci) if [ "$STUB_NPM_CI" = fail ]; then echo "npm ERR! code E404"; exit 1; fi ;;
-  run) if [ "$2" = build ] && [ "$STUB_BUILD" = fail ]; then echo "error TS2304: Cannot find name 'x'."; exit 2; fi ;;
+  run)
+    if [ "$2" = build ] && [ "$STUB_BUILD" = fail ]; then echo "error TS2304: Cannot find name 'x'."; exit 2; fi
+    if [ "$3" = skills:install ] && [ "$STUB_SKILLS" = fail ]; then echo "tsx: command not found"; exit 1; fi ;;
 esac`,
   curl: `out=""; url=""; max_time=""
 while [ $# -gt 0 ]; do
@@ -256,6 +260,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     speechModel: 'cached',
     npmCi: 'ok',
     build: 'ok',
+    skills: 'ok',
     serviceStart: 'ok',
     launchd: 'ok',
     nerveHealth: 'up',
@@ -332,6 +337,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     STUB_SPEECH_MODEL: s.speechModel,
     STUB_NPM_CI: s.npmCi,
     STUB_BUILD: s.build,
+    STUB_SKILLS: s.skills,
     STUB_SERVICE_START: s.serviceStart,
     STUB_LAUNCHD: s.launchd,
     STUB_NERVE_HEALTH: s.nerveHealth,
@@ -1203,6 +1209,40 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toMatch(/npm ci failed/);
       expect(run.output).toContain('npm ERR! code E404');
       expect(run.calls).not.toContain('npm run build');
+    }, TEST_TIMEOUT_MS);
+
+    it('installs the bundled agent skills after the build', async ({ expect }) => {
+      const run = await install({});
+
+      expect(run.code).toBe(0);
+      const npmCalls = run.calls.filter((call) => call.startsWith('npm '));
+      expect(npmCalls.indexOf('npm run --silent skills:install')).toBeGreaterThan(npmCalls.indexOf('npm run build'));
+      expect(run.output).not.toMatch(/Could not install the bundled agent skills/);
+    }, TEST_TIMEOUT_MS);
+
+    it('installs them on a rerun that never reaches the setup wizard (existing .env)', async ({ expect }) => {
+      const run = await install({ env: 'GATEWAY_TOKEN=abc\nPORT=3080\n' });
+
+      expect(run.code).toBe(0);
+      expect(run.calls).toContain('npm run --silent skills:install');
+      expect(run.calls).not.toContain('npm run setup');
+    }, TEST_TIMEOUT_MS);
+
+    it('only warns, and finishes the install, when they cannot be installed', async ({ expect }) => {
+      const run = await install({ skills: 'fail' });
+
+      expect(run.code).toBe(0);
+      expect(run.output).toMatch(/Could not install the bundled agent skills/);
+      expect(run.output).toContain('npm run skills:install');
+      expect(run.output).toContain(SUCCESS_BANNER);
+    }, TEST_TIMEOUT_MS);
+
+    it('names them in a dry run and does not run them', async ({ expect }) => {
+      const run = await install({ args: ['--dry-run'] });
+
+      expect(run.code).toBe(0);
+      expect(run.output).toContain('Would run: npm run skills:install');
+      expect(run.calls).not.toContain('npm run --silent skills:install');
     }, TEST_TIMEOUT_MS);
 
     it('shows build diagnostics and exits 1 when the build fails', async ({ expect }) => {

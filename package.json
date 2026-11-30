@@ -34,6 +34,7 @@
     "start:server": "tsx server/index.ts",
     "prod": "npm run build && node server-dist/index.js",
     "setup": "tsx scripts/setup.ts",
+    "skills:install": "tsx scripts/install-skills.ts",
     "test": "vitest",
     "test:coverage": "vitest --coverage",
     "test:sim": "SIM_SEEDS=${SIM_SEEDS:-100} vitest run src/contexts/ChatContext.sim.test.tsx",

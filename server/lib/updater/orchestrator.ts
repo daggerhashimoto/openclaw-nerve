@@ -2,7 +2,7 @@
  * Update orchestrator — the state machine that wires all modules together.
  *
  * Flow: lock → preflight → resolve → confirm → snapshot → update → build
- *       → restart → health → commit/rollback → unlock
+ *       → restart → health → skills → commit/rollback → unlock
  */
 
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { acquireLock, releaseLock } from './lock.js';
 import { runPreflight } from './preflight.js';
 import { resolveVersion } from './release-resolver.js';
 import { createSnapshot } from './snapshot.js';
-import { gitFetchAndCheckout, buildProject } from './installer.js';
+import { gitFetchAndCheckout, buildProject, refreshBundledSkills } from './installer.js';
 import { detectServiceManager } from './service-manager.js';
 import { checkHealth, resolveHealthCheckBaseUrl } from './health.js';
 import { rollback } from './rollback.js';
@@ -31,9 +31,9 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
   }
 
   // Calculate total stages dynamically based on which stages will actually run
-  // lock + preflight + resolve + snapshot + update + build = 6
+  // lock + preflight + resolve + snapshot + update + build + skills = 7
   // + confirm (only if not --yes) + restart + health (only if not --no-restart)
-  const totalStages = 6 + (options.yes ? 0 : 1) + (options.noRestart ? 0 : 2);
+  const totalStages = 7 + (options.yes ? 0 : 1) + (options.noRestart ? 0 : 2);
   let stageNum = 0;
   let locked = false;
   let serviceManager: ServiceManager | null = null;
@@ -82,6 +82,7 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
         reporter.dry('Would restart service');
         reporter.dry('Would run health checks');
       }
+      reporter.dry('Would refresh the bundled agent skills');
       return EXIT_CODES.SUCCESS;
     }
 
@@ -181,6 +182,20 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
       } else {
         reporter.warn('Skipped — no running service to verify');
       }
+    }
+
+    // ── Bundled agent skills ───────────────────────────────────────
+    // After the restart and health check, so a rolled-back update never leaves
+    // the new release's skills behind, and a failure here is a warning only.
+    stageNum++;
+    reporter.stage('Agent skills', stageNum, totalStages);
+    const skills = refreshBundledSkills(options.cwd);
+    if (skills.ok) {
+      reporter.ok('Bundled agent skills refreshed');
+    } else {
+      reporter.warn(`Could not refresh the bundled agent skills: ${skills.error}`);
+      reporter.hint('Refresh them by hand:');
+      reporter.cmd('npm run skills:install');
     }
 
     // ── Success ────────────────────────────────────────────────────

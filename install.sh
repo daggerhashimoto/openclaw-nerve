@@ -906,6 +906,7 @@ stage "Install & Build"
 if [[ "$DRY_RUN" == "true" ]]; then
   dry "Would run: npm ci"
   dry "Would run: npm run build"
+  dry "Would run: npm run skills:install"
 else
   npm_log=$(mktemp /tmp/nerve-npm-install-XXXXXX)
 
@@ -1059,6 +1060,13 @@ else
         warn "ffmpeg install failed — voice input may not work"
       fi
     fi
+  fi
+
+  # ── Install the bundled agent skills ───────────────────────────────
+  # Into OpenClaw's shared skills directory, so every agent has them. A step of its
+  # own, because a rerun with an existing .env never reaches the setup wizard.
+  if ! npm run --silent skills:install; then
+    warn "Could not install the bundled agent skills — run: npm run skills:install"
   fi
 fi
 

@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMsg } from '@/features/chat/types';
 import type { ChatMessage, ContentBlock } from '@/types';
-import { loadChatHistory, processChatMessages } from './loadHistory';
+import { filterMessage, loadChatHistory, processChatMessages } from './loadHistory';
 import { clearRecoveredRows } from './oversizedRows';
 
 const T = 1_795_990_000_000;
@@ -92,6 +92,31 @@ describe('omitted image blocks', () => {
     expect(rows.filter((m) => m.extractedImages?.length)).toHaveLength(1);
   });
 
+  it('are not stored on a thinking row, which shows no images', () => {
+    const entry = (content: unknown[]): ChatMessage => ({ role: 'assistant', timestamp: T, content: blocks(content) });
+    const thinking = { type: 'thinking', thinking: 'Weigh the options.' };
+
+    // No reply text: the image gets a row of its own, after the thinking and the tool call
+    const noText = processChatMessages([entry([thinking, { type: 'toolCall', id: 'c1', name: 'exec', arguments: { command: 'ls' } }, omittedImage(MANAGED_ID)])], { sessionKey: SESSION });
+    const thinkingRow = noText.find((m) => m.isThinking)!;
+    const imageRow = noText.find((m) => m.extractedImages?.length)!;
+    expect(thinkingRow.extractedImages).toBeUndefined();
+    expect(thinkingRow.images).toBeUndefined();
+    expect(imageRow.isThinking).toBeFalsy();
+    expect(imageRow.role).toBe('assistant');
+    expect(imageRow.extractedImages).toEqual([{ url: sessionMedia(0, MANAGED_ID), alt: `message-${T}-image-0.jpg` }]);
+
+    // The same for inline images the entry carries
+    const inline = processChatMessages([entry([thinking, { type: 'image', data: 'AAAA', mimeType: 'image/png' }])]);
+    expect(inline.find((m) => m.isThinking)!.images).toBeUndefined();
+    expect(inline.find((m) => m.images?.length)!.isThinking).toBeFalsy();
+
+    // Thinking after the reply text: the images stay on the text row
+    const withText = processChatMessages([entry([{ type: 'text', text: 'Here it is.' }, thinking, omittedImage(MANAGED_ID)])], { sessionKey: SESSION });
+    expect(rowWith(withText, 'Here it is.').extractedImages).toHaveLength(1);
+    expect(withText.find((m) => m.isThinking)!.extractedImages).toBeUndefined();
+  });
+
   it('pass either artifact id form to the session media route in the normal path as well', () => {
     for (const artifactId of [TRANSCRIPT_ID, MANAGED_ID]) {
       const rows = processChatMessages([{
@@ -166,6 +191,51 @@ describe('attachment blocks', () => {
     const outside = { type: 'attachment', attachment: { kind: 'image', mimeType: 'image/png', url: 'https://evil.example/a.png' } };
 
     expect(processChatMessages([post(outside)])[0].extractedImages).toBeUndefined();
+  });
+
+  it('keep an entry whose only content is an image attachment, and drop one that holds only documents', () => {
+    const imageOnly = post(imageAttachment('image', 'image/png'));
+    imageOnly.content = (imageOnly.content as ContentBlock[]).filter((b) => b.type === 'attachment');
+    const documentOnly: ChatMessage = { role: 'assistant', timestamp: T, content: blocks([documentAttachment]) };
+    const svgOnly: ChatMessage = { role: 'assistant', timestamp: T, content: blocks([imageAttachment('image', 'image/svg+xml')]) };
+    const outsideOnly: ChatMessage = { role: 'assistant', timestamp: T, content: blocks([{ type: 'attachment', attachment: { kind: 'image', mimeType: 'image/png', url: 'https://evil.example/a.png' } }]) };
+
+    expect(filterMessage(imageOnly)).toBe(true);
+    expect(filterMessage(documentOnly)).toBe(false);
+    expect(filterMessage(svgOnly)).toBe(false);
+    expect(filterMessage(outsideOnly)).toBe(false);
+    expect(processChatMessages([documentOnly])).toEqual([]);
+
+    const rows = processChatMessages([imageOnly]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].extractedImages).toEqual([{ url: proxied('5f65fe78-1407-4fb1-afce-a1d652b04349'), alt: 'sheet.png' }]);
+  });
+
+  it('show a message tool post that carries only an image, and keep it out of the narration rows', () => {
+    const runId = '35fb6c79-97a4-4510-a95b-35ec1b342b8f';
+    const key = `${runId}:message-tool:M0VKhtL7vCXv5KOuwaXHsXDY:mcp-c74f8e2f`;
+    const imagePost: ChatMessage = {
+      role: 'assistant',
+      timestamp: T + 60,
+      content: blocks([imageAttachment('image', 'image/png')]),
+      stopReason: 'stop',
+      model: 'delivery-mirror',
+      idempotencyKey: key,
+      __openclaw: { id: 'post-1', runId, idempotencyKey: key },
+    };
+    const tools: ChatMessage = {
+      role: 'assistant',
+      timestamp: T + 100,
+      content: blocks([{ type: 'toolCall', id: 'c1', name: 'exec', arguments: { command: 'ls' } }]),
+      __openclaw: { id: 'tools-1', runId },
+    };
+
+    const rows = processChatMessages([{ role: 'user', content: 'Send it', timestamp: T, __openclaw: { id: 'u1', runId } }, imagePost, tools]);
+
+    const posted = rows.find((m) => m.extractedImages?.length)!;
+    expect(posted).toBeDefined();
+    expect(posted.delivered).toBe(true);
+    expect(posted.intermediate).toBeFalsy();
   });
 
   it('show an image attachment in the interleave path as well', () => {

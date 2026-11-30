@@ -715,7 +715,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
         const { cleaned: ttsStripped } = extractTTSMarkers(displayText);
         const { cleaned: chartCleaned, charts } = extractChartMarkers(ttsStripped);
         const { cleaned, images: extractedImages } = extractImages(chartCleaned);
-        if (cleaned.trim() || extractedImages.length > 0) {
+        if (cleaned.trim() || extractedImages.length > 0 || charts.length > 0) {
           result.push({
             role: 'assistant',
             html: renderMarkdown(cleaned),

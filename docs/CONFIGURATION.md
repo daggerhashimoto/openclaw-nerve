@@ -218,7 +218,7 @@ WHISPER_MODEL=base
 NERVE_LANGUAGE=en
 ```
 
-Language is always chosen explicitly; there is no auto-detect mode. Changing the language or Edge voice gender in Settings writes `NERVE_LANGUAGE` or `EDGE_VOICE_GENDER` to `.env`.
+Language is always chosen explicitly; there is no auto-detect mode. Changing the language, Edge voice gender, STT provider or STT model in Settings writes `NERVE_LANGUAGE`, `EDGE_VOICE_GENDER`, `STT_PROVIDER` or `WHISPER_MODEL` to `.env`, so the change survives a restart. A model that has to download first is written once the download finishes and the server switches to it.
 
 Local STT needs `ffmpeg` to convert recordings to 16 kHz mono WAV; the installer installs it. The installer also downloads the configured model from Hugging Face. Picking a model in Settings, Audio downloads it in the background if it is missing. If the model file is missing when you dictate, transcription fails with "Speech model not found at ...".
 
@@ -475,7 +475,7 @@ The Settings drawer has four sections: **Connection**, **Audio**, **Appearance**
 | TTS voice settings | Audio | Server, `tts-config.json` in the project root |
 | API keys (OpenAI, Replicate, Xiaomi) | Audio | Server, `.env` |
 | Wake word, STT input mode, live transcription preview | Audio | Browser |
-| STT provider and model | Audio | Server, one choice for every browser. A change applies to the running server only (not written to `.env`), so a restart goes back to `STT_PROVIDER` and `WHISPER_MODEL`. Each browser shows the server's choice when it loads |
+| STT provider and model | Audio | Server, `STT_PROVIDER` and `WHISPER_MODEL` in `.env`. One choice for every browser; each browser shows the server's choice when it loads |
 | Performance mode (freezes cosmetic live visuals, slows shell timers) | Appearance | Browser |
 | Theme: Night, Daylight, Workbench Night (default) or Workbench Paper | Appearance | Browser (`oc-theme`) |
 | UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |

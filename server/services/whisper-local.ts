@@ -242,8 +242,13 @@ async function downloadModel(model: string): Promise<{ ok: boolean; message: str
 /**
  * Switch to a different Whisper model at runtime.
  * If the model isn't downloaded, triggers download automatically.
+ * `onSwitched` runs once the model is actually active: right away for a
+ * downloaded model, or after a background download finishes.
  */
-export async function setWhisperModel(model: string): Promise<{ ok: boolean; message: string; downloading?: boolean }> {
+export async function setWhisperModel(
+  model: string,
+  onSwitched?: (model: string) => Promise<void>,
+): Promise<{ ok: boolean; message: string; downloading?: boolean }> {
   if (!WHISPER_MODEL_FILES[model]) {
     return { ok: false, message: `Unknown model: ${model}. Available: ${Object.keys(WHISPER_MODEL_FILES).join(', ')}` };
   }
@@ -263,9 +268,12 @@ export async function setWhisperModel(model: string): Promise<{ ok: boolean; mes
     downloadModel(model).then((result) => {
       if (result.ok) {
         // Auto-switch after successful download
-        releaseWhisperContext().then(() => {
+        releaseWhisperContext().then(async () => {
           activeModel = model;
           console.log(`[whisper-local] Switched to downloaded model: ${model}`);
+          await onSwitched?.(model);
+        }).catch((err) => {
+          console.error(`[whisper-local] Switch to downloaded model ${model} failed:`, err);
         });
       }
     });
@@ -286,6 +294,7 @@ export async function setWhisperModel(model: string): Promise<{ ok: boolean; mes
   await releaseWhisperContext();
   activeModel = model;
   console.log(`[whisper-local] Switched to model: ${model}`);
+  await onSwitched?.(model);
   return { ok: true, message: `Switched to ${model}` };
 }
 

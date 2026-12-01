@@ -539,6 +539,61 @@ describe('InputBar', () => {
     expect(uploadPayload?.descriptors?.[0]?.name).toBe('staged-photo.jpg');
   });
 
+  it('sends a message with files once when Enter is pressed again while it is still going out', async () => {
+    let finishSend!: (result: { ok: boolean }) => void;
+    const onSend = vi.fn((text: string) => (text === 'read this'
+      ? new Promise<{ ok: boolean }>((resolve) => { finishSend = resolve; })
+      : { ok: true }));
+    render(<InputBar onSend={onSend} isGenerating={false} />);
+
+    const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: 'read this' } });
+    const fileInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement;
+    const pdf = new File([new Uint8Array(4096)], 'report.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdf] } });
+    await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+
+    // Two Enters in the same frame: the second runs before React re-renders.
+    act(() => {
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+
+    // The send is still going out: the file chip is still in the composer and the
+    // textarea is empty. Enter again (the phone's return key) and the Send button
+    // must not send the file a second time.
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
+    expect(textarea.value).toBe('');
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Preparing attachments...' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishSend({ ok: true });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
+
+    // Once the send answers, the composer sends again.
+    fireEvent.input(textarea, { target: { value: 'next' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    const [firstText, , firstPayload] = onSend.mock.calls[0] as unknown as [
+      string,
+      unknown,
+      { descriptors?: Array<{ name: string }> } | undefined,
+    ];
+    expect(firstText).toBe('read this');
+    expect(firstPayload?.descriptors?.map((descriptor) => descriptor.name)).toEqual(['report.pdf']);
+    const [secondText, , secondPayload] = onSend.mock.calls[1] as unknown as [string, unknown, unknown];
+    expect(secondText).toBe('next');
+    expect(secondPayload).toBeUndefined();
+  });
+
   it('hides the camera when browser uploads are off but keeps workspace browsing', async () => {
     setCoarsePointer(true);
     uploadConfigResponse.inlineEnabled = false;

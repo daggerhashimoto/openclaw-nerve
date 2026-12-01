@@ -1,5 +1,6 @@
 import { useEffect, useCallback, useRef } from 'react';
 import { buttonVariants } from '@/components/ui/button';
+import { useBackHandler } from '@/hooks/useBackHandler';
 
 /** Props for {@link ConfirmDialog}. */
 interface ConfirmDialogProps {
@@ -39,6 +40,9 @@ export function ConfirmDialog({
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
 
   const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  // Android hardware back cancels the confirmation instead of leaving the app.
+  useBackHandler(open, onCancel);
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if (e.key === 'Escape') onCancel();
@@ -87,7 +91,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-message"
-        className="fixed top-1/2 left-1/2 z-50 min-w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-[3px] border border-border bg-popover p-5 nerve-menu-shadow"
+        className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[3px] border border-border bg-popover p-5 nerve-menu-shadow"
       >
         <div className="mb-5">
           <h3 id="confirm-dialog-title" className="text-[1rem] font-semibold text-foreground">{title}</h3>

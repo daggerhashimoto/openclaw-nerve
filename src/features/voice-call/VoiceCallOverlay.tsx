@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAgentHues, shadeFor } from '@/lib/agentColors';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import { CONNECT_BLIP, createTonePlayer, playToneOnce, RINGBACK } from '@/features/calls/tones';
 import { useVoiceCall, type VoiceCallTarget } from './useVoiceCall';
 import { useAndroidAudioRoute } from './androidAudioRoute';
@@ -77,6 +78,12 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
     || state.phase === 'connecting'
     || state.phase === 'connected'
     || state.phase === 'ending';
+  // Android hardware back ends the call (then closes the sheet); it never leaves the app
+  // with a live microphone behind it.
+  useBackHandler(true, () => {
+    if (active) void end();
+    else onClose();
+  });
   // Inside the Android app: earpiece or loudspeaker (the app starts calls on the earpiece).
   const audioRoute = useAndroidAudioRoute(state.phase === 'connected');
 
@@ -125,7 +132,7 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
       data-testid="voice-call-overlay"
     >
       <div
-        className="flex h-[100dvh] w-full flex-col border-border bg-background text-foreground shadow-2xl sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-xl sm:border"
+        className="flex h-[100dvh] w-full flex-col border-border bg-background pt-safe text-foreground shadow-2xl sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-xl sm:border sm:pt-0"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         {/* Identity + close */}

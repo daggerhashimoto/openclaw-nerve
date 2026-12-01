@@ -4,11 +4,24 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { useBackHandler } from "@/hooks/useBackHandler"
+import { BACK_PRIORITY_OVERLAY } from "@/pwa/backNavigation"
+
+/**
+ * Radix keeps its dialog context private, so the wrapper carries the root's
+ * `onOpenChange` down to DialogContent for the Android back handler.
+ */
+const DialogBackContext = React.createContext<((open: boolean) => void) | null>(null)
 
 function Dialog({
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  return (
+    <DialogBackContext.Provider value={onOpenChange ?? null}>
+      <DialogPrimitive.Root data-slot="dialog" onOpenChange={onOpenChange} {...props} />
+    </DialogBackContext.Provider>
+  )
 }
 
 function DialogTrigger({
@@ -53,13 +66,17 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const onOpenChange = React.useContext(DialogBackContext)
+  // Content is mounted only while the dialog is open, so this is active for its lifetime.
+  useBackHandler(Boolean(onOpenChange), () => onOpenChange?.(false), BACK_PRIORITY_OVERLAY)
+
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "bg-popover data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-md border border-border p-5 nerve-dialog-shadow duration-150 outline-none sm:max-w-lg",
+          "bg-popover data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed top-[50%] left-[50%] z-50 grid max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto overscroll-contain rounded-md border border-border p-5 nerve-dialog-shadow duration-150 outline-none sm:max-w-lg",
           className
         )}
         {...props}

@@ -5,6 +5,7 @@
 import { useState, useCallback, useRef, useEffect, type SelectHTMLAttributes } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import type { CronJob } from '../hooks/useCrons';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
@@ -212,6 +213,8 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     setError('');
     onClose();
   }, [onClose]);
+  // Android hardware back closes the cron dialog; Escape/backdrop already do.
+  useBackHandler(open, handleClose);
 
   const handleDialogClick = useCallback((e: React.MouseEvent<HTMLDialogElement>) => {
     if (e.target === dialogRef.current) handleClose();
@@ -301,7 +304,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       onCancel={handleClose}
       onClick={handleDialogClick}
       aria-labelledby="cron-dialog-title"
-      className="fixed inset-0 z-50 m-auto max-h-[calc(100dvh-1.067rem)] w-[min(1040px,calc(100vw-1.067rem))] overflow-y-auto rounded-md border border-border bg-popover p-0 text-foreground nerve-menu-shadow backdrop:bg-background/80 sm:max-h-[calc(100dvh-2rem)]"
+      className="fixed inset-0 z-50 m-auto max-h-[calc(100dvh-1.067rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[min(1040px,calc(100vw-1.067rem))] overflow-y-auto rounded-md border border-border bg-popover p-0 text-foreground nerve-menu-shadow backdrop:bg-background/80 sm:max-h-[calc(100dvh-2rem)]"
       style={{ overscrollBehavior: 'contain' }}
     >
       <form onSubmit={handleSubmit} onClick={e => e.stopPropagation()} className="flex flex-col">

@@ -11,6 +11,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { AuthGate } from '@/features/auth'
+import { BackNavigationProvider } from '@/pwa/BackNavigationProvider'
 import { applyTheme, loadStoredTheme } from '@/lib/themes'
 import { initInstallPrompt } from '@/pwa/install'
 import { registerServiceWorker } from '@/pwa/register'
@@ -27,7 +28,9 @@ registerServiceWorker()
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <StrictMode>
-      <AuthGate />
+      <BackNavigationProvider>
+        <AuthGate />
+      </BackNavigationProvider>
     </StrictMode>
   </ErrorBoundary>,
 )

@@ -1,0 +1,145 @@
+# Android PWA: manual device checklist
+
+Status: the code for the Android standalone behaviors below is in this branch and is
+unit-tested where unit tests can reach it. **No check below has been run on a physical
+Android phone in this environment.** They are the acceptance pass for this card.
+
+Related: [PWA install, service worker and offline policy](./PWA.md),
+[Android native app notes](./ANDROID-APP.md).
+
+## What is implemented
+
+| Area | Behavior |
+|------|----------|
+| Safe areas | `viewport-fit=cover` and `env(safe-area-inset-*)`: the shell pads the top bar, composer and status bar; the settings/task drawers, compact file drawer, dialogs, lightbox, command palette and voice-call screen pad their own fixed edges. |
+| Dynamic viewport | `100dvh` replaces `100vh` on the shell, login/loading/error screens, dialogs and the voice-call overlay. The viewport also opts into `interactive-widget=resizes-content`, so Android shrinks the layout for the soft keyboard and the composer stays on screen. |
+| Hardware back | One history guard is kept while a surface is open. Back closes, in order: dialogs/lightbox → settings/task/file drawers and top-bar panels → command palette/search → the "Back to Attention" return path → a full-area view (Attention/Tasks) back to Chat. At the root no guard is kept, so back leaves the PWA. |
+| Connectivity | An explicit **Offline. The gateway is unreachable and messages will not send.** banner while `navigator.onLine` is false; the existing gateway reconnecting banner (with attempt count) takes over when the browser is online but the socket is not. |
+| Sends while offline | The composer keeps the draft and attachments and says **You are offline. This message was not sent.** It never queues a message and never shows one as delivered. A send the Gateway refuses marks the bubble **Not sent** and adds a `Send error:` system line. |
+| Gallery and camera | The paperclip opens the system picker (`*/*` when the Gateway accepts any file). On coarse-pointer layouts a camera button uses a separate `accept="image/*"` + `capture="environment"` input. Staged cards show the file name and human-readable size; over-limit files show the named limit in a `role="alert"` line. |
+| Entry links | `/?session=…`, `/?view=attention|chat|tasks`, `/?task=…`, `/?proposal=…`, and the extensionless paths `/attention`, `/chat`, `/tasks`, `/session/<key>`, `/task/<id>`. Links are read once after the auth gate and removed from the address bar. |
+| Share target | **Not included.** See "Deferred" below. |
+
+## Prerequisites
+
+- A phone running Android 12 or newer with Chrome.
+- Nerve served over HTTPS (required for service worker, install and push). On a
+  Tailscale-only install use the `https://<node>.<tailnet>.ts.net` address.
+- The gateway reachable from the phone.
+- For the deep-link checks, a session key, a task id and a proposal id from the board.
+
+Open `chrome://inspect/#devices` on a desktop with USB debugging, or use
+`chrome://inspect` over the same network, to see console errors and `popstate`/online
+activity.
+
+## Install and launch
+
+| # | Step | Expected |
+|---|------|----------|
+| 1 | Open the Nerve URL in Chrome. | Login page (when auth is on) or the app. |
+| 2 | Log in. | The cockpit opens; the URL has no login redirect loop. |
+| 3 | Chrome menu → **Add to Home screen** / **Install app**. | Install sheet names Nerve and shows the icon. |
+| 4 | Launch from the home-screen icon. | Standalone window: no Chrome address bar; top bar is below the status bar; composer above the gesture bar. |
+| 5 | Switch to **Chat**, then press back with no overlay open. | The PWA leaves to the launcher (does not get stuck). From Attention or Tasks the first back goes to Chat instead; see rows 26–27. |
+| 6 | Relaunch. | The session cookie is still valid: no login prompt. |
+
+## Layout, safe areas and rotation
+
+| # | Step | Expected |
+|---|------|----------|
+| 7 | Look at the top bar and composer in portrait. | No content under the status bar or gesture bar; no clipped Send button. |
+| 8 | Rotate to landscape, then back. | Top bar, composer and status bar reflow; left/right notch insets are not covered; no horizontal scrollbar. |
+| 9 | Open Settings (right drawer). | Drawer starts below the status bar, ends above the gesture bar; its header and last row are fully reachable. |
+| 10 | Open Tasks, then a task (right drawer). | Same safe-area behavior; the close button is tappable. |
+| 11 | Open the compact file drawer (folders icon in chat). | Drawer starts under the top bar (safe area included) and its bottom is above the status bar. |
+| 12 | Open an image attachment (lightbox). | Image controls are inside the safe area; the image is not under the notch. |
+
+## Soft keyboard and composer
+
+| # | Step | Expected |
+|---|------|----------|
+| 13 | Focus the composer. | The soft keyboard opens; the composer stays visible above it; the transcript shrinks rather than the composer sliding under the keyboard. |
+| 14 | Type a multi-line message. | The textarea grows to its 160px cap and scrolls; Send stays reachable. |
+| 15 | Type `/`. | The slash menu opens above the composer, fits the reduced height and scrolls; arrow keys/tap still select. |
+| 16 | Send. | Bubble appears, then the reply streams; the keyboard does not cover the newest message or the composer. |
+| 17 | Tap the mic, speak, stop. | Recording state is visible; the transcript sends as a voice message. The composer draft is untouched. |
+| 18 | Attach a file while the keyboard is open, then close it. | The attachment card is visible; the composer and Send return to the normal position. |
+| 19 | Open the model/effort dropdowns in the composer header (and the palette). | Menus render above the keyboard/reduced viewport and remain scrollable. Pressing back with a menu open closes the menu, not the app. |
+
+## Hardware back
+
+Run these with the app standalone, not in a Chrome tab.
+
+| # | Step | Expected |
+|---|------|----------|
+| 20 | Open Settings, press back. | Settings closes; the app stays. |
+| 21 | Open a task drawer, press back. | Drawer closes; the board stays. |
+| 22 | Open a task drawer with unsaved edits, press back. | The same discard confirmation as the close button appears. |
+| 23 | Open an image lightbox, press back. | Lightbox closes; chat stays. |
+| 24 | Open the command palette, press back. | Palette closes; chat stays. |
+| 25 | Open the compact file drawer, press back. | Drawer closes; chat stays. |
+| 26 | Go to Attention, press back. | Chat opens; the app stays. |
+| 27 | Open Tasks, press back. | Chat opens; the app stays. |
+| 28 | From Attention open a session, press back. | The "Back to Attention" bar's destination is used: Attention returns. |
+| 29 | At Chat root with nothing open, press back. | The PWA leaves to the launcher. |
+| 30 | Open a dialog nested on a drawer or panel (for example Voice phrases inside Settings), press back twice. | First back closes the nested surface, the second closes the parent; no exit from a nested surface. |
+
+## Connectivity, reconnect and sends
+
+| # | Step | Expected |
+|---|------|----------|
+| 31 | Turn on airplane mode while chat is idle. | **Offline. The gateway is unreachable and messages will not send.** banner appears. |
+| 32 | Type a message and tap Send while offline. | Draft and attachments stay; **You are offline. This message was not sent.** appears; no bubble is added. |
+| 33 | Turn airplane mode off. | Offline banner disappears; if the socket is re-establishing, the reconnecting banner shows with its attempt count, then clears at Connected. |
+| 34 | Send the draft. | It sends normally. |
+| 35 | Lock the phone for a minute, unlock, foreground Nerve. | The app is still logged in; the connection recovers or the reconnecting banner is shown; no blank screen. |
+| 36 | Kill the gateway/network for a send, then restore it. | The failed bubble says **Not sent** and a `Send error:` line gives the reason; the app does not claim delivery. |
+
+## Chat, voice, dropdowns and flow diagrams
+
+| # | Step | Expected |
+|---|------|----------|
+| 37 | Send a prompt and watch a streaming reply. | Streaming text and activity log render; scroll anchoring follows the reply. |
+| 38 | Cancel a run while it streams. | Stop reaches the gateway; the run ends in the UI. |
+| 39 | Record a voice message. | Mic permission is requested once; recording indicator; transcript sends; no draft corruption. |
+| 40 | Change the model/effort dropdowns. | Selection applies; no layout jump or covered menu. |
+| 41 | Trigger a flow diagram / chart in a reply. | The diagram renders, can be scrolled horizontally without moving the whole page, and survives rotation. |
+| 42 | Background the app during a reply for ~30 s, then foreground. | The reply recovers from history/heartbeat; no duplicate final answer. |
+
+## Uploads and camera
+
+| # | Step | Expected |
+|---|------|----------|
+| 43 | Paperclip → pick a photo from the gallery. | Photo stages with its file name and size. |
+| 44 | Paperclip → pick a non-image document (PDF/CSV/ZIP). | Stages with its real name, type and size; Send carries it. |
+| 45 | Camera button (touch layout) → take a photo → confirm. | Photo stages with the name Android gives it and its size. |
+| 46 | Attempt a file over the inline/Gateway limit. | The staged card (or the red composer line) names the file and the limit; Send refuses until it is removed. |
+| 47 | Send the upload. | The bubble carries the attachment; the agent receives it (path or Gateway attachment, depending on config). |
+| 48 | Upload while offline. | The offline send message appears; the staged files remain. |
+
+## Entry links
+
+Use links that are **not** in the manifest `start_url`; they are entry points.
+
+| # | Step | Expected |
+|---|------|----------|
+| 49 | Open `/?view=attention`. | Attention view opens. |
+| 50 | Open `/?session=<sessionKey>` (URL-encode a key such as `agent:main:main`). | Chat opens on that session once the list loads; the query disappears from the address bar. |
+| 51 | Open `/?task=<taskId>`. | Tasks opens and the task drawer opens (the board fetches the task if it is beyond the first page). |
+| 52 | Open `/tasks` then `/session/<key>` as paths. | Same targets; the path is rewritten to `/` after the link is taken. |
+| 53 | Open any of the above while signed out. | Login page first; after login the target opens. |
+| 54 | Press back after a deep-linked view. | The view returns to Chat (or the drawer closes first), not out of the PWA. |
+
+## Deferred / not included
+
+- **Share target.** Not added: handling an Android share needs a `share_target` manifest
+  entry, a service-worker `fetch` handler for `POST /share-target`, a cache/redirect for
+  the shared body and an in-app composer handoff. That is its own card; nothing here
+  reads shared text or files.
+- **Offline send queue.** There is no queue. Sends are direct websocket requests; offline
+  sends are blocked in the composer and a failed send is marked **Not sent**.
+  `navigator.onLine === true` only means the device has a network; the gateway
+  reconnecting banner covers the remaining cases.
+- **Physical-device verification.** Everything above is code + unit tests in this
+  environment. A phone pass is still required for rows 1–54; record the device model,
+  Android version, Chrome version and pass/fail notes.

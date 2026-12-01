@@ -2,7 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover lets the standalone app draw under the status bar and gesture
+         area; the shell pads itself with env(safe-area-inset-*). interactive-widget makes
+         Android resize the layout when the soft keyboard opens, so the composer stays on
+         screen instead of being covered. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Nerve</title>
     <!-- The browser and installed-app bar color; theme-boot.js and applyTheme set it to the theme's ground -->
     <meta name="theme-color" content="#111318">

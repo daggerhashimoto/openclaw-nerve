@@ -379,6 +379,47 @@ describe('InputBar', () => {
     expect(screen.queryByRole('button', { name: /Browse by path/i })).not.toBeInTheDocument();
   });
 
+  it('opens the Android camera on touch layouts and stages the captured photo with its name and size', async () => {
+    setCoarsePointer(true);
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement;
+    expect(cameraInput).toBeTruthy();
+    expect(cameraInput.accept).toBe('image/*');
+    expect(cameraInput.getAttribute('capture')).toBe('environment');
+
+    const clickSpy = vi.spyOn(cameraInput, 'click');
+    fireEvent.click(screen.getByLabelText('Take a photo'));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const photo = new File([new Uint8Array(2048)], 'camera-photo.jpg', { type: 'image/jpeg' });
+    fireEvent.change(cameraInput, { target: { files: [photo] } });
+
+    await waitFor(() => {
+      expect(screen.getByText('camera-photo.jpg')).toBeInTheDocument();
+      expect(screen.getByText('2.0 KB')).toBeInTheDocument();
+      expect(screen.getByText('Upload')).toBeInTheDocument();
+    });
+  });
+
+  it('keeps the draft and says nothing was sent when the browser is offline', async () => {
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+    try {
+      const onSend = vi.fn();
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+
+      const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(textarea, { target: { value: 'this must not vanish' } });
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      expect(onSend).not.toHaveBeenCalled();
+      expect(textarea.value).toBe('this must not vanish');
+      expect(screen.getByRole('alert')).toHaveTextContent('You are offline. This message was not sent.');
+    } finally {
+      delete (window.navigator as unknown as { onLine?: boolean }).onLine;
+    }
+  });
+
   it('stages workspace file add-to-chat requests as server_path file references for the active workspace agent', async () => {
     const onSend = vi.fn();
     const ref = createRef<InputBarHandle>();

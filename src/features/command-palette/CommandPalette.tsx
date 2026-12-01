@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import { Command as CommandIcon, Search } from 'lucide-react';
 import { Dialog, DialogPortal } from '@/components/ui/dialog';
 import { filterCommands } from './commands';
@@ -27,6 +28,8 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastMousePos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Android hardware back closes the palette instead of leaving the installed app.
+  useBackHandler(open, onClose);
 
   const filtered = useMemo(() => filterCommands(commands, query), [commands, query]);
   const pendingAction = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -126,7 +129,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()} modal={false}>
       <DialogPortal>
         <div className="nerve-scrim fixed inset-0 z-50 bg-black/38 backdrop-blur-sm" onClick={onClose} />
-        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh] pointer-events-none">
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-safe pt-[max(4rem,calc(env(safe-area-inset-top,0px)+15vh))] pb-safe pointer-events-none">
           <div 
             className="cockpit-command-shell pointer-events-auto w-full max-w-[38rem] animate-in fade-in-0 zoom-in-95 duration-150"
             onKeyDown={handleKeyDown}
@@ -162,7 +165,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
             </div>
 
             {/* Command list */}
-            <div ref={listRef} className="max-h-[360px] overflow-y-auto overscroll-contain py-2" onMouseMove={handleMouseMove}>
+            <div ref={listRef} className="max-h-[min(360px,50dvh)] overflow-y-auto overscroll-contain py-2" onMouseMove={handleMouseMove}>
               {filtered.length === 0 ? (
                 <div className="px-6 py-10 text-center">
                   <div className="cockpit-badge mx-auto w-fit" data-tone="primary">

@@ -5,6 +5,7 @@ import { AudioSettings } from './AudioSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { InstallAppRow } from '@/pwa/InstallAppRow';
 import { NotificationsSettings } from '@/push/NotificationsRow';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 
@@ -109,6 +110,8 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  // Android hardware back closes the drawer instead of leaving the installed app.
+  useBackHandler(open, onClose);
   const isConnected = connectionState === 'connected' || connectionState === 'reconnecting';
   // The App tab always carries the notifications row (it explains why push is
   // unavailable when it is), so it is never empty.
@@ -205,7 +208,7 @@ export function SettingsDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
-        className="nerve-drawer fixed right-0 top-0 z-50 flex h-full w-full flex-col overflow-hidden animate-slide-in-right sm:w-[410px] sm:max-w-[94vw]"
+        className="nerve-drawer pt-safe pr-safe pb-safe fixed right-0 top-0 z-50 flex h-full w-full flex-col overflow-hidden animate-slide-in-right sm:w-[410px] sm:max-w-[94vw]"
       >
         {/* Header: a nameplate row */}
         <div className="flex min-h-[2.933rem] shrink-0 items-center justify-between gap-3 border-b border-border pl-4 pr-2">

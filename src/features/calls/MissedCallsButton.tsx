@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Phone, PhoneMissed, X } from 'lucide-react';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import { formatCallTime } from './format';
 import type { CallRequest } from './types';
 
@@ -61,6 +62,8 @@ export function MissedCallsButton({
   // reopen on its own, without marking anything seen, when the next one arrives.
   if (open && missed.length === 0) setOpen(false);
   const visible = open && missed.length > 0;
+  // Android hardware back closes the panel before it changes the view.
+  useBackHandler(visible, () => setOpen(false));
 
   const onOpenChangeRef = useRef(onOpenChange);
   useEffect(() => {

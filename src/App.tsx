@@ -41,6 +41,10 @@ import { UpdateNotice } from '@/pwa/UpdateNotice';
 import { PushSubscriptionSync } from '@/push/PushSubscriptionSync';
 import { getContextLimit } from '@/lib/constants';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { useBackHandler } from '@/hooks/useBackHandler';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { BACK_PRIORITY_RETURN, BACK_PRIORITY_VIEW } from '@/pwa/backNavigation';
+import { takeAppDeepLink, type AppDeepLink } from '@/pwa/deepLinks';
 import { fleetCounts, fleetPane, sessionPaneState } from '@/lib/paneState';
 import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
@@ -138,6 +142,9 @@ export default function App({ onLogout }: AppProps) {
   const {
     connectionState, connectError, reconnectAttempt, model,
   } = useGateway();
+
+  // Browser connectivity, so the installed app can say plainly when nothing can be sent.
+  const isOnline = useOnlineStatus();
 
   // Session state
   const {
@@ -511,14 +518,19 @@ export default function App({ onLogout }: AppProps) {
   const [cameFromAttention, setCameFromAttention] = useState(false);
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
   const [pendingProposalId, setPendingProposalId] = useState<string | null>(null);
+  // A task or proposal entry link may open Tasks while the operator has the Tasks
+  // chip hidden. This keeps the auto-return from closing the linked board.
+  const [forcedKanbanView, setForcedKanbanView] = useState(false);
   const [workspaceFocusRequest, setWorkspaceFocusRequest] = useState<{ tab: TabId; cronId?: string; nonce: number } | null>(null);
   const [topBarPanelRequest, setTopBarPanelRequest] = useState<{ panel: 'workspace'; nonce: number } | null>(null);
   const [openBeads, setOpenBeads] = useState<OpenBeadTab[]>([]);
-  const setViewMode = useCallback((mode: ViewMode) => {
-    const nextMode = mode === 'kanban' && !kanbanVisible ? 'chat' : mode;
+  const setViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
+    const force = options.force === true;
+    const nextMode = mode === 'kanban' && !kanbanVisible && !force ? 'chat' : mode;
     const applyMode = () => {
       setViewModeRaw(nextMode);
       if (nextMode === 'attention') setAttentionMounted(true);
+      setForcedKanbanView(force && nextMode === 'kanban' && !kanbanVisible);
     };
     // The view switch is a view transition (the lifted chip slides across its track, the room
     // cross-fades) where the browser supports it and the operator has not asked for reduced motion
@@ -546,9 +558,24 @@ export default function App({ onLogout }: AppProps) {
     setCameFromAttention(false);
     setViewMode('attention');
   }, [setViewMode]);
-  const openTaskInBoard = useCallback((taskId: string) => {
+
+  // Android hardware back, in closing order. Nested drawers and dialogs register
+  // themselves; here the compact file drawer and the search bar yield first, then the
+  // one-time return path to Attention, then a full-area view goes back to Chat.
+  useBackHandler(isCompactLayout && viewMode === 'chat' && !fileBrowserCollapsed, () => setFileBrowserCollapsed(true));
+  useBackHandler(searchOpen, () => setSearchOpen(false));
+  useBackHandler(cameFromAttention && viewMode !== 'attention', backToAttention, BACK_PRIORITY_RETURN);
+  useBackHandler(viewMode !== 'chat', () => setViewMode('chat'), BACK_PRIORITY_VIEW);
+
+  // An entry link (a shared session, task or Attention URL) is read once App mounts,
+  // which is after the auth gate has let this operator in.
+  const [deepLink, setDeepLink] = useState<AppDeepLink | null>(null);
+  useEffect(() => {
+    setDeepLink(takeAppDeepLink());
+  }, []);
+  const openTaskInBoard = useCallback((taskId: string, options: { force?: boolean } = {}) => {
     setPendingTaskId(taskId);
-    setViewMode('kanban');
+    setViewMode('kanban', options);
   }, [setViewMode]);
   const [chatPathLinkPrefixes, setChatPathLinkPrefixes] = useState<string[]>(
     DEFAULT_CHAT_PATH_LINKS_CONFIG.prefixes,
@@ -638,9 +665,13 @@ export default function App({ onLogout }: AppProps) {
   }, []);
 
   useEffect(() => {
-    if (kanbanVisible || viewMode !== 'kanban') return;
+    if (kanbanVisible && forcedKanbanView) {
+      setForcedKanbanView(false);
+      return;
+    }
+    if (kanbanVisible || forcedKanbanView || viewMode !== 'kanban') return;
     setViewMode('chat');
-  }, [kanbanVisible, setViewMode, viewMode]);
+  }, [forcedKanbanView, kanbanVisible, setViewMode, viewMode]);
 
   const openBeadId = useCallback((target: BeadLinkTarget) => {
     const normalizedBeadId = target.beadId.trim();
@@ -968,6 +999,60 @@ export default function App({ onLogout }: AppProps) {
     }
     setCameFromAttention(true);
   }, [kanbanVisible, openCronsTab, openTaskInBoard, setActiveTab, setViewMode, switchSession]);
+
+  // Apply an entry link once its target exists. A session link waits for the session
+  // list (the first list read also picks the default room); a task or proposal opens
+  // the board exactly as the Attention view would. Query entries were removed from the
+  // URL by takeAppDeepLink, so a reload cannot replay the jump.
+  useEffect(() => {
+    if (!deepLink) return;
+
+    if (deepLink.taskId) {
+      // An entry link names the target; it opens Tasks even when the Tasks chip is
+      // hidden, then the board fetches and selects the task.
+      openTaskInBoard(deepLink.taskId, { force: true });
+      setDeepLink(null);
+      return;
+    }
+
+    if (deepLink.proposalId) {
+      // Same as a task link: the inbox is the target, not a suggestion to ask the
+      // operator to enable Tasks first.
+      setPendingProposalId(deepLink.proposalId);
+      setViewMode('kanban', { force: true });
+      setDeepLink(null);
+      return;
+    }
+
+    if (deepLink.sessionKey) {
+      if (sessionsLoading) return;
+      const sessionKey = deepLink.sessionKey;
+      const exists = sessions.some((session) => getSessionKey(session) === sessionKey);
+      if (exists) {
+        void switchSession(sessionKey).then((switched) => {
+          if (!switched) return;
+          setActiveTab('chat');
+          setViewMode('chat');
+        });
+      } else if (deepLink.view) {
+        chooseViewMode(deepLink.view);
+      }
+      setDeepLink(null);
+      return;
+    }
+
+    if (deepLink.view) chooseViewMode(deepLink.view);
+    setDeepLink(null);
+  }, [
+    chooseViewMode,
+    deepLink,
+    openTaskInBoard,
+    sessions,
+    sessionsLoading,
+    setActiveTab,
+    setViewMode,
+    switchSession,
+  ]);
 
   // display: none drops an element's scroll offset in some browsers, so the brief's scroll is
   // remembered here and put back each time the view shows again
@@ -1303,7 +1388,7 @@ export default function App({ onLogout }: AppProps) {
 
   return (
     <div
-      className="nerve-shell relative h-screen flex flex-col overflow-hidden bg-background"
+      className="nerve-shell relative h-dvh flex flex-col overflow-hidden bg-background"
       data-booted={booted}
       data-testid="app-shell"
       onPointerDownCapture={compactFileBrowserSwipe.bind.onPointerDown}
@@ -1332,11 +1417,25 @@ export default function App({ onLogout }: AppProps) {
       />
 
       {/*
-       * Gateway state banners.
-       * Small flat notices under the top bar; the pane carries the state, the text names it.
+       * Connectivity banners. The browser's offline state is the plainest truth: no
+       * request can leave, so say that instead of blaming the gateway. The gateway's
+       * own reconnecting banner takes over as soon as the browser is online again.
        */}
-      {connectionState === 'reconnecting' && !gatewayRestarting && (
-        <div className="fixed left-1/2 top-14 z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow"
+        >
+          <Pane state="error" />
+          <span className="min-w-0 text-left leading-5">
+            Offline. The gateway is unreachable and messages will not send.
+          </span>
+        </div>
+      )}
+
+      {isOnline && connectionState === 'reconnecting' && !gatewayRestarting && (
+        <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
           <Pane state="error" />
           <span className="min-w-0 text-left leading-5">
             Signal lost. Reconnecting{reconnectAttempt > 1 ? `, attempt ${reconnectAttempt}` : ''}.
@@ -1344,18 +1443,18 @@ export default function App({ onLogout }: AppProps) {
         </div>
       )}
 
-      {gatewayRestarting && (
-        <div className="fixed left-1/2 top-14 z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
+      {isOnline && gatewayRestarting && (
+        <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
           <Pane state="live" />
           <span className="min-w-0 text-left leading-5">Gateway restarting…</span>
         </div>
       )}
 
-      {!gatewayRestarting && gatewayRestartNotice && (
+      {isOnline && !gatewayRestarting && gatewayRestartNotice && (
         <button
           type="button"
           onClick={dismissNotice}
-          className="fixed left-1/2 top-14 z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow transition-colors duration-[120ms] hover:bg-raised"
+          className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow transition-colors duration-[120ms] hover:bg-raised"
         >
           <Pane state={gatewayRestartNotice.ok ? 'off' : 'error'} />
           <span className="min-w-0 text-left leading-5">{gatewayRestartNotice.message}</span>
@@ -1480,8 +1579,8 @@ export default function App({ onLogout }: AppProps) {
               onClick={() => setFileBrowserCollapsed(true)}
               aria-label="Close file explorer"
             />
-            <div className={`nerve-mobile-drawer pointer-events-none fixed inset-0 z-40 hidden pb-[var(--row-unit)] max-[900px]:flex ${isMobileTopBarHidden ? 'pt-0' : 'pt-[2.933rem] max-[639px]:pt-[89px] max-[371px]:pt-[81px]'}`}>
-              <div className="pointer-events-auto h-full w-[min(86vw,320px)] max-w-full border-r border-border bg-card nerve-menu-shadow animate-in slide-in-from-left-4 duration-200">
+            <div className={`nerve-mobile-drawer pointer-events-none fixed inset-0 z-40 hidden pb-[calc(var(--row-unit)+env(safe-area-inset-bottom,0px))] max-[900px]:flex ${isMobileTopBarHidden ? 'pt-safe' : 'pt-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:pt-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:pt-[calc(env(safe-area-inset-top,0px)+81px)]'}`}>
+              <div className="pointer-events-auto h-full w-[min(86vw,320px)] max-w-full border-r border-border bg-card pl-safe nerve-menu-shadow animate-in slide-in-from-left-4 duration-200">
                 <PanelErrorBoundary name="File Explorer">
                   <FileTreePanel
                     workspaceAgentId={workspaceAgentId}

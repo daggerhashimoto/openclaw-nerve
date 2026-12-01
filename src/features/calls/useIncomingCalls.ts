@@ -462,9 +462,13 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       clearRetry();
     };
   }, [clearRetry]);
+  // Stop retrying and drop a queued link once the hook is switched off: a link
+  // that was waiting for the first list must not act when it is switched back on.
   useEffect(() => {
     enabledRef.current = enabled;
-    if (!enabled) clearRetry();
+    if (enabled) return;
+    clearRetry();
+    pendingLinkRef.current = null;
   }, [enabled, clearRetry]);
 
   const unseenMissed = missed.filter((entry) => !entry.seenAt).length;

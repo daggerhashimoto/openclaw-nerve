@@ -112,14 +112,19 @@ describe('InputBar with a Gateway that takes files', () => {
   const resolveCalls = () => vi.mocked(global.fetch).mock.calls.filter(([input]) => String(input).includes('/api/upload-reference/resolve'));
   const sentPayload = (onSend: ReturnType<typeof vi.fn>) => onSend.mock.calls[0][2] as OutgoingUploadPayload;
 
-  function paste(...items: Array<{ kind: string; file: File }>) {
+  type ClipboardItemStub = { kind: string; file: File; text?: string };
+  function pasteAt(target: EventTarget, ...items: ClipboardItemStub[]) {
     const event = new Event('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
-      value: { items: items.map(({ kind, file }) => ({ kind, type: file.type, getAsFile: () => (kind === 'file' ? file : null) })) },
+      value: {
+        items: items.map(({ kind, file }) => ({ kind, type: file.type, getAsFile: () => (kind === 'file' ? file : null) })),
+        getData: (type: string) => items.find((item) => item.kind === 'string' && item.file.type === type)?.text ?? '',
+      },
     });
-    act(() => { document.dispatchEvent(event); });
+    act(() => { target.dispatchEvent(event); });
     return event;
   }
+  const paste = (...items: ClipboardItemStub[]) => pasteAt(document, ...items);
 
   describe('what it offers', () => {
     it('lets the picker choose any file when the Gateway advertises limits, whatever the server flags say', async () => {
@@ -211,6 +216,90 @@ describe('InputBar with a Gateway that takes files', () => {
       const event = paste({ kind: 'string', file: fileOf('x', 'text/plain', 1) });
 
       expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('attaches a screenshot pasted into the composer, which has no text beside it', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = pasteAt(screen.getByLabelText('Message input'), { kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
+
+      expect(event.defaultPrevented).toBe(true);
+      await waitFor(() => expect(screen.getByText('screenshot.png')).toBeInTheDocument());
+    });
+
+    it('pastes the text of cells copied from a spreadsheet and attaches no picture of them', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      // Excel and Numbers put the cells as text, as html and as a rendered picture on the clipboard
+      const event = pasteAt(
+        screen.getByLabelText('Message input'),
+        { kind: 'string', file: fileOf('cells', 'text/plain', 12), text: 'Q1\t120\nQ2\t95' },
+        { kind: 'string', file: fileOf('cells', 'text/html', 40) },
+        { kind: 'file', file: fileOf('image.png', 'image/png', 900) },
+      );
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('image.png')).not.toBeInTheDocument();
+    });
+
+    it('attaches a file copied in Finder, which puts the file name on the clipboard as text', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = pasteAt(
+        screen.getByLabelText('Message input'),
+        { kind: 'string', file: fileOf('summary.pdf', 'text/plain', 11), text: 'summary.pdf' },
+        { kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) },
+      );
+
+      expect(event.defaultPrevented).toBe(true);
+      await waitFor(() => expect(screen.getByText('summary.pdf')).toBeInTheDocument());
+    });
+
+    it('attaches several files copied in Finder, whose names come one to a line', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = pasteAt(
+        screen.getByLabelText('Message input'),
+        { kind: 'string', file: fileOf('names', 'text/plain', 20), text: 'summary.pdf\ndata.csv\n' },
+        { kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) },
+        { kind: 'file', file: fileOf('data.csv', 'text/csv', 300) },
+      );
+
+      expect(event.defaultPrevented).toBe(true);
+      await waitFor(() => {
+        expect(screen.getByText('summary.pdf')).toBeInTheDocument();
+        expect(screen.getByText('data.csv')).toBeInTheDocument();
+      });
+    });
+
+    it('pastes as text a clipboard that only mentions a file name among other words', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = pasteAt(
+        screen.getByLabelText('Message input'),
+        { kind: 'string', file: fileOf('words', 'text/plain', 30), text: 'see summary.pdf for the totals' },
+        { kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) },
+      );
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('summary.pdf')).not.toBeInTheDocument();
+    });
+
+    it('leaves a paste into another field of the page alone', async () => {
+      render(
+        <>
+          <input aria-label="Search" />
+          <InputBar onSend={vi.fn()} isGenerating={false} />
+        </>,
+      );
+
+      const event = pasteAt(screen.getByLabelText('Search'), { kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('screenshot.png')).not.toBeInTheDocument();
     });
 
     it('takes only images from the clipboard when the Gateway sets no limits, as before', async () => {

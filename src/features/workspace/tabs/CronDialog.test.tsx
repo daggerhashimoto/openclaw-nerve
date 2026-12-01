@@ -203,6 +203,22 @@ describe('CronDialog', () => {
       expect(job.delivery).toEqual({ mode: 'none' });
     });
 
+    it('keeps a recipient that holds parentheses', async () => {
+      stubChannels(['irc']);
+      const message = 'Post the build status\n\nSend the result using the message tool (channel=irc, target=#ops(team)). Keep the message concise. After sending, respond with only: NO_REPLY';
+      const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob({ message, delivery: { mode: 'none' } }) });
+      await screen.findByRole('option', { name: 'IRC' });
+
+      expect(screen.getByLabelText('Delivery channel')).toHaveValue('irc');
+      expect(screen.getByLabelText('Recipient / destination')).toHaveValue('#ops(team)');
+      expect(screen.getByLabelText('Prompt')).toHaveValue('Post the build status');
+
+      await save(/save changes/i);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ message });
+    });
+
     it("shows the job's channel even when this host does not list it", async () => {
       stubChannels([]);
       const { onSubmit } = renderDialog({

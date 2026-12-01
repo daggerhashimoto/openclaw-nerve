@@ -60,7 +60,7 @@ activity.
 |---|------|----------|
 | 13 | Focus the composer. | The soft keyboard opens; the composer stays visible above it; the transcript shrinks rather than the composer sliding under the keyboard. |
 | 14 | Type a multi-line message. | The textarea grows to its 160px cap and scrolls; Send stays reachable. |
-| 15 | Type `/`. | The slash menu opens above the composer, fits the reduced height and scrolls; arrow keys/tap still select. |
+| 15 | Clear the draft, then type `/` as the first character. | The slash menu opens above the composer, fits the reduced height and scrolls; arrow keys/tap still select. |
 | 16 | Send. | Bubble appears, then the reply streams; the keyboard does not cover the newest message or the composer. |
 | 17 | Tap the mic, speak, stop. | Recording state is visible; the transcript sends as a voice message. The composer draft is untouched. |
 | 18 | Attach a file while the keyboard is open, then close it. | The attachment card is visible; the composer and Send return to the normal position. |
@@ -108,11 +108,13 @@ Run these with the app standalone, not in a Chrome tab.
 
 ## Uploads and camera
 
+Row 45 needs browser uploads on: `NERVE_UPLOAD_INLINE_ENABLED` must be `true` (the default). With it `false` the camera button is hidden on purpose, because a photo is a browser upload; the paperclip still browses the workspace. Check that the button is absent in that setup, and skip row 45.
+
 | # | Step | Expected |
 |---|------|----------|
 | 43 | Paperclip → pick a photo from the gallery. | Photo stages with its file name and size. |
 | 44 | Paperclip → pick a non-image document (PDF/CSV/ZIP). | Stages with its real name, type and size; Send carries it. |
-| 45 | Camera button (touch layout) → take a photo → confirm. | Photo stages with the name Android gives it and its size. |
+| 45 | With browser uploads enabled, camera button (touch layout) → take a photo → confirm. | Photo stages with the name Android gives it and its size. |
 | 46 | Attempt a file over the inline/Gateway limit. | The staged card (or the red composer line) names the file and the limit; Send refuses until it is removed. |
 | 47 | Send the upload. | The bubble carries the attachment; the agent receives it (path or Gateway attachment, depending on config). |
 | 48 | Upload while offline. | The offline send message appears; the staged files remain. |

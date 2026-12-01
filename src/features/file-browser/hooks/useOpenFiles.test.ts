@@ -2750,6 +2750,91 @@ describe('useOpenFiles', () => {
     });
   });
 
+  it('asks before a save recreates a deleted file, and drops the prompt once the tab shows it was deleted', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    let deleted = false;
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
+        return deleted
+          ? createJsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 })
+          : createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+      }
+      if (url.pathname === '/api/files/write') {
+        return createJsonResponse({ ok: false, error: 'File was deleted since you loaded it' }, { ok: false, status: 409 });
+      }
+
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await act(async () => {
+      await result.current.openFile('notes.md');
+    });
+
+    act(() => {
+      result.current.updateContent('notes.md', 'mine');
+    });
+
+    deleted = true;
+    let saved: { ok: boolean; conflict?: boolean } | undefined;
+    await act(async () => {
+      saved = await result.current.saveFile('notes.md');
+    });
+
+    expect(saved).toEqual({ ok: false, conflict: true });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, changedOnDisk: true });
+
+    await act(async () => {
+      await result.current.reloadFile('notes.md');
+    });
+
+    expect(result.current.openFiles[0]).toMatchObject({
+      error: 'File was deleted',
+      changedOnDisk: false,
+      locked: false,
+    });
+  });
+
+  it('marks an open file as deleted when the agent removes it from disk', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    let deleted = false;
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
+        return deleted
+          ? createJsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 })
+          : createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+      }
+
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await act(async () => {
+      await result.current.openFile('notes.md');
+    });
+
+    deleted = true;
+    await act(async () => {
+      result.current.handleFileChanged('notes.md');
+    });
+
+    await waitFor(() => {
+      expect(result.current.openFiles[0]).toMatchObject({
+        error: 'File was deleted',
+        locked: false,
+        loading: false,
+      });
+    });
+  });
+
   it('clears the changed-on-disk flag when the operator dismisses it, keeping the edits', async () => {
     const { mock } = createLocalStorageMock();
     vi.stubGlobal('localStorage', mock);

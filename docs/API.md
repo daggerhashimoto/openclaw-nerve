@@ -2100,7 +2100,7 @@ Browse, read and edit workspace files. Every path is relative to the selected wo
 **Path rules.**
 
 - A path must stay inside the workspace root. Absolute paths and `..` traversal are rejected, and after symlinks are resolved the real location must still be inside the real workspace root.
-- Every path segment is checked against the exclusion list. A path that does not exist is rejected like an excluded one. Only `GET /api/files/resolve` and `PUT /api/files/write` accept a path that does not exist yet, provided its nearest existing parent is inside the root.
+- Every path segment is checked against the exclusion list. A path that does not exist is rejected like an excluded one, except that `GET /api/files/read` answers 404 for it. Only `GET /api/files/resolve` and `PUT /api/files/write` accept a path that does not exist yet, provided its nearest existing parent is inside the root.
 - A rejected path returns 403 `Invalid or excluded path` (400 `Invalid path` for `GET /api/files/tree`).
 
 **Default exclusions** (default workspace only; hidden from listings and rejected in paths, and rejected as new names):
@@ -2309,15 +2309,15 @@ Reads a text file with its modification time, for conflict detection on save.
 | 400 | `{ "ok": false, "error": "Missing path parameter" }` | `path` is missing or empty |
 | 400 | `{ "ok": false, "error": "Invalid agent id: <id>" }` | `agentId` fails the id rule |
 | 400 | `{ "ok": false, "error": "Not a file" }` | `path` is a directory whose name has no binary extension (the binary check runs first, so a directory named like `dir.png` gets 415) |
-| 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, symlink leaving the workspace, or the path does not exist |
-| 404 | `{ "ok": false, "error": "File not found" }` | The file disappeared after validation. For remote workspaces: not found, or `path` is not a top-level file name (response also has `"remoteWorkspace": true`) |
+| 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, or a symlink leaving the workspace |
+| 404 | `{ "ok": false, "error": "File not found" }` | The path is allowed but nothing is there, for example a file that was deleted or moved away while it was open. For remote workspaces: not found, or `path` is not a top-level file name (response also has `"remoteWorkspace": true`) |
 | 413 | `{ "ok": false, "error": "File too large (<n>KB, max 1MB)" }` | File is larger than 1 MB |
 | 415 | `{ "ok": false, "error": "Binary file", "binary": true }` | Extension is in the binary list |
 | 500 | `{ "ok": false, "error": "Failed to read file" }` | Read failed |
 
 ### `PUT /api/files/write`
 
-Writes a text file with optimistic concurrency. If `expectedMtime` is sent and the file's current modification time differs, the write is refused with 409. Missing parent directories are created. A file that does not exist yet cannot conflict.
+Writes a text file with optimistic concurrency. If `expectedMtime` is sent and the file's current modification time differs, the write is refused with 409, and so is a write with `expectedMtime` to a file that no longer exists (it was deleted or moved away since it was read), so a save does not quietly bring it back. Without `expectedMtime` the file is created or overwritten. Missing parent directories are created.
 
 Unlike `read`, this route does not check that the workspace directory exists (only `NERVE_WORKSPACE_REMOTE=true` forces remote mode), so the first write can bootstrap a fresh agent workspace.
 
@@ -2362,6 +2362,7 @@ For a remote workspace the response is `{ "ok": true, "remoteWorkspace": true, "
 | 400 | `{ "ok": false, "error": "Invalid agent id: <id>" }` | `agentId` fails the id rule |
 | 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, or a symlink leaving the workspace |
 | 409 | `{ "ok": false, "error": "File was modified since you loaded it", "currentMtime": <number> }` | `expectedMtime` differs from the file's current modification time |
+| 409 | `{ "ok": false, "error": "File was deleted since you loaded it" }` | `expectedMtime` was sent and the file no longer exists |
 | 413 | `{ "ok": false, "error": "Content too large (max 1MB)" }` | `content` is longer than 1,048,576 characters |
 | 415 | `{ "ok": false, "error": "Cannot write binary files" }` | Extension is in the binary list |
 | 501 | `{ "ok": false, "error": "Not supported for remote workspaces", "code": "REMOTE_WORKSPACE" }` | Remote workspace and `path` is not a top-level file name |

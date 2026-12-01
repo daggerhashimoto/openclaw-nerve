@@ -593,7 +593,12 @@ app.get('/api/files/read', async (c) => {
   if (isLocal) {
     const resolved = await resolveWorkspacePathForRoot(workspace.workspaceRoot, filePath);
     if (!resolved) {
-      return c.json({ ok: false, error: 'Invalid or excluded path' }, 403);
+      // A valid path with nothing on disk is a missing file (404), so a tab that was open on it can say
+      // "File was deleted". Only a path that is not allowed stays 403.
+      const missing = await resolveWorkspacePathForRoot(workspace.workspaceRoot, filePath, { allowNonExistent: true });
+      return missing
+        ? c.json({ ok: false, error: 'File not found' }, 404)
+        : c.json({ ok: false, error: 'Invalid or excluded path' }, 403);
     }
 
     // Check if binary
@@ -700,18 +705,20 @@ app.put('/api/files/write', async (c) => {
 
     // Conflict detection: check mtime if expectedMtime provided
     if (typeof expectedMtime === 'number') {
+      let currentMtime: number;
       try {
-        const stat = await fs.stat(resolved);
-        const currentMtime = Math.floor(stat.mtimeMs);
-        if (currentMtime !== expectedMtime) {
-          return c.json({
-            ok: false,
-            error: 'File was modified since you loaded it',
-            currentMtime,
-          }, 409);
-        }
+        currentMtime = Math.floor((await fs.stat(resolved)).mtimeMs);
       } catch {
-        // File doesn't exist yet — no conflict possible
+        // The caller loaded this file and it is gone now (deleted or moved away). Saving would quietly
+        // recreate it, so ask first. A save that means to recreate it sends no expectedMtime.
+        return c.json({ ok: false, error: 'File was deleted since you loaded it' }, 409);
+      }
+      if (currentMtime !== expectedMtime) {
+        return c.json({
+          ok: false,
+          error: 'File was modified since you loaded it',
+          currentMtime,
+        }, 409);
       }
     }
 

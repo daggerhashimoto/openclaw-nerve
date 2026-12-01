@@ -154,6 +154,49 @@ describe('ws-proxy', () => {
       expect(reason).toContain('not allowed');
     });
 
+    describe('a remote GATEWAY_URL outside WS_ALLOWED_HOSTS', () => {
+      /** The close the proxy sends within a short window, or null when it keeps the socket open. */
+      async function closeWithin(target: string, ms = 750): Promise<{ code: number; reason: string } | null> {
+        const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(target)}`);
+        const closed = await Promise.race([
+          waitForCloseOrError(ws),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+        ]);
+        ws.terminate();
+        return closed;
+      }
+
+      it('lets the configured gateway through the host check', async () => {
+        mockedConfig.gatewayUrl = 'https://gw.nerve.invalid';
+        const closed = await closeWithin('wss://gw.nerve.invalid/ws');
+        expect(closed?.reason).not.toBe('Target not allowed');
+      });
+
+      it('lets the configured gateway through on its own port', async () => {
+        mockedConfig.gatewayUrl = 'http://gw.nerve.invalid:18789';
+        const closed = await closeWithin('ws://gw.nerve.invalid:18789/ws');
+        expect(closed?.reason).not.toBe('Target not allowed');
+      });
+
+      it('still rejects another host', async () => {
+        mockedConfig.gatewayUrl = 'https://gw.nerve.invalid';
+        const closed = await closeWithin('wss://evil.nerve.invalid/ws');
+        expect(closed).toEqual({ code: 1008, reason: 'Target not allowed' });
+      });
+
+      it('still rejects the gateway host on another port', async () => {
+        mockedConfig.gatewayUrl = 'https://gw.nerve.invalid';
+        const closed = await closeWithin('wss://gw.nerve.invalid:8443/ws');
+        expect(closed).toEqual({ code: 1008, reason: 'Target not allowed' });
+      });
+
+      it('still rejects a scheme that is not ws or wss', async () => {
+        mockedConfig.gatewayUrl = 'https://gw.nerve.invalid';
+        const closed = await closeWithin('https://gw.nerve.invalid/ws');
+        expect(closed).toEqual({ code: 1008, reason: 'Target not allowed' });
+      });
+    });
+
     it('allows root path for gateway target', async () => {
       const ws = new WebSocket(
         `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url)}`,

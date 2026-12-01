@@ -61,7 +61,7 @@ Chat only needs the first two. Full workspace behaviour also needs the third: Ne
 | Boundary | Local case | Remote case |
 |----------|------------|-------------|
 | Browser ↔ Nerve | Loopback browsers are trusted for gateway token injection when auth is off | Use `NERVE_AUTH=true`. Authenticated sessions still get server-side token injection for the configured gateway |
-| Nerve ↔ gateway | Default. Minimal config, loopback origin | Needs `WS_ALLOWED_HOSTS`, the gateway's `controlUi.allowedOrigins`, and sometimes `NERVE_PUBLIC_ORIGIN` so server-side RPC presents the real browser-facing origin |
+| Nerve ↔ gateway | Default. Minimal config, loopback origin | Needs the gateway's `controlUi.allowedOrigins`, and sometimes `NERVE_PUBLIC_ORIGIN` so server-side RPC presents the real browser-facing origin |
 | Nerve ↔ workspace | Full file browser, file mutations, raw previews, file watchers | Gateway RPC fallback (`agents.files.*`) on specific routes only. Partial, not full parity |
 
 ### Remote workspace fallback
@@ -280,7 +280,7 @@ Browser WS → /ws?target=<gateway ws url> → server/lib/ws-proxy.ts → OpenCl
 
 1. The browser opens `/ws` on the Nerve server (HTTP or HTTPS).
 2. The upgrade is refused with `403` if the `Origin` is not allowed, and with `401` if auth is on and the session cookie is invalid.
-3. The `target` must be a `ws:` or `wss:` URL whose host is in `WS_ALLOWED_HOSTS`, or the socket closes with `1008`.
+3. The `target` must be a `ws:` or `wss:` URL for the gateway in `GATEWAY_URL` or a host in `WS_ALLOWED_HOSTS`, or the socket closes with `1008`.
 4. The proxy opens the upstream socket. It holds the client's `connect` request until the gateway's `connect.challenge` arrives, then signs the nonce with Nerve's Ed25519 device identity and, for trusted clients that sent no token and only toward the gateway in `GATEWAY_URL`, injects the gateway token. If no challenge arrives within 5 seconds, it sends the request without device identity.
 5. If the gateway closes with `1008` for a device problem (unknown device, pairing required, token or signature mismatch), the proxy retries once without device identity, with reduced scopes.
 6. After the handshake, frames pass through in both directions. Frames sent before the gateway is ready are buffered (up to 100 frames or 1 MB).

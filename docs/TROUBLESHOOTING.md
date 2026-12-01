@@ -226,9 +226,9 @@ Setup writes these for its Tailscale, Network and Custom access modes, but not f
 
 **Symptom:** The browser console shows the WebSocket closing with code 1008 and reason `Target not allowed`.
 
-**Cause:** The gateway URL's hostname is not in `WS_ALLOWED_HOSTS`, or its scheme is not `ws:` or `wss:`.
+**Cause:** The browser asked for a gateway other than `GATEWAY_URL` whose hostname is not in `WS_ALLOWED_HOSTS`, or its scheme is not `ws:` or `wss:`.
 
-**Fix:** Only `localhost`, `127.0.0.1` and `::1` are allowed by default. Add the gateway host to `.env` and restart:
+**Fix:** The gateway in `GATEWAY_URL`, `localhost`, `127.0.0.1` and `::1` are allowed by default. If you connect to a different gateway on purpose, add its host to `.env` and restart:
 
 ```bash
 WS_ALLOWED_HOSTS=mygateway.local

@@ -101,7 +101,7 @@ Notes:
 - `HOST=0.0.0.0` is required for direct tailnet-IP access.
 - `NERVE_AUTH=true` is required with `HOST=0.0.0.0`: Nerve refuses to start without authentication unless `NERVE_ALLOW_INSECURE=true` is set. If no password hash is configured, the gateway token works as the password.
 - `ALLOWED_ORIGINS` must match what you type in the browser. If you use the MagicDNS name instead of the IP, use `http://your-host.tailnet-name.ts.net:3080` here, in the CSP line, and in the gateway list.
-- The WebSocket proxy forwards only to loopback and the hosts in `WS_ALLOWED_HOSTS`, checked against the gateway URL's host. Setup adds the tailnet IP; it matters only if `GATEWAY_URL` uses that address. If `WS_ALLOWED_HOSTS` already lists hosts, such as a remote gateway, keep them and add the tailnet IP after a comma.
+- The WebSocket proxy forwards only to loopback, the gateway in `GATEWAY_URL` and the hosts in `WS_ALLOWED_HOSTS`, checked against the gateway URL's host. Setup adds the tailnet IP; it matters only if `GATEWAY_URL` uses that address. If `WS_ALLOWED_HOSTS` already lists hosts, such as a remote gateway, keep them and add the tailnet IP after a comma.
 - If `ALLOWED_ORIGINS` or `CSP_CONNECT_EXTRA` already hold values you still need, append instead of replacing. Nerve's own server-side connection to the gateway presents the first non-loopback entry in `ALLOWED_ORIGINS` (or `NERVE_PUBLIC_ORIGIN` if set), so that origin must be in the gateway's list too.
 
 ### 3. Allow the origin on the gateway

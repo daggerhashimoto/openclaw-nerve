@@ -26,7 +26,7 @@ Chat, sessions, Crons and Kanban work well. Workspace features do not have full 
 
 | Surface | Status | Notes |
 |---|---|---|
-| Chat, session list, live agent status | Full | Needs the `WS_ALLOWED_HOSTS` entry, the gateway origin allowlist and device approval (steps 2 to 5) |
+| Chat, session list, live agent status | Full | Needs the gateway origin allowlist and device approval (steps 2 to 5) |
 | Connect without typing a token | Full on the normal path | Nerve injects the token for loopback clients and authenticated sessions. A custom gateway URL still asks for the token |
 | Crons tab | Full | Jobs are listed, created, edited, toggled and deleted, and run history is read, over gateway RPC. **Run now** uses `cron.run`, so the gateway scheduler runs the job and no allowlist entry is needed. Nerve still shows manual runs that earlier versions logged on the Nerve host, in `~/.openclaw/cron/nerve-manual-runs` |
 | Kanban | Full with extra config | A task assigned to a worker agent (not `main`) launches over gateway RPC. An unassigned task launches with `sessions_spawn`, and a macOS Nerve host refuses it by default, so assign the task to a worker agent |
@@ -136,8 +136,6 @@ NERVE_WORKSPACE_REMOTE=true
 NERVE_PUBLIC_ORIGIN=https://nerve.example.com
 ```
 
-If you edit `.env` by hand instead of running setup, also set `WS_ALLOWED_HOSTS=<gateway-hostname-or-ip>` (setup keeps this one across runs).
-
 Restart Nerve after changing `.env`.
 
 ### 4. Configure the gateway host
@@ -218,9 +216,9 @@ In the browser, check these separately:
 
 ### `Target not allowed` on WebSocket connect
 
-The gateway host is missing from `WS_ALLOWED_HOSTS`. Nerve closes the connection with code 1008.
+The browser asked the proxy for a host other than the gateway in `GATEWAY_URL` that is not in `WS_ALLOWED_HOSTS`. Nerve closes the connection with code 1008.
 
-**Fix:** add the gateway hostname or IP to `WS_ALLOWED_HOSTS`, then restart Nerve.
+**Fix:** make `GATEWAY_URL` in `.env` the gateway's exact address (same host and port), or add the extra hostname or IP to `WS_ALLOWED_HOSTS`, then restart Nerve.
 
 ### The browser's WebSocket is rejected with `Origin not allowed`
 

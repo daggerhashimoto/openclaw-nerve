@@ -3803,7 +3803,7 @@ Browsers do not talk to the gateway directly. They connect to Nerve at `/ws?targ
 | `Origin` must be a loopback host or listed in `ALLOWED_ORIGINS` (a request with no `Origin` is accepted only when Nerve binds to a loopback host) | HTTP 403 `Origin not allowed` on the upgrade |
 | With `NERVE_AUTH=true`, a valid session cookie | HTTP 401 `Authentication required` on the upgrade |
 | `target` must be present and a valid URL | Close code 1008, `Missing ?target= param` or `Invalid target URL` |
-| `target` must use `ws:` or `wss:` and a host in the allowlist (`localhost`, `127.0.0.1`, `::1`, plus `WS_ALLOWED_HOSTS`) | Close code 1008, `Target not allowed` |
+| `target` must use `ws:` or `wss:` and be the gateway in `GATEWAY_URL` or a host in the allowlist (`localhost`, `127.0.0.1`, `::1`, plus `WS_ALLOWED_HOSTS`) | Close code 1008, `Target not allowed` |
 | `target` port must be 1 to 65535 | Close code 1008, `Invalid target port` |
 
 Nerve pings both sides every 30 seconds and closes a connection whose peer stops answering.

@@ -264,3 +264,73 @@ describe('opening a room', () => {
     expect(list.scrollTop).toBe(CONTENT - VIEWPORT);
   });
 });
+
+describe('sending while reading above the end', () => {
+  const panel = (messages: ChatMsg[], isGenerating = false) => (
+    <ChatPanel messages={messages} onSend={vi.fn()} onAbort={vi.fn()} isGenerating={isGenerating}
+      stream={{ html: '', text: '' } as never} historyLoaded />
+  );
+  /** What handleSend puts in the transcript at once: the operator's own prompt, still sending. */
+  const answer: ChatMsg = {
+    msgId: 'u-2', role: 'user', html: '', rawText: 'And silver?', timestamp: at(2), pending: true, tempId: 'send-key-1',
+  };
+  /** The reader is rereading the start of a long reply, well above the end. */
+  function readAbove() {
+    const view = render(panel([question, reply]));
+    const list = screen.getByRole('log', { name: 'Chat messages' });
+    const layout = layOut(list);
+    nextFrame();
+    fireEvent.scroll(list);
+    list.scrollTop = 200;
+    fireEvent.scroll(list);
+    expect(scrollToBottomButton()).not.toBeNull();
+    return { ...view, list, layout };
+  }
+
+  it('shows their own message at the end', () => {
+    const { list, layout, rerender } = readAbove();
+
+    layout.grow(CHART_GROWTH);
+    rerender(panel([question, reply, answer], true));
+
+    expect(list.scrollTop).toBe(CONTENT + CHART_GROWTH - VIEWPORT);
+    expect(scrollToBottomButton()).toBeNull();
+  });
+
+  it('keeps following the reply as it comes in after the send', () => {
+    const { list, layout, rerender } = readAbove();
+    rerender(panel([question, reply, answer], true));
+    const next: ChatMsg = { msgId: 'a-2', role: 'assistant', html: '', rawText: 'Up a third.', timestamp: at(3) };
+
+    layout.grow(CHART_GROWTH);
+    rerender(panel([question, reply, { ...answer, pending: false }, next], true));
+
+    expect(list.scrollTop).toBe(CONTENT + CHART_GROWTH - VIEWPORT);
+    expect(scrollToBottomButton()).toBeNull();
+  });
+
+  it('never counts their own message as unread, and leaves them where they scrolled to once it is acknowledged', () => {
+    const { list, rerender } = readAbove();
+    rerender(panel([question, reply, answer], true));
+    list.scrollTop = 200;
+    fireEvent.scroll(list);
+    // Their own message never counted: the button has no unread count on it
+    expect(screen.getByRole('button', { name: 'Scroll to bottom' })).toBeTruthy();
+
+    rerender(panel([question, reply, { ...answer, pending: false }], true));
+
+    expect(list.scrollTop).toBe(200);
+    expect(screen.getByRole('button', { name: 'Scroll to bottom' })).toBeTruthy();
+  });
+
+  it('still counts a message that is not the operator\'s own send as unread', () => {
+    const { list, layout, rerender } = readAbove();
+    const elsewhere: ChatMsg = { ...answer, tempId: undefined, pending: false };
+
+    layout.grow(CHART_GROWTH);
+    rerender(panel([question, reply, elsewhere]));
+
+    expect(list.scrollTop).toBe(200);
+    expect(screen.getByRole('button', { name: 'Scroll to bottom, 1 unread messages' })).toBeTruthy();
+  });
+});

@@ -92,6 +92,12 @@ object RegistrationRules {
      */
     fun lastAttemptAfter(code: Int, now: Long): Long = if (needsSignIn(code)) 0 else now
 
+    /** The attempt stamp and sign-in decision for one config response, kept together so callers store both. */
+    data class Attempt(val stamp: Long, val needsSignIn: Boolean)
+
+    fun attemptAfter(code: Int, now: Long): Attempt =
+        Attempt(stamp = lastAttemptAfter(code, now), needsSignIn = needsSignIn(code))
+
     /** Skip re-sending a registration Nerve already has, unless asked or it's a day old. */
     fun isFresh(
         force: Boolean,

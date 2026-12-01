@@ -96,15 +96,17 @@ class RegistrationRulesTest {
         // A forced refresh (token rotation) runs inside the accepted attempt's
         // window and gets 401.
         val refusedAt = acceptedAt + 60_000
-        val stamp = RegistrationRules.lastAttemptAfter(401, refusedAt)
-        assertEquals(0L, stamp)
+        val refused = RegistrationRules.attemptAfter(401, refusedAt)
+        assertEquals(0L, refused.stamp)
+        assertTrue(refused.needsSignIn)
         // The sign-in watch then retries automatically: not throttled.
-        assertEquals(Start.RUN, RegistrationRules.start(false, false, false, stamp, refusedAt + 1_000))
+        assertEquals(Start.RUN, RegistrationRules.start(false, false, false, refused.stamp, refusedAt + 1_000))
 
         // An accepted answer still starts the throttle.
-        val accepted = RegistrationRules.lastAttemptAfter(200, refusedAt)
-        assertEquals(refusedAt, accepted)
-        assertEquals(Start.THROTTLED, RegistrationRules.start(false, false, false, accepted, refusedAt + 1_000))
+        val accepted = RegistrationRules.attemptAfter(200, refusedAt)
+        assertEquals(refusedAt, accepted.stamp)
+        assertFalse(accepted.needsSignIn)
+        assertEquals(Start.THROTTLED, RegistrationRules.start(false, false, false, accepted.stamp, refusedAt + 1_000))
     }
 
     @Test

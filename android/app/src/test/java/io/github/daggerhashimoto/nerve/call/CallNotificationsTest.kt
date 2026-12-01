@@ -2,6 +2,7 @@ package io.github.daggerhashimoto.nerve.call
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -21,15 +22,13 @@ class CallNotificationsTest {
     }
 
     @Test
-    fun finishingTheServiceRingLeavesTheFallbackRingAlone() {
-        // A rings in the service, then B rings through the fallback notification.
-        val posted = mutableMapOf(
-            CallNotifications.incomingId(fallback = false) to "call_aaaaaaaa",
-            CallNotifications.incomingId(fallback = true) to "call_bbbbbbbb",
-        )
-        // finish(A) cancels only the service path's id.
-        posted.remove(CallNotifications.incomingId(fallback = false))
-        assertEquals("call_bbbbbbbb", posted[CallNotifications.incomingId(fallback = true)])
+    fun finishingTheServiceRingLeavesAnotherCallsFallbackAlone() {
+        // The service finishes A while fallback X belongs to another call.
+        assertNull(CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_xxxxxxxx"))
+        // Its own fallback (a duplicate ring A that could not promote) is claimed.
+        assertEquals("call_aaaaaaaa", CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_aaaaaaaa"))
+        // A fallback-only call has no service message.
+        assertEquals("call_xxxxxxxx", CallGuards.finishFallbackTarget(null, "call_xxxxxxxx", "call_xxxxxxxx"))
     }
 
     @Test

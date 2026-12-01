@@ -408,6 +408,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const focusRingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set from the moment a send starts until onSend answers. A ref, not state, so a
+  // second Enter in the same frame (before React re-renders) sees it too.
+  const sendInFlightRef = useRef(false);
   const [draftText, setDraftText] = useState(() => persistedComposerSnapshot.text);
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>(() => persistedComposerSnapshot.stagedAttachments);
   const [uploadConfig, setUploadConfig] = useState<UploadFeatureConfig>(DEFAULT_UPLOAD_FEATURE_CONFIG);
@@ -1049,6 +1052,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     // A picker/paste/camera upload has not reached the composer yet. Sending now
     // would omit it; wait for processFiles to stage it.
     if (isStagingAttachments) return;
+    // The last send is still going out (files being read, `chat.send` not answered).
+    // Its files stay in the composer until it answers, so sending now would send
+    // them again as a second message.
+    if (sendInFlightRef.current) return;
     const text = inputRef.current?.value.trim();
     if (!text && stagedAttachments.length === 0) {
       // Shake on empty send attempt
@@ -1092,6 +1099,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     // Add to persistent command history (deduplication handled by hook)
     if (text) inputHistory.addToHistory(text);
 
+    sendInFlightRef.current = true;
     setIsPreparingInline(true);
     try {
       const descriptors: UploadAttachmentDescriptor[] = [];
@@ -1177,6 +1185,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         setAttachmentError(message);
       }
     } finally {
+      sendInFlightRef.current = false;
       setIsPreparingInline(false);
     }
   }, [

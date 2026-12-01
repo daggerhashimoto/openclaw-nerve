@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { HANGUP_EVENT } from './androidAudioRoute';
 import { closeVoiceCallKeepalive, VoiceCallApiError, voiceCallApi } from './api';
 import {
   initialVoiceCallState,
@@ -342,6 +343,13 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
       }, 0);
     };
   }, [hardClose]);
+
+  // Hang up in the Android app's in-call notification ends the call like the End button.
+  useEffect(() => {
+    const onHangUp = () => { void end(); };
+    window.addEventListener(HANGUP_EVENT, onHangUp);
+    return () => window.removeEventListener(HANGUP_EVENT, onHangUp);
+  }, [end]);
 
   return { state, audioBlocked, start, end, retry: start, toggleMute, resumeAudio };
 }

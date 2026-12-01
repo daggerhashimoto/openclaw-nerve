@@ -50,7 +50,8 @@ import java.util.UUID
  * Nerve in a WebView. The web app (chat, the PR #463 voice call, login) runs
  * unchanged; this activity adds what a browser tab would otherwise provide:
  * microphone grants for the Nerve origin only, file uploads and downloads,
- * external links, and a microphone foreground service during calls.
+ * external links, and a microphone foreground service during calls (the
+ * page says when a call is up through `window.NerveAndroid`).
  */
 class MainActivity : ComponentActivity() {
     companion object {
@@ -85,12 +86,17 @@ class MainActivity : ComponentActivity() {
     private var pendingAudioRequest: PermissionRequest? = null
 
     // ── Call lifecycle (microphone foreground service) ───────────────
-    // Ends with this app's own recording (AppRecordingWatcher, Android 11+) once
-    // that signal has shown the app recording, and on every Android version when
-    // the page navigates, on Hang up, or when the activity closes: the WebView's
-    // own state. Without a usable signal (Android 10, or a phone that never
-    // reports it during the grace window) only the WebView's state ends it.
+    // A current page says when its call is up with `call-active` (see
+    // onPageMessage); an older page never does, so for it the microphone grant
+    // starts the call. Ends on `call-active` false, with this app's own
+    // recording (AppRecordingWatcher, Android 11+) once that signal has shown
+    // the app recording, and on every Android version when the page navigates,
+    // on Hang up, or when the activity closes: the WebView's own state. Without
+    // a usable signal (Android 10, or a phone that never reports it during the
+    // grace window) and with an older page, only the WebView's state ends it.
     private var inCall = false
+    /** This page load posts `call-active` itself; a mic grant alone (dictation) is then no call. */
+    private var pageReportsCalls = false
     private val signal = RecordingSignal()
     private val recordingPoll = object : Runnable {
         override fun run() {
@@ -274,7 +280,9 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            // A new page tears down the old one's WebRTC call and microphone.
+            // A new page tears down the old one's WebRTC call and microphone,
+            // and says again whether it reports its calls.
+            pageReportsCalls = false
             endCall()
         }
 
@@ -349,10 +357,14 @@ class MainActivity : ComponentActivity() {
     private fun hasMicPermission() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    /** Grant the microphone (only) and keep it alive in the background. */
+    /**
+     * Grant the microphone (only). A page that reports its calls starts the call
+     * with `call-active`, so dictating a message starts nothing; for an older
+     * page the grant is the call, as before.
+     */
     private fun grantAudio(request: PermissionRequest) {
         request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-        startCall()
+        if (!pageReportsCalls) startCall()
     }
 
     private fun startCall() {
@@ -398,8 +410,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * `window.NerveAndroid` for the current Nerve origin only: the call screen's
-     * Speaker button and its state. Rebound before a new origin loads.
+     * `window.NerveAndroid` for the current Nerve origin only: when the call
+     * screen's call is up, its Speaker button and its state. Rebound before a
+     * new origin loads.
      */
     private fun bindPageBridge() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
@@ -414,6 +427,12 @@ class MainActivity : ComponentActivity() {
     private fun onPageMessage(data: String?) {
         val message = data?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
         when (message.optString("type")) {
+            // The page posts `false` once at boot to say it reports its calls,
+            // then `true` while a call holds the microphone and `false` when it ends.
+            "call-active" -> {
+                pageReportsCalls = true
+                if (message.optBoolean("active")) startCall() else endCall()
+            }
             "audio-route" -> if (inCall && message.has("speaker")) callAudio.setSpeaker(message.optBoolean("speaker"))
             "audio-route-query" -> reportAudioRoute(inCall && callAudio.isSpeaker)
         }
@@ -434,7 +453,8 @@ class MainActivity : ComponentActivity() {
             OngoingCallService.stop(this)
             return
         }
-        // The web call can listen for this and end itself cleanly.
+        // The web call ends itself and posts `call-active` false, which ends the
+        // call here and cancels the reload; an older page doesn't listen.
         webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('nerve-android:hangup'))", null)
         handler.removeCallbacks(forceHangUp)
         handler.postDelayed(forceHangUp, 3_000)

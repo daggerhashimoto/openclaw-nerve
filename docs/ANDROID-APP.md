@@ -102,7 +102,8 @@ A small Kotlin app with one `WebView` that loads the configured Nerve origin.
   finishes while that request is in flight registers right away.
 - **Bridge.** Native code can inject a listener for the Nerve origin only
   (`WebViewCompat.addWebMessageListener`), unlike `addJavascriptInterface`,
-  which is exposed to every frame. v1 doesn't need any web changes; see
+  which is exposed to every frame. The call screen uses it to say when a call
+  is up and to switch the loudspeaker; see
   [Call lifecycle](#call-lifecycle-inside-the-app).
 - **Background microphone.** Android silences microphone capture for apps in
   the background (Android 9+). During a call the app runs a foreground service
@@ -129,7 +130,8 @@ FCM data message ─► NervePushService ─► IncomingCallService (rings)
            web app (incoming-calls work) posts /api/calls/<id>/answer
            and opens the PR #463 voice call, which asks for the mic
                                                │
-     onPermissionRequest(audio) ─► grant ─► OngoingCallService (mic FGS)
+     onPermissionRequest(audio) ─► grant
+     call-active true (NerveAndroid) ─► OngoingCallService (mic FGS) + earpiece
 ```
 
 - The deep link is the contract from the incoming-calls work
@@ -205,31 +207,39 @@ buttons and cellular-call interplay. Details:
 
 ### Call lifecycle inside the app
 
-- The app starts `OngoingCallService` (type `microphone`, ongoing `CallStyle`
-  notification with Hang up) when it grants the microphone to the page.
-- It stops the service when the app's own audio recording stops, so it needs
-  no web changes. On Android 11+ it watches the `RECORD_AUDIO` app-op for its
-  own package (`AppOpsManager.startWatchingActive`; without `WATCH_APPOPS`
-  Android reports only the caller's uid, and the WebView records under the
-  app's uid). `AudioManager` recording callbacks are not used: they list every
+- The call screen posts `{ type: "call-active", active }` to
+  `window.NerveAndroid`: `true` once the call holds the microphone (after the
+  grant), `false` when it ends or the call screen closes. On `true` the app
+  starts `OngoingCallService` (type `microphone`, ongoing `CallStyle`
+  notification with Hang up) and the earpiece route; on `false` it ends both.
+  Granting the microphone alone starts nothing, so dictating a chat message
+  shows no in-call notification and keeps the normal audio route.
+- The page posts `call-active` `false` once at boot, so the app knows this
+  page load reports its calls. An older page (from a server that predates
+  this) never does: for it the app still treats the microphone grant as the
+  call, as before, and an older app ignores the message.
+- The app also ends the call when its own audio recording stops. On Android
+  11+ it watches the `RECORD_AUDIO` app-op for its own package
+  (`AppOpsManager.startWatchingActive`; without `WATCH_APPOPS` Android reports
+  only the caller's uid, and the WebView records under the app's uid). `AudioManager` recording callbacks are not used: they list every
   app's recordings, anonymised, so another app recording kept the call
   "running". The signal only ends the call once it has shown the app
   recording; it then ends the call after four seconds without recording.
-  If it doesn't show the app recording within 20 seconds of the microphone
-  grant (no app-op event, every poll false or unknown), the app treats it as
+  If it doesn't show the app recording within 20 seconds of the call start
+  (no app-op event, every poll false or unknown), the app treats it as
   unavailable on this phone for that call. Android 10 has no per-app signal
-  for a regular app at all. In both cases the service ends with the WebView's
-  own state: a page navigation (which tears down WebRTC), Hang up, or the app
-  closing. A live call is never cut off because a phone didn't report the
-  app-op. The cost: if the page never starts recording after the grant (the
-  web call failed), the in-call notification stays until one of those
-  happens.
+  for a regular app at all. In both cases the call ends with the page's
+  `call-active` `false` or the WebView's own state: a page navigation (which
+  tears down WebRTC), Hang up, or the app closing. A live call is never cut
+  off because a phone didn't report the app-op. With an older page the cost
+  remains: if the page never starts recording after the grant (the web call
+  failed), the in-call notification stays until one of those happens.
 - A new page load always ends the call, on every Android version.
 - Hang up in the notification dispatches a `nerve-android:hangup` DOM event.
-  If the page doesn't end the recording within a few seconds, the app reloads
-  Nerve, which tears down WebRTC; the web call already closes its server
-  session on `pagehide`. Listening for that event in the PR #463 call hook is
-  an optional improvement.
+  The web call ends at once, as if End was tapped, and posts `call-active`
+  `false`, which ends the call in the app. If the call is still up three
+  seconds later (an older page doesn't listen), the app reloads Nerve, which
+  tears down WebRTC; the web call closes its server session on `pagehide`.
 
 ### Earpiece and loudspeaker
 
@@ -507,9 +517,13 @@ real phone, check:
   earpiece versus speaker routing, the call continuing with the screen off;
 - Decline, cancel by the agent, server-side timeout, and a call answered on
   another device each stopping the ring;
-- the in-call notification going away a few seconds after the web call hangs
-  up (the `RECORD_AUDIO` app-op signal), also while another app records, and
-  staying for a whole long call (the signal must not end a live call);
+- the in-call notification going away as soon as the web call hangs up, and
+  Hang up in it ending the call without a reload; dictating a message showing
+  no in-call notification, earpiece route or screen-off at the ear;
+- the in-call notification staying for a whole long call, also while another
+  app records (the `RECORD_AUDIO` app-op signal must not end a live call);
+  with a page from an older server, it going away a few seconds after the web
+  call hangs up (that signal);
 - registration right after logging in (no page load), and with
   `NERVE_AUTH=false`;
 - OEM battery managers (Samsung, Xiaomi, OnePlus) not delaying FCM.

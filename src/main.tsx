@@ -15,6 +15,7 @@ import { BackNavigationProvider } from '@/pwa/BackNavigationProvider'
 import { applyTheme, loadStoredTheme } from '@/lib/themes'
 import { initInstallPrompt } from '@/pwa/install'
 import { registerServiceWorker } from '@/pwa/register'
+import { declareAndroidCallLifecycle } from '@/features/voice-call/androidAudioRoute'
 
 // Apply the stored theme before anything renders: the login page sits outside
 // SettingsProvider, and the first frame should already be in the operator's theme.
@@ -24,6 +25,10 @@ applyTheme(loadStoredTheme())
 // service worker (a no-op in dev and tests). See docs/PWA.md.
 initInstallPrompt()
 registerServiceWorker()
+
+// Inside the Android app: tell it this page reports its calls itself, so dictating
+// with the microphone doesn't start an in-call notification. See docs/ANDROID-APP.md.
+declareAndroidCallLifecycle()
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

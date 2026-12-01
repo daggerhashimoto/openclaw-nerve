@@ -3,7 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { LANG_TO_BCP47, resolveRecognitionLang, useVoiceInput } from './useVoiceInput';
 import * as audioFeedback from './audio-feedback';
 import * as wakeWordSupport from './wakeWordSupport';
-import { buildWakePhrases, buildStopPhrasesRegex } from '@/lib/constants';
+import { buildPrimaryWakePhrase, buildWakePhrases, buildStopPhrasesRegex } from '@/lib/constants';
 
 // Mock audio feedback module
 vi.mock('./audio-feedback', () => ({
@@ -804,6 +804,145 @@ describe('useVoiceInput', () => {
       expect(file.name).toBe('audio.mp4');
       expect(file.type).toBe('audio/mp4');
       expect(onTranscription).toHaveBeenCalledWith('transcribed text');
+    });
+  });
+
+  describe('Browser recognition ending mid-recording', () => {
+    // Chrome ends a continuous session on its own (a pause, a network hiccup)
+    // while MediaRecorder keeps recording.
+    async function endRecognitionUnexpectedly() {
+      const ended = mockRecognition;
+      act(() => {
+        ended?.onend?.();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(700);
+      });
+      expect(mockRecognition).not.toBe(ended);
+      expect(mockRecognition?.started).toBe(true);
+    }
+
+    it('restarts recognition during a push-to-talk recording and keeps every word in browser mode', async () => {
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'browser'));
+
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+
+      act(() => {
+        mockRecognition?.simulateResult('first part');
+      });
+      await endRecognitionUnexpectedly();
+
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+      });
+      expect(result.current.interimTranscript).toBe('first part second part');
+
+      // The stop phrase still works after the restart.
+      act(() => {
+        mockRecognition?.simulateResult('second part boom', true);
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(onTranscription).toHaveBeenCalledWith('first part second part');
+      expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(false);
+    });
+
+    it('keeps the words from before the restart on the wake-word path', async () => {
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'browser'));
+
+      act(() => {
+        result.current.startWakeWordListener();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      act(() => {
+        mockRecognition?.simulateResult(buildPrimaryWakePhrase('Agent', 'en'), true);
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      expect(result.current.voiceState).toBe('recording');
+
+      act(() => {
+        mockRecognition?.simulateResult('first part');
+      });
+      await endRecognitionUnexpectedly();
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(onTranscription).toHaveBeenCalledWith('first part second part');
+    });
+
+    it('finalizes from the full recording in hybrid mode', async () => {
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+
+      act(() => {
+        mockRecognition?.simulateResult('first part');
+      });
+      await endRecognitionUnexpectedly();
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(true);
+      expect(onTranscription).toHaveBeenCalledWith('transcribed text');
+    });
+
+    it('sends the browser transcript in hybrid mode when backend transcription fails', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      (globalThis.fetch as Mock).mockResolvedValue({
+        ok: false,
+        status: 500,
+        text: () => Promise.resolve('Server error'),
+      });
+
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+
+      act(() => {
+        mockRecognition?.simulateResult('first part');
+      });
+      await endRecognitionUnexpectedly();
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(true);
+      expect(onTranscription).toHaveBeenCalledWith('first part second part');
+      expect(result.current.error).toBeNull();
+      warnSpy.mockRestore();
     });
   });
 

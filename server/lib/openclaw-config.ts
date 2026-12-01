@@ -14,7 +14,10 @@ interface OpenClawConfigShape {
     defaults?: {
       workspace?: unknown;
     };
-    list?: OpenClawAgentEntry[];
+    /** The roster OpenClaw writes since 2026.9: an object keyed by agent id. */
+    entries?: unknown;
+    /** The older roster: an array whose items carry their own `id`. */
+    list?: unknown;
   };
 }
 
@@ -96,12 +99,32 @@ function loadOpenClawConfig(): { configPath: string; parsed: OpenClawConfigShape
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The configured agents, read the way OpenClaw reads its roster: `agents.entries` when the
+ * config has it, where each key is the agent's id (it wins over an `id` inside the entry),
+ * else the older `agents.list` array. When `entries` is there, `list` is not read at all.
+ */
+function readAgentRoster(parsed: OpenClawConfigShape | null): OpenClawAgentEntry[] {
+  const agents = parsed?.agents;
+  if (!isRecord(agents)) return [];
+
+  if (agents.entries !== undefined) {
+    if (!isRecord(agents.entries)) return [];
+    return Object.entries(agents.entries)
+      .filter((pair): pair is [string, Record<string, unknown>] => isRecord(pair[1]))
+      .map(([id, entry]) => ({ ...entry, id }));
+  }
+
+  return Array.isArray(agents.list) ? agents.list.filter(isRecord) : [];
+}
+
 export function getConfiguredAgentWorkspace(agentId: string): string | null {
   const { configPath, parsed } = loadOpenClawConfig();
-  const agents = parsed?.agents?.list;
-  if (!Array.isArray(agents)) return null;
-
-  const match = agents.find((entry) => typeof entry?.id === 'string' && entry.id === agentId);
+  const match = readAgentRoster(parsed).find((entry) => typeof entry.id === 'string' && entry.id === agentId);
   if (!match || typeof match.workspace !== 'string' || !match.workspace.trim()) return null;
 
   return expandAndResolvePath(match.workspace, configPath);
@@ -119,19 +142,16 @@ export function buildDefaultAgentWorkspacePath(agentId: string): string {
   if (defaultWorkspaceRoot) {
     return path.join(defaultWorkspaceRoot, agentId);
   }
-  return path.join(getHomeDir(), '.openclaw', `workspace-${agentId}`);
+  return path.join(resolveOpenClawStateDir(), `workspace-${agentId}`);
 }
 
 export function listConfiguredAgentWorkspaces(): Array<{ agentId: string; workspaceRoot: string }> {
   const { configPath, parsed } = loadOpenClawConfig();
-  const agents = parsed?.agents?.list;
-  if (!Array.isArray(agents)) return [];
-
   const seen = new Set<string>();
   const workspaces: Array<{ agentId: string; workspaceRoot: string }> = [];
 
-  for (const entry of agents) {
-    if (typeof entry?.id !== 'string' || !entry.id.trim()) continue;
+  for (const entry of readAgentRoster(parsed)) {
+    if (typeof entry.id !== 'string' || !entry.id.trim()) continue;
     if (typeof entry.workspace !== 'string' || !entry.workspace.trim()) continue;
     if (seen.has(entry.id)) continue;
     seen.add(entry.id);

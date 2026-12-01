@@ -1133,6 +1133,43 @@ describe('useIncomingCalls', () => {
         expect(onAnswered).not.toHaveBeenCalled();
       });
 
+      it('does not run a queued link after the hook is switched off and back on', async () => {
+        window.history.replaceState(null, '', `/?call=${ID}&action=decline`);
+        let releaseFirst: (response: Response) => void = () => undefined;
+        let lists = 0;
+        const log = scriptedFetch((method, path) => {
+          if (method === 'GET' && path === '/api/calls') {
+            lists += 1;
+            // The first load is still out when the hook is switched off.
+            if (lists === 1) return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+            return reply(200, { ...EMPTY, active: req() });
+          }
+          if (path === `/api/calls/${ID}/decline`) return reply(200, { request: req({ state: 'declined' }) });
+          return reply(500, {});
+        });
+        const { result, rerender } = renderHook(
+          ({ enabled }) => useIncomingCalls({ onAnswered: vi.fn(), enabled }),
+          { initialProps: { enabled: true } },
+        );
+        await waitFor(() => expect(lists).toBe(1));
+
+        act(() => {
+          rerender({ enabled: false });
+        });
+        await act(async () => {
+          releaseFirst(reply(200, { ...EMPTY, active: req() }));
+        });
+
+        // The list loads again, but the link that waited through the disable is gone.
+        act(() => {
+          rerender({ enabled: true });
+        });
+        await waitFor(() => expect(result.current.incoming?.request.id).toBe(ID));
+
+        expect(log.filter((entry) => entry.method === 'POST')).toHaveLength(0);
+        expect(result.current.incoming).toMatchObject({ notice: null, request: { state: 'ringing' } });
+      });
+
       it('does not run its queued link after the hook unmounts', async () => {
         window.history.replaceState(null, '', `/?call=${ID}&action=answer`);
         const { release, lists, posts } = deferredList();

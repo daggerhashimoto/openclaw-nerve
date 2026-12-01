@@ -483,7 +483,8 @@ Both also list the deployment guides (from `scripts/lib/deployment-guides.json`,
 URL logic:
 
 - Reads `PORT` from `.env` (default `3080`).
-- If `HOST=0.0.0.0`, tries to show a detected LAN IP URL.
+- If `.env` has `ALLOWED_ORIGINS`, shows its first entry. Setup writes the origin the browser must use there (the tailnet IP, the `*.ts.net` name, or the LAN address), and the `/ws` upgrade refuses any other non-loopback origin.
+- Otherwise, if `HOST=0.0.0.0`, tries to show a detected LAN IP URL.
 - Otherwise shows `http://localhost:<port>`.
 
 ### 6.3 Exit semantics

@@ -819,6 +819,38 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toContain(SUCCESS_BANNER);
     }, TEST_TIMEOUT_MS);
 
+    it('prints the first ALLOWED_ORIGINS entry as the URL to open, since /ws accepts no other origin', async ({ expect }) => {
+      const gateway = ['GATEWAY_URL=http://127.0.0.1:18789', 'GATEWAY_TOKEN=test-token'];
+      const urlOf = async (lines: string[]) => {
+        const run = await install({ env: [...gateway, ...lines, ''].join('\n') });
+        expect(run.code).toBe(0);
+        return printedLine(run, '→ http').replace(/\s*│$/, '');
+      };
+
+      // Tailscale tailnet IP: binds every interface, but only the tailnet origin is allowed.
+      expect(await urlOf(['HOST=0.0.0.0', 'PORT=3080', 'ALLOWED_ORIGINS=http://100.101.102.103:3080,https://100.101.102.103:3443'])).toBe(
+        '→ http://100.101.102.103:3080',
+      );
+      // Tailscale Serve: loopback bind, the browser uses the *.ts.net origin.
+      expect(await urlOf(['HOST=127.0.0.1', 'ALLOWED_ORIGINS=https://box.tail1234.ts.net'])).toBe('→ https://box.tail1234.ts.net');
+      // A hand-edited list may have spaces after the commas.
+      expect(await urlOf(['HOST=0.0.0.0', 'ALLOWED_ORIGINS= http://100.101.102.103:3080 , https://example.com'])).toBe(
+        '→ http://100.101.102.103:3080',
+      );
+      // Without ALLOWED_ORIGINS the bind address decides, as before.
+      expect(await urlOf(['HOST=127.0.0.1', 'PORT=4123'])).toBe('→ http://localhost:4123');
+    }, TEST_TIMEOUT_MS);
+
+    it('prints the first ALLOWED_ORIGINS entry in the not-running message too', async ({ expect }) => {
+      const run = await install({
+        nerveHealth: 'down',
+        env: 'GATEWAY_URL=http://127.0.0.1:18789\nGATEWAY_TOKEN=test-token\nHOST=0.0.0.0\nALLOWED_ORIGINS=http://100.101.102.103:3080\n',
+      });
+
+      expect(run.code).toBe(2);
+      expect(printedLine(run, 'Once it is running, open ')).toBe('Once it is running, open http://100.101.102.103:3080');
+    }, TEST_TIMEOUT_MS);
+
     it('reads .env values exactly like dotenv, which the server and updater use', ({ expect }) => {
       const cases: Array<{ name: string; content: string | null; key: string }> = [
         { name: 'plain value', content: 'PORT=4123\n', key: 'PORT' },

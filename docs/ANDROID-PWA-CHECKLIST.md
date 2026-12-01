@@ -108,7 +108,11 @@ Run these with the app standalone, not in a Chrome tab.
 
 ## Uploads and camera
 
-Row 45 needs browser uploads on: `NERVE_UPLOAD_INLINE_ENABLED` must be `true` (the default). With it `false` the camera button is hidden on purpose, because a photo is a browser upload; the paperclip still browses the workspace. Check that the button is absent in that setup, and skip row 45.
+Rows 43–45 need browser uploads on: `NERVE_UPLOAD_INLINE_ENABLED` must be `true`
+(the default). With it `false` the camera button is hidden on purpose, because a photo
+is a browser upload, and rows 43–45 cannot stage their selected files; the paperclip
+still browses the workspace. Check that the camera button is absent in that setup, then
+restore the setting before running rows 43–45.
 
 | # | Step | Expected |
 |---|------|----------|

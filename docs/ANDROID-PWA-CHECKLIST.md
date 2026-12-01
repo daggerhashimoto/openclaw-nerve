@@ -119,9 +119,9 @@ restore the setting before running rows 43–45.
 | 43 | Paperclip → pick a photo from the gallery. | Photo stages with its file name and size. |
 | 44 | Paperclip → pick a non-image document (PDF/CSV/ZIP). | Stages with its real name, type and size; Send carries it. |
 | 45 | With browser uploads enabled, camera button (touch layout) → take a photo → confirm. | Photo stages with the name Android gives it and its size. |
-| 46 | Attempt a file over the inline/Gateway limit. | The staged card (or the red composer line) names the file and the limit; Send refuses until it is removed. |
+| 46 | Attempt a file over the inline/Gateway limit. | Over the Gateway limit: the staged card names the file and the limit, and Send refuses until the card is removed. Over the inline limit: the composer error line names the file and the limit, no card is staged, and Send is not blocked. |
 | 47 | Send the upload. | The bubble carries the attachment; the agent receives it (path or Gateway attachment, depending on config). |
-| 48 | With files already staged, go offline and press Send. | The offline send message appears; the staged files remain. (A new browser upload cannot stage while offline; staging needs the server.) |
+| 48 | With files already staged, go offline and press Send. | The offline send message appears; the staged files remain. Then reconnect before the entry-link checks, since row 51 needs the gateway. (A new browser upload cannot stage while offline; staging needs the server.) |
 
 ## Entry links
 

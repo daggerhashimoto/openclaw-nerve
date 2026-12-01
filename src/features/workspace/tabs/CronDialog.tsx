@@ -68,9 +68,15 @@ function agentIdFromSessionKey(sessionKey: string | undefined): string | undefin
   return sessionKey?.match(/^agent:([^:]+):/)?.[1];
 }
 
-/** Strip the auto-appended delivery instruction from a prompt for clean editing */
-function stripDeliveryInstruction(msg: string): string {
-  return msg.replace(/\n\n(?:After completing the task, s|S)end the result using the message tool.*$/s, '');
+/**
+ * Split the send line Nerve appends to a prompt (see handleSubmit) back into the prompt,
+ * channel and recipient, so an edit shows the delivery and Save rebuilds the same line.
+ * A line without a readable channel and target stays in the prompt, so Save keeps it as is.
+ */
+function splitDeliveryInstruction(msg: string): { message: string; channel?: string; to?: string } {
+  const match = msg.match(/\n\n(?:After completing the task, s|S)end the result using the message tool \(channel=([^,)]+), target=([^)]+)\).*$/s);
+  if (!match) return { message: msg };
+  return { message: msg.slice(0, match.index), channel: match[1].trim(), to: match[2].trim() };
 }
 
 function isoToLocal(iso: string): string {
@@ -148,14 +154,23 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
   const [cronTz, setCronTz] = useState(() => prefill?.scheduleTz || '');
   const [everyMs, setEveryMs] = useState(() => prefill?.everyMs?.toString() || '3600000');
   const [atTime, setAtTime] = useState(() => prefill?.at ? isoToLocal(prefill.at) : '');
+  // A job Nerve set up to send its result carries the send line in its prompt and delivery
+  // mode none; read the channel and recipient back from that line.
+  const prefillSplit = splitDeliveryInstruction(prefill?.message || '');
+  const prefillSends = Boolean(prefillSplit.channel) || prefill?.delivery?.mode === 'announce';
+  const prefillChannel = prefillSplit.channel ?? prefill?.delivery?.channel ?? '';
   const [payloadKind, setPayloadKind] = useState<PayloadKind>(() => prefill?.payloadKind || 'agentTurn');
-  const [message, setMessage] = useState(() => prefill ? stripDeliveryInstruction(prefill.message || '') : '');
+  const [message, setMessage] = useState(() => prefillSplit.message);
   const [model, setModel] = useState(() => prefill?.model || '');
-  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>(() => prefill?.delivery?.mode === 'announce' ? 'announce' : 'none');
-  const [deliveryChannel, setDeliveryChannel] = useState(() => prefill?.delivery?.channel || '');
-  const [deliveryTo, setDeliveryTo] = useState(() => prefill?.delivery?.to || '');
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>(() => prefillSends ? 'announce' : 'none');
+  const [deliveryChannel, setDeliveryChannel] = useState(() => prefillChannel);
+  const [deliveryTo, setDeliveryTo] = useState(() => prefillSplit.to ?? prefill?.delivery?.to ?? '');
   const [models, setModels] = useState<{ value: string; label: string }[]>([]);
   const [availableChannels, setAvailableChannels] = useState<string[]>([]);
+  // The job's own channel stays listed even when this host's config does not name it.
+  const channelOptions = prefillChannel && !availableChannels.includes(prefillChannel)
+    ? [...availableChannels, prefillChannel]
+    : availableChannels;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -229,7 +244,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       return;
     }
 
-    if (payloadKind === 'agentTurn' && deliveryMode === 'announce' && availableChannels.length > 0 && !deliveryChannel) {
+    if (payloadKind === 'agentTurn' && deliveryMode === 'announce' && channelOptions.length > 0 && !deliveryChannel) {
       setError('Select a delivery channel or switch to "Run silently"');
       return;
     }
@@ -293,7 +308,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else {
       setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, availableChannels.length]);
+  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, channelOptions.length]);
 
   if (!open) return null;
 
@@ -512,7 +527,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
 
                 {deliveryMode === 'announce' && (
                   <div className="space-y-2.5">
-                    {availableChannels.length === 0 ? (
+                    {channelOptions.length === 0 ? (
                       <div className="cockpit-note">
                         No messaging channels are configured yet. Set one up in OpenClaw first, or keep the job inside Nerve.
                       </div>
@@ -526,7 +541,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
                             aria-label="Delivery channel"
                           >
                             <option value="">Select channel…</option>
-                            {availableChannels.map((channel) => (
+                            {channelOptions.map((channel) => (
                               <option key={channel} value={channel}>{CHANNEL_LABELS[channel] || channel}</option>
                             ))}
                           </CronSelect>

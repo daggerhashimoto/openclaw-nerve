@@ -390,7 +390,7 @@ The browser reads these flags from `GET /api/upload-config`. Boolean flags accep
 | `NERVE_UPLOAD_STAGING_TEMP_DIR` | `<workspace>/.temp/nerve-uploads` | Where browser uploads that go as file references (images, and every file with an older Gateway) are saved, in dated subfolders. Must be inside the main workspace root, or uploads fail. `~` is expanded. |
 | `NERVE_INBOUND_MEDIA_DIR` | `<OpenClaw state dir>/media/inbound` | Where the Gateway keeps the files that came with chat prompts, for the download links in the chat. Set it only when that directory is mounted on this server at another path. |
 
-A message can carry up to 4 attachments. All files picked at once that go as file references (images, or every file with an older Gateway) go to the server in one request, so they share the request body limit (about 13 MB). Files that go as attachments are sent to the Gateway directly and are not bound by it.
+A message can carry up to 4 attachments. Each file that goes as a file reference (images, or every file with an older Gateway) goes to the server in its own request, so the request body limit (about 13 MB) applies to each file, not to the pick; a file over it is refused with a message naming it, and the others of the pick are still attached. Files that go as attachments are sent to the Gateway directly and are not bound by it.
 
 #### Downloading attached files from the chat
 

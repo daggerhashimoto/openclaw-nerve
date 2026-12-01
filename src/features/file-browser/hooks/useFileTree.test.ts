@@ -1789,4 +1789,160 @@ describe('useFileTree', () => {
       });
     });
   });
+
+  describe('refreshing a directory that has expanded subfolders', () => {
+    const dir = (path: string, children: TreeEntry[] | null = null): TreeEntry => ({
+      name: path.split('/').pop()!,
+      path,
+      type: 'directory',
+      children,
+    });
+    const file = (path: string): TreeEntry => ({
+      name: path.split('/').pop()!,
+      path,
+      type: 'file',
+      children: null,
+    });
+
+    /** Serve one-level listings from a mutable map keyed by directory path, like the server does. */
+    function serveListings(listings: Map<string, TreeEntry[]>) {
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const entries = listings.get(getRequestUrl(input).searchParams.get('path') ?? '');
+        if (!entries) {
+          return { ok: false, status: 404, json: async () => ({ ok: false, error: 'Directory not found' }) } as Response;
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            entries,
+            workspaceInfo: { isCustomWorkspace: false, rootPath: '/workspace' },
+          }),
+        } as Response;
+      });
+    }
+
+    async function renderWithExpandedSubfolders(listings: Map<string, TreeEntry[]>) {
+      serveListings(listings);
+      const hook = renderHook(() => useFileTree());
+      await waitFor(() => expect(hook.result.current.loading).toBe(false));
+
+      for (const path of ['projects', 'projects/app', 'projects/app/src']) {
+        await act(async () => {
+          await hook.result.current.toggleDirectory(path);
+        });
+      }
+      await waitFor(() => {
+        expect(hook.result.current.expandedPaths.has('projects/app/src')).toBe(true);
+      });
+      return hook;
+    }
+
+    function childPaths(entries: TreeEntry[], path: string): string[] | null {
+      for (const entry of entries) {
+        if (entry.path === path) return entry.children?.map((child) => child.path) ?? null;
+        if (entry.children) {
+          const found = childPaths(entry.children, path);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+
+    function baseListings() {
+      return new Map<string, TreeEntry[]>([
+        ['', [dir('projects')]],
+        ['projects', [dir('projects/app'), file('projects/readme.md')]],
+        ['projects/app', [dir('projects/app/src'), file('projects/app/package.json')]],
+        ['projects/app/src', [file('projects/app/src/index.ts')]],
+      ]);
+    }
+
+    it('keeps the contents of expanded subfolders when a file appears next to them', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('projects', [dir('projects/app'), file('projects/notes.md'), file('projects/readme.md')]);
+      await act(async () => {
+        result.current.handleFileChange('projects/notes.md');
+      });
+
+      await waitFor(() => {
+        expect(childPaths(result.current.entries, 'projects')).toEqual([
+          'projects/app',
+          'projects/notes.md',
+          'projects/readme.md',
+        ]);
+      });
+      expect(childPaths(result.current.entries, 'projects/app')).toEqual([
+        'projects/app/src',
+        'projects/app/package.json',
+      ]);
+      expect(childPaths(result.current.entries, 'projects/app/src')).toEqual(['projects/app/src/index.ts']);
+    });
+
+    it('drops a subfolder that was deleted on disk and keeps its expanded siblings', async () => {
+      const listings = baseListings();
+      listings.set('projects', [dir('projects/app'), dir('projects/old'), file('projects/readme.md')]);
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('projects', [dir('projects/app'), file('projects/readme.md')]);
+      await act(async () => {
+        result.current.handleFileChange('projects/old');
+      });
+
+      await waitFor(() => {
+        expect(childPaths(result.current.entries, 'projects')).toEqual(['projects/app', 'projects/readme.md']);
+      });
+      expect(childPaths(result.current.entries, 'projects/app/src')).toEqual(['projects/app/src/index.ts']);
+    });
+
+    it('drops a deleted expanded subfolder together with its contents', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('projects', [file('projects/readme.md')]);
+      await act(async () => {
+        result.current.handleFileChange('projects/app');
+      });
+
+      await waitFor(() => {
+        expect(childPaths(result.current.entries, 'projects')).toEqual(['projects/readme.md']);
+      });
+      expect(childPaths(result.current.entries, 'projects/app')).toBeNull();
+    });
+
+    it('shows a folder that was replaced by a file as a file', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('projects', [file('projects/app'), file('projects/readme.md')]);
+      await act(async () => {
+        result.current.handleFileChange('projects/app');
+      });
+
+      await waitFor(() => {
+        const projects = result.current.entries.find((entry) => entry.path === 'projects');
+        expect(projects?.children?.find((child) => child.path === 'projects/app')).toMatchObject({
+          type: 'file',
+          children: null,
+        });
+      });
+    });
+
+    it('keeps the contents of expanded top-level folders when a root file changes', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('', [dir('projects'), file('notes.md')]);
+      await act(async () => {
+        result.current.handleFileChange('notes.md');
+      });
+
+      await waitFor(() => {
+        expect(result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md']);
+      });
+      expect(childPaths(result.current.entries, 'projects/app/src')).toEqual(['projects/app/src/index.ts']);
+    });
+  });
 });

@@ -33,6 +33,8 @@ export interface OpenFile {
   loading: boolean;
   /** Error message if fetch failed. */
   error?: string;
+  /** The file changed on disk while this tab had unsaved edits, which were kept. */
+  changedOnDisk?: boolean;
   /** Version counter for raw asset viewers (images, PDFs, video, audio) to trigger remount. */
   viewerVersion?: number;
 }

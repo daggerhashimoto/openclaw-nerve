@@ -391,7 +391,7 @@ export default function App({ onLogout }: AppProps) {
   const {
     openFiles, activeTab, setActiveTab,
     openFile, closeFile, updateContent, saveFile, reloadFile,
-    handleFileChanged, remapOpenPaths, closeOpenPathsByPrefix,
+    handleFileChanged, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
     hasDirtyFiles, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
@@ -448,9 +448,9 @@ export default function App({ onLogout }: AppProps) {
 
   useEffect(() => () => clearSaveToastTimer(), [clearSaveToastTimer]);
 
-  const handleSaveFile = useCallback(async (filePath: string) => {
+  const handleSaveFile = useCallback(async (filePath: string, options?: { overwrite?: boolean }) => {
     const requestAgentId = workspaceAgentId;
-    const result = await saveFile(filePath);
+    const result = await saveFile(filePath, options);
 
     if (workspaceAgentIdRef.current !== requestAgentId) {
       return;
@@ -465,6 +465,11 @@ export default function App({ onLogout }: AppProps) {
 
     dismissSaveToast();
   }, [dismissSaveToast, saveFile, showSaveToastForAgent, workspaceAgentId]);
+
+  // Keep mine on the conflict toast: the tab's edits replace the version on disk.
+  const handleOverwriteFile = useCallback((filePath: string) => {
+    void handleSaveFile(filePath, { overwrite: true });
+  }, [handleSaveFile]);
 
   // Single file.changed handler, feeds both open files and tree refresh.
   const onFileChanged = useCallback((path: string, targetAgentId: string) => {
@@ -1230,6 +1235,8 @@ export default function App({ onLogout }: AppProps) {
       saveToast={visibleSaveToast}
       onDismissToast={dismissSaveToast}
       onReloadFile={reloadFile}
+      onOverwriteFile={handleOverwriteFile}
+      onDismissDiskChange={dismissDiskChange}
       onRetryFile={reloadFile}
       onOpenWorkspacePath={openWorkspacePath}
       onOpenBeadId={openBeadId}

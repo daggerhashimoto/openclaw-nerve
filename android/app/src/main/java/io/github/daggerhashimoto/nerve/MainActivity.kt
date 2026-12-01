@@ -79,6 +79,8 @@ class MainActivity : ComponentActivity() {
     private var origin = ""
     private var failedUrl: String? = null
     private var webViewGone = false
+    /** The page `load()` started replaces the back list: see `load` and `onPageFinished`. */
+    private var clearHistoryOnFinish = false
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     /** Earpiece by default, loudspeaker on request; the call screen's Speaker button drives it. */
@@ -110,7 +112,7 @@ class MainActivity : ComponentActivity() {
         if (inCall) {
             // The page didn't end the call: leaving the page tears down WebRTC,
             // and the web call closes its server session on pagehide.
-            webView.loadUrl("$origin/")
+            load("$origin/")
             endCall()
         }
     }
@@ -208,7 +210,7 @@ class MainActivity : ComponentActivity() {
         OngoingCallService.addHangUpListener(hangUpListener)
 
         if (savedInstanceState != null) webView.restoreState(savedInstanceState)
-        if (webView.url == null) load(pathFrom(intent) ?: "$origin/")
+        if (webView.url == null) load(pathFrom(intent) ?: "$origin/", startOver = false)
         if (intent.action == ACTION_SETUP) startActivity(Intent(this, SetupActivity::class.java))
     }
 
@@ -237,10 +239,19 @@ class MainActivity : ComponentActivity() {
         return NerveOrigin.resolve(origin, path)
     }
 
-    private fun load(url: String) {
+    /**
+     * Open a page. A page the app starts over with (answer deep link, hang-up
+     * reload, Retry, new origin) is not a step forward in browsing: the page
+     * before it would stay a back entry, and Back at Chat would reload Nerve
+     * instead of leaving the app, once for every call answered. `clearHistory()`
+     * only works on the committed page, so `onPageFinished` does it for this
+     * load. The first load of the activity has no page before it and is left alone.
+     */
+    private fun load(url: String, startOver: Boolean = true) {
         failedUrl = null
         errorPanel.visibility = View.GONE
         webView.visibility = View.VISIBLE
+        clearHistoryOnFinish = startOver
         webView.loadUrl(url)
     }
 
@@ -287,6 +298,10 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            if (clearHistoryOnFinish) {
+                clearHistoryOnFinish = false
+                view.clearHistory()
+            }
             if (!NerveOrigin.isSameOrigin(origin, url)) return
             CookieManager.getInstance().flush()
             // Registers this phone after login, and refreshes it now and then.

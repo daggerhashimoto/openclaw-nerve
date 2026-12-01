@@ -172,10 +172,12 @@ describe('InputBar', () => {
     fileReferenceEnabled: boolean;
     inlineAttachmentMaxMb: number;
   };
+  let uploadReferenceGate: Promise<void> | null = null;
 
   beforeEach(() => {
     resetInputBarComposerSnapshotForTests();
     resetVoiceAndSettingsMocks();
+    uploadReferenceGate = null;
 
     uploadConfigResponse = {
       twoModeEnabled: true,
@@ -240,6 +242,8 @@ describe('InputBar', () => {
 
         const formData = init?.body as FormData | undefined;
         const files = formData ? formData.getAll('files').filter((value): value is File => value instanceof File) : [];
+        // A test can hold the browser upload open to exercise the staging/send race.
+        if (uploadReferenceGate) await uploadReferenceGate;
         return {
           ok: true,
           json: async () => ({
@@ -487,6 +491,52 @@ describe('InputBar', () => {
       expect(screen.getByText('2.0 KB')).toBeInTheDocument();
       expect(screen.getByText('Upload')).toBeInTheDocument();
     });
+  });
+
+  it('does not send a draft while a camera photo is staging, then sends it with the photo', async () => {
+    setCoarsePointer(true);
+    let releaseUpload!: () => void;
+    uploadReferenceGate = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    const onSend = vi.fn(async () => ({ ok: true }));
+    render(<InputBar onSend={onSend} isGenerating={false} />);
+
+    const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: 'send with photo' } });
+
+    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement;
+    const photo = new File([new Uint8Array(2048)], 'staged-photo.jpg', { type: 'image/jpeg' });
+    fireEvent.change(cameraInput, { target: { files: [photo] } });
+
+    // The upload is held open: Enter and the disabled Send must both be no-ops.
+    const pendingSend = await screen.findByRole('button', { name: 'Preparing attachments...' });
+    expect(pendingSend).toBeDisabled();
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    fireEvent.click(pendingSend);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.queryByText('staged-photo.jpg')).not.toBeInTheDocument();
+
+    await act(async () => {
+      releaseUpload();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByText('staged-photo.jpg')).toBeInTheDocument());
+    const send = screen.getByRole('button', { name: 'Send message' });
+    expect(send).toBeEnabled();
+
+    fireEvent.click(send);
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+
+    const [text, attachments, uploadPayload] = onSend.mock.calls[0] as [
+      string,
+      unknown,
+      { descriptors?: Array<{ name: string }> } | undefined,
+    ];
+    expect(text).toBe('send with photo');
+    expect(attachments).toBeUndefined();
+    expect(uploadPayload?.descriptors?.[0]?.name).toBe('staged-photo.jpg');
   });
 
   it('hides the camera when browser uploads are off but keeps workspace browsing', async () => {

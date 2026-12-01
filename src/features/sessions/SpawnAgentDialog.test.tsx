@@ -68,6 +68,23 @@ describe('SpawnAgentDialog', () => {
     expect(afterRun).toHaveTextContent('Keep');
   });
 
+  it('keeps the sm height inside both vertical insets and scrolls its controls', () => {
+    const view = renderDialog();
+
+    const content = view.container.querySelector('[class*="sm:max-h-"]') as HTMLElement;
+    expect(content.className).toContain(
+      'sm:max-h-[min(100dvh-4rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px),54rem)]',
+    );
+    expect(content.className).toContain('sm:overflow-y-auto');
+    expect(content.className).not.toContain('sm:overflow-visible');
+
+    fireEvent.click(screen.getByText('New subagent'));
+    const subagentContent = view.container.querySelector('[class*="sm:max-h-"]') as HTMLElement;
+    expect(subagentContent.className).toContain(
+      'sm:max-h-[min(100dvh-4rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px),48rem)]',
+    );
+  });
+
   it('does not show After run for top-level agents', () => {
     renderDialog();
 

@@ -413,6 +413,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const [uploadConfig, setUploadConfig] = useState<UploadFeatureConfig>(DEFAULT_UPLOAD_FEATURE_CONFIG);
   const [attachmentError, setAttachmentError] = useState<string | null>(() => persistedComposerSnapshot.attachmentError);
   const [offlineSendBlocked, setOfflineSendBlocked] = useState(false);
+  // Count, not a boolean: a second picker/paste can start while the first upload is in flight.
+  const [stagingUploadCount, setStagingUploadCount] = useState(0);
+  const isStagingAttachments = stagingUploadCount > 0;
   const online = useOnlineStatus();
   const [isDragging, setIsDragging] = useState(false);
   const [isPreparingInline, setIsPreparingInline] = useState(false);
@@ -820,6 +823,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
 
     if (accepted.length > 0) {
+      setStagingUploadCount((count) => count + 1);
       try {
         const staged = await importBrowserUploadsToCanonicalReferences(accepted);
         staged.forEach((artifact, index) => {
@@ -843,6 +847,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         });
       } catch (error) {
         firstError ||= error instanceof Error ? error.message : 'Failed to stage browser uploads.';
+      } finally {
+        setStagingUploadCount((count) => Math.max(0, count - 1));
       }
     }
 
@@ -1040,6 +1046,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     // The draft is locked while voice records; a voice send goes
     // straight to onSend and never through here.
     if (isRecording) return;
+    // A picker/paste/camera upload has not reached the composer yet. Sending now
+    // would omit it; wait for processFiles to stage it.
+    if (isStagingAttachments) return;
     const text = inputRef.current?.value.trim();
     if (!text && stagedAttachments.length === 0) {
       // Shake on empty send attempt
@@ -1172,6 +1181,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
   }, [
     isRecording,
+    isStagingAttachments,
     stagedAttachments,
     attachmentPolicy,
     inputHistory,
@@ -1617,13 +1627,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               <button
                 type="button"
                 onClick={() => { void handleSend(); }}
-                disabled={isGenerating || isPreparingInline || isRecording}
-                aria-label={isGenerating ? 'Generating response...' : (isPreparingInline ? 'Preparing attachments...' : 'Send message')}
-                aria-busy={isGenerating || isPreparingInline}
-                className={`send-btn ml-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isGenerating || isPreparingInline || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
+                disabled={isGenerating || isPreparingInline || isStagingAttachments || isRecording}
+                aria-label={isGenerating ? 'Generating response...' : (isPreparingInline || isStagingAttachments ? 'Preparing attachments...' : 'Send message')}
+                aria-busy={isGenerating || isPreparingInline || isStagingAttachments}
+                className={`send-btn ml-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isGenerating || isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
               >
                 Send
-                {isPreparingInline ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}
+                {isPreparingInline || isStagingAttachments ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}
               </button>
             </div>
           </div>

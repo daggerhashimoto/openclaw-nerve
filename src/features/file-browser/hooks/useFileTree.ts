@@ -60,6 +60,25 @@ function saveSelectedPath(agentId: string, path: string | null) {
   }
 }
 
+/**
+ * Fresh listings are one level deep, so their subdirectories arrive unloaded.
+ * Carry over what is already loaded under each same-path directory; the fresh
+ * list still decides which entries exist, so deleted ones drop out.
+ */
+function keepLoadedChildren(existing: TreeEntry[] | null | undefined, fresh: TreeEntry[]): TreeEntry[] {
+  if (!existing?.length) return fresh;
+  const loaded = new Map(existing.map((entry) => [entry.path, entry]));
+  return fresh.map((entry) => {
+    const prior = loaded.get(entry.path);
+    if (entry.type !== 'directory' || prior?.type !== 'directory' || !prior.children) return entry;
+    return {
+      ...entry,
+      children: prior.children,
+      ...(prior.childrenTruncated ? { childrenTruncated: true } : {}),
+    };
+  });
+}
+
 /** Merge freshly loaded children into the tree (immutable update). */
 function mergeChildren(
   entries: TreeEntry[],
@@ -68,7 +87,7 @@ function mergeChildren(
 ): TreeEntry[] {
   return entries.map((entry) => {
     if (entry.path === parentPath && entry.type === 'directory') {
-      return { ...entry, children };
+      return { ...entry, children: keepLoadedChildren(entry.children, children) };
     }
     if (entry.children && entry.type === 'directory') {
       return { ...entry, children: mergeChildren(entry.children, parentPath, children) };
@@ -358,13 +377,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
 
     if (!dirPath) {
       setEntries((prev) => {
-        const next = children.map((fresh) => {
-          const existing = prev.find((entry) => entry.path === fresh.path);
-          if (existing?.children && fresh.type === 'directory') {
-            return { ...fresh, children: existing.children };
-          }
-          return fresh;
-        });
+        const next = keepLoadedChildren(prev, children);
         entriesRef.current = next;
         entryIndexRef.current = indexEntries(next);
         return next;

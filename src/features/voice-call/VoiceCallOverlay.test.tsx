@@ -183,6 +183,51 @@ describe('statusLabel', () => {
     }
   });
 
+  it('inside the Android app, reports the call as active only while it holds the microphone', () => {
+    const postMessage = vi.fn();
+    (window as unknown as { NerveAndroid?: unknown }).NerveAndroid = { postMessage };
+    const sent = () => postMessage.mock.calls.map(([message]) => JSON.parse(message as string))
+      .filter((message) => message.type === 'call-active')
+      .map((message) => message.active);
+    try {
+      setState({ phase: 'requesting-mic' });
+      const { rerender, unmount } = render(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+      // Asking for the microphone is not yet a call (a denied mic must not flash one).
+      expect(sent()).toEqual([]);
+
+      setState({ phase: 'creating' });
+      rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+      expect(sent()).toEqual([true]);
+
+      setState({ phase: 'connected', startedAt: Date.now() });
+      rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+      expect(sent()).toEqual([true]);
+
+      // Ending releases the microphone at once; the app ends its call without waiting for the close.
+      setState({ phase: 'ending' });
+      rerender(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+      expect(sent()).toEqual([true, false]);
+      unmount();
+      expect(sent()).toEqual([true, false]);
+    } finally {
+      delete (window as unknown as { NerveAndroid?: unknown }).NerveAndroid;
+    }
+  });
+
+  it('inside the Android app, ends the app call when the call screen closes mid-call', () => {
+    const postMessage = vi.fn();
+    (window as unknown as { NerveAndroid?: unknown }).NerveAndroid = { postMessage };
+    try {
+      setState({ phase: 'connected', startedAt: Date.now() });
+      const { unmount } = render(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+      expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ type: 'call-active', active: true }));
+      unmount();
+      expect(postMessage).toHaveBeenLastCalledWith(JSON.stringify({ type: 'call-active', active: false }));
+    } finally {
+      delete (window as unknown as { NerveAndroid?: unknown }).NerveAndroid;
+    }
+  });
+
   it('words each phase for both directions', () => {
     const base = { agentWorking: false, muted: false, agentName: 'Linus' };
     expect(statusLabel('creating', base)).toBe('Calling…');

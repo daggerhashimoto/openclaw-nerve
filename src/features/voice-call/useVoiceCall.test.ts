@@ -137,6 +137,20 @@ describe('useVoiceCall', () => {
     unmount();
   });
 
+  it('ends the call at once on Hang up from the Android in-call notification', async () => {
+    api.create.mockResolvedValue(created('voice-a'));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(result.current.state.phase).toBe('connected'));
+    const track = (await vi.mocked(navigator.mediaDevices.getUserMedia).mock.results[0].value).getTracks()[0];
+
+    await act(async () => { window.dispatchEvent(new CustomEvent('nerve-android:hangup')); });
+
+    await waitFor(() => expect(result.current.state.phase).toBe('ended'));
+    expect(track.stop).toHaveBeenCalled();
+    expect(closedIds()).toEqual(['voice-a']);
+    unmount();
+  });
+
   it('closes a stale create result without touching the newer call', async () => {
     let resolveA: (value: never) => void = () => undefined;
     api.create

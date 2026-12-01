@@ -15,8 +15,9 @@ import java.util.concurrent.CopyOnWriteArraySet
  * Keeps the web call's microphone alive while the app is in the background or
  * the screen is off: Android silences capture for background apps unless a
  * `microphone` foreground service runs. Started by [io.github.daggerhashimoto.nerve.MainActivity]
- * when it grants the page the microphone (the app is in the foreground then,
- * as Android 14+ requires); stopped when the app's recording ends.
+ * when the page's call screen says a call is up (or, for an older page, when
+ * it grants the page the microphone); the app is in the foreground then, as
+ * Android 14+ requires. Stopped when the call ends or the app's recording ends.
  */
 class OngoingCallService : Service() {
     companion object {

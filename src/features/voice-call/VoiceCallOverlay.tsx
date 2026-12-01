@@ -22,7 +22,7 @@ import { useAgentHues, shadeFor } from '@/lib/agentColors';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { CONNECT_BLIP, createTonePlayer, playToneOnce, RINGBACK } from '@/features/calls/tones';
 import { useVoiceCall, type VoiceCallTarget } from './useVoiceCall';
-import { useAndroidAudioRoute } from './androidAudioRoute';
+import { useAndroidAudioRoute, useAndroidCallActive } from './androidAudioRoute';
 import { PICKED_UP_MS, statusLabel } from './callStatus';
 
 interface VoiceCallOverlayProps {
@@ -84,7 +84,9 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
     if (active) void end();
     else onClose();
   });
-  // Inside the Android app: earpiece or loudspeaker (the app starts calls on the earpiece).
+  // Inside the Android app: tell the app while the call holds the microphone (it then runs
+  // its in-call notification and the earpiece), and switch earpiece or loudspeaker once connected.
+  useAndroidCallActive(state.phase === 'creating' || state.phase === 'connecting' || state.phase === 'connected');
   const audioRoute = useAndroidAudioRoute(state.phase === 'connected');
 
   useEffect(() => {

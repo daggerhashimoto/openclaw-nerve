@@ -62,12 +62,14 @@ export function KanbanPanel({
   const consumedRef = useRef<string | null>(null);
 
   // The drawer shows the board's copy of the open task, so actions, a finished run and changes
-  // from another device land in it. A task beyond the loaded page keeps the copy it has.
-  const drawerTask = useMemo(() => {
-    if (!selectedTask) return null;
-    const live = tasks.find((t) => t.id === selectedTask.id);
-    return live && live.version >= selectedTask.version ? live : selectedTask;
-  }, [selectedTask, tasks]);
+  // from another device land in it. A newer copy is kept, so a task that leaves the loaded
+  // results (or was opened beyond them) still shows the latest state seen.
+  const liveTask = useMemo(
+    () => (selectedTask ? tasks.find((t) => t.id === selectedTask.id) : undefined),
+    [selectedTask, tasks],
+  );
+  if (selectedTask && liveTask && liveTask.version > selectedTask.version) setSelectedTask(liveTask);
+  const drawerTask = selectedTask && liveTask && liveTask.version >= selectedTask.version ? liveTask : selectedTask;
 
   // Auto-open drawer for initialTaskId
   useEffect(() => {
@@ -127,9 +129,9 @@ export function KanbanPanel({
     return updated;
   }, [updateTask]);
 
-  /* ── Workflow actions: keep what they return, unless the drawer closed or moved on meanwhile ── */
+  /* ── Workflow actions: keep what they return, unless the drawer closed, moved on or saw a newer copy meanwhile ── */
   const keepSelected = useCallback((next: KanbanTask) => {
-    setSelectedTask((current) => (current?.id === next.id ? next : current));
+    setSelectedTask((current) => (current?.id === next.id && next.version >= current.version ? next : current));
     return next;
   }, []);
   const handleExecute = useCallback(

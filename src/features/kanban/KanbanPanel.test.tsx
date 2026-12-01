@@ -5,6 +5,7 @@ import type { KanbanTask } from './types';
 
 const board = vi.hoisted(() => ({
   tasks: [] as KanbanTask[],
+  updateTask: vi.fn(),
   executeTask: vi.fn(),
   approveTask: vi.fn(),
   rejectTask: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock('./hooks/useKanban', () => ({
     setFilters: vi.fn(),
     fetchTasks: vi.fn(),
     createTask: vi.fn(),
-    updateTask: vi.fn(),
+    updateTask: board.updateTask,
     deleteTask: vi.fn(),
     reorderTask: vi.fn(),
     tasksByStatus: {},
@@ -55,15 +56,18 @@ vi.mock('./KanbanBoard', () => ({
 }));
 vi.mock('./CreateTaskDialog', () => ({ CreateTaskDialog: () => null }));
 vi.mock('./TaskDetailDrawer', () => ({
-  TaskDetailDrawer: ({ task, onClose, onExecute }: {
+  TaskDetailDrawer: ({ task, onClose, onUpdate, onExecute }: {
     task: KanbanTask | null;
     onClose: () => void;
+    onUpdate: (id: string, payload: { version: number }) => Promise<KanbanTask>;
     onExecute?: (id: string) => Promise<KanbanTask>;
   }) => (task ? (
     <div>
       <div>drawer: {task.title}</div>
       <div>status: {task.status}</div>
+      <div>version: {task.version}</div>
       <button onClick={() => { void onExecute?.(task.id); }}>Execute</button>
+      <button onClick={() => { void onUpdate(task.id, { version: task.version }); }}>Save</button>
       <button onClick={onClose}>Close</button>
     </div>
   ) : null),
@@ -167,5 +171,40 @@ describe('KanbanPanel open task', () => {
     await waitFor(() => expect(board.executeTask).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByText(/^drawer:/)).toBeNull();
+  });
+
+  it('keeps the newest copy it saw when the task leaves the loaded results', async () => {
+    const user = userEvent.setup();
+    board.tasks = [makeTask()];
+    const { rerender } = render(<KanbanPanel />);
+    await user.click(screen.getByRole('button', { name: 'open task-1' }));
+
+    board.tasks = [makeTask({ status: 'review', version: 2 })];
+    rerender(<KanbanPanel />);
+    board.tasks = [];
+    rerender(<KanbanPanel />);
+
+    expect(screen.getByText('status: review')).toBeTruthy();
+    expect(screen.getByText('version: 2')).toBeTruthy();
+  });
+
+  it('ignores a late action result older than a save made meanwhile', async () => {
+    const user = userEvent.setup();
+    board.tasks = [makeTask()];
+    let finish: (task: KanbanTask) => void = () => {};
+    board.executeTask.mockImplementation(() => new Promise<KanbanTask>((resolve) => { finish = resolve; }));
+    board.updateTask.mockResolvedValue(makeTask({ title: 'Saved title', status: 'in-progress', version: 3 }));
+    render(<KanbanPanel />);
+    await user.click(screen.getByRole('button', { name: 'open task-1' }));
+    board.tasks = [];
+
+    await user.click(screen.getByRole('button', { name: 'Execute' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('version: 3')).toBeTruthy();
+    finish(makeTask({ status: 'in-progress', version: 2 }));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(screen.getByText('drawer: Saved title')).toBeTruthy();
+    expect(screen.getByText('version: 3')).toBeTruthy();
   });
 });

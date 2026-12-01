@@ -71,10 +71,13 @@ function agentIdFromSessionKey(sessionKey: string | undefined): string | undefin
 /**
  * Split the send line Nerve appends to a prompt (see handleSubmit) back into the prompt,
  * channel and recipient, so an edit shows the delivery and Save rebuilds the same line.
- * A line without a readable channel and target stays in the prompt, so Save keeps it as is.
+ * The exact line handleSubmit writes is matched first, so a target may hold parentheses;
+ * older wordings fall back to a looser match. A line without a readable channel and target
+ * stays in the prompt, so Save keeps it as is.
  */
 function splitDeliveryInstruction(msg: string): { message: string; channel?: string; to?: string } {
-  const match = msg.match(/\n\n(?:After completing the task, s|S)end the result using the message tool \(channel=([^,)]+), target=([^)]+)\).*$/s);
+  const match = msg.match(/\n\nSend the result using the message tool \(channel=([^,)]+), target=(.+)\)\. Keep the message concise\. After sending, respond with only: NO_REPLY\s*$/)
+    ?? msg.match(/\n\n(?:After completing the task, s|S)end the result using the message tool \(channel=([^,)]+), target=([^)]+)\).*$/s);
   if (!match) return { message: msg };
   return { message: msg.slice(0, match.index), channel: match[1].trim(), to: match[2].trim() };
 }

@@ -51,6 +51,34 @@ object CallState {
         main.post { listeners.forEach { it() } }
     }
 
+    // Which call's notification is currently on the fallback path. The
+    // fallback ring can be posted from the FCM thread while the service rings
+    // another call, so cleanup must know whether 1004 is its own.
+    private var fallbackOwner: String? = null
+
+    @Synchronized
+    fun setFallback(id: String) {
+        fallbackOwner = id
+    }
+
+    @Synchronized
+    fun clearFallback(id: String) {
+        if (CallGuards.fallbackBelongsTo(fallbackOwner, id)) fallbackOwner = null
+    }
+
+    /** Claim [id]'s fallback notification for cleanup; false when another call owns it. */
+    @Synchronized
+    fun takeFallback(id: String): Boolean {
+        if (!CallGuards.fallbackBelongsTo(fallbackOwner, id)) return false
+        fallbackOwner = null
+        return true
+    }
+
+    @Synchronized
+    fun forgetFallback() {
+        fallbackOwner = null
+    }
+
     /** Called on the main thread whenever the ringing call changes. */
     fun addListener(listener: () -> Unit) = listeners.add(listener)
     fun removeListener(listener: () -> Unit) = listeners.remove(listener)

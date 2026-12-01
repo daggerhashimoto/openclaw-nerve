@@ -47,10 +47,12 @@ class IncomingCallService : Service() {
 
         fun ringWithoutService(context: Context, message: CallMessage.Incoming, deadline: Long) {
             CallState.setRinging(message.id)
+            CallState.setFallback(message.id)
             CallNotifications.showFallback(context, message, deadline)
             Handler(Looper.getMainLooper()).postDelayed({
                 if (CallState.ringingId == message.id) {
                     CallState.setRinging(null)
+                    CallState.clearFallback(message.id)
                     CallNotifications.cancelFallback(context)
                     if (!message.isTest) CallNotifications.showMissed(context, message.id, message.agentName, message.reason)
                 }
@@ -110,6 +112,7 @@ class IncomingCallService : Service() {
         /** Fallback path cleanup when the service can't be reached. */
         private fun stopEverything(context: Context) {
             CallState.setRinging(null)
+            CallState.forgetFallback()
             // The service couldn't say which path was ringing; stop both.
             CallNotifications.cancelAllIncoming(context)
         }
@@ -214,7 +217,10 @@ class IncomingCallService : Service() {
             if (CallState.ringingId == restore) CallState.setRinging(null)
             // Not the service's own call: it rang through the fallback
             // notification, which has no service call to remove it.
-            if (restore != previous?.id) CallNotifications.cancelFallback(this)
+            if (restore != null && restore != previous?.id) {
+                CallState.clearFallback(restore)
+                CallNotifications.cancelFallback(this)
+            }
         }
         when {
             previous == null -> promoteAndStop()
@@ -297,8 +303,17 @@ class IncomingCallService : Service() {
         val endedId = message?.id ?: id
         if (endedId != null && CallState.ringingId == endedId) CallState.setRinging(null)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        // `message == null` means the call rang through the fallback notification.
-        if (message == null) CallNotifications.cancelFallback(this) else CallNotifications.cancelIncoming(this)
+        if (message != null) {
+            CallNotifications.cancelIncoming(this)
+            // A duplicate ring that couldn't promote posted this call's fallback
+            // notification while `current` stayed this call. Remove that too;
+            // a fallback owned by another call is left ringing.
+            if (CallState.takeFallback(message.id)) CallNotifications.cancelFallback(this)
+        } else {
+            // The call itself rang through the fallback notification.
+            CallNotifications.cancelFallback(this)
+            if (endedId != null) CallState.clearFallback(endedId)
+        }
         if (missed && message != null && !message.isTest) {
             CallNotifications.showMissed(this, message.id, message.agentName, message.reason)
         }

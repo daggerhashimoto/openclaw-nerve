@@ -103,4 +103,21 @@ class CallGuardsTest {
         // Nothing was restored: nothing can have ended in the gap.
         assertFalse(CallGuards.restoredCallEnded(null, ended::contains))
     }
+
+    @Test
+    fun finishingACallCancelsItsOwnFallbackNotification() {
+        // A duplicate ring for A couldn't promote and posted fallback A while
+        // the service still tracked A as current.
+        assertTrue(CallGuards.fallbackBelongsTo("call_aaaaaaaa", "call_aaaaaaaa"))
+    }
+
+    @Test
+    fun finishingACallLeavesAnotherCallsFallbackNotificationAlone() {
+        // Service call A ends while fallback X rings for another call.
+        assertFalse(CallGuards.fallbackBelongsTo("call_xxxxxxxx", "call_aaaaaaaa"))
+        // No fallback is up, so there is nothing to cancel.
+        assertFalse(CallGuards.fallbackBelongsTo(null, "call_aaaaaaaa"))
+        // A finish without a call id can't claim anyone's fallback.
+        assertFalse(CallGuards.fallbackBelongsTo("call_aaaaaaaa", null))
+    }
 }

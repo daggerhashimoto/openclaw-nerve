@@ -60,7 +60,7 @@ export function ConnectDialog({
   return (
     <Dialog open={open}>
       <DialogContent
-        className="inset-x-2 top-2 bottom-2 left-2 right-2 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-[3px] p-0 [&>button]:hidden sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:right-auto sm:w-full sm:max-w-[min(92vw,560px)] sm:-translate-x-1/2 sm:-translate-y-1/2"
+        className="top-[max(0.5rem,env(safe-area-inset-top,0px))] right-[max(0.5rem,env(safe-area-inset-right,0px))] bottom-[max(0.5rem,env(safe-area-inset-bottom,0px))] left-[max(0.5rem,env(safe-area-inset-left,0px))] flex w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-[3px] p-0 [&>button]:hidden sm:top-[calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2)] sm:right-auto sm:bottom-auto sm:left-[calc(50%_+_(env(safe-area-inset-left,0px)_-_env(safe-area-inset-right,0px))_/_2)] sm:w-full sm:max-w-[min(calc(92vw-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)),560px)] sm:-translate-x-1/2 sm:-translate-y-1/2"
         showCloseButton={false}
       >
         <div className="shrink-0 border-b border-border px-4 py-4 sm:px-5">

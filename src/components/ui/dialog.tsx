@@ -4,11 +4,55 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { useBackHandler } from "@/hooks/useBackHandler"
+import { BACK_PRIORITY_OVERLAY } from "@/pwa/backNavigation"
+
+interface DialogBackState {
+  /** The root's actual open state, controlled or not. */
+  open: boolean
+  /** Closes the dialog, or null when nothing can close it (controlled without onOpenChange). */
+  close: (() => void) | null
+}
+
+/**
+ * Radix keeps its dialog context private, so the wrapper carries the root's open state
+ * and a close function down to DialogContent for the Android back handler.
+ */
+const DialogBackContext = React.createContext<DialogBackState | null>(null)
 
 function Dialog({
+  open: openProp,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  // A root without `open` keeps its state here (seeded from defaultOpen) instead of
+  // inside Radix, so the back handler knows whether it is showing and can close it.
+  const controlled = openProp !== undefined
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
+  const open = controlled ? openProp : uncontrolledOpen
+
+  const handleOpenChange = React.useCallback((next: boolean) => {
+    if (!controlled) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }, [controlled, onOpenChange])
+
+  const canClose = !controlled || Boolean(onOpenChange)
+  const back = React.useMemo<DialogBackState>(() => ({
+    open,
+    close: canClose ? () => handleOpenChange(false) : null,
+  }), [canClose, handleOpenChange, open])
+
+  return (
+    <DialogBackContext.Provider value={back}>
+      <DialogPrimitive.Root
+        data-slot="dialog"
+        open={open}
+        onOpenChange={handleOpenChange}
+        {...props}
+      />
+    </DialogBackContext.Provider>
+  )
 }
 
 function DialogTrigger({
@@ -53,13 +97,20 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const back = React.useContext(DialogBackContext)
+  // A parent can render DialogContent inside a closed Dialog (Radix then renders nothing),
+  // so the handler follows the root's open state, not this component's lifetime.
+  useBackHandler(Boolean(back?.open && back.close), () => back?.close?.(), BACK_PRIORITY_OVERLAY)
+
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
+      {/* Centered inside the safe-area insets, not on the whole screen: the center moves
+          by half the difference of the opposing insets, and max-h and max-w leave room for both. */}
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "bg-popover data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-md border border-border p-5 nerve-dialog-shadow duration-150 outline-none sm:max-w-lg",
+          "bg-popover data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed top-[calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2)] left-[calc(50%_+_(env(safe-area-inset-left,0px)_-_env(safe-area-inset-right,0px))_/_2)] z-50 grid max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-full max-w-[calc(100%-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto overscroll-contain rounded-md border border-border p-5 nerve-dialog-shadow duration-150 outline-none sm:max-w-lg",
           className
         )}
         {...props}

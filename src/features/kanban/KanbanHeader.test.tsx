@@ -1,7 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KanbanHeader } from './KanbanHeader';
 import type { KanbanProposal } from './hooks/useProposals';
+import { BackNavigationContext } from '@/pwa/backNavigationContext';
+import type { BackHandler, BackNavigator } from '@/pwa/backNavigation';
 
 const scrollIntoView = vi.fn();
 
@@ -44,6 +46,29 @@ function renderHeader(props: Partial<React.ComponentProps<typeof KanbanHeader>> 
   return render(<KanbanHeader {...headerProps(props)} />);
 }
 
+/** A navigator that records handlers and lets a test press back. */
+function createRecordingNavigator() {
+  const handlers: BackHandler[] = [];
+  const navigator: BackNavigator = {
+    attach: () => {},
+    detach: () => {},
+    register(onBack) {
+      handlers.push(onBack);
+      return () => {
+        const index = handlers.indexOf(onBack);
+        if (index >= 0) handlers.splice(index, 1);
+      };
+    },
+    handlerCount: () => handlers.length,
+  };
+  const pressBack = () => {
+    act(() => {
+      handlers[handlers.length - 1]?.();
+    });
+  };
+  return { navigator, pressBack };
+}
+
 describe('KanbanHeader', () => {
   it('keeps the proposal inbox closed until asked', () => {
     renderHeader();
@@ -69,5 +94,28 @@ describe('KanbanHeader', () => {
 
     expect(screen.getByText('Bravo proposal').closest('[data-highlighted]')).toHaveAttribute('data-highlighted', 'true');
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the inbox on Back and clears the highlight before the view can change', () => {
+    const { navigator, pressBack } = createRecordingNavigator();
+    render(
+      <BackNavigationContext.Provider value={navigator}>
+        <KanbanHeader {...headerProps({ highlightProposalId: 'p-2' })} />
+      </BackNavigationContext.Provider>,
+    );
+
+    expect(screen.getByText('Bravo proposal')).toBeInTheDocument();
+    expect(navigator.handlerCount()).toBe(1);
+
+    pressBack();
+
+    expect(screen.queryByText('Bravo proposal')).not.toBeInTheDocument();
+    expect(navigator.handlerCount()).toBe(0);
+
+    // Reopening starts clean: the deep-link highlight is gone, but the board is still here.
+    fireEvent.click(screen.getByRole('button', { name: /Agent proposals/ }));
+    expect(screen.getByText('Alpha proposal')).toBeInTheDocument();
+    expect(screen.getByText('Bravo proposal').closest('[data-highlighted]')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
   });
 });

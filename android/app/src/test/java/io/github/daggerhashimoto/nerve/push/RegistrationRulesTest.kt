@@ -91,6 +91,25 @@ class RegistrationRulesTest {
     }
 
     @Test
+    fun a401ClearsTheThrottleForTheRetryAfterLogin() {
+        val acceptedAt = now - gap / 2
+        // A forced refresh (token rotation) runs inside the accepted attempt's
+        // window and gets 401.
+        val refusedAt = acceptedAt + 60_000
+        val refused = RegistrationRules.attemptAfter(401, refusedAt)
+        assertEquals(0L, refused.stamp)
+        assertTrue(refused.needsSignIn)
+        // The sign-in watch then retries automatically: not throttled.
+        assertEquals(Start.RUN, RegistrationRules.start(false, false, false, refused.stamp, refusedAt + 1_000))
+
+        // An accepted answer still starts the throttle.
+        val accepted = RegistrationRules.attemptAfter(200, refusedAt)
+        assertEquals(refusedAt, accepted.stamp)
+        assertFalse(accepted.needsSignIn)
+        assertEquals(Start.THROTTLED, RegistrationRules.start(false, false, false, accepted.stamp, refusedAt + 1_000))
+    }
+
+    @Test
     fun keyDigestsAreStableShortAndDistinct() {
         val key = ByteArray(32) { it.toByte() }
         assertEquals(RegistrationRules.keyDigest(key), RegistrationRules.keyDigest(key.copyOf()))

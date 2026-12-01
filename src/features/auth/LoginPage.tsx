@@ -41,7 +41,7 @@ export function LoginPage({ onLogin, error }: LoginPageProps) {
   const canSubmit = !submitting && password.trim().length > 0;
 
   return (
-    <div className="nerve-login flex min-h-screen items-center justify-center bg-background px-5 py-10">
+    <div className="nerve-login flex min-h-dvh items-center justify-center bg-background pl-[max(1.25rem,env(safe-area-inset-left,0px))] pr-[max(1.25rem,env(safe-area-inset-right,0px))] pt-[max(2.5rem,env(safe-area-inset-top,0px))] pb-[max(2.5rem,env(safe-area-inset-bottom,0px))]">
       <div className="w-full max-w-[26rem]">
         <span className="nerve-wordmark">
           <NerveLogo size={32} static />

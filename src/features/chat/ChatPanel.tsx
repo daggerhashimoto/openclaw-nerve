@@ -106,6 +106,8 @@ interface ChatPanelProps {
   showCommandPaletteButton?: boolean;
   /** Open the command palette from the compact composer launcher. */
   onOpenCommandPalette?: () => void;
+  /** Whether the composer's back handlers should run (false while another view hides the Chat pane). */
+  backEnabled?: boolean;
   /** Open a realtime voice call with this session's agent. */
   onCall?: () => void;
   /** The agent's pending ask_user questions, docked above the composer. */
@@ -170,6 +172,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   onOpenBeadId,
   showCommandPaletteButton = false,
   onOpenCommandPalette,
+  backEnabled = true,
   onCall,
   questionDock,
 }, ref) {
@@ -826,6 +829,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         agentName={agentName}
         showCommandPaletteButton={showCommandPaletteButton}
         onOpenCommandPalette={onOpenCommandPalette}
+        backEnabled={backEnabled}
       />
 
     </div>

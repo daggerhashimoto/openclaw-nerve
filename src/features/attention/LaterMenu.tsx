@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { cn } from '@/lib/utils';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import { formatDayClock } from './briefCopy';
 import { variantClass } from './actionStyles';
 import { KeyHint } from './KeyHint';
@@ -51,6 +52,9 @@ export function LaterMenu({
     if (restore) buttonRef.current?.focus();
   };
   useEscapeWithin(rootRef, () => close(), open);
+  // Android hardware back closes the Later menu before it leaves the brief, and like
+  // Escape it puts focus back on the Later button.
+  useBackHandler(open, () => close());
 
   // A click anywhere else closes it.
   useEffect(() => {

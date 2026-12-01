@@ -79,6 +79,15 @@ describe('install surface in index.html', () => {
     expect(html).toMatch(/<meta name="theme-color" content="#111318">/);
   });
 
+  it('opts into safe-area insets and keyboard-resizing layout', () => {
+    // Read the viewport meta tag itself: the HTML comment above it names the same keys.
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const viewport = doc.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? '';
+    const keys = viewport.split(',').map((part) => part.trim());
+    expect(keys).toContain('viewport-fit=cover');
+    expect(keys).toContain('interactive-widget=resizes-content');
+  });
+
   it('does not pre-register a service worker inline (registration is prod-only JS)', () => {
     expect(html).not.toContain("serviceWorker.register");
     expect(html).not.toContain('navigator.serviceWorker');

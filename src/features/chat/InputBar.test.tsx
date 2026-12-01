@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { InputBar, type InputBarHandle, resetInputBarComposerSnapshotForTests } from './InputBar';
 import { compressImage } from './image-compress';
+import { BackNavigationContext } from '@/pwa/backNavigationContext';
+import { createBackNavigator, type BackNavigationWindow } from '@/pwa/backNavigation';
 
 vi.mock('./image-compress', () => ({
   compressImage: vi.fn(async (file: File) => ({
@@ -102,6 +104,47 @@ vi.mock('@/contexts/SettingsContext', () => ({
   }),
 }));
 
+/** A synchronous history behind the real guard, so "back at the chat root" is observable. */
+function createTestBackNavigator() {
+  const entries: unknown[] = [null];
+  let index = 0;
+  let exited = false;
+  const listeners = new Set<() => void>();
+  const win: BackNavigationWindow = {
+    history: {
+      get state() {
+        return entries[index] ?? null;
+      },
+      pushState(data: unknown) {
+        entries.splice(index + 1);
+        entries.push(data);
+        index += 1;
+      },
+      back() {
+        if (index === 0) {
+          exited = true;
+          return;
+        }
+        index -= 1;
+        for (const listener of listeners) listener();
+      },
+    },
+    addEventListener(type, listener) {
+      if (type === 'popstate') listeners.add(listener);
+    },
+    removeEventListener(type, listener) {
+      if (type === 'popstate') listeners.delete(listener);
+    },
+  };
+  const navigator = createBackNavigator(win);
+  navigator.attach();
+  return {
+    navigator,
+    pressBack: () => act(() => { win.history.back(); }),
+    exited: () => exited,
+  };
+}
+
 describe('InputBar', () => {
   const originalFetch = global.fetch;
   const originalRequestAnimationFrame = global.requestAnimationFrame;
@@ -129,10 +172,12 @@ describe('InputBar', () => {
     fileReferenceEnabled: boolean;
     inlineAttachmentMaxMb: number;
   };
+  let uploadReferenceGate: Promise<void> | null = null;
 
   beforeEach(() => {
     resetInputBarComposerSnapshotForTests();
     resetVoiceAndSettingsMocks();
+    uploadReferenceGate = null;
 
     uploadConfigResponse = {
       twoModeEnabled: true,
@@ -197,6 +242,8 @@ describe('InputBar', () => {
 
         const formData = init?.body as FormData | undefined;
         const files = formData ? formData.getAll('files').filter((value): value is File => value instanceof File) : [];
+        // A test can hold the browser upload open to exercise the staging/send race.
+        if (uploadReferenceGate) await uploadReferenceGate;
         return {
           ok: true,
           json: async () => ({
@@ -366,6 +413,50 @@ describe('InputBar', () => {
     expect(menu.scrollTop).toBe(0);
   });
 
+  it('dismisses the slash menu on Back at the chat root without sending or exiting', async () => {
+    const { navigator, pressBack, exited } = createTestBackNavigator();
+    const onSend = vi.fn();
+    render(
+      <BackNavigationContext.Provider value={navigator}>
+        <InputBar onSend={onSend} isGenerating={false} />
+      </BackNavigationContext.Provider>,
+    );
+
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: '/' } });
+
+    const menu = await screen.findByRole('listbox', { name: 'Slash commands' });
+    expect(menu).toBeInTheDocument();
+    expect(navigator.handlerCount()).toBe(1);
+
+    pressBack();
+
+    expect(screen.queryByRole('listbox', { name: 'Slash commands' })).not.toBeInTheDocument();
+    expect(input.value).toBe('/');
+    expect(onSend).not.toHaveBeenCalled();
+    // The first Back closed the menu; it did not leave the app.
+    expect(exited()).toBe(false);
+    await waitFor(() => expect(navigator.handlerCount()).toBe(0));
+
+    pressBack();
+    expect(exited()).toBe(true);
+  });
+
+  it('does not take back for a slash menu hidden under another view', async () => {
+    const { navigator } = createTestBackNavigator();
+    render(
+      <BackNavigationContext.Provider value={navigator}>
+        <InputBar onSend={vi.fn()} isGenerating={false} backEnabled={false} />
+      </BackNavigationContext.Provider>,
+    );
+
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: '/' } });
+
+    expect(await screen.findByRole('listbox', { name: 'Slash commands' })).toBeInTheDocument();
+    expect(navigator.handlerCount()).toBe(0);
+  });
+
   it('uses the paperclip as the single primary attachment affordance', async () => {
     render(<InputBar onSend={vi.fn()} isGenerating={false} />);
 
@@ -377,6 +468,112 @@ describe('InputBar', () => {
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu', { name: 'Attachment actions' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Browse by path/i })).not.toBeInTheDocument();
+  });
+
+  it('opens the Android camera on touch layouts and stages the captured photo with its name and size', async () => {
+    setCoarsePointer(true);
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement;
+    expect(cameraInput).toBeTruthy();
+    expect(cameraInput.accept).toBe('image/*');
+    expect(cameraInput.getAttribute('capture')).toBe('environment');
+
+    const clickSpy = vi.spyOn(cameraInput, 'click');
+    fireEvent.click(screen.getByLabelText('Take a photo'));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const photo = new File([new Uint8Array(2048)], 'camera-photo.jpg', { type: 'image/jpeg' });
+    fireEvent.change(cameraInput, { target: { files: [photo] } });
+
+    await waitFor(() => {
+      expect(screen.getByText('camera-photo.jpg')).toBeInTheDocument();
+      expect(screen.getByText('2.0 KB')).toBeInTheDocument();
+      expect(screen.getByText('Upload')).toBeInTheDocument();
+    });
+  });
+
+  it('does not send a draft while a camera photo is staging, then sends it with the photo', async () => {
+    setCoarsePointer(true);
+    let releaseUpload!: () => void;
+    uploadReferenceGate = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    const onSend = vi.fn(async () => ({ ok: true }));
+    render(<InputBar onSend={onSend} isGenerating={false} />);
+
+    const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: 'send with photo' } });
+
+    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement;
+    const photo = new File([new Uint8Array(2048)], 'staged-photo.jpg', { type: 'image/jpeg' });
+    fireEvent.change(cameraInput, { target: { files: [photo] } });
+
+    // The upload is held open: Enter and the disabled Send must both be no-ops.
+    const pendingSend = await screen.findByRole('button', { name: 'Preparing attachments...' });
+    expect(pendingSend).toBeDisabled();
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    fireEvent.click(pendingSend);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.queryByText('staged-photo.jpg')).not.toBeInTheDocument();
+
+    await act(async () => {
+      releaseUpload();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByText('staged-photo.jpg')).toBeInTheDocument());
+    const send = screen.getByRole('button', { name: 'Send message' });
+    expect(send).toBeEnabled();
+
+    fireEvent.click(send);
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+
+    const [text, attachments, uploadPayload] = onSend.mock.calls[0] as [
+      string,
+      unknown,
+      { descriptors?: Array<{ name: string }> } | undefined,
+    ];
+    expect(text).toBe('send with photo');
+    expect(attachments).toBeUndefined();
+    expect(uploadPayload?.descriptors?.[0]?.name).toBe('staged-photo.jpg');
+  });
+
+  it('hides the camera when browser uploads are off but keeps workspace browsing', async () => {
+    setCoarsePointer(true);
+    uploadConfigResponse.inlineEnabled = false;
+    uploadConfigResponse.fileReferenceEnabled = true;
+
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+    // Wait for the reference-only config to land (the default config allows inline).
+    const fileInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement;
+    await waitFor(() => {
+      expect(fileInput.accept).toBe('*/*');
+    });
+
+    // processFiles would reject every photo, so the camera is not offered.
+    expect(screen.queryByLabelText('Take a photo')).not.toBeInTheDocument();
+    // The paperclip still opens the menu that browses the workspace by path.
+    expect(screen.getByLabelText('Attach files')).toBeEnabled();
+  });
+
+  it('keeps the draft and says nothing was sent when the browser is offline', async () => {
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+    try {
+      const onSend = vi.fn();
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+
+      const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(textarea, { target: { value: 'this must not vanish' } });
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      expect(onSend).not.toHaveBeenCalled();
+      expect(textarea.value).toBe('this must not vanish');
+      expect(screen.getByRole('alert')).toHaveTextContent('You are offline. This message was not sent.');
+    } finally {
+      delete (window.navigator as unknown as { onLine?: boolean }).onLine;
+    }
   });
 
   it('stages workspace file add-to-chat requests as server_path file references for the active workspace agent', async () => {

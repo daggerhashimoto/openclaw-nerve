@@ -32,6 +32,8 @@ class IncomingCallActivity : ComponentActivity() {
 
         fun intent(context: Context, message: CallMessage.Incoming, deadline: Long, answer: Boolean): Intent =
             Intent(context, IncomingCallActivity::class.java)
+                // Extras don't count toward a PendingIntent's identity; this does.
+                .setIdentifier(CallNotifications.intentIdentity(message.id))
                 .putExtra(EXTRA_MESSAGE, message.toJson())
                 .putExtra(EXTRA_DEADLINE, deadline)
                 .putExtra(EXTRA_ANSWER, answer)

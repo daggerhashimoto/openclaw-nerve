@@ -22,6 +22,7 @@ import { rangePhrase } from "@/features/dashboard/usageWords";
 import { Pane } from "@/components/ui/Pane";
 import NerveLogo from "./NerveLogo";
 import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
+import { useBackHandler } from "@/hooks/useBackHandler";
 
 const AgentLog = lazy(() =>
   import("@/features/activity/AgentLog").then((m) => ({ default: m.AgentLog })),
@@ -53,13 +54,13 @@ type PanelConfig = {
 const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
   sessions: {
     boxClass: "w-[440px] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[70vh] opacity-100",
-    contentClass: "max-h-[65vh] overflow-y-auto",
+    heightClass: "max-h-[70dvh] opacity-100",
+    contentClass: "max-h-[65dvh] overflow-y-auto",
   },
   workspace: {
     boxClass: "w-[600px] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[75vh] opacity-100",
-    contentClass: "h-[70vh] max-h-[70vh] overflow-hidden",
+    heightClass: "max-h-[75dvh] opacity-100",
+    contentClass: "h-[70dvh] max-h-[70dvh] overflow-hidden",
   },
   "agent-log": {
     boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
@@ -209,6 +210,9 @@ export function TopBar({
     if (!activePanel) return null;
     return isPanelAvailable(activePanel) ? activePanel : null;
   }, [activePanel, isPanelAvailable]);
+
+  // Android hardware back closes an open dropdown panel before it changes the view.
+  useBackHandler(visiblePanel !== null, () => setActivePanel(null));
 
   // Clear stale panel state asynchronously when panel availability changes.
   useEffect(() => {

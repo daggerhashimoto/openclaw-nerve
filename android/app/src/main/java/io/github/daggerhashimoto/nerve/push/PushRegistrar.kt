@@ -104,9 +104,13 @@ object PushRegistrar {
                 return@async report(prefs, "Can't reach Nerve (${it.message}). Is Tailscale on?", done)
             }
             // Not throttled: the login page loads this, and the login comes next.
-            if (RegistrationRules.needsSignIn(res.code)) return@async report(prefs, STATUS_NOT_SIGNED_IN, done)
-            // Nerve accepted the session (or runs without auth): automatic attempts wait from here.
-            prefs.lastRegistrationAttempt = System.currentTimeMillis()
+            // A 401 clears the attempt stamp: a forced refresh that 401'd inside
+            // the last accepted attempt's window must not hold back the automatic
+            // retry after login. Any other answer accepted the session, and
+            // automatic attempts wait from here.
+            val attempt = RegistrationRules.attemptAfter(res.code, System.currentTimeMillis())
+            prefs.lastRegistrationAttempt = attempt.stamp
+            if (attempt.needsSignIn) return@async report(prefs, STATUS_NOT_SIGNED_IN, done)
             val body = res.body
             when {
                 res.code == 404 -> report(prefs, "This Nerve has no native call support yet. Update Nerve.", done)

@@ -446,7 +446,8 @@ export function MarkdownRenderer({
 
   const updateLocationHash = useCallback((anchorId: string) => {
     if (typeof window !== 'undefined' && window.history?.replaceState) {
-      window.history.replaceState(null, '', `#${anchorId}`);
+      // Keep the history state: the back navigator stores its guard marker there.
+      window.history.replaceState(window.history.state, '', `#${anchorId}`);
     }
   }, []);
 

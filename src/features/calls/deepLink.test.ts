@@ -1,5 +1,6 @@
 /** Tests for call deep links and service-worker call actions. */
 import { describe, expect, it, vi } from 'vitest';
+import { PUSH_ACTION_MESSAGE_TYPE } from '../../push/contract';
 import {
   CALL_ACTION_MESSAGE_TYPE,
   parseCallActionMessage,
@@ -42,9 +43,36 @@ describe('takeCallDeepLink', () => {
 });
 
 describe('service worker call actions', () => {
-  it('parses the posted message shape', () => {
+  it('parses the posted message shape, including the push worker message', () => {
     expect(parseCallActionMessage({ type: CALL_ACTION_MESSAGE_TYPE, callId: ID, action: 'answer' }))
       .toEqual({ callId: ID, action: 'answer' });
+    // The real worker posts `PushActionMessage`, with the call id and action at the top level.
+    expect(parseCallActionMessage({
+      type: PUSH_ACTION_MESSAGE_TYPE,
+      kind: 'call',
+      tag: `call:${ID}`,
+      callId: ID,
+      action: 'decline',
+      url: `/?call=${ID}&action=decline`,
+    })).toEqual({ callId: ID, action: 'decline' });
+    // A body click carries `default`: open the app, never answer.
+    expect(parseCallActionMessage({
+      type: PUSH_ACTION_MESSAGE_TYPE,
+      kind: 'call',
+      tag: `call:${ID}`,
+      callId: ID,
+      action: 'default',
+      url: `/?call=${ID}`,
+    })).toBeNull();
+    // Only a call push can answer, even if another kind reuses the action id.
+    expect(parseCallActionMessage({
+      type: PUSH_ACTION_MESSAGE_TYPE,
+      kind: 'notice',
+      tag: 'notice:1',
+      callId: ID,
+      action: 'answer',
+      url: '/',
+    })).toBeNull();
     expect(parseCallActionMessage({ type: 'other', callId: ID, action: 'answer' })).toBeNull();
     expect(parseCallActionMessage({ type: CALL_ACTION_MESSAGE_TYPE, callId: 'x', action: 'answer' })).toBeNull();
     expect(parseCallActionMessage('nope')).toBeNull();

@@ -8,6 +8,7 @@ import { Pane } from '@/components/ui/Pane';
 import { paneStateLabel } from '@/lib/paneState';
 import { useAgentHues } from '@/lib/agentColors';
 import { useSessionContext } from '@/contexts/SessionContext';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import { COLUMN_LABELS, type KanbanTask, type TaskStatus, type TaskPriority } from './types';
 import type { UpdateTaskPayload, VersionConflictError } from './hooks/useKanban';
 import { AssigneeCombobox } from './components/AssigneeCombobox';
@@ -112,6 +113,8 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
     if (dirty && !window.confirm('You have unsaved changes. Discard?')) return;
     onClose();
   }, [dirty, onClose]);
+  // Android hardware back closes the drawer (or asks about dirty edits) first.
+  useBackHandler(task !== null, safeClose);
 
   /* Close on Escape */
   useEffect(() => {
@@ -286,7 +289,7 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
         role="dialog"
         aria-modal="true"
         aria-label="Task details"
-        className={`nerve-drawer fixed right-0 top-0 z-50 flex h-full w-[min(92vw,520px)] max-w-full flex-col overflow-hidden transition-transform duration-[220ms] ease-[var(--arrive-ease)] ${
+        className={`nerve-drawer pt-safe pr-safe pb-safe fixed right-0 top-0 z-50 flex h-full w-[min(92vw,520px)] max-w-full flex-col overflow-hidden transition-transform duration-[220ms] ease-[var(--arrive-ease)] ${
           isOpen ? 'translate-x-0' : 'translate-x-full'
         }`}
       >

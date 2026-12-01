@@ -1,5 +1,5 @@
 import { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react';
-import { Mic, Paperclip, X, Loader2, ArrowUp, FileText, FolderOpen, Command, Square } from 'lucide-react';
+import { Mic, Paperclip, Camera, X, Loader2, ArrowUp, FileText, FolderOpen, Command, Square } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import type { TreeEntry } from '@/features/file-browser';
 import { fetchTreeListing } from '@/features/file-browser/utils/fetchTreeListing';
@@ -10,6 +10,8 @@ import { useInputHistory } from '@/hooks/useInputHistory';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useGatewayAttachmentPolicy } from '@/contexts/GatewayContext';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
 import type {
@@ -56,6 +58,8 @@ interface InputBarProps {
   showCommandPaletteButton?: boolean;
   /** Open the command palette from the compact composer launcher. */
   onOpenCommandPalette?: () => void;
+  /** Whether back handlers in the composer should run (false while another view hides the Chat pane). */
+  backEnabled?: boolean;
 }
 
 export interface InputBarHandle {
@@ -394,9 +398,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   agentName = 'Agent',
   showCommandPaletteButton = false,
   onOpenCommandPalette,
+  backEnabled = true,
 }, ref) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const deferredResizeFrameRef = useRef<number | null>(null);
   const deferredResizeSettledFrameRef = useRef<number | null>(null);
   const focusRingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -406,6 +412,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>(() => persistedComposerSnapshot.stagedAttachments);
   const [uploadConfig, setUploadConfig] = useState<UploadFeatureConfig>(DEFAULT_UPLOAD_FEATURE_CONFIG);
   const [attachmentError, setAttachmentError] = useState<string | null>(() => persistedComposerSnapshot.attachmentError);
+  const [offlineSendBlocked, setOfflineSendBlocked] = useState(false);
+  // Count, not a boolean: a second picker/paste can start while the first upload is in flight.
+  const [stagingUploadCount, setStagingUploadCount] = useState(0);
+  const isStagingAttachments = stagingUploadCount > 0;
+  const online = useOnlineStatus();
   const [isDragging, setIsDragging] = useState(false);
   const [isPreparingInline, setIsPreparingInline] = useState(false);
   const [showAttachByPathDialog, setShowAttachByPathDialog] = useState(() => persistedComposerSnapshot.showAttachByPathDialog);
@@ -677,6 +688,12 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   // and never touches the draft, and a stalled transcription must not hold it.
   const isRecording = voiceState === 'recording';
   const showSlashMenu = isSlashMenuOpen && !isRecording;
+  // Back mirrors Escape: dismiss the menu without touching the draft or the view.
+  const dismissSlashMenu = useCallback(() => {
+    setDismissedSlashQuery(slashCommandQuery);
+    setSelectedSlashIndex(0);
+  }, [slashCommandQuery]);
+  useBackHandler(showSlashMenu && backEnabled, dismissSlashMenu);
   // Mobile users get the interim transcript even with the desktop-only preview preference off.
   const voicePreviewText = (liveTranscriptionPreview || showVoiceControls) && isRecording ? interimTranscript : '';
 
@@ -806,6 +823,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
 
     if (accepted.length > 0) {
+      setStagingUploadCount((count) => count + 1);
       try {
         const staged = await importBrowserUploadsToCanonicalReferences(accepted);
         staged.forEach((artifact, index) => {
@@ -829,6 +847,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         });
       } catch (error) {
         firstError ||= error instanceof Error ? error.message : 'Failed to stage browser uploads.';
+      } finally {
+        setStagingUploadCount((count) => Math.max(0, count - 1));
       }
     }
 
@@ -1026,6 +1046,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     // The draft is locked while voice records; a voice send goes
     // straight to onSend and never through here.
     if (isRecording) return;
+    // A picker/paste/camera upload has not reached the composer yet. Sending now
+    // would omit it; wait for processFiles to stage it.
+    if (isStagingAttachments) return;
     const text = inputRef.current?.value.trim();
     if (!text && stagedAttachments.length === 0) {
       // Shake on empty send attempt
@@ -1039,6 +1062,14 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       }, 400);
       return;
     }
+
+    // A message is never queued and then shown as sent. Offline, keep the draft and
+    // attachments exactly where they are and say plainly that nothing went out.
+    if (!online) {
+      setOfflineSendBlocked(true);
+      return;
+    }
+    setOfflineSendBlocked(false);
 
     // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed
     const gatewayItems = stagedAttachments.filter((item) => item.mode === 'gateway_attachment');
@@ -1150,9 +1181,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
   }, [
     isRecording,
+    isStagingAttachments,
     stagedAttachments,
     attachmentPolicy,
     inputHistory,
+    online,
     buildFileReferenceDescriptor,
     onSend,
     clearStagedAttachments,
@@ -1209,8 +1242,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        setDismissedSlashQuery(slashCommandQuery);
-        setSelectedSlashIndex(0);
+        dismissSlashMenu();
         return;
       }
     }
@@ -1389,13 +1421,28 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
             </div>
           )}
           {attachmentError && (
-            <div className="text-[0.8rem] text-destructive">{attachmentError}</div>
+            <div aria-live="polite" className="text-[0.8rem] text-destructive">{attachmentError}</div>
+          )}
+          {!online && offlineSendBlocked && (
+            <div role="alert" aria-live="polite" className="text-[0.8rem] text-destructive">
+              You are offline. This message was not sent.
+            </div>
           )}
           <input
             ref={fileInputRef}
             type="file"
             accept={fileAccept}
             multiple
+            className="hidden"
+            onChange={e => { if (e.target.files) { processFiles(e.target.files); e.target.value = ''; } }}
+          />
+          {/* A phone's system picker separates the gallery from the camera. This input
+              asks Android for the camera directly; the paperclip still opens the picker. */}
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
             className="hidden"
             onChange={e => { if (e.target.files) { processFiles(e.target.files); e.target.value = ''; } }}
           />
@@ -1415,7 +1462,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 setValue callback to useTabCompletion. */}
             {showSlashMenu && (
               <div className="absolute inset-x-0 bottom-full z-20 mb-1 overflow-hidden rounded-[3px] border border-border bg-popover nerve-menu-shadow">
-                <div ref={slashMenuRef} role="listbox" aria-label="Slash commands" className="max-h-64 overflow-y-auto py-1">
+                <div ref={slashMenuRef} role="listbox" aria-label="Slash commands" className="max-h-[min(16rem,40dvh)] overflow-y-auto py-1">
                   {[...groupedSlashSuggestions.entries()].map(([category, commands], groupIndex) => (
                     <div key={category} className="mb-1 last:mb-0">
                       <div className="px-3 py-1 text-[0.8rem] font-semibold text-muted-foreground">
@@ -1517,6 +1564,19 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               >
                 <Paperclip size={16} />
               </button>
+              {/* A photo is a browser upload, so the camera needs inline uploads; reference-only
+                  mode keeps the paperclip's workspace browsing and shows no camera. */}
+              {showVoiceControls && uploadsEnabled && uploadConfig.inlineEnabled && (
+                <button
+                  type="button"
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="shell-icon-button shrink-0"
+                  title="Take a photo"
+                  aria-label="Take a photo"
+                >
+                  <Camera size={16} aria-hidden="true" />
+                </button>
+              )}
               {showCommandPaletteButton && onOpenCommandPalette && (
                 <button
                   type="button"
@@ -1567,13 +1627,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               <button
                 type="button"
                 onClick={() => { void handleSend(); }}
-                disabled={isGenerating || isPreparingInline || isRecording}
-                aria-label={isGenerating ? 'Generating response...' : (isPreparingInline ? 'Preparing attachments...' : 'Send message')}
-                aria-busy={isGenerating || isPreparingInline}
-                className={`send-btn ml-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isGenerating || isPreparingInline || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
+                disabled={isGenerating || isPreparingInline || isStagingAttachments || isRecording}
+                aria-label={isGenerating ? 'Generating response...' : (isPreparingInline || isStagingAttachments ? 'Preparing attachments...' : 'Send message')}
+                aria-busy={isGenerating || isPreparingInline || isStagingAttachments}
+                className={`send-btn ml-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isGenerating || isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
               >
                 Send
-                {isPreparingInline ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}
+                {isPreparingInline || isStagingAttachments ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}
               </button>
             </div>
           </div>
@@ -1585,7 +1645,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         </div>
       </div>
       <Dialog open={showAttachByPathDialog} onOpenChange={setShowAttachByPathDialog}>
-        <DialogContent className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden p-0 sm:max-w-2xl">
+        <DialogContent className="flex max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex-col overflow-hidden p-0 sm:max-w-2xl">
           <DialogHeader className="shrink-0 px-6 pt-6">
             <DialogTitle>Browse workspace files</DialogTitle>
             <DialogDescription>

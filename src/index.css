@@ -60,6 +60,7 @@
   }
   #root {
     min-height: 100vh;
+    min-height: 100dvh;
     isolation: isolate;
   }
   :focus-visible {
@@ -137,6 +138,37 @@ html[data-theme="light"] {
 }
 @utility nerve-dialog-shadow {
   box-shadow: var(--dialog-shadow);
+}
+
+/* Safe areas. Zero in a browser tab that does not use viewport-fit=cover; the notch and
+   gesture values in an installed Android/iOS app. The shell owns the outer four edges;
+   fixed drawers and overlays, which sit outside the shell's padding, use them directly. */
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@utility pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@utility pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+@utility px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* The installed app: the top bar, composer and status bar all sit inside the safe area,
+   and 100dvh tracks the viewport as Android hides its bars or opens the keyboard. */
+.nerve-shell {
+  height: 100vh;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
 }
 
 /* === Lit panes: the state marker === */

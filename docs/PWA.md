@@ -130,6 +130,77 @@ and the app loads from the network.
 network error and its existing disconnected state, rather than fabricated
 data.
 
+## Android standalone behavior
+
+The manifest, icons and `theme-color` from the original PWA work are unchanged. The
+Android standalone pass adds the behaviors an installed window needs beyond a Chrome
+tab. The manual acceptance pass is in
+[ANDROID-PWA-CHECKLIST.md](./ANDROID-PWA-CHECKLIST.md).
+
+### Viewport, safe areas and the keyboard
+
+`index.html` uses
+`viewport-fit=cover, interactive-widget=resizes-content`. The shell, login/loading/error
+screens and dialogs use `100dvh` instead of `100vh`. The shell pads the four
+`env(safe-area-inset-*)` edges for the top bar, composer and status bar; fixed drawers,
+dialogs, the lightbox, the command palette and the voice-call overlay pad their own
+edges because they sit outside that padding. `interactive-widget=resizes-content` makes
+Android shrink the layout viewport when the soft keyboard opens, so the composer stays
+visible; the slash menu and dialog maxima use `dvh` so they still fit.
+
+### Hardware back
+
+`src/pwa/backNavigation.ts` keeps exactly one history guard while a nested surface is
+registered. Back pops the guard, closes the top handler, and puts the guard back while
+more surfaces remain. At the root no guard exists, so back leaves the PWA normally.
+
+`useBackHandler` is used by Settings, the task drawer, the compact file drawer, top-bar
+panels, the command palette, the search bar, the proposal inbox, the slash-command
+menu and the confirmation dialogs. Radix
+`DialogContent` registers itself while its dialog is open, so every dialog built on it
+participates without per-dialog wiring. The image lightbox renders its own
+`DialogPrimitive.Content` instead of `DialogContent`, so it calls `useBackHandler`
+directly. App views then go back to Chat before the app can exit.
+
+### Connectivity and failed sends
+
+`useOnlineStatus` watches `online`/`offline`. While the browser is offline the app shows
+**Offline. The gateway is unreachable and messages will not send.** and the composer
+refuses to send without clearing the draft or its attachments. There is no offline
+queue: a message is either accepted by the Gateway or marked **Not sent** (with a
+`Send error:` line giving the reason). Once the browser is online again the gateway's
+existing reconnecting banner carries the reconnect state.
+
+### Entry links
+
+The app accepts one navigation link after the auth gate mounts it:
+
+| Target | Query | Path |
+|--------|-------|------|
+| Attention | `/?view=attention` | `/attention` |
+| Chat | `/?view=chat` | `/chat` |
+| Tasks | `/?view=tasks` | `/tasks` |
+| Session | `/?session=<sessionKey>` | `/session/<sessionKey>` |
+| Task | `/?task=<taskId>` | `/task/<taskId>` |
+| Proposal | `/?proposal=<proposalId>` | (query only) |
+
+The link is read once and removed with `replaceState`; unrelated query parameters (the
+call deep link's `call`/`action`) are preserved. A session link waits for the session
+list, then switches; a task/proposal link opens the board drawer. The manifest
+`start_url` remains `/`, so a normal launch is never forced into a shared target. A
+share target is **not** included (it needs a `share_target` manifest entry, a
+service-worker `POST /share-target` handler and a composer handoff; it is a separate
+card).
+
+### Uploads and camera
+
+The system picker remains the paperclip's `accept="*/*"` input when the Gateway takes
+arbitrary files. On coarse-pointer layouts a camera button opens a second
+`accept="image/*"` input with `capture="environment"`, because Android's chooser does
+not offer the camera reliably for `*/*`. Both paths use the same staging pipeline, so
+file names and sizes are preserved and over-limit files keep their readable,
+`role="alert"` error until removed.
+
 ## Registration
 
 The worker is registered in production builds only (`import.meta.env.PROD`).
@@ -159,6 +230,7 @@ the worker is built with `injectManifest`.
 | `server/lib/push/subscriptions.ts` | Durable subscription list (`push/subscriptions.json`), deduped by endpoint, capped at 50, pruned on 404/410 |
 | `server/lib/push/send.ts` | `sendPush(payload, options)`: the one call other server code makes |
 | `server/lib/push/payload.ts` | Payload validation and per-kind delivery defaults |
+| `server/lib/push/call-notifier.ts` | Rings subscribed PWAs for agent calls and closes the notification when the call ends |
 | `server/routes/push.ts` | `/api/push/*` routes, behind the normal `/api` auth |
 | `src/sw/push.ts` | Worker: show, click, re-subscribe |
 | `src/push/` | Client: Settings row, subscribe flow, `subscribeToPushActions`, shared contract |
@@ -268,7 +340,7 @@ carries the clicked action id (`default` for the body).
 }
 ```
 
-The app side is in `src/push/actions.ts`:
+The generic app seam is in `src/push/actions.ts`:
 
 - `subscribeToPushActions(handler)` receives the message for an open window.
 - `readCallIntentFromLocation()` / `parseCallIntent(search)` reads `?call=&action=`
@@ -277,9 +349,54 @@ The app side is in `src/push/actions.ts`:
 - `clearCallIntentFromLocation()` removes the parameters once the app has
   taken the intent, so a reload cannot answer twice.
 
-A Decline click opens the app like the others. Declining without opening the
-app (a background `fetch` from the worker) needs a call API that does not exist
-yet, so it is left to the incoming-call task.
+The incoming-call UI wires the same two routes in
+`src/features/calls/useIncomingCalls.ts`: `takeCallDeepLink()` on load and
+`subscribeToCallActionMessages()` for the worker message. Its parser accepts
+both `nerve:push-action` (what `src/sw/push.ts` posts) and the older
+`nerve:call-action` shape; a body click (`action: 'default'`) only opens the
+call, never answers it.
+
+A Decline click opens the app like the others. The call API exists and the app
+already uses it (`POST /api/calls/:id/decline`); the worker could decline in the
+background in a later change. Today it still opens the app so the call UI and
+voice setup follow one path.
+
+### Incoming agent calls
+
+`server/lib/push/call-notifier.ts` registers with the call-request store next
+to the SSE and native notifiers, so every `call_operator` request rings the
+operator's subscribed PWA:
+
+- **Ring.** `onIncomingCall` sends `kind: 'call'` with title
+  `<Agent> wants to talk`, the request reason as the body, tag `call:<id>`, URL
+  `/?call=<id>`, `data.callId`, `data.expiresAt` (the request's `ringUntil`, on
+  the server clock) and the fixed Answer / Decline actions. The push TTL is the
+  request's remaining ring window (`ringUntil - now`, at least one second).
+- **Cancel.** `onCallRequestEnded` sends `kind: 'call-cancel'` with the same
+  `tag` for every way ringing ends: answered in any client, declined,
+  cancelled, missed or expired. The store emits this hook once per request, so
+  one transition never sends two cancels. The shared tag and Topic replace a
+  still-queued ring and close a shown one, and the cancel keeps a ten-minute
+  TTL so a phone that went offline while ringing can still close the
+  notification.
+
+The notifier never rings a request that is no longer `ringing` or whose ring
+window has closed. Delivery problems do not affect the call: no subscriptions
+resolves with zero attempts, and a broken `NERVE_VAPID_*` configuration is
+logged per send instead of being thrown into the call lifecycle.
+
+**Scope.** iPhone and iPad (a Home Screen web app; iOS 16.4+) and desktop
+browsers ring through this path. Android phones ring through the native app's
+FCM channel ([ANDROID-APP.md](./ANDROID-APP.md)); the Android PWA is not the
+intended ringing client. Real-device ringing and backgrounding (iOS
+suspension, Focus / Do Not Disturb, per-browser notification permissions) still
+need operator verification.
+
+**Android with the native app.** Do not enable PWA notifications on the same
+phone yet. Web push currently fans out to every subscription, so an Android
+PWA with notifications on can ring twice — once from web push and once from
+the native app's FCM. Filtering phones that run the native app out of the web
+push call ring is a follow-up.
 
 ### Subscriptions and rotation
 
@@ -313,8 +430,10 @@ anyway and the unsubscribe can still land afterwards.
 - **Permission is requested only when the operator turns Notifications on in
   Settings → App**, never on first paint.
 - **Secure context required.** Push needs HTTPS (or `localhost`).
-- **Android (Chrome).** Works in a tab or the installed app. Android shows a
-  generic badge until a monochrome badge asset is added.
+- **Android (Chrome).** Works in a tab or the installed app. Do not enable
+  notifications in the PWA while the native app is installed; see the
+  double-ring note above. Android shows a generic badge until a monochrome
+  badge asset is added.
 - **iOS / iPadOS 16.4+.** Push exists only for a web app added to the Home
   Screen; a Safari tab reports "Add to Home Screen first" in Settings. WebKit
   revokes a subscription that receives pushes without showing a notification,

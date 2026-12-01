@@ -5,6 +5,7 @@
 import { useState, useCallback, useRef, useEffect, type SelectHTMLAttributes } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import type { CronJob } from '../hooks/useCrons';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
@@ -212,6 +213,8 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     setError('');
     onClose();
   }, [onClose]);
+  // Android hardware back closes the cron dialog; Escape/backdrop already do.
+  useBackHandler(open, handleClose);
 
   const handleDialogClick = useCallback((e: React.MouseEvent<HTMLDialogElement>) => {
     if (e.target === dialogRef.current) handleClose();
@@ -295,13 +298,16 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
   if (!open) return null;
 
   const isEdit = mode === 'edit';
+  // The dialog's box is inset by the safe areas on every side (plus a small margin), and
+  // m-auto centers the fit-content dialog inside it, so a full-height form never runs
+  // under the status bar or gesture bar. max-h is that box's height, at every breakpoint.
   return (
     <dialog
       ref={dialogRef}
       onCancel={handleClose}
       onClick={handleDialogClick}
       aria-labelledby="cron-dialog-title"
-      className="fixed inset-0 z-50 m-auto max-h-[calc(100dvh-1.067rem)] w-[min(1040px,calc(100vw-1.067rem))] overflow-y-auto rounded-md border border-border bg-popover p-0 text-foreground nerve-menu-shadow backdrop:bg-background/80 sm:max-h-[calc(100dvh-2rem)]"
+      className="fixed top-[calc(env(safe-area-inset-top,0px)+0.533rem)] right-[env(safe-area-inset-right,0px)] bottom-[calc(env(safe-area-inset-bottom,0px)+0.533rem)] left-[env(safe-area-inset-left,0px)] z-50 m-auto max-h-[calc(100dvh-1.067rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[min(1040px,calc(100vw-1.067rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)))] overflow-y-auto rounded-md border border-border bg-popover p-0 text-foreground nerve-menu-shadow backdrop:bg-background/80 sm:top-[calc(env(safe-area-inset-top,0px)+1rem)] sm:bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)] sm:max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]"
       style={{ overscrollBehavior: 'contain' }}
     >
       <form onSubmit={handleSubmit} onClick={e => e.stopPropagation()} className="flex flex-col">

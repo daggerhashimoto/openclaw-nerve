@@ -18,6 +18,11 @@ object CallState {
     var ringingId: String? = null
         private set
 
+    /** The call the service is actually ringing, even when a fallback owns [ringingId]. */
+    @Volatile
+    var currentId: String? = null
+        private set
+
     private val seen = LinkedHashSet<String>()
 
     /** Ended call ids, and whether each was missed (for a missed-call note shown later). */
@@ -47,9 +52,68 @@ object CallState {
     fun endedMissed(id: String) = ended[id] == true
 
     fun setRinging(id: String?) {
-        ringingId = id
+        synchronized(this) { ringingId = id }
+        notifyRingingChanged()
+    }
+
+    /** The service started ringing [id], or null when it has no current call. */
+    @Synchronized
+    fun setCurrent(id: String?) {
+        currentId = id
+    }
+
+    /** The service stopped ringing the call with [id], if it was the current one. */
+    @Synchronized
+    fun clearCurrent(id: String) {
+        if (currentId == id) currentId = null
+    }
+
+    /**
+     * Compare-and-set the ringing id. The restore path must not overwrite a
+     * newer fallback ring posted from the FCM thread between its check and set.
+     */
+    fun setRingingIf(expected: String?, next: String?): Boolean {
+        val applied = synchronized(this) {
+            if (ringingId == expected) {
+                ringingId = next
+                true
+            } else {
+                false
+            }
+        }
+        if (applied) notifyRingingChanged()
+        return applied
+    }
+
+    private fun notifyRingingChanged() {
         main.post { listeners.forEach { it() } }
     }
+
+    // Which call's notification is currently on the fallback path. The
+    // fallback ring can be posted from the FCM thread while the service rings
+    // another call, so cleanup must know whether 1004 is its own. The registry
+    // also holds the message so a missed fallback can name its agent and
+    // reason, and it serializes publish against claim-then-cancel.
+    private val fallbacks = FallbackRegistry()
+
+    /** Publish [message]'s fallback notification and record its owner atomically. */
+    fun publishFallback(message: CallMessage.Incoming, publish: () -> Unit) {
+        fallbacks.publish(message, publish)
+    }
+
+    /** The call that posted fallback 1004, or null when none is tracked. */
+    fun fallbackOwnerId(): String? = fallbacks.ownerId()
+
+    fun clearFallback(id: String) = fallbacks.clear(id)
+
+    /**
+     * Claim [id]'s fallback and run [cancel] under the registry lock, so a
+     * fallback published for another call cannot be cancelled in the gap.
+     */
+    fun claimFallback(id: String?, cancel: () -> Unit): FallbackRegistry.Claim =
+        fallbacks.claim(id, cancel)
+
+    fun forgetFallback(cancel: () -> Unit) = fallbacks.forget(cancel)
 
     /** Called on the main thread whenever the ringing call changes. */
     fun addListener(listener: () -> Unit) = listeners.add(listener)
@@ -67,7 +131,16 @@ object CallRouter {
             is CallMessage.Incoming -> ring(context, message)
             is CallMessage.Ended -> {
                 CallState.markEnded(message.id, message.wasMissed)
-                if (CallState.ringingId == message.id) IncomingCallService.end(context, message)
+                // A fallback can ring while the service still holds another call,
+                // and the service's own call can end while that fallback owns
+                // ringingId. Ask the pure end decision who this end belongs to.
+                val action = CallGuards.endAction(
+                    current = CallState.currentId,
+                    ringing = CallState.ringingId,
+                    ended = message.id,
+                    fallbackOwner = CallState.fallbackOwnerId(),
+                )
+                if (action != CallGuards.EndAction.IGNORE) IncomingCallService.end(context, message)
             }
         }
     }

@@ -1,14 +1,22 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { forwardRef, useImperativeHandle, type ReactNode } from 'react';
+import { StrictMode, forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import App from './App';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
 import { AGENT_HUES, resetAgentHues, shadeFor } from '@/lib/agentColors';
+import { BackNavigationProvider } from '@/pwa/BackNavigationProvider';
+import { BackNavigationContext } from '@/pwa/backNavigationContext';
+import { createBackNavigator, type BackNavigationWindow } from '@/pwa/backNavigation';
 
 type SaveResult = { ok: boolean; conflict?: boolean };
 type SaveAllResult = { ok: boolean; failedPath?: string; conflict?: boolean };
 
 const originalFetch = global.fetch;
+
+const onlineStatus = vi.hoisted(() => ({ value: true }));
+vi.mock('@/hooks/useOnlineStatus', () => ({
+  useOnlineStatus: () => onlineStatus.value,
+}));
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -53,6 +61,7 @@ const {
       { key: 'agent:bravo:main', label: 'Bravo' },
     ],
     sessionsLoading: false,
+    sessionsReady: true,
     currentSession: 'agent:alpha:main',
     setCurrentSession: vi.fn(),
     busyState: {},
@@ -325,6 +334,7 @@ vi.mock('@/components/TopBar', () => ({
         <button type="button" onClick={() => onSettings?.()}>Open settings</button>
         {extraActions}
         <button type="button" onClick={() => onViewModeChange?.('chat')}>Chat chip</button>
+        <button type="button" onClick={() => onViewModeChange?.('attention')}>Attention chip</button>
       </div>
     );
   },
@@ -480,11 +490,49 @@ vi.mock('@/features/workspace/WorkspacePanel', () => ({
   WorkspacePanel: () => null,
 }));
 
-vi.mock('@/features/kanban/KanbanPanel', () => ({
-  KanbanPanel: () => null,
-}));
+vi.mock('@/features/kanban/KanbanPanel', async () => {
+  const { KanbanHeader } = await import('@/features/kanban/KanbanHeader');
+  const linkedProposals = [{
+    id: 'p-9',
+    type: 'create' as const,
+    payload: { title: 'Linked proposal' },
+    proposedBy: 'agent:alpha',
+    proposedAt: 1,
+    status: 'pending' as const,
+    version: 1,
+  }];
+
+  return {
+    KanbanPanel: ({
+      initialTaskId,
+      initialProposalId,
+    }: {
+      initialTaskId?: string | null;
+      initialProposalId?: string | null;
+    }) => (
+      <div
+        data-testid="kanban-panel"
+        data-initial-task-id={initialTaskId ?? ''}
+        data-initial-proposal-id={initialProposalId ?? ''}
+      >
+        {initialProposalId ? (
+          <KanbanHeader
+            filters={{ q: '', priority: [], assignee: '', labels: [] }}
+            onFiltersChange={vi.fn()}
+            statusCounts={{}}
+            onCreateTask={vi.fn()}
+            proposals={linkedProposals}
+            pendingProposalCount={linkedProposals.length}
+            highlightProposalId={initialProposalId}
+          />
+        ) : null}
+      </div>
+    ),
+  };
+});
 
 beforeEach(() => {
+  onlineStatus.value = true;
   global.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
 
@@ -1534,5 +1582,258 @@ describe('App attention landing and Back to Attention', () => {
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+  });
+});
+
+describe('App entry links', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    sessionContext.currentSession = 'agent:alpha:main';
+    sessionContext.setCurrentSession.mockReset();
+    // Hidden Tasks is the hard case: an explicit task/proposal link must still show
+    // the board it names.
+    settingsContext.kanbanVisible = false;
+    mockViewport(false);
+  });
+
+  afterEach(() => {
+    settingsContext.kanbanVisible = true;
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('cold-starts a task link into the board and selects the task when no view is named', async () => {
+    window.history.replaceState(null, '', '/task/kb-123');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('kanban-panel')).toHaveAttribute('data-initial-task-id', 'kb-123');
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    // The Tasks chip stays hidden (the operator's preference), but the linked board is open.
+    expect(screen.getByTestId('topbar-show-kanban')).toHaveTextContent('false');
+    // The entry link was taken out of the address bar.
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('cold-starts a proposal link into the board inbox when no view is named', async () => {
+    window.history.replaceState(null, '', '/?proposal=p-9');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('kanban-panel')).toHaveAttribute('data-initial-proposal-id', 'p-9');
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    expect(window.location.search).toBe('');
+  });
+
+  it('cold-starts an explicit Tasks view link into the hidden board', async () => {
+    window.history.replaceState(null, '', '/?view=tasks');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('kanban-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    expect(screen.getByTestId('topbar-show-kanban')).toHaveTextContent('false');
+    expect(window.location.search).toBe('');
+  });
+
+  it('cold-starts the /tasks path route into the hidden board', async () => {
+    window.history.replaceState(null, '', '/tasks');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('kanban-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    expect(screen.getByTestId('topbar-show-kanban')).toHaveTextContent('false');
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('closes the proposal inbox on one Back and keeps the board', async () => {
+    window.history.replaceState(null, '', '/?proposal=p-9');
+    const { navigator, pressBack } = createTestBackNavigator();
+
+    render(
+      <BackNavigationContext.Provider value={navigator}>
+        <App />
+      </BackNavigationContext.Provider>,
+    );
+
+    // The KanbanPanel mock renders the real KanbanHeader for a proposal link, so the
+    // inbox really opens and really registers its back handler.
+    expect(await screen.findByText('Linked proposal')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+
+    pressBack();
+
+    expect(screen.queryByText('Linked proposal')).not.toBeInTheDocument();
+    expect(screen.getByTestId('kanban-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+  });
+
+  it('keeps a task link under StrictMode, whose effect replay sees the cleaned URL', async () => {
+    window.history.replaceState(null, '', '/task/kb-123');
+
+    render(<StrictMode><App /></StrictMode>);
+
+    expect(await screen.findByTestId('kanban-panel')).toHaveAttribute('data-initial-task-id', 'kb-123');
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('takes the link out of its history entry before a back guard is pushed above it', async () => {
+    // A saved Attention view registers a back handler as soon as App mounts.
+    localStorage.setItem('nerve:viewMode', 'attention');
+    window.history.replaceState(null, '', '/task/kb-123');
+    const isGuard = (state: unknown) => typeof state === 'object' && state !== null && '__nerveBackGuard' in state;
+
+    // The navigator is attached before App mounts, as it is behind the auth gate.
+    const Harness = ({ showApp }: { showApp: boolean }) => (
+      <BackNavigationProvider>{showApp ? <App /> : null}</BackNavigationProvider>
+    );
+    const { rerender } = render(<Harness showApp={false} />);
+    rerender(<Harness showApp />);
+
+    expect(await screen.findByTestId('kanban-panel')).toHaveAttribute('data-initial-task-id', 'kb-123');
+    expect(window.location.pathname).toBe('/');
+    // The board's back handler holds a guard entry above the entry the link arrived on.
+    expect(isGuard(window.history.state)).toBe(true);
+
+    // Back pops the guard. The entry below must not still carry the link, or back
+    // would show it again and a reload there would replay it.
+    await act(async () => {
+      const popped = new Promise<void>((resolve) => {
+        window.addEventListener('popstate', () => resolve(), { once: true });
+      });
+      window.history.back();
+      await popped;
+    });
+    expect(window.location.pathname).toBe('/');
+
+    // The board went back to Chat and the navigator dropped its guard again.
+    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+    await waitFor(() => expect(isGuard(window.history.state)).toBe(false));
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('keeps a session link pending until the gateway answers a session list', async () => {
+    window.history.replaceState(null, '', '/?session=agent%3Abravo%3Amain');
+    const sessions = sessionContext.sessions;
+    // A refresh the gateway did not answer: loading is over, the list is empty.
+    sessionContext.sessions = [];
+    sessionContext.sessionsLoading = false;
+    sessionContext.sessionsReady = false;
+    try {
+      const { rerender } = render(<App />);
+
+      expect(window.location.search).toBe('');
+      expect(sessionContext.setCurrentSession).not.toHaveBeenCalledWith('agent:bravo:main');
+
+      // A later poll lands the list, and the link still applies.
+      sessionContext.sessions = sessions;
+      sessionContext.sessionsReady = true;
+      rerender(<App />);
+
+      await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main'));
+      expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+    } finally {
+      sessionContext.sessions = sessions;
+      sessionContext.sessionsReady = true;
+    }
+  });
+});
+
+/** A synchronous in-memory history behind a real back navigator, for back-press tests. */
+function createTestBackNavigator() {
+  const entries: unknown[] = [null];
+  let index = 0;
+  const listeners = new Set<() => void>();
+  const win: BackNavigationWindow = {
+    history: {
+      get state() {
+        return entries[index] ?? null;
+      },
+      pushState(data: unknown) {
+        entries.splice(index + 1);
+        entries.push(data);
+        index += 1;
+      },
+      back() {
+        if (index === 0) return;
+        index -= 1;
+        for (const listener of listeners) listener();
+      },
+    },
+    addEventListener(type, listener) {
+      if (type === 'popstate') listeners.add(listener);
+    },
+    removeEventListener(type, listener) {
+      if (type === 'popstate') listeners.delete(listener);
+    },
+  };
+  const navigator = createBackNavigator(win);
+  navigator.attach();
+  return {
+    navigator,
+    pressBack: () => act(() => {
+      win.history.back();
+    }),
+  };
+}
+
+describe('App hardware back', () => {
+  const lastShortcuts = () => (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []) as ShortcutConfig[];
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+  });
+
+  it('returns a full-area view to Chat before closing a search hidden behind it', () => {
+    const { navigator, pressBack } = createTestBackNavigator();
+    render(
+      <BackNavigationContext.Provider value={navigator}>
+        <App />
+      </BackNavigationContext.Provider>,
+    );
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+    const idle = navigator.handlerCount();
+
+    act(() => lastShortcuts().find((shortcut) => shortcut.key === 'f')?.handler());
+    expect(navigator.handlerCount()).toBe(idle + 1);
+
+    // Search stays open in the hidden Chat pane while Attention shows.
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+    // Only the view's handler: the hidden search does not take back.
+    expect(navigator.handlerCount()).toBe(idle + 1);
+
+    pressBack();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+
+    // Search shows again with Chat, so the next back closes it.
+    expect(navigator.handlerCount()).toBe(idle + 1);
+    pressBack();
+    expect(navigator.handlerCount()).toBe(idle);
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+  });
+});
+
+describe('App connectivity banners', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(true);
+  });
+
+  it('places the offline notice below the compact two-row top bar', () => {
+    onlineStatus.value = false;
+    render(<App />);
+
+    const banner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.className).toContain('top-[calc(env(safe-area-inset-top,0px)+2.933rem)]');
+    expect(banner?.className).toContain('max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)]');
+    expect(banner?.className).toContain('max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)]');
   });
 });

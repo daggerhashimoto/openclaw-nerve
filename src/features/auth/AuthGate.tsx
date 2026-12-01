@@ -21,7 +21,7 @@ export function AuthGate() {
   if (state === 'loading') {
     // The sign with its pane off: the building before the lights come on, the mark firing while it loads
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-background" aria-busy="true" aria-label="Loading">
+      <div className="flex h-dvh w-screen items-center justify-center bg-background" aria-busy="true" aria-label="Loading">
         <span className="nerve-wordmark">
           <NerveLogo size={24} />
           <span>nerve</span>

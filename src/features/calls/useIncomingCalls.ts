@@ -115,6 +115,10 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   // Advances on every change to call state, so a slower snapshot cannot overwrite a newer one.
   const generationRef = useRef(0);
   const pendingLinkRef = useRef<CallDeepLink | null>(null);
+  // The URL deep link is read once per page load. Reading it again on a
+  // re-enable would let a link that waited through a disable act after all in
+  // browsers that refuse `replaceState` and keep it in the URL.
+  const urlLinkTakenRef = useRef(false);
   const loadedRef = useRef(false);
   // Dismissals the server confirmed (a `dismissedAt` from an event or a list).
   // A dismissal never undoes, so an older copy that arrives later (a slow
@@ -248,6 +252,9 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       const shown = incomingRef.current;
       return shown?.request.id === id && shown.request.state === 'ringing' && !shown.pending;
     });
+    // A lookup started before the hook was switched off or went away must not
+    // settle the sheet afterwards.
+    if (disposedRef.current || !enabledRef.current) return;
     if (result.status === 'found') {
       applyRequest(result.request);
     } else if (result.status === 'failed') {
@@ -323,7 +330,12 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
         const shown = incomingRef.current;
         return shown?.request.id === id && !shown.notice;
       });
-      if (result.status === 'found') applySettled(result.request);
+      // The hook can be switched off or go away while the lookup is out; its
+      // outcome must not reopen a call after that. The pending marker is still
+      // cleared below so a later load starts from a clean sheet.
+      if (result.status === 'found' && !disposedRef.current && enabledRef.current) {
+        applySettled(result.request);
+      }
       const latest = incomingRef.current;
       if (latest?.request.id === id && latest.pending) {
         const next = { ...latest, pending: null };
@@ -437,11 +449,15 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     }
   }, [act]);
 
-  // Initial load, plus a deep link this page was opened with.
+  // Initial load, plus the deep link this page was opened with. The URL link
+  // is taken once per page load, not again on every re-enable.
   useEffect(() => {
     if (!enabled) return;
-    const link = takeCallDeepLink();
-    if (link) pendingLinkRef.current = link;
+    if (!urlLinkTakenRef.current) {
+      urlLinkTakenRef.current = true;
+      const link = takeCallDeepLink();
+      if (link) pendingLinkRef.current = link;
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the initial fetch sets state only after the request resolves
     void refresh();
   }, [enabled, refresh]);
@@ -463,10 +479,14 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
     };
   }, [clearRetry]);
   // Stop retrying and drop a queued link once the hook is switched off: a link
-  // that was waiting for the first list must not act when it is switched back on.
+  // that was waiting for the first list must not act when it is switched back
+  // on. Bump the generation too: a call can change while the hook is off and
+  // its events are dropped, so a list a load started earlier is stale and must
+  // be fetched again instead of applied after re-enable.
   useEffect(() => {
     enabledRef.current = enabled;
     if (enabled) return;
+    generationRef.current += 1;
     clearRetry();
     pendingLinkRef.current = null;
   }, [enabled, clearRetry]);

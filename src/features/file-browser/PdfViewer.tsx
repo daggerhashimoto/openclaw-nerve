@@ -33,7 +33,7 @@ export function PdfViewer({ file, agentId }: PdfViewerProps) {
     );
   }
 
-  const src = `/api/files/raw?path=${encodeURIComponent(file.path)}&agentId=${encodeURIComponent(agentId)}`;
+  const src = `/api/files/raw?path=${encodeURIComponent(file.path)}&agentId=${encodeURIComponent(agentId)}&v=${file.viewerVersion ?? 0}`;
   const nav = typeof navigator === 'undefined' ? undefined : navigator;
   const userAgent = (nav?.userAgent || '').toLowerCase();
   // navigator.platform is deprecated, but the MacIntel + touchpoints check is still

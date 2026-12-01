@@ -481,7 +481,19 @@ vi.mock('@/features/workspace/WorkspacePanel', () => ({
 }));
 
 vi.mock('@/features/kanban/KanbanPanel', () => ({
-  KanbanPanel: () => null,
+  KanbanPanel: ({
+    initialTaskId,
+    initialProposalId,
+  }: {
+    initialTaskId?: string | null;
+    initialProposalId?: string | null;
+  }) => (
+    <div
+      data-testid="kanban-panel"
+      data-initial-task-id={initialTaskId ?? ''}
+      data-initial-proposal-id={initialProposalId ?? ''}
+    />
+  ),
 }));
 
 beforeEach(() => {
@@ -1534,5 +1546,46 @@ describe('App attention landing and Back to Attention', () => {
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+  });
+});
+
+describe('App entry links', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    sessionContext.currentSession = 'agent:alpha:main';
+    sessionContext.setCurrentSession.mockReset();
+    // Hidden Tasks is the hard case: an explicit task/proposal link must still show
+    // the board it names.
+    settingsContext.kanbanVisible = false;
+    mockViewport(false);
+  });
+
+  afterEach(() => {
+    settingsContext.kanbanVisible = true;
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('cold-starts a task link into the board and selects the task when no view is named', async () => {
+    window.history.replaceState(null, '', '/task/kb-123');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('kanban-panel')).toHaveAttribute('data-initial-task-id', 'kb-123');
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    // The Tasks chip stays hidden (the operator's preference), but the linked board is open.
+    expect(screen.getByTestId('topbar-show-kanban')).toHaveTextContent('false');
+    // The entry link was taken out of the address bar.
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('cold-starts a proposal link into the board inbox when no view is named', async () => {
+    window.history.replaceState(null, '', '/?proposal=p-9');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('kanban-panel')).toHaveAttribute('data-initial-proposal-id', 'p-9');
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    expect(window.location.search).toBe('');
   });
 });

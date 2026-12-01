@@ -130,6 +130,75 @@ and the app loads from the network.
 network error and its existing disconnected state, rather than fabricated
 data.
 
+## Android standalone behavior
+
+The manifest, icons and `theme-color` from the original PWA work are unchanged. The
+Android standalone pass adds the behaviors an installed window needs beyond a Chrome
+tab. The manual acceptance pass is in
+[ANDROID-PWA-CHECKLIST.md](./ANDROID-PWA-CHECKLIST.md).
+
+### Viewport, safe areas and the keyboard
+
+`index.html` uses
+`viewport-fit=cover, interactive-widget=resizes-content`. The shell, login/loading/error
+screens and dialogs use `100dvh` instead of `100vh`. The shell pads the four
+`env(safe-area-inset-*)` edges for the top bar, composer and status bar; fixed drawers,
+dialogs, the lightbox, the command palette and the voice-call overlay pad their own
+edges because they sit outside that padding. `interactive-widget=resizes-content` makes
+Android shrink the layout viewport when the soft keyboard opens, so the composer stays
+visible; the slash menu and dialog maxima use `dvh` so they still fit.
+
+### Hardware back
+
+`src/pwa/backNavigation.ts` keeps exactly one history guard while a nested surface is
+registered. Back pops the guard, closes the top handler, and puts the guard back while
+more surfaces remain. At the root no guard exists, so back leaves the PWA normally.
+
+`useBackHandler` is used by Settings, the task drawer, the compact file drawer, top-bar
+panels, the command palette, the search bar and the confirmation dialogs. Radix
+`DialogContent` registers itself once, so every Radix dialog (including the image
+lightbox) participates without per-dialog wiring. App views then go back to Chat before
+the app can exit.
+
+### Connectivity and failed sends
+
+`useOnlineStatus` watches `online`/`offline`. While the browser is offline the app shows
+**Offline. The gateway is unreachable and messages will not send.** and the composer
+refuses to send without clearing the draft or its attachments. There is no offline
+queue: a message is either accepted by the Gateway or marked **Not sent** (with a
+`Send error:` line giving the reason). Once the browser is online again the gateway's
+existing reconnecting banner carries the reconnect state.
+
+### Entry links
+
+The app accepts one navigation link after the auth gate mounts it:
+
+| Target | Query | Path |
+|--------|-------|------|
+| Attention | `/?view=attention` | `/attention` |
+| Chat | `/?view=chat` | `/chat` |
+| Tasks | `/?view=tasks` | `/tasks` |
+| Session | `/?session=<sessionKey>` | `/session/<sessionKey>` |
+| Task | `/?task=<taskId>` | `/task/<taskId>` |
+| Proposal | `/?proposal=<proposalId>` | (query only) |
+
+The link is read once and removed with `replaceState`; unrelated query parameters (the
+call deep link's `call`/`action`) are preserved. A session link waits for the session
+list, then switches; a task/proposal link opens the board drawer. The manifest
+`start_url` remains `/`, so a normal launch is never forced into a shared target. A
+share target is **not** included (it needs a `share_target` manifest entry, a
+service-worker `POST /share-target` handler and a composer handoff; it is a separate
+card).
+
+### Uploads and camera
+
+The system picker remains the paperclip's `accept="*/*"` input when the Gateway takes
+arbitrary files. On coarse-pointer layouts a camera button opens a second
+`accept="image/*"` input with `capture="environment"`, because Android's chooser does
+not offer the camera reliably for `*/*`. Both paths use the same staging pipeline, so
+file names and sizes are preserved and over-limit files keep their readable,
+`role="alert"` error until removed.
+
 ## Registration
 
 The worker is registered in production builds only (`import.meta.env.PROD`).

@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render() {
     if (this.state.hasError) {
       return (
-        <div className="h-screen flex flex-col items-center justify-center bg-background text-foreground p-8">
+        <div className="flex h-dvh flex-col items-center justify-center bg-background p-8 text-foreground">
           <h1 className="mb-3 text-[1.2rem] font-semibold text-foreground">Something went wrong</h1>
           <pre className="mb-4 max-w-lg overflow-auto rounded-[3px] border border-border bg-card p-3 font-mono text-[0.8rem] text-muted-foreground">
             {this.state.error?.message}

@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import { Download, ExternalLink, X } from 'lucide-react';
 import { Dialog, DialogPortal, DialogOverlay } from '@/components/ui/dialog';
 import { Dialog as DialogPrimitive } from 'radix-ui';
+import { useBackHandler } from '@/hooks/useBackHandler';
 
 interface ImageLightboxProps {
   src: string;
@@ -22,6 +23,8 @@ export function ImageLightbox({ src, alt = 'Image', thumbnailClassName }: ImageL
   const [open, setOpen] = useState(false);
   // The source that failed, so a new source gets a fresh try.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  // Android hardware back closes the lightbox instead of leaving the installed app.
+  useBackHandler(open, () => setOpen(false));
 
   const handleDownload = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -78,7 +81,7 @@ export function ImageLightbox({ src, alt = 'Image', thumbnailClassName }: ImageL
       <DialogPortal>
         <DialogOverlay className="bg-black/80" />
         <DialogPrimitive.Content
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 outline-none"
+          className="fixed inset-0 z-50 flex items-center justify-center px-[max(1rem,env(safe-area-inset-left,0px))] pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] outline-none"
           onClick={() => setOpen(false)}
         >
           <DialogPrimitive.Title className="sr-only">{alt}</DialogPrimitive.Title>
@@ -86,7 +89,7 @@ export function ImageLightbox({ src, alt = 'Image', thumbnailClassName }: ImageL
           <img
             src={src}
             alt={alt}
-            className="max-w-[90vw] max-h-[85vh] rounded-[3px] object-contain nerve-menu-shadow"
+            className="max-h-[85dvh] max-w-[90vw] rounded-[3px] object-contain nerve-menu-shadow"
             onClick={(e) => e.stopPropagation()}
           />
           {/* Top-right action buttons */}

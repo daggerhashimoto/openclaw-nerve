@@ -1,0 +1,154 @@
+/**
+ * Android hardware back for a single-page app.
+ *
+ * A nested surface (drawer, dialog, lightbox, panel) registers a handler while it is
+ * open. The navigator keeps one history guard entry alive while any handler is
+ * registered: back pops that guard, the top handler closes its surface, and the guard
+ * is put back for the next press. At the root no guard is kept, so back leaves the
+ * PWA normally instead of being swallowed.
+ *
+ * Handlers are ordered by priority and then by registration order (the newest wins),
+ * so a dialog opened from a drawer closes before the drawer.
+ */
+
+/** The key the guard entry carries in `history.state`. */
+export const BACK_GUARD_STATE_KEY = '__nerveBackGuard';
+
+export type BackHandler = () => void;
+
+/** The little bit of `window` this module needs; tests pass a fake. */
+export interface BackNavigationWindow {
+  history: {
+    readonly state: unknown;
+    pushState(data: unknown, unused: string, url?: string | null): void;
+    back(): void;
+  };
+  addEventListener(type: 'popstate', listener: () => void): void;
+  removeEventListener(type: 'popstate', listener: () => void): void;
+}
+
+export interface BackNavigator {
+  /** Start listening for popstate. Idempotent. */
+  attach(): void;
+  /** Stop listening. Active handlers are left registered. */
+  detach(): void;
+  /**
+   * Register a surface while it is open. Returns an unregister function; call it when
+   * the surface closes by any means (button, Escape, backdrop, programmatic close).
+   */
+  register(onBack: BackHandler, priority?: number): () => void;
+  /** Number of active handlers. Exposed for tests. */
+  handlerCount(): number;
+}
+
+interface Entry {
+  id: number;
+  order: number;
+  priority: number;
+  onBack: BackHandler;
+}
+
+interface NavState {
+  [BACK_GUARD_STATE_KEY]?: number;
+}
+
+/** Overlay surfaces close before an app view changes. */
+export const BACK_PRIORITY_OVERLAY = 40;
+/** An app view (Attention, Tasks) yields to Chat. */
+export const BACK_PRIORITY_VIEW = 20;
+/** A temporary return path such as "Back to Attention". */
+export const BACK_PRIORITY_RETURN = 25;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+export function createBackNavigator(win: BackNavigationWindow): BackNavigator {
+  let entries: Entry[] = [];
+  let sequence = 0;
+  let orderSequence = 0;
+  let guardToken = 0;
+  let guardActive = false;
+  let suppressPops = 0;
+  let attached = false;
+
+  const onPopState = () => {
+    if (suppressPops > 0) {
+      suppressPops -= 1;
+      return;
+    }
+
+    // The guard entry has just been consumed.
+    guardActive = false;
+
+    const top = entries.reduce<Entry | null>((best, entry) => {
+      if (!best) return entry;
+      if (entry.priority !== best.priority) return entry.priority > best.priority ? entry : best;
+      return entry.order > best.order ? entry : best;
+    }, null);
+
+    // No surface: the app is at its root, so let the browser leave.
+    if (!top) return;
+
+    try {
+      top.onBack();
+    } finally {
+      // onBack usually closes the surface, but React removes it on the next commit.
+      // Keep the guard while any handler is still registered; the last handler's
+      // unregister removes it again.
+      if (entries.length > 0) ensureGuard();
+    }
+  };
+
+  function ensureGuard() {
+    if (guardActive) return;
+    const current = isRecord(win.history.state) ? win.history.state : {};
+    const next: NavState = { ...current, [BACK_GUARD_STATE_KEY]: ++guardToken };
+    win.history.pushState(next, '');
+    guardActive = true;
+  }
+
+  function removeGuard() {
+    if (!guardActive) return;
+    guardActive = false;
+    suppressPops += 1;
+    win.history.back();
+  }
+
+  function register(onBack: BackHandler, priority = BACK_PRIORITY_OVERLAY): () => void {
+    const entry: Entry = { id: ++sequence, order: ++orderSequence, priority, onBack };
+    entries = [...entries, entry];
+    if (attached) ensureGuard();
+
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      entries = entries.filter((candidate) => candidate.id !== entry.id);
+      if (attached && entries.length === 0) removeGuard();
+    };
+  }
+
+  return {
+    attach() {
+      if (attached) return;
+      attached = true;
+      win.addEventListener('popstate', onPopState);
+      // Child effects register before the provider's effect runs; give those handlers
+      // their guard now that popstate is being watched.
+      if (entries.length > 0) ensureGuard();
+    },
+    detach() {
+      if (!attached) return;
+      attached = false;
+      win.removeEventListener('popstate', onPopState);
+      // Do not leave a guard behind for the next page or a signed-out login screen.
+      if (guardActive) {
+        guardActive = false;
+        win.history.back();
+      }
+    },
+    register,
+    handlerCount: () => entries.length,
+  };
+}

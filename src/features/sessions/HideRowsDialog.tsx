@@ -110,7 +110,7 @@ export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, on
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-1.067rem)] overflow-y-auto overscroll-contain sm:max-w-md">
+      <DialogContent className="max-h-[calc(100dvh-1.067rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] overflow-y-auto overscroll-contain sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="text-[1.067rem] font-semibold text-foreground">Hide in Agents</DialogTitle>
           <DialogDescription className="text-[0.867rem] leading-relaxed text-muted-foreground">

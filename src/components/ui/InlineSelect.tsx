@@ -1,5 +1,6 @@
 import { useState, useEffect, useId, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -165,6 +166,8 @@ export function InlineSelect({
     setHighlightedIndex(-1);
     setOpen(false);
   }, []);
+  // Android hardware back closes an open model/effort menu before it changes the view.
+  useBackHandler(open && !disabled, close);
 
   const selectOption = useCallback((next: string) => {
     onChange(next);

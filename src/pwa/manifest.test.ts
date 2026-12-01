@@ -79,6 +79,11 @@ describe('install surface in index.html', () => {
     expect(html).toMatch(/<meta name="theme-color" content="#111318">/);
   });
 
+  it('opts into safe-area insets and keyboard-resizing layout', () => {
+    expect(html).toContain('viewport-fit=cover');
+    expect(html).toContain('interactive-widget=resizes-content');
+  });
+
   it('does not pre-register a service worker inline (registration is prod-only JS)', () => {
     expect(html).not.toContain("serviceWorker.register");
     expect(html).not.toContain('navigator.serviceWorker');

@@ -27,6 +27,8 @@ Start here for setup, operations and contributor guidance.
 - [Agent markers](./AGENT-MARKERS.md): TTS, chart and kanban markers in agent replies
 - [Security](./SECURITY.md): threat model and hardening
 - [Troubleshooting](./TROUBLESHOOTING.md): common failures and fixes
+- [PWA](./PWA.md): install, service worker, offline policy and Android standalone behavior
+- [Android PWA checklist](./ANDROID-PWA-CHECKLIST.md): physical-device acceptance pass
 
 ## Contributors
 

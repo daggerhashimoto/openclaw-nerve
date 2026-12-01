@@ -277,7 +277,8 @@ Compares the running version with the newest published one. The newest version c
   "latest": "1.6.0",
   "source": "release",
   "updateAvailable": true,
-  "projectDir": "/path/to/nerve"
+  "projectDir": "/path/to/nerve",
+  "sudoRestartUnit": null
 }
 ```
 
@@ -288,6 +289,7 @@ Compares the running version with the newest published one. The newest version c
 | `source` | `"release" \| "tag" \| null` | Where `latest` came from |
 | `updateAvailable` | `boolean` | `true` when `latest` is a higher semver than `current` |
 | `projectDir` | `string` | Absolute path of the Nerve install directory |
+| `sudoRestartUnit` | `string \| null` | The systemd system unit Nerve runs under (read from `/proc/self/cgroup`) when it runs as a user other than root, otherwise `null`. Only root restarts a system unit, so the Update dialog then shows `npm run update -- --yes --no-restart && sudo systemctl restart <unit>`. |
 | `error` | `string` | Only present when the lookup failed: `"Could not fetch release or semver tags"` (status is still 200) |
 
 ---

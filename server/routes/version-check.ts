@@ -26,6 +26,27 @@ const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 let cache: VersionCache | null = null;
 const projectDir = resolve(__dirname, '../..');
 
+/**
+ * The systemd system unit Nerve runs under, read from its cgroup, when it runs
+ * as a user other than root. Only root restarts a system unit, so the Update
+ * dialog then hands out a command that restarts it with sudo.
+ */
+export function sudoRestartUnitFromCgroup(cgroup: string, uid: number | undefined): string | null {
+  if (uid === undefined || uid === 0) return null;
+  const match = /^[^:\n]*:[^:\n]*:\/system\.slice\/(?:[^\n]*\/)?([^/\n]+\.service)$/m.exec(cgroup);
+  return match?.[1] ?? null;
+}
+
+function readSudoRestartUnit(): string | null {
+  try {
+    return sudoRestartUnitFromCgroup(readFileSync('/proc/self/cgroup', 'utf-8'), process.getuid?.());
+  } catch {
+    return null; // not Linux
+  }
+}
+
+const sudoRestartUnit = readSudoRestartUnit();
+
 const app = new Hono();
 
 app.get('/api/version/check', rateLimitGeneral, async (c) => {
@@ -39,6 +60,7 @@ app.get('/api/version/check', rateLimitGeneral, async (c) => {
       source: cache.source,
       updateAvailable: compareSemver(cache.latest, pkg.version) > 0,
       projectDir,
+      sudoRestartUnit,
     });
   }
 
@@ -51,6 +73,7 @@ app.get('/api/version/check', rateLimitGeneral, async (c) => {
       updateAvailable: false,
       error: 'Could not fetch release or semver tags',
       projectDir,
+      sudoRestartUnit,
     });
   }
 
@@ -66,6 +89,7 @@ app.get('/api/version/check', rateLimitGeneral, async (c) => {
     source: latest.source,
     updateAvailable: compareSemver(latest.version, pkg.version) > 0,
     projectDir,
+    sudoRestartUnit,
   });
 });
 

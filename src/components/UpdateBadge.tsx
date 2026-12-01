@@ -13,6 +13,8 @@ interface VersionCheck {
   latest: string | null;
   updateAvailable: boolean;
   projectDir?: string | null;
+  /** The systemd system unit Nerve runs under as a user other than root. */
+  sudoRestartUnit?: string | null;
 }
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
@@ -50,9 +52,16 @@ export function UpdateBadge() {
   if (!versionInfo?.updateAvailable || !versionInfo.latest || !versionInfo.projectDir) return null;
 
   const quotedProjectDir = shellQuote(versionInfo.projectDir);
-  const updateCommand = `cd ${quotedProjectDir} && npm run update -- --yes`;
-  const dryRunCommand = `cd ${quotedProjectDir} && npm run update -- --dry-run`;
-  const pinVersionCommand = `cd ${quotedProjectDir} && npm run update -- --version v${versionInfo.latest} --yes`;
+  // Only root restarts a system unit, and the updater cannot enter a sudo
+  // password, so it skips the restart and sudo restarts Nerve after it.
+  const unit = versionInfo.sudoRestartUnit;
+  const noRestart = unit ? ' --no-restart' : '';
+  const sudoRestart = unit
+    ? ` && sudo systemctl restart ${/^[\w.@:-]+$/.test(unit) ? unit : shellQuote(unit)}`
+    : '';
+  const updateCommand = `cd ${quotedProjectDir} && npm run update -- --yes${noRestart}${sudoRestart}`;
+  const dryRunCommand = `cd ${quotedProjectDir} && npm run update -- --dry-run${noRestart}`;
+  const pinVersionCommand = `cd ${quotedProjectDir} && npm run update -- --version v${versionInfo.latest} --yes${noRestart}${sudoRestart}`;
   const docsCommand = `cd ${quotedProjectDir} && cat docs/UPDATING.md`;
 
   return (
@@ -92,8 +101,20 @@ export function UpdateBadge() {
               </pre>
             </div>
             <div className="space-y-1 text-[0.8rem] text-muted-foreground">
-              <p>This will fetch the latest release, rebuild, restart, and verify health.</p>
-              <p>If the build, restart or health check fails, Nerve rolls back to your current version.</p>
+              {unit ? (
+                <>
+                  <p>
+                    This will fetch the latest release and rebuild. Nerve runs as a system service, so sudo
+                    restarts it afterwards and may ask for your password.
+                  </p>
+                  <p>If the build fails, Nerve rolls back to your current version and skips the restart.</p>
+                </>
+              ) : (
+                <>
+                  <p>This will fetch the latest release, rebuild, restart, and verify health.</p>
+                  <p>If the build, restart or health check fails, Nerve rolls back to your current version.</p>
+                </>
+              )}
             </div>
             <div>
               <p className="mb-1 text-[0.8rem] text-muted-foreground">Other options:</p>

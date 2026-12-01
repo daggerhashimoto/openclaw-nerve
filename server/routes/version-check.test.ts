@@ -12,10 +12,22 @@ describe('GET /api/version/check', () => {
   });
 
   afterEach(() => {
+    vi.doUnmock('node:fs');
     vi.restoreAllMocks();
   });
 
-  async function buildApp() {
+  async function buildApp({ cgroup }: { cgroup?: string } = {}) {
+    if (cgroup !== undefined) {
+      vi.doMock('node:fs', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('node:fs')>();
+        const readFileSync = ((path: unknown, ...rest: unknown[]) =>
+          path === '/proc/self/cgroup'
+            ? cgroup
+            : (actual.readFileSync as (...args: unknown[]) => unknown)(path, ...rest)) as typeof actual.readFileSync;
+        return { ...actual, readFileSync, default: { ...actual, readFileSync } };
+      });
+    }
+
     vi.doMock('../middleware/rate-limit.js', () => ({
       rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
     }));
@@ -47,5 +59,51 @@ describe('GET /api/version/check', () => {
     expect(json.latest).toBe('9.9.9');
     expect(json.updateAvailable).toBe(true);
     expect(json.projectDir).toBe(TEST_REPO_ROOT);
+  });
+
+  describe('sudoRestartUnit', () => {
+    it('names the system unit when Nerve runs under one as a user other than root', async () => {
+      vi.spyOn(process, 'getuid').mockReturnValue(1000);
+      const app = await buildApp({ cgroup: '0::/system.slice/nerve.service\n' });
+
+      const json = await (await app.request('/api/version/check')).json() as { sudoRestartUnit: string | null };
+
+      expect(json.sudoRestartUnit).toBe('nerve.service');
+    });
+
+    it('is null when Nerve runs as root, which restarts the unit without sudo', async () => {
+      vi.spyOn(process, 'getuid').mockReturnValue(0);
+      const app = await buildApp({ cgroup: '0::/system.slice/nerve.service\n' });
+
+      const json = await (await app.request('/api/version/check')).json() as { sudoRestartUnit: string | null };
+
+      expect(json.sudoRestartUnit).toBeNull();
+    });
+  });
+});
+
+describe('sudoRestartUnitFromCgroup', () => {
+  it('reads the unit from a cgroup v2 or v1 system slice', async () => {
+    const { sudoRestartUnitFromCgroup } = await import('./version-check.js');
+
+    expect(sudoRestartUnitFromCgroup('0::/system.slice/nerve.service\n', 1000)).toBe('nerve.service');
+    expect(sudoRestartUnitFromCgroup(
+      '12:pids:/system.slice/nerve.service\n1:name=systemd:/system.slice/nerve.service\n',
+      1000,
+    )).toBe('nerve.service');
+  });
+
+  it('is null for a user unit, a login session, a container, root and non-Linux hosts', async () => {
+    const { sudoRestartUnitFromCgroup } = await import('./version-check.js');
+
+    expect(sudoRestartUnitFromCgroup(
+      '0::/user.slice/user-1000.slice/user@1000.service/app.slice/nerve.service\n',
+      1000,
+    )).toBeNull();
+    expect(sudoRestartUnitFromCgroup('0::/user.slice/user-1000.slice/session-3.scope\n', 1000)).toBeNull();
+    expect(sudoRestartUnitFromCgroup('0::/\n', 1000)).toBeNull();
+    expect(sudoRestartUnitFromCgroup('0::/system.slice/nerve.service\n', 0)).toBeNull();
+    expect(sudoRestartUnitFromCgroup('', 501)).toBeNull();
+    expect(sudoRestartUnitFromCgroup('0::/system.slice/nerve.service\n', undefined)).toBeNull();
   });
 });

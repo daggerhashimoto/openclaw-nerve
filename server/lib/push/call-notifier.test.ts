@@ -190,6 +190,54 @@ describe('createWebPushCallNotifier', () => {
     expect(warn.mock.calls[0][0]).toContain('call ring');
   });
 
+  it('logs the devices a ring or cancel could not reach', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const failing: SendPushResult = {
+      attempted: 3,
+      delivered: 1,
+      pruned: 0,
+      failed: 2,
+      failures: [
+        { host: 'fcm.googleapis.com', statusCode: 500, message: 'Received unexpected response code' },
+        { host: 'updates.push.services.mozilla.com', message: 'socket hang up' },
+      ],
+    };
+    const send = vi.fn(async () => failing) as unknown as Mock<SendPush>;
+    const created = createWebPushCallNotifier({
+      send,
+      resolveAgentName: async () => 'Linus',
+      now: () => NOW,
+    });
+
+    await expect(created.onIncomingCall?.(request())).resolves.toBeUndefined();
+    await expect(created.onCallRequestEnded?.(request({ state: 'missed' }))).resolves.toBeUndefined();
+
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0][0]).toBe('[push] Could not deliver the call ring to 2 of 3 subscriptions:');
+    expect(warn.mock.calls[0][1]).toBe(
+      'fcm.googleapis.com: Received unexpected response code; updates.push.services.mozilla.com: socket hang up',
+    );
+    expect(warn.mock.calls[1][0]).toContain('call cancel');
+  });
+
+  it('stays quiet when every subscription was reached or none exist', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const delivered: SendPushResult = { ...EMPTY_RESULT, attempted: 2, delivered: 2 };
+    const send = vi.fn()
+      .mockResolvedValueOnce(delivered)
+      .mockResolvedValueOnce(EMPTY_RESULT) as unknown as Mock<SendPush>;
+    const created = createWebPushCallNotifier({
+      send,
+      resolveAgentName: async () => 'Linus',
+      now: () => NOW,
+    });
+
+    await created.onIncomingCall?.(request());
+    await created.onCallRequestEnded?.(request({ state: 'answered' }));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('registers the notifier and returns its unregister function', () => {
     const unregister = vi.fn();
     const addNotifier = vi.fn(() => unregister);

@@ -455,6 +455,24 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     lastScrollTop.current = el.scrollTop;
   }, [messages, autoScroll]);
 
+  // The operator sends a message from this tab: it answers what is on screen, so the view goes to the end
+  // with it, wherever they were reading, as the scroll to bottom button does. Their own message is not unread.
+  useLayoutEffect(() => {
+    const newest = messages[messages.length - 1];
+    if (newest?.role !== 'user' || !newest.tempId || rowKeyOf(newest) === prevNewestKey.current) return;
+    followingRef.current = true;
+    setAutoScroll(true);
+    setUnreadCount(0);
+    anchorRef.current = null;
+    // The unread count below then finds nothing new
+    prevMessageCount.current = messages.length;
+    prevNewestKey.current = rowKeyOf(newest);
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTop.current = el.scrollTop;
+  }, [messages]);
+
   // A room opens at its latest message, wherever the last room was scrolled to: a
   // room shown from what was kept of it replaces the rows without emptying the view
   // first, so nothing else brings the view back down.

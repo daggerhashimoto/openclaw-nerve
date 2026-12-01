@@ -47,36 +47,76 @@ object CallState {
     fun endedMissed(id: String) = ended[id] == true
 
     fun setRinging(id: String?) {
-        ringingId = id
+        synchronized(this) { ringingId = id }
+        notifyRingingChanged()
+    }
+
+    /**
+     * Compare-and-set the ringing id. The restore path must not overwrite a
+     * newer fallback ring posted from the FCM thread between its check and set.
+     */
+    fun setRingingIf(expected: String?, next: String?): Boolean {
+        val applied = synchronized(this) {
+            if (ringingId == expected) {
+                ringingId = next
+                true
+            } else {
+                false
+            }
+        }
+        if (applied) notifyRingingChanged()
+        return applied
+    }
+
+    private fun notifyRingingChanged() {
         main.post { listeners.forEach { it() } }
     }
 
     // Which call's notification is currently on the fallback path. The
     // fallback ring can be posted from the FCM thread while the service rings
-    // another call, so cleanup must know whether 1004 is its own.
+    // another call, so cleanup must know whether 1004 is its own. The message
+    // is kept so a missed fallback can name its agent and reason.
     private var fallbackOwner: String? = null
+    private var fallbackMessage: CallMessage.Incoming? = null
+
+    /** What a fallback claim did and, when it was ours, the call it described. */
+    data class FallbackClaim(val granted: Boolean, val message: CallMessage.Incoming?)
 
     @Synchronized
-    fun setFallback(id: String) {
-        fallbackOwner = id
+    fun setFallback(message: CallMessage.Incoming) {
+        fallbackOwner = message.id
+        fallbackMessage = message
     }
+
+    /** The call that posted fallback 1004, or null when none is tracked. */
+    @Synchronized
+    fun fallbackOwnerId(): String? = fallbackOwner
 
     @Synchronized
     fun clearFallback(id: String) {
-        if (CallGuards.fallbackBelongsTo(fallbackOwner, id)) fallbackOwner = null
+        if (CallGuards.fallbackBelongsTo(fallbackOwner, id)) {
+            fallbackOwner = null
+            fallbackMessage = null
+        }
     }
 
-    /** Claim [id]'s fallback notification for cleanup; false when another call owns it. */
+    /**
+     * Claim [id]'s fallback for cleanup. A fallback owned by another call is
+     * never taken; an untracked fallback is free to cancel.
+     */
     @Synchronized
-    fun takeFallback(id: String): Boolean {
-        if (!CallGuards.fallbackBelongsTo(fallbackOwner, id)) return false
+    fun takeFallback(id: String?): FallbackClaim {
+        if (!CallGuards.claimsFallback(fallbackOwner, id)) return FallbackClaim(granted = false, message = null)
+        val message = fallbackMessage
         fallbackOwner = null
-        return true
+        fallbackMessage = null
+        return FallbackClaim(granted = true, message = message)
     }
 
     @Synchronized
     fun forgetFallback() {
         fallbackOwner = null
+        fallbackMessage = null
     }
 
     /** Called on the main thread whenever the ringing call changes. */
@@ -95,7 +135,12 @@ object CallRouter {
             is CallMessage.Incoming -> ring(context, message)
             is CallMessage.Ended -> {
                 CallState.markEnded(message.id, message.wasMissed)
-                if (CallState.ringingId == message.id) IncomingCallService.end(context, message)
+                // A fallback can ring while the service still holds another call.
+                // The service decides whether to finish its own call or cancel
+                // only the ended fallback.
+                if (CallState.ringingId == message.id || CallState.fallbackOwnerId() == message.id) {
+                    IncomingCallService.end(context, message)
+                }
             }
         }
     }

@@ -108,8 +108,9 @@ object PushRegistrar {
             // the last accepted attempt's window must not hold back the automatic
             // retry after login. Any other answer accepted the session, and
             // automatic attempts wait from here.
-            prefs.lastRegistrationAttempt = RegistrationRules.lastAttemptAfter(res.code, System.currentTimeMillis())
-            if (RegistrationRules.needsSignIn(res.code)) return@async report(prefs, STATUS_NOT_SIGNED_IN, done)
+            val attempt = RegistrationRules.attemptAfter(res.code, System.currentTimeMillis())
+            prefs.lastRegistrationAttempt = attempt.stamp
+            if (attempt.needsSignIn) return@async report(prefs, STATUS_NOT_SIGNED_IN, done)
             val body = res.body
             when {
                 res.code == 404 -> report(prefs, "This Nerve has no native call support yet. Update Nerve.", done)

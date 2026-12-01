@@ -74,50 +74,198 @@ class CallGuardsTest {
     }
 
     @Test
-    fun aRestoredCallThatEndsInTheGapIsNotLeftRinging() {
-        val ended = mutableSetOf("call_bbbbbbbb")
-        // B ended before it could ring, so A is chosen to ring again.
-        val restore = CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_aaaaaaaa", "call_aaaaaaaa", ended::contains)
-        assertEquals("call_aaaaaaaa", restore)
-        // A's call-ended lands on the FCM thread after that check but before
-        // the restore: it sees B ringing and stops nothing.
-        ended += "call_aaaaaaaa"
-        assertTrue(CallGuards.restoredCallEnded(restore, ended::contains))
+    fun aRestoredServiceCallIsReappliedUnlessItEndedInTheGap() {
+        val skipped = "call_bbbbbbbb"
+        val service = "call_aaaaaaaa"
+        val outcome = CallGuards.skipOutcome(
+            skipped = skipped,
+            previous = service,
+            before = service,
+            ringingNow = skipped,
+            hasEnded = { it == skipped },
+        )
+        assertTrue(outcome.applyRinging)
+        assertEquals(service, outcome.ringing)
+        assertFalse(outcome.restoredEnded)
+        assertNull(outcome.claimFallback)
+        assertFalse(outcome.finishPrevious)
+
+        // A's call-ended lands after ringingAfterSkip chose it but before the restore recheck.
+        var checks = 0
+        val serviceEndsInGap = { id: String ->
+            when (id) {
+                skipped -> true
+                service -> { checks += 1; checks > 1 }
+                else -> false
+            }
+        }
+        val raced = CallGuards.skipOutcome(skipped, service, service, skipped, serviceEndsInGap)
+        assertEquals(service, raced.ringing)
+        assertTrue(raced.restoredEnded)
+        assertTrue(raced.finishPrevious)
+        assertNull(raced.claimFallback)
     }
 
     @Test
-    fun aRestoredFallbackCallThatEndsInTheGapIsDroppedToo() {
-        val ended = mutableSetOf("call_bbbbbbbb")
-        // X rings through the fallback notification; B, a service ring, is skipped.
-        val restore = CallGuards.ringingAfterSkip("call_bbbbbbbb", null, "call_xxxxxxxx", ended::contains)
-        assertEquals("call_xxxxxxxx", restore)
-        ended += "call_xxxxxxxx"
-        assertTrue(CallGuards.restoredCallEnded(restore, ended::contains))
+    fun aRestoredFallbackThatEndedInTheGapIsClaimedAndStillReportsMissed() {
+        val skipped = "call_bbbbbbbb"
+        val fallback = "call_xxxxxxxx"
+        var checks = 0
+        val endsInGap = { id: String ->
+            when (id) {
+                skipped -> true
+                fallback -> { checks += 1; checks > 1 }
+                else -> false
+            }
+        }
+        val outcome = CallGuards.skipOutcome(skipped, previous = null, before = fallback, ringingNow = skipped, hasEnded = endsInGap)
+        assertEquals(fallback, outcome.ringing)
+        assertTrue(outcome.restoredEnded)
+        assertEquals(fallback, outcome.claimFallback)
+        assertTrue(outcome.stopService)
+        // The fallback notification is cancelled early; its note must still be shown.
+        assertTrue(CallGuards.shouldShowMissed(missed = true, isTest = false))
     }
 
     @Test
-    fun aRestoredCallThatStillRingsIsLeftAlone() {
-        val ended = setOf("call_bbbbbbbb")
-        val restore = CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_aaaaaaaa", "call_aaaaaaaa", ended::contains)
-        assertFalse(CallGuards.restoredCallEnded(restore, ended::contains))
-        // Nothing was restored: nothing can have ended in the gap.
-        assertFalse(CallGuards.restoredCallEnded(null, ended::contains))
+    fun aRestoredFallbackThatStillRingsIsLeftAlone() {
+        val outcome = CallGuards.skipOutcome(
+            skipped = "call_bbbbbbbb",
+            previous = null,
+            before = "call_xxxxxxxx",
+            ringingNow = "call_bbbbbbbb",
+            hasEnded = { it == "call_bbbbbbbb" },
+        )
+        assertEquals("call_xxxxxxxx", outcome.ringing)
+        assertFalse(outcome.restoredEnded)
+        assertNull(outcome.claimFallback)
+        assertTrue(outcome.stopService)
+    }
+
+    @Test
+    fun aNewerFallbackRingTookTheIdSoTheRestoreIsNotApplied() {
+        val outcome = CallGuards.skipOutcome(
+            skipped = "call_bbbbbbbb",
+            previous = "call_aaaaaaaa",
+            before = "call_xxxxxxxx",
+            ringingNow = "call_cccccccc",
+            hasEnded = { it == "call_bbbbbbbb" || it == "call_aaaaaaaa" },
+        )
+        assertFalse(outcome.applyRinging)
+        assertEquals("call_xxxxxxxx", outcome.ringing)
+        assertTrue(outcome.finishPrevious)
+        assertNull(outcome.claimFallback)
+    }
+
+    @Test
+    fun bothCandidatesEndedSoNothingIsBroughtBack() {
+        val outcome = CallGuards.skipOutcome(
+            skipped = "call_bbbbbbbb",
+            previous = "call_aaaaaaaa",
+            before = "call_xxxxxxxx",
+            ringingNow = "call_bbbbbbbb",
+            hasEnded = { it in setOf("call_bbbbbbbb", "call_aaaaaaaa", "call_xxxxxxxx") },
+        )
+        assertNull(outcome.ringing)
+        assertTrue(outcome.finishPrevious)
+        assertNull(outcome.claimFallback)
+    }
+
+    @Test
+    fun aRestoredFallbackOwnedByAnotherCallIsNotClaimed() {
+        val skipped = "call_bbbbbbbb"
+        val fallback = "call_xxxxxxxx"
+        var checks = 0
+        val endsInGap = { id: String ->
+            when (id) {
+                skipped -> true
+                fallback -> { checks += 1; checks > 1 }
+                else -> false
+            }
+        }
+        val outcome = CallGuards.skipOutcome(
+            skipped = skipped,
+            previous = null,
+            before = fallback,
+            ringingNow = skipped,
+            hasEnded = endsInGap,
+        )
+        // The restore is still selected, but 1004 now belongs to another call.
+        assertEquals(fallback, outcome.claimFallback)
+        assertFalse(CallGuards.claimsFallback(owner = "call_cccccccc", callId = outcome.claimFallback))
+    }
+
+    @Test
+    fun aFallbackEndsWhileTheServiceRingsAnotherCall() {
+        // B owns fallback 1004 and ringingId, while the service still rings A.
+        assertEquals(
+            CallGuards.EndAction.CANCEL_FALLBACK,
+            CallGuards.endAction("call_aaaaaaaa", "call_bbbbbbbb", "call_bbbbbbbb", "call_bbbbbbbb"),
+        )
+        // A later service ring moved ringingId back to A; the fallback owner still identifies B.
+        assertEquals(
+            CallGuards.EndAction.CANCEL_FALLBACK,
+            CallGuards.endAction("call_aaaaaaaa", "call_aaaaaaaa", "call_bbbbbbbb", "call_bbbbbbbb"),
+        )
+        // Nothing of B is tracked: an unrelated end must not touch A.
+        assertEquals(
+            CallGuards.EndAction.IGNORE,
+            CallGuards.endAction("call_aaaaaaaa", "call_aaaaaaaa", "call_bbbbbbbb", null),
+        )
+    }
+
+    @Test
+    fun endingTheServicesCallOrAFallbackChoosesFinish() {
+        assertEquals(
+            CallGuards.EndAction.FINISH_CURRENT,
+            CallGuards.endAction("call_aaaaaaaa", "call_aaaaaaaa", "call_aaaaaaaa", "call_aaaaaaaa"),
+        )
+        assertEquals(
+            CallGuards.EndAction.FINISH_FALLBACK,
+            CallGuards.endAction(null, "call_bbbbbbbb", "call_bbbbbbbb", "call_bbbbbbbb"),
+        )
+        // A fallback can be owned even after ringingId was cleared.
+        assertEquals(
+            CallGuards.EndAction.FINISH_FALLBACK,
+            CallGuards.endAction(null, null, "call_bbbbbbbb", "call_bbbbbbbb"),
+        )
+        assertEquals(
+            CallGuards.EndAction.IGNORE,
+            CallGuards.endAction("call_aaaaaaaa", "call_aaaaaaaa", null, "call_bbbbbbbb"),
+        )
+    }
+
+    @Test
+    fun finishingACallOnlyClaimsItsOwnFallback() {
+        assertEquals("call_aaaaaaaa", CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_aaaaaaaa"))
+        assertNull(CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_bbbbbbbb"))
+        // A call that rang only through fallback has no service message.
+        assertEquals("call_bbbbbbbb", CallGuards.finishFallbackTarget(null, "call_bbbbbbbb", "call_bbbbbbbb"))
+        assertNull(CallGuards.finishFallbackTarget(null, "call_bbbbbbbb", "call_aaaaaaaa"))
+        // No id: stop whatever ring path is up.
+        assertNull(CallGuards.finishFallbackTarget(null, null, "call_bbbbbbbb"))
+    }
+
+    @Test
+    fun anUntrackedOrOwnedFallbackMayBeClaimedButAnotherCallsMayNot() {
+        assertTrue(CallGuards.claimsFallback(owner = null, callId = "call_aaaaaaaa"))
+        assertTrue(CallGuards.claimsFallback(owner = "call_aaaaaaaa", callId = "call_aaaaaaaa"))
+        assertFalse(CallGuards.claimsFallback(owner = "call_bbbbbbbb", callId = "call_aaaaaaaa"))
+        assertTrue(CallGuards.claimsFallback(owner = "call_bbbbbbbb", callId = null))
+        assertEquals("call_bbbbbbbb", CallGuards.finishFallbackTarget(null, "call_bbbbbbbb", owner = null))
+    }
+
+    @Test
+    fun aMissedCallShowsANoteButATestRingDoesNot() {
+        assertTrue(CallGuards.shouldShowMissed(missed = true, isTest = false))
+        assertFalse(CallGuards.shouldShowMissed(missed = false, isTest = false))
+        assertFalse(CallGuards.shouldShowMissed(missed = true, isTest = true))
     }
 
     @Test
     fun finishingACallCancelsItsOwnFallbackNotification() {
-        // A duplicate ring for A couldn't promote and posted fallback A while
-        // the service still tracked A as current.
         assertTrue(CallGuards.fallbackBelongsTo("call_aaaaaaaa", "call_aaaaaaaa"))
-    }
-
-    @Test
-    fun finishingACallLeavesAnotherCallsFallbackNotificationAlone() {
-        // Service call A ends while fallback X rings for another call.
-        assertFalse(CallGuards.fallbackBelongsTo("call_xxxxxxxx", "call_aaaaaaaa"))
-        // No fallback is up, so there is nothing to cancel.
+        assertFalse(CallGuards.fallbackBelongsTo("call_bbbbbbbb", "call_aaaaaaaa"))
         assertFalse(CallGuards.fallbackBelongsTo(null, "call_aaaaaaaa"))
-        // A finish without a call id can't claim anyone's fallback.
-        assertFalse(CallGuards.fallbackBelongsTo("call_aaaaaaaa", null))
     }
 }

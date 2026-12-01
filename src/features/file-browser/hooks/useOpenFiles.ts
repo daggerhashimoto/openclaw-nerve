@@ -12,6 +12,8 @@ import type { OpenFile } from '../types';
 
 const DEFAULT_AGENT_ID = 'main';
 const MAX_OPEN_TABS = 20;
+/** How long the events of the operator's own rename, move or restore are ignored. */
+const OWN_PATH_CHANGE_MS = 2000;
 
 function normalizeAgentId(agentId?: string): string {
   return agentId?.trim() || DEFAULT_AGENT_ID;
@@ -193,6 +195,11 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
   const recentSaveMtimes = useRef<Map<string, number>>(new Map());
   /** Paths currently being saved, blocks lock overlay during the save round-trip. */
   const savingPaths = useRef<Set<string>>(new Set());
+  /**
+   * Paths the operator is renaming, moving or restoring, each with the time to stop ignoring it.
+   * The watcher reports both names of such a change, but it is the operator's own doing, not an agent's edit.
+   */
+  const ownPathChanges = useRef<Map<string, number>>(new Map());
   /** Latest async read token per agent/path so older reads cannot patch newer state. */
   const readRequestTokensRef = useRef<Map<string, number>>(new Map());
   /** Structural offscreen mutations that must invalidate in-flight restores. */
@@ -757,9 +764,23 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
   }, []);
 
   /**
+   * Note that the operator is renaming, moving or restoring `filePath` (a file or a folder), so the
+   * `file.changed` events for it and for what is under it are ignored for a moment. The file tree calls
+   * this before it sends the request, because the watcher's events can arrive before the response.
+   */
+  const ignorePathChange = useCallback((filePath: string, targetAgentId?: string) => {
+    const now = Date.now();
+    const changes = ownPathChanges.current;
+    for (const [key, expiresAt] of changes) {
+      if (expiresAt <= now) changes.delete(key);
+    }
+    changes.set(getAgentScopedPathKey(targetAgentId ?? agentIdRef.current, filePath), now + OWN_PATH_CHANGE_MS);
+  }, []);
+
+  /**
    * Handle an external file change event (from SSE `file.changed`).
    *
-   * - If this was our own save, ignore it.
+   * - If this was our own save, or the operator's own rename, move or restore, ignore it.
    * - If the open tab has unsaved edits, keep them and flag the tab (`changedOnDisk`) so the
    *   operator chooses between their version and the one on disk.
    * - Otherwise, if the file is open in the targeted workspace, lock it and reload content from disk.
@@ -773,6 +794,10 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
     if (recentSaveMtimes.current.has(scopedPathKey)) return;
     if (savingPaths.current.has(scopedPathKey)) return;
+    const now = Date.now();
+    for (const [key, expiresAt] of ownPathChanges.current) {
+      if (expiresAt > now && matchesPathPrefix(scopedPathKey, key)) return;
+    }
 
     const openFile = openFilesRef.current.find((file) => file.path === changedPath);
     if (!openFile) return;
@@ -828,6 +853,17 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     if (!fromPath || !toPath || fromPath === toPath) return;
 
     const requestAgentId = normalizeAgentId(targetAgentId);
+    ignorePathChange(fromPath, requestAgentId);
+    ignorePathChange(toPath, requestAgentId);
+
+    // A lock from an earlier change must not outlive the old name: its unlock timer is keyed by that name.
+    const oldKeyPrefix = getAgentScopedPathKey(requestAgentId, fromPath);
+    for (const [key, timer] of unlockTimers.current) {
+      if (!matchesPathPrefix(key, oldKeyPrefix)) continue;
+      clearTimeout(timer);
+      unlockTimers.current.delete(key);
+    }
+
     remapDirtyFiles(requestAgentId, fromPath, toPath);
 
     if (stateOwnerAgentIdRef.current !== requestAgentId) {
@@ -854,6 +890,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
           ...file,
           path: nextPath,
           name: basename(nextPath),
+          locked: false,
         };
       });
       rememberDirtyFiles(requestAgentId, next);
@@ -867,7 +904,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       persistTab(requestAgentId, nextTab);
       return nextTab;
     });
-  }, [bumpBackgroundMutationVersion, rememberDirtyFiles, remapDirtyFiles, scopedAgentId]);
+  }, [bumpBackgroundMutationVersion, ignorePathChange, rememberDirtyFiles, remapDirtyFiles, scopedAgentId]);
 
   /** Close any open tabs under a path prefix (file or folder). */
   const closeOpenPathsByPrefix = useCallback((pathPrefix: string, targetAgentId = scopedAgentId) => {
@@ -970,6 +1007,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     saveFile,
     reloadFile,
     handleFileChanged,
+    ignorePathChange,
     dismissDiskChange,
     remapOpenPaths,
     closeOpenPathsByPrefix,

@@ -2835,6 +2835,214 @@ describe('useOpenFiles', () => {
     });
   });
 
+  describe('renaming or moving an open file', () => {
+    function mockRenamableFile() {
+      const reads: string[] = [];
+      let renamed = false;
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = getRequestUrl(input);
+        if (url.pathname === '/api/files/read') {
+          const path = url.searchParams.get('path');
+          reads.push(String(path));
+          const exists = renamed ? path === 'docs/notes.md' : path === 'notes.md';
+          return exists
+            ? createJsonResponse({ ok: true, content: 'original', mtime: 1 })
+            : createJsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 });
+        }
+
+        return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+      });
+
+      return { reads, rename: () => { renamed = true; } };
+    }
+
+    async function openNotes() {
+      const { mock } = createLocalStorageMock();
+      vi.stubGlobal('localStorage', mock);
+      const file = mockRenamableFile();
+      const hook = renderHook(() => useOpenFiles('main'));
+      await act(async () => {
+        await hook.result.current.openFile('notes.md');
+      });
+      expect(file.reads).toEqual(['notes.md']);
+      return { ...file, result: hook.result };
+    }
+
+    it('leaves the tab alone when the old name event lands before the response', async () => {
+      const { result, reads, rename } = await openNotes();
+
+      // The tree notes the rename before it sends the request, then the watcher is quicker than the response.
+      act(() => {
+        result.current.ignorePathChange('notes.md');
+      });
+      rename();
+      await act(async () => {
+        result.current.handleFileChanged('notes.md');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      act(() => {
+        result.current.remapOpenPaths('notes.md', 'docs/notes.md');
+      });
+      await act(async () => {
+        result.current.handleFileChanged('docs/notes.md');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(reads).toEqual(['notes.md']);
+      expect(result.current.openFiles).toHaveLength(1);
+      expect(result.current.openFiles[0]).toMatchObject({
+        path: 'docs/notes.md',
+        content: 'original',
+        locked: false,
+        loading: false,
+      });
+      expect(result.current.openFiles[0]?.error).toBeUndefined();
+      expect(result.current.activeTab).toBe('docs/notes.md');
+    });
+
+    it('leaves the tab alone when the response lands before both name events', async () => {
+      const { result, reads, rename } = await openNotes();
+
+      act(() => {
+        result.current.ignorePathChange('notes.md');
+      });
+      rename();
+      act(() => {
+        result.current.remapOpenPaths('notes.md', 'docs/notes.md');
+      });
+      await act(async () => {
+        result.current.handleFileChanged('docs/notes.md');
+        result.current.handleFileChanged('notes.md');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(reads).toEqual(['notes.md']);
+      expect(result.current.openFiles[0]).toMatchObject({
+        path: 'docs/notes.md',
+        content: 'original',
+        locked: false,
+      });
+      expect(result.current.openFiles[0]?.error).toBeUndefined();
+    });
+
+    it('ignores the names of a rename even when the tree did not note it first', async () => {
+      const { result, reads, rename } = await openNotes();
+
+      rename();
+      act(() => {
+        result.current.remapOpenPaths('notes.md', 'docs/notes.md');
+      });
+      await act(async () => {
+        result.current.handleFileChanged('docs/notes.md');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(reads).toEqual(['notes.md']);
+      expect(result.current.openFiles[0]).toMatchObject({ path: 'docs/notes.md', locked: false });
+    });
+
+    it('does not flag unsaved edits as changed on disk because of their own rename', async () => {
+      const { result, rename } = await openNotes();
+
+      act(() => {
+        result.current.updateContent('notes.md', 'my edits');
+        result.current.ignorePathChange('notes.md');
+      });
+      rename();
+      act(() => {
+        result.current.handleFileChanged('notes.md');
+        result.current.remapOpenPaths('notes.md', 'docs/notes.md');
+        result.current.handleFileChanged('docs/notes.md');
+      });
+
+      expect(result.current.openFiles[0]).toMatchObject({
+        path: 'docs/notes.md',
+        content: 'my edits',
+        dirty: true,
+        locked: false,
+      });
+      expect(result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
+    });
+
+    it('covers what is inside a folder that is renamed or moved', async () => {
+      const { mock } = createLocalStorageMock();
+      vi.stubGlobal('localStorage', mock);
+      const reads: string[] = [];
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = getRequestUrl(input);
+        if (url.pathname === '/api/files/read') reads.push(String(url.searchParams.get('path')));
+        return createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+      });
+      const { result } = renderHook(() => useOpenFiles('main'));
+      await act(async () => {
+        await result.current.openFile('docs/notes.md');
+      });
+
+      act(() => {
+        result.current.ignorePathChange('docs');
+      });
+      await act(async () => {
+        result.current.handleFileChanged('docs/notes.md');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(reads).toEqual(['docs/notes.md']);
+      expect(result.current.openFiles[0]).toMatchObject({ locked: false });
+    });
+
+    it('handles a change to the same file again once the window has passed', async () => {
+      const { result, reads } = await openNotes();
+
+      const realNow = Date.now();
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(realNow);
+      act(() => {
+        result.current.ignorePathChange('notes.md');
+      });
+
+      nowSpy.mockReturnValue(realNow + 1500);
+      await act(async () => {
+        result.current.handleFileChanged('notes.md');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(reads).toEqual(['notes.md']);
+
+      nowSpy.mockReturnValue(realNow + 2500);
+      await act(async () => {
+        result.current.handleFileChanged('notes.md');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(reads).toEqual(['notes.md', 'notes.md']);
+    });
+
+    it('unlocks a tab that an agent edit had locked when it is renamed, and drops the old unlock timer', async () => {
+      const { result, reads } = await openNotes();
+
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          result.current.handleFileChanged('notes.md');
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(reads).toEqual(['notes.md', 'notes.md']);
+        expect(result.current.openFiles[0]).toMatchObject({ path: 'notes.md', locked: true });
+        const timersWhileLocked = vi.getTimerCount();
+
+        act(() => {
+          result.current.remapOpenPaths('notes.md', 'docs/notes.md');
+        });
+
+        expect(result.current.openFiles[0]).toMatchObject({ path: 'docs/notes.md', locked: false });
+        expect(vi.getTimerCount()).toBe(timersWhileLocked - 1);
+      } finally {
+        vi.runOnlyPendingTimers();
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('clears the changed-on-disk flag when the operator dismisses it, keeping the edits', async () => {
     const { mock } = createLocalStorageMock();
     vi.stubGlobal('localStorage', mock);

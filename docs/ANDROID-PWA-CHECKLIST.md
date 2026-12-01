@@ -17,7 +17,7 @@ Related: [PWA install, service worker and offline policy](./PWA.md),
 | Connectivity | An explicit **Offline. The gateway is unreachable and messages will not send.** banner while `navigator.onLine` is false; the existing gateway reconnecting banner (with attempt count) takes over when the browser is online but the socket is not. |
 | Sends while offline | The composer keeps the draft and attachments and says **You are offline. This message was not sent.** It never queues a message and never shows one as delivered. A send the Gateway refuses marks the bubble **Not sent** and adds a `Send error:` system line. |
 | Gallery and camera | The paperclip opens the system picker (`*/*` when the Gateway accepts any file). On coarse-pointer layouts a camera button uses a separate `accept="image/*"` + `capture="environment"` input. Staged cards show the file name and human-readable size; over-limit files show the named limit in a `role="alert"` line. |
-| Entry links | `/?session=…`, `/?view=attention|chat|tasks`, `/?task=…`, `/?proposal=…`, and the extensionless paths `/attention`, `/chat`, `/tasks`, `/session/<key>`, `/task/<id>`. Links are read once after the auth gate and removed from the address bar. |
+| Entry links | `/?session=…`, `/?view=attention\|chat\|tasks`, `/?task=…`, `/?proposal=…`, and the extensionless paths `/attention`, `/chat`, `/tasks`, `/session/<key>`, `/task/<id>`. Links are read once after the auth gate and removed from the address bar. |
 | Share target | **Not included.** See "Deferred" below. |
 
 ## Prerequisites
@@ -93,7 +93,7 @@ Run these with the app standalone, not in a Chrome tab.
 | 33 | Turn airplane mode off. | Offline banner disappears; if the socket is re-establishing, the reconnecting banner shows with its attempt count, then clears at Connected. |
 | 34 | Send the draft. | It sends normally. |
 | 35 | Lock the phone for a minute, unlock, foreground Nerve. | The app is still logged in; the connection recovers or the reconnecting banner is shown; no blank screen. |
-| 36 | Kill the gateway/network for a send, then restore it. | The failed bubble says **Not sent** and a `Send error:` line gives the reason; the app does not claim delivery. |
+| 36 | Keep the phone online (no airplane mode, no offline banner) and stop the gateway, or block it at the reverse proxy, then send a message. Restore the gateway afterwards. | The browser stays online, so the composer accepts the send and adds a bubble; the gateway refusal or timeout marks that bubble **Not sent** and a `Send error:` line gives the reason; the app does not claim delivery. (Row 32 covers the offline case, where no bubble is added.) |
 
 ## Chat, voice, dropdowns and flow diagrams
 
@@ -128,7 +128,8 @@ Use links that are **not** in the manifest `start_url`; they are entry points.
 | 51 | Open `/?task=<taskId>`. | Tasks opens and the task drawer opens (the board fetches the task if it is beyond the first page). |
 | 52 | Open `/tasks` then `/session/<key>` as paths. | Same targets; the path is rewritten to `/` after the link is taken. |
 | 53 | Open any of the above while signed out. | Login page first; after login the target opens. |
-| 54 | Press back after a deep-linked view. | The view returns to Chat (or the drawer closes first), not out of the PWA. |
+| 54 | Open a link that lands on a view other than Chat (`/?view=attention`, `/attention`, `/tasks`, `/?task=<taskId>`, `/?proposal=<proposalId>`), then press back. | The view returns to Chat (or the drawer closes first), not out of the PWA. |
+| 55 | Open a link that lands on Chat (`/?session=<sessionKey>`, `/session/<key>`, `/?view=chat`, `/chat`), then press back with nothing open. | Chat is the root, so back leaves the PWA, the same as row 29. |
 
 ## Deferred / not included
 
@@ -141,5 +142,5 @@ Use links that are **not** in the manifest `start_url`; they are entry points.
   `navigator.onLine === true` only means the device has a network; the gateway
   reconnecting banner covers the remaining cases.
 - **Physical-device verification.** Everything above is code + unit tests in this
-  environment. A phone pass is still required for rows 1–54; record the device model,
+  environment. A phone pass is still required for rows 1–55; record the device model,
   Android version, Chrome version and pass/fail notes.

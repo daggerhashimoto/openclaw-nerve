@@ -156,9 +156,10 @@ more surfaces remain. At the root no guard exists, so back leaves the PWA normal
 
 `useBackHandler` is used by Settings, the task drawer, the compact file drawer, top-bar
 panels, the command palette, the search bar and the confirmation dialogs. Radix
-`DialogContent` registers itself once, so every Radix dialog (including the image
-lightbox) participates without per-dialog wiring. App views then go back to Chat before
-the app can exit.
+`DialogContent` registers itself while its dialog is open, so every dialog built on it
+participates without per-dialog wiring. The image lightbox renders its own
+`DialogPrimitive.Content` instead of `DialogContent`, so it calls `useBackHandler`
+directly. App views then go back to Chat before the app can exit.
 
 ### Connectivity and failed sends
 

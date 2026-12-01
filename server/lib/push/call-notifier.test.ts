@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import {
   buildCallEndedPush,
   buildIncomingCallPush,
+  CALL_CANCEL_TTL_SECONDS,
   callTag,
   callUrl,
   createWebPushCallNotifier,
   registerWebPushCallNotifier,
 } from './call-notifier.js';
 import type { PushCallRequest } from './call-notifier.js';
-import { buildPushMessage, type PushPayload } from './payload.js';
+import { buildPushMessage, type PushPayload, type PushSendOptions } from './payload.js';
 import type { SendPushResult } from './send.js';
 
 const ID = 'call_AbCdEf123456';
@@ -35,9 +36,9 @@ function request(overrides: Partial<PushCallRequest> = {}): PushCallRequest {
   };
 }
 
-type SendPush = (payload: PushPayload) => Promise<SendPushResult>;
+type SendPush = (payload: PushPayload, options?: PushSendOptions) => Promise<SendPushResult>;
 
-/** `vi.fn` with no parameters would type `mock.calls` as empty; this keeps the payload. */
+/** `vi.fn` with no parameters would type `mock.calls` as empty; this keeps the payload and options. */
 function sendMock(): Mock<SendPush> {
   return vi.fn(async () => EMPTY_RESULT) as unknown as Mock<SendPush>;
 }
@@ -154,16 +155,86 @@ describe('createWebPushCallNotifier', () => {
     });
 
     const ring = created.onIncomingCall?.(request());
-    const cancel = created.onCallRequestEnded?.(request({ state: 'declined' }));
-
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0][0]).toMatchObject({ kind: 'call' });
-    // The call already ended, but the cancel waits for the ring to reach the push service.
+
+    // The call ends while the ring request is still in flight; the cancel waits
+    // for that request to settle so it cannot overtake the ring.
+    const cancel = created.onCallRequestEnded?.(request({ state: 'declined' }));
     expect(send).toHaveBeenCalledTimes(1);
 
     finishRing?.();
     await Promise.all([ring, cancel]);
     expect(send.mock.calls.map(([payload]) => payload.kind)).toEqual(['call', 'call-cancel']);
+  });
+
+  it('does not ring when the call ends while the name lookup is pending', async () => {
+    let lookupStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      lookupStarted = resolve;
+    });
+    let resolveName!: (name: string | undefined) => void;
+    const pendingName = new Promise<string | undefined>((resolve) => {
+      resolveName = resolve;
+    });
+    const { send, created } = notifier({
+      resolveAgentName: () => {
+        lookupStarted();
+        return pendingName;
+      },
+    });
+
+    const ring = created.onIncomingCall?.(request());
+    await started;
+    const cancel = created.onCallRequestEnded?.(request({ state: 'declined' }));
+    resolveName('Linus');
+    await Promise.all([ring, cancel]);
+
+    expect(send.mock.calls.map(([payload]) => payload.kind)).toEqual(['call-cancel']);
+    expect(send.mock.calls[0][1]).toEqual({ ttl: CALL_CANCEL_TTL_SECONDS });
+  });
+
+  it('derives the ring TTL from the remaining ring window and uses a longer cancel TTL', async () => {
+    const { send, created } = notifier();
+
+    await created.onIncomingCall?.(request({ ringUntil: NOW + 10_000 }));
+    await created.onCallRequestEnded?.(request({ state: 'declined' }));
+
+    expect(send.mock.calls.map(([, options]) => options)).toEqual([
+      { ttl: 10 },
+      { ttl: CALL_CANCEL_TTL_SECONDS },
+    ]);
+  });
+
+  it('passes the whole configured long ring window as the ring TTL', async () => {
+    const { send, created } = notifier();
+
+    await created.onIncomingCall?.(request({ ringUntil: NOW + 120_000 }));
+
+    expect(send.mock.calls[0][1]).toEqual({ ttl: 120 });
+  });
+
+  it('never passes a zero TTL near the deadline', async () => {
+    const { send, created } = notifier();
+
+    await created.onIncomingCall?.(request({ ringUntil: NOW + 200 }));
+
+    expect(send.mock.calls[0][1]).toEqual({ ttl: 1 });
+  });
+
+  it('measures the ring TTL after the name lookup', async () => {
+    let clock = NOW;
+    const { send, created } = notifier({
+      now: () => clock,
+      resolveAgentName: async () => {
+        clock += 1_000;
+        return 'Linus';
+      },
+    });
+
+    await created.onIncomingCall?.(request({ ringUntil: NOW + 10_000 }));
+
+    expect(send.mock.calls[0][1]).toEqual({ ttl: 9 });
   });
 
   it('falls back to a name made from the agent id when the lookup fails', async () => {
@@ -218,6 +289,54 @@ describe('createWebPushCallNotifier', () => {
       'fcm.googleapis.com: Received unexpected response code; updates.push.services.mozilla.com: socket hang up',
     );
     expect(warn.mock.calls[1][0]).toContain('call cancel');
+  });
+
+  it('warns when every subscription was pruned and the ring reached no device', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const pruned: SendPushResult = {
+      attempted: 2,
+      delivered: 0,
+      pruned: 2,
+      failed: 0,
+      failures: [],
+    };
+    const send = vi.fn(async () => pruned) as unknown as Mock<SendPush>;
+    const created = createWebPushCallNotifier({
+      send,
+      resolveAgentName: async () => 'Linus',
+      now: () => NOW,
+    });
+
+    await created.onIncomingCall?.(request());
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe(
+      '[push] The call ring reached no device (0 delivered of 2 attempted, 2 pruned).',
+    );
+  });
+
+  it('warns when every subscription used an old VAPID key and the ring reached no device', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const stale: SendPushResult = {
+      attempted: 0,
+      delivered: 0,
+      pruned: 2,
+      failed: 0,
+      failures: [],
+    };
+    const send = vi.fn(async () => stale) as unknown as Mock<SendPush>;
+    const created = createWebPushCallNotifier({
+      send,
+      resolveAgentName: async () => 'Linus',
+      now: () => NOW,
+    });
+
+    await created.onIncomingCall?.(request());
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe(
+      '[push] The call ring reached no device (0 delivered of 0 attempted, 2 pruned).',
+    );
   });
 
   it('stays quiet when every subscription was reached or none exist', async () => {

@@ -285,9 +285,10 @@ both `nerve:push-action` (what `src/sw/push.ts` posts) and the older
 `nerve:call-action` shape; a body click (`action: 'default'`) only opens the
 call, never answers it.
 
-A Decline click opens the app like the others. Declining without opening the
-app (a background `fetch` from the worker) needs a call API that does not exist
-yet, so it is left to the incoming-call task.
+A Decline click opens the app like the others. The call API exists and the app
+already uses it (`POST /api/calls/:id/decline`); the worker could decline in the
+background in a later change. Today it still opens the app so the call UI and
+voice setup follow one path.
 
 ### Incoming agent calls
 
@@ -298,12 +299,15 @@ operator's subscribed PWA:
 - **Ring.** `onIncomingCall` sends `kind: 'call'` with title
   `<Agent> wants to talk`, the request reason as the body, tag `call:<id>`, URL
   `/?call=<id>`, `data.callId`, `data.expiresAt` (the request's `ringUntil`, on
-  the server clock) and the fixed Answer / Decline actions.
+  the server clock) and the fixed Answer / Decline actions. The push TTL is the
+  request's remaining ring window (`ringUntil - now`, at least one second).
 - **Cancel.** `onCallRequestEnded` sends `kind: 'call-cancel'` with the same
   `tag` for every way ringing ends: answered in any client, declined,
   cancelled, missed or expired. The store emits this hook once per request, so
   one transition never sends two cancels. The shared tag and Topic replace a
-  still-queued ring and close a shown one.
+  still-queued ring and close a shown one, and the cancel keeps a ten-minute
+  TTL so a phone that went offline while ringing can still close the
+  notification.
 
 The notifier never rings a request that is no longer `ringing` or whose ring
 window has closed. Delivery problems do not affect the call: no subscriptions
@@ -316,6 +320,12 @@ FCM channel ([ANDROID-APP.md](./ANDROID-APP.md)); the Android PWA is not the
 intended ringing client. Real-device ringing and backgrounding (iOS
 suspension, Focus / Do Not Disturb, per-browser notification permissions) still
 need operator verification.
+
+**Android with the native app.** Do not enable PWA notifications on the same
+phone yet. Web push currently fans out to every subscription, so an Android
+PWA with notifications on can ring twice — once from web push and once from
+the native app's FCM. Filtering phones that run the native app out of the web
+push call ring is a follow-up.
 
 ### Subscriptions and rotation
 
@@ -349,8 +359,10 @@ anyway and the unsubscribe can still land afterwards.
 - **Permission is requested only when the operator turns Notifications on in
   Settings → App**, never on first paint.
 - **Secure context required.** Push needs HTTPS (or `localhost`).
-- **Android (Chrome).** Works in a tab or the installed app. Android shows a
-  generic badge until a monochrome badge asset is added.
+- **Android (Chrome).** Works in a tab or the installed app. Do not enable
+  notifications in the PWA while the native app is installed; see the
+  double-ring note above. Android shows a generic badge until a monochrome
+  badge asset is added.
 - **iOS / iPadOS 16.4+.** Push exists only for a web app added to the Home
   Screen; a Safari tab reports "Add to Home Screen first" in Settings. WebKit
   revokes a subscription that receives pushes without showing a notification,

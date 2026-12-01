@@ -53,8 +53,11 @@ describe('transcribe routes', () => {
       transcribeLocal: vi.fn(async () => ({ ok: true, text: 'local transcription' })),
       isModelAvailable: vi.fn((model?: string) => !model || model === 'base.en'),
       getActiveModel: vi.fn(() => 'base.en'),
-      setWhisperModel: vi.fn(async (model: string) => {
+      setWhisperModel: vi.fn(async (model: string, onSwitched?: (model: string) => Promise<void>) => {
         if (model === 'bad-model') return { ok: false, message: 'Unknown model' };
+        // 'small' stands for a model that is not downloaded yet: no switch happens now.
+        if (model === 'small') return { ok: true, message: 'Downloading small...', downloading: true };
+        await onSwitched?.(model);
         return { ok: true, message: `Model set to ${model}` };
       }),
       getDownloadProgress: vi.fn(() => null),
@@ -150,6 +153,52 @@ describe('transcribe routes', () => {
         body: 'not json',
       });
       expect(res.status).toBe(400);
+    });
+
+    async function putConfig(body: Record<string, unknown>) {
+      const app = await buildApp();
+      const { writeEnvKey } = await import('../lib/env-file.js');
+      const res = await app.request('/api/transcribe/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return { res, writeEnvKey: vi.mocked(writeEnvKey) };
+    }
+
+    it('saves a provider change to .env so it survives a restart', async () => {
+      mockDeps();
+      const { res, writeEnvKey } = await putConfig({ provider: 'openai' });
+      expect(res.status).toBe(200);
+      expect(writeEnvKey).toHaveBeenCalledWith('STT_PROVIDER', 'openai');
+    });
+
+    it('does not save an unknown provider', async () => {
+      mockDeps();
+      const { res, writeEnvKey } = await putConfig({ provider: 'whisper' });
+      expect(res.status).toBe(200);
+      expect(writeEnvKey).not.toHaveBeenCalled();
+    });
+
+    it('saves a model change to .env once the server has switched to it', async () => {
+      mockDeps();
+      const { res, writeEnvKey } = await putConfig({ model: 'tiny' });
+      expect(res.status).toBe(200);
+      expect(writeEnvKey).toHaveBeenCalledWith('WHISPER_MODEL', 'tiny');
+    });
+
+    it('does not save a model that is still downloading', async () => {
+      mockDeps();
+      const { res, writeEnvKey } = await putConfig({ model: 'small' });
+      expect(res.status).toBe(200);
+      expect(writeEnvKey).not.toHaveBeenCalled();
+    });
+
+    it('does not save a rejected model', async () => {
+      mockDeps();
+      const { res, writeEnvKey } = await putConfig({ model: 'bad-model' });
+      expect(res.status).toBe(400);
+      expect(writeEnvKey).not.toHaveBeenCalled();
     });
   });
 

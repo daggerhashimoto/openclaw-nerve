@@ -3,7 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { LANG_TO_BCP47, resolveRecognitionLang, useVoiceInput } from './useVoiceInput';
 import * as audioFeedback from './audio-feedback';
 import * as wakeWordSupport from './wakeWordSupport';
-import { buildWakePhrases, buildStopPhrasesRegex } from '@/lib/constants';
+import { buildPrimaryWakePhrase, buildWakePhrases, buildStopPhrasesRegex } from '@/lib/constants';
 
 // Mock audio feedback module
 vi.mock('./audio-feedback', () => ({
@@ -50,6 +50,13 @@ class MockSpeechRecognition {
     this.onresult?.({
       results: [{ 0: { transcript }, isFinal }],
       resultIndex: 0,
+    });
+  }
+
+  simulateResults(results: Array<{ transcript: string; isFinal: boolean }>, resultIndex = 0) {
+    this.onresult?.({
+      results: results.map(({ transcript, isFinal }) => ({ 0: { transcript }, isFinal })),
+      resultIndex,
     });
   }
 
@@ -800,6 +807,145 @@ describe('useVoiceInput', () => {
     });
   });
 
+  describe('Browser recognition ending mid-recording', () => {
+    // Chrome ends a continuous session on its own (a pause, a network hiccup)
+    // while MediaRecorder keeps recording.
+    async function endRecognitionUnexpectedly() {
+      const ended = mockRecognition;
+      act(() => {
+        ended?.onend?.();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(700);
+      });
+      expect(mockRecognition).not.toBe(ended);
+      expect(mockRecognition?.started).toBe(true);
+    }
+
+    it('restarts recognition during a push-to-talk recording and keeps every word in browser mode', async () => {
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'browser'));
+
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+
+      act(() => {
+        mockRecognition?.simulateResult('first part');
+      });
+      await endRecognitionUnexpectedly();
+
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+      });
+      expect(result.current.interimTranscript).toBe('first part second part');
+
+      // The stop phrase still works after the restart.
+      act(() => {
+        mockRecognition?.simulateResult('second part boom', true);
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(onTranscription).toHaveBeenCalledWith('first part second part');
+      expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(false);
+    });
+
+    it('keeps the words from before the restart on the wake-word path', async () => {
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'browser'));
+
+      act(() => {
+        result.current.startWakeWordListener();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      act(() => {
+        mockRecognition?.simulateResult(buildPrimaryWakePhrase('Agent', 'en'), true);
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      expect(result.current.voiceState).toBe('recording');
+
+      act(() => {
+        mockRecognition?.simulateResult('first part');
+      });
+      await endRecognitionUnexpectedly();
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(onTranscription).toHaveBeenCalledWith('first part second part');
+    });
+
+    it('finalizes from the full recording in hybrid mode', async () => {
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+
+      act(() => {
+        mockRecognition?.simulateResult('first part');
+      });
+      await endRecognitionUnexpectedly();
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(true);
+      expect(onTranscription).toHaveBeenCalledWith('transcribed text');
+    });
+
+    it('sends the browser transcript in hybrid mode when backend transcription fails', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      (globalThis.fetch as Mock).mockResolvedValue({
+        ok: false,
+        status: 500,
+        text: () => Promise.resolve('Server error'),
+      });
+
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+
+      act(() => {
+        mockRecognition?.simulateResult('first part');
+      });
+      await endRecognitionUnexpectedly();
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(true);
+      expect(onTranscription).toHaveBeenCalledWith('first part second part');
+      expect(result.current.error).toBeNull();
+      warnSpy.mockRestore();
+    });
+  });
+
   describe('Mobile error handling', () => {
     it('reports an actionable error when microphone permission is denied', async () => {
       (navigator.mediaDevices.getUserMedia as Mock).mockRejectedValue(
@@ -906,6 +1052,189 @@ describe('useVoiceInput', () => {
 
       expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(true);
       expect(onTranscription).toHaveBeenCalledWith('transcribed text');
+    });
+  });
+
+  describe('Send and cancel phrases while recording', () => {
+    function servePhrases(phrases: { stopPhrases: string[]; cancelPhrases: string[] }) {
+      const fetchMock = globalThis.fetch as Mock;
+      const fallback = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation((input: string | URL) => (
+        String(input).startsWith('/api/voice-phrases')
+          ? Promise.resolve({ ok: true, json: () => Promise.resolve(phrases) })
+          : fallback(input)
+      ));
+    }
+
+    async function record(language = 'en') {
+      const onTranscription = vi.fn();
+      const hook = renderHook(() => useVoiceInput(onTranscription, 'Agent', language));
+      await act(async () => {
+        hook.result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      expect(hook.result.current.voiceState).toBe('recording');
+      return { result: hook.result, onTranscription };
+    }
+
+    function say(transcript: string, isFinal: boolean) {
+      act(() => {
+        mockRecognition?.simulateResult(transcript, isFinal);
+      });
+    }
+
+    it('keeps recording when a cancel phrase is inside a sentence', async () => {
+      const { result } = await record();
+
+      say('please cancel the backup cron', true);
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playCancelPing).not.toHaveBeenCalled();
+    });
+
+    it('keeps recording when a send phrase is inside a sentence', async () => {
+      const { result, onTranscription } = await record();
+
+      say('make sure this is done before you merge', true);
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+      expect(onTranscription).not.toHaveBeenCalled();
+    });
+
+    it('ignores a phrase at the end of an interim result, which is still growing', async () => {
+      const { result } = await record();
+
+      say('please cancel', false);
+      say('make sure this is done', false);
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playCancelPing).not.toHaveBeenCalled();
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+    });
+
+    it('ignores a closed result ending in a phrase when the operator already spoke on', async () => {
+      const { result } = await record();
+
+      act(() => {
+        mockRecognition?.simulateResults([
+          { transcript: 'make sure this is done', isFinal: true },
+          { transcript: ' before you', isFinal: false },
+        ]);
+      });
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+    });
+
+    it('ignores a phrase that is part of a longer word', async () => {
+      const { result } = await record();
+
+      say('that change is undone', true);
+      say('we need a cancellation', true);
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playCancelPing).not.toHaveBeenCalled();
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+    });
+
+    it('sends the words before a send phrase that ends what was said', async () => {
+      const { onTranscription } = await record();
+
+      say('check the logs boom', true);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playSubmitPing).toHaveBeenCalledTimes(1);
+      expect(onTranscription).toHaveBeenCalledWith('check the logs');
+    });
+
+    it('discards the recording when a cancel phrase ends what was said', async () => {
+      const { result, onTranscription } = await record();
+
+      say('scratch that, cancel.', true);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playCancelPing).toHaveBeenCalledTimes(1);
+      expect(result.current.voiceState).toBe('idle');
+      expect(onTranscription).not.toHaveBeenCalled();
+    });
+
+    it('does not act on a phrase in the closing result after the operator stopped recording', async () => {
+      const { result, onTranscription } = await record();
+      const recognition = mockRecognition;
+
+      act(() => {
+        result.current.stopAndTranscribe();
+      });
+      act(() => {
+        recognition?.simulateResult('check the logs boom', true);
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+      expect(onTranscription).toHaveBeenCalledWith('check the logs');
+    });
+
+    it('matches phrases with the selected language rules', async () => {
+      servePhrases({ stopPhrases: ['gönder'], cancelPhrases: ['iptal'] });
+      const { result } = await record('tr');
+
+      say('Bunu İptal', true);
+
+      expect(audioFeedback.playCancelPing).toHaveBeenCalledTimes(1);
+      expect(result.current.voiceState).toBe('idle');
+    });
+
+    it('matches phrases in scripts written without spaces', async () => {
+      servePhrases({ stopPhrases: ['发送'], cancelPhrases: ['取消'] });
+      const { onTranscription } = await record('zh');
+
+      say('请帮我写邮件发送', true);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playSubmitPing).toHaveBeenCalledTimes(1);
+      expect(onTranscription).toHaveBeenCalledWith('请帮我写邮件');
+    });
+
+    it('ignores a phrase that ends a longer word in a script with spaces', async () => {
+      servePhrases({ stopPhrases: ['تم'], cancelPhrases: ['إلغاء'] });
+      const { result, onTranscription } = await record('ar');
+
+      say('من أنتم', true);
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+
+      say('أرسل الملف تم', true);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      expect(onTranscription).toHaveBeenCalledWith('أرسل الملف');
+    });
+
+    it('still wakes on the wake phrase from an interim result', async () => {
+      const { result } = renderHook(() => useVoiceInput(vi.fn()));
+
+      act(() => {
+        result.current.startWakeWordListener();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      say('hey agent', false);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playWakePing).toHaveBeenCalledTimes(1);
+      expect(result.current.voiceState).toBe('recording');
     });
   });
 

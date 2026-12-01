@@ -1,6 +1,6 @@
 import { createRef } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { InputBar, type InputBarHandle, resetInputBarComposerSnapshotForTests } from './InputBar';
 import { compressImage } from './image-compress';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
@@ -537,6 +537,61 @@ describe('InputBar', () => {
     expect(text).toBe('send with photo');
     expect(attachments).toBeUndefined();
     expect(uploadPayload?.descriptors?.[0]?.name).toBe('staged-photo.jpg');
+  });
+
+  it('sends a message with files once when Enter is pressed again while it is still going out', async () => {
+    let finishSend!: (result: { ok: boolean }) => void;
+    const onSend = vi.fn((text: string) => (text === 'read this'
+      ? new Promise<{ ok: boolean }>((resolve) => { finishSend = resolve; })
+      : { ok: true }));
+    render(<InputBar onSend={onSend} isGenerating={false} />);
+
+    const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: 'read this' } });
+    const fileInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement;
+    const pdf = new File([new Uint8Array(4096)], 'report.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdf] } });
+    await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+
+    // Two Enters in the same frame: the second runs before React re-renders.
+    act(() => {
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+
+    // The send is still going out: the file chip is still in the composer and the
+    // textarea is empty. Enter again (the phone's return key) and the Send button
+    // must not send the file a second time.
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
+    expect(textarea.value).toBe('');
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Preparing attachments...' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishSend({ ok: true });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
+
+    // Once the send answers, the composer sends again.
+    fireEvent.input(textarea, { target: { value: 'next' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    const [firstText, , firstPayload] = onSend.mock.calls[0] as unknown as [
+      string,
+      unknown,
+      { descriptors?: Array<{ name: string }> } | undefined,
+    ];
+    expect(firstText).toBe('read this');
+    expect(firstPayload?.descriptors?.map((descriptor) => descriptor.name)).toEqual(['report.pdf']);
+    const [secondText, , secondPayload] = onSend.mock.calls[1] as unknown as [string, unknown, unknown];
+    expect(secondText).toBe('next');
+    expect(secondPayload).toBeUndefined();
   });
 
   it('hides the camera when browser uploads are off but keeps workspace browsing', async () => {
@@ -1435,6 +1490,50 @@ describe('InputBar ArrowUp behavior', () => {
 
     expect(navigateUp).toHaveBeenCalledWith('current draft');
     expect(input.value).toBe('previous command');
+  });
+
+  it('lets a plain Escape through to the app, which stops a running reply with it', () => {
+    render(<InputBar onSend={vi.fn()} isGenerating />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'next question' } });
+    const seen: boolean[] = [];
+    const app = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') seen.push(event.defaultPrevented);
+    };
+    window.addEventListener('keydown', app);
+    try {
+      fireEvent.keyDown(input, { key: 'Escape' });
+    } finally {
+      window.removeEventListener('keydown', app);
+    }
+    expect(seen).toEqual([false]);
+    expect(input.value).toBe('next question');
+  });
+
+  it('puts the typed draft back when Escape leaves history', async () => {
+    const actual = await vi.importActual<typeof import('@/hooks/useInputHistory')>('@/hooks/useInputHistory');
+    mockUseInputHistory.mockImplementation(actual.useInputHistory as unknown as typeof mockUseInputHistory);
+    localStorage.setItem('nerve-input-history', JSON.stringify(['previous command']));
+    onTestFinished(() => {
+      mockUseInputHistory.mockReset();
+      localStorage.removeItem('nerve-input-history');
+    });
+
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'half-written draft' } });
+    input.setSelectionRange(input.value.length, input.value.length);
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' }); // caret to the start
+    fireEvent.keyDown(input, { key: 'ArrowUp' }); // the last sent message
+    expect(input.value).toBe('previous command');
+
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      input.dispatchEvent(escape);
+    });
+    expect(input.value).toBe('half-written draft');
+    expect(escape.defaultPrevented).toBe(true);
   });
 
   it('keeps native behavior for multi-line input', async () => {

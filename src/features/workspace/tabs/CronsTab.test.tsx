@@ -64,6 +64,39 @@ describe('CronsTab', () => {
     expect(screen.queryByText(/no scheduled tasks yet/i)).not.toBeInTheDocument();
   });
 
+  it('closes the cron settings menu on Escape before the panel it sits in', () => {
+    mockUseCrons.mockReturnValue({
+      jobs: [makeJob('cron-1', 'Nightly digest')],
+      isLoading: false,
+      error: null,
+      fetchJobs: vi.fn(),
+      toggleJob: vi.fn(),
+      runJob: vi.fn(),
+      fetchRuns: vi.fn(),
+      addJob: vi.fn(),
+      updateJob: vi.fn(),
+      deleteJob: vi.fn(),
+    });
+    // The top bar's workspace panel, open before the menu: it closes on an Escape nothing used.
+    const closePanel = vi.fn();
+    const panel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) closePanel();
+    };
+    document.addEventListener('keydown', panel);
+    try {
+      render(<CronsTab />);
+      const settings = screen.getByRole('button', { name: 'Cron settings for Nightly digest' });
+      fireEvent.click(settings);
+      expect(settings).toHaveAttribute('aria-expanded', 'true');
+
+      fireEvent.keyDown(settings, { key: 'Escape' });
+      expect(settings).toHaveAttribute('aria-expanded', 'false');
+      expect(closePanel).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', panel);
+    }
+  });
+
   it('focusCronId expands that cron row', async () => {
     const fetchRuns = vi.fn(async () => [{ timestamp: new Date().toISOString(), status: 'ok' }]);
     mockUseCrons.mockReturnValue({

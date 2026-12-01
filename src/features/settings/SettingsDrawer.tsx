@@ -153,11 +153,12 @@ export function SettingsDrawer({
     }
   }, [activeCategory, isConnected]);
 
-  // Handle escape key
+  // Escape closes Settings, unless a picker, menu or dialog inside it already closed on that key.
+  // Marked used, so the app's own Escape (which stops a running reply) stands down.
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      onClose();
-    }
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    e.preventDefault();
+    onClose();
   }, [onClose]);
 
   // Focus trap - keep focus within the drawer

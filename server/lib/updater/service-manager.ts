@@ -40,7 +40,25 @@ class SystemdManager implements ServiceManager {
 
   async restart(): Promise<void> {
     const flag = this.isUserUnit ? '--user ' : '';
-    execSync(`systemctl ${flag}restart ${this.unit}`.trim(), { stdio: 'pipe' });
+    // -n: fail instead of waiting on a password prompt nobody can answer.
+    const sudo = this.needsSudo() ? 'sudo -n ' : '';
+    execSync(`${sudo}systemctl ${flag}restart ${this.unit}`, { stdio: 'pipe' });
+  }
+
+  manualRestartCommand(): string | null {
+    if (!this.needsSudo()) return null;
+    try {
+      // With a command, -l only asks sudo whether it would run it.
+      execSync(`sudo -n -l systemctl restart ${this.unit}`, { stdio: 'pipe' });
+      return null;
+    } catch {
+      return `sudo systemctl restart ${this.unit}`;
+    }
+  }
+
+  /** Only root may restart a system unit, so anyone else goes through sudo. */
+  private needsSudo(): boolean {
+    return !this.isUserUnit && process.getuid?.() !== 0;
   }
 
   async isActive(): Promise<boolean> {
@@ -131,6 +149,10 @@ class LaunchdManager implements ServiceManager {
       }
       execSync(`launchctl start ${this.label}`, { stdio: 'pipe' });
     }
+  }
+
+  manualRestartCommand(): string | null {
+    return null;
   }
 
   async isActive(): Promise<boolean> {

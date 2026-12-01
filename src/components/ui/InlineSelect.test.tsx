@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { useState } from 'react';
-import { createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InlineSelect } from './InlineSelect';
 import {
@@ -57,6 +57,29 @@ describe('InlineSelect', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('takes focus when a click opens it, so Escape closes the list where a click does not focus a button', () => {
+    // Safari and Firefox on macOS leave focus where it was (often the composer) on a button click,
+    // and so does jsdom; Escape would then miss the list and stop the running reply instead.
+    render(
+      <div>
+        <textarea aria-label="Message input" />
+        <InlineSelect value="default" onChange={vi.fn()} options={THINKING_OPTIONS} ariaLabel="Thinking" />
+      </div>,
+    );
+    screen.getByLabelText('Message input').focus();
+    const trigger = screen.getByRole('button', { name: 'Thinking' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      document.activeElement?.dispatchEvent(escape);
+    });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(escape.defaultPrevented).toBe(true);
   });
 
   it('selects immediately on a mouse press', () => {

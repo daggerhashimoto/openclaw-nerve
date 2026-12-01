@@ -2545,4 +2545,249 @@ describe('useOpenFiles', () => {
       dirty: false,
     });
   });
+
+  it('keeps unsaved edits when the open file changes on disk, and flags the tab instead', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    const readPaths: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'MEMORY.md') {
+        readPaths.push('MEMORY.md');
+        return createJsonResponse({ ok: true, content: 'agent version', mtime: readPaths.length });
+      }
+
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await act(async () => {
+      await result.current.openFile('MEMORY.md');
+    });
+
+    act(() => {
+      result.current.updateContent('MEMORY.md', 'my unsaved notes');
+    });
+
+    await act(async () => {
+      result.current.handleFileChanged('MEMORY.md');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(readPaths).toEqual(['MEMORY.md']);
+    expect(result.current.openFiles[0]).toMatchObject({
+      path: 'MEMORY.md',
+      content: 'my unsaved notes',
+      savedContent: 'agent version',
+      dirty: true,
+      locked: false,
+      mtime: 1,
+      changedOnDisk: true,
+    });
+    expect(result.current.getDirtyFilePaths()).toEqual(['MEMORY.md']);
+  });
+
+  it('keeps an edit made while a disk reload is in flight', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    const reload = createDeferred<Response>();
+    const readQueue: Array<Response | Promise<Response>> = [
+      createJsonResponse({ ok: true, content: 'original', mtime: 1 }),
+      reload.promise,
+    ];
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
+        const next = readQueue.shift();
+        if (next) return await next;
+      }
+
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await act(async () => {
+      await result.current.openFile('notes.md');
+    });
+
+    act(() => {
+      result.current.handleFileChanged('notes.md');
+    });
+
+    act(() => {
+      result.current.updateContent('notes.md', 'typed during the reload');
+    });
+
+    await act(async () => {
+      reload.resolve(createJsonResponse({ ok: true, content: 'agent version', mtime: 2 }));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(result.current.openFiles[0]).toMatchObject({
+        content: 'typed during the reload',
+        savedContent: 'original',
+        dirty: true,
+        locked: false,
+        mtime: 1,
+        changedOnDisk: true,
+      });
+    });
+  });
+
+  it('saves over the disk version when the operator keeps their edits after a conflict', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    const writes: Array<{ content: string; expectedMtime?: number }> = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
+        return createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+      }
+
+      if (url.pathname === '/api/files/write') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { content: string; expectedMtime?: number };
+        writes.push({ content: body.content, expectedMtime: body.expectedMtime });
+        if (body.expectedMtime === 1) {
+          return createJsonResponse(
+            { ok: false, error: 'File was modified since you loaded it', currentMtime: 7 },
+            { ok: false, status: 409 },
+          );
+        }
+        return createJsonResponse({ ok: true, mtime: 8 });
+      }
+
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await act(async () => {
+      await result.current.openFile('notes.md');
+    });
+
+    act(() => {
+      result.current.updateContent('notes.md', 'mine');
+    });
+
+    let plainSave!: { ok: boolean; conflict?: boolean };
+    await act(async () => {
+      plainSave = await result.current.saveFile('notes.md');
+    });
+
+    expect(plainSave).toEqual({ ok: false, conflict: true });
+    expect(result.current.openFiles[0]).toMatchObject({ dirty: true, mtime: 1, changedOnDisk: true });
+
+    let overwrite!: { ok: boolean; conflict?: boolean };
+    await act(async () => {
+      overwrite = await result.current.saveFile('notes.md', { overwrite: true });
+    });
+
+    expect(overwrite).toEqual({ ok: true });
+    expect(writes).toEqual([
+      { content: 'mine', expectedMtime: 1 },
+      { content: 'mine', expectedMtime: undefined },
+    ]);
+    expect(result.current.openFiles[0]).toMatchObject({
+      content: 'mine',
+      savedContent: 'mine',
+      dirty: false,
+      mtime: 8,
+      changedOnDisk: false,
+    });
+    expect(result.current.hasDirtyFiles).toBe(false);
+  });
+
+  it('takes the disk version on an explicit reload of a flagged tab', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    let reads = 0;
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
+        reads += 1;
+        return reads === 1
+          ? createJsonResponse({ ok: true, content: 'original', mtime: 1 })
+          : createJsonResponse({ ok: true, content: 'agent version', mtime: 2 });
+      }
+
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await act(async () => {
+      await result.current.openFile('notes.md');
+    });
+
+    act(() => {
+      result.current.updateContent('notes.md', 'mine');
+    });
+
+    act(() => {
+      result.current.handleFileChanged('notes.md');
+    });
+
+    expect(reads).toBe(1);
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, changedOnDisk: true });
+
+    await act(async () => {
+      await result.current.reloadFile('notes.md');
+    });
+
+    expect(result.current.openFiles[0]).toMatchObject({
+      content: 'agent version',
+      savedContent: 'agent version',
+      dirty: false,
+      mtime: 2,
+      changedOnDisk: false,
+    });
+  });
+
+  it('clears the changed-on-disk flag when the operator dismisses it, keeping the edits', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
+        return createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+      }
+
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await act(async () => {
+      await result.current.openFile('notes.md');
+    });
+
+    act(() => {
+      result.current.updateContent('notes.md', 'mine');
+    });
+
+    act(() => {
+      result.current.handleFileChanged('notes.md');
+    });
+
+    expect(result.current.openFiles[0]?.changedOnDisk).toBe(true);
+
+    act(() => {
+      result.current.dismissDiskChange('notes.md');
+    });
+
+    expect(result.current.openFiles[0]).toMatchObject({
+      content: 'mine',
+      dirty: true,
+      mtime: 1,
+      changedOnDisk: false,
+    });
+  });
 });

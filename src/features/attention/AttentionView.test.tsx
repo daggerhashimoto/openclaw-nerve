@@ -12,6 +12,7 @@ import { UNDO_WINDOW_MS } from './deferredActions';
 import { useBoardFleet } from './boardFleet';
 import { fleetWords, type FleetCounts } from '@/lib/paneState';
 import type { AgentActivity } from './facade/buildFacade';
+import { startOfWorkingDay } from './today/buildDay';
 
 // Midday in most zones, so the 04:00 working day never splits the fixtures.
 const NOW = Date.UTC(2026, 10, 27, 14, 22);
@@ -2013,6 +2014,26 @@ describe('agent questions and evidence', () => {
     renderView();
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
     expect(screen.queryByText('Loading chats.')).toBeNull();
+  });
+
+  it('a question asked before the working day still waits, its chat asked for ahead of a long day of runs', () => {
+    const lastNight = { key: 'agent:linus:main', identityName: 'Linus', updatedAt: startOfWorkingDay(NOW) - 6 * HOUR };
+    // More of today's runs than one summaries request answers.
+    const runs = Array.from({ length: 60 }, (_, i) => ({
+      key: `agent:forge:subagent:run-${i}`,
+      spawnedBy: 'agent:forge:main',
+      status: 'done',
+      endedAt: NOW - HOUR,
+      updatedAt: NOW - HOUR,
+    }));
+    sessionMock.mockReturnValue({ sessions: [...FLEET, ...runs, lastNight], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({ [lastNight.key]: asked('Merge it or wait for CI?', lastNight.updatedAt) }));
+    setSources();
+    renderView();
+
+    expect(boardSummaryCall().sessionKeys).toContain(lastNight.key);
+    expect(within(screen.getByRole('region', { name: 'Waiting on you' })).getByText('Merge it or wait for CI?')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName(/1 waiting on you/);
   });
 
   it('asks one summaries request for today\'s chats as well as the shown items', () => {

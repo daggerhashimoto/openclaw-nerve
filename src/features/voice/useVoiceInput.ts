@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { buildPrimaryWakePhrase, buildStopPhrasesRegex } from '@/lib/constants';
+import { buildPrimaryWakePhrase, buildStopPhrasesRegex, buildTrailingPhraseRegex } from '@/lib/constants';
 import { playWakePing, playSubmitPing, playCancelPing, ensureAudioContext } from './audio-feedback';
 import type { STTInputMode } from '@/contexts/SettingsContext';
 import { getWakeWordSupport } from './wakeWordSupport';
@@ -181,6 +181,15 @@ function matchesPhrase(transcript: string, phrases: string[], language: string):
   });
 }
 
+/** True when the transcript ends with one of the phrases as whole words, the same rule the cleanup regex strips by. */
+function endsWithPhrase(transcript: string, phrases: string[], language: string): boolean {
+  const normalizedTranscript = normalizeForMatch(transcript, language);
+  if (!normalizedTranscript) return false;
+
+  const normalizedPhrases = phrases.map((phrase) => normalizeForMatch(phrase, language));
+  return buildTrailingPhraseRegex(normalizedPhrases).test(normalizedTranscript);
+}
+
 function cleanTranscript(text: string, stopPhrasesRegex: RegExp): string {
   return (text || '').trim().replace(stopPhrasesRegex, '').trim();
 }
@@ -316,6 +325,10 @@ export function useVoiceInput(
   languageRef.current = language;
   const wakeTriggeredRef = useRef(false);
   const browserTranscriptRef = useRef('');
+  // Text heard by earlier recognition sessions of this recording; a restarted session continues it.
+  const browserPrefixRef = useRef('');
+  // Browser recognition ended on its own during this recording, so its text misses the restart gap.
+  const browserSessionEndedRef = useRef(false);
   // Track intentional stops to avoid restart loops
   const intentionalStopRef = useRef(false);
   // Mode: 'wake' = listening for wake word, 'stop' = listening for stop/cancel phrases
@@ -346,6 +359,8 @@ export function useVoiceInput(
 
   const resetBrowserTranscript = useCallback(() => {
     browserTranscriptRef.current = '';
+    browserPrefixRef.current = '';
+    browserSessionEndedRef.current = false;
   }, []);
 
   // Start or restart the single recognition instance
@@ -386,11 +401,15 @@ export function useVoiceInput(
       recognition.lang = resolveRecognitionLang(languageRef.current);
       recognitionRef.current = recognition;
       intentionalStopRef.current = false;
+      if (mode === 'stop') {
+        // A session restarted mid-recording continues after what earlier sessions heard.
+        browserPrefixRef.current = browserTranscriptRef.current ? `${browserTranscriptRef.current} ` : '';
+      }
 
       recognition.onresult = (event: SpeechRecognitionEvent) => {
         const currentMode = modeRef.current;
         if (currentMode === 'stop') {
-          let full = '';
+          let full = browserPrefixRef.current;
           for (let j = 0; j < event.results.length; j++) {
             full += event.results[j][0].transcript;
           }
@@ -402,12 +421,18 @@ export function useVoiceInput(
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const transcript = event.results[i][0].transcript;
           if (currentMode === 'stop') {
-            if (matchesPhrase(transcript, phrasesRef.current.cancelPhrases, languageRef.current)) {
+            // Interim results grow word by word, so "please cancel" exists the moment
+            // "cancel" is spoken. Act only on the latest result once the recognizer
+            // closes it after a pause, and only while recording: stopping recognition
+            // delivers one last closing result.
+            const isLatest = i === event.results.length - 1;
+            if (!event.results[i].isFinal || !isLatest || stateRef.current !== 'recording') continue;
+            if (endsWithPhrase(transcript, phrasesRef.current.cancelPhrases, languageRef.current)) {
               playCancelPing();
               doDiscard();
               return;
             }
-            if (matchesPhrase(transcript, phrasesRef.current.stopPhrases, languageRef.current)) {
+            if (endsWithPhrase(transcript, phrasesRef.current.stopPhrases, languageRef.current)) {
               playSubmitPing();
               doStopAndTranscribe();
               return;
@@ -468,13 +493,17 @@ export function useVoiceInput(
   const scheduleRestart = useCallback(() => {
     const mode = modeRef.current;
     const delay = 500;
+    if (mode === 'stop' && stateRef.current === 'recording') {
+      browserSessionEndedRef.current = true;
+    }
     console.debug('[VOICE] scheduling restart in', delay, 'ms, mode:', mode, 'state:', stateRef.current);
     trackedTimeout(() => {
       if (mode === 'wake' && wakeWordEnabledRef.current && (stateRef.current === 'listening' || stateRef.current === 'idle')) {
         stateRef.current = 'listening';
         setState('listening');
         ensureRecognitionRef.current('wake');
-      } else if (mode === 'stop' && stateRef.current === 'recording' && wakeTriggeredRef.current) {
+      } else if (mode === 'stop' && stateRef.current === 'recording') {
+        // Restart for every recording, not only wake-word ones, so live text and phrases keep working.
         ensureRecognitionRef.current('stop');
       }
     }, delay);
@@ -654,10 +683,21 @@ export function useVoiceInput(
       stopStream();
       try {
         let browserTranscript = browserTranscriptRef.current.trim();
+        const browserSessionEnded = browserSessionEndedRef.current;
         let cleaned = '';
 
         if (sttInputModeRef.current === 'local') {
           cleaned = await transcribeWithBackend(blob, `audio.${extension}`);
+        } else if (sttInputModeRef.current === 'hybrid' && browserSessionEnded) {
+          // The browser missed what was said while its recognition restarted, but the
+          // recording holds every word. Keep the browser text in case the backend fails.
+          try {
+            cleaned = await transcribeWithBackend(blob, `audio.${extension}`);
+          } catch (backendErr) {
+            if (!browserTranscript) throw backendErr;
+            console.warn('[VOICE] server transcription failed, sending the browser transcript:', backendErr);
+          }
+          if (!cleaned) cleaned = browserTranscript;
         } else {
           if (!browserTranscript) {
             browserTranscript = await waitForBrowserTranscript();

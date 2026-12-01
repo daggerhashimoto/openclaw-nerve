@@ -2,7 +2,7 @@
 
 Nerve ships a built-in updater. One command pulls the latest published release from GitHub, rebuilds, restarts the service, and checks that the new version is serving. If the update, build, service restart or health check fails after the snapshot, it tries to roll back to the previous version.
 
-When a newer release exists, the status bar shows an **Update** button (checked hourly). It opens a dialog with the command below for your install directory.
+When a newer release exists, the status bar shows an **Update** button (checked hourly). It opens a dialog with the command below for your install directory. When Nerve runs as a systemd system service under a user other than root, the dialog shows the `--no-restart` command with `sudo systemctl restart` from the next paragraph instead.
 
 ## Prerequisites
 
@@ -25,19 +25,17 @@ cd ~/nerve
 npm run update -- --yes
 ```
 
-On Linux the installer sets Nerve up as a system service (`/etc/systemd/system/nerve.service`), and the updater restarts it without `sudo`. If your user may not restart system services, update without the restart and restart the service yourself once the update succeeds:
+On Linux the installer sets Nerve up as a system service (`/etc/systemd/system/nerve.service`), which only root may restart. When you are not root, the updater restarts it with `sudo -n`, so it needs sudo to allow `systemctl restart nerve.service` without a password. If sudo would ask for one, the updater stops with exit 10 once it has resolved the target version, before it changes anything (a dry run only warns, and an install that is already up to date reports that as usual). Then update without the restart and restart the service yourself once the update succeeds:
 
 ```bash
 npm run update -- --yes --no-restart && sudo systemctl restart nerve.service
 ```
 
-See [The service restart command fails](#the-service-restart-command-fails-exit-50-or-70) for what happens otherwise.
-
 The updater:
 
 1. Takes the update lock.
 2. Runs preflight checks: `git`, `node` and `npm` exist, Node is 22 or later, the directory is a git repository, `origin` is HTTPS, and the directory is writable.
-3. Resolves the target version: the latest published GitHub release, or the latest semver tag if the release lookup fails. `--version` pins a version instead.
+3. Resolves the target version: the latest published GitHub release, or the latest semver tag if the release lookup fails. `--version` pins a version instead. Unless `--no-restart` is given, it then checks that the service can be restarted without a password, and stops with exit 10 if not (a dry run only warns).
 4. Asks for confirmation (skipped with `--yes`).
 5. Snapshots the current state for rollback.
 6. Runs `git fetch --tags origin`, then `git checkout --force <tag>`, which leaves the checkout on a detached HEAD at the tag.
@@ -84,7 +82,7 @@ npm run update -- --yes --no-restart
 |------|---------|
 | 0 | Success. Also returned for a dry run, a declined confirmation, and a finished `--rollback`. |
 | 1 | Already up to date. Also returned for an unknown option, a missing `--version` value, and an uncaught fatal error. |
-| 10 | Preflight failure: `git`, `node` or `npm` missing, Node below 22, not a git repository, `origin` not HTTPS, or no write permission. |
+| 10 | Preflight failure: `git`, `node` or `npm` missing, Node below 22, not a git repository, `origin` not HTTPS, or no write permission. Also returned, after the target version is resolved and before anything changes, when sudo would need a password to restart a system service (see [Quick start](#quick-start)). |
 | 20 | Version resolution failure: `package.json` unreadable, no release or semver tags found, or `--version` invalid or not an existing tag. |
 | 40 | Update or build failure: `git fetch`, `git checkout`, `npm install` or a build step failed (rollback attempted). Also returned for an unexpected error outside the tracked stages (no rollback). |
 | 50 | The service restart command failed, or the service was not active after the restart (rollback attempted). |
@@ -137,10 +135,10 @@ The updater picks the first service manager that finds a match, checking systemd
 
 | Manager | Detection | Restart | Active check |
 |---------|-----------|---------|--------------|
-| systemd | The first line of `systemctl list-units --type=service --all` that mentions "nerve" (case-insensitive), whose first column is the unit. System units are searched before `--user` units. | `systemctl [--user] restart <unit>` | `systemctl [--user] is-active <unit>` returns `active` |
+| systemd | The first line of `systemctl list-units --type=service --all` that mentions "nerve" (case-insensitive), whose first column is the unit. System units are searched before `--user` units. | `systemctl [--user] restart <unit>`, or `sudo -n systemctl restart <unit>` for a system unit when the updater is not root | `systemctl [--user] is-active <unit>` returns `active` |
 | launchd | macOS only. The first `launchctl list` entry containing "nerve" (for example `com.nerve.server`) | `launchctl kickstart -k gui/<uid>/<label>`, falling back to `launchctl stop` and `start` | The entry has a numeric PID |
 
-After the restart the updater waits 2 seconds and checks again once before it gives up. Restart commands run as the user who started the updater, without `sudo`.
+After the restart the updater waits 2 seconds and checks again once before it gives up. Restart commands run as the user who started the updater. A user other than root restarts a system unit with `sudo -n`, which the updater checks before the snapshot with `sudo -n -l systemctl restart <unit>`.
 
 If no service manager is found, the updater skips the restart and the health check, prints `npm start` as the manual start command, and still exits 0. The new version is not running until you start it.
 
@@ -228,7 +226,7 @@ Fix the cause above, then run the update again. If the run ended with exit 70 in
 
 ### The service restart command fails (exit 50 or 70)
 
-The restart runs as your user, without `sudo`. If the command itself errors (for example your user may not restart a system-level unit), the updater fails with code 50 and rolls back: it restores and rebuilds the previous version, then restarts it with the same command. That restart usually fails the same way, so the run ends with exit 70. If the restart command failed without stopping anything, the service keeps running the version it ran before the update. A restart can also stop the service and then fail to start it, so check the service state (`systemctl status nerve.service`, `systemctl --user status nerve.service` for a user unit, or `launchctl print gui/$(id -u)/com.nerve.server` on macOS) rather than assuming it is up.
+The restart runs as your user, with `sudo -n` for a system unit when you are not root. A restart that would need a password stops the update with exit 10 before the snapshot, so nothing changes. If the command still errors (for example a sudo rule that lists the restart but asks for a password to run it), the updater fails with code 50 and rolls back: it restores and rebuilds the previous version, then restarts it with the same command. That restart usually fails the same way, so the run ends with exit 70. If the restart command failed without stopping anything, the service keeps running the version it ran before the update. A restart can also stop the service and then fail to start it, so check the service state (`systemctl status nerve.service`, `systemctl --user status nerve.service` for a user unit, or `launchctl print gui/$(id -u)/com.nerve.server` on macOS) rather than assuming it is up.
 
 **Fix:** First check which version is checked out: run `git describe --tags` in your Nerve folder (`~/nerve` unless you installed elsewhere). If the rollback failed at its checkout step, the tree is still on the new release and a retry stops at "Already up to date", so restore the previous checkout first as in [Build failure after checkout](#build-failure-after-checkout-exit-40). Then run the update with `--no-restart` and restart the service yourself, only if the update succeeded:
 ```bash
@@ -237,7 +235,7 @@ curl http://127.0.0.1:3080/api/version
 ```
 For a systemd user unit, use `systemctl --user restart nerve.service` instead of `sudo systemctl restart nerve.service`. On macOS, use `launchctl kickstart -k gui/$(id -u)/com.nerve.server`. If the update fails, do not restart: fix the failure first, or restore as in [Build failure after checkout](#build-failure-after-checkout-exit-40).
 
-`--rollback` uses the same unprivileged restart, so it can exit 70 for the same reason after restoring and rebuilding the previous version. Restart the service yourself after it.
+`--rollback` uses the same restart without that check, so it can exit 70 for the same reason after restoring and rebuilding the previous version. Restart the service yourself after it.
 
 ### Build failure after checkout (exit 40)
 

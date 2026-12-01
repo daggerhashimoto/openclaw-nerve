@@ -89,10 +89,14 @@ function DialogOverlay({
   )
 }
 
+/** A popup trigger or combobox whose list is showing (both set aria-controls only while open). */
+const OPEN_PICKER = '[aria-haspopup][aria-expanded="true"][aria-controls], [role="combobox"][aria-expanded="true"][aria-controls]'
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -114,6 +118,13 @@ function DialogContent({
           className
         )}
         {...props}
+        onEscapeKeyDown={(event) => {
+          // The dialog hears Escape before anything inside it. A picker whose list is showing
+          // (InlineSelect, a combobox) closes on this Escape instead, and the dialog stays open.
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest(OPEN_PICKER)) event.preventDefault();
+          onEscapeKeyDown?.(event);
+        }}
       >
         {children}
         {showCloseButton && (

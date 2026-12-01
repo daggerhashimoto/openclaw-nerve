@@ -116,6 +116,52 @@ describe('TaskDetailDrawer', () => {
     });
   });
 
+  describe('Escape', () => {
+    it('closes the Assignee list and leaves the drawer open, then closes the drawer', async () => {
+      const user = userEvent.setup();
+      const { onClose } = renderDrawer(makeTask());
+
+      await user.click(screen.getByRole('combobox', { name: 'Assignee' }));
+      expect(await screen.findByRole('listbox')).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+
+      await user.keyboard('{Escape}');
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancels the rejection from the note field and leaves the drawer open', async () => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      render(
+        <TaskDetailDrawer
+          task={makeTask({ status: 'review' })}
+          onClose={onClose}
+          onUpdate={vi.fn(async () => makeTask())}
+          onDelete={vi.fn(async () => {})}
+          onReject={vi.fn(async () => makeTask())}
+        />,
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Reject' }));
+      await user.type(screen.getByPlaceholderText('Why it is rejected (required)'), 'Wrong file');
+      await user.keyboard('{Escape}');
+
+      expect(screen.queryByPlaceholderText('Why it is rejected (required)')).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('marks the Escape that closes it used, so the app does not also stop a reply', () => {
+      const { onClose } = renderDrawer(makeTask());
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(event.defaultPrevented).toBe(true);
+    });
+  });
+
   describe('result field markdown', () => {
     it('forwards task.result verbatim into MarkdownRenderer', async () => {
       // MarkdownRenderer is mocked above; this asserts the raw string is the
@@ -221,12 +267,9 @@ describe('TaskDetailDrawer', () => {
       expect(screen.getByRole('textbox', { name: /description/i })).toBeInTheDocument();
     });
 
-    it('also resets to editing when the same task id rerenders with a new object reference', async () => {
-      // The reset effect keys on the task reference, not task.id. A parent
-      // re-render that hands down a fresh object (websocket tick, optimistic
-      // update echo) is expected to behave identically to a task switch.
-      // Pinning that here so a future refactor to [task?.id] surfaces as a
-      // test break instead of a silent UX change.
+    it('keeps the preview when the open task refreshes with a new object', async () => {
+      // The board polls, so the open task arrives as a fresh object every few seconds.
+      // Only a different task resets the drawer.
       const user = userEvent.setup();
       const { rerender } = render(
         <TaskDetailDrawer
@@ -242,14 +285,14 @@ describe('TaskDetailDrawer', () => {
 
       rerender(
         <TaskDetailDrawer
-          task={makeTask({ id: 'task-A', description: '# A' })}
+          task={makeTask({ id: 'task-A', description: '# A', version: 4 })}
           onClose={vi.fn()}
           onUpdate={vi.fn(async () => makeTask())}
           onDelete={vi.fn(async () => {})}
         />,
       );
 
-      expect(screen.getByRole('button', { name: /toggle description edit mode/i })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: /toggle description edit mode/i })).toHaveAttribute('aria-pressed', 'false');
     });
 
     it('supports keyboard activation of the toggle', async () => {
@@ -261,6 +304,69 @@ describe('TaskDetailDrawer', () => {
       await user.keyboard('{Enter}');
 
       expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    });
+  });
+
+  describe('when the open task changes underneath', () => {
+    function renderLive(task: KanbanTask, onUpdate = vi.fn(async () => task)) {
+      const props = { onClose: vi.fn(), onUpdate, onDelete: vi.fn(async () => {}), onExecute: vi.fn(async () => task) };
+      const view = render(<TaskDetailDrawer task={task} {...props} />);
+      return { ...view, rerenderTask: (next: KanbanTask) => view.rerender(<TaskDetailDrawer task={next} {...props} />), onUpdate };
+    }
+
+    it('shows the new status, the run and the actions that fit it', () => {
+      const { rerenderTask } = renderLive(makeTask({ status: 'todo' }));
+      expect(screen.getByRole('button', { name: 'Execute' })).toBeInTheDocument();
+
+      rerenderTask(makeTask({
+        status: 'in-progress',
+        version: 4,
+        run: { sessionKey: 'kb-task-1', startedAt: 10, status: 'running' },
+      }));
+
+      expect(screen.queryByRole('button', { name: 'Execute' })).not.toBeInTheDocument();
+      expect(screen.getByText('Agent run')).toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('in-progress');
+    });
+
+    it('saves against the new version when the form was clean', async () => {
+      const user = userEvent.setup();
+      const { rerenderTask, onUpdate } = renderLive(makeTask({ version: 3 }));
+      rerenderTask(makeTask({ status: 'in-progress', version: 4 }));
+
+      await user.type(screen.getByRole('textbox', { name: 'Title' }), '!');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith('task-1', expect.objectContaining({ status: 'in-progress', version: 4 }));
+      });
+    });
+
+    it('keeps unsaved edits instead of overwriting them', async () => {
+      const user = userEvent.setup();
+      const { rerenderTask } = renderLive(makeTask({ title: 'Existing task' }));
+      await user.type(screen.getByRole('textbox', { name: 'Title' }), ' edited');
+
+      rerenderTask(makeTask({ title: 'Renamed elsewhere', version: 4 }));
+
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Existing task edited');
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    });
+
+    it('saves the next edit against the version the last save returned', async () => {
+      const user = userEvent.setup();
+      const onUpdate = vi.fn(async () => makeTask({ version: 4 }));
+      renderLive(makeTask({ version: 3 }), onUpdate);
+      const title = screen.getByRole('textbox', { name: 'Title' });
+
+      await user.type(title, '!');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+      await user.type(title, '?');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
+      expect(onUpdate).toHaveBeenLastCalledWith('task-1', expect.objectContaining({ version: 4 }));
     });
   });
 });

@@ -91,16 +91,28 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
   const [descriptionEditing, setDescriptionEditing] = useState(true);
   const drawerRef = useRef<HTMLDivElement>(null);
 
-  /* Populate fields when task changes */
+  /* Populate fields when a task opens. When the open task changes underneath (an action, its
+     run, another device), refresh them too, unless the operator has unsaved edits: Save then
+     meets the version conflict, which shows the latest. */
+  const shownTaskIdRef = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
+  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   useEffect(() => {
-    if (task) {
-      setEditTitle(task.title);
-      setEditDescription(task.description || '');
-      setEditStatus(getTaskStatus(task.status));
-      setEditPriority(getTaskPriority(task.priority));
-      setEditLabels(task.labels.join(', '));
-      setEditAssignee(task.assignee || '');
-      setEditVersion(task.version);
+    if (!task) {
+      shownTaskIdRef.current = null;
+      return;
+    }
+    const opened = task.id !== shownTaskIdRef.current;
+    shownTaskIdRef.current = task.id;
+    if (!opened && dirtyRef.current) return;
+    setEditTitle(task.title);
+    setEditDescription(task.description || '');
+    setEditStatus(getTaskStatus(task.status));
+    setEditPriority(getTaskPriority(task.priority));
+    setEditLabels(task.labels.join(', '));
+    setEditAssignee(task.assignee || '');
+    setEditVersion(task.version);
+    if (opened) {
       setError(null);
       setDirty(false);
       setDescriptionEditing(true);
@@ -116,11 +128,14 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
   // Android hardware back closes the drawer (or asks about dirty edits) first.
   useBackHandler(task !== null, safeClose);
 
-  /* Close on Escape */
+  /* Close on Escape, unless the Assignee list or the reject note already closed on that key.
+     Marked used, so the app's own Escape (which stops a running reply) stands down. */
   useEffect(() => {
     if (!task) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') safeClose();
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      safeClose();
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
@@ -137,7 +152,7 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
         .split(',')
         .map(l => l.trim())
         .filter(Boolean);
-      await onUpdate(task.id, {
+      const saved = await onUpdate(task.id, {
         title: editTitle.trim(),
         description: editDescription.trim() || null,
         status: editStatus,
@@ -146,6 +161,8 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
         assignee: editAssignee.trim() || null,
         version: editVersion,
       });
+      // The board may have shown this save while the form was still dirty; edit on from it.
+      setEditVersion(saved.version);
       setDirty(false);
     } catch (err) {
       if (err instanceof Error && err.message === 'version_conflict') {
@@ -498,7 +515,7 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
                     onChange={e => setRejectNote(e.target.value)}
                     placeholder="Why it is rejected (required)"
                     className="cockpit-input h-11 flex-1 sm:h-[2.133rem]"
-                    onKeyDown={e => { if (e.key === 'Enter') handleReject(); if (e.key === 'Escape') { setShowRejectInput(false); setRejectNote(''); } }}
+                    onKeyDown={e => { if (e.key === 'Enter') handleReject(); if (e.key === 'Escape') { e.preventDefault(); setShowRejectInput(false); setRejectNote(''); } }}
                     autoFocus
                   />
                   <Button size="sm" variant="outline" onClick={() => { setShowRejectInput(false); setRejectNote(''); }}>

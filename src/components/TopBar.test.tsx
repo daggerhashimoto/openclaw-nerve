@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TopBar } from './TopBar';
 
@@ -106,6 +106,28 @@ describe('TopBar', () => {
     renderTopBar();
 
     expect(screen.queryByRole('button', { name: /open command palette/i })).not.toBeInTheDocument();
+  });
+
+  it('closes an open panel on Escape and marks the key used, unless something inside it used it first', () => {
+    const props = {
+      mobilePanelButtonsVisible: true,
+      workspacePanel: <input data-testid="workspace-field" onKeyDown={(e) => { if (e.key === 'Escape') e.preventDefault(); }} />,
+    };
+    renderTopBar(props);
+    const launcher = screen.getByRole('button', { name: /toggle workspace panel/i });
+    fireEvent.click(launcher);
+    expect(launcher).toHaveAttribute('aria-expanded', 'true');
+
+    // A field or menu in the panel that closes on Escape keeps the panel open.
+    fireEvent.keyDown(screen.getByTestId('workspace-field'), { key: 'Escape' });
+    expect(launcher).toHaveAttribute('aria-expanded', 'true');
+
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      document.body.dispatchEvent(escape);
+    });
+    expect(launcher).toHaveAttribute('aria-expanded', 'false');
+    expect(escape.defaultPrevented).toBe(true);
   });
 
   it('openPanelRequest opens the workspace panel at compact layout', () => {

@@ -109,6 +109,18 @@ describe('useInputHistory', () => {
     expect(result.current.isNavigating()).toBe(false);
   });
 
+  it('reset hands back the draft that was there before navigation began', () => {
+    const { result } = renderHook(() => useInputHistory());
+
+    act(() => result.current.addToHistory('sent before'));
+    act(() => { result.current.navigateUp('half-written draft'); });
+
+    let draft: string | undefined;
+    act(() => { draft = result.current.reset(); });
+    expect(draft).toBe('half-written draft');
+    expect(result.current.isNavigating()).toBe(false);
+  });
+
   it('persists history to localStorage', () => {
     const { result } = renderHook(() => useInputHistory());
 

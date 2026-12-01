@@ -257,7 +257,7 @@ export function FileTreeNode({
             onChange={(e) => onRenameChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') onRenameCommit();
-              if (e.key === 'Escape') onRenameCancel();
+              if (e.key === 'Escape') { e.preventDefault(); onRenameCancel(); }
             }}
             onBlur={onRenameCommit}
             onClick={(e) => e.stopPropagation()}

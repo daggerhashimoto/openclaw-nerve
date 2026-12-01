@@ -45,6 +45,29 @@ describe('UpdateBadge', () => {
     expect(screen.getByText(/cd '\/tmp\/nerve repo' && npm run update -- --dry-run/i)).toBeInTheDocument();
   });
 
+  it('restarts with sudo after the update when Nerve runs as a system service under another user', async () => {
+    global.fetch = vi.fn<typeof fetch>(async () => createMockResponse({
+      current: '1.5.2',
+      latest: '1.5.3',
+      updateAvailable: true,
+      projectDir: '/tmp/nerve repo',
+      sudoRestartUnit: 'nerve.service',
+    }));
+    const user = userEvent.setup();
+    render(<UpdateBadge />);
+
+    await user.click(await screen.findByRole('button', { name: /update available: version 1.5.3/i }));
+
+    expect(await screen.findByText(
+      "cd '/tmp/nerve repo' && npm run update -- --yes --no-restart && sudo systemctl restart nerve.service",
+    )).toBeInTheDocument();
+    expect(screen.getByText(/may ask for your password/i)).toBeInTheDocument();
+    expect(screen.getByText(
+      /npm run update -- --version v1\.5\.3 --yes --no-restart && sudo systemctl restart nerve\.service/,
+    )).toBeInTheDocument();
+    expect(screen.queryByText(/verify health/i)).not.toBeInTheDocument();
+  });
+
   it('does not render when the server omits the project directory', async () => {
     global.fetch = vi.fn<typeof fetch>(async () => createMockResponse({
       current: '1.5.2',

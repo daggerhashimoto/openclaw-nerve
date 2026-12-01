@@ -44,7 +44,7 @@ import { cn } from '@/lib/utils';
 import { getSessionKey } from '@/types';
 import { addSeen, readLastLook, readSeen, writeLastLook } from './attentionStorage';
 import { FIRST_RUN_WINDOW_MS } from './buildAttention';
-import { buildBoard, chatKeysToday } from './buildBoard';
+import { askChatKeys, buildBoard, chatKeysToday } from './buildBoard';
 import { publishBoardFleet } from './boardFleet';
 import { checkedAt as checkedAtOf, failingItems, formatClock, headlineFor, kindWord, NOT_CONNECTED, reasonFor } from './briefCopy';
 import { StartHerePlate } from './AttentionCard';
@@ -101,7 +101,7 @@ const RANKED = 'Ranked: approvals first, then deadlines, priority and age';
 const SWIPE_ACTIONS = new Set<ActionId>(['approve', 'approve-proposal', 'allow-once', 'retry', 'run-cron']);
 /** How long rows a facade cell jumped to hold their highlight. */
 const HIT_MS = 1_600;
-/** The summaries route answers this many keys per request: the shown items, then today's chats. */
+/** The summaries route answers this many keys per request: the shown items, the chats a question can come from, then today's other chats. */
 const MAX_SUMMARY_KEYS = 50;
 /** Chats are asked again when their activity moves past a minute, not on every update. */
 const ACTIVITY_STEP_MS = 60_000;
@@ -354,17 +354,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     return names;
   }, [sessions]);
 
-  // Summaries, and the ask judged with each, for every chat active today (the board's waiting
-  // signal and Today's rows) and the items shown open on Now, in one request.
+  // Summaries, and the ask judged with each, for every chat an agent's question can come from
+  // (the board's waiting signal, three days back), every chat active today (Today's rows) and the
+  // items shown open on Now, in one request.
   const replyStore = useInlineReplies();
   const chatKeys = useMemo(() => chatKeysToday(sessions, now), [sessions, now]);
+  const askKeys = useMemo(() => askChatKeys(sessions, now), [sessions, now]);
   const [itemSummaryId, setItemSummaryId] = useState('');
   const summaryKeys = useMemo(() => {
     const items = itemSummaryId ? itemSummaryId.split('\n').map((entry) => entry.slice(0, entry.lastIndexOf('@'))) : [];
-    // The chats an ask can come from first, so a long day never leaves one unread.
-    const asking = chatKeys.filter((key) => !key.includes(':subagent:'));
-    return [...new Set([...items, ...asking, ...chatKeys])].slice(0, MAX_SUMMARY_KEYS);
-  }, [itemSummaryId, chatKeys]);
+    // The chats an ask can come from first, newest first, so a long day never leaves one unread.
+    return [...new Set([...items, ...askKeys, ...chatKeys])].slice(0, MAX_SUMMARY_KEYS);
+  }, [itemSummaryId, askKeys, chatKeys]);
   const repliesEnded = useSyncExternalStore(
     replyStore.subscribe,
     () => summaryKeys.map((key) => replyStore.get(key)?.endedAt ?? '').join('|'),

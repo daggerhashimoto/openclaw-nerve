@@ -2,15 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
-import { buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
+import { ASK_WINDOW_MS, askChatKeys, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
-import { laterKeyOf } from './later';
+import { laterKeyOf, laterUntil } from './later';
 import { buildFacade } from './facade/buildFacade';
 import { buildDay, splitDeskChats, flattenChats } from './today/buildDay';
 import type { ThreadSummary } from './useAttentionSummaries';
 
 const NOW = new Date(2026, 10, 28, 15, 0).getTime();
 const at = (h: number, m = 0) => new Date(2026, 10, 28, h, m).getTime();
+const on = (day: number, h: number, m = 0) => new Date(2026, 10, day, h, m).getTime();
 const HOUR = 3_600_000;
 
 const LIVE = { state: 'live' as const, checkedAt: NOW };
@@ -183,9 +184,9 @@ describe('buildBoard: the asks source and the all-clear', () => {
     expect(quiet({ [TUNA.key]: { status: 'pending', lastSpeaker: 'operator' } }).brief.allClear).toBe(true);
   });
 
-  it('needs no summary for a chat that is working, spawned, or from before today', () => {
+  it('needs no summary for a chat that is working, spawned, or quiet for longer than a question waits', () => {
     const board = buildBoard(input({
-      sessions: [LINUS, LINUS_RUN_A, { key: 'agent:main:main', updatedAt: at(9) - 24 * HOUR }],
+      sessions: [LINUS, LINUS_RUN_A, { key: 'agent:main:main', updatedAt: NOW - ASK_WINDOW_MS - HOUR }],
     }));
     expect(board.brief.sources.asks?.state).toBe('live');
   });
@@ -202,6 +203,79 @@ describe('buildBoard: the asks source and the all-clear', () => {
       { key: 'agent:main:explicit:model-run-1', updatedAt: at(14) },
       { key: 'agent:main:main', updatedAt: at(9) - 24 * HOUR },
     ], NOW)).toEqual([TUNA.key]);
+  });
+
+  it('lists the chats a question can come from, newest first: three days back, never crons, summary runs or spawned runs', () => {
+    expect(askChatKeys([
+      TUNA,
+      { key: 'agent:main:main', updatedAt: at(9) - 24 * HOUR },
+      LINUS,
+      LINUS_RUN_B,
+      { key: 'agent:main:cron:job', updatedAt: at(14) },
+      { key: 'agent:main:explicit:model-run-1', updatedAt: at(14) },
+      { key: 'agent:lifestyle:main', updatedAt: NOW - ASK_WINDOW_MS - HOUR },
+    ], NOW)).toEqual([LINUS.key, TUNA.key, 'agent:main:main']);
+  });
+});
+
+describe('buildBoard: a question asked before the working day', () => {
+  // 08:00: the working day began at 04:00, after both questions.
+  const MORNING = on(29, 8);
+  const LATE = on(28, 22);
+  const SMALL_HOURS = on(29, 3, 30);
+  const LINUS_LATE: Session = { key: 'agent:linus:main', updatedAt: LATE };
+  const TUNA_SMALL: Session = { ...TUNA, updatedAt: SMALL_HOURS };
+
+  it('still waits in the morning, asked at 22:00 or at 03:30, though Today does not list its chat', () => {
+    const board = buildBoard(input({
+      now: MORNING,
+      sessions: [LINUS_LATE, TUNA_SMALL],
+      summaries: {
+        [LINUS_LATE.key]: asked('Merge it or wait for CI?', LATE),
+        [TUNA.key]: asked('Should I label it?', SMALL_HOURS),
+      },
+    }));
+    expect(board.lanes.waiting.map((item) => [item.title, item.detail.ask])).toEqual([
+      ['Linus', 'Merge it or wait for CI?'],
+      ['Tuna', 'Should I label it?'],
+    ]);
+    expect(board.counts.waiting).toBe(2);
+    expect(board.brief.allClear).toBe(false);
+    expect(board.chats.get(LINUS_LATE.key)).toEqual({ lane: 'waiting', ask: 'Merge it or wait for CI?' });
+    // Today stays day-bound.
+    expect(chatKeysToday([LINUS_LATE, TUNA_SMALL], MORNING)).toEqual([]);
+  });
+
+  it('holds the all-clear until the question\'s summary answers', () => {
+    const board = buildBoard(input({ now: MORNING, sessions: [LINUS_LATE] }));
+    expect(board.brief.sources.asks).toEqual({ state: 'loading' });
+    expect(board.brief.allClear).toBe(false);
+    // Left out of the request, it reads as not read, never as clear.
+    const unasked = buildBoard(input({ now: MORNING, sessions: [LINUS_LATE], summariesAsked: new Set() }));
+    expect(unasked.brief.sources.asks).toEqual({ state: 'error' });
+  });
+
+  it('parked This evening the day after it was asked, it stays in Later overnight and comes back at 18:00', () => {
+    const askedAt = on(26, 14);
+    const chat: Session = { key: 'agent:linus:main', updatedAt: askedAt };
+    const summaries = { [chat.key]: asked('Merge it or wait for CI?', askedAt) };
+    const parkedAt = on(27, 17, 30);
+    const key = buildBoard(input({ now: parkedAt, sessions: [chat], summaries })).lanes.waiting[0].key;
+    const until = laterUntil('evening', parkedAt)!;
+    expect(until).toBe(on(28, 18));
+    const later = new Map([[key, { key, wake: 'time' as const, until, parkedAt }]]);
+
+    // Past 04:00 the question is from before the working day, and Later still holds it.
+    const overnight = buildBoard(input({ now: on(28, 5), sessions: [chat], summaries, later }));
+    expect(overnight.lanes.waiting).toEqual([]);
+    expect(overnight.later.map((entry) => entry.item.key)).toEqual([key]);
+
+    // At 18:00 it is back, while the entry is still listed and once the server has let it go.
+    for (const entries of [later, new Map()]) {
+      const back = buildBoard(input({ now: until, sessions: [chat], summaries, later: entries }));
+      expect(back.lanes.waiting.map((item) => item.key)).toEqual([key]);
+      expect(back.later).toEqual([]);
+    }
   });
 });
 

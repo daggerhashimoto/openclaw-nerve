@@ -14,6 +14,7 @@ type SaveAllResult = { ok: boolean; failedPath?: string; conflict?: boolean };
 const originalFetch = global.fetch;
 
 const onlineStatus = vi.hoisted(() => ({ value: true }));
+const chatRun = vi.hoisted(() => ({ isGenerating: false, handleAbort: vi.fn() }));
 vi.mock('@/hooks/useOnlineStatus', () => ({
   useOnlineStatus: () => onlineStatus.value,
 }));
@@ -162,20 +163,21 @@ vi.mock('@/contexts/SessionContext', () => ({
 vi.mock('@/contexts/ChatContext', () => ({
   useChat: () => ({
     messages: [],
-    isGenerating: false,
+    isGenerating: chatRun.isGenerating,
     stream: null,
     processingStage: null,
     lastEventTimestamp: null,
     activityLog: [],
     currentToolDescription: null,
     handleSend: vi.fn(),
-    handleAbort: vi.fn(),
+    handleAbort: chatRun.handleAbort,
     handleReset: vi.fn(),
     loadMore: vi.fn(),
     hasMore: false,
     showResetConfirm: false,
     confirmReset: vi.fn(),
     cancelReset: vi.fn(),
+    ...chatOverrides,
   }),
 }));
 
@@ -1483,6 +1485,40 @@ describe('App Escape shortcut ownership', () => {
   });
 });
 
+describe('App Escape and a running reply', () => {
+  const escapeShortcut = () =>
+    (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []).find((shortcut) => shortcut.key === 'Escape');
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+    chatRun.isGenerating = true;
+    chatRun.handleAbort.mockClear();
+  });
+
+  afterEach(() => {
+    chatRun.isGenerating = false;
+  });
+
+  it('waits for a dialog, drawer, menu or field to take Escape first', () => {
+    render(<App />);
+    expect(escapeShortcut()).toMatchObject({ yieldToSurfaces: true });
+  });
+
+  it('stops the reply from Chat, but not from Attention, which hides the chat', () => {
+    render(<App />);
+    act(() => escapeShortcut()?.handler());
+    expect(chatRun.handleAbort).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+    act(() => escapeShortcut()?.handler());
+    expect(chatRun.handleAbort).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('App attention landing and Back to Attention', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -1737,6 +1773,52 @@ describe('App entry links', () => {
       sessionContext.sessions = sessions;
       sessionContext.sessionsReady = true;
     }
+  });
+});
+
+/** Per-test values merged over the mocked chat context, such as a reply in progress. */
+const chatOverrides = vi.hoisted(() => ({}) as { isGenerating?: boolean; handleAbort?: () => void });
+
+describe('App Ctrl+C while a reply streams', () => {
+  const lastShortcuts = () => (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []) as ShortcutConfig[];
+  const ctrlC = () => lastShortcuts().find((shortcut) => shortcut.key === 'c' && shortcut.ctrl);
+  const setPlatform = (platform: string) => {
+    Object.defineProperty(window.navigator, 'platform', { configurable: true, value: platform });
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    mockViewport(false);
+    chatOverrides.isGenerating = true;
+    chatOverrides.handleAbort = vi.fn();
+  });
+
+  afterEach(() => {
+    delete chatOverrides.isGenerating;
+    delete chatOverrides.handleAbort;
+    // Drop the own property so the environment's platform getter shows again.
+    delete (window.navigator as { platform?: string }).platform;
+  });
+
+  it.each(['Win32', 'Linux x86_64'])('leaves Ctrl+C to copy on %s and keeps the reply running', (platform) => {
+    setPlatform(platform);
+    render(<App />);
+
+    const shortcut = ctrlC();
+    expect(shortcut?.preventDefault).toBe(false);
+    act(() => shortcut?.handler());
+
+    expect(chatOverrides.handleAbort).not.toHaveBeenCalled();
+  });
+
+  it('stops the reply on a Mac, where copy is Cmd+C', () => {
+    setPlatform('MacIntel');
+    render(<App />);
+
+    act(() => ctrlC()?.handler());
+
+    expect(chatOverrides.handleAbort).toHaveBeenCalledTimes(1);
   });
 });
 

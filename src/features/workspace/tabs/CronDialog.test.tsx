@@ -165,4 +165,120 @@ describe('CronDialog', () => {
 
     expect(screen.getByText(/currently run under Nerve's main agent/i)).toBeInTheDocument();
   });
+
+  describe('channel delivery', () => {
+    const SEND_LINE = '\n\nSend the result using the message tool (channel=telegram, target=@kim). Keep the message concise. After sending, respond with only: NO_REPLY';
+
+    function stubChannels(channels: string[]) {
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === '/api/channels') return { ok: true, json: async () => ({ channels }) };
+        return { ok: false, json: async () => null };
+      }));
+    }
+
+    function countSendLines(message: unknown): number {
+      return String(message).split('Send the result using the message tool').length - 1;
+    }
+
+    it('shows and keeps the channel of a job Nerve set up to send its result', async () => {
+      stubChannels(['telegram', 'whatsapp']);
+      const { onSubmit } = renderDialog({
+        mode: 'edit',
+        initialData: makeJob({ name: 'Digest', message: `Summarize my inbox${SEND_LINE}`, delivery: { mode: 'none' } }),
+      });
+      await screen.findByRole('option', { name: 'Telegram' });
+
+      expect(screen.getByLabelText('Delivery mode')).toHaveValue('announce');
+      expect(screen.getByLabelText('Delivery channel')).toHaveValue('telegram');
+      expect(screen.getByLabelText('Recipient / destination')).toHaveValue('@kim');
+      expect(screen.getByLabelText('Prompt')).toHaveValue('Summarize my inbox');
+
+      await userEvent.type(screen.getByLabelText('Name (optional)'), ' daily');
+      await save(/save changes/i);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      const job = onSubmit.mock.calls[0]![0];
+      expect(job.name).toBe('Digest daily');
+      expect(job.payload).toMatchObject({ message: `Summarize my inbox${SEND_LINE}` });
+      expect(job.delivery).toEqual({ mode: 'none' });
+    });
+
+    it('keeps a recipient that holds parentheses', async () => {
+      stubChannels(['irc']);
+      const message = 'Post the build status\n\nSend the result using the message tool (channel=irc, target=#ops(team)). Keep the message concise. After sending, respond with only: NO_REPLY';
+      const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob({ message, delivery: { mode: 'none' } }) });
+      await screen.findByRole('option', { name: 'IRC' });
+
+      expect(screen.getByLabelText('Delivery channel')).toHaveValue('irc');
+      expect(screen.getByLabelText('Recipient / destination')).toHaveValue('#ops(team)');
+      expect(screen.getByLabelText('Prompt')).toHaveValue('Post the build status');
+
+      await save(/save changes/i);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ message });
+    });
+
+    it("shows the job's channel even when this host does not list it", async () => {
+      stubChannels([]);
+      const { onSubmit } = renderDialog({
+        mode: 'edit',
+        initialData: makeJob({ message: `Summarize my inbox${SEND_LINE}`, delivery: { mode: 'none' } }),
+      });
+
+      expect(screen.getByLabelText('Delivery channel')).toHaveValue('telegram');
+      expect(screen.getByLabelText('Recipient / destination')).toHaveValue('@kim');
+
+      await save(/save changes/i);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ message: `Summarize my inbox${SEND_LINE}` });
+    });
+
+    it('saves a job that announces to a channel with one send line', async () => {
+      stubChannels(['telegram']);
+      const { onSubmit } = renderDialog({
+        mode: 'edit',
+        initialData: makeJob({ message: 'Summarize my inbox', delivery: { mode: 'announce', channel: 'telegram', to: '@kim' } }),
+      });
+      await screen.findByRole('option', { name: 'Telegram' });
+
+      await save(/save changes/i);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      const job = onSubmit.mock.calls[0]![0];
+      expect(job.payload).toMatchObject({ message: `Summarize my inbox${SEND_LINE}` });
+      expect(countSendLines((job.payload as { message: string }).message)).toBe(1);
+      expect(job.delivery).toEqual({ mode: 'none' });
+    });
+
+    it('drops the send line when the operator chooses to keep the result inside Nerve', async () => {
+      stubChannels(['telegram']);
+      const { onSubmit } = renderDialog({
+        mode: 'edit',
+        initialData: makeJob({ message: `Summarize my inbox${SEND_LINE}`, delivery: { mode: 'none' } }),
+      });
+      await screen.findByRole('option', { name: 'Telegram' });
+
+      await userEvent.selectOptions(screen.getByLabelText('Delivery mode'), 'none');
+      await save(/save changes/i);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      const job = onSubmit.mock.calls[0]![0];
+      expect(job.payload).toMatchObject({ message: 'Summarize my inbox' });
+      expect(job.delivery).toEqual({ mode: 'none' });
+    });
+
+    it('leaves a send line it cannot read in the prompt', async () => {
+      const message = 'Summarize my inbox\n\nSend the result using the message tool to the team chat.';
+      const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob({ message, delivery: { mode: 'none' } }) });
+
+      expect(screen.getByLabelText('Prompt')).toHaveValue(message);
+
+      await save(/save changes/i);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ message });
+    });
+  });
 });

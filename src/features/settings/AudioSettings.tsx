@@ -1051,7 +1051,7 @@ export function AudioSettings({
               ? 'Use browser speech recognition for the final message. Backend transcription is only used if browser recognition is unavailable.'
               : sttInputMode === 'local'
                 ? 'Always finalize from /api/transcribe, even if the browser preview looks better.'
-                : 'Use the browser transcript when it captures speech; fall back to /api/transcribe when it does not.'}
+                : 'Use the browser transcript when it hears the whole recording; fall back to /api/transcribe when it does not.'}
           </span>
         </div>
       )}

@@ -277,7 +277,8 @@ Compares the running version with the newest published one. The newest version c
   "latest": "1.6.0",
   "source": "release",
   "updateAvailable": true,
-  "projectDir": "/path/to/nerve"
+  "projectDir": "/path/to/nerve",
+  "sudoRestartUnit": null
 }
 ```
 
@@ -288,6 +289,7 @@ Compares the running version with the newest published one. The newest version c
 | `source` | `"release" \| "tag" \| null` | Where `latest` came from |
 | `updateAvailable` | `boolean` | `true` when `latest` is a higher semver than `current` |
 | `projectDir` | `string` | Absolute path of the Nerve install directory |
+| `sudoRestartUnit` | `string \| null` | The systemd system unit Nerve runs under (read from `/proc/self/cgroup`) when it runs as a user other than root, otherwise `null`. Only root restarts a system unit, so the Update dialog then shows `npm run update -- --yes --no-restart && sudo systemctl restart <unit>`. |
 | `error` | `string` | Only present when the lookup failed: `"Could not fetch release or semver tags"` (status is still 200) |
 
 ---
@@ -727,9 +729,9 @@ Hot-reloads STT config at runtime.
 
 Changes apply in the order provider, model, language. If a later change is rejected, the earlier ones stay applied.
 
-Only `language` is persisted: it is written to `.env` as `NERVE_LANGUAGE`. `provider` and `model` apply to the running server only and revert to `STT_PROVIDER` and `WHISPER_MODEL` after a restart.
+Each change is also written to `.env`, so it survives a restart: `provider` as `STT_PROVIDER`, `model` as `WHISPER_MODEL` and `language` as `NERVE_LANGUAGE`. `model` is written only once the server has switched to it.
 
-If the requested `model` is not downloaded yet, the server starts the download in the background and responds immediately with `Downloading <model>...`. The `model` in that response is still the previous one. Poll `GET /api/transcribe/config` and watch `download`; the server switches to the new model automatically when the download finishes. Starting a download for a different model cancels the one in progress.
+If the requested `model` is not downloaded yet, the server starts the download in the background and responds immediately with `Downloading <model>...`. The `model` in that response is still the previous one. Poll `GET /api/transcribe/config` and watch `download`; the server switches to the new model automatically when the download finishes, and only then writes `WHISPER_MODEL`. A failed or cancelled download leaves `.env` as it was. Starting a download for a different model cancels the one in progress.
 
 **Response:**
 
@@ -1694,7 +1696,7 @@ If the config file cannot be read or has no `channels` object, the response is `
 
 Workspace file routes read and write a fixed set of top-level agent files. They accept an optional `agentId` scope. If omitted, Nerve uses the `main` workspace.
 
-**Workspace selection.** `agentId` is trimmed. An empty value or `main` selects the main workspace, which is the directory that contains `MEMORY_PATH` (default `~/.openclaw/workspace`). Any other id must match `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` (lowercase letters, digits and hyphens, 1 to 64 characters, no leading or trailing hyphen). It maps to the `workspace` configured for that agent in the OpenClaw config (`agents.list[]`), otherwise to `<agents.defaults.workspace>/<agentId>`, otherwise to `~/.openclaw/workspace-<agentId>`. An invalid id returns 400 with `{ "ok": false, "error": "Invalid agent id: <id>" }`. The File browser routes use the same rule.
+**Workspace selection.** `agentId` is trimmed. An empty value or `main` selects the main workspace, which is the directory that contains `MEMORY_PATH` (default `~/.openclaw/workspace`). Any other id must match `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` (lowercase letters, digits and hyphens, 1 to 64 characters, no leading or trailing hyphen). It maps to the `workspace` configured for that agent in the OpenClaw config (`agents.entries.<agentId>`, or `agents.list[]` in configs older than OpenClaw 2026.9; when `agents.entries` is present, `agents.list` is not read, as in OpenClaw), otherwise to `<agents.defaults.workspace>/<agentId>`, otherwise to `workspace-<agentId>` in OpenClaw's state directory (`~/.openclaw` unless `OPENCLAW_STATE_DIR`, `OPENCLAW_PROFILE` or `OPENCLAW_HOME` moves it). An invalid id returns 400 with `{ "ok": false, "error": "Invalid agent id: <id>" }`. The File browser routes use the same rule.
 
 **Remote workspaces.** A workspace counts as remote when `NERVE_WORKSPACE_REMOTE=true`, or when its directory does not exist on the machine running Nerve (the check is cached for 60 seconds per directory). Remote files are read and written through the gateway RPC methods `agents.files.list`, `agents.files.get` and `agents.files.set`, and responses carry `"remoteWorkspace": true`.
 

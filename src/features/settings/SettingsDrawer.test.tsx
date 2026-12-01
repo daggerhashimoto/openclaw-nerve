@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { SettingsDrawer } from './SettingsDrawer';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 
 const hostProps: Array<{ scrollRequest?: number }> = [];
 
@@ -123,5 +124,54 @@ describe('SettingsDrawer host section', () => {
     rerender(drawer({ open: true, focus: null }));
 
     expect(hostProps.at(-1)!.scrollRequest).toBeUndefined();
+  });
+});
+
+describe('SettingsDrawer Escape', () => {
+  const pressEscape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+  beforeEach(() => {
+    vi.stubGlobal('__APP_VERSION__', '1.6.0');
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('closes on Escape and marks the key used, so the app does not also stop a reply', () => {
+    const onClose = vi.fn();
+    renderDrawer({ onClose });
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('closes the confirm opened over Settings first and leaves Settings open', () => {
+    // The gateway restart confirm opens from inside Settings, so its listener comes second.
+    const onClose = vi.fn();
+    const onCancel = vi.fn();
+    const confirm = (open: boolean) => (
+      <ConfirmDialog open={open} title="Restart OpenClaw gateway" message="Continue?" onConfirm={vi.fn()} onCancel={onCancel} />
+    );
+    const { rerender } = render(<>{drawer({ onClose })}{confirm(true)}</>);
+
+    pressEscape();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+
+    rerender(<>{drawer({ onClose })}{confirm(false)}</>);
+    pressEscape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays open when a picker inside it already used the Escape', () => {
+    const onClose = vi.fn();
+    renderDrawer({ onClose });
+    const picker = screen.getByRole('tab', { name: 'Appearance' });
+    picker.addEventListener('keydown', (event) => event.preventDefault());
+    fireEvent.keyDown(picker, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

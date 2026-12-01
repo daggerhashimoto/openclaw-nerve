@@ -15,6 +15,7 @@ describe('agent-workspace', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     await fs.rm(homeDir, { recursive: true, force: true });
   });
 
@@ -78,6 +79,81 @@ describe('agent-workspace', () => {
       memoryPath: '/vaults/research/MEMORY.md',
       memoryDir: '/vaults/research/memory',
     });
+  });
+
+  it('reads agent workspaces from agents.entries, the roster OpenClaw writes now', async () => {
+    const configDir = path.join(homeDir, '.openclaw');
+    await fs.mkdir(configDir, { recursive: true });
+    await fs.writeFile(path.join(configDir, 'openclaw.json'), JSON.stringify({
+      agents: {
+        defaults: { workspace: '/managed/workspaces' },
+        ownership: 'explicit',
+        entries: {
+          research: { name: 'Research', workspace: '/vaults/research' },
+        },
+      },
+    }, null, 2));
+
+    const { resolveAgentWorkspace } = await loadModule();
+
+    expect(resolveAgentWorkspace('research')).toEqual({
+      agentId: 'research',
+      workspaceRoot: '/vaults/research',
+      memoryPath: '/vaults/research/MEMORY.md',
+      memoryDir: '/vaults/research/memory',
+    });
+  });
+
+  it('reads agents.entries instead of agents.list when a config has both, keyed by the entry key', async () => {
+    const configDir = path.join(homeDir, '.openclaw');
+    await fs.mkdir(configDir, { recursive: true });
+    await fs.writeFile(path.join(configDir, 'openclaw.json'), JSON.stringify({
+      agents: {
+        entries: {
+          research: { id: 'other', workspace: '/vaults/from-entries' },
+        },
+        list: [
+          { id: 'research', workspace: '/vaults/from-list' },
+        ],
+      },
+    }, null, 2));
+
+    const { resolveAgentWorkspace } = await loadModule();
+
+    expect(resolveAgentWorkspace('research').workspaceRoot).toBe('/vaults/from-entries');
+    expect(resolveAgentWorkspace('other').workspaceRoot)
+      .toBe(path.join(homeDir, '.openclaw', 'workspace-other'));
+  });
+
+  it('lists the workspaces configured in agents.entries for the file watcher', async () => {
+    const configDir = path.join(homeDir, '.openclaw');
+    await fs.mkdir(configDir, { recursive: true });
+    await fs.writeFile(path.join(configDir, 'openclaw.json'), JSON.stringify({
+      agents: {
+        entries: {
+          main: { workspace: '~/.openclaw/workspace' },
+          research: { workspace: '~/.openclaw/workspace-research' },
+          scratch: { name: 'No workspace of its own' },
+        },
+      },
+    }, null, 2));
+
+    await loadModule();
+    const { listConfiguredAgentWorkspaces } = await import('./openclaw-config.js');
+
+    expect(listConfiguredAgentWorkspaces()).toEqual([
+      { agentId: 'main', workspaceRoot: path.join(homeDir, '.openclaw', 'workspace') },
+      { agentId: 'research', workspaceRoot: path.join(homeDir, '.openclaw', 'workspace-research') },
+    ]);
+  });
+
+  it('falls back to a workspace in the OpenClaw state directory when nothing else is configured', async () => {
+    const stateDir = path.join(homeDir, 'openclaw-state');
+    vi.stubEnv('OPENCLAW_STATE_DIR', stateDir);
+
+    const { resolveAgentWorkspace } = await loadModule();
+
+    expect(resolveAgentWorkspace('research').workspaceRoot).toBe(path.join(stateDir, 'workspace-research'));
   });
 
   it('uses agents.defaults.workspace for new non-main agents when configured', async () => {

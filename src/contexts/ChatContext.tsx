@@ -33,6 +33,7 @@ import {
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
+  joinStreamText,
   cleanStreamText,
   extractFinalMessage,
   extractFinalMessages,
@@ -376,9 +377,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const firstWord = !run.turnStarted;
     run.turnStarted = true;
     const liveRun = activeRunIdRef.current;
-    const liveText = liveRun ? runsRef.current.get(liveRun)?.bufferText : '';
-    // Snapshot text stands in until live text comes; a later snapshot carries it on.
-    if (snapshot.text && !liveText && snapshot.text !== run.bufferRaw) {
+    const live = liveRun ? runsRef.current.get(liveRun) : undefined;
+    const liveText = live?.bufferText;
+    // Live text that began mid-reply goes on from the snapshot, which holds what came before it.
+    if (liveRun && live?.unbased && snapshot.text) {
+      live.unbased = false;
+      // Its frames name the run by their own id: the run ends under the snapshot's too.
+      if (liveRun !== snapshot.runId) restoredLiveIdRef.current = liveRun;
+      live.bufferRaw = joinStreamText(snapshot.text, live.bufferRaw);
+      live.bufferText = cleanStreamText(live.bufferRaw).cleaned;
+      scheduleStreamingUpdate(liveRun, live.bufferText);
+      setProcessingStage('streaming');
+    } else if (snapshot.text && !liveText && snapshot.text !== run.bufferRaw) {
+      // Snapshot text stands in until live text comes; a later snapshot carries it on.
       run.bufferRaw = snapshot.text;
       run.bufferText = cleanStreamText(snapshot.text).cleaned;
       scheduleStreamingUpdate(snapshot.runId, run.bufferText);
@@ -396,6 +407,27 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     runReadTokenRef.current = getGeneration;
     runReportRef.current = restoreRun;
   }, [getGeneration, restoreRun]);
+
+  // A room opened mid-reply can get the reply's next append before any read
+  // reports the run: the gateway sends a connection only what is new since the
+  // last frame of the run it sent there, while another room was open. The text
+  // before is in the run's snapshot, so a short read goes out at once; the
+  // append shows on its own only when that read does not bring it.
+  const readRunBase = useCallback(async (room: string) => {
+    const token = getGeneration();
+    try {
+      const read = await readTail(room, QUIET_RUN_READ_ROWS, { join: false });
+      restoreRun(room, read.run, token);
+    } catch { /* the append shows as it is */ } finally {
+      const runId = activeRunIdRef.current;
+      const run = runId ? runsRef.current.get(runId) : undefined;
+      if (room === currentSessionRef.current && runId && run?.unbased && !run.finalized) {
+        run.unbased = false;
+        scheduleStreamingUpdate(runId, run.bufferText);
+        setProcessingStage('streaming');
+      }
+    }
+  }, [getGeneration, readTail, restoreRun, scheduleStreamingUpdate, setProcessingStage]);
 
   // A run's start, the calls it finished and its streamed text belong to it
   // alone. The text shows only while a run is on screen; a restored run's text
@@ -913,8 +945,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
         const delta = extractStreamDelta(cp, run.bufferRaw);
         if (delta) {
+          // A bare append with no text before it to go on: the reply began before
+          // the room opened. The thinking indicator stays up until its snapshot comes.
+          const bare = !(cp.message && typeof cp.message !== 'string') && !cp.replace;
+          if (!bare) run.unbased = false;
+          else if (!run.bufferRaw && delta.text && !run.unbased) {
+            run.unbased = true;
+            void readRunBase(currentSessionRef.current);
+          }
           run.bufferRaw = delta.text;
           run.bufferText = delta.cleaned;
+          if (run.unbased) {
+            setProcessingStage(prev => prev ?? 'thinking');
+            return;
+          }
           scheduleStreamingUpdate(runId, run.bufferText);
           setProcessingStage('streaming');
         }
@@ -1092,6 +1136,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     rebindThinking,
     captureThinkingDuration,
     scheduleStreamingUpdate,
+    readRunBase,
     clearStreamBuffer,
     getThinkingDuration,
     resetThinking,

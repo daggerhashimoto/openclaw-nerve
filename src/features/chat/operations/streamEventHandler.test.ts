@@ -5,6 +5,7 @@ import {
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
+  joinStreamText,
   extractFinalMessages,
   extractFinalMessage,
   buildActivityLogEntry,
@@ -313,6 +314,31 @@ describe('extractStreamDelta', () => {
       for (const frame of frames) text = extractStreamDelta(frame, text)?.text ?? text;
       expect(text).toBe('Forests absorb carbon dioxide.');
     });
+  });
+});
+
+// A room opened mid-reply gets the live text from some point on; the run's
+// snapshot, read at about the same time, holds the text before it.
+describe('joinStreamText', () => {
+  it('puts live text taken after the snapshot at its end', () => {
+    expect(joinStreamText('Looking through the logs', ' and the disk')).toBe('Looking through the logs and the disk');
+  });
+
+  it('keeps the snapshot when it already holds all the live text', () => {
+    expect(joinStreamText('Looking through the logs and the disk', ' and the disk')).toBe('Looking through the logs and the disk');
+  });
+
+  it('cuts a snapshot that runs past the live text where the live text ends', () => {
+    expect(joinStreamText('Looking through the logs and the disk is', ' and the disk')).toBe('Looking through the logs and the disk');
+  });
+
+  it('goes on from where the live text runs past the snapshot', () => {
+    expect(joinStreamText('Looking through the logs and the', ' and the disk is full')).toBe('Looking through the logs and the disk is full');
+  });
+
+  it('takes either side alone when the other is empty', () => {
+    expect(joinStreamText('', ' and the disk')).toBe(' and the disk');
+    expect(joinStreamText('Looking', '')).toBe('Looking');
   });
 });
 

@@ -363,6 +363,11 @@ async function importBrowserUploadsToCanonicalReferences(files: File[]): Promise
     body: formData,
   });
 
+  // The server's body limit answers 413 with plain text, so there is no JSON to read an error from
+  if (response.status === 413) {
+    throw new Error(`"${files[0].name}" is too large to upload (about 13 MB per file).`);
+  }
+
   const payload = await response.json().catch(() => null) as UploadReferenceResolveResponse | null;
   if (!response.ok || payload?.ok !== true || !Array.isArray(payload.items)) {
     throw new Error(payload?.error || 'Failed to import browser uploads.');
@@ -833,26 +838,38 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     if (accepted.length > 0) {
       setStagingUploadCount((count) => count + 1);
       try {
-        const staged = await importBrowserUploadsToCanonicalReferences(accepted);
-        staged.forEach((artifact, index) => {
+        // One request per file: together the photos of a pick can pass the server's body limit, alone each one stays under it
+        const results = await Promise.allSettled(
+          accepted.map((file) => importBrowserUploadsToCanonicalReferences([file])),
+        );
+        const failures: string[] = [];
+        results.forEach((result, index) => {
           const sourceFile = accepted[index];
-          const mimeType = artifact.mimeType || sourceFile?.type || 'application/octet-stream';
+          if (result.status === 'rejected') {
+            const reason = result.reason instanceof Error ? result.reason.message : 'Failed to stage browser uploads.';
+            // The 413 message already names its file; any other reason gets the file's name in front
+            failures.push(reason.startsWith(`"${sourceFile.name}"`) ? reason : `"${sourceFile.name}" was not uploaded: ${reason}`);
+            return;
+          }
+          const artifact = result.value[0];
+          const mimeType = artifact.mimeType || sourceFile.type || 'application/octet-stream';
           const stagedFile = createServerPathBackedFile({
-            name: sourceFile?.name || artifact.originalName,
+            name: sourceFile.name || artifact.originalName,
             absolutePath: artifact.absolutePath,
             sizeBytes: artifact.sizeBytes,
             mimeType,
           });
 
-          stagedByFile.set(sourceFile ?? stagedFile, {
+          stagedByFile.set(sourceFile, {
             id: crypto.randomUUID ? crypto.randomUUID() : `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
             file: stagedFile,
             origin: 'upload' as const,
             mode: 'file_reference' as const,
-            previewUrl: mimeType.startsWith('image/') && sourceFile ? URL.createObjectURL(sourceFile) : undefined,
+            previewUrl: mimeType.startsWith('image/') ? URL.createObjectURL(sourceFile) : undefined,
             relativePath: artifact.canonicalPath,
           });
         });
+        if (failures.length > 0) firstError = [firstError, ...failures].filter(Boolean).join(' ');
       } catch (error) {
         firstError ||= error instanceof Error ? error.message : 'Failed to stage browser uploads.';
       } finally {

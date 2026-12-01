@@ -492,13 +492,15 @@ MEMORY_PATH=/path/to/.openclaw/workspace/MEMORY.md
 
 ## Uploads
 
-### "Failed to import browser uploads."
+### A photo or file "is too large to upload"
 
-**Symptom:** Attaching files in the composer fails with "Failed to import browser uploads."
+**Symptom:** A file picked in the composer is not attached and the message reads `"<name>" is too large to upload (about 13 MB per file).` The other files of the same pick are attached as usual.
 
-**Cause:** All files picked at once go to the server in one request, which is capped at about 13 MB.
+**Cause:** Each file goes to the server in its own request, which is capped at about 13 MB. One file over the cap is refused; the others are not affected.
 
-**Fix:** Attach fewer or smaller files at a time. Non-image files are also capped at `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` (4 MB by default), with their own error message.
+**Fix:** Pick a smaller file, or shrink it first. Non-image files are also capped at `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` (4 MB by default), with their own error message.
+
+A file that fails for another reason is named in the message too, as `"<name>" was not uploaded: <reason>`. With an older Nerve, a pick that was too large together failed as a group with "Failed to import browser uploads."
 
 ### "Resolved attachment path is outside the workspace root."
 

@@ -25,6 +25,10 @@ object CallNotifications {
     const val ID_INCOMING = 1001
     const val ID_ONGOING = 1002
     const val ID_CHECKING = 1003
+
+    // A separate id per ring path: finishing a call cancels only its own
+    // notification, so it can't clear the other path's call and actions.
+    const val ID_INCOMING_FALLBACK = 1004
     private const val ID_MISSED_BASE = 2000
 
     private const val REQ_FULL_SCREEN = 1
@@ -105,13 +109,26 @@ object CallNotifications {
         return notification
     }
 
+    /** The notification id a ring posts under: the service's own or the fallback's. */
+    fun incomingId(fallback: Boolean): Int = if (fallback) ID_INCOMING_FALLBACK else ID_INCOMING
+
     /** Ring without the service: an insistent notification on the sounding channel. */
     fun showFallback(context: Context, message: CallMessage.Incoming, deadline: Long) {
-        notify(context, ID_INCOMING, incoming(context, message, deadline, fallback = true))
+        notify(context, incomingId(fallback = true), incoming(context, message, deadline, fallback = true))
     }
 
     fun cancelIncoming(context: Context) {
-        NotificationManagerCompat.from(context).cancel(ID_INCOMING)
+        NotificationManagerCompat.from(context).cancel(incomingId(fallback = false))
+    }
+
+    fun cancelFallback(context: Context) {
+        NotificationManagerCompat.from(context).cancel(incomingId(fallback = true))
+    }
+
+    /** Stop both ring paths; the service is unreachable and can't say which one rang. */
+    fun cancelAllIncoming(context: Context) {
+        cancelIncoming(context)
+        cancelFallback(context)
     }
 
     /**

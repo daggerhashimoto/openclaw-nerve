@@ -83,6 +83,15 @@ object RegistrationRules {
      */
     fun needsSignIn(code: Int): Boolean = code == 401
 
+    /**
+     * The last-attempt stamp to store after a registration request. A 401 did
+     * not accept the session, so it clears the stamp: the retry after login
+     * (the sign-in watch, or a page load) must not be throttled by an earlier
+     * accepted attempt. Every other answer accepted the session (or auth is
+     * off), and automatic attempts wait from it.
+     */
+    fun lastAttemptAfter(code: Int, now: Long): Long = if (needsSignIn(code)) 0 else now
+
     /** Skip re-sending a registration Nerve already has, unless asked or it's a day old. */
     fun isFresh(
         force: Boolean,

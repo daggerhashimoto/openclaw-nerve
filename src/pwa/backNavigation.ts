@@ -63,6 +63,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function isGuardEntry(state: unknown): boolean {
+  return isRecord(state) && BACK_GUARD_STATE_KEY in state;
+}
+
 export function createBackNavigator(win: BackNavigationWindow): BackNavigator {
   let entries: Entry[] = [];
   let sequence = 0;
@@ -75,6 +79,14 @@ export function createBackNavigator(win: BackNavigationWindow): BackNavigator {
   const onPopState = () => {
     if (suppressPops > 0) {
       suppressPops -= 1;
+      // This is the traversal removeGuard queued. A handler may have registered (and
+      // pushed a fresh guard) before it completed, so the entry it landed on may or may
+      // not carry a guard. Once no removal is still in flight, make guardActive match
+      // that entry, and put a guard back if handlers are registered without one.
+      if (suppressPops === 0) {
+        guardActive = isGuardEntry(win.history.state);
+        if (attached && entries.length > 0) ensureGuard();
+      }
       return;
     }
 

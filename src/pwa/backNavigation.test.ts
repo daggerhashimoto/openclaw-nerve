@@ -9,10 +9,32 @@ interface FakeHistoryEntry {
   state: unknown;
 }
 
-function createFakeWindow() {
+/**
+ * How `history.back()` completes. A browser traverses asynchronously, so a pushState can
+ * land between the call and its popstate:
+ * - `sync`: the traversal and its popstate happen inside `back()` (simplest model).
+ * - `queued-target`: the target entry is fixed when `back()` is called, then `flush()`
+ *   traverses to it.
+ * - `queued-delta`: `flush()` steps one entry back from wherever history is then.
+ */
+type Traversal = 'sync' | 'queued-target' | 'queued-delta';
+
+function createFakeWindow({ traversal = 'sync' }: { traversal?: Traversal } = {}) {
   const entries: FakeHistoryEntry[] = [{ state: null }];
   let index = 0;
+  let exited = false;
   const listeners = new Set<() => void>();
+  const queued: Array<() => void> = [];
+
+  const traverseTo = (target: number) => {
+    if (target < 0) {
+      // Back from the first entry leaves the page.
+      exited = true;
+      return;
+    }
+    index = target;
+    for (const listener of listeners) listener();
+  };
 
   const history = {
     get state() {
@@ -24,10 +46,20 @@ function createFakeWindow() {
       index += 1;
     },
     back() {
-      if (index === 0) return;
-      index -= 1;
-      for (const listener of listeners) listener();
+      if (traversal === 'sync') {
+        traverseTo(index - 1);
+      } else if (traversal === 'queued-target') {
+        const target = index - 1;
+        queued.push(() => traverseTo(target));
+      } else {
+        queued.push(() => traverseTo(index - 1));
+      }
     },
+  };
+
+  /** Complete every queued traversal, in order. */
+  const flush = () => {
+    while (queued.length > 0) queued.shift()?.();
   };
 
   const win: BackNavigationWindow = {
@@ -43,6 +75,13 @@ function createFakeWindow() {
   return {
     win,
     history,
+    flush,
+    /** Press the hardware back button and let the traversal complete. */
+    pressBack: () => {
+      history.back();
+      flush();
+    },
+    exited: () => exited,
     depth: () => index,
     entries: () => entries,
     guard: () => {
@@ -169,7 +208,8 @@ describe('back navigator', () => {
     expect(fake.depth()).toBe(0);
   });
 
-  it('stops listening after detach', () => {    const fake = createFakeWindow();
+  it('stops listening after detach', () => {
+    const fake = createFakeWindow();
     const nav = createBackNavigator(fake.win);
     nav.attach();
     const onBack = vi.fn();
@@ -183,5 +223,87 @@ describe('back navigator', () => {
     unregister();
     // Detached, a close leaves history alone instead of surprising another page.
     expect(fake.depth()).toBe(0);
+  });
+
+  it('re-arms the guard when a handler registers before the last removal traverses', () => {
+    const fake = createFakeWindow({ traversal: 'queued-target' });
+    const nav = createBackNavigator(fake.win);
+    nav.attach();
+
+    const first = vi.fn();
+    const unregisterFirst = nav.register(first);
+    expect(fake.depth()).toBe(1);
+
+    // The last surface closes: its guard removal is queued, not yet traversed.
+    unregisterFirst();
+    // Another surface opens before that traversal completes and pushes its own guard.
+    const second = vi.fn();
+    const unregisterSecond = nav.register(second);
+
+    // The queued traversal lands on the base entry, below both guards.
+    fake.flush();
+
+    // The navigator noticed and put a guard back for the open surface.
+    expect(fake.depth()).toBe(1);
+    expect(fake.guard()).toBeDefined();
+
+    // The next back reaches the open surface instead of leaving the page.
+    fake.pressBack();
+    expect(fake.exited()).toBe(false);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+    expect(fake.guard()).toBeDefined();
+
+    unregisterSecond();
+    fake.flush();
+    expect(fake.depth()).toBe(0);
+    expect(fake.guard()).toBeUndefined();
+
+    // At the root again, back leaves the PWA.
+    fake.pressBack();
+    expect(fake.exited()).toBe(true);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the guard it landed on when the removal traversal stops on a guard entry', () => {
+    const fake = createFakeWindow({ traversal: 'queued-delta' });
+    const nav = createBackNavigator(fake.win);
+    nav.attach();
+
+    const unregisterFirst = nav.register(vi.fn());
+    unregisterFirst();
+    const second = vi.fn();
+    const unregisterSecond = nav.register(second);
+
+    // This traversal steps back from the new guard onto the old one.
+    fake.flush();
+    expect(fake.guard()).toBeDefined();
+
+    fake.pressBack();
+    expect(fake.exited()).toBe(false);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(fake.guard()).toBeDefined();
+
+    unregisterSecond();
+    fake.flush();
+    expect(fake.guard()).toBeUndefined();
+  });
+
+  it('still removes the guard normally when traversals are asynchronous', () => {
+    const fake = createFakeWindow({ traversal: 'queued-target' });
+    const nav = createBackNavigator(fake.win);
+    nav.attach();
+
+    const onBack = vi.fn();
+    const unregister = nav.register(onBack);
+    fake.pressBack();
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(fake.depth()).toBe(1);
+
+    unregister();
+    fake.flush();
+    expect(fake.depth()).toBe(0);
+    expect(fake.guard()).toBeUndefined();
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

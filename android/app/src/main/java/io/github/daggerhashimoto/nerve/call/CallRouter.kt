@@ -91,50 +91,29 @@ object CallState {
 
     // Which call's notification is currently on the fallback path. The
     // fallback ring can be posted from the FCM thread while the service rings
-    // another call, so cleanup must know whether 1004 is its own. The message
-    // is kept so a missed fallback can name its agent and reason.
-    private var fallbackOwner: String? = null
-    private var fallbackMessage: CallMessage.Incoming? = null
+    // another call, so cleanup must know whether 1004 is its own. The registry
+    // also holds the message so a missed fallback can name its agent and
+    // reason, and it serializes publish against claim-then-cancel.
+    private val fallbacks = FallbackRegistry()
 
-    /** What a fallback claim did and, when it was ours, the call it described. */
-    data class FallbackClaim(val granted: Boolean, val message: CallMessage.Incoming?)
-
-    @Synchronized
-    fun setFallback(message: CallMessage.Incoming) {
-        fallbackOwner = message.id
-        fallbackMessage = message
+    /** Publish [message]'s fallback notification and record its owner atomically. */
+    fun publishFallback(message: CallMessage.Incoming, publish: () -> Unit) {
+        fallbacks.publish(message, publish)
     }
 
     /** The call that posted fallback 1004, or null when none is tracked. */
-    @Synchronized
-    fun fallbackOwnerId(): String? = fallbackOwner
+    fun fallbackOwnerId(): String? = fallbacks.ownerId()
 
-    @Synchronized
-    fun clearFallback(id: String) {
-        if (CallGuards.fallbackBelongsTo(fallbackOwner, id)) {
-            fallbackOwner = null
-            fallbackMessage = null
-        }
-    }
+    fun clearFallback(id: String) = fallbacks.clear(id)
 
     /**
-     * Claim [id]'s fallback for cleanup. A fallback owned by another call is
-     * never taken; an untracked fallback is free to cancel.
+     * Claim [id]'s fallback and run [cancel] under the registry lock, so a
+     * fallback published for another call cannot be cancelled in the gap.
      */
-    @Synchronized
-    fun takeFallback(id: String?): FallbackClaim {
-        if (!CallGuards.claimsFallback(fallbackOwner, id)) return FallbackClaim(granted = false, message = null)
-        val message = fallbackMessage
-        fallbackOwner = null
-        fallbackMessage = null
-        return FallbackClaim(granted = true, message = message)
-    }
+    fun claimFallback(id: String?, cancel: () -> Unit): FallbackRegistry.Claim =
+        fallbacks.claim(id, cancel)
 
-    @Synchronized
-    fun forgetFallback() {
-        fallbackOwner = null
-        fallbackMessage = null
-    }
+    fun forgetFallback(cancel: () -> Unit) = fallbacks.forget(cancel)
 
     /** Called on the main thread whenever the ringing call changes. */
     fun addListener(listener: () -> Unit) = listeners.add(listener)

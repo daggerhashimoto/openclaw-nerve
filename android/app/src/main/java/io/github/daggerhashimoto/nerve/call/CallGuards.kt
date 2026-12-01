@@ -96,6 +96,47 @@ object CallGuards {
         )
     }
 
+    /** What to do with the ring id when a fallback B ends or times out. */
+    data class FallbackEnd(
+        /** The captured ringing id was B, so the restore may be applied. */
+        val applyRinging: Boolean,
+        /** A (the service's current call) when it is still active, else null. */
+        val ringing: String?,
+        /** A when it ended too: finish it instead of restoring it. */
+        val finishCurrent: String?,
+    )
+
+    /**
+     * When fallback B ends while service call A is current, B had replaced A
+     * in `ringingId`. Restore A only while it is still active; if A ended too,
+     * finish A. [ringingNow] is the observed id, so a newer C is not clobbered.
+     */
+    fun afterFallbackEnds(
+        current: String?,
+        fallback: String,
+        ringingNow: String?,
+        hasEnded: (String) -> Boolean,
+    ): FallbackEnd {
+        val applyRinging = ringingNow == fallback
+        if (current == fallback) {
+            // The fallback is an extra notification for the service's same call.
+            // Its deadline must not stop that call while it is still active; if
+            // the call ended too, finish it.
+            return if (hasEnded(current)) {
+                FallbackEnd(applyRinging = applyRinging, ringing = null, finishCurrent = current)
+            } else {
+                FallbackEnd(applyRinging = false, ringing = current, finishCurrent = null)
+            }
+        }
+        if (current == null) {
+            return FallbackEnd(applyRinging = applyRinging, ringing = null, finishCurrent = null)
+        }
+        if (hasEnded(current)) {
+            return FallbackEnd(applyRinging = applyRinging, ringing = null, finishCurrent = current)
+        }
+        return FallbackEnd(applyRinging = applyRinging, ringing = current, finishCurrent = null)
+    }
+
     /**
      * Whether a `call-ended` push for [ended] should finish, cancel a fallback,
      * or be ignored. A fallback B can ring while the service's call A is still

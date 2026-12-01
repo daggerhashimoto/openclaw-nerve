@@ -19,9 +19,15 @@ interface FakeHistoryEntry {
  */
 type Traversal = 'sync' | 'queued-target' | 'queued-delta';
 
-function createFakeWindow({ traversal = 'sync' }: { traversal?: Traversal } = {}) {
-  const entries: FakeHistoryEntry[] = [{ state: null }];
-  let index = 0;
+function createFakeWindow({
+  traversal = 'sync',
+  restoredGuard = false,
+}: { traversal?: Traversal; restoredGuard?: boolean } = {}) {
+  // A reload on a guarded entry: the base entry sits below a guard that history restored.
+  const entries: FakeHistoryEntry[] = restoredGuard
+    ? [{ state: null }, { state: { [BACK_GUARD_STATE_KEY]: 7 } }]
+    : [{ state: null }];
+  let index = restoredGuard ? 1 : 0;
   let exited = false;
   const listeners = new Set<() => void>();
   const queued: Array<() => void> = [];
@@ -287,6 +293,62 @@ describe('back navigator', () => {
     unregisterSecond();
     fake.flush();
     expect(fake.guard()).toBeUndefined();
+  });
+
+  it('adopts a guard restored by a reload instead of pushing a second one', () => {
+    const fake = createFakeWindow({ restoredGuard: true });
+    const nav = createBackNavigator(fake.win);
+    nav.attach();
+    expect(fake.depth()).toBe(1);
+
+    const onBack = vi.fn();
+    const unregister = nav.register(onBack);
+
+    // The restored guard is the guard: no extra entry is pushed.
+    expect(fake.depth()).toBe(1);
+    expect(fake.entries()).toHaveLength(2);
+    expect(fake.guard()).toBe(7);
+
+    // Closing the surface removes that guard, so back then leaves the app.
+    unregister();
+    expect(fake.depth()).toBe(0);
+    expect(fake.guard()).toBeUndefined();
+    fake.pressBack();
+    expect(fake.exited()).toBe(true);
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('closes the surface on back from a restored guard and re-arms for the next press', () => {
+    const fake = createFakeWindow({ restoredGuard: true });
+    const nav = createBackNavigator(fake.win);
+    nav.attach();
+
+    const onBack = vi.fn();
+    const unregister = nav.register(onBack);
+    expect(fake.depth()).toBe(1);
+
+    fake.pressBack();
+    expect(onBack).toHaveBeenCalledTimes(1);
+    // The surface still registers, so a fresh guard sits above the base entry.
+    expect(fake.depth()).toBe(1);
+    expect(fake.guard()).toBeDefined();
+    expect(fake.guard()).not.toBe(7);
+
+    unregister();
+    expect(fake.depth()).toBe(0);
+    expect(fake.guard()).toBeUndefined();
+    fake.pressBack();
+    expect(fake.exited()).toBe(true);
+  });
+
+  it('still pushes a guard on a fresh entry that has none', () => {
+    const fake = createFakeWindow();
+    const nav = createBackNavigator(fake.win);
+    nav.attach();
+    nav.register(vi.fn());
+
+    expect(fake.depth()).toBe(1);
+    expect(fake.guard()).toBeDefined();
   });
 
   it('still removes the guard normally when traversals are asynchronous', () => {

@@ -114,6 +114,15 @@ export function createBackNavigator(win: BackNavigationWindow): BackNavigator {
 
   function ensureGuard() {
     if (guardActive) return;
+    // After a reload on a guarded entry, history.state still carries the old guard while
+    // this navigator starts with guardActive false. Adopt it rather than stacking a second
+    // one, or back would remove only the second and leave the original behind. While a
+    // removal traversal is in flight the state is the entry being left, so that case keeps
+    // pushing and onPopState reconciles it.
+    if (suppressPops === 0 && isGuardEntry(win.history.state)) {
+      guardActive = true;
+      return;
+    }
     const current = isRecord(win.history.state) ? win.history.state : {};
     const next: NavState = { ...current, [BACK_GUARD_STATE_KEY]: ++guardToken };
     win.history.pushState(next, '');

@@ -160,7 +160,7 @@ export default function App({ onLogout }: AppProps) {
     lastEventTimestamp, runStartedAt, activityLog, currentToolDescription,
     lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
-    loadMore, hasMore, olderHistory, retryOlderHistory, dismissReloadedHistory, historyLoaded, prefetchHistory,
+    loadMore, hasMore, olderHistory, retryOlderHistory, rowsAbove, readOlderHistory, showRowsFrom, dismissReloadedHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
 
@@ -1268,6 +1268,9 @@ export default function App({ onLogout }: AppProps) {
             loadMore={loadMore}
             olderHistory={olderHistory}
             onRetryOlder={retryOlderHistory}
+            rowsAbove={rowsAbove}
+            onReadOlder={readOlderHistory}
+            onShowRowsFrom={showRowsFrom}
             onDismissReloaded={dismissReloadedHistory}
             hasMore={hasMore}
             historyLoaded={historyLoaded}

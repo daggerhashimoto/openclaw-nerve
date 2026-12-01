@@ -111,6 +111,12 @@ interface ChatContextValue {
   olderHistory: OlderHistoryStatus;
   /** Read the older page again after it failed */
   retryOlderHistory: () => void;
+  /** Rows held above the visible window: a search looks in them too */
+  rowsAbove: ChatMsg[];
+  /** Read the next older page for a search; false when there is none */
+  readOlderHistory: () => boolean;
+  /** Widen the visible window so it starts at the held row `index` */
+  showRowsFrom: (index: number) => void;
   /** The reader has seen that loaded pages were dropped: stop saying so */
   dismissReloadedHistory: () => void;
   /** True once the current room's history has been fetched, so an empty room can say so */
@@ -1286,6 +1292,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     hasMore: msgHook.hasMore,
     olderHistory: msgHook.older,
     retryOlderHistory: msgHook.retryOlder,
+    rowsAbove: msgHook.rowsAbove,
+    readOlderHistory: msgHook.readOlder,
+    showRowsFrom: msgHook.showFrom,
     dismissReloadedHistory: msgHook.dismissReloaded,
     historyLoaded: msgHook.historyLoaded,
     showResetConfirm,
@@ -1310,6 +1319,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.hasMore,
     msgHook.older,
     msgHook.retryOlder,
+    msgHook.rowsAbove,
+    msgHook.readOlder,
+    msgHook.showFrom,
     msgHook.dismissReloaded,
     msgHook.historyLoaded,
     showResetConfirm,

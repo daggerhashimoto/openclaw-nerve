@@ -54,27 +54,32 @@ function searchableTexts(msg: ChatMsg): string[] {
   return texts;
 }
 
-/** Hook providing full-text search across chat messages with match navigation. */
-export function useMessageSearch(messages: ChatMsg[]): UseMessageSearchReturn {
+/** The messages that hold the query, oldest first. */
+function findMatches(messages: ChatMsg[], query: string): MessageMatch[] {
+  if (!query.trim()) return [];
+  const q = query.toLowerCase();
+  const results: MessageMatch[] = [];
+  messages.forEach((msg, index) => {
+    if (searchableTexts(msg).some((text) => text.toLowerCase().includes(q))) {
+      results.push({ messageIndex: index, message: msg });
+    }
+  });
+  return results;
+}
+
+/**
+ * Hook providing full-text search across chat messages with match navigation.
+ * `messages` can hold rows above the ones on screen, which start at `firstShown`:
+ * a new query starts on its first match on screen, and on the newest match above
+ * the screen when none is on it.
+ */
+export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessageSearchReturn {
   const [query, setQueryState] = useState('');
   const [isActive, setIsActive] = useState(false);
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
 
   // Find all matching messages
-  const matches = useMemo<MessageMatch[]>(() => {
-    if (!query.trim()) return [];
-    
-    const q = query.toLowerCase();
-    const results: MessageMatch[] = [];
-    
-    messages.forEach((msg, index) => {
-      if (searchableTexts(msg).some((text) => text.toLowerCase().includes(q))) {
-        results.push({ messageIndex: index, message: msg });
-      }
-    });
-    
-    return results;
-  }, [messages, query]);
+  const matches = useMemo<MessageMatch[]>(() => findMatches(messages, query), [messages, query]);
 
   const matchCount = matches.length;
 
@@ -88,8 +93,10 @@ export function useMessageSearch(messages: ChatMsg[]): UseMessageSearchReturn {
 
   const setQuery = useCallback((q: string) => {
     setQueryState(q);
-    setCurrentMatchIndex(0);
-  }, []);
+    const found = findMatches(messages, q);
+    const onScreen = found.findIndex((match) => match.messageIndex >= firstShown);
+    setCurrentMatchIndex(onScreen >= 0 ? onScreen : Math.max(0, found.length - 1));
+  }, [messages, firstShown]);
 
   const nextMatch = useCallback(() => {
     if (matchCount === 0) return;

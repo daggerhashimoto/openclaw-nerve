@@ -683,6 +683,28 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   /** Read the older page again after it failed. */
   const retryOlder = useCallback(() => { void fetchOlderRef.current(true); }, []);
 
+  /**
+   * Read the next older page for a search, after a failed read too. Returns false when the
+   * gateway has no older page to give. The window stays as it is: the rows land above it.
+   */
+  const readOlder = useCallback(() => {
+    if (!hasCursor()) return false;
+    void fetchOlderRef.current(true);
+    return true;
+  }, [hasCursor]);
+
+  /** Widen the window so it starts at the held row `index` (a search match above it). Reads nothing. */
+  const showFrom = useCallback((index: number) => {
+    const all = allMessagesRef.current;
+    const count = all.length - Math.max(0, index);
+    if (count <= visibleCountRef.current) return;
+    setVisibleCount(count);
+    visibleCountRef.current = count;
+    setMessages(all.slice(-count));
+    setHidden(all.length > count);
+    setHasMore(all.length > count || hasCursor());
+  }, [hasCursor, setHidden]);
+
   /** How many reads were put on screen so far (see `after` of a staged read). */
   const readsApplied = useCallback(() => appliedReadsRef.current, []);
 
@@ -693,6 +715,13 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
 
   /** Get all messages (full buffer, not just visible window). */
   const getAllMessages = useCallback(() => allMessagesRef.current, []);
+
+  // The rows held above the window, which a search looks in too. The buffer never
+  // changes without new rows on screen, so they are worked out again with those.
+  const rowsAbove = useMemo(() => {
+    const all = getAllMessages();
+    return all.slice(0, Math.max(0, all.length - messages.length));
+  }, [getAllMessages, messages]);
 
   /** Set all messages buffer directly, or via functional updater for atomic read-then-write. */
   const setAllMessages = useCallback((updater: ChatMsg[] | ((prev: ChatMsg[]) => ChatMsg[])) => {
@@ -794,6 +823,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
 
   return useMemo(() => ({
     messages,
+    rowsAbove,
     setMessages,
     hasMore,
     older,
@@ -804,6 +834,8 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     loadHistory,
     loadMore,
     retryOlder,
+    readOlder,
+    showFrom,
     dismissReloaded,
     readsApplied,
     getAllMessages,
@@ -814,6 +846,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     forgetRooms,
   }), [
     messages,
+    rowsAbove,
     hasMore,
     older,
     historyLoaded,
@@ -824,6 +857,8 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     loadHistory,
     loadMore,
     retryOlder,
+    readOlder,
+    showFrom,
     dismissReloaded,
     readsApplied,
     getAllMessages,

@@ -16,6 +16,12 @@ interface SearchBarProps {
   onNext: () => void;
   onPrev: () => void;
   onClose: () => void;
+  /** Older messages are still on the gateway, not loaded: a search has not looked in them */
+  olderUnsearched?: boolean;
+  /** Older pages are being read for the query */
+  searchingOlder?: boolean;
+  /** Read older pages until the query is found or the conversation's start is reached */
+  onSearchOlder?: () => void;
 }
 
 /** Inline search bar for filtering chat messages with match navigation. */
@@ -27,6 +33,9 @@ export function SearchBar({
   onNext,
   onPrev,
   onClose,
+  olderUnsearched = false,
+  searchingOlder = false,
+  onSearchOlder,
 }: SearchBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -54,7 +63,8 @@ export function SearchBar({
   };
 
   const hasResults = matchCount > 0;
-  const noResults = query.trim() && matchCount === 0;
+  // Nothing found, and nothing older left to look in
+  const noResults = query.trim() && matchCount === 0 && !olderUnsearched && !searchingOlder;
 
   return (
     <div className="flex min-h-[var(--row-unit)] shrink-0 items-center gap-2 border-b border-border bg-card pl-3 pr-0.5">
@@ -76,11 +86,25 @@ export function SearchBar({
       {query.trim() && (
         <span className={`shrink-0 font-mono text-[0.8rem] tabular ${noResults ? 'text-destructive' : 'text-muted-foreground'}`}>
           {hasResults ? (
-            <>{currentMatchIndex + 1} / {matchCount}</>
+            <>{currentMatchIndex + 1} / {matchCount}{olderUnsearched && <span className="max-sm:hidden"> in loaded messages</span>}</>
+          ) : searchingOlder ? (
+            <>Searching<span className="max-sm:hidden"> older messages</span></>
+          ) : olderUnsearched ? (
+            <>0<span className="max-sm:hidden"> in loaded messages</span></>
           ) : (
             <>0 results</>
           )}
         </span>
+      )}
+
+      {query.trim() && !hasResults && olderUnsearched && !searchingOlder && onSearchOlder && (
+        <button
+          type="button"
+          onClick={onSearchOlder}
+          className="shrink-0 cursor-pointer rounded-sm font-mono text-[0.8rem] text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          Search older
+        </button>
       )}
 
       {/* Navigation buttons */}

@@ -344,6 +344,10 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
   /** Load the list. A failure is retried a few times, so a queued link or action still runs. */
   const load = useCallback(async (retry: number) => {
     clearRetry();
+    // A list that was already out when the hook was switched off or went away
+    // must not land: nothing it carries is wanted any more, and a queued link
+    // must not act from it.
+    const isStopped = () => disposedRef.current || !enabledRef.current;
     try {
       // A call event that lands while the list is loading is newer than the
       // list: fetch again instead of letting the stale copy overwrite it.
@@ -351,10 +355,14 @@ export function useIncomingCalls({ onAnswered, enabled = true }: UseIncomingCall
       for (let attempt = 0; attempt < 3 && !snapshot; attempt += 1) {
         const generation = generationRef.current;
         const fetched = await callsApi.list();
+        // Checked on every response: the hook can be switched off while a
+        // retry inside this loop is still out.
+        if (isStopped()) return;
         if (generation === generationRef.current) snapshot = fetched;
       }
       if (snapshot) applySnapshot(snapshot);
       loadedRef.current = true;
+      if (isStopped()) return;
       const link = pendingLinkRef.current;
       if (link) {
         pendingLinkRef.current = null;

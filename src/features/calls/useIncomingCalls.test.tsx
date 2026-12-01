@@ -1090,6 +1090,68 @@ describe('useIncomingCalls', () => {
       });
     });
 
+    describe('when the hook is switched off or goes away with a list in flight', () => {
+      /** A call list request that stays out until the test resolves it. */
+      function deferredList() {
+        let release: (response: Response) => void = () => undefined;
+        const log = scriptedFetch((method, path) => {
+          if (method === 'GET' && path === '/api/calls') {
+            return new Promise<Response>((resolve) => { release = resolve; });
+          }
+          if (path === `/api/calls/${ID}/decline`) return reply(200, { request: req({ state: 'declined' }) });
+          if (path === `/api/calls/${ID}/answer`) return reply(200, { request: req({ state: 'answered' }) });
+          return reply(500, {});
+        });
+        return {
+          log,
+          release: (body: unknown) => release(reply(200, body)),
+          lists: () => log.filter((entry) => entry.method === 'GET' && entry.path === '/api/calls').length,
+          posts: () => log.filter((entry) => entry.method === 'POST'),
+        };
+      }
+
+      it('does not apply the list or run its queued link once the hook is switched off', async () => {
+        window.history.replaceState(null, '', `/?call=${ID}&action=decline`);
+        const { release, lists, posts } = deferredList();
+        const onAnswered = vi.fn();
+        const { result, rerender } = renderHook(
+          ({ enabled }) => useIncomingCalls({ onAnswered, enabled }),
+          { initialProps: { enabled: true } },
+        );
+        await waitFor(() => expect(lists()).toBe(1));
+
+        act(() => {
+          rerender({ enabled: false });
+        });
+        await act(async () => {
+          release({ ...EMPTY, active: req() });
+        });
+
+        expect(result.current.incoming).toBeNull();
+        expect(result.current.missed).toEqual([]);
+        expect(posts()).toHaveLength(0);
+        expect(onAnswered).not.toHaveBeenCalled();
+      });
+
+      it('does not run its queued link after the hook unmounts', async () => {
+        window.history.replaceState(null, '', `/?call=${ID}&action=answer`);
+        const { release, lists, posts } = deferredList();
+        const onAnswered = vi.fn();
+        const { unmount } = renderHook(() => useIncomingCalls({ onAnswered }));
+        await waitFor(() => expect(lists()).toBe(1));
+
+        unmount();
+        // A list that lands after unmount must not reach act: an answer here
+        // would post and open the call screen for a hook that is already gone.
+        await act(async () => {
+          release({ ...EMPTY, active: req() });
+        });
+
+        expect(posts()).toHaveLength(0);
+        expect(onAnswered).not.toHaveBeenCalled();
+      });
+    });
+
     it('reloads the list when marking seen or dismissing fails', async () => {
       let listCalls = 0;
       const log = scriptedFetch((method, path) => {

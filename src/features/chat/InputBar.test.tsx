@@ -402,6 +402,25 @@ describe('InputBar', () => {
     });
   });
 
+  it('hides the camera when browser uploads are off but keeps workspace browsing', async () => {
+    setCoarsePointer(true);
+    uploadConfigResponse.inlineEnabled = false;
+    uploadConfigResponse.fileReferenceEnabled = true;
+
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+    // Wait for the reference-only config to land (the default config allows inline).
+    const fileInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement;
+    await waitFor(() => {
+      expect(fileInput.accept).toBe('*/*');
+    });
+
+    // processFiles would reject every photo, so the camera is not offered.
+    expect(screen.queryByLabelText('Take a photo')).not.toBeInTheDocument();
+    // The paperclip still opens the menu that browses the workspace by path.
+    expect(screen.getByLabelText('Attach files')).toBeEnabled();
+  });
+
   it('keeps the draft and says nothing was sent when the browser is offline', async () => {
     Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
     try {

@@ -1545,7 +1545,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               >
                 <Paperclip size={16} />
               </button>
-              {showVoiceControls && uploadsEnabled && (
+              {/* A photo is a browser upload, so the camera needs inline uploads; reference-only
+                  mode keeps the paperclip's workspace browsing and shows no camera. */}
+              {showVoiceControls && uploadsEnabled && uploadConfig.inlineEnabled && (
                 <button
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}

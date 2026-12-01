@@ -41,6 +41,15 @@ object CallGuards {
         restored != null && hasEnded(restored)
 
     /**
+     * Whether the fallback notification belongs to the call being finished.
+     * Finishing service call A may leave fallback B ringing (another call owns
+     * it), but a fallback A posted by a failed duplicate ring of A must go with
+     * it, or it keeps ringing until its own timeout.
+     */
+    fun fallbackBelongsTo(owner: String?, callId: String?): Boolean =
+        owner != null && owner == callId
+
+    /**
      * Whether Answer may open the call after the phone unlocked. Unlocking takes
      * a while; the call may have timed out, been cancelled, or been answered
      * elsewhere meanwhile.

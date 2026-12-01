@@ -236,6 +236,27 @@ class CallGuardsTest {
     }
 
     @Test
+    fun aServiceCallEndingWhileAFallbackRingsFinishesTheServiceAndLeavesTheFallback() {
+        // Service call A is current, fallback B owns ringingId and 1004.
+        assertEquals(
+            CallGuards.EndAction.FINISH_CURRENT,
+            CallGuards.endAction("call_aaaaaaaa", "call_bbbbbbbb", "call_aaaaaaaa", "call_bbbbbbbb"),
+        )
+        // Finishing A may claim only its own fallback; B's 1004 stays.
+        assertNull(CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_bbbbbbbb"))
+        assertFalse(CallGuards.claimsFallback(owner = "call_bbbbbbbb", callId = "call_aaaaaaaa"))
+    }
+
+    @Test
+    fun aMissedServiceCallEndingWhileAFallbackRingsStillShowsItsNote() {
+        assertEquals(
+            CallGuards.EndAction.FINISH_CURRENT,
+            CallGuards.endAction("call_aaaaaaaa", "call_bbbbbbbb", "call_aaaaaaaa", "call_bbbbbbbb"),
+        )
+        assertTrue(CallGuards.shouldShowMissed(missed = true, isTest = false))
+    }
+
+    @Test
     fun finishingACallOnlyClaimsItsOwnFallback() {
         assertEquals("call_aaaaaaaa", CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_aaaaaaaa"))
         assertNull(CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_bbbbbbbb"))

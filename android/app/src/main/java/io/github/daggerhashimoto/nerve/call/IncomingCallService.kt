@@ -50,13 +50,18 @@ class IncomingCallService : Service() {
             CallState.setFallback(message)
             CallNotifications.showFallback(context, message, deadline)
             Handler(Looper.getMainLooper()).postDelayed({
-                if (CallState.setRingingIf(message.id, null)) {
-                    val claim = CallState.takeFallback(message.id)
-                    if (claim.granted) CallNotifications.cancelFallback(context)
+                // Clear only if this call still holds the ringing id; the fallback
+                // may still be up even when a newer service call took it.
+                CallState.setRingingIf(message.id, null)
+                val claim = CallState.takeFallback(message.id)
+                if (claim.granted) {
+                    CallNotifications.cancelFallback(context)
                     if (CallGuards.shouldShowMissed(missed = true, isTest = message.isTest)) {
                         CallNotifications.showMissed(context, message.id, message.agentName, message.reason)
                     }
                 }
+                // A service call kept alive for this fallback can now stop.
+                stopServiceIfIdle(context)
             }, (deadline - System.currentTimeMillis()).coerceAtLeast(0))
         }
 
@@ -86,7 +91,13 @@ class IncomingCallService : Service() {
 
         /** Nerve says the call ended (answered elsewhere, cancelled, missed). */
         fun end(context: Context, ended: CallMessage.Ended) {
-            if (CallState.ringingId != ended.id && CallState.fallbackOwnerId() != ended.id) return
+            val action = CallGuards.endAction(
+                current = CallState.currentId,
+                ringing = CallState.ringingId,
+                ended = ended.id,
+                fallbackOwner = CallState.fallbackOwnerId(),
+            )
+            if (action == CallGuards.EndAction.IGNORE) return
             val intent = Intent(context, IncomingCallService::class.java)
                 .setAction(ACTION_END)
                 .putExtra(EXTRA_ID, ended.id)
@@ -116,6 +127,17 @@ class IncomingCallService : Service() {
             CallState.forgetFallback()
             // The service couldn't say which path was ringing; stop both.
             CallNotifications.cancelAllIncoming(context)
+        }
+
+        /**
+         * Stop the ringing service once no call and no fallback is left. A
+         * service kept alive only because fallback B was still ringing can end
+         * here after B times out or is cancelled.
+         */
+        private fun stopServiceIfIdle(context: Context) {
+            if (CallState.currentId == null && CallState.ringingId == null && CallState.fallbackOwnerId() == null) {
+                context.stopService(Intent(context, IncomingCallService::class.java))
+            }
         }
     }
 
@@ -173,11 +195,11 @@ class IncomingCallService : Service() {
                             )
                         }
                     }
-                    CallGuards.EndAction.IGNORE -> if (current == null) stopSelf()
+                    CallGuards.EndAction.IGNORE -> if (isIdle()) stopSelf()
                 }
             }
             ACTION_DECLINE -> declineCall(intent)
-            else -> if (current == null) stopSelf()
+            else -> if (isIdle()) stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -223,6 +245,7 @@ class IncomingCallService : Service() {
         if (previous?.id == message.id) return
         ringer.stop()
         current = message
+        CallState.setCurrent(message.id)
         ringer.start()
         handler.removeCallbacks(timeout)
         handler.postDelayed(timeout, deadline - System.currentTimeMillis())
@@ -299,7 +322,7 @@ class IncomingCallService : Service() {
     private fun declineCall(intent: Intent) {
         val message = intent.getStringExtra(EXTRA_MESSAGE)?.let(CallMessage::parse) as? CallMessage.Incoming
         if (message == null) {
-            if (current == null) stopSelf()
+            if (isIdle()) stopSelf()
             return
         }
         val path = message.declinePath
@@ -325,7 +348,7 @@ class IncomingCallService : Service() {
                 // Unreachable: Nerve times the call out as missed instead.
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
-                handler.post { if (current == null) stopSelf() }
+                handler.post { if (isIdle()) stopSelf() }
             }
         }
     }
@@ -340,12 +363,13 @@ class IncomingCallService : Service() {
     private fun finish(missed: Boolean, id: String? = null, stop: Boolean = true): Boolean {
         val message = current
         if (!CallGuards.appliesTo(id, message?.id ?: CallState.ringingId)) {
-            if (stop && message == null) stopSelf()
+            if (stop && message == null && isIdle()) stopSelf()
             return false
         }
         handler.removeCallbacks(timeout)
         ringer.stop()
         current = null
+        message?.let { CallState.clearCurrent(it.id) }
         val endedId = message?.id ?: id
         if (endedId != null) CallState.setRingingIf(endedId, null)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -364,14 +388,26 @@ class IncomingCallService : Service() {
         if (message != null && CallGuards.shouldShowMissed(missed, message.isTest)) {
             CallNotifications.showMissed(this, message.id, message.agentName, message.reason)
         }
-        if (stop) stopSelf()
+        // A fallback B may still be ringing: keep the service until its own
+        // timer or end push stops it.
+        if (stop && isIdle()) stopSelf()
         return true
     }
+
+    private fun isIdle(): Boolean =
+        current == null &&
+            CallState.currentId == null &&
+            CallState.ringingId == null &&
+            CallState.fallbackOwnerId() == null
 
     override fun onDestroy() {
         handler.removeCallbacks(timeout)
         ringer.stop()
-        current?.let { CallState.setRingingIf(it.id, null) }
+        current?.let {
+            CallState.setRingingIf(it.id, null)
+            CallState.clearCurrent(it.id)
+        }
+        CallState.setCurrent(null)
         current = null
         super.onDestroy()
     }

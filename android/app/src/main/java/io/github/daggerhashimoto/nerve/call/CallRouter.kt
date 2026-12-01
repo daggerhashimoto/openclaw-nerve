@@ -18,6 +18,11 @@ object CallState {
     var ringingId: String? = null
         private set
 
+    /** The call the service is actually ringing, even when a fallback owns [ringingId]. */
+    @Volatile
+    var currentId: String? = null
+        private set
+
     private val seen = LinkedHashSet<String>()
 
     /** Ended call ids, and whether each was missed (for a missed-call note shown later). */
@@ -49,6 +54,18 @@ object CallState {
     fun setRinging(id: String?) {
         synchronized(this) { ringingId = id }
         notifyRingingChanged()
+    }
+
+    /** The service started ringing [id], or null when it has no current call. */
+    @Synchronized
+    fun setCurrent(id: String?) {
+        currentId = id
+    }
+
+    /** The service stopped ringing the call with [id], if it was the current one. */
+    @Synchronized
+    fun clearCurrent(id: String) {
+        if (currentId == id) currentId = null
     }
 
     /**
@@ -135,12 +152,16 @@ object CallRouter {
             is CallMessage.Incoming -> ring(context, message)
             is CallMessage.Ended -> {
                 CallState.markEnded(message.id, message.wasMissed)
-                // A fallback can ring while the service still holds another call.
-                // The service decides whether to finish its own call or cancel
-                // only the ended fallback.
-                if (CallState.ringingId == message.id || CallState.fallbackOwnerId() == message.id) {
-                    IncomingCallService.end(context, message)
-                }
+                // A fallback can ring while the service still holds another call,
+                // and the service's own call can end while that fallback owns
+                // ringingId. Ask the pure end decision who this end belongs to.
+                val action = CallGuards.endAction(
+                    current = CallState.currentId,
+                    ringing = CallState.ringingId,
+                    ended = message.id,
+                    fallbackOwner = CallState.fallbackOwnerId(),
+                )
+                if (action != CallGuards.EndAction.IGNORE) IncomingCallService.end(context, message)
             }
         }
     }

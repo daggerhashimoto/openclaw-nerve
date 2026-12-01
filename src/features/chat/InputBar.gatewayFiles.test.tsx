@@ -12,7 +12,10 @@ import { InputBar, resetInputBarComposerSnapshotForTests } from './InputBar';
 
 const MB = 1024 * 1024;
 
-const { policyMock } = vi.hoisted(() => ({ policyMock: { value: null as GatewayAttachmentPolicy | null } }));
+const { policyMock, roomMock } = vi.hoisted(() => ({
+  policyMock: { value: null as GatewayAttachmentPolicy | null },
+  roomMock: { value: 'agent:main:main' },
+}));
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGatewayAttachmentPolicy: () => policyMock.value,
@@ -48,7 +51,7 @@ vi.mock('@/hooks/useInputHistory', () => ({
 }));
 
 vi.mock('@/contexts/SessionContext', () => ({
-  useSessionContext: () => ({ sessions: [], agentName: 'Agent' }),
+  useSessionContext: () => ({ sessions: [], agentName: 'Agent', currentSession: roomMock.value }),
 }));
 
 vi.mock('@/contexts/SettingsContext', () => ({
@@ -63,6 +66,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
   beforeEach(() => {
     resetInputBarComposerSnapshotForTests();
+    roomMock.value = 'agent:main:main';
     policyMock.value = { maxBytes: 20 * MB, maxImageBytes: 6 * MB, maxPayload: 25 * MB };
     // The server's defaults: no file-reference flags, so the old picker offered images only
     uploadConfig = { twoModeEnabled: false, inlineEnabled: true, fileReferenceEnabled: false, inlineAttachmentMaxMb: 4 };
@@ -398,16 +402,59 @@ describe('InputBar with a Gateway that takes files', () => {
       await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
     });
 
-    it('does not bring back a plain message the Gateway refused: its bubble says "Not sent"', async () => {
-      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'busy' } satisfies SendResult);
+    it('brings back a plain message the Gateway refused, so it can be sent again without retyping', async () => {
+      const onSend = vi.fn()
+        .mockResolvedValueOnce({ ok: false, error: 'Not connected' } satisfies SendResult)
+        .mockResolvedValueOnce({ ok: true } satisfies SendResult);
       render(<InputBar onSend={onSend} isGenerating={false} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'just words' } });
 
       fireEvent.click(screen.getByLabelText('Send message'));
 
+      await waitFor(() => expect(screen.getByText(/did not take this message: Not connected/)).toBeInTheDocument());
+      expect(input.value).toBe('just words');
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+      expect(onSend.mock.calls[1][0]).toBe('just words');
+      await waitFor(() => expect(input.value).toBe(''));
+      await waitFor(() => expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument());
+    });
+
+    it('keeps a pasted screenshot and its text in the composer', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' } satisfies SendResult);
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'what is wrong here?' } });
+      paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 100) });
+      await waitFor(() => expect(screen.getByText('screenshot.png')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(screen.getByText(/did not take this message: Not connected/)).toBeInTheDocument());
+      expect(input.value).toBe('what is wrong here?');
+      expect(screen.getByText('screenshot.png')).toBeInTheDocument();
+    });
+
+    it('does not put the draft back under another room when the operator moved on before the refusal', async () => {
+      let refuse: (result: SendResult) => void = () => {};
+      const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
+      const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'for the first room' } });
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText('Send message'));
       await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      roomMock.value = 'agent:other:main';
+      rerender(<InputBar onSend={onSend} isGenerating />);
+      await act(async () => { refuse({ ok: false, error: 'Not connected' }); });
+
+      await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
       expect(input.value).toBe('');
+      expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument();
     });
   });
 

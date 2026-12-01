@@ -48,7 +48,7 @@ import {
 } from '@/components/ui/dialog';
 
 interface InputBarProps {
-  /** Sends the message. A result that says it was not sent keeps a message with files in the composer. */
+  /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
   isGenerating: boolean;
   onWakeWordState?: (enabled: boolean, toggle: () => void) => void;
@@ -448,7 +448,12 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const inputHistory = useInputHistory();
 
   // Tab completion for session names
-  const { sessions, agentName: ctxAgentName } = useSessionContext();
+  const { sessions, agentName: ctxAgentName, currentSession } = useSessionContext();
+  // The room the operator is in now, read after a send answers: the composer is not keyed by room
+  const currentSessionRef = useRef(currentSession);
+  useEffect(() => {
+    currentSessionRef.current = currentSession;
+  }, [currentSession]);
   const { liveTranscriptionPreview, sttInputMode, sttProvider } = useSettings();
   const getSessionLabels = useMemo(() => {
     // Build a closure that returns current session labels
@@ -1163,9 +1168,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       setDismissedSlashQuery(null);
       setSelectedSlashIndex(0);
 
+      const sendRoom = currentSessionRef.current;
       const sent = await onSend(text || '', undefined, uploadPayload);
-      if (gatewayFiles.length > 0 && sent && sent.ok === false) {
-        // The Gateway refused the message: bring the draft back with its files, and say why
+      // The Gateway refused the message: bring the draft back with its files, and say why. A
+      // composer the operator has taken to another room is not given the first room's draft.
+      if (sent && sent.ok === false && currentSessionRef.current === sendRoom) {
         if (input) {
           input.value = text ?? '';
           setDraftText(input.value);

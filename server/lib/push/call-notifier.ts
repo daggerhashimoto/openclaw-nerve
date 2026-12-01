@@ -21,7 +21,7 @@ import { lookupAgentDisplayName } from '../agent-names.js';
 import type { CallRequest, CallRequestNotifier } from '../call-requests.js';
 import { agentDisplayName } from '../native-push/payload.js';
 import { sendPush, type SendPushResult } from './send.js';
-import type { PushPayload } from './payload.js';
+import type { PushPayload, PushSendOptions } from './payload.js';
 
 /** The fields of a call request the push builders read. */
 export type PushCallRequest = Pick<CallRequest, 'id' | 'agentId' | 'reason' | 'state' | 'ringUntil'>;
@@ -36,6 +36,12 @@ export function callUrl(id: string): string {
   return `/?call=${encodeURIComponent(id)}`;
 }
 
+/**
+ * A cancel must outlive a phone that was offline while its ring was shown.
+ * Match the native FCM channel's ten-minute call-ended TTL.
+ */
+export const CALL_CANCEL_TTL_SECONDS = 10 * 60;
+
 /** The push that rings the operator's PWAs. */
 export function buildIncomingCallPush(request: PushCallRequest, agentName: string): PushPayload {
   return {
@@ -46,8 +52,9 @@ export function buildIncomingCallPush(request: PushCallRequest, agentName: strin
     url: callUrl(request.id),
     data: {
       callId: request.id,
-      // The request's own deadline (server clock), not the send time: the app
-      // uses it to refuse a stale Answer on a slow or queued push.
+      // The request's own deadline (server clock), not the send time. The
+      // server refuses a late Answer; this carries the same deadline to the
+      // client for a slow or queued push.
       expiresAt: request.ringUntil,
     },
     actions: [
@@ -86,8 +93,8 @@ export function buildCallEndedPush(request: PushCallRequest, agentName: string):
 }
 
 export interface WebPushCallNotifierOptions {
-  /** Injection point for tests; defaults to the real `sendPush`. */
-  send?: (payload: PushPayload) => Promise<SendPushResult>;
+  /** Injection point for tests; defaults to the real `sendPush`. Options carry the per-call TTL. */
+  send?: (payload: PushPayload, options?: PushSendOptions) => Promise<SendPushResult>;
   /** Resolve the agent's display name; falls back to one made from the id. */
   resolveAgentName?: (agentId: string) => Promise<string | undefined>;
   now?: () => number;
@@ -97,16 +104,24 @@ async function deliver(
   send: NonNullable<WebPushCallNotifierOptions['send']>,
   payload: PushPayload,
   phase: string,
+  options?: PushSendOptions,
 ): Promise<void> {
   try {
-    const result = await send(payload);
+    const result = await send(payload, options);
+    const pruned = result.pruned > 0 ? `, ${result.pruned} pruned` : '';
     // `sendPush` reports per-device failures on the result instead of throwing,
     // so a ring that reaches no device would otherwise leave no trace.
     if (result.failed > 0) {
       const detail = result.failures.map((failure) => `${failure.host}: ${failure.message}`).join('; ');
       console.warn(
-        `[push] Could not deliver the call ${phase} to ${result.failed} of ${result.attempted} subscriptions:`,
+        `[push] Could not deliver the call ${phase} to ${result.failed} of ${result.attempted} subscriptions${pruned}:`,
         detail,
+      );
+    } else if (result.delivered === 0 && (result.attempted > 0 || result.pruned > 0)) {
+      // Every subscription was pruned (gone at the push service, or created
+      // under an old VAPID key): nothing was sent, and nothing failed either.
+      console.warn(
+        `[push] The call ${phase} reached no device (${result.delivered} delivered of ${result.attempted} attempted${pruned}).`,
       );
     }
   } catch (error) {
@@ -144,21 +159,35 @@ export function createWebPushCallNotifier(options: WebPushCallNotifierOptions = 
     return next;
   };
 
+  // Ends are recorded synchronously, before the cancel is queued, so a ring
+  // still waiting on its name lookup can see that the call is over. The
+  // cancel's finally removes the id once its own send has settled.
+  const endedCalls = new Set<string>();
+
   return {
     onIncomingCall(request) {
       // The store emits after committing `ringing`; a request that is already
-      // over (or was answered while the name lookup ran) must not ring.
+      // over (or ends while the name lookup runs) must not ring.
       if (request.state !== 'ringing') return Promise.resolve();
       return inOrder(request.id, async () => {
+        if (endedCalls.has(request.id)) return;
         const agentName = await nameFor(request.agentId);
-        if (request.ringUntil <= now()) return;
-        await deliver(send, buildIncomingCallPush(request, agentName), 'ring');
+        if (endedCalls.has(request.id)) return;
+        const remainingMs = request.ringUntil - now();
+        if (remainingMs <= 0) return;
+        const ttl = Math.max(1, Math.ceil(remainingMs / 1000));
+        await deliver(send, buildIncomingCallPush(request, agentName), 'ring', { ttl });
       });
     },
     onCallRequestEnded(request) {
+      endedCalls.add(request.id);
       return inOrder(request.id, async () => {
-        const agentName = await nameFor(request.agentId);
-        await deliver(send, buildCallEndedPush(request, agentName), 'cancel');
+        try {
+          const agentName = await nameFor(request.agentId);
+          await deliver(send, buildCallEndedPush(request, agentName), 'cancel', { ttl: CALL_CANCEL_TTL_SECONDS });
+        } finally {
+          endedCalls.delete(request.id);
+        }
       });
     },
   };

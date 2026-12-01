@@ -23,10 +23,10 @@ function endpoint(n: number | string) {
   return `https://fcm.googleapis.com/fcm/send/device-${n}`;
 }
 
-async function subscribe(n: number | string, vapidPublicKey = VAPID.publicKey) {
+async function subscribe(n: number | string, vapidPublicKey = VAPID.publicKey, userAgent?: string) {
   await store.upsert(
     { endpoint: endpoint(n), expirationTime: null, keys: { p256dh: `p-${n}`, auth: `a-${n}` } },
-    { vapidPublicKey },
+    { vapidPublicKey, ...(userAgent ? { userAgent } : {}) },
   );
 }
 
@@ -96,6 +96,19 @@ describe('sendPushWith', () => {
     });
     expect(options.topic).toMatch(/^[A-Za-z0-9_-]{1,32}$/);
     expect(options.timeout).toBeGreaterThan(0);
+  });
+
+  it('still fans out to an Android subscription (the documented double-ring limitation)', async () => {
+    // docs/PWA.md tells Android users with the native app not to enable PWA
+    // notifications until native-app devices can be filtered out of web push.
+    const androidUserAgent =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
+    await subscribe('android', VAPID.publicKey, androidUserAgent);
+
+    const result = await sendPushWith(deps(), call);
+
+    expect(result).toMatchObject({ attempted: 1, delivered: 1 });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('honours ttl, urgency and topic overrides', async () => {

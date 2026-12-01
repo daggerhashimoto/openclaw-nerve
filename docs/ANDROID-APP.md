@@ -235,6 +235,14 @@ buttons and cellular-call interplay. Details:
   remains: if the page never starts recording after the grant (the web call
   failed), the in-call notification stays until one of those happens.
 - A new page load always ends the call, on every Android version.
+- A page the app starts over with (the answer deep link while Nerve is open,
+  the hang-up reload, Retry on the error panel, a new Nerve URL) clears the
+  WebView's back list once it has finished loading. Without that, each answered
+  call left one more page behind, and Back at Chat reloaded Nerve (once per
+  call) before it left the app. The page's own back guard for an open surface
+  (Settings, the call sheet, Attention) is pushed by the page; it must come
+  after the clear, or Back would leave the app instead of closing that surface.
+  The first load of the app has nothing before it and is not cleared.
 - Hang up in the notification dispatches a `nerve-android:hangup` DOM event.
   The web call ends at once, as if End was tapped, and posts `call-active`
   `false`, which ends the call in the app. If the call is still up three
@@ -517,6 +525,11 @@ real phone, check:
   earpiece versus speaker routing, the call continuing with the screen off;
 - Decline, cancel by the agent, server-side timeout, and a call answered on
   another device each stopping the ring;
+- Back at Chat with nothing open leaving the app straight away after a call
+  answered while Nerve was open, after Hang up in the in-call notification,
+  and after Retry on the error panel (no Nerve reload, one press); Back still
+  closing the call sheet, Settings, or the Attention view first, also when
+  Attention was the last view used;
 - the in-call notification going away as soon as the web call hangs up, and
   Hang up in it ending the call without a reload; dictating a message showing
   no in-call notification, earpiece route or screen-off at the ear;

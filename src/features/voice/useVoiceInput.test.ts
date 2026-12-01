@@ -53,6 +53,13 @@ class MockSpeechRecognition {
     });
   }
 
+  simulateResults(results: Array<{ transcript: string; isFinal: boolean }>, resultIndex = 0) {
+    this.onresult?.({
+      results: results.map(({ transcript, isFinal }) => ({ 0: { transcript }, isFinal })),
+      resultIndex,
+    });
+  }
+
   simulateError(error: string) {
     this.onerror?.({ error });
   }
@@ -906,6 +913,189 @@ describe('useVoiceInput', () => {
 
       expect(hasTranscribeRequest(globalThis.fetch as Mock)).toBe(true);
       expect(onTranscription).toHaveBeenCalledWith('transcribed text');
+    });
+  });
+
+  describe('Send and cancel phrases while recording', () => {
+    function servePhrases(phrases: { stopPhrases: string[]; cancelPhrases: string[] }) {
+      const fetchMock = globalThis.fetch as Mock;
+      const fallback = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation((input: string | URL) => (
+        String(input).startsWith('/api/voice-phrases')
+          ? Promise.resolve({ ok: true, json: () => Promise.resolve(phrases) })
+          : fallback(input)
+      ));
+    }
+
+    async function record(language = 'en') {
+      const onTranscription = vi.fn();
+      const hook = renderHook(() => useVoiceInput(onTranscription, 'Agent', language));
+      await act(async () => {
+        hook.result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      expect(hook.result.current.voiceState).toBe('recording');
+      return { result: hook.result, onTranscription };
+    }
+
+    function say(transcript: string, isFinal: boolean) {
+      act(() => {
+        mockRecognition?.simulateResult(transcript, isFinal);
+      });
+    }
+
+    it('keeps recording when a cancel phrase is inside a sentence', async () => {
+      const { result } = await record();
+
+      say('please cancel the backup cron', true);
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playCancelPing).not.toHaveBeenCalled();
+    });
+
+    it('keeps recording when a send phrase is inside a sentence', async () => {
+      const { result, onTranscription } = await record();
+
+      say('make sure this is done before you merge', true);
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+      expect(onTranscription).not.toHaveBeenCalled();
+    });
+
+    it('ignores a phrase at the end of an interim result, which is still growing', async () => {
+      const { result } = await record();
+
+      say('please cancel', false);
+      say('make sure this is done', false);
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playCancelPing).not.toHaveBeenCalled();
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+    });
+
+    it('ignores a closed result ending in a phrase when the operator already spoke on', async () => {
+      const { result } = await record();
+
+      act(() => {
+        mockRecognition?.simulateResults([
+          { transcript: 'make sure this is done', isFinal: true },
+          { transcript: ' before you', isFinal: false },
+        ]);
+      });
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+    });
+
+    it('ignores a phrase that is part of a longer word', async () => {
+      const { result } = await record();
+
+      say('that change is undone', true);
+      say('we need a cancellation', true);
+
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playCancelPing).not.toHaveBeenCalled();
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+    });
+
+    it('sends the words before a send phrase that ends what was said', async () => {
+      const { onTranscription } = await record();
+
+      say('check the logs boom', true);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playSubmitPing).toHaveBeenCalledTimes(1);
+      expect(onTranscription).toHaveBeenCalledWith('check the logs');
+    });
+
+    it('discards the recording when a cancel phrase ends what was said', async () => {
+      const { result, onTranscription } = await record();
+
+      say('scratch that, cancel.', true);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playCancelPing).toHaveBeenCalledTimes(1);
+      expect(result.current.voiceState).toBe('idle');
+      expect(onTranscription).not.toHaveBeenCalled();
+    });
+
+    it('does not act on a phrase in the closing result after the operator stopped recording', async () => {
+      const { result, onTranscription } = await record();
+      const recognition = mockRecognition;
+
+      act(() => {
+        result.current.stopAndTranscribe();
+      });
+      act(() => {
+        recognition?.simulateResult('check the logs boom', true);
+      });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+      expect(onTranscription).toHaveBeenCalledWith('check the logs');
+    });
+
+    it('matches phrases with the selected language rules', async () => {
+      servePhrases({ stopPhrases: ['gönder'], cancelPhrases: ['iptal'] });
+      const { result } = await record('tr');
+
+      say('Bunu İptal', true);
+
+      expect(audioFeedback.playCancelPing).toHaveBeenCalledTimes(1);
+      expect(result.current.voiceState).toBe('idle');
+    });
+
+    it('matches phrases in scripts written without spaces', async () => {
+      servePhrases({ stopPhrases: ['发送'], cancelPhrases: ['取消'] });
+      const { onTranscription } = await record('zh');
+
+      say('请帮我写邮件发送', true);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playSubmitPing).toHaveBeenCalledTimes(1);
+      expect(onTranscription).toHaveBeenCalledWith('请帮我写邮件');
+    });
+
+    it('ignores a phrase that ends a longer word in a script with spaces', async () => {
+      servePhrases({ stopPhrases: ['تم'], cancelPhrases: ['إلغاء'] });
+      const { result, onTranscription } = await record('ar');
+
+      say('من أنتم', true);
+      expect(result.current.voiceState).toBe('recording');
+      expect(audioFeedback.playSubmitPing).not.toHaveBeenCalled();
+
+      say('أرسل الملف تم', true);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      expect(onTranscription).toHaveBeenCalledWith('أرسل الملف');
+    });
+
+    it('still wakes on the wake phrase from an interim result', async () => {
+      const { result } = renderHook(() => useVoiceInput(vi.fn()));
+
+      act(() => {
+        result.current.startWakeWordListener();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      say('hey agent', false);
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+
+      expect(audioFeedback.playWakePing).toHaveBeenCalledTimes(1);
+      expect(result.current.voiceState).toBe('recording');
     });
   });
 

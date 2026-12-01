@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { buildPrimaryWakePhrase, buildStopPhrasesRegex } from '@/lib/constants';
+import { buildPrimaryWakePhrase, buildStopPhrasesRegex, buildTrailingPhraseRegex } from '@/lib/constants';
 import { playWakePing, playSubmitPing, playCancelPing, ensureAudioContext } from './audio-feedback';
 import type { STTInputMode } from '@/contexts/SettingsContext';
 import { getWakeWordSupport } from './wakeWordSupport';
@@ -179,6 +179,15 @@ function matchesPhrase(transcript: string, phrases: string[], language: string):
     const normalizedPhrase = normalizeForMatch(phrase, language);
     return normalizedPhrase.length > 0 && normalizedTranscript.includes(normalizedPhrase);
   });
+}
+
+/** True when the transcript ends with one of the phrases as whole words, the same rule the cleanup regex strips by. */
+function endsWithPhrase(transcript: string, phrases: string[], language: string): boolean {
+  const normalizedTranscript = normalizeForMatch(transcript, language);
+  if (!normalizedTranscript) return false;
+
+  const normalizedPhrases = phrases.map((phrase) => normalizeForMatch(phrase, language));
+  return buildTrailingPhraseRegex(normalizedPhrases).test(normalizedTranscript);
 }
 
 function cleanTranscript(text: string, stopPhrasesRegex: RegExp): string {
@@ -402,12 +411,18 @@ export function useVoiceInput(
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const transcript = event.results[i][0].transcript;
           if (currentMode === 'stop') {
-            if (matchesPhrase(transcript, phrasesRef.current.cancelPhrases, languageRef.current)) {
+            // Interim results grow word by word, so "please cancel" exists the moment
+            // "cancel" is spoken. Act only on the latest result once the recognizer
+            // closes it after a pause, and only while recording: stopping recognition
+            // delivers one last closing result.
+            const isLatest = i === event.results.length - 1;
+            if (!event.results[i].isFinal || !isLatest || stateRef.current !== 'recording') continue;
+            if (endsWithPhrase(transcript, phrasesRef.current.cancelPhrases, languageRef.current)) {
               playCancelPing();
               doDiscard();
               return;
             }
-            if (matchesPhrase(transcript, phrasesRef.current.stopPhrases, languageRef.current)) {
+            if (endsWithPhrase(transcript, phrasesRef.current.stopPhrases, languageRef.current)) {
               playSubmitPing();
               doStopAndTranscribe();
               return;

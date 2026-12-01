@@ -236,7 +236,7 @@ export function VoicePhrasesModal({
                 Send phrases
               </label>
               <span className="cockpit-field-hint block">
-                Say any of these to send your message.
+                Say one of these at the end to send your message.
               </span>
               <PhraseList
                 phrases={stopPhrases}
@@ -253,7 +253,7 @@ export function VoicePhrasesModal({
                 Cancel phrases
               </label>
               <span className="cockpit-field-hint block">
-                Say any of these to discard your message.
+                Say one of these at the end to discard your message.
               </span>
               <PhraseList
                 phrases={cancelPhrases}

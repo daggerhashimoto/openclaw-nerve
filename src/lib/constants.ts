@@ -132,12 +132,37 @@ export interface StopPhrasesRegexOptions {
   wakePhrases?: string[];
 }
 
+/** Scripts written without spaces between words, where a phrase can't be told apart from the word before it. */
+const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
 /**
- * Build a regex that strips a trailing stop/cancel/wake phrase from transcribed text.
+ * Build a regex that matches one of `phrases` as whole words at the end of a text,
+ * so "done" matches "all done" but not "undone" or "done before you merge".
  *
  * Note: this intentionally avoids `\b` word boundaries because they only work for
  * ASCII word chars in JS and fail on many non-Latin scripts.
  */
+export function buildTrailingPhraseRegex(phrases: string[]): RegExp {
+  const sorted = phrases
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+
+  // Fallback regex that never matches if phrase arrays are unexpectedly empty.
+  if (sorted.length === 0) return /$^/u;
+
+  // A phrase must start a word: the character before it can't be a letter, digit or
+  // combining mark (Hindi "बेबस" ends in "बस" after a vowel sign). Scripts without
+  // spaces (Chinese, Japanese, Thai) skip the guard and only need to end the text.
+  const phrasePatterns = sorted.map((phrase) => {
+    const escaped = escapeRegex(phrase);
+    return UNSPACED_SCRIPT.test(phrase) ? escaped : `(?:^|[^\\p{L}\\p{N}\\p{M}])${escaped}`;
+  });
+
+  return new RegExp(`(?:${phrasePatterns.join('|')})\\s*[.!?,،؟。！？।…]*\\s*$`, 'iu');
+}
+
+/** Build a regex that strips a trailing stop/cancel/wake phrase from transcribed text. */
 export function buildStopPhrasesRegex(
   agentName: string,
   options: StopPhrasesRegexOptions = {},
@@ -148,25 +173,7 @@ export function buildStopPhrasesRegex(
     ? options.wakePhrases
     : buildWakePhrases(agentName, options.language);
 
-  const allPhrases = [...stopPhrases, ...cancelPhrases, ...wakePhrases]
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-
-  // Fallback regex that never matches if phrase arrays are unexpectedly empty.
-  if (allPhrases.length === 0) return /$^/u;
-
-  // Latin-script phrases get a leading boundary guard so short words like "done"
-  // don't over-match inside larger words (e.g. "undone").
-  const phrasePatterns = allPhrases.map((phrase) => {
-    const escaped = escapeRegex(phrase);
-    if (/[A-Za-z]/.test(phrase)) {
-      return `(?:^|[^\\p{L}\\p{N}])${escaped}`;
-    }
-    return escaped;
-  });
-
-  return new RegExp(`(?:${phrasePatterns.join('|')})\\s*[.!?,،؟。！？।…]*\\s*$`, 'iu');
+  return buildTrailingPhraseRegex([...stopPhrases, ...cancelPhrases, ...wakePhrases]);
 }
 
 /**

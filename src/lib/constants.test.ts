@@ -13,6 +13,7 @@ import {
   buildWakePhrases,
   buildPrimaryWakePhrase,
   buildStopPhrasesRegex,
+  buildTrailingPhraseRegex,
   WAKE_PREFIXES_BY_LANGUAGE,
 } from './constants';
 
@@ -171,6 +172,33 @@ describe('Voice Control Phrases', () => {
 
       const cleaned = '请帮我写邮件发送'.replace(regex, '').trim();
       expect(cleaned).toBe('请帮我写邮件');
+    });
+
+    it('should not strip a phrase that ends a longer word in other scripts with spaces', () => {
+      const arabic = buildStopPhrasesRegex('Kim', { stopPhrases: ['تم'], cancelPhrases: [], wakePhrases: [] });
+      expect('من أنتم'.replace(arabic, '').trim()).toBe('من أنتم');
+      expect('أرسل الملف تم'.replace(arabic, '').trim()).toBe('أرسل الملف');
+
+      // "बेबस" ends in "बस" after a vowel sign, which is a mark, not a letter.
+      const hindi = buildStopPhrasesRegex('Kim', { stopPhrases: ['बस'], cancelPhrases: [], wakePhrases: [] });
+      expect('वह बेबस'.replace(hindi, '').trim()).toBe('वह बेबस');
+      expect('ठीक है बस'.replace(hindi, '').trim()).toBe('ठीक है');
+    });
+  });
+
+  describe('buildTrailingPhraseRegex', () => {
+    it('should match a phrase only as whole words at the end of the text', () => {
+      const regex = buildTrailingPhraseRegex(['cancel', 'never mind']);
+      expect(regex.test('scratch that cancel')).toBe(true);
+      expect(regex.test('oh never mind.')).toBe(true);
+      expect(regex.test('please cancel the backup cron')).toBe(false);
+      expect(regex.test('we need a cancellation')).toBe(false);
+      expect(regex.test('uncancel')).toBe(false);
+    });
+
+    it('should never match with no phrases', () => {
+      expect(buildTrailingPhraseRegex([]).test('anything')).toBe(false);
+      expect(buildTrailingPhraseRegex(['  ']).test('anything')).toBe(false);
     });
   });
 

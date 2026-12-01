@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TabbedContentArea } from './TabbedContentArea';
 import type { OpenFile } from './types';
@@ -172,5 +172,47 @@ describe('TabbedContentArea', () => {
     );
 
     expect(mediaViewerSpy.mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
+  });
+
+  it('lets the operator keep their edits or take the disk version when the open file changed on disk', () => {
+    const changed: OpenFile = { ...file, content: '# Mine', dirty: true, changedOnDisk: true };
+    const onOverwriteFile = vi.fn();
+    const onReloadFile = vi.fn();
+    const onDismissDiskChange = vi.fn();
+    const onDismissToast = vi.fn();
+    const renderArea = (activeTab: string) => (
+      <TabbedContentArea
+        activeTab={activeTab}
+        openFiles={[changed]}
+        workspaceAgentId="agent-1"
+        onSelectTab={vi.fn()}
+        onCloseTab={vi.fn()}
+        onContentChange={vi.fn()}
+        onSaveFile={vi.fn()}
+        onRetryFile={vi.fn()}
+        onReloadFile={onReloadFile}
+        onOverwriteFile={onOverwriteFile}
+        onDismissDiskChange={onDismissDiskChange}
+        onDismissToast={onDismissToast}
+        chatPanel={<div>chat</div>}
+      />
+    );
+
+    const { rerender } = render(renderArea('chat'));
+    expect(screen.queryByText('File changed externally.')).not.toBeInTheDocument();
+
+    rerender(renderArea('docs/guide.md'));
+    expect(screen.getByText('File changed externally.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    expect(onOverwriteFile).toHaveBeenCalledWith('docs/guide.md');
+    expect(onReloadFile).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(onReloadFile).toHaveBeenCalledWith('docs/guide.md');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(onDismissDiskChange).toHaveBeenCalledWith('docs/guide.md');
+    expect(onDismissToast).toHaveBeenCalled();
   });
 });

@@ -107,6 +107,11 @@ interface DirtyFileTarget extends SaveFileTarget {
   path: string;
 }
 
+interface SaveFileOptions {
+  /** Save over whatever is on disk now, skipping the mtime conflict check. */
+  overwrite?: boolean;
+}
+
 function createSnapshotBackedOpenFile(filePath: string, snapshot: DirtyFileSnapshot): OpenFile {
   return {
     path: filePath,
@@ -613,6 +618,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     filePath: string,
     requestAgentId: string,
     target?: SaveFileTarget,
+    options?: SaveFileOptions,
   ): Promise<{ ok: boolean; conflict?: boolean }> => {
     const file = target ?? openFilesRef.current.find((openFile) => openFile.path === filePath);
     if (!file) return { ok: false };
@@ -628,7 +634,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
         body: JSON.stringify({
           path: filePath,
           content: file.content,
-          expectedMtime: file.mtime,
+          expectedMtime: options?.overwrite ? undefined : file.mtime,
           agentId: requestAgentId,
         }),
       });
@@ -650,6 +656,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
                 savedContent,
                 dirty: openFile.content !== savedContent,
                 mtime: data.mtime,
+                changedOnDisk: false,
               };
             });
             rememberDirtyFiles(requestAgentId, next);
@@ -665,6 +672,11 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
       if (res.status === 409) {
         savingPaths.current.delete(scopedPathKey);
+        if (stateOwnerAgentIdRef.current === requestAgentId) {
+          setOpenFiles((prev) => prev.map((openFile) => (
+            openFile.path === filePath ? { ...openFile, changedOnDisk: true } : openFile
+          )));
+        }
         return { ok: false, conflict: true };
       }
 
@@ -676,12 +688,19 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     }
   }, [reconcileDirtyFileSnapshotAfterSave, rememberDirtyFiles]);
 
-  const saveFile = useCallback(async (filePath: string): Promise<{ ok: boolean; conflict?: boolean }> => {
+  const saveFile = useCallback(async (
+    filePath: string,
+    options?: SaveFileOptions,
+  ): Promise<{ ok: boolean; conflict?: boolean }> => {
     const requestAgentId = agentIdRef.current;
-    return saveFileForAgent(filePath, requestAgentId);
+    return saveFileForAgent(filePath, requestAgentId, undefined, options);
   }, [saveFileForAgent]);
 
-  const reloadFile = useCallback(async (filePath: string) => {
+  /**
+   * Reads a tab's file from disk into the tab. With `keepUnsavedEdits` (a change on disk the
+   * operator did not ask for), a tab that has unsaved edits by then keeps them and is flagged instead.
+   */
+  const reloadFile = useCallback(async (filePath: string, options?: { keepUnsavedEdits?: boolean }) => {
     const requestAgentId = agentIdRef.current;
     const { scopedPathKey, token } = nextReadRequestToken(requestAgentId, filePath);
 
@@ -695,28 +714,29 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
       if (!res.ok || !data?.ok) {
         if (res.status === 404) {
-          setOpenFiles((prev) => prev.map((file) => (
-            file.path === filePath
-              ? { ...file, error: 'File was deleted', locked: false, loading: false }
-              : file
-          )));
+          setOpenFiles((prev) => prev.map((file) => {
+            if (file.path !== filePath) return file;
+            if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
+            return { ...file, error: 'File was deleted', locked: false, loading: false };
+          }));
         }
         return;
       }
 
       setOpenFiles((prev) => {
-        const next = prev.map((file) => (
-          file.path === filePath
-            ? {
-                ...file,
-                content: data.content,
-                savedContent: data.content,
-                dirty: false,
-                mtime: data.mtime,
-                error: undefined,
-              }
-            : file
-        ));
+        const next = prev.map((file) => {
+          if (file.path !== filePath) return file;
+          if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
+          return {
+            ...file,
+            content: data.content,
+            savedContent: data.content,
+            dirty: false,
+            mtime: data.mtime,
+            error: undefined,
+            changedOnDisk: false,
+          };
+        });
         rememberDirtyFiles(requestAgentId, next);
         return next;
       });
@@ -740,7 +760,9 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
    * Handle an external file change event (from SSE `file.changed`).
    *
    * - If this was our own save, ignore it.
-   * - If the file is open in the targeted workspace, lock it and reload content from disk.
+   * - If the open tab has unsaved edits, keep them and flag the tab (`changedOnDisk`) so the
+   *   operator chooses between their version and the one on disk.
+   * - Otherwise, if the file is open in the targeted workspace, lock it and reload content from disk.
    * - Lock clears automatically after a short delay.
    */
   const handleFileChanged = useCallback((changedPath: string, targetAgentId?: string) => {
@@ -752,8 +774,15 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     if (recentSaveMtimes.current.has(scopedPathKey)) return;
     if (savingPaths.current.has(scopedPathKey)) return;
 
-    const isOpen = openFilesRef.current.some((file) => file.path === changedPath);
-    if (!isOpen) return;
+    const openFile = openFilesRef.current.find((file) => file.path === changedPath);
+    if (!openFile) return;
+
+    if (openFile.dirty) {
+      setOpenFiles((prev) => prev.map((file) => (
+        file.path === changedPath ? { ...file, changedOnDisk: true } : file
+      )));
+      return;
+    }
 
     const fileName = basename(changedPath);
     const isRawAsset = isRawAssetFile(fileName);
@@ -773,7 +802,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     }
 
     // For text files, reload content from disk
-    void reloadFile(changedPath).then(() => {
+    void reloadFile(changedPath, { keepUnsavedEdits: true }).then(() => {
       if (agentIdRef.current !== requestAgentId) return;
 
       const existing = unlockTimers.current.get(scopedPathKey);
@@ -874,6 +903,13 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     });
   }, [bumpBackgroundMutationVersion, closeDirtyFilesByPrefix, rememberDirtyFiles, scopedAgentId]);
 
+  /** Hides a tab's changed-on-disk notice. The edits stay, and saving still meets the conflict. */
+  const dismissDiskChange = useCallback((filePath: string) => {
+    setOpenFiles((prev) => prev.map((file) => (
+      file.path === filePath && file.changedOnDisk ? { ...file, changedOnDisk: false } : file
+    )));
+  }, []);
+
   const getDirtyFilePaths = useCallback(() => (
     collectDirtyFilePaths(visibleOpenFiles, visibleDirtyFilePaths)
   ), [visibleDirtyFilePaths, visibleOpenFiles]);
@@ -934,6 +970,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     saveFile,
     reloadFile,
     handleFileChanged,
+    dismissDiskChange,
     remapOpenPaths,
     closeOpenPathsByPrefix,
     hasDirtyFiles: visibleOpenFiles.some((file) => file.dirty) || visibleDirtyFilePaths.length > 0,

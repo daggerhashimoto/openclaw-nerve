@@ -785,6 +785,18 @@ git fetch --tags origin    # fetch tags
 git tag -l 'v*'            # confirm tags exist locally
 ```
 
+### "Restarting the Nerve service needs a password" (exit 10)
+
+**Symptom:** The updater stops at the preflight checks, before it changes anything.
+
+**Cause:** Nerve runs as a systemd system service, which only root may restart, and sudo would ask for a password that the updater cannot enter.
+
+**Fix:** Update without the restart, then restart the service with sudo:
+
+```bash
+npm run update -- --yes --no-restart && sudo systemctl restart nerve.service
+```
+
 ### "Another update is already running" (exit 80)
 
 **Symptom:** The updater refuses to start: `Another update is already running (PID <pid>)`.
@@ -818,7 +830,7 @@ Fix the cause, then run the update again. If the run ended with exit 70, see the
 
 ### Rollback failed (exit 70)
 
-**Symptom:** Both the update and the automatic rollback failed. This includes a service restart command that fails both times, for example `systemctl` refusing a restart without `sudo`.
+**Symptom:** Both the update and the automatic rollback failed. This includes a service restart command that fails both times.
 
 **Fix:** Recover by hand:
 

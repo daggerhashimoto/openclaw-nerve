@@ -74,6 +74,11 @@ export interface ServiceManager {
   readonly name: string;
   detect(): boolean;
   restart(): Promise<void>;
+  /**
+   * When restart() cannot run without a password prompt, the command that
+   * restarts the service by hand; null when it can.
+   */
+  manualRestartCommand(): string | null;
   isActive(): Promise<boolean>;
   getLogs(lines: number): Promise<string>;
 }

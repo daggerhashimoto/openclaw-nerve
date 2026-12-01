@@ -55,6 +55,21 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     reporter.ok(`Node.js v${preflight.nodeVersion}`);
     reporter.ok(`npm ${preflight.npmVersion}`);
 
+    // The restart runs unattended after the build. If it would need a password,
+    // stop now, before anything changes: otherwise the restart fails, the
+    // rollback rebuilds the old version, and its restart fails the same way.
+    const restartManager = options.noRestart ? null : detectServiceManager();
+    const manualRestart = restartManager?.manualRestartCommand() ?? null;
+    if (manualRestart) {
+      const pin = options.version ? ` --version ${options.version}` : '';
+      throw new UpdateError(
+        `Restarting the Nerve service needs a password, which the updater cannot enter\n` +
+          `  Fix: npm run update --${pin} --yes --no-restart && ${manualRestart}`,
+        'preflight',
+        EXIT_CODES.PREFLIGHT,
+      );
+    }
+
     // ── 3. Resolve version ─────────────────────────────────────────
     stageNum++;
     reporter.stage('Resolving version', stageNum, totalStages);
@@ -125,7 +140,8 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     if (!options.noRestart) {
       stageNum++;
       reporter.stage('Restarting service', stageNum, totalStages);
-      serviceManager = detectServiceManager();
+      // Assigned only now, so a failed update or build rolls back without a restart.
+      serviceManager = restartManager;
 
       if (serviceManager) {
         reporter.verbose(`Detected ${serviceManager.name}`);

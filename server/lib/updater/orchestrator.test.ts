@@ -44,6 +44,8 @@ vi.mock('./rollback.js', () => ({ rollback: mocks.rollback }));
 
 const { orchestrate } = await import('./orchestrator.js');
 const { EXIT_CODES } = await import('./types.js');
+const { createSnapshot } = await import('./snapshot.js');
+const { gitFetchAndCheckout, buildProject } = await import('./installer.js');
 
 function makeReporter(): Reporter {
   return {
@@ -69,6 +71,7 @@ function makeServiceManager(overrides: Partial<ServiceManager> = {}): ServiceMan
     restart: vi.fn(async () => {}),
     isActive: vi.fn(async () => true),
     getLogs: vi.fn(async () => ''),
+    manualRestartCommand: () => null,
     ...overrides,
   };
 }
@@ -85,6 +88,7 @@ const options = {
 describe('orchestrate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.detectServiceManager.mockReturnValue(null);
     mocks.refreshBundledSkills.mockReturnValue({ ok: true });
     mocks.rollback.mockResolvedValue({ success: true, snapshot: { version: '1.0.0' } });
     mocks.checkHealth.mockResolvedValue({ healthy: true, versionMatch: true, reportedVersion: '1.1.0' });
@@ -132,6 +136,47 @@ describe('orchestrate', () => {
     const code = await orchestrate(options, makeReporter());
 
     expect(code).toBe(EXIT_CODES.ROLLBACK);
+  });
+
+  describe('a service that only restarts with a password', () => {
+    const passwordService = () =>
+      makeServiceManager({ manualRestartCommand: () => 'sudo systemctl restart nerve.service' });
+
+    it('stops at preflight, before the snapshot, with the command that works', async () => {
+      mocks.detectServiceManager.mockReturnValue(passwordService());
+      const reporter = makeReporter();
+
+      const code = await orchestrate(options, reporter);
+
+      expect(code).toBe(EXIT_CODES.PREFLIGHT);
+      expect(createSnapshot).not.toHaveBeenCalled();
+      expect(gitFetchAndCheckout).not.toHaveBeenCalled();
+      expect(buildProject).not.toHaveBeenCalled();
+      expect(mocks.rollback).not.toHaveBeenCalled();
+      expect(reporter.fail).toHaveBeenCalledWith(
+        expect.stringContaining('npm run update -- --yes --no-restart && sudo systemctl restart nerve.service'),
+      );
+    });
+
+    it('keeps a pinned version in that command', async () => {
+      mocks.detectServiceManager.mockReturnValue(passwordService());
+      const reporter = makeReporter();
+
+      await orchestrate({ ...options, version: 'v1.1.0' }, reporter);
+
+      expect(reporter.fail).toHaveBeenCalledWith(
+        expect.stringContaining('npm run update -- --version v1.1.0 --yes --no-restart && sudo systemctl restart nerve.service'),
+      );
+    });
+
+    it('updates with --no-restart, which leaves the restart to the operator', async () => {
+      mocks.detectServiceManager.mockReturnValue(passwordService());
+
+      const code = await orchestrate({ ...options, noRestart: true }, makeReporter());
+
+      expect(code).toBe(EXIT_CODES.SUCCESS);
+      expect(buildProject).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('bundled agent skills', () => {

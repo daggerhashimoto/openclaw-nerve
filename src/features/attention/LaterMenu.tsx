@@ -47,13 +47,14 @@ export function LaterMenu({
   const { open, setOpen, choose, now } = control;
   const rootRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  // Android hardware back closes the Later menu before it leaves the brief.
-  useBackHandler(open, () => setOpen(false));
   const close = (restore = true) => {
     setOpen(false);
     if (restore) buttonRef.current?.focus();
   };
   useEscapeWithin(rootRef, () => close(), open);
+  // Android hardware back closes the Later menu before it leaves the brief, and like
+  // Escape it puts focus back on the Later button.
+  useBackHandler(open, () => close());
 
   // A click anywhere else closes it.
   useEffect(() => {

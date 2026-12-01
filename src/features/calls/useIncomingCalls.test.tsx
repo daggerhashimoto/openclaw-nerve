@@ -1072,6 +1072,40 @@ describe('useIncomingCalls', () => {
         warn.mockRestore();
       });
 
+      it('does not apply a retry list that is in flight when the hook is switched off', async () => {
+        let listCalls = 0;
+        let releaseRetry: (response: Response) => void = () => undefined;
+        scriptedFetch((method, path) => {
+          if (method === 'GET' && path === '/api/calls') {
+            listCalls += 1;
+            if (listCalls === 1) throw new TypeError('network error');
+            return new Promise<Response>((resolve) => { releaseRetry = resolve; });
+          }
+          return reply(500, {});
+        });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { result, rerender } = renderHook(
+          ({ enabled }) => useIncomingCalls({ onAnswered: vi.fn(), enabled }),
+          { initialProps: { enabled: true } },
+        );
+        await flush(0);
+        expect(listCalls).toBe(1);
+
+        // Wait for the retry timer, then leave its list in flight.
+        await flush(REFRESH_RETRY_DELAYS_MS[0]);
+        expect(listCalls).toBe(2);
+
+        rerender({ enabled: false });
+        await act(async () => {
+          releaseRetry(reply(200, { ...EMPTY, active: req() }));
+        });
+        await flush(0);
+
+        expect(result.current.incoming).toBeNull();
+        expect(result.current.missed).toEqual([]);
+        warn.mockRestore();
+      });
+
       it('stops retrying when the hook unmounts', async () => {
         let listCalls = 0;
         scriptedFetch(() => {
@@ -1111,7 +1145,7 @@ describe('useIncomingCalls', () => {
       }
 
       it('does not apply the list or run its queued link once the hook is switched off', async () => {
-        window.history.replaceState(null, '', `/?call=${ID}&action=decline`);
+        window.history.replaceState(null, '', `/?call=${ID}&action=answer`);
         const { release, lists, posts } = deferredList();
         const onAnswered = vi.fn();
         const { result, rerender } = renderHook(
@@ -1124,11 +1158,17 @@ describe('useIncomingCalls', () => {
           rerender({ enabled: false });
         });
         await act(async () => {
-          release({ ...EMPTY, active: req() });
+          release({
+            ...EMPTY,
+            active: req(),
+            missed: [req({ id: OTHER, state: 'missed', endedAt: 46_000 })],
+            unseenMissed: 1,
+          });
         });
 
         expect(result.current.incoming).toBeNull();
         expect(result.current.missed).toEqual([]);
+        expect(result.current.unseenMissed).toBe(0);
         expect(posts()).toHaveLength(0);
         expect(onAnswered).not.toHaveBeenCalled();
       });
@@ -1168,6 +1208,88 @@ describe('useIncomingCalls', () => {
 
         expect(log.filter((entry) => entry.method === 'POST')).toHaveLength(0);
         expect(result.current.incoming).toMatchObject({ notice: null, request: { state: 'ringing' } });
+      });
+
+      it('refetches a list that started before a disable instead of applying it after re-enable', async () => {
+        let lists = 0;
+        let releaseFirst: (response: Response) => void = () => undefined;
+        scriptedFetch((method, path) => {
+          if (method === 'GET' && path === '/api/calls') {
+            lists += 1;
+            if (lists === 1) return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+            // The re-enable load stays out too, so the pre-disable response is
+            // the only list that can land first.
+            if (lists === 2) return new Promise<Response>(() => undefined);
+            return reply(200, EMPTY);
+          }
+          return reply(500, {});
+        });
+        const { result, rerender } = renderHook(
+          ({ enabled }) => useIncomingCalls({ onAnswered: vi.fn(), enabled }),
+          { initialProps: { enabled: true } },
+        );
+        await waitFor(() => expect(lists).toBe(1));
+
+        act(() => {
+          rerender({ enabled: false });
+        });
+        act(() => {
+          rerender({ enabled: true });
+        });
+        await waitFor(() => expect(lists).toBe(2));
+
+        // The pre-disable list lands after the hook is back on, before its new
+        // list does. It must be dropped and fetched again, not applied.
+        await act(async () => {
+          releaseFirst(reply(200, { ...EMPTY, active: req({ id: OTHER }) }));
+        });
+
+        expect(result.current.incoming).toBeNull();
+        await waitFor(() => expect(lists).toBe(3));
+        expect(result.current.incoming).toBeNull();
+      });
+
+      it('does not re-read the URL deep link after the hook is switched off and back on', async () => {
+        window.history.replaceState(null, '', `/?call=${ID}&action=decline`);
+        // Embedded browsers can refuse replaceState, so the link stays in the
+        // URL; it must still be read only once per page load.
+        const replaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {
+          throw new Error('replaceState refused');
+        });
+        try {
+          let lists = 0;
+          let releaseFirst: (response: Response) => void = () => undefined;
+          const log = scriptedFetch((method, path) => {
+            if (method === 'GET' && path === '/api/calls') {
+              lists += 1;
+              if (lists === 1) return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+              return reply(200, { ...EMPTY, active: req() });
+            }
+            if (path === `/api/calls/${ID}/decline`) return reply(200, { request: req({ state: 'declined' }) });
+            return reply(500, {});
+          });
+          const { result, rerender } = renderHook(
+            ({ enabled }) => useIncomingCalls({ onAnswered: vi.fn(), enabled }),
+            { initialProps: { enabled: true } },
+          );
+          await waitFor(() => expect(lists).toBe(1));
+          expect(window.location.search).toContain(`call=${ID}`);
+
+          act(() => {
+            rerender({ enabled: false });
+          });
+          await act(async () => {
+            releaseFirst(reply(200, { ...EMPTY, active: req() }));
+          });
+          act(() => {
+            rerender({ enabled: true });
+          });
+          await waitFor(() => expect(result.current.incoming?.request.id).toBe(ID));
+
+          expect(log.filter((entry) => entry.method === 'POST')).toHaveLength(0);
+        } finally {
+          replaceState.mockRestore();
+        }
       });
 
       it('does not run its queued link after the hook unmounts', async () => {

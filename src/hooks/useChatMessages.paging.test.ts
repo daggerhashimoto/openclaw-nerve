@@ -1006,3 +1006,53 @@ function historyRowsEntries(rows: ChatMsg[], entries: ChatMessage[]): number {
   const at = entries.findIndex((entry) => entry.__openclaw?.id === id);
   return entries.length - at;
 }
+
+describe('for a search', () => {
+  const entries = longTranscript(5);
+
+  it('gives the rows held above the window, and widens the window down to one of them, reading nothing', async () => {
+    const gateway = pagedGateway(entries, 200_000);
+    const { hook, open, all } = setup(gateway);
+    await open();
+    const { messages, rowsAbove } = hook.result.current;
+    expect(rowsAbove.length).toBeGreaterThan(0);
+    expect([...rowsAbove, ...messages]).toEqual(all());
+
+    const requests = gateway.historyRequests.length;
+    const index = rowsAbove.length - 40;
+    act(() => { hook.result.current.showFrom(index); });
+
+    expect(hook.result.current.messages[0]).toBe(all()[index]);
+    expect(hook.result.current.rowsAbove).toEqual(all().slice(0, index));
+    expect(hook.result.current.older.hidden).toBe(index > 0);
+    expect(gateway.historyRequests).toHaveLength(requests);
+  });
+
+  it('reads the next older page into the rows above, keeping the window, and says when there is none', async () => {
+    const gateway = pagedGateway(entries, 50_000);
+    const { hook, open, all, older } = setup(gateway);
+    await open();
+    const shown = hook.result.current.messages;
+    const held = all().length;
+    expect(held).toBeGreaterThan(shown.length);
+
+    let asked = false;
+    act(() => { asked = hook.result.current.readOlder(); });
+    expect(asked).toBe(true);
+    expect(older().state).toBe('loading');
+    await pump(gateway);
+
+    expect(all().length).toBeGreaterThan(held);
+    expect(hook.result.current.messages).toEqual(shown);
+    expect(hook.result.current.rowsAbove).toHaveLength(all().length - shown.length);
+
+    // Read to the start: there is no older page to give
+    for (;;) {
+      let more = false;
+      act(() => { more = hook.result.current.readOlder(); });
+      if (!more) break;
+      await pump(gateway);
+    }
+    expect(older().start).toBe(true);
+  });
+});

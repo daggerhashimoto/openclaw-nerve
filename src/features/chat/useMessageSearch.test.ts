@@ -47,3 +47,23 @@ describe('useMessageSearch', () => {
     expect(search([msg({ role: 'tool', rawText: CALL, toolResult: 'nothing here' })], 'needle')).toEqual([]);
   });
 });
+
+describe('useMessageSearch over rows held above the screen', () => {
+  const rows = [msg({ rawText: 'needle one' }), msg({ rawText: 'hi' }), msg({ rawText: 'needle two' }), msg({ rawText: 'needle three' })];
+
+  function current(firstShown: number, query: string) {
+    const { result } = renderHook(() => useMessageSearch(rows, firstShown));
+    act(() => result.current.setQuery(query));
+    return result.current.currentMatch?.messageIndex;
+  }
+
+  it('starts on the first match on screen', () => {
+    expect(current(2, 'needle')).toBe(2);
+    expect(current(0, 'needle')).toBe(0);
+  });
+
+  it('starts on the newest match above the screen when none is on it', () => {
+    expect(current(1, 'one')).toBe(0);
+    expect(current(4, 'needle')).toBe(3);
+  });
+});

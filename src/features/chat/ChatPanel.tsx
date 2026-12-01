@@ -1,4 +1,4 @@
-import { useRef, useEffect, useLayoutEffect, useState, useCallback, forwardRef, useImperativeHandle, type ReactNode } from 'react';
+import { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle, type ReactNode } from 'react';
 import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/contexts/ChatContext';
 import { ToolCallBlock } from './ToolCallBlock';
 import { MessageBubble } from './MessageBubble';
@@ -78,6 +78,12 @@ interface ChatPanelProps {
   olderHistory?: OlderHistoryStatus;
   /** Read the older page again after it failed */
   onRetryOlder?: () => void;
+  /** Rows held above the window: a search looks in them too */
+  rowsAbove?: ChatMsg[];
+  /** Read the next older page for a search; false when there is none */
+  onReadOlder?: () => boolean;
+  /** Widen the window so it starts at the held row `index` (a search match above it) */
+  onShowRowsFrom?: (index: number) => void;
   /** The reader has seen that loaded pages were dropped: stop saying so */
   onDismissReloaded?: () => void;
   /** True once this room's history has been fetched; an empty room says so only then */
@@ -125,6 +131,7 @@ function isCollapsedByDefault(msg: ChatMsg): boolean {
 }
 
 const NO_OLDER_HISTORY: OlderHistoryStatus = { state: 'idle', error: null, start: false, reloaded: false, hidden: false };
+const NO_ROWS: ChatMsg[] = [];
 
 /** A room left reading older rows: the row being read, and the last row it showed (what arrived after is news) */
 interface LeftRoom {
@@ -164,7 +171,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   processingStage,
   lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
-  loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
+  loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, rowsAbove = NO_ROWS, onReadOlder, onShowRowsFrom, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath,
   pathLinkPrefixes,
@@ -354,15 +361,43 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     }
   }, [messages]);
 
-  // Message search
-  const search = useMessageSearch(messages);
+  // Message search: the rows on screen and the rows held above them. A match above the
+  // window widens it down to the match; the reveal and scroll below then find it on screen.
+  const searchRows = useMemo(() => (rowsAbove.length > 0 ? [...rowsAbove, ...messages] : messages), [rowsAbove, messages]);
+  const search = useMessageSearch(searchRows, rowsAbove.length);
+  const heldMatchIndex = search.currentMatch?.messageIndex;
+  const matchAbove = heldMatchIndex !== undefined && heldMatchIndex < rowsAbove.length ? heldMatchIndex : null;
+  useEffect(() => {
+    if (matchAbove !== null) onShowRowsFrom?.(matchAbove);
+  }, [matchAbove, onShowRowsFrom]);
+
+  // Search older: pages are read for the query until it is found, the conversation's start
+  // is reached or a read fails. Typing, closing the search or opening another room stops it.
+  const [olderQuery, setOlderQuery] = useState<{ query: string; room: string | undefined } | null>(null);
+  const olderUnsearched = hasMore && !olderHistory.start;
+  const searchingOlder = search.isActive && olderQuery !== null && olderQuery.query === search.query && olderQuery.room === roomKey
+    && search.matchCount === 0 && olderUnsearched && olderHistory.state !== 'error';
+  useEffect(() => {
+    if (!searchingOlder || olderHistory.state !== 'idle') return;
+    // The gateway has no older page after all: the search stops
+    if (!onReadOlder?.()) setOlderQuery(null);
+  }, [searchingOlder, olderHistory.state, onReadOlder]);
+  const searchOlder = useCallback(() => {
+    // The first page is asked for here, so a read that failed before is tried again
+    if (onReadOlder?.()) setOlderQuery({ query: search.query, room: roomKey });
+  }, [onReadOlder, search.query, roomKey]);
+  const { setQuery } = search;
+  const changeQuery = useCallback((q: string) => {
+    setQuery(q);
+    setOlderQuery(null);
+  }, [setQuery]);
 
   // Search reveal (#412): the current match's row opens while it is the current match,
   // with its referenced memories when they hold the query (a tool group opens its own
   // matching entries). Nothing is written to `collapsed`, so moving to another match or
   // ending the search folds back what search opened, and what the operator opened or
   // folded by hand stays as they left it. Toggling a revealed row hands it to the operator.
-  const matchIndex = search.currentMatch?.messageIndex;
+  const matchIndex = heldMatchIndex !== undefined && matchAbove === null ? heldMatchIndex - rowsAbove.length : undefined;
   const matchMsg = matchIndex !== undefined ? messages[matchIndex] : undefined;
   const matchKey = matchIndex !== undefined ? collapseKeyOf(matchMsg, matchIndex) : null;
   const revealToken = matchKey !== null ? JSON.stringify([search.query, search.currentMatchIndex, matchKey]) : null;
@@ -394,6 +429,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   // Wrap close to also notify parent
   const handleSearchClose = useCallback(() => {
     search.close();
+    setOlderQuery(null);
     onSearchClose?.();
   }, [search, onSearchClose]);
 
@@ -602,7 +638,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const isCollapsed = revealed.has(collapseKey) ? false : (collapsed[collapseKey] ?? isCollapsedByDefault(msg));
     const memoryKey = `mem-${collapseKey}`;
     const isMemoryCollapsed = revealed.has(memoryKey) ? false : (collapsed[memoryKey] ?? true);
-    const isCurrentMatch = search.currentMatch?.messageIndex === i;
+    const isCurrentMatch = matchIndex === i;
     const stableKey = msg.msgId || msg.tempId || `${msg.role}-${msg.timestamp.getTime()}-${i}`;
 
     if (isToolMessage(msg)) {
@@ -734,12 +770,15 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       {search.isActive && (
         <SearchBar
           query={search.query}
-          onQueryChange={search.setQuery}
+          onQueryChange={changeQuery}
           matchCount={search.matchCount}
           currentMatchIndex={search.currentMatchIndex}
           onNext={search.nextMatch}
           onPrev={search.prevMatch}
           onClose={handleSearchClose}
+          olderUnsearched={olderUnsearched}
+          searchingOlder={searchingOlder}
+          onSearchOlder={onReadOlder ? searchOlder : undefined}
         />
       )}
 

@@ -22,10 +22,27 @@ describe('app deep links', () => {
     expect(parseAppDeepLink('?proposal=p-9')).toMatchObject({ proposalId: 'p-9' });
     expect(parseAppDeepLink('?view=tasks')).toMatchObject({ view: 'kanban' });
     expect(parseAppDeepLink('?view=board')).toMatchObject({ view: 'kanban' });
+    // Every declared alias stays valid, in any case and with surrounding spaces.
+    expect(parseAppDeepLink('?view=task')).toMatchObject({ view: 'kanban' });
+    expect(parseAppDeepLink('?view=kanban')).toMatchObject({ view: 'kanban' });
+    expect(parseAppDeepLink('?view=chat')).toMatchObject({ view: 'chat' });
+    expect(parseAppDeepLink('?view=%20Attention%20')).toMatchObject({ view: 'attention' });
   });
 
   it('ignores an unknown view and an empty link', () => {
     expect(parseAppDeepLink('?view=nowhere')).toBeNull();
+    // Inherited object properties are not views.
+    expect(parseAppDeepLink('?view=constructor')).toBeNull();
+    expect(parseAppDeepLink('?view=__proto__')).toBeNull();
+    expect(parseAppDeepLink('?view=toString')).toBeNull();
+    expect(parseAppDeepLink('?view=hasOwnProperty')).toBeNull();
+    // A rejected view does not stop a real target in the same link.
+    expect(parseAppDeepLink('?view=constructor&task=kb-1')).toEqual({
+      view: null,
+      sessionKey: null,
+      taskId: 'kb-1',
+      proposalId: null,
+    });
     expect(parseAppDeepLink('?call=call_123&action=answer')).toBeNull();
     expect(parseAppDeepLink('')).toBeNull();
   });

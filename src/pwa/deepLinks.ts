@@ -44,7 +44,10 @@ function clean(value: string | null | undefined): string | null {
 }
 
 function viewFor(value: string | null | undefined): ViewMode | null {
-  return value ? VIEW_BY_PARAM[value.trim().toLowerCase()] ?? null : null;
+  if (!value) return null;
+  const key = value.trim().toLowerCase();
+  // Own keys only: `constructor`, `__proto__` and friends are not views.
+  return Object.hasOwn(VIEW_BY_PARAM, key) ? VIEW_BY_PARAM[key] : null;
 }
 
 /** Parse a deep link from a URL search string and (optionally) its pathname. */

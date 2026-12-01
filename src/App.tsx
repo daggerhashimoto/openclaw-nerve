@@ -148,7 +148,7 @@ export default function App({ onLogout }: AppProps) {
 
   // Session state
   const {
-    sessions, sessionsLoading, currentSession, setCurrentSession,
+    sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
     busyState, agentStatus, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
     agentLogEntries, eventEntries,
     agentName,
@@ -563,15 +563,26 @@ export default function App({ onLogout }: AppProps) {
   // themselves; here the compact file drawer and the search bar yield first, then the
   // one-time return path to Attention, then a full-area view goes back to Chat.
   useBackHandler(isCompactLayout && viewMode === 'chat' && !fileBrowserCollapsed, () => setFileBrowserCollapsed(true));
-  useBackHandler(searchOpen, () => setSearchOpen(false));
+  // Search lives in the Chat pane, so it takes back only while Chat shows; left open
+  // under Attention or Tasks it is hidden and must not swallow the first back press.
+  useBackHandler(searchOpen && viewMode === 'chat', () => setSearchOpen(false));
   useBackHandler(cameFromAttention && viewMode !== 'attention', backToAttention, BACK_PRIORITY_RETURN);
   useBackHandler(viewMode !== 'chat', () => setViewMode('chat'), BACK_PRIORITY_VIEW);
 
   // An entry link (a shared session, task or Attention URL) is read once App mounts,
-  // which is after the auth gate has let this operator in.
+  // which is after the auth gate has let this operator in. It is taken in a layout
+  // effect, which runs before any passive effect of the same commit: the address bar is
+  // clean before a back handler (a saved Attention view, say) pushes its guard entry,
+  // so back cannot restore the link and a reload cannot replay it. The ref takes it
+  // once per App instance, so StrictMode's effect replay cannot read the cleaned URL
+  // and replace the link with null before the routing effect below applies it.
   const [deepLink, setDeepLink] = useState<AppDeepLink | null>(null);
-  useEffect(() => {
-    setDeepLink(takeAppDeepLink());
+  const deepLinkTakenRef = useRef(false);
+  useLayoutEffect(() => {
+    if (deepLinkTakenRef.current) return;
+    deepLinkTakenRef.current = true;
+    const link = takeAppDeepLink();
+    if (link) setDeepLink(link);
   }, []);
   const openTaskInBoard = useCallback((taskId: string, options: { force?: boolean } = {}) => {
     setPendingTaskId(taskId);
@@ -1000,10 +1011,10 @@ export default function App({ onLogout }: AppProps) {
     setCameFromAttention(true);
   }, [kanbanVisible, openCronsTab, openTaskInBoard, setActiveTab, setViewMode, switchSession]);
 
-  // Apply an entry link once its target exists. A session link waits for the session
-  // list (the first list read also picks the default room); a task or proposal opens
-  // the board exactly as the Attention view would. Query entries were removed from the
-  // URL by takeAppDeepLink, so a reload cannot replay the jump.
+  // Apply an entry link once its target exists. A session link waits for the first
+  // session list the gateway answers (that read also picks the default room); a task or
+  // proposal opens the board exactly as the Attention view would. Query entries were
+  // removed from the URL by takeAppDeepLink, so a reload cannot replay the jump.
   useEffect(() => {
     if (!deepLink) return;
 
@@ -1025,7 +1036,9 @@ export default function App({ onLogout }: AppProps) {
     }
 
     if (deepLink.sessionKey) {
-      if (sessionsLoading) return;
+      // Wait for an authoritative list: a refresh the gateway did not answer ends the
+      // loading state with an empty list, which must not drop the link.
+      if (!sessionsReady) return;
       const sessionKey = deepLink.sessionKey;
       const exists = sessions.some((session) => getSessionKey(session) === sessionKey);
       if (exists) {
@@ -1048,7 +1061,7 @@ export default function App({ onLogout }: AppProps) {
     deepLink,
     openTaskInBoard,
     sessions,
-    sessionsLoading,
+    sessionsReady,
     setActiveTab,
     setViewMode,
     switchSession,

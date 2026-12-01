@@ -162,6 +162,12 @@ function sameIdentityNames(a: Record<string, string>, b: Record<string, string>)
 interface SessionContextValue {
   sessions: Session[];
   sessionsLoading: boolean;
+  /**
+   * True once a refresh has landed an authoritative list from the gateway. Unlike
+   * sessionsLoading, a refresh that gets no answer leaves it false, so a caller waiting
+   * for a specific session can tell "not in the list" from "the list never came".
+   */
+  sessionsReady: boolean;
   currentSession: string;
   setCurrentSession: (key: string) => void;
   busyState: Record<string, boolean>;
@@ -190,6 +196,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const { soundEnabled } = useSettings();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsReady, setSessionsReady] = useState(false);
   const [currentSession, setCurrentSessionRaw] = useState('');
   const [agentLogEntries, setAgentLogEntries] = useState<AgentLogEntry[]>([]);
   const [eventEntries, setEventEntries] = useState<EventEntry[]>([]);
@@ -786,6 +793,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const answer = await fetchAuthoritativeSessions();
       if (!mountedRef.current || !answer || refreshId <= refreshLandedRef.current) return;
       refreshLandedRef.current = refreshId;
+      setSessionsReady(true);
       const deletedBefore = deletedBeforeRefreshRef.current;
       const removedAgentsBefore = removedAgentsBeforeRefreshRef.current;
       const newSessions = answer.filter((session) => {
@@ -1371,6 +1379,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SessionContextValue>(() => ({
     sessions: displaySessions,
     sessionsLoading,
+    sessionsReady,
     currentSession,
     setCurrentSession,
     busyState,
@@ -1389,7 +1398,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     eventEntries,
     agentName,
   }), [
-    displaySessions, sessionsLoading, currentSession, setCurrentSession, busyState, agentStatus,
+    displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus,
     unreadSessions, markSessionRead,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSessionFromEvent, agentLogEntries, eventEntries, agentName,

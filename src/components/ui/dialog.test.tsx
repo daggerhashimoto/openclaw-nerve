@@ -47,6 +47,30 @@ function Body() {
   );
 }
 
+describe('DialogContent safe areas', () => {
+  it('centers and caps its width between both horizontal insets', () => {
+    const { navigator } = createRecordingNavigator();
+
+    render(withNavigator(navigator, (
+      <Dialog open onOpenChange={() => {}}>
+        <Body />
+      </Dialog>
+    )));
+
+    const content = screen.getByRole('dialog');
+    expect(content.className).toContain(
+      'left-[calc(50%_+_(env(safe-area-inset-left,0px)_-_env(safe-area-inset-right,0px))_/_2)]',
+    );
+    expect(content.className).toContain(
+      'max-w-[calc(100%-2rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]',
+    );
+    // Vertical centering keeps using both vertical insets.
+    expect(content.className).toContain(
+      'top-[calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2)]',
+    );
+  });
+});
+
 describe('Dialog back handling', () => {
   it('registers no back handler while a controlled dialog is closed', () => {
     const { navigator } = createRecordingNavigator();

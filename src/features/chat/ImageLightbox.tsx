@@ -93,7 +93,7 @@ export function ImageLightbox({ src, alt = 'Image', thumbnailClassName }: ImageL
             onClick={(e) => e.stopPropagation()}
           />
           {/* Top-right action buttons */}
-          <div className="absolute top-4 right-4 flex gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <div className="absolute top-[max(1rem,env(safe-area-inset-top,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] flex gap-1.5" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               className={lightboxButtonClass}

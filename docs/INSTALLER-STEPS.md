@@ -250,7 +250,7 @@ In a real run, the first matching case applies.
 | `.env` exists, interactive, no `--access-mode` | Asks `Run setup wizard anyway? (y/N)`. Yes: `NERVE_INSTALLER=1 npm run setup` (a failure only warns). No, or the answer cannot be read: keep the existing config. |
 | `.env` exists, any other situation | Keep it. This includes any run with `--access-mode`, which is ignored when `.env` exists. |
 | No `.env`, `--access-mode` given | Runs `NERVE_INSTALLER=1 npm run setup -- --defaults --access-mode <mode>`, in interactive and non-interactive runs alike. A failure exits 1 with `Setup failed for --access-mode <mode>`. It never falls back to raw `.env` generation. |
-| No `.env`, interactive | Runs the wizard (`NERVE_INSTALLER=1 npm run setup`). If the wizard fails or exits early, for example because the gateway token is rejected, the installer falls back to `generate_env_from_gateway`, which does not verify the token. |
+| No `.env`, interactive | Runs the wizard (`NERVE_INSTALLER=1 npm run setup`) and keeps its output visible. Ctrl+C at a prompt (wizard exit code 130) stops the installer with `Setup cancelled`: no `.env` is written and no service is installed. Any other failure, for example a gateway token the wizard rejects, falls back to `generate_env_from_gateway`, which does not verify the token. The install then finishes, but the success headline is replaced by `Nerve is configured with a gateway token that was never verified` with the command to run (`cd <INSTALL_DIR> && npm run setup`), and the exit code is 2. |
 | No `.env`, non-interactive | Runs `generate_env_from_gateway`. |
 
 A non-interactive install without `--access-mode` therefore only writes a minimal `.env`. It applies none of the gateway config changes in 4.3. Running `npm run setup -- --defaults` afterwards applies them.
@@ -475,8 +475,8 @@ When systemd or launchd started Nerve, the installer polls `http://<HOST>:<PORT>
 
 Prints "Done", then one of:
 
-- Nerve answered `/health`: the success box with the URL, plus the restart and log commands for the platform.
-- Otherwise: a headline that says what happened (not started yet, service failed to start, started but not responding, or updated but not restarted), the log command when a service exists, the exact commands to start it, and the URL to open once it runs.
+- Nerve answered `/health`: the success box with the URL, plus the restart and log commands for the platform. If the wizard failed and the installer fell back to an unverified token (see 4.2), the `Nerve installed!` headline is replaced by the unverified token notice.
+- Otherwise: a headline that says what happened (not started yet, service failed to start, started but not responding, or updated but not restarted), the unverified token notice when it applies, the log command when a service exists, the exact commands to start it, and the URL to open once it runs.
 
 Both also list the deployment guides (from `scripts/lib/deployment-guides.json`, when readable) and the install directory.
 
@@ -494,8 +494,9 @@ URL logic:
 | 0 | Nerve answered its health check. |
 | 0 | Installed and configured, but no service was set up (systemd not running, or the user declined the service). The printed `npm start` command starts it. |
 | 0 | Dry-run completed successfully. |
-| 2 | Partial success. Installed, but `.env` is missing or unusable, or Nerve is not running because the service could not be installed (no root access, or a refused path), failed to start, or did not answer its health check. |
+| 2 | Partial success. Installed, but `.env` is missing or unusable, or holds a gateway token the setup wizard never verified (the wizard failed and the installer fell back to the gateway config), or Nerve is not running because the service could not be installed (no root access, or a refused path), failed to start, or did not answer its health check. |
 | 1 | Hard failure: a prerequisite, download, install or build step failed, an option was rejected, `--access-mode` setup failed, or port `3080` was busy and no other port could be chosen (non-interactive run, or an unreadable terminal). |
+| 130 | The user cancelled the setup wizard with Ctrl+C. Nerve is built but not configured or started. Run `cd <INSTALL_DIR> && npm run setup`, or the installer again. |
 
 ---
 

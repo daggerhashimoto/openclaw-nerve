@@ -13,6 +13,7 @@ vi.mock('@/features/markdown/MarkdownRenderer', () => ({
     onOpenBeadId,
     onOpenWorkspacePath,
     workspaceAgentId,
+    syncLocationHash,
   }: {
     content: string;
     className?: string;
@@ -20,8 +21,9 @@ vi.mock('@/features/markdown/MarkdownRenderer', () => ({
     onOpenBeadId?: (target: { beadId: string }) => void;
     onOpenWorkspacePath?: (path: string, basePath?: string) => void;
     workspaceAgentId?: string;
+    syncLocationHash?: boolean;
   }) => {
-    markdownRendererSpy({ content, className, currentDocumentPath, onOpenBeadId, onOpenWorkspacePath, workspaceAgentId });
+    markdownRendererSpy({ content, className, currentDocumentPath, onOpenBeadId, onOpenWorkspacePath, workspaceAgentId, syncLocationHash });
     return <div data-testid="markdown-renderer" className={className}>{content}</div>;
   },
 }));
@@ -110,6 +112,8 @@ describe('MarkdownDocumentView', () => {
     expect(props.currentDocumentPath).toBe('docs/guide.md');
     expect(props.onOpenBeadId).toBe(onOpenBeadId);
     expect(props.workspaceAgentId).toBe('research');
+    // A document view honours the URL hash (a link to /workspace/plan.md#risks opens at that section).
+    expect(props.syncLocationHash).toBe(true);
 
     props.onOpenWorkspacePath?.('docs/todo.md');
     expect(onOpenWorkspacePath).toHaveBeenCalledWith('docs/todo.md', 'docs/guide.md');

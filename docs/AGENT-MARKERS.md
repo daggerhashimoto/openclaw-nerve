@@ -490,7 +490,7 @@ Markdown works in here.
 
 ## Code, tables and GFM
 
-Fenced code blocks with a language are highlighted with `highlight.js` (output sanitised) and get copy and save-to-file buttons; a language `highlight.js` does not know is auto-detected. `remark-gfm` adds tables (wrapped so wide ones scroll), task lists, strikethrough, footnotes and bare-URL autolinks. Headings get stable ids, so `[text](#heading-id)` scrolls inside the message. A fence with the language `math` is shown as LaTeX source, and one with the language `flow` is a diagram.
+Fenced code blocks with a language are highlighted with `highlight.js` (output sanitised) and get copy and save-to-file buttons; a language `highlight.js` does not know is auto-detected. `remark-gfm` adds tables (wrapped so wide ones scroll), task lists, strikethrough, footnotes and bare-URL autolinks. Headings get stable ids, so `[text](#heading-id)` scrolls inside the message (and footnote links likewise); in chat the page address does not change, so another reply with the same heading or footnote is never scrolled to. In a document the address gets the `#heading-id`, and the document opens at that heading. A fence with the language `math` is shown as LaTeX source, and one with the language `flow` is a diagram.
 
 ### Implementation
 

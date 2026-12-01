@@ -82,6 +82,12 @@ interface MarkdownRendererProps {
   workspaceAgentId?: string;
   /** Render Google's share-generated map embeds in chat messages. */
   embedGoogleMaps?: boolean;
+  /**
+   * Document views only: scroll to the URL hash when the view first mounts, and write the hash
+   * when an in-document link is followed. Chat messages leave it off, because footnote and
+   * heading ids repeat from message to message and a hash from one would pull the chat to another.
+   */
+  syncLocationHash?: boolean;
 }
 
 interface MarkdownAstNode {
@@ -417,6 +423,7 @@ export function MarkdownRenderer({
   onOpenBeadId,
   workspaceAgentId,
   embedGoogleMaps = false,
+  syncLocationHash = false,
 }: MarkdownRendererProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -457,14 +464,14 @@ export function MarkdownRenderer({
 
     const anchorId = decodeWorkspacePathLink(rawAnchor);
     const didScroll = scrollToAnchorId(anchorId, behavior);
-    if (didScroll) {
+    if (didScroll && syncLocationHash) {
       updateLocationHash(anchorId);
     }
     return didScroll;
-  }, [scrollToAnchorId, updateLocationHash]);
+  }, [scrollToAnchorId, syncLocationHash, updateLocationHash]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
+    if (!syncLocationHash || typeof window === 'undefined') return undefined;
     const rawHash = window.location.hash.replace(/^#/, '').trim();
     if (!rawHash) return undefined;
 
@@ -473,7 +480,7 @@ export function MarkdownRenderer({
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [content, currentDocumentPath, scrollToAnchor]);
+  }, [syncLocationHash, scrollToAnchor]);
 
   const components = useMemo(() => {
     const createHeading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') =>

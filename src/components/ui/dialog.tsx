@@ -7,19 +7,50 @@ import { Button } from "@/components/ui/button"
 import { useBackHandler } from "@/hooks/useBackHandler"
 import { BACK_PRIORITY_OVERLAY } from "@/pwa/backNavigation"
 
+interface DialogBackState {
+  /** The root's actual open state, controlled or not. */
+  open: boolean
+  /** Closes the dialog, or null when nothing can close it (controlled without onOpenChange). */
+  close: (() => void) | null
+}
+
 /**
- * Radix keeps its dialog context private, so the wrapper carries the root's
- * `onOpenChange` down to DialogContent for the Android back handler.
+ * Radix keeps its dialog context private, so the wrapper carries the root's open state
+ * and a close function down to DialogContent for the Android back handler.
  */
-const DialogBackContext = React.createContext<((open: boolean) => void) | null>(null)
+const DialogBackContext = React.createContext<DialogBackState | null>(null)
 
 function Dialog({
+  open: openProp,
+  defaultOpen,
   onOpenChange,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  // A root without `open` keeps its state here (seeded from defaultOpen) instead of
+  // inside Radix, so the back handler knows whether it is showing and can close it.
+  const controlled = openProp !== undefined
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false)
+  const open = controlled ? openProp : uncontrolledOpen
+
+  const handleOpenChange = React.useCallback((next: boolean) => {
+    if (!controlled) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }, [controlled, onOpenChange])
+
+  const canClose = !controlled || Boolean(onOpenChange)
+  const back = React.useMemo<DialogBackState>(() => ({
+    open,
+    close: canClose ? () => handleOpenChange(false) : null,
+  }), [canClose, handleOpenChange, open])
+
   return (
-    <DialogBackContext.Provider value={onOpenChange ?? null}>
-      <DialogPrimitive.Root data-slot="dialog" onOpenChange={onOpenChange} {...props} />
+    <DialogBackContext.Provider value={back}>
+      <DialogPrimitive.Root
+        data-slot="dialog"
+        open={open}
+        onOpenChange={handleOpenChange}
+        {...props}
+      />
     </DialogBackContext.Provider>
   )
 }
@@ -66,9 +97,10 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
-  const onOpenChange = React.useContext(DialogBackContext)
-  // Content is mounted only while the dialog is open, so this is active for its lifetime.
-  useBackHandler(Boolean(onOpenChange), () => onOpenChange?.(false), BACK_PRIORITY_OVERLAY)
+  const back = React.useContext(DialogBackContext)
+  // A parent can render DialogContent inside a closed Dialog (Radix then renders nothing),
+  // so the handler follows the root's open state, not this component's lifetime.
+  useBackHandler(Boolean(back?.open && back.close), () => back?.close?.(), BACK_PRIORITY_OVERLAY)
 
   return (
     <DialogPortal data-slot="dialog-portal">

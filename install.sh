@@ -1571,13 +1571,19 @@ if [[ "$DRY_RUN" == "true" ]]; then
   echo ""
   echo -e "     ${DIM}Run without --dry-run to install for real.${NC}"
 else
-  # Use the actual IP if HOST is 0.0.0.0 (network mode)
-  host_val=$(env_file_value HOST)
-  if [[ "$host_val" == "0.0.0.0" ]]; then
-    detected_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || ipconfig getifaddr en0 2>/dev/null || echo "")
-    local_url="http://${detected_ip:-localhost}:${local_port}"
-  else
-    local_url="http://localhost:${local_port}"
+  # Setup's origin for this machine comes first: ALLOWED_ORIGINS lists the only
+  # origins besides loopback that the /ws upgrade accepts, so a URL on any other
+  # address loads the page but never connects.
+  local_url=$(env_file_value ALLOWED_ORIGINS | cut -d, -f1 | tr -d '[:space:]')
+  if [[ -z "$local_url" ]]; then
+    # Otherwise use the actual IP if HOST is 0.0.0.0 (network mode)
+    host_val=$(env_file_value HOST)
+    if [[ "$host_val" == "0.0.0.0" ]]; then
+      detected_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || ipconfig getifaddr en0 2>/dev/null || echo "")
+      local_url="http://${detected_ip:-localhost}:${local_port}"
+    else
+      local_url="http://localhost:${local_port}"
+    fi
   fi
 
   if [[ "$NERVE_RUNNING" == "true" ]]; then

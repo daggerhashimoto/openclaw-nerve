@@ -3702,9 +3702,9 @@ An agent rings the operator through the `call_operator` OpenClaw tool ([plugin](
 
 A transition on a request that is no longer ringing returns `409 { code: "not_ringing", request }`; an unknown id is `404`.
 
-**Deep links.** `/?call=<id>&action=answer|decline` answers or declines on load and is removed from the URL. An open window also accepts a service-worker `postMessage({ type: "nerve:call-action", callId, action })`.
+**Deep links.** `/?call=<id>&action=answer|decline` answers or declines on load and is removed from the URL. An open window also accepts the push worker's `postMessage({ type: "nerve:push-action", callId, action, ... })` (the older `{ type: "nerve:call-action", callId, action }` shape is still read). A body click posts `action: "default"` and opens the call without answering; the app shows its own Answer / Decline.
 
-**Server hooks.** Delivery is pluggable through `addCallRequestNotifier({ onIncomingCall, onCallRequestEnded, onCallRequestUpdated })` in `server/lib/call-requests.ts`; Nerve registers the SSE stream as one notifier. `onIncomingCall` fires once when a request starts ringing and `onCallRequestEnded` once when it leaves `ringing`. `buildCallDeepLink(id, action)` builds the link a notification should open.
+**Server hooks.** Delivery is pluggable through `addCallRequestNotifier({ onIncomingCall, onCallRequestEnded, onCallRequestUpdated })` in `server/lib/call-requests.ts`; Nerve registers the SSE stream, Web Push (`server/lib/push/call-notifier.ts`) and native FCM as notifiers. `onIncomingCall` fires once when a request starts ringing and `onCallRequestEnded` once when it leaves `ringing`. `buildCallDeepLink(id, action)` builds the link a notification should open.
 
 ---
 

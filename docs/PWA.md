@@ -159,6 +159,7 @@ the worker is built with `injectManifest`.
 | `server/lib/push/subscriptions.ts` | Durable subscription list (`push/subscriptions.json`), deduped by endpoint, capped at 50, pruned on 404/410 |
 | `server/lib/push/send.ts` | `sendPush(payload, options)`: the one call other server code makes |
 | `server/lib/push/payload.ts` | Payload validation and per-kind delivery defaults |
+| `server/lib/push/call-notifier.ts` | Rings subscribed PWAs for agent calls and closes the notification when the call ends |
 | `server/routes/push.ts` | `/api/push/*` routes, behind the normal `/api` auth |
 | `src/sw/push.ts` | Worker: show, click, re-subscribe |
 | `src/push/` | Client: Settings row, subscribe flow, `subscribeToPushActions`, shared contract |
@@ -268,7 +269,7 @@ carries the clicked action id (`default` for the body).
 }
 ```
 
-The app side is in `src/push/actions.ts`:
+The generic app seam is in `src/push/actions.ts`:
 
 - `subscribeToPushActions(handler)` receives the message for an open window.
 - `readCallIntentFromLocation()` / `parseCallIntent(search)` reads `?call=&action=`
@@ -277,9 +278,44 @@ The app side is in `src/push/actions.ts`:
 - `clearCallIntentFromLocation()` removes the parameters once the app has
   taken the intent, so a reload cannot answer twice.
 
+The incoming-call UI wires the same two routes in
+`src/features/calls/useIncomingCalls.ts`: `takeCallDeepLink()` on load and
+`subscribeToCallActionMessages()` for the worker message. Its parser accepts
+both `nerve:push-action` (what `src/sw/push.ts` posts) and the older
+`nerve:call-action` shape; a body click (`action: 'default'`) only opens the
+call, never answers it.
+
 A Decline click opens the app like the others. Declining without opening the
 app (a background `fetch` from the worker) needs a call API that does not exist
 yet, so it is left to the incoming-call task.
+
+### Incoming agent calls
+
+`server/lib/push/call-notifier.ts` registers with the call-request store next
+to the SSE and native notifiers, so every `call_operator` request rings the
+operator's subscribed PWA:
+
+- **Ring.** `onIncomingCall` sends `kind: 'call'` with title
+  `<Agent> wants to talk`, the request reason as the body, tag `call:<id>`, URL
+  `/?call=<id>`, `data.callId`, `data.expiresAt` (the request's `ringUntil`, on
+  the server clock) and the fixed Answer / Decline actions.
+- **Cancel.** `onCallRequestEnded` sends `kind: 'call-cancel'` with the same
+  `tag` for every way ringing ends: answered in any client, declined,
+  cancelled, missed or expired. The store emits this hook once per request, so
+  one transition never sends two cancels. The shared tag and Topic replace a
+  still-queued ring and close a shown one.
+
+The notifier never rings a request that is no longer `ringing` or whose ring
+window has closed. Delivery problems do not affect the call: no subscriptions
+resolves with zero attempts, and a broken `NERVE_VAPID_*` configuration is
+logged per send instead of being thrown into the call lifecycle.
+
+**Scope.** iPhone and iPad (a Home Screen web app; iOS 16.4+) and desktop
+browsers ring through this path. Android phones ring through the native app's
+FCM channel ([ANDROID-APP.md](./ANDROID-APP.md)); the Android PWA is not the
+intended ringing client. Real-device ringing and backgrounding (iOS
+suspension, Focus / Do Not Disturb, per-browser notification permissions) still
+need operator verification.
 
 ### Subscriptions and rotation
 

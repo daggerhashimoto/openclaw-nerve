@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ENDED_FLASH_MS, REFRESH_RETRY_DELAYS_MS, useIncomingCalls } from './useIncomingCalls';
-import { CALL_ACTION_MESSAGE_TYPE } from './deepLink';
+import { PUSH_ACTION_MESSAGE_TYPE } from '../../push/contract';
 import type { CallRequest, CallsSnapshot } from './types';
 
 const ID = 'call_AbCdEf123456';
@@ -182,7 +182,17 @@ describe('useIncomingCalls', () => {
     await waitFor(() => expect(result.current.incoming).not.toBeNull());
 
     act(() => {
-      container.dispatchEvent(new MessageEvent('message', { data: { type: CALL_ACTION_MESSAGE_TYPE, callId: ID, action: 'answer' } }));
+      // The shape src/sw/push.ts posts: a PushActionMessage with the call id on top.
+      container.dispatchEvent(new MessageEvent('message', {
+        data: {
+          type: PUSH_ACTION_MESSAGE_TYPE,
+          kind: 'call',
+          tag: `call:${ID}`,
+          callId: ID,
+          action: 'answer',
+          url: `/?call=${ID}&action=answer`,
+        },
+      }));
     });
     await waitFor(() => expect(onAnswered).toHaveBeenCalled());
     expect(calls).toContainEqual({ method: 'POST', path: `/api/calls/${ID}/answer` });

@@ -16,6 +16,9 @@
  * SSE (`/api/events`): `call.incoming` when a request starts ringing and
  * `call.updated` on every later change, both `{ request }`.
  *
+ * Installed PWA (iPhone, desktop): a Web Push `call` message rings the
+ * subscribed devices and a `call-cancel` with the same tag closes the
+ * notification when the call ends. Android phones ring through the native app.
  * Native app (`NERVE_NATIVE_PUSH=fcm`): a sealed FCM message rings the
  * registered Android phones and a second one stops them when the call ends.
  * @module
@@ -33,6 +36,7 @@ import {
   type TransitionResult,
 } from '../lib/call-requests.js';
 import { registerNativeCallNotifier } from '../lib/native-push/index.js';
+import { registerWebPushCallNotifier } from '../lib/push/call-notifier.js';
 import { broadcast } from './events.js';
 
 const app = new Hono();
@@ -61,6 +65,11 @@ addCallRequestNotifier({
   onCallRequestEnded: (request) => broadcast('call.updated', { request }),
   onCallRequestUpdated: (request) => broadcast('call.updated', { request }),
 });
+
+// ── Installed PWA delivery: Web Push to iPhone and desktop ───────────
+
+// Inert while no device is subscribed; a broken VAPID setup is logged, never thrown.
+registerWebPushCallNotifier(addCallRequestNotifier);
 
 // ── Native app delivery: FCM to the Android app ──────────────────────
 

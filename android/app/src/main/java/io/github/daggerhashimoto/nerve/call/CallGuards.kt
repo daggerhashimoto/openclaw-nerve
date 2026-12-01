@@ -32,6 +32,15 @@ object CallGuards {
         sequenceOf(previous, before).firstOrNull { it != null && it != skipped && !hasEnded(it) }
 
     /**
+     * Whether the call [restored] ended in the gap between [ringingAfterSkip]
+     * choosing it and the service marking it ringing again. Its `call-ended`
+     * landed while the skipped call held the ringing id, so it saw another call
+     * ringing and stopped nothing; the restored ring must be dropped too.
+     */
+    fun restoredCallEnded(restored: String?, hasEnded: (String) -> Boolean): Boolean =
+        restored != null && hasEnded(restored)
+
+    /**
      * Whether Answer may open the call after the phone unlocked. Unlocking takes
      * a while; the call may have timed out, been cancelled, or been answered
      * elsewhere meanwhile.

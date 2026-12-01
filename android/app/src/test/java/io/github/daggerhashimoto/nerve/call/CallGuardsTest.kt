@@ -72,4 +72,35 @@ class CallGuardsTest {
         assertNull(CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_bbbbbbbb", "call_bbbbbbbb", ended::contains))
         assertNull(CallGuards.ringingAfterSkip("call_bbbbbbbb", null, null, ended::contains))
     }
+
+    @Test
+    fun aRestoredCallThatEndsInTheGapIsNotLeftRinging() {
+        val ended = mutableSetOf("call_bbbbbbbb")
+        // B ended before it could ring, so A is chosen to ring again.
+        val restore = CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_aaaaaaaa", "call_aaaaaaaa", ended::contains)
+        assertEquals("call_aaaaaaaa", restore)
+        // A's call-ended lands on the FCM thread after that check but before
+        // the restore: it sees B ringing and stops nothing.
+        ended += "call_aaaaaaaa"
+        assertTrue(CallGuards.restoredCallEnded(restore, ended::contains))
+    }
+
+    @Test
+    fun aRestoredFallbackCallThatEndsInTheGapIsDroppedToo() {
+        val ended = mutableSetOf("call_bbbbbbbb")
+        // X rings through the fallback notification; B, a service ring, is skipped.
+        val restore = CallGuards.ringingAfterSkip("call_bbbbbbbb", null, "call_xxxxxxxx", ended::contains)
+        assertEquals("call_xxxxxxxx", restore)
+        ended += "call_xxxxxxxx"
+        assertTrue(CallGuards.restoredCallEnded(restore, ended::contains))
+    }
+
+    @Test
+    fun aRestoredCallThatStillRingsIsLeftAlone() {
+        val ended = setOf("call_bbbbbbbb")
+        val restore = CallGuards.ringingAfterSkip("call_bbbbbbbb", "call_aaaaaaaa", "call_aaaaaaaa", ended::contains)
+        assertFalse(CallGuards.restoredCallEnded(restore, ended::contains))
+        // Nothing was restored: nothing can have ended in the gap.
+        assertFalse(CallGuards.restoredCallEnded(null, ended::contains))
+    }
 }

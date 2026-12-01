@@ -45,7 +45,7 @@ export function MediaViewer({ file, agentId, active }: MediaViewerProps) {
     <MediaPlayer
       key={`media-${file.path}-v${file.viewerVersion ?? 0}`}
       name={file.name}
-      src={`/api/files/raw?path=${encodeURIComponent(file.path)}&agentId=${encodeURIComponent(agentId)}`}
+      src={`/api/files/raw?path=${encodeURIComponent(file.path)}&agentId=${encodeURIComponent(agentId)}&v=${file.viewerVersion ?? 0}`}
       audio={kind === 'audio'}
       active={active}
     />

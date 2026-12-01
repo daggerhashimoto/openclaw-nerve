@@ -2119,7 +2119,7 @@ Browse, read and edit workspace files. Every path is relative to the selected wo
 
 **Remote workspaces.** Remote workspaces (see [Workspace files](#workspace-files)) only expose top-level files through the gateway. `tree`, `read` and `write` work on the gateway's top-level files only (the per-route notes below give the details), `raw` returns 404, and `resolve`, `rename`, `move`, `trash` and `restore` return 501. Responses that came from the gateway carry `"remoteWorkspace": true`.
 
-**Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), ignores binary files, excluded names and any path with a segment that starts with `.`, debounces per path (500 ms), and is off when the main workspace is remote. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify. Events sent while the stream is down are not replayed. When the browser's stream comes back after a drop (a sleeping laptop, a Nerve restart), it reads its open file tabs and the open folders of the file tree again: a tab whose file changed takes the new version, and a tab with unsaved edits keeps them and is marked as changed on disk.
+**Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), reports every file type (images, PDFs, video and audio included, so new ones show in the tree and open viewers reload), ignores excluded names and any path with a segment that starts with `.`, debounces per path (500 ms), and is off when the main workspace is remote. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify. Events sent while the stream is down are not replayed. When the browser's stream comes back after a drop (a sleeping laptop, a Nerve restart), it reads its open file tabs and the open folders of the file tree again: a tab whose file changed takes the new version, and a tab with unsaved edits keeps them and is marked as changed on disk.
 
 ### `GET /api/files/tree`
 
@@ -2551,6 +2551,7 @@ Serves an image, PDF, video or audio file from the selected workspace for previe
 |-------|------|----------|-------------|
 | `path` | `string` | Yes | Relative path of the file |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
+| `v` | `number` | No | Ignored. The file browser's viewers send the tab's reload count so a file that changed on disk is fetched again, not reused from the browser's memory |
 
 **Supported types and size limits:**
 

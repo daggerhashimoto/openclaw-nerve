@@ -85,6 +85,11 @@ interface Scenario {
   nodeDir?: string;
   /** false: OpenClaw has no gateway token, so the installer cannot write .env. */
   gatewayToken?: boolean;
+  /**
+   * Runs the interactive setup wizard, which the stub `npm run setup` ends with this exit code:
+   * 0 writes an .env, 130 is Ctrl+C at a prompt, anything else is a failure with a reason on stderr.
+   */
+  setupExit?: number;
 }
 
 interface InstallRun {
@@ -118,7 +123,15 @@ case "$1" in
   ci) if [ "$STUB_NPM_CI" = fail ]; then echo "npm ERR! code E404"; exit 1; fi ;;
   run)
     if [ "$2" = build ] && [ "$STUB_BUILD" = fail ]; then echo "error TS2304: Cannot find name 'x'."; exit 2; fi
-    if [ "$3" = skills:install ] && [ "$STUB_SKILLS" = fail ]; then echo "tsx: command not found"; exit 1; fi ;;
+    if [ "$3" = skills:install ] && [ "$STUB_SKILLS" = fail ]; then echo "tsx: command not found"; exit 1; fi
+    if [ "$2" = setup ] && [ -n "$STUB_SETUP_EXIT" ]; then
+      case "$STUB_SETUP_EXIT" in
+        0) printf 'GATEWAY_TOKEN=wizard-token\nPORT=3080\n' > .env ;;
+        130) echo "  Setup cancelled." ;;
+        *) echo "  Setup failed: gateway token rejected" >&2 ;;
+      esac
+      exit "$STUB_SETUP_EXIT"
+    fi ;;
 esac`,
   curl: `out=""; url=""; max_time=""
 while [ $# -gt 0 ]; do
@@ -226,8 +239,12 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** install.sh with its systemd host paths pointed into the test's own directory. */
-function installerScript(unitFile: string, systemdRunDir: string): string {
+/**
+ * install.sh with its systemd host paths pointed into the test's own directory.
+ * With `interactive`, it also takes the interactive branch of the setup stage:
+ * the test session has no terminal, so the wizard (a stub) reads /dev/null.
+ */
+function installerScript(unitFile: string, systemdRunDir: string, interactive = false): string {
   const source = readFileSync(INSTALLER, 'utf8');
   for (const line of [UNIT_FILE_LINE, RUN_DIR_LINE]) {
     if (source.split(line).length !== 2) {
@@ -245,7 +262,14 @@ function installerScript(unitFile: string, systemdRunDir: string): string {
       throw new Error(`install.sh uses ${hostPath} outside its constant`);
     }
   }
-  return script;
+  if (!interactive) return script;
+  const wizardOnTty = 'NERVE_INSTALLER=1 npm run setup < /dev/tty';
+  if (source.split('\nINTERACTIVE=false\n').length !== 2 || !script.includes(wizardOnTty)) {
+    throw new Error('install.sh no longer sets INTERACTIVE=false or runs the wizard on /dev/tty');
+  }
+  return script
+    .replace('\nINTERACTIVE=false\n', '\nINTERACTIVE=true\n')
+    .replaceAll(wizardOnTty, 'NERVE_INSTALLER=1 npm run setup < /dev/null');
 }
 
 async function install(scenario: Scenario = {}): Promise<InstallRun> {
@@ -271,6 +295,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     pathChars: '',
     nodeDir: undefined,
     gatewayToken: true,
+    setupExit: undefined,
     ...scenario,
   } satisfies Scenario;
 
@@ -342,9 +367,10 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     STUB_LAUNCHD: s.launchd,
     STUB_NERVE_HEALTH: s.nerveHealth,
     STUB_HEALTH_DELAY: String(s.healthDelaySeconds),
+    STUB_SETUP_EXIT: s.setupExit === undefined ? '' : String(s.setupExit),
   };
 
-  const script = installerScript(unitFile, systemdRunDir);
+  const script = installerScript(unitFile, systemdRunDir, s.setupExit !== undefined);
   const { code, output } = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     // detached: true starts a new session, so the installer has no controlling
     // terminal and runs non-interactively even when the tests run in one. It
@@ -1212,6 +1238,59 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       });
 
       for (const { actual, expected } of [node, dir, home]) expect(actual).toEqual(expected);
+    }, TEST_TIMEOUT_MS);
+  });
+
+  describe('the interactive setup wizard', () => {
+    it('stops the install when the user cancels it with Ctrl+C', async ({ expect }) => {
+      const run = await install({ setupExit: 130 });
+
+      expect(run.code).toBe(130);
+      expect(run.output).toContain('Setup cancelled');
+      expect(run.output).not.toContain('Nerve installed!');
+      expect(existsSync(path.join(run.installDir, '.env'))).toBe(false);
+      expect(systemctlCalls(run)).toEqual([]);
+      expect(healthChecks(run)).toHaveLength(0);
+      const finalHint = printedLine(run, '→ Run: cd ').replace(/^→ Run:\s+/, '');
+      expect(runPrinted(finalHint, 'npm() { pwd; echo "npm $*"; }')).toBe(`${run.installDir}\nnpm run setup\n`);
+    }, TEST_TIMEOUT_MS);
+
+    it('shows why the wizard failed, falls back to the gateway token and does not call it a clean install', async ({ expect }) => {
+      const run = await install({ setupExit: 1 });
+
+      expect(run.code).toBe(2);
+      expect(run.output).toContain('Setup failed: gateway token rejected');
+      expect(readFileSync(path.join(run.installDir, '.env'), 'utf8')).toContain('GATEWAY_TOKEN=test-token');
+      expect(systemctlCalls(run)).toContain('systemctl restart nerve.service');
+      expect(run.output).toContain(SUCCESS_BANNER);
+      expect(run.output).not.toContain('Nerve installed!');
+      expect(run.output).toContain('configured with a gateway token that was never verified');
+      expect(printedLine(run, 'Run cd ')).toMatch(/&& npm run setup to check it\.$/);
+    }, TEST_TIMEOUT_MS);
+
+    it('says so, and exits 2, also when no service was set up', async ({ expect }) => {
+      const run = await install({ setupExit: 1, systemd: 'absent' });
+
+      expect(run.code).toBe(2);
+      expect(run.output).toContain('configured with a gateway token that was never verified');
+      expect(run.output).not.toContain('Nerve installed!');
+    }, TEST_TIMEOUT_MS);
+
+    it('leaves the missing-token result alone when the fallback finds no token either', async ({ expect }) => {
+      const run = await install({ setupExit: 1, gatewayToken: false });
+
+      expect(run.code).toBe(2);
+      expect(existsSync(path.join(run.installDir, '.env'))).toBe(false);
+      expect(run.output).not.toContain('never verified');
+    }, TEST_TIMEOUT_MS);
+
+    it('reports a clean install when the wizard succeeds', async ({ expect }) => {
+      const run = await install({ setupExit: 0 });
+
+      expect(run.code).toBe(0);
+      expect(readFileSync(path.join(run.installDir, '.env'), 'utf8')).toContain('GATEWAY_TOKEN=wizard-token');
+      expect(run.output).toContain('Nerve installed!');
+      expect(run.output).not.toContain('never verified');
     }, TEST_TIMEOUT_MS);
   });
 

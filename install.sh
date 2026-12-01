@@ -43,6 +43,7 @@ GATEWAY_TOKEN=""
 GATEWAY_URL_OVERRIDE=""
 ACCESS_MODE=""
 ENV_MISSING=false
+ENV_UNVERIFIED=false      # .env came from the gateway fallback after the setup wizard failed, so its token was never checked
 SYSTEMD_UNIT_FILE="/etc/systemd/system/nerve.service"
 SYSTEMD_RUN_DIR="/run/systemd/system"  # exists only while systemd is the running init system
 SERVICE_STARTED=false     # a service manager (re)started Nerve during this run
@@ -1183,10 +1184,20 @@ else
         exit 1
       }
     elif [[ "$INTERACTIVE" == "true" ]]; then
-      NERVE_INSTALLER=1 npm run setup < /dev/tty 2>/dev/null || {
-        warn "Setup wizard failed — attempting auto-config from gateway..."
+      # The wizard's exit code tells Ctrl+C at a prompt (130) from a failure.
+      setup_status=0
+      NERVE_INSTALLER=1 npm run setup < /dev/tty || setup_status=$?
+      if [[ "$setup_status" -eq 130 ]]; then
+        warn "Setup cancelled. Nerve is built but not configured, and was not started."
+        printf '  %b  %b→%b Run: %s\n' "$RAIL" "$CYAN" "$NC" "cd $(shell_quote "$INSTALL_DIR") && npm run setup"
+        exit 130
+      elif [[ "$setup_status" -ne 0 ]]; then
+        warn "Setup wizard failed. Falling back to the gateway token in OpenClaw's config, which is not verified..."
         generate_env_from_gateway
-      }
+        if [[ "$ENV_MISSING" != "true" ]]; then
+          ENV_UNVERIFIED=true
+        fi
+      fi
     else
       info "Non-interactive mode — generating .env from gateway config..."
       generate_env_from_gateway
@@ -1557,6 +1568,12 @@ if [[ "$SERVICE_STARTED" == "true" ]]; then
   fi
 fi
 
+# What to say when .env holds a gateway token that the setup wizard never checked.
+print_unverified_token_notice() {
+  echo -e "     ${YELLOW}${BOLD}Nerve is configured with a gateway token that was never verified.${NC}"
+  printf '     Run %b%s%b to check it.\n' "$CYAN" "cd $(shell_quote "$INSTALL_DIR") && npm run setup" "$NC"
+}
+
 # ── Done ──────────────────────────────────────────────────────────────
 echo -e "  ${RAIL}"
 echo -e "  ${GREEN}●${NC} ${GREEN}${BOLD}Done${NC}"
@@ -1598,7 +1615,11 @@ else
     fi
 
     echo ""
-    echo -e "     ${GREEN}${BOLD}✅ Nerve installed!${NC}"
+    if [[ "$ENV_UNVERIFIED" == "true" ]]; then
+      print_unverified_token_notice
+    else
+      echo -e "     ${GREEN}${BOLD}✅ Nerve installed!${NC}"
+    fi
     echo ""
     echo -e "     ${ORANGE}╭$(printf '─%.0s' $(seq 1 $box_inner))╮${NC}"
     echo -e "     ${ORANGE}│${NC}$(printf ' %.0s' $(seq 1 $box_inner))${ORANGE}│${NC}"
@@ -1620,6 +1641,9 @@ else
   else
     echo ""
     echo -e "     ${YELLOW}${BOLD}${NOT_RUNNING_HEADLINE}${NC}"
+    if [[ "$ENV_UNVERIFIED" == "true" ]]; then
+      print_unverified_token_notice
+    fi
     if [[ -n "$LOGS_HINT" ]]; then
       echo ""
       echo "     Check the logs:"
@@ -1655,5 +1679,8 @@ if [[ "$ENV_MISSING" == "true" ]] || [[ ! -f "${INSTALL_DIR}/.env" ]]; then
 fi
 if [[ "$SERVICE_INCOMPLETE" == "true" ]]; then
   exit 2  # installed, but Nerve is not running: the steps printed above say why and what to run
+fi
+if [[ "$ENV_UNVERIFIED" == "true" ]]; then
+  exit 2  # installed with a gateway token the setup wizard never checked: the notice above says to run npm run setup
 fi
 exit 0

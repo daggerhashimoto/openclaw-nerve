@@ -919,6 +919,28 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
+      // Another field of the page (a search box, an editor) keeps its own paste
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        target !== inputRef.current &&
+        (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+      ) return;
+      // Cells from Excel or Numbers, or a slide, carry their text next to a picture of it: the text is what was copied.
+      // The exception is Finder, which puts a copied file's name as text next to the file: that is a file paste.
+      let hasText = false;
+      const fileNames: string[] = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].kind === 'string' && items[i].type === 'text/plain') hasText = true;
+        else if (items[i].kind === 'file') {
+          const name = items[i].getAsFile()?.name;
+          if (name) fileNames.push(name);
+        }
+      }
+      if (hasText) {
+        const lines = (e.clipboardData?.getData('text/plain') ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        if (!lines.every((line) => fileNames.includes(line))) return;
+      }
       const pasted: File[] = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];

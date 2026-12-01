@@ -53,6 +53,7 @@ import {
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
 import { chatErrorText } from '@/features/chat/operations/chatError';
+import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
 
@@ -583,12 +584,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [connectionState, currentSession, rpc, scheduleHistoryRefresh]);
 
   // ─── Periodic history poll for sub-agent sessions ─────────────────────────
+  // Only a sub-agent the session list reports as running is read again: the gateway's rows carry
+  // `status` and `hasActiveRun`, and no `state` at all, so one that finished long ago says nothing
+  // against polling by its state. A `final` frame the row kept since a run ended counts as done.
   const isSubagentSession = currentSession ? isSubagentSessionKey(currentSession) : false;
-  const subagentSessionState = isSubagentSession
-    ? sessions.find(s => getSessionKey(s) === currentSession)?.state?.toLowerCase()
+  const subagentRow = isSubagentSession
+    ? sessions.find(s => getSessionKey(s) === currentSession)
     : undefined;
-  const DONE_STATES = new Set(['idle', 'done', 'completed', 'error', 'aborted', 'timeout', 'stopped', 'finished', 'ended', 'cancelled']);
-  const isSubagentActive = isSubagentSession && !(subagentSessionState && DONE_STATES.has(subagentSessionState));
+  const subagentSessionState = subagentRow?.state?.toLowerCase();
+  const DONE_STATES = new Set(['idle', 'done', 'final', 'completed', 'error', 'aborted', 'timeout', 'stopped', 'finished', 'ended', 'cancelled']);
+  const isSubagentActive = Boolean(subagentRow && isSessionLive(subagentRow))
+    && !(subagentSessionState && DONE_STATES.has(subagentSessionState));
   const subagentPollInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -601,7 +607,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const sk = currentSessionRef.current;
         // A read put on screen while this one is out (a refresh) is newer than what this one answers
         const readsBefore = readsApplied();
-        const read = await readTail(sk, 500);
+        const read = await readTail(sk, 100);
         if (sk === currentSessionRef.current) recordHistoryHeartbeat(read.heartbeatAt);
         if (sk !== currentSessionRef.current) return;
         // Nothing is shown when the read says nothing new; prompts not sent yet are kept

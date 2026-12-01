@@ -107,7 +107,12 @@ app.get('/api/transcribe/config', (c) => {
   });
 });
 
-/** PUT /api/transcribe/config — switch STT provider, model, or language at runtime */
+/**
+ * PUT /api/transcribe/config — switch STT provider, model, or language at runtime.
+ * Each change is also saved to .env (STT_PROVIDER, WHISPER_MODEL, NERVE_LANGUAGE)
+ * so it survives a restart. A model that has to download first is saved once
+ * the download finishes and the server switches to it.
+ */
 app.put('/api/transcribe/config', async (c) => {
   try {
     const body = await c.req.json() as { model?: string; provider?: string; language?: string };
@@ -116,12 +121,13 @@ app.put('/api/transcribe/config', async (c) => {
     // Switch provider
     if (body.provider === 'local' || body.provider === 'openai') {
       updateConfig('sttProvider', body.provider);
+      await writeEnvKey('STT_PROVIDER', body.provider);
       messages.push(`Provider set to ${body.provider}`);
     }
 
     // Switch model
     if (body.model) {
-      const result = await setWhisperModel(body.model);
+      const result = await setWhisperModel(body.model, (model) => writeEnvKey('WHISPER_MODEL', model));
       if (!result.ok) return c.text(result.message, 400);
       messages.push(result.message);
     }

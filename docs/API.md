@@ -727,9 +727,9 @@ Hot-reloads STT config at runtime.
 
 Changes apply in the order provider, model, language. If a later change is rejected, the earlier ones stay applied.
 
-Only `language` is persisted: it is written to `.env` as `NERVE_LANGUAGE`. `provider` and `model` apply to the running server only and revert to `STT_PROVIDER` and `WHISPER_MODEL` after a restart.
+Each change is also written to `.env`, so it survives a restart: `provider` as `STT_PROVIDER`, `model` as `WHISPER_MODEL` and `language` as `NERVE_LANGUAGE`. `model` is written only once the server has switched to it.
 
-If the requested `model` is not downloaded yet, the server starts the download in the background and responds immediately with `Downloading <model>...`. The `model` in that response is still the previous one. Poll `GET /api/transcribe/config` and watch `download`; the server switches to the new model automatically when the download finishes. Starting a download for a different model cancels the one in progress.
+If the requested `model` is not downloaded yet, the server starts the download in the background and responds immediately with `Downloading <model>...`. The `model` in that response is still the previous one. Poll `GET /api/transcribe/config` and watch `download`; the server switches to the new model automatically when the download finishes, and only then writes `WHISPER_MODEL`. A failed or cancelled download leaves `.env` as it was. Starting a download for a different model cancels the one in progress.
 
 **Response:**
 

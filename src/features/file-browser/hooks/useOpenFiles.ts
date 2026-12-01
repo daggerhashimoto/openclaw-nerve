@@ -717,7 +717,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
           setOpenFiles((prev) => prev.map((file) => {
             if (file.path !== filePath) return file;
             if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
-            return { ...file, error: 'File was deleted', locked: false, loading: false };
+            return { ...file, error: 'File was deleted', locked: false, loading: false, changedOnDisk: false };
           }));
         }
         return;

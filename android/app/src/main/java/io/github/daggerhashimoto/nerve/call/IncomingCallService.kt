@@ -69,6 +69,8 @@ class IncomingCallService : Service() {
         fun declineIntent(context: Context, message: CallMessage.Incoming): Intent =
             Intent(context, IncomingCallService::class.java)
                 .setAction(ACTION_DECLINE)
+                // Extras don't count toward a PendingIntent's identity; this does.
+                .setIdentifier(CallNotifications.intentIdentity(message.id))
                 .putExtra(EXTRA_MESSAGE, message.toJson())
 
         fun decline(context: Context, message: CallMessage.Incoming) {

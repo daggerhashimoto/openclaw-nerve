@@ -39,6 +39,16 @@ object CallNotifications {
 
     private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
+    /**
+     * What tells one call's ring PendingIntents from another's. A PendingIntent
+     * is matched on request code, component, action, data and identifier, never
+     * on extras, so with FLAG_UPDATE_CURRENT a second call's Answer or Decline
+     * would rewrite the first call's extras (and its decline path). Callers set
+     * this as the Intent identifier; the same call keeps the same identity, so a
+     * rebuild still updates its own PendingIntent.
+     */
+    fun intentIdentity(callId: String): String = "call:$callId"
+
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val ringtoneAttributes = AudioAttributes.Builder()

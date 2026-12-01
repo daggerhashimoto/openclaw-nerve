@@ -170,9 +170,12 @@ export function setupWebSocketProxy(server: HttpServer | HttpsServer): void {
     }
 
     // URL keeps IPv6 hostnames in brackets ([::1]), while the allowlist holds
-    // them bare (::1), so accept either form.
+    // them bare (::1), so accept either form. The configured gateway always
+    // passes, so a remote GATEWAY_URL works without a WS_ALLOWED_HOSTS entry.
     const bareHostname = targetUrl.hostname.replace(/^\[(.*)\]$/, '$1');
-    const hostAllowed = WS_ALLOWED_HOSTS.has(targetUrl.hostname) || WS_ALLOWED_HOSTS.has(bareHostname);
+    const hostAllowed = WS_ALLOWED_HOSTS.has(targetUrl.hostname)
+      || WS_ALLOWED_HOSTS.has(bareHostname)
+      || isConfiguredGatewayTarget(targetUrl);
     if (!['ws:', 'wss:'].includes(targetUrl.protocol) || !hostAllowed) {
       console.warn(`${tag} Rejected: target not allowed: ${target}`);
       clientWs.close(1008, 'Target not allowed');

@@ -1,10 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { KanbanTask } from './types';
+
+const board = vi.hoisted(() => ({
+  tasks: [] as KanbanTask[],
+  executeTask: vi.fn(),
+  approveTask: vi.fn(),
+  rejectTask: vi.fn(),
+  abortTask: vi.fn(),
+}));
 
 vi.mock('./hooks/useKanban', () => ({
   useKanban: () => ({
-    tasks: [],
+    tasks: board.tasks,
     loading: false,
     error: null,
     filters: { q: '', priority: [], assignee: '', labels: [] },
@@ -17,10 +26,10 @@ vi.mock('./hooks/useKanban', () => ({
     tasksByStatus: {},
     statusCounts: {},
     boardColumns: [],
-    executeTask: vi.fn(),
-    approveTask: vi.fn(),
-    rejectTask: vi.fn(),
-    abortTask: vi.fn(),
+    executeTask: board.executeTask,
+    approveTask: board.approveTask,
+    rejectTask: board.rejectTask,
+    abortTask: board.abortTask,
   }),
 }));
 
@@ -35,27 +44,56 @@ vi.mock('./hooks/useProposals', () => ({
 }));
 
 vi.mock('./KanbanHeader', () => ({ KanbanHeader: () => null }));
-vi.mock('./KanbanBoard', () => ({ KanbanBoard: () => null }));
+vi.mock('./KanbanBoard', () => ({
+  KanbanBoard: ({ onCardClick }: { onCardClick: (task: KanbanTask) => void }) => (
+    <>
+      {board.tasks.map((t) => (
+        <button key={t.id} onClick={() => onCardClick(t)}>open {t.id}</button>
+      ))}
+    </>
+  ),
+}));
 vi.mock('./CreateTaskDialog', () => ({ CreateTaskDialog: () => null }));
 vi.mock('./TaskDetailDrawer', () => ({
-  TaskDetailDrawer: ({ task }: { task: KanbanTask | null }) => (task ? <div>drawer: {task.title}</div> : null),
+  TaskDetailDrawer: ({ task, onClose, onExecute }: {
+    task: KanbanTask | null;
+    onClose: () => void;
+    onExecute?: (id: string) => Promise<KanbanTask>;
+  }) => (task ? (
+    <div>
+      <div>drawer: {task.title}</div>
+      <div>status: {task.status}</div>
+      <button onClick={() => { void onExecute?.(task.id); }}>Execute</button>
+      <button onClick={onClose}>Close</button>
+    </div>
+  ) : null),
 }));
 
 import { KanbanPanel } from './KanbanPanel';
 
-const farTask = {
-  id: 'task-301',
-  title: 'Task beyond the first page',
-  status: 'review',
-  priority: 'normal',
-  createdBy: 'operator',
-  createdAt: 1,
-  updatedAt: 1,
-  version: 1,
-  labels: [],
-  columnOrder: 0,
-  feedback: [],
-} as KanbanTask;
+function makeTask(overrides: Partial<KanbanTask> = {}): KanbanTask {
+  return {
+    id: 'task-1',
+    title: 'Task on the board',
+    status: 'todo',
+    priority: 'normal',
+    createdBy: 'operator',
+    createdAt: 1,
+    updatedAt: 1,
+    version: 1,
+    labels: [],
+    columnOrder: 0,
+    feedback: [],
+    ...overrides,
+  } as KanbanTask;
+}
+
+const farTask = makeTask({ id: 'task-301', title: 'Task beyond the first page', status: 'review' });
+
+beforeEach(() => {
+  board.tasks = [];
+  vi.clearAllMocks();
+});
 
 describe('KanbanPanel initial task', () => {
   beforeEach(() => {
@@ -71,5 +109,63 @@ describe('KanbanPanel initial task', () => {
     expect(await screen.findByText('drawer: Task beyond the first page')).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith('/api/kanban/tasks/task-301');
     await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows what an action returns for a task beyond the loaded page', async () => {
+    const user = userEvent.setup();
+    const farTodo = makeTask({ id: 'task-301', title: 'Task beyond the first page', status: 'todo' });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(farTodo), { status: 200 }));
+    board.executeTask.mockResolvedValue({ ...farTodo, status: 'in-progress', version: 2 });
+    render(<KanbanPanel initialTaskId="task-301" />);
+    expect(await screen.findByText('status: todo')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Execute' }));
+
+    expect(await screen.findByText('status: in-progress')).toBeTruthy();
+    expect(board.executeTask).toHaveBeenCalledWith('task-301');
+  });
+});
+
+describe('KanbanPanel open task', () => {
+  it('follows the board when the open task changes (an action, its run, another device)', async () => {
+    const user = userEvent.setup();
+    board.tasks = [makeTask()];
+    const { rerender } = render(<KanbanPanel />);
+    await user.click(screen.getByRole('button', { name: 'open task-1' }));
+    expect(screen.getByText('status: todo')).toBeTruthy();
+
+    board.tasks = [makeTask({ status: 'review', version: 3, result: 'Done' })];
+    rerender(<KanbanPanel />);
+
+    expect(screen.getByText('status: review')).toBeTruthy();
+  });
+
+  it('shows the task Execute returns before the board catches up', async () => {
+    const user = userEvent.setup();
+    board.tasks = [makeTask()];
+    board.executeTask.mockResolvedValue(makeTask({ status: 'in-progress', version: 2 }));
+    render(<KanbanPanel />);
+    await user.click(screen.getByRole('button', { name: 'open task-1' }));
+
+    await user.click(screen.getByRole('button', { name: 'Execute' }));
+
+    expect(await screen.findByText('status: in-progress')).toBeTruthy();
+  });
+
+  it('stays closed when the drawer closes while an action is in flight', async () => {
+    const user = userEvent.setup();
+    board.tasks = [makeTask()];
+    let finish: (task: KanbanTask) => void = () => {};
+    board.executeTask.mockImplementation(() => new Promise<KanbanTask>((resolve) => { finish = resolve; }));
+    render(<KanbanPanel />);
+    await user.click(screen.getByRole('button', { name: 'open task-1' }));
+
+    await user.click(screen.getByRole('button', { name: 'Execute' }));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    finish(makeTask({ status: 'in-progress', version: 2 }));
+
+    await waitFor(() => expect(board.executeTask).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText(/^drawer:/)).toBeNull();
   });
 });

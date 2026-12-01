@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { KanbanTask } from './types';
 import { useKanban } from './hooks/useKanban';
 import { useProposals } from './hooks/useProposals';
@@ -57,8 +57,17 @@ export function KanbanPanel({
   } = useProposals();
 
   const [createOpen, setCreateOpen] = useState(false);
+  /** The task the drawer opened on, replaced by what Save and the workflow actions return. */
   const [selectedTask, setSelectedTask] = useState<KanbanTask | null>(null);
   const consumedRef = useRef<string | null>(null);
+
+  // The drawer shows the board's copy of the open task, so actions, a finished run and changes
+  // from another device land in it. A task beyond the loaded page keeps the copy it has.
+  const drawerTask = useMemo(() => {
+    if (!selectedTask) return null;
+    const live = tasks.find((t) => t.id === selectedTask.id);
+    return live && live.version >= selectedTask.version ? live : selectedTask;
+  }, [selectedTask, tasks]);
 
   // Auto-open drawer for initialTaskId
   useEffect(() => {
@@ -118,6 +127,28 @@ export function KanbanPanel({
     return updated;
   }, [updateTask]);
 
+  /* ── Workflow actions: keep what they return, unless the drawer closed or moved on meanwhile ── */
+  const keepSelected = useCallback((next: KanbanTask) => {
+    setSelectedTask((current) => (current?.id === next.id ? next : current));
+    return next;
+  }, []);
+  const handleExecute = useCallback(
+    async (...args: Parameters<typeof executeTask>) => keepSelected(await executeTask(...args)),
+    [executeTask, keepSelected],
+  );
+  const handleApprove = useCallback(
+    async (...args: Parameters<typeof approveTask>) => keepSelected(await approveTask(...args)),
+    [approveTask, keepSelected],
+  );
+  const handleReject = useCallback(
+    async (...args: Parameters<typeof rejectTask>) => keepSelected(await rejectTask(...args)),
+    [rejectTask, keepSelected],
+  );
+  const handleAbort = useCallback(
+    async (...args: Parameters<typeof abortTask>) => keepSelected(await abortTask(...args)),
+    [abortTask, keepSelected],
+  );
+
   /* ── Delete handler ── */
   const handleDelete = useCallback(async (id: string) => {
     await deleteTask(id);
@@ -167,14 +198,14 @@ export function KanbanPanel({
 
       {/* Task Detail Drawer */}
       <TaskDetailDrawer
-        task={selectedTask}
+        task={drawerTask}
         onClose={handleCloseDrawer}
         onUpdate={handleUpdate}
         onDelete={handleDelete}
-        onExecute={executeTask}
-        onApprove={approveTask}
-        onReject={rejectTask}
-        onAbort={abortTask}
+        onExecute={handleExecute}
+        onApprove={handleApprove}
+        onReject={handleReject}
+        onAbort={handleAbort}
       />
     </div>
   );

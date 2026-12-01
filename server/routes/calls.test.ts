@@ -53,13 +53,18 @@ const CALL = { sessionKey: 'agent:linus:main', reason: 'The deploy needs a yes o
 
 let mockConfig: MockConfig;
 
+const EMPTY_PUSH_RESULT = { attempted: 0, delivered: 0, pruned: 0, failed: 0, failures: [] };
+
 async function buildApp() {
   const broadcast = vi.fn();
+  const sendPush = vi.fn(async () => EMPTY_PUSH_RESULT);
   const verifySession = vi.fn((token: string) => (token === 'valid-session' ? { exp: Date.now() + 60_000, iat: Date.now() } : null));
 
   vi.doMock('../lib/config.js', () => ({ config: mockConfig, SESSION_COOKIE_NAME: 'nerve_session_3080' }));
   vi.doMock('../lib/session.js', () => ({ verifySession }));
   vi.doMock('./events.js', () => ({ broadcast }));
+  vi.doMock('../lib/agent-names.js', () => ({ lookupAgentDisplayName: vi.fn(async () => 'Linus') }));
+  vi.doMock('../lib/push/send.js', () => ({ sendPush }));
   vi.doMock('../middleware/rate-limit.js', () => ({
     rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
   }));
@@ -71,7 +76,7 @@ async function buildApp() {
   const app = new Hono();
   app.use('*', authMiddleware);
   app.route('/', route.default);
-  return { app, broadcast, store };
+  return { app, broadcast, store, sendPush };
 }
 
 function request(app: Hono, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -124,6 +129,59 @@ describe('/api/calls', () => {
     const cancel = await request(app, 'POST', `/api/calls/${body.request.id}/cancel`, {}, BEARER);
     expect(cancel.status).toBe(200);
     expect(broadcast).toHaveBeenLastCalledWith('call.updated', { request: expect.objectContaining({ state: 'cancelled' }) });
+  });
+
+  it('rings subscribed PWAs on web push and closes the ring when the call ends', async () => {
+    const { app, sendPush } = await setup();
+
+    const created = await request(app, 'POST', '/api/calls', CALL, BEARER);
+    expect(created.status).toBe(201);
+    const { request: call } = await created.json() as { request: { id: string } };
+
+    await vi.waitFor(() => expect(sendPush).toHaveBeenCalledTimes(1));
+    expect(sendPush.mock.calls[0][0]).toMatchObject({
+      kind: 'call',
+      title: 'Linus wants to talk',
+      body: CALL.reason,
+      tag: `call:${call.id}`,
+      url: `/?call=${call.id}`,
+      data: { callId: call.id },
+      actions: [
+        { action: 'answer', title: 'Answer' },
+        { action: 'decline', title: 'Decline' },
+      ],
+    });
+
+    const declined = await request(app, 'POST', `/api/calls/${call.id}/decline`, {}, COOKIE);
+    expect(declined.status).toBe(200);
+    await vi.waitFor(() => expect(sendPush).toHaveBeenCalledTimes(2));
+    expect(sendPush.mock.calls[1][0]).toMatchObject({
+      kind: 'call-cancel',
+      title: 'Call ended',
+      tag: `call:${call.id}`,
+      url: `/?call=${call.id}`,
+    });
+
+    // A retry of an action that already ended the call must not send a second cancel.
+    expect((await request(app, 'POST', `/api/calls/${call.id}/decline`, {}, COOKIE)).status).toBe(409);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sendPush).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not let a failing web push abort the call lifecycle', async () => {
+    const { app, sendPush } = await setup();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    sendPush.mockRejectedValue(new Error('NERVE_VAPID_PUBLIC_KEY and NERVE_VAPID_PRIVATE_KEY must be set together.'));
+
+    const created = await request(app, 'POST', '/api/calls', CALL, BEARER);
+    expect(created.status).toBe(201);
+    const { request: call } = await created.json() as { request: { id: string } };
+    await vi.waitFor(() => expect(sendPush).toHaveBeenCalledTimes(1));
+
+    const cancelled = await request(app, 'POST', `/api/calls/${call.id}/cancel`, {}, BEARER);
+    expect(cancelled.status).toBe(200);
+    await vi.waitFor(() => expect(sendPush).toHaveBeenCalledTimes(2));
+    expect(warn.mock.calls.some(([message]) => String(message).includes('[push]'))).toBe(true);
   });
 
   it('rejects a wrong or missing credential', async () => {

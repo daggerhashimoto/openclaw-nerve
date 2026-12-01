@@ -3,8 +3,9 @@
  *
  * The worker posts a `nerve:push-action` message to an open Nerve window; a
  * cold start instead carries `?call=<id>&action=answer|decline` in the URL.
- * This module is the generic receiver for both. The incoming-call UI (a later
- * task) subscribes here; this PR only defines and tests the seam.
+ * This module is the generic receiver for both. The incoming-call UI has its
+ * own call-specific receiver in `src/features/calls/deepLink.ts` (it accepts
+ * this message shape); this seam stays available for other push actions.
  */
 
 import {

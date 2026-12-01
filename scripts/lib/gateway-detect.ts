@@ -139,7 +139,7 @@ function resolveSecretRef(ref: SecretRef, config: OpenClawConfig): string | null
   return null;
 }
 
-export type GatewayTokenSource = 'existing' | 'detected' | 'env' | 'none';
+export type GatewayTokenSource = 'installer' | 'existing' | 'detected' | 'env' | 'none';
 
 export interface GatewayTokenChoice {
   token: string | null;
@@ -221,11 +221,47 @@ function trimToken(value: unknown): string | undefined {
   return typeof value === 'string' ? value.trim() : undefined;
 }
 
+/** install.sh hands its `--gateway-url` to the setup it runs through this variable. */
+export const INSTALLER_GATEWAY_URL_ENV = 'NERVE_INSTALLER_GATEWAY_URL';
+
+/**
+ * install.sh hands its `--gateway-token` to the setup it runs through this
+ * variable, set on the setup command only so no other step inherits the token.
+ */
+export const INSTALLER_GATEWAY_TOKEN_ENV = 'NERVE_INSTALLER_GATEWAY_TOKEN';
+
+/** The gateway token the installer was given with `--gateway-token`, if any. */
+export function getInstallerGatewayToken(): string | null {
+  return process.env[INSTALLER_GATEWAY_TOKEN_ENV]?.trim() || null;
+}
+
+/** The gateway URL the installer was given with `--gateway-url`, if any. */
+export function getInstallerGatewayUrl(): string | null {
+  return process.env[INSTALLER_GATEWAY_URL_ENV]?.trim() || null;
+}
+
+/**
+ * The gateway URL setup starts from: the installer's `--gateway-url`, then the
+ * URL already in `.env`, then the local gateway found in the OpenClaw config.
+ * Null when none of them is set, and the caller falls back to the default.
+ */
+export function chooseSetupGatewayUrl(opts: {
+  installerUrl?: unknown;
+  existingUrl?: unknown;
+  detectedUrl?: unknown;
+}): string | null {
+  return trimToken(opts.installerUrl) || trimToken(opts.existingUrl) || trimToken(opts.detectedUrl) || null;
+}
+
 export function chooseSetupGatewayToken(opts: {
+  installerToken?: unknown;
   existingToken?: unknown;
   detectedToken?: unknown;
   envToken?: unknown;
 }): GatewayTokenChoice {
+  const installerToken = trimToken(opts.installerToken);
+  if (installerToken) return { token: installerToken, source: 'installer' };
+
   const existingToken = trimToken(opts.existingToken);
   if (existingToken) return { token: existingToken, source: 'existing' };
 

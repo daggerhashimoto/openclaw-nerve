@@ -118,10 +118,13 @@ case "$1" in
   clone) for last in "$@"; do :; done; mkdir -p "$last" ;;
 esac`,
   npm: `echo "npm $*" >> "$STUB_CALLS"
+# Logs every npm call that can see the installer's gateway token.
+if [ -n "$NERVE_INSTALLER_GATEWAY_TOKEN" ]; then echo "token-env npm $*" >> "$STUB_CALLS"; fi
 case "$1" in
   -v) echo "10.9.0" ;;
   ci) if [ "$STUB_NPM_CI" = fail ]; then echo "npm ERR! code E404"; exit 1; fi ;;
   run)
+    if [ "$2" = setup ]; then echo "setup NERVE_INSTALLER_GATEWAY_URL=$NERVE_INSTALLER_GATEWAY_URL NERVE_INSTALLER_GATEWAY_TOKEN=$NERVE_INSTALLER_GATEWAY_TOKEN" >> "$STUB_CALLS"; fi
     if [ "$2" = build ] && [ "$STUB_BUILD" = fail ]; then echo "error TS2304: Cannot find name 'x'."; exit 2; fi
     if [ "$3" = skills:install ] && [ "$STUB_SKILLS" = fail ]; then echo "tsx: command not found"; exit 1; fi
     if [ "$2" = setup ] && [ -n "$STUB_SETUP_EXIT" ]; then
@@ -263,13 +266,13 @@ function installerScript(unitFile: string, systemdRunDir: string, interactive = 
     }
   }
   if (!interactive) return script;
-  const wizardOnTty = 'NERVE_INSTALLER=1 npm run setup < /dev/tty';
+  const wizardOnTty = 'NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/tty';
   if (source.split('\nINTERACTIVE=false\n').length !== 2 || !script.includes(wizardOnTty)) {
     throw new Error('install.sh no longer sets INTERACTIVE=false or runs the wizard on /dev/tty');
   }
   return script
     .replace('\nINTERACTIVE=false\n', '\nINTERACTIVE=true\n')
-    .replaceAll(wizardOnTty, 'NERVE_INSTALLER=1 npm run setup < /dev/null');
+    .replaceAll(wizardOnTty, 'NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/null');
 }
 
 async function install(scenario: Scenario = {}): Promise<InstallRun> {
@@ -1291,6 +1294,41 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(readFileSync(path.join(run.installDir, '.env'), 'utf8')).toContain('GATEWAY_TOKEN=wizard-token');
       expect(run.output).toContain('Nerve installed!');
       expect(run.output).not.toContain('never verified');
+    }, TEST_TIMEOUT_MS);
+  });
+
+  describe('--gateway-url and --gateway-token reach the setup wizard', () => {
+    // Only the --access-mode run starts setup without a terminal; the two
+    // interactive runs start it the same way, with the same variables.
+    // The setup stub writes no .env, so the install itself ends unfinished.
+    it('hands the normalized URL and the token to the setup that --access-mode starts', async ({ expect }) => {
+      const run = await install({
+        args: ['--gateway-url', 'https://gw.example.com/', '--gateway-token', 'tok-123', '--access-mode', 'local'],
+      });
+
+      expect(run.calls).toContain('npm run setup -- --defaults --access-mode local');
+      expect(run.calls).toContain('setup NERVE_INSTALLER_GATEWAY_URL=https://gw.example.com NERVE_INSTALLER_GATEWAY_TOKEN=tok-123');
+    }, TEST_TIMEOUT_MS);
+
+    it('keeps the token out of every npm call except the setup command', async ({ expect }) => {
+      const run = await install({
+        args: ['--gateway-url', 'https://gw.example.com', '--gateway-token', 'tok-123', '--access-mode', 'local'],
+      });
+
+      // The install and build steps ran, and none of them saw the token.
+      expect(run.calls).toContainEqual(expect.stringMatching(/^npm ci/));
+      expect(run.calls).toContain('npm run build');
+      expect(run.calls.filter((call) => call.startsWith('token-env '))).toEqual([
+        'token-env npm run setup -- --defaults --access-mode local',
+      ]);
+      expect(run.output).not.toContain('tok-123');
+    }, TEST_TIMEOUT_MS);
+
+    it('hands setup no URL and no token when the flags are not given', async ({ expect }) => {
+      const run = await install({ args: ['--access-mode', 'local'] });
+
+      expect(run.calls).toContain('setup NERVE_INSTALLER_GATEWAY_URL= NERVE_INSTALLER_GATEWAY_TOKEN=');
+      expect(run.calls.filter((call) => call.startsWith('token-env '))).toEqual([]);
     }, TEST_TIMEOUT_MS);
   });
 

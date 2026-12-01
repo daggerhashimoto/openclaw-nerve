@@ -955,3 +955,90 @@ describe('hasLocalOpenClaw', () => {
     expect(mod.hasLocalOpenClaw()).toBe(true);
   });
 });
+
+describe('the gateway URL setup starts from', () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it('takes the installer --gateway-url ahead of the .env URL and the detected local gateway', async () => {
+    const { mod } = await importGatewayDetect();
+    expect(mod.chooseSetupGatewayUrl({
+      installerUrl: 'https://gw.example.com',
+      existingUrl: 'http://127.0.0.1:18789',
+      detectedUrl: 'http://127.0.0.1:19000',
+    })).toBe('https://gw.example.com');
+  });
+
+  it('takes the .env URL ahead of the detected local gateway when the installer gave none', async () => {
+    const { mod } = await importGatewayDetect();
+    expect(mod.chooseSetupGatewayUrl({
+      installerUrl: null,
+      existingUrl: 'https://gw.example.com',
+      detectedUrl: 'http://127.0.0.1:19000',
+    })).toBe('https://gw.example.com');
+  });
+
+  it('takes the detected local gateway, with its own port, when nothing else is set', async () => {
+    const { mod } = await importGatewayDetect();
+    expect(mod.chooseSetupGatewayUrl({ installerUrl: '', existingUrl: undefined, detectedUrl: 'http://127.0.0.1:19000' }))
+      .toBe('http://127.0.0.1:19000');
+  });
+
+  it('is null when no source has a URL, so setup falls back to its default', async () => {
+    const { mod } = await importGatewayDetect();
+    expect(mod.chooseSetupGatewayUrl({ installerUrl: '  ', existingUrl: undefined, detectedUrl: null })).toBeNull();
+  });
+
+  it('reads the installer URL from NERVE_INSTALLER_GATEWAY_URL and treats an empty value as unset', async () => {
+    const { mod } = await importGatewayDetect();
+    process.env.NERVE_INSTALLER_GATEWAY_URL = 'https://gw.example.com';
+    expect(mod.getInstallerGatewayUrl()).toBe('https://gw.example.com');
+    process.env.NERVE_INSTALLER_GATEWAY_URL = '';
+    expect(mod.getInstallerGatewayUrl()).toBeNull();
+    delete process.env.NERVE_INSTALLER_GATEWAY_URL;
+    expect(mod.getInstallerGatewayUrl()).toBeNull();
+  });
+});
+
+describe('the gateway token setup starts from', () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it('takes the installer --gateway-token ahead of the .env, detected and environment tokens', async () => {
+    const { mod } = await importGatewayDetect();
+    expect(mod.chooseSetupGatewayToken({
+      installerToken: 'installer-token',
+      existingToken: 'existing-token',
+      detectedToken: 'detected-token',
+      envToken: 'env-token',
+    })).toEqual({ token: 'installer-token', source: 'installer' });
+  });
+
+  it('keeps today\'s order when the installer gave no token', async () => {
+    const { mod } = await importGatewayDetect();
+    expect(mod.chooseSetupGatewayToken({
+      installerToken: '  ',
+      existingToken: 'existing-token',
+      detectedToken: 'detected-token',
+      envToken: 'env-token',
+    })).toEqual({ token: 'existing-token', source: 'existing' });
+    expect(mod.chooseSetupGatewayToken({ installerToken: null, detectedToken: 'detected-token', envToken: 'env-token' }))
+      .toEqual({ token: 'detected-token', source: 'detected' });
+  });
+
+  it('reads the installer token from NERVE_INSTALLER_GATEWAY_TOKEN and treats an empty value as unset', async () => {
+    const { mod } = await importGatewayDetect();
+    process.env.NERVE_INSTALLER_GATEWAY_TOKEN = ' secret ';
+    expect(mod.getInstallerGatewayToken()).toBe('secret');
+    process.env.NERVE_INSTALLER_GATEWAY_TOKEN = '';
+    expect(mod.getInstallerGatewayToken()).toBeNull();
+    delete process.env.NERVE_INSTALLER_GATEWAY_TOKEN;
+    expect(mod.getInstallerGatewayToken()).toBeNull();
+  });
+});

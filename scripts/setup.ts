@@ -36,7 +36,15 @@ import {
   type EnvConfig,
 } from './lib/env-writer.js';
 import { generateSelfSignedCert } from './lib/cert-gen.js';
-import { detectGatewayConfig, getEnvGatewayToken, chooseSetupGatewayToken, hasLocalOpenClaw } from './lib/gateway-detect.js';
+import {
+  detectGatewayConfig,
+  getEnvGatewayToken,
+  getInstallerGatewayToken,
+  getInstallerGatewayUrl,
+  chooseSetupGatewayToken,
+  chooseSetupGatewayUrl,
+  hasLocalOpenClaw,
+} from './lib/gateway-detect.js';
 import { gatewayHostLabel, locateGateway, readGatewayLocationOverride, readLocalMachine } from './lib/gateway-locality.js';
 import { detectedTokenNotice, detectedTokenPrompt, manualTokenHint, runGatewayConfigStep } from './lib/gateway-config-step.js';
 import {
@@ -287,13 +295,18 @@ async function collectInteractive(
   const detected = detectGatewayConfig();
   const envToken = getEnvGatewayToken();
   const tokenChoice = chooseSetupGatewayToken({
+    installerToken: getInstallerGatewayToken(),
     existingToken: existing.GATEWAY_TOKEN,
     detectedToken: detected.token,
     envToken,
   });
 
   const defaultToken = tokenChoice.token || '';
-  const defaultUrl = existing.GATEWAY_URL || detected.url || DEFAULTS.GATEWAY_URL;
+  const defaultUrl = chooseSetupGatewayUrl({
+    installerUrl: getInstallerGatewayUrl(),
+    existingUrl: existing.GATEWAY_URL,
+    detectedUrl: detected.url,
+  }) || DEFAULTS.GATEWAY_URL;
 
   if (tokenChoice.source === 'detected') {
     success('Auto-detected gateway token from local gateway config');
@@ -321,7 +334,7 @@ async function collectInteractive(
   const isRemoteGateway = gatewayLocation.locality === 'remote';
 
   // If we have an auto-detected token, offer to use it
-  if (defaultToken && !existing.GATEWAY_TOKEN) {
+  if (defaultToken && (tokenChoice.source === 'installer' || !existing.GATEWAY_TOKEN)) {
     const tokenPrompt = detectedTokenPrompt({ source: tokenChoice.source, token: defaultToken, location: gatewayLocation });
     const useDetected = await confirm({
     theme: promptTheme,
@@ -1096,18 +1109,26 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
     }
   }
 
+  const detected = detectGatewayConfig();
+  config.GATEWAY_URL = chooseSetupGatewayUrl({
+    installerUrl: getInstallerGatewayUrl(),
+    existingUrl: config.GATEWAY_URL,
+    detectedUrl: detected.url,
+  }) || DEFAULTS.GATEWAY_URL;
+
   // A gateway on another machine is configured there, not through this machine's ~/.openclaw
-  const gatewayLocation = locateGateway(config.GATEWAY_URL || DEFAULTS.GATEWAY_URL, {
+  const gatewayLocation = locateGateway(config.GATEWAY_URL, {
     machine: readLocalMachine([prereqs.tailscale.dnsName]),
     override: readGatewayLocationOverride(),
     hasLocalOpenClaw: hasLocalOpenClaw(),
   });
 
-  // Try to auto-detect gateway token
-  if (!config.GATEWAY_TOKEN) {
-    const detected = detectGatewayConfig();
+  // The installer's --gateway-token wins over the .env token; otherwise try to auto-detect one
+  const installerToken = getInstallerGatewayToken();
+  if (installerToken || !config.GATEWAY_TOKEN) {
     const envToken = getEnvGatewayToken();
     const tokenChoice = chooseSetupGatewayToken({
+      installerToken,
       detectedToken: detected.token,
       envToken,
     });
@@ -1128,7 +1149,6 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
     }
   }
 
-  if (!config.GATEWAY_URL) config.GATEWAY_URL = DEFAULTS.GATEWAY_URL;
   if (!config.AGENT_NAME) config.AGENT_NAME = detectAgentDisplayNameDefault(undefined, DEFAULTS.AGENT_NAME);
   if (!config.PORT) config.PORT = DEFAULTS.PORT;
   if (!config.HOST) config.HOST = DEFAULTS.HOST;

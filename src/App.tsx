@@ -391,7 +391,7 @@ export default function App({ onLogout }: AppProps) {
   const {
     openFiles, activeTab, setActiveTab,
     openFile, closeFile, updateContent, saveFile, reloadFile,
-    handleFileChanged, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
+    handleFileChanged, ignorePathChange, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
     hasDirtyFiles, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
@@ -1594,6 +1594,7 @@ export default function App({ onLogout }: AppProps) {
                 lastChangedEvent={lastChangedEvent}
                 revealRequest={revealRequest}
                 onRemapOpenPaths={remapOpenPaths}
+                onPathChangeStart={ignorePathChange}
                 onCloseOpenPaths={closeOpenPathsByPrefix}
                 isCompactLayout={false}
                 collapsed={fileBrowserCollapsed}
@@ -1623,6 +1624,7 @@ export default function App({ onLogout }: AppProps) {
                     lastChangedEvent={lastChangedEvent}
                     revealRequest={revealRequest}
                     onRemapOpenPaths={remapOpenPaths}
+                    onPathChangeStart={ignorePathChange}
                     onCloseOpenPaths={closeOpenPathsByPrefix}
                     isCompactLayout={true}
                     collapsed={false}

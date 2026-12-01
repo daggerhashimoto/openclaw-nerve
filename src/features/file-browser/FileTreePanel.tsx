@@ -35,6 +35,8 @@ const MENU_ROW_TOP_OFFSET = 2;
 const TOUCH_MENU_OFFSET_X = 0;
 const TOUCH_MENU_OFFSET_Y = 0;
 const UNDO_TOAST_TTL_MS = 10_000;
+/** Requests that change a path the watcher then reports under both names. */
+const PATH_CHANGE_ENDPOINTS = new Set(['/api/files/rename', '/api/files/move', '/api/files/restore']);
 
 /** Load persisted file tree width from localStorage. */
 function loadWidth(): number {
@@ -68,6 +70,8 @@ interface FileTreePanelProps {
   onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void> | void;
   addToChatEnabled?: boolean;
   onRemapOpenPaths?: (fromPath: string, toPath: string, targetAgentId?: string) => void;
+  /** Called before a rename, move or restore request is sent, so its own file.changed events can be told from an agent's edits. */
+  onPathChangeStart?: (path: string, targetAgentId?: string) => void;
   onCloseOpenPaths?: (pathPrefix: string, targetAgentId?: string) => void;
   /** Called externally when a file changes (SSE); refreshes affected directory. */
   lastChangedEvent?: FileTreeChangeEvent | null;
@@ -120,6 +124,7 @@ export function FileTreePanel({
   onAddToChat,
   addToChatEnabled = false,
   onRemapOpenPaths,
+  onPathChangeStart,
   onCloseOpenPaths,
   lastChangedEvent,
   revealRequest,
@@ -479,6 +484,12 @@ export function FileTreePanel({
     body: Record<string, unknown>,
     targetAgentId = workspaceAgentId,
   ): Promise<T> => {
+    // The watcher can report a rename before the response arrives.
+    if (PATH_CHANGE_ENDPOINTS.has(endpoint)) {
+      const sourcePath = body.sourcePath ?? body.path;
+      if (typeof sourcePath === 'string') onPathChangeStart?.(sourcePath, targetAgentId);
+    }
+
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -497,7 +508,7 @@ export function FileTreePanel({
     }
 
     return data;
-  }, [workspaceAgentId]);
+  }, [onPathChangeStart, workspaceAgentId]);
 
   const runMove = useCallback(async (sourcePath: string, targetDirPath: string) => {
     try {

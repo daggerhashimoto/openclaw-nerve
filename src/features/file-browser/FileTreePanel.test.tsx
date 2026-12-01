@@ -1631,6 +1631,94 @@ describe('FileTreePanel', () => {
     });
   });
 
+  describe('own path changes', () => {
+    it('tells the open-files state about a rename before the request is answered, and remaps after', async () => {
+      mockUseFileTree.mockReturnValue({
+        ...defaultMockHook,
+        entries: [{ name: 'README.md', path: 'README.md', type: 'file', children: null }],
+      });
+
+      const onPathChangeStart = vi.fn();
+      const renameRequest = createDeferred<Response>();
+      const mockFetch = vi.mocked(global.fetch);
+      mockFetch.mockImplementation(async () => renameRequest.promise);
+
+      render(
+        <FileTreePanel
+          workspaceAgentId="main"
+          onOpenFile={mockOnOpenFile}
+          onRemapOpenPaths={mockOnRemapOpenPaths}
+          onPathChangeStart={onPathChangeStart}
+          onCloseOpenPaths={mockOnCloseOpenPaths}
+          collapsed={false}
+          onCollapseChange={vi.fn()}
+        />
+      );
+
+      fireEvent.contextMenu(screen.getByText('README.md'), new MouseEvent('contextmenu', { bubbles: true }));
+      fireEvent.click(await screen.findByText('Rename'));
+      const renameInput = screen.getByDisplayValue('README.md');
+      fireEvent.change(renameInput, { target: { value: 'notes.md' } });
+      fireEvent.keyDown(renameInput, { key: 'Enter' });
+
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+      expect(onPathChangeStart).toHaveBeenCalledWith('README.md', 'main');
+      expect(mockOnRemapOpenPaths).not.toHaveBeenCalled();
+
+      await act(async () => {
+        renameRequest.resolve({
+          ok: true,
+          json: async () => ({ ok: true, from: 'README.md', to: 'notes.md' }),
+        } as Response);
+      });
+
+      await waitFor(() => expect(mockOnRemapOpenPaths).toHaveBeenCalledWith('README.md', 'notes.md', 'main'));
+    });
+
+    it('tells the open-files state about a drag move before the request is sent', async () => {
+      mockUseFileTree.mockReturnValue({
+        ...defaultMockHook,
+        entries: [
+          { name: 'src', path: 'src', type: 'directory', children: null },
+          { name: 'README.md', path: 'README.md', type: 'file', children: null },
+        ],
+      });
+
+      const onPathChangeStart = vi.fn();
+      const mockFetch = vi.mocked(global.fetch);
+      mockFetch.mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        return {
+          ok: true,
+          json: async () => (url === '/api/files/move'
+            ? { ok: true, from: 'README.md', to: 'src/README.md' }
+            : { ok: true }),
+        } as Response;
+      });
+
+      render(
+        <FileTreePanel
+          workspaceAgentId="main"
+          onOpenFile={mockOnOpenFile}
+          onRemapOpenPaths={mockOnRemapOpenPaths}
+          onPathChangeStart={onPathChangeStart}
+          onCloseOpenPaths={mockOnCloseOpenPaths}
+          collapsed={false}
+          onCollapseChange={vi.fn()}
+        />
+      );
+
+      const dataTransfer = { effectAllowed: 'all', dropEffect: 'none', setData: vi.fn() };
+      fireEvent.dragStart(screen.getByTitle('README.md'), { dataTransfer });
+      fireEvent.dragOver(screen.getByTitle('src'), { dataTransfer });
+      fireEvent.drop(screen.getByTitle('src'), { dataTransfer });
+
+      await waitFor(() => expect(mockOnRemapOpenPaths).toHaveBeenCalledWith('README.md', 'src/README.md', 'main'));
+      expect(onPathChangeStart).toHaveBeenCalledTimes(1);
+      expect(onPathChangeStart).toHaveBeenCalledWith('README.md', 'main');
+    });
+  });
+
   describe('Mobile collapse behavior', () => {
     const mockOnCollapseChange = vi.fn();
 

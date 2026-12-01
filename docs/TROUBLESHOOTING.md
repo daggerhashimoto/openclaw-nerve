@@ -787,7 +787,7 @@ git tag -l 'v*'            # confirm tags exist locally
 
 ### "Restarting the Nerve service needs a password" (exit 10)
 
-**Symptom:** The updater stops at the preflight checks, before it changes anything.
+**Symptom:** The updater stops right after it resolves the target version, before it changes anything. A dry run prints the same message as a warning and carries on.
 
 **Cause:** Nerve runs as a systemd system service, which only root may restart, and sudo would ask for a password that the updater cannot enter.
 

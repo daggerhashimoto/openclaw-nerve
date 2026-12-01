@@ -44,8 +44,12 @@ export function ConfirmDialog({
   // Android hardware back cancels the confirmation instead of leaving the app.
   useBackHandler(open, onCancel);
 
+  // Escape cancels and is used up here: Settings behind the confirm stays open, and the app's own
+  // Escape (which stops a running reply) stands down.
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    if (e.key === 'Escape') onCancel();
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    e.preventDefault();
+    onCancel();
   }, [onCancel]);
 
   const handleTabKey = useCallback((e: KeyboardEvent) => {
@@ -69,11 +73,12 @@ export function ConfirmDialog({
   useEffect(() => {
     if (open) {
       previousFocusRef.current = document.activeElement as HTMLElement;
-      document.addEventListener('keydown', handleKeyDown);
+      // Capture phase: the confirm sits on top, so it hears Escape before a drawer it opened from.
+      document.addEventListener('keydown', handleKeyDown, true);
       document.addEventListener('keydown', handleTabKey);
       cancelButtonRef.current?.focus();
       return () => {
-        document.removeEventListener('keydown', handleKeyDown);
+        document.removeEventListener('keydown', handleKeyDown, true);
         document.removeEventListener('keydown', handleTabKey);
         previousFocusRef.current?.focus();
       };

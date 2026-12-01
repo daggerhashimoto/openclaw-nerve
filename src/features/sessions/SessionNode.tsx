@@ -211,13 +211,17 @@ export const SessionNode = memo(function SessionNode({
       setHueOpen(false);
     };
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setHueOpen(false);
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Used up here, so the app's own Escape (which stops a running reply) stands down.
+      event.preventDefault();
+      setHueOpen(false);
     };
     document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleKey);
+    // Capture phase, so a menu open inside a panel or drawer closes before it.
+    document.addEventListener('keydown', handleKey, true);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleKey);
+      document.removeEventListener('keydown', handleKey, true);
     };
   }, [hueOpen]);
 
@@ -411,7 +415,7 @@ export const SessionNode = memo(function SessionNode({
             onChange={(e) => onRenameChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') onRenameCommit();
-              if (e.key === 'Escape') onRenameCancel();
+              if (e.key === 'Escape') { e.preventDefault(); onRenameCancel(); }
             }}
             onBlur={onRenameBlur}
             onClick={(e) => e.stopPropagation()}

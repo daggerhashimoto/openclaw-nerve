@@ -134,16 +134,18 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
     };
 
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setActionsOpen(false);
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Used up here, so the app's own Escape (which stops a running reply) stands down.
+      event.preventDefault();
+      setActionsOpen(false);
     };
 
     document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleEscape);
+    // Capture phase, so a menu open inside a panel or drawer closes before it.
+    document.addEventListener('keydown', handleEscape, true);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleEscape);
+      document.removeEventListener('keydown', handleEscape, true);
     };
   }, [actionsOpen]);
 

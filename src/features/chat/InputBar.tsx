@@ -1262,17 +1262,19 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       if (consumed) return;
     }
 
-    // Escape clears history navigation and returns to empty input
+    // Escape leaves history navigation and puts back the draft that was there before it
     if (e.key === 'Escape' && inputHistory.isNavigating()) {
       e.preventDefault();
-      inputHistory.reset();
+      const draft = inputHistory.reset();
       const input = inputRef.current;
       if (input) {
-        input.value = '';
-        input.style.height = 'auto';
+        input.value = draft;
         syncSlashStateFromInput(input);
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+        input.setSelectionRange(draft.length, draft.length);
       }
-      setDraftText('');
+      setDraftText(draft);
       return;
     }
 

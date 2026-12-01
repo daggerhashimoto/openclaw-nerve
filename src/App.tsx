@@ -550,9 +550,9 @@ export default function App({ onLogout }: AppProps) {
     try { localStorage.setItem('nerve:viewMode', nextMode); } catch { /* ignore */ }
   }, [isCompactLayout, kanbanVisible, setFileBrowserCollapsed]);
   /** A view the operator chose directly (a view chip or the palette): the trip from the brief is over. */
-  const chooseViewMode = useCallback((mode: ViewMode) => {
+  const chooseViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
     setCameFromAttention(false);
-    setViewMode(mode);
+    setViewMode(mode, options);
   }, [setViewMode]);
   const backToAttention = useCallback(() => {
     setCameFromAttention(false);
@@ -1048,13 +1048,17 @@ export default function App({ onLogout }: AppProps) {
           setViewMode('chat');
         });
       } else if (deepLink.view) {
-        chooseViewMode(deepLink.view);
+        chooseViewMode(deepLink.view, { force: deepLink.view === 'kanban' });
       }
       setDeepLink(null);
       return;
     }
 
-    if (deepLink.view) chooseViewMode(deepLink.view);
+    if (deepLink.view) {
+      // A Tasks view link names its target like a task/proposal link; open the board
+      // even when the operator has the Tasks chip hidden.
+      chooseViewMode(deepLink.view, { force: deepLink.view === 'kanban' });
+    }
     setDeepLink(null);
   }, [
     chooseViewMode,
@@ -1267,6 +1271,7 @@ export default function App({ onLogout }: AppProps) {
             onOpenBeadId={openBeadId}
             showCommandPaletteButton={commandPaletteButtonVisible && !paletteOpen && !settingsOpen && viewMode === 'chat'}
             onOpenCommandPalette={handleOpenPalette}
+            backEnabled={viewMode === 'chat'}
             onCall={currentRootAgentId ? handleCallAgent : undefined}
             questionDock={questions && pendingQuestions.length > 0 ? (
               <QuestionDock
@@ -1438,7 +1443,7 @@ export default function App({ onLogout }: AppProps) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow"
+          className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow"
         >
           <Pane state="error" />
           <span className="min-w-0 text-left leading-5">
@@ -1448,7 +1453,7 @@ export default function App({ onLogout }: AppProps) {
       )}
 
       {isOnline && connectionState === 'reconnecting' && !gatewayRestarting && (
-        <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
+        <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
           <Pane state="error" />
           <span className="min-w-0 text-left leading-5">
             Signal lost. Reconnecting{reconnectAttempt > 1 ? `, attempt ${reconnectAttempt}` : ''}.
@@ -1457,7 +1462,7 @@ export default function App({ onLogout }: AppProps) {
       )}
 
       {isOnline && gatewayRestarting && (
-        <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
+        <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
           <Pane state="live" />
           <span className="min-w-0 text-left leading-5">Gateway restarting…</span>
         </div>
@@ -1467,7 +1472,7 @@ export default function App({ onLogout }: AppProps) {
         <button
           type="button"
           onClick={dismissNotice}
-          className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow transition-colors duration-[120ms] hover:bg-raised"
+          className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow transition-colors duration-[120ms] hover:bg-raised"
         >
           <Pane state={gatewayRestartNotice.ok ? 'off' : 'error'} />
           <span className="min-w-0 text-left leading-5">{gatewayRestartNotice.message}</span>

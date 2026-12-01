@@ -2,6 +2,7 @@ import { memo, useState, useCallback, useRef, useEffect } from 'react';
 import { Filter, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Pane } from '@/components/ui/Pane';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import type { TaskStatus, TaskPriority } from './types';
 import type { KanbanFilters } from './hooks/useKanban';
 import { ProposalInbox } from './ProposalInbox';
@@ -68,6 +69,14 @@ export const KanbanHeader = memo(function KanbanHeader({
     setMarkedProposalId(null);
     setShowInbox((open) => !open);
   }, []);
+
+  // Back closes the inbox before the App view goes back to Chat, and drops the mark so a
+  // reopened inbox starts clean. The proposal deep link lands here with the inbox open.
+  const closeInbox = useCallback(() => {
+    setMarkedProposalId(null);
+    setShowInbox(false);
+  }, []);
+  useBackHandler(showInbox, closeInbox);
 
   /* Close inbox popover when clicking outside */
   useEffect(() => {

@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { InputBar, type InputBarHandle, resetInputBarComposerSnapshotForTests } from './InputBar';
 import { compressImage } from './image-compress';
+import { BackNavigationContext } from '@/pwa/backNavigationContext';
+import { createBackNavigator, type BackNavigationWindow } from '@/pwa/backNavigation';
 
 vi.mock('./image-compress', () => ({
   compressImage: vi.fn(async (file: File) => ({
@@ -101,6 +103,47 @@ vi.mock('@/contexts/SettingsContext', () => ({
     sttProvider: 'browser',
   }),
 }));
+
+/** A synchronous history behind the real guard, so "back at the chat root" is observable. */
+function createTestBackNavigator() {
+  const entries: unknown[] = [null];
+  let index = 0;
+  let exited = false;
+  const listeners = new Set<() => void>();
+  const win: BackNavigationWindow = {
+    history: {
+      get state() {
+        return entries[index] ?? null;
+      },
+      pushState(data: unknown) {
+        entries.splice(index + 1);
+        entries.push(data);
+        index += 1;
+      },
+      back() {
+        if (index === 0) {
+          exited = true;
+          return;
+        }
+        index -= 1;
+        for (const listener of listeners) listener();
+      },
+    },
+    addEventListener(type, listener) {
+      if (type === 'popstate') listeners.add(listener);
+    },
+    removeEventListener(type, listener) {
+      if (type === 'popstate') listeners.delete(listener);
+    },
+  };
+  const navigator = createBackNavigator(win);
+  navigator.attach();
+  return {
+    navigator,
+    pressBack: () => act(() => { win.history.back(); }),
+    exited: () => exited,
+  };
+}
 
 describe('InputBar', () => {
   const originalFetch = global.fetch;
@@ -364,6 +407,50 @@ describe('InputBar', () => {
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     await waitFor(() => expect(options[0]).toHaveAttribute('aria-selected', 'true'));
     expect(menu.scrollTop).toBe(0);
+  });
+
+  it('dismisses the slash menu on Back at the chat root without sending or exiting', async () => {
+    const { navigator, pressBack, exited } = createTestBackNavigator();
+    const onSend = vi.fn();
+    render(
+      <BackNavigationContext.Provider value={navigator}>
+        <InputBar onSend={onSend} isGenerating={false} />
+      </BackNavigationContext.Provider>,
+    );
+
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: '/' } });
+
+    const menu = await screen.findByRole('listbox', { name: 'Slash commands' });
+    expect(menu).toBeInTheDocument();
+    expect(navigator.handlerCount()).toBe(1);
+
+    pressBack();
+
+    expect(screen.queryByRole('listbox', { name: 'Slash commands' })).not.toBeInTheDocument();
+    expect(input.value).toBe('/');
+    expect(onSend).not.toHaveBeenCalled();
+    // The first Back closed the menu; it did not leave the app.
+    expect(exited()).toBe(false);
+    await waitFor(() => expect(navigator.handlerCount()).toBe(0));
+
+    pressBack();
+    expect(exited()).toBe(true);
+  });
+
+  it('does not take back for a slash menu hidden under another view', async () => {
+    const { navigator } = createTestBackNavigator();
+    render(
+      <BackNavigationContext.Provider value={navigator}>
+        <InputBar onSend={vi.fn()} isGenerating={false} backEnabled={false} />
+      </BackNavigationContext.Provider>,
+    );
+
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: '/' } });
+
+    expect(await screen.findByRole('listbox', { name: 'Slash commands' })).toBeInTheDocument();
+    expect(navigator.handlerCount()).toBe(0);
   });
 
   it('uses the paperclip as the single primary attachment affordance', async () => {

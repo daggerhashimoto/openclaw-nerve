@@ -132,7 +132,7 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
       data-testid="voice-call-overlay"
     >
       <div
-        className="flex h-[100dvh] w-full flex-col border-border bg-background pt-safe text-foreground shadow-2xl sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-xl sm:border sm:pt-0"
+        className="flex h-[100dvh] w-full flex-col border-border bg-background pt-safe pr-safe pb-safe pl-safe text-foreground shadow-2xl sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-xl sm:border sm:pt-0"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         {/* Identity + close */}

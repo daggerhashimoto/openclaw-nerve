@@ -811,7 +811,10 @@ export default function App({ onLogout }: AppProps) {
   // Keyboard shortcut handlers with useCallback
   const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
   const handleCtrlC = useCallback(() => {
-    if (isGenerating) {
+    // Ctrl+C stops a reply only on Apple keyboards, where copy is Cmd+C. On Windows and Linux
+    // Ctrl+C is copy, so it never stops a run there; Escape and the stop button do.
+    const copyIsCmdC = /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent || '');
+    if (isGenerating && copyIsCmdC) {
       handleAbort();
     }
   }, [isGenerating, handleAbort]);

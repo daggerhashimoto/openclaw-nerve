@@ -277,14 +277,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('oc-tts-model', model);
   }, []);
 
-  // Sync STT settings to server on mount (in case server restarted).
-  // GET first to avoid overwriting server state with stale local values.
+  // Read STT settings from the server on mount. The server holds one provider
+  // and model for every browser (STT_PROVIDER / WHISPER_MODEL in .env, or the
+  // last change made in Settings), so the browser adopts them instead of
+  // pushing its own stored or default values. Only an explicit change in
+  // Settings (changeSttProvider / changeSttModel) sets the server.
   useEffect(() => {
-    if (!sttProvider) return;
     fetch('/api/transcribe/config')
       .then(resp => resp.ok ? resp.json() : null)
       .then(data => {
-        const serverProvider = data?.provider as STTProvider | undefined;
+        const serverProvider = data?.provider === 'local' || data?.provider === 'openai'
+          ? data.provider as STTProvider
+          : null;
         const serverModel = typeof data?.model === 'string' ? data.model : '';
 
         // Model: trust server on startup to avoid stale localStorage mismatches
@@ -294,13 +298,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           localStorage.setItem('oc-stt-model', serverModel);
         }
 
-        // Provider: preserve prior behavior (push local preference to server).
-        if (serverProvider !== sttProvider) {
-          return fetch('/api/transcribe/config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ provider: sttProvider }),
-          });
+        // Provider: trust server too, so a fresh browser does not switch an
+        // install set to STT_PROVIDER=openai back to local Whisper, and two
+        // browsers with different stored choices do not flip it on each load.
+        if (serverProvider && serverProvider !== sttProvider) {
+          setSttProviderState(serverProvider);
+          localStorage.setItem('oc-stt-provider', serverProvider);
         }
       })
       .catch(() => {});

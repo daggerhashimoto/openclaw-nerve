@@ -475,7 +475,7 @@ The Settings drawer has four sections: **Connection**, **Audio**, **Appearance**
 | TTS voice settings | Audio | Server, `tts-config.json` in the project root |
 | API keys (OpenAI, Replicate, Xiaomi) | Audio | Server, `.env` |
 | Wake word, STT input mode, live transcription preview | Audio | Browser |
-| STT provider and model | Audio | Browser, applied to the running server (not written to `.env`) |
+| STT provider and model | Audio | Server, one choice for every browser. A change applies to the running server only (not written to `.env`), so a restart goes back to `STT_PROVIDER` and `WHISPER_MODEL`. Each browser shows the server's choice when it loads |
 | Performance mode (freezes cosmetic live visuals, slows shell timers) | Appearance | Browser |
 | Theme: Night, Daylight, Workbench Night (default) or Workbench Paper | Appearance | Browser (`oc-theme`) |
 | UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |

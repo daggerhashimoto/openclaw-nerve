@@ -370,3 +370,80 @@ describe('SettingsContext UI sound volume', () => {
     expect(localStorage.getItem('nerve:uiSoundVolume')).toBe('0');
   });
 });
+
+describe('SettingsContext STT provider on load', () => {
+  type FetchCall = { url: string; method: string; body?: string };
+  let calls: FetchCall[];
+
+  function mockServerConfig(response: { ok: boolean; data?: unknown }) {
+    calls = [];
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(input), method, body: init?.body as string | undefined });
+      if (method === 'GET') {
+        return Promise.resolve({ ok: response.ok, json: async () => response.data });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    }) as typeof fetch;
+  }
+
+  const puts = () => calls.filter((call) => call.method === 'PUT');
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it('adopts the server provider in a browser that never picked one, without pushing its default', async () => {
+    mockServerConfig({ ok: true, data: { provider: 'openai', model: 'base' } });
+
+    const { result } = renderHook(() => useSettings(), { wrapper });
+
+    await waitFor(() => expect(result.current.sttProvider).toBe('openai'));
+    expect(localStorage.getItem('oc-stt-provider')).toBe('openai');
+    expect(puts()).toEqual([]);
+  });
+
+  it('adopts the server provider over a different stored choice, so browsers do not flip it on load', async () => {
+    localStorage.setItem('oc-stt-provider', 'local');
+    mockServerConfig({ ok: true, data: { provider: 'openai', model: 'base' } });
+
+    const { result } = renderHook(() => useSettings(), { wrapper });
+
+    await waitFor(() => expect(result.current.sttProvider).toBe('openai'));
+    expect(localStorage.getItem('oc-stt-provider')).toBe('openai');
+    expect(puts()).toEqual([]);
+  });
+
+  it('keeps the stored provider when the server config cannot be read', async () => {
+    localStorage.setItem('oc-stt-provider', 'openai');
+    mockServerConfig({ ok: false });
+
+    const { result } = renderHook(() => useSettings(), { wrapper });
+
+    await waitFor(() => expect(calls.some((call) => call.method === 'GET')).toBe(true));
+    await act(async () => {});
+    expect(result.current.sttProvider).toBe('openai');
+    expect(localStorage.getItem('oc-stt-provider')).toBe('openai');
+    expect(puts()).toEqual([]);
+  });
+
+  it('still sets the server when the provider is changed in Settings', async () => {
+    mockServerConfig({ ok: true, data: { provider: 'local', model: 'base' } });
+
+    const { result } = renderHook(() => useSettings(), { wrapper });
+    await waitFor(() => expect(calls.some((call) => call.method === 'GET')).toBe(true));
+    await act(async () => {});
+
+    act(() => result.current.setSttProvider('openai'));
+
+    expect(result.current.sttProvider).toBe('openai');
+    expect(localStorage.getItem('oc-stt-provider')).toBe('openai');
+    expect(puts()).toEqual([
+      { url: '/api/transcribe/config', method: 'PUT', body: JSON.stringify({ provider: 'openai' }) },
+    ]);
+  });
+});

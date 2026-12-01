@@ -108,10 +108,15 @@ export function useInputHistory() {
     return historyRef.current[indexRef.current];
   }, []);
 
-  /** Reset navigation state (e.g. on Escape or after send). */
-  const reset = useCallback(() => {
+  /**
+   * Leave history navigation (e.g. on Escape).
+   * @returns The draft saved when navigation began, so the caller can put it back.
+   */
+  const reset = useCallback((): string => {
+    const draft = draftRef.current;
     indexRef.current = -1;
     draftRef.current = '';
+    return draft;
   }, []);
 
   /** Whether we're currently browsing history (index ≥ 0). */

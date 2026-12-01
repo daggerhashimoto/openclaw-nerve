@@ -173,6 +173,82 @@ describe('useKeyboardShortcuts', () => {
     dock.remove();
   });
 
+  describe('a shortcut that yields to the page (Escape)', () => {
+    /** A real keydown from an element in the page, so it travels through the document like a key press. */
+    function pressOn(target: HTMLElement, key = 'Escape', init: KeyboardEventInit = {}) {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+    }
+
+    it('lets a dialog that closes on Escape hear it, and stands down when the dialog used it', () => {
+      const handler = vi.fn();
+      renderHook(() => useKeyboardShortcuts([{ key: 'Escape', handler, skipInEditor: true, yieldToSurfaces: true }]));
+      const closeDialog = vi.fn((event: KeyboardEvent) => event.preventDefault());
+      document.addEventListener('keydown', closeDialog);
+      const button = document.createElement('button');
+      document.body.appendChild(button);
+      try {
+        pressOn(button);
+        expect(closeDialog).toHaveBeenCalledTimes(1);
+        expect(handler).not.toHaveBeenCalled();
+      } finally {
+        document.removeEventListener('keydown', closeDialog);
+        button.remove();
+      }
+    });
+
+    it('stands down when a menu stops the key on its way up', () => {
+      const handler = vi.fn();
+      renderHook(() => useKeyboardShortcuts([{ key: 'Escape', handler, yieldToSurfaces: true }]));
+      const menu = document.createElement('div');
+      menu.addEventListener('keydown', (event) => event.stopPropagation());
+      const item = document.createElement('button');
+      menu.appendChild(item);
+      document.body.appendChild(menu);
+      try {
+        pressOn(item);
+        expect(handler).not.toHaveBeenCalled();
+      } finally {
+        menu.remove();
+      }
+    });
+
+    it('runs when nothing on the page used the key', () => {
+      const handler = vi.fn();
+      renderHook(() => useKeyboardShortcuts([{ key: 'Escape', handler, yieldToSurfaces: true }]));
+      const listener = vi.fn();
+      document.addEventListener('keydown', listener);
+      const composer = document.createElement('textarea');
+      document.body.appendChild(composer);
+      try {
+        pressOn(composer);
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(handler).toHaveBeenCalledTimes(1);
+      } finally {
+        document.removeEventListener('keydown', listener);
+        composer.remove();
+      }
+    });
+
+    it('leaves the other shortcuts first in line', () => {
+      const palette = vi.fn();
+      renderHook(() => useKeyboardShortcuts([
+        { key: 'k', meta: true, handler: palette },
+        { key: 'Escape', handler: vi.fn(), yieldToSurfaces: true },
+      ]));
+      const field = document.createElement('div');
+      field.addEventListener('keydown', (event) => event.stopPropagation());
+      const input = document.createElement('input');
+      field.appendChild(input);
+      document.body.appendChild(field);
+      try {
+        pressOn(input, 'k', { metaKey: true });
+        expect(palette).toHaveBeenCalledTimes(1);
+      } finally {
+        field.remove();
+      }
+    });
+  });
+
   it('still runs other shortcuts from inside a surface that owns Escape', () => {
     const search = vi.fn();
     renderHook(() => useKeyboardShortcuts([{ key: 'f', meta: true, handler: search, skipInEditor: true }]));

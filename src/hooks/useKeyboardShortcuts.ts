@@ -12,6 +12,12 @@ export interface ShortcutConfig {
   global?: boolean;
   /** If true, the shortcut is skipped when a CodeMirror editor is focused */
   skipInEditor?: boolean;
+  /**
+   * If true, the shortcut waits until the page's own handlers have had the key, and stands down
+   * when one of them used it (called preventDefault or stopped it). For Escape, which a dialog,
+   * drawer, menu or field closes on first. Other shortcuts run before the page sees the key.
+   */
+  yieldToSurfaces?: boolean;
 }
 
 /**
@@ -27,7 +33,8 @@ export function useKeyboardShortcuts(shortcuts: ShortcutConfig[]) {
     shortcutsRef.current = shortcuts;
   }, [shortcuts]);
 
-  const handleKeyDown = useCallback((e: KeyboardEvent) => {
+  const handleKeyDown = useCallback((e: KeyboardEvent, afterPage: boolean) => {
+    if (afterPage && e.defaultPrevented) return;
     const isInputFocused = ['INPUT', 'TEXTAREA', 'SELECT'].includes(
       (e.target as HTMLElement)?.tagName
     ) || (e.target as HTMLElement)?.isContentEditable;
@@ -40,6 +47,7 @@ export function useKeyboardShortcuts(shortcuts: ShortcutConfig[]) {
     const ownsEscape = Boolean(target?.closest?.('[data-owns-escape]'));
 
     for (const shortcut of shortcutsRef.current) {
+      if (Boolean(shortcut.yieldToSurfaces) !== afterPage) continue;
       // Skip global shortcuts when focused on input (unless explicitly allowed)
       if (shortcut.global && isInputFocused) continue;
       // Let CodeMirror handle its own shortcuts (e.g. Cmd+F for search)
@@ -67,7 +75,14 @@ export function useKeyboardShortcuts(shortcuts: ShortcutConfig[]) {
   }, []);
 
   useEffect(() => {
-    window.addEventListener('keydown', handleKeyDown, { capture: true });
-    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
+    // Window capture runs before anything else on the page; window bubble runs after all of it.
+    const beforePage = (e: KeyboardEvent) => handleKeyDown(e, false);
+    const afterPage = (e: KeyboardEvent) => handleKeyDown(e, true);
+    window.addEventListener('keydown', beforePage, { capture: true });
+    window.addEventListener('keydown', afterPage);
+    return () => {
+      window.removeEventListener('keydown', beforePage, { capture: true });
+      window.removeEventListener('keydown', afterPage);
+    };
   }, [handleKeyDown]);
 }

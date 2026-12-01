@@ -116,6 +116,52 @@ describe('TaskDetailDrawer', () => {
     });
   });
 
+  describe('Escape', () => {
+    it('closes the Assignee list and leaves the drawer open, then closes the drawer', async () => {
+      const user = userEvent.setup();
+      const { onClose } = renderDrawer(makeTask());
+
+      await user.click(screen.getByRole('combobox', { name: 'Assignee' }));
+      expect(await screen.findByRole('listbox')).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+
+      await user.keyboard('{Escape}');
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancels the rejection from the note field and leaves the drawer open', async () => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      render(
+        <TaskDetailDrawer
+          task={makeTask({ status: 'review' })}
+          onClose={onClose}
+          onUpdate={vi.fn(async () => makeTask())}
+          onDelete={vi.fn(async () => {})}
+          onReject={vi.fn(async () => makeTask())}
+        />,
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Reject' }));
+      await user.type(screen.getByPlaceholderText('Why it is rejected (required)'), 'Wrong file');
+      await user.keyboard('{Escape}');
+
+      expect(screen.queryByPlaceholderText('Why it is rejected (required)')).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('marks the Escape that closes it used, so the app does not also stop a reply', () => {
+      const { onClose } = renderDrawer(makeTask());
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(event.defaultPrevented).toBe(true);
+    });
+  });
+
   describe('result field markdown', () => {
     it('forwards task.result verbatim into MarkdownRenderer', async () => {
       // MarkdownRenderer is mocked above; this asserts the raw string is the

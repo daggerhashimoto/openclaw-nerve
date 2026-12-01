@@ -469,7 +469,16 @@ export function InlineSelect({
         aria-activedescendant={activeDescendantId}
         disabled={disabled}
         title={title}
-        onClick={() => open ? close() : openWithHighlight()}
+        onClick={() => {
+          if (open) {
+            close();
+            return;
+          }
+          // Safari and Firefox on macOS do not focus a clicked button. Take focus, so Escape and the
+          // arrows reach the list instead of the composer (where Escape stops the running reply).
+          triggerRef.current?.focus();
+          openWithHighlight();
+        }}
         onKeyDown={handleKeyDown}
         className={cn('text-[0.867rem] bg-transparent text-foreground border border-input rounded-[3px] px-2 py-1.5 outline-none transition-colors duration-[120ms] hover:bg-raised disabled:opacity-50 disabled:cursor-not-allowed inline-flex min-h-11 items-center gap-1 min-w-0 sm:min-h-7 sm:py-0 sm:text-[0.8rem]', triggerClassName)}
       >

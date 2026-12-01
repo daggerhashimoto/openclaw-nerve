@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
 import type { BackHandler, BackNavigator } from '@/pwa/backNavigation';
 import {
@@ -10,6 +10,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from './dialog';
+import { InlineSelect } from './InlineSelect';
 
 /** A navigator that records handlers and lets a test press back. */
 function createRecordingNavigator() {
@@ -68,6 +69,42 @@ describe('DialogContent safe areas', () => {
     expect(content.className).toContain(
       'top-[calc(50%_+_(env(safe-area-inset-top,0px)_-_env(safe-area-inset-bottom,0px))_/_2)]',
     );
+  });
+});
+
+describe('Dialog Escape', () => {
+  it('closes a picker open inside the dialog first, and the dialog on the next Escape', () => {
+    // jsdom has no scrollIntoView; the open list scrolls its highlighted option into view.
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    onTestFinished(() => {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    });
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent>
+          <DialogTitle>Spawn</DialogTitle>
+          <DialogDescription>Body</DialogDescription>
+          <InlineSelect
+            ariaLabel="Model"
+            value="a"
+            onChange={() => {}}
+            options={[{ value: 'a', label: 'Model A' }, { value: 'b', label: 'Model B' }]}
+          />
+        </DialogContent>
+      </Dialog>,
+    );
+    const picker = screen.getByRole('button', { name: 'Model' });
+    picker.focus();
+    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    expect(picker).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(picker, { key: 'Escape' });
+    expect(picker).toHaveAttribute('aria-expanded', 'false');
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(picker, { key: 'Escape' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
 

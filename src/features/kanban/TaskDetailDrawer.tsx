@@ -128,11 +128,14 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
   // Android hardware back closes the drawer (or asks about dirty edits) first.
   useBackHandler(task !== null, safeClose);
 
-  /* Close on Escape */
+  /* Close on Escape, unless the Assignee list or the reject note already closed on that key.
+     Marked used, so the app's own Escape (which stops a running reply) stands down. */
   useEffect(() => {
     if (!task) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') safeClose();
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      safeClose();
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
@@ -512,7 +515,7 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
                     onChange={e => setRejectNote(e.target.value)}
                     placeholder="Why it is rejected (required)"
                     className="cockpit-input h-11 flex-1 sm:h-[2.133rem]"
-                    onKeyDown={e => { if (e.key === 'Enter') handleReject(); if (e.key === 'Escape') { setShowRejectInput(false); setRejectNote(''); } }}
+                    onKeyDown={e => { if (e.key === 'Enter') handleReject(); if (e.key === 'Escape') { e.preventDefault(); setShowRejectInput(false); setRejectNote(''); } }}
                     autoFocus
                   />
                   <Button size="sm" variant="outline" onClick={() => { setShowRejectInput(false); setRejectNote(''); }}>

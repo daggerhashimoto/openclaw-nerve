@@ -1,6 +1,6 @@
 import { createRef } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { InputBar, type InputBarHandle, resetInputBarComposerSnapshotForTests } from './InputBar';
 import { compressImage } from './image-compress';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
@@ -1490,6 +1490,50 @@ describe('InputBar ArrowUp behavior', () => {
 
     expect(navigateUp).toHaveBeenCalledWith('current draft');
     expect(input.value).toBe('previous command');
+  });
+
+  it('lets a plain Escape through to the app, which stops a running reply with it', () => {
+    render(<InputBar onSend={vi.fn()} isGenerating />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'next question' } });
+    const seen: boolean[] = [];
+    const app = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') seen.push(event.defaultPrevented);
+    };
+    window.addEventListener('keydown', app);
+    try {
+      fireEvent.keyDown(input, { key: 'Escape' });
+    } finally {
+      window.removeEventListener('keydown', app);
+    }
+    expect(seen).toEqual([false]);
+    expect(input.value).toBe('next question');
+  });
+
+  it('puts the typed draft back when Escape leaves history', async () => {
+    const actual = await vi.importActual<typeof import('@/hooks/useInputHistory')>('@/hooks/useInputHistory');
+    mockUseInputHistory.mockImplementation(actual.useInputHistory as unknown as typeof mockUseInputHistory);
+    localStorage.setItem('nerve-input-history', JSON.stringify(['previous command']));
+    onTestFinished(() => {
+      mockUseInputHistory.mockReset();
+      localStorage.removeItem('nerve-input-history');
+    });
+
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'half-written draft' } });
+    input.setSelectionRange(input.value.length, input.value.length);
+
+    fireEvent.keyDown(input, { key: 'ArrowUp' }); // caret to the start
+    fireEvent.keyDown(input, { key: 'ArrowUp' }); // the last sent message
+    expect(input.value).toBe('previous command');
+
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      input.dispatchEvent(escape);
+    });
+    expect(input.value).toBe('half-written draft');
+    expect(escape.defaultPrevented).toBe(true);
   });
 
   it('keeps native behavior for multi-line input', async () => {

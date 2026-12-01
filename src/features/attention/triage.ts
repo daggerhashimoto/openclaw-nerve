@@ -156,8 +156,8 @@ export function useHints(key: string | undefined): boolean {
 }
 
 /**
- * Escape inside a field. App's own Escape shortcut listens on the window in the capture phase
- * and stops propagation, so a React onKeyDown never sees it; a window capture listener still does.
+ * Escape inside a field, heard on the window in the capture phase, before anything else on the
+ * page. The field also carries data-owns-escape, so App's own Escape shortcut stands down for it.
  */
 export function useEscapeWithin(ref: React.RefObject<HTMLElement | null>, onEscape: () => void, enabled = true) {
   const latest = useRef(onEscape);

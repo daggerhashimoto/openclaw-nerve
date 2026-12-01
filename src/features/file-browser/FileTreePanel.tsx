@@ -370,16 +370,18 @@ export function FileTreePanel({
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setContextMenu(null);
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Used up here, so the app's own Escape (which stops a running reply) stands down.
+      event.preventDefault();
+      setContextMenu(null);
     };
 
     document.addEventListener('mousedown', onMouseDown);
-    document.addEventListener('keydown', onKeyDown);
+    // Capture phase, so a menu open inside a panel or drawer closes before it.
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', onMouseDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [visibleContextMenu]);
 

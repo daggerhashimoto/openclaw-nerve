@@ -14,6 +14,7 @@ type SaveAllResult = { ok: boolean; failedPath?: string; conflict?: boolean };
 const originalFetch = global.fetch;
 
 const onlineStatus = vi.hoisted(() => ({ value: true }));
+const chatRun = vi.hoisted(() => ({ isGenerating: false, handleAbort: vi.fn() }));
 vi.mock('@/hooks/useOnlineStatus', () => ({
   useOnlineStatus: () => onlineStatus.value,
 }));
@@ -162,14 +163,14 @@ vi.mock('@/contexts/SessionContext', () => ({
 vi.mock('@/contexts/ChatContext', () => ({
   useChat: () => ({
     messages: [],
-    isGenerating: false,
+    isGenerating: chatRun.isGenerating,
     stream: null,
     processingStage: null,
     lastEventTimestamp: null,
     activityLog: [],
     currentToolDescription: null,
     handleSend: vi.fn(),
-    handleAbort: vi.fn(),
+    handleAbort: chatRun.handleAbort,
     handleReset: vi.fn(),
     loadMore: vi.fn(),
     hasMore: false,
@@ -1481,6 +1482,40 @@ describe('App Escape shortcut ownership', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('missed-calls-panel')).not.toBeInTheDocument());
     await waitFor(() => expect(hasEscape()).toBe(true));
+  });
+});
+
+describe('App Escape and a running reply', () => {
+  const escapeShortcut = () =>
+    (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []).find((shortcut) => shortcut.key === 'Escape');
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+    chatRun.isGenerating = true;
+    chatRun.handleAbort.mockClear();
+  });
+
+  afterEach(() => {
+    chatRun.isGenerating = false;
+  });
+
+  it('waits for a dialog, drawer, menu or field to take Escape first', () => {
+    render(<App />);
+    expect(escapeShortcut()).toMatchObject({ yieldToSurfaces: true });
+  });
+
+  it('stops the reply from Chat, but not from Attention, which hides the chat', () => {
+    render(<App />);
+    act(() => escapeShortcut()?.handler());
+    expect(chatRun.handleAbort).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+    act(() => escapeShortcut()?.handler());
+    expect(chatRun.handleAbort).toHaveBeenCalledTimes(1);
   });
 });
 

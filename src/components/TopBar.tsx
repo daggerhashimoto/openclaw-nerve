@@ -249,11 +249,14 @@ export function TopBar({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [visiblePanel]);
 
-  // Escape to close
+  // Escape to close, unless a field, menu or dialog in the panel already closed on that key.
+  // Marked used, so the app's own Escape (which stops a running reply) stands down.
   useEffect(() => {
     if (!visiblePanel) return;
     function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setActivePanel(null);
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      setActivePanel(null);
     }
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);

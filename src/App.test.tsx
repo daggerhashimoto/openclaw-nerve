@@ -13,6 +13,11 @@ type SaveAllResult = { ok: boolean; failedPath?: string; conflict?: boolean };
 
 const originalFetch = global.fetch;
 
+const onlineStatus = vi.hoisted(() => ({ value: true }));
+vi.mock('@/hooks/useOnlineStatus', () => ({
+  useOnlineStatus: () => onlineStatus.value,
+}));
+
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -485,23 +490,49 @@ vi.mock('@/features/workspace/WorkspacePanel', () => ({
   WorkspacePanel: () => null,
 }));
 
-vi.mock('@/features/kanban/KanbanPanel', () => ({
-  KanbanPanel: ({
-    initialTaskId,
-    initialProposalId,
-  }: {
-    initialTaskId?: string | null;
-    initialProposalId?: string | null;
-  }) => (
-    <div
-      data-testid="kanban-panel"
-      data-initial-task-id={initialTaskId ?? ''}
-      data-initial-proposal-id={initialProposalId ?? ''}
-    />
-  ),
-}));
+vi.mock('@/features/kanban/KanbanPanel', async () => {
+  const { KanbanHeader } = await import('@/features/kanban/KanbanHeader');
+  const linkedProposals = [{
+    id: 'p-9',
+    type: 'create' as const,
+    payload: { title: 'Linked proposal' },
+    proposedBy: 'agent:alpha',
+    proposedAt: 1,
+    status: 'pending' as const,
+    version: 1,
+  }];
+
+  return {
+    KanbanPanel: ({
+      initialTaskId,
+      initialProposalId,
+    }: {
+      initialTaskId?: string | null;
+      initialProposalId?: string | null;
+    }) => (
+      <div
+        data-testid="kanban-panel"
+        data-initial-task-id={initialTaskId ?? ''}
+        data-initial-proposal-id={initialProposalId ?? ''}
+      >
+        {initialProposalId ? (
+          <KanbanHeader
+            filters={{ q: '', priority: [], assignee: '', labels: [] }}
+            onFiltersChange={vi.fn()}
+            statusCounts={{}}
+            onCreateTask={vi.fn()}
+            proposals={linkedProposals}
+            pendingProposalCount={linkedProposals.length}
+            highlightProposalId={initialProposalId}
+          />
+        ) : null}
+      </div>
+    ),
+  };
+});
 
 beforeEach(() => {
+  onlineStatus.value = true;
   global.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
 
@@ -1594,6 +1625,50 @@ describe('App entry links', () => {
     expect(window.location.search).toBe('');
   });
 
+  it('cold-starts an explicit Tasks view link into the hidden board', async () => {
+    window.history.replaceState(null, '', '/?view=tasks');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('kanban-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    expect(screen.getByTestId('topbar-show-kanban')).toHaveTextContent('false');
+    expect(window.location.search).toBe('');
+  });
+
+  it('cold-starts the /tasks path route into the hidden board', async () => {
+    window.history.replaceState(null, '', '/tasks');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('kanban-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    expect(screen.getByTestId('topbar-show-kanban')).toHaveTextContent('false');
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('closes the proposal inbox on one Back and keeps the board', async () => {
+    window.history.replaceState(null, '', '/?proposal=p-9');
+    const { navigator, pressBack } = createTestBackNavigator();
+
+    render(
+      <BackNavigationContext.Provider value={navigator}>
+        <App />
+      </BackNavigationContext.Provider>,
+    );
+
+    // The KanbanPanel mock renders the real KanbanHeader for a proposal link, so the
+    // inbox really opens and really registers its back handler.
+    expect(await screen.findByText('Linked proposal')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+
+    pressBack();
+
+    expect(screen.queryByText('Linked proposal')).not.toBeInTheDocument();
+    expect(screen.getByTestId('kanban-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+  });
+
   it('keeps a task link under StrictMode, whose effect replay sees the cleaned URL', async () => {
     window.history.replaceState(null, '', '/task/kb-123');
 
@@ -1740,5 +1815,25 @@ describe('App hardware back', () => {
     pressBack();
     expect(navigator.handlerCount()).toBe(idle);
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+  });
+});
+
+describe('App connectivity banners', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(true);
+  });
+
+  it('places the offline notice below the compact two-row top bar', () => {
+    onlineStatus.value = false;
+    render(<App />);
+
+    const banner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.className).toContain('top-[calc(env(safe-area-inset-top,0px)+2.933rem)]');
+    expect(banner?.className).toContain('max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)]');
+    expect(banner?.className).toContain('max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)]');
   });
 });

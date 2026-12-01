@@ -157,7 +157,18 @@ export function createBackNavigator(win: BackNavigationWindow): BackNavigator {
       win.addEventListener('popstate', onPopState);
       // Child effects register before the provider's effect runs; give those handlers
       // their guard now that popstate is being watched.
-      if (entries.length > 0) ensureGuard();
+      if (entries.length > 0) {
+        ensureGuard();
+        return;
+      }
+      // A reload or Android process restore can leave this navigator on a guard entry
+      // with no surface open (the surface's React state is gone). Drop that orphaned
+      // entry now; otherwise the first Back would pop it and do nothing at the root.
+      if (suppressPops === 0 && isGuardEntry(win.history.state)) {
+        guardActive = false;
+        suppressPops += 1;
+        win.history.back();
+      }
     },
     detach() {
       if (!attached) return;

@@ -590,9 +590,11 @@ describe('MarkdownRenderer', () => {
     expect(document.getElementById('日本語')).toBeTruthy();
   });
 
-  it('handles same-document anchor links in-app instead of opening a new tab', () => {
+  it('handles same-document anchor links in-app without dropping history state', () => {
     const onOpenWorkspacePath = vi.fn();
     const scrollIntoView = vi.fn();
+    const guardState = { __nerveBackGuard: 7 };
+    window.history.replaceState(guardState, '', '/');
     const replaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => undefined);
     const originalScrollIntoView = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'scrollIntoView');
 
@@ -615,7 +617,8 @@ describe('MarkdownRenderer', () => {
       fireEvent.click(link);
 
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
-      expect(replaceState).toHaveBeenCalledWith(null, '', '#external-links');
+      // The back navigator keeps its guard marker in history.state; an anchor must not wipe it.
+      expect(replaceState).toHaveBeenCalledWith(guardState, '', '#external-links');
       expect(onOpenWorkspacePath).not.toHaveBeenCalled();
     } finally {
       if (originalScrollIntoView) {
@@ -624,6 +627,7 @@ describe('MarkdownRenderer', () => {
         delete (window.HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
       }
       replaceState.mockRestore();
+      window.history.replaceState(null, '', '/');
     }
   });
 

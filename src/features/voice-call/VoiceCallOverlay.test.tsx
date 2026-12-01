@@ -88,6 +88,16 @@ describe('VoiceCallOverlay call feel', () => {
     expect(ringback.stop).toHaveBeenCalledTimes(1);
   });
 
+  it('pads the full-screen call sheet inside the landscape safe areas', () => {
+    setState({ phase: 'connecting' });
+    render(<VoiceCallOverlay target={TARGET} onClose={vi.fn()} />);
+
+    const sheet = screen.getByTestId('voice-call-overlay').firstElementChild;
+    expect(sheet?.className).toContain('pl-safe');
+    expect(sheet?.className).toContain('pr-safe');
+    expect(sheet?.className).toContain('pt-safe');
+  });
+
   it('silences a ringing incoming call on the first Escape and ends the active call on the second', () => {
     setState({ phase: 'connected', startedAt: Date.now() });
     render(

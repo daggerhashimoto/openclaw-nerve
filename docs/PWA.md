@@ -155,7 +155,8 @@ registered. Back pops the guard, closes the top handler, and puts the guard back
 more surfaces remain. At the root no guard exists, so back leaves the PWA normally.
 
 `useBackHandler` is used by Settings, the task drawer, the compact file drawer, top-bar
-panels, the command palette, the search bar and the confirmation dialogs. Radix
+panels, the command palette, the search bar, the proposal inbox, the slash-command
+menu and the confirmation dialogs. Radix
 `DialogContent` registers itself while its dialog is open, so every dialog built on it
 participates without per-dialog wiring. The image lightbox renders its own
 `DialogPrimitive.Content` instead of `DialogContent`, so it calls `useBackHandler`

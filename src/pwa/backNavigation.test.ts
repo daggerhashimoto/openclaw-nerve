@@ -151,6 +151,22 @@ describe('back navigator', () => {
     expect(nav.handlerCount()).toBe(0);
   });
 
+  it('drops a guard restored by a reload when no surface opens, so the first back exits', () => {
+    const fake = createFakeWindow({ restoredGuard: true });
+    const nav = createBackNavigator(fake.win);
+    nav.attach();
+
+    // The old surface is gone with the old React tree; its guard must not stay behind.
+    expect(nav.handlerCount()).toBe(0);
+    expect(fake.depth()).toBe(0);
+    expect(fake.guard()).toBeUndefined();
+
+    // At the root, the first hardware back leaves instead of being swallowed.
+    fake.pressBack();
+    expect(fake.exited()).toBe(true);
+    expect(nav.handlerCount()).toBe(0);
+  });
+
   it('closes a higher-priority surface before a lower-priority one', () => {
     const fake = createFakeWindow();
     const nav = createBackNavigator(fake.win);
@@ -298,11 +314,11 @@ describe('back navigator', () => {
   it('adopts a guard restored by a reload instead of pushing a second one', () => {
     const fake = createFakeWindow({ restoredGuard: true });
     const nav = createBackNavigator(fake.win);
+    const onBack = vi.fn();
+    // Child effects register before the provider's attach effect runs.
+    const unregister = nav.register(onBack);
     nav.attach();
     expect(fake.depth()).toBe(1);
-
-    const onBack = vi.fn();
-    const unregister = nav.register(onBack);
 
     // The restored guard is the guard: no extra entry is pushed.
     expect(fake.depth()).toBe(1);
@@ -321,11 +337,12 @@ describe('back navigator', () => {
   it('closes the surface on back from a restored guard and re-arms for the next press', () => {
     const fake = createFakeWindow({ restoredGuard: true });
     const nav = createBackNavigator(fake.win);
-    nav.attach();
 
     const onBack = vi.fn();
     const unregister = nav.register(onBack);
+    nav.attach();
     expect(fake.depth()).toBe(1);
+    expect(fake.guard()).toBe(7);
 
     fake.pressBack();
     expect(onBack).toHaveBeenCalledTimes(1);

@@ -11,6 +11,7 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useGatewayAttachmentPolicy } from '@/contexts/GatewayContext';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { useBackHandler } from '@/hooks/useBackHandler';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
 import type {
@@ -57,6 +58,8 @@ interface InputBarProps {
   showCommandPaletteButton?: boolean;
   /** Open the command palette from the compact composer launcher. */
   onOpenCommandPalette?: () => void;
+  /** Whether back handlers in the composer should run (false while another view hides the Chat pane). */
+  backEnabled?: boolean;
 }
 
 export interface InputBarHandle {
@@ -395,6 +398,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   agentName = 'Agent',
   showCommandPaletteButton = false,
   onOpenCommandPalette,
+  backEnabled = true,
 }, ref) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -681,6 +685,12 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   // and never touches the draft, and a stalled transcription must not hold it.
   const isRecording = voiceState === 'recording';
   const showSlashMenu = isSlashMenuOpen && !isRecording;
+  // Back mirrors Escape: dismiss the menu without touching the draft or the view.
+  const dismissSlashMenu = useCallback(() => {
+    setDismissedSlashQuery(slashCommandQuery);
+    setSelectedSlashIndex(0);
+  }, [slashCommandQuery]);
+  useBackHandler(showSlashMenu && backEnabled, dismissSlashMenu);
   // Mobile users get the interim transcript even with the desktop-only preview preference off.
   const voicePreviewText = (liveTranscriptionPreview || showVoiceControls) && isRecording ? interimTranscript : '';
 
@@ -1222,8 +1232,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        setDismissedSlashQuery(slashCommandQuery);
-        setSelectedSlashIndex(0);
+        dismissSlashMenu();
         return;
       }
     }

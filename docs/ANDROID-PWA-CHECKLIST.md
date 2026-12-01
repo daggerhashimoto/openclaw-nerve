@@ -13,7 +13,7 @@ Related: [PWA install, service worker and offline policy](./PWA.md),
 |------|----------|
 | Safe areas | `viewport-fit=cover` and `env(safe-area-inset-*)`: the shell pads the top bar, composer and status bar; the settings/task drawers, compact file drawer, dialogs, lightbox, command palette and voice-call screen pad their own fixed edges. |
 | Dynamic viewport | `100dvh` replaces `100vh` on the shell, login/loading/error screens, dialogs and the voice-call overlay. The viewport also opts into `interactive-widget=resizes-content`, so Android shrinks the layout for the soft keyboard and the composer stays on screen. |
-| Hardware back | One history guard is kept while a surface is open. Back closes, in order: dialogs/lightbox → settings/task/file drawers and top-bar panels → command palette/search → the "Back to Attention" return path → a full-area view (Attention/Tasks) back to Chat. At the root no guard is kept, so back leaves the PWA. |
+| Hardware back | One history guard is kept while a surface is open. Back closes, in order: dialogs/lightbox → settings/task/file drawers and top-bar panels → command palette/search/proposal inbox/slash menu → the "Back to Attention" return path → a full-area view (Attention/Tasks) back to Chat. At the root no guard is kept, so back leaves the PWA. |
 | Connectivity | An explicit **Offline. The gateway is unreachable and messages will not send.** banner while `navigator.onLine` is false; the existing gateway reconnecting banner (with attempt count) takes over when the browser is online but the socket is not. |
 | Sends while offline | The composer keeps the draft and attachments and says **You are offline. This message was not sent.** It never queues a message and never shows one as delivered. A send the Gateway refuses marks the bubble **Not sent** and adds a `Send error:` system line. |
 | Gallery and camera | The paperclip opens the system picker (`*/*` when the Gateway accepts any file). On coarse-pointer layouts a camera button uses a separate `accept="image/*"` + `capture="environment"` input. Staged cards show the file name and human-readable size; over-limit files show the named limit in a `role="alert"` line. |
@@ -48,7 +48,7 @@ activity.
 | # | Step | Expected |
 |---|------|----------|
 | 7 | Look at the top bar and composer in portrait. | No content under the status bar or gesture bar; no clipped Send button. |
-| 8 | Rotate to landscape, then back. | Top bar, composer and status bar reflow; left/right notch insets are not covered; no horizontal scrollbar. |
+| 8 | Rotate to landscape, then back. | Top bar, composer and status bar reflow; left/right notch insets are not covered; no horizontal scrollbar. Open the voice-call screen in landscape too: its close button and header clear the notch. |
 | 9 | Open Settings (right drawer). | Drawer starts below the status bar, ends above the gesture bar; its header and last row are fully reachable. |
 | 10 | Open Tasks, then a task (right drawer). | Same safe-area behavior; the close button is tappable. |
 | 11 | Open the compact file drawer (folders icon in chat). | Drawer starts under the top bar (safe area included) and its bottom is above the status bar. |
@@ -88,7 +88,7 @@ Run these with the app standalone, not in a Chrome tab.
 
 | # | Step | Expected |
 |---|------|----------|
-| 31 | Turn on airplane mode while chat is idle. | **Offline. The gateway is unreachable and messages will not send.** banner appears. |
+| 31 | Turn on airplane mode while chat is idle. | **Offline. The gateway is unreachable and messages will not send.** banner appears below the compact top bar; the Attention/Chat/Tasks chips stay tappable. |
 | 32 | Type a message and tap Send while offline. | Draft and attachments stay; **You are offline. This message was not sent.** appears; no bubble is added. |
 | 33 | Turn airplane mode off. | Offline banner disappears; if the socket is re-establishing, the reconnecting banner shows with its attempt count, then clears at Connected. |
 | 34 | Send the draft. | It sends normally. |
@@ -117,7 +117,7 @@ Row 45 needs browser uploads on: `NERVE_UPLOAD_INLINE_ENABLED` must be `true` (t
 | 45 | With browser uploads enabled, camera button (touch layout) → take a photo → confirm. | Photo stages with the name Android gives it and its size. |
 | 46 | Attempt a file over the inline/Gateway limit. | The staged card (or the red composer line) names the file and the limit; Send refuses until it is removed. |
 | 47 | Send the upload. | The bubble carries the attachment; the agent receives it (path or Gateway attachment, depending on config). |
-| 48 | Upload while offline. | The offline send message appears; the staged files remain. |
+| 48 | With files already staged, go offline and press Send. | The offline send message appears; the staged files remain. (A new browser upload cannot stage while offline; staging needs the server.) |
 
 ## Entry links
 

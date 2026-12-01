@@ -218,6 +218,22 @@ export function extractStreamDelta(
   return { text, ...cleanStreamText(text) };
 }
 
+/**
+ * A run's text so far from its snapshot and the live text that began after it
+ * started. A snapshot that holds all the live text is cut where the live text
+ * ends, since the next append goes on from there (the gateway's buffer can be
+ * ahead of what it has sent); otherwise the live text picks up where the two
+ * overlap, or at the snapshot's end when they do not.
+ */
+export function joinStreamText(snapshot: string, live: string): string {
+  const at = live ? snapshot.lastIndexOf(live) : -1;
+  if (at >= 0) return snapshot.slice(0, at) + live;
+  for (let overlap = Math.min(snapshot.length, live.length); overlap > 0; overlap -= 1) {
+    if (snapshot.endsWith(live.slice(0, overlap))) return snapshot + live.slice(overlap);
+  }
+  return snapshot + live;
+}
+
 /** Streamed reply text as shown: TTS and chart markers taken out. */
 export function cleanStreamText(text: string): { cleaned: string; ttsText: string | null; charts: ChartData[] } {
   const { cleaned: ttsStripped, ttsText } = extractTTSMarkers(text);

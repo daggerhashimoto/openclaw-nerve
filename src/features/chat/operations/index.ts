@@ -14,6 +14,7 @@ export {
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
+  joinStreamText,
   cleanStreamText,
   extractFinalMessage,
   extractFinalMessages,

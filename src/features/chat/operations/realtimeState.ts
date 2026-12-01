@@ -15,6 +15,8 @@ export interface RunState {
   finalized: boolean;
   /** Set once a started/status/delta frame has begun the turn */
   turnStarted?: boolean;
+  /** Its text began with a bare append (the room opened mid-reply): held back until a snapshot gives what came before */
+  unbased?: boolean;
   status?: ChatSendStatus;
   stopReason?: string;
 }

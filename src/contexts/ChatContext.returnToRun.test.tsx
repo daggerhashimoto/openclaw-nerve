@@ -80,24 +80,31 @@ describe('ChatContext when coming back to a room mid-run', () => {
       [LINUS]: { history: [linusRow] },
     };
     const held: Array<() => void> = [];
-    const hold = { reads: false };
+    // `late`: a held read answers with the room as it stands when released, as a read the gateway took after the frames before it
+    const hold = { reads: false, late: false };
     const failing = { reset: false };
     const rpcMock = vi.fn<(method: string, params?: Record<string, unknown>) => Promise<unknown>>(async (method, params) => {
       if (method === 'chat.history') {
-        const room: Room = rooms[params?.sessionKey as string] ?? { history: [] };
-        const snapshot = room.inFlightRun && room.trimLongReads && (params?.limit as number) > 100
-          // As production trimmed it: no text, and the last result and item end only.
-          ? { ...room.inFlightRun, text: '', events: room.inFlightRun.events.filter((e) => e.data.phase !== 'start').slice(-2) }
-          : room.inFlightRun;
-        // The answer is the room as it stood when the read went out.
-        const answer = {
-          messages: room.history.slice(-((params?.limit as number) || room.history.length)),
-          ...(room.sessionId ? { sessionId: room.sessionId } : {}),
-          ...(room.sessionInfo ? { sessionInfo: { ...room.sessionInfo } } : {}),
-          ...(snapshot ? { inFlightRun: structuredClone(snapshot) } : {}),
+        const answerNow = () => {
+          const room: Room = rooms[params?.sessionKey as string] ?? { history: [] };
+          const snapshot = room.inFlightRun && room.trimLongReads && (params?.limit as number) > 100
+            // As production trimmed it: no text, and the last result and item end only.
+            ? { ...room.inFlightRun, text: '', events: room.inFlightRun.events.filter((e) => e.data.phase !== 'start').slice(-2) }
+            : room.inFlightRun;
+          // The answer is the room as it stood when the read went out (or, held late, when released).
+          const answer = {
+            messages: room.history.slice(-((params?.limit as number) || room.history.length)),
+            ...(room.sessionId ? { sessionId: room.sessionId } : {}),
+            ...(room.sessionInfo ? { sessionInfo: { ...room.sessionInfo } } : {}),
+            ...(snapshot ? { inFlightRun: structuredClone(snapshot) } : {}),
+          };
+          return answer;
         };
-        if (hold.reads) return new Promise((resolve) => held.push(() => resolve(answer)));
-        return answer;
+        if (hold.reads) {
+          const answer = hold.late ? null : answerNow();
+          return new Promise((resolve) => held.push(() => resolve(answer ?? answerNow())));
+        }
+        return answerNow();
       }
       if (method === 'sessions.reset' && failing.reset) throw new Error('reset refused');
       if (method === 'sessions.messages.subscribe') return { subscribed: true, key: params?.key };
@@ -687,5 +694,153 @@ describe('ChatContext when coming back to a room mid-run', () => {
     expect(t.getChat().activityLog.map((e) => e.phase)).toEqual(['completed', 'completed', 'running']);
     expect(t.getChat().runStartedAt).toBe(STARTED);
     expect(t.getChat().processingStage).toBe('tool_use');
+  });
+
+  // The tab keeps getting a run's frames while another room is open, so on return
+  // the gateway sends it only what is new: a bare `deltaText` with no `message`.
+  describe('when the reply is streaming as the room opens', () => {
+    const occurrences = (text: string, part: string) => text.split(part).length - 1;
+
+    it.each([
+      ['before the append', null, 'Looking through the logs and the disk'],
+      ['after the append', 'Looking through the logs and the disk', 'Looking through the logs and the disk'],
+      ['part way into the append', 'Looking through the logs and the', 'Looking through the logs and the disk'],
+      // The gateway's buffer is ahead of what it has sent: the next append carries the rest.
+      ['past the append', 'Looking through the logs and the disk is', 'Looking through the logs and the disk'],
+    ])('a bare append that lands before any read starts from the first word (snapshot taken %s)', async (_when, lateText, whole) => {
+      const t = await setup(LINUS);
+      t.runGoing();
+      t.hold.reads = true;
+      t.hold.late = lateText !== null;
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
+
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+      // Only the end of a sentence is in: the thinking indicator stays up instead.
+      await t.settle();
+      expect(t.getChat().stream.html).toBe('');
+      expect(t.getChat().processingStage).not.toBeNull();
+
+      if (lateText !== null) t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: lateText };
+      await t.releaseReads();
+      await waitFor(() => expect(t.getChat().stream.html).toContain(whole));
+      expect(occurrences(t.getChat().stream.html, 'and the')).toBe(1);
+
+      // Later appends go on from the whole text.
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 10, deltaText: ' is full' }));
+      await waitFor(() => expect(t.getChat().stream.html).toContain(`${whole} is full`));
+      expect(occurrences(t.getChat().stream.html, 'Looking')).toBe(1);
+    });
+
+    it('a bare append under another id than the snapshot also starts from the first word, and its final takes the run down', async () => {
+      const t = await setup(LINUS);
+      t.runGoing();
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
+
+      const clientRun = (payload: Record<string, unknown>) => ({ ...t.chatFrame(payload), runId: 'client-run-9' });
+      t.emit('chat', clientRun({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await t.settle();
+      expect(t.getChat().stream.html).toBe('');
+      await t.releaseReads();
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs and the disk'));
+
+      t.emit('chat', clientRun({ state: 'delta', seq: 10, deltaText: ' is full' }));
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs and the disk is full'));
+      t.rooms[MAIN].history.push(reply);
+      t.emit('chat', clientRun({ state: 'final', seq: 11, stopReason: 'stop', message: { role: 'assistant', content: [{ type: 'text', text: 'Found it: the disk is full.' }], timestamp: NOW + 5_000 } }));
+      await waitFor(() => expect(t.getChat().isGenerating).toBe(false));
+      // The read the final schedules still lists the run by the snapshot's id.
+      await t.settle();
+      await t.settle();
+      expect(t.getChat().isGenerating).toBe(false);
+      expect(t.getChat().stream.html).toBe('');
+    });
+
+    it('a bare append after a room read on hover starts from the first word', async () => {
+      const t = await setup(LINUS);
+      t.runGoing();
+      t.getChat().prefetchHistory(MAIN);
+      await t.settle();
+      // The reply moved on after the hover read.
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: 'Looking through the logs. Then the' };
+      t.hold.reads = true;
+      t.hold.late = true;
+      await t.goTo(MAIN);
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await t.settle();
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: 'Looking through the logs. Then the and the disk' };
+      await t.releaseReads();
+
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs. Then the and the disk'));
+    });
+
+    it('coming back to a run whose long read carried no text reads the snapshot for the text before a bare append', async () => {
+      const t = await setup(MAIN);
+      t.emit('chat', t.chatFrame({ state: 'status', seq: 1, phase: 'preparing_workspace' }));
+      await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+      await t.goTo(LINUS);
+      t.runGoing();
+      t.rooms[MAIN].trimLongReads = true;
+      // Rows kept from the first visit show at once, so only the long read goes out for them.
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.held).toHaveLength(1));
+
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await waitFor(() => expect(t.held).toHaveLength(2));
+      expect(t.getChat().stream.html).toBe('');
+      // The long read lands first, its snapshot with no text; the short one brings it.
+      await t.releaseReads();
+
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs and the disk'));
+      expect(t.getChat().processingStage).toBe('streaming');
+    });
+
+    it('a bare append shows as it is once a read brings no text for it', async () => {
+      const t = await setup(LINUS);
+      // A gateway that reports only that a run is going.
+      t.rooms[MAIN].sessionInfo = { hasActiveRun: true };
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
+
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await t.settle();
+      expect(t.getChat().stream.html).toBe('');
+      await t.releaseReads();
+
+      await waitFor(() => expect(t.getChat().stream.html).toContain('and the disk'));
+      expect(t.getChat().processingStage).toBe('streaming');
+    });
+
+    it.each([['the same id', RUN], ['another id', 'client-run-9']])(
+      'a bare append after the read put the run on screen goes on from its text at once (%s)',
+      async (_name, runId) => {
+        const t = await setup(LINUS);
+        t.runGoing();
+        await t.goTo(MAIN);
+        await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs'));
+        const reads = t.calls('chat.history').length;
+
+        t.emit('chat', { ...t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }), runId });
+        await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs and the disk'));
+        expect(t.calls('chat.history')).toHaveLength(reads);
+      },
+    );
+
+    it('a run followed from its start streams its appends without a read', async () => {
+      const t = await setup(MAIN);
+      t.emit('chat', t.chatFrame({ state: 'status', seq: 1, phase: 'preparing_workspace' }));
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 2, deltaText: 'Looking', message: { role: 'assistant', content: [{ type: 'text', text: 'Looking' }], timestamp: NOW } }));
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking'));
+      const reads = t.calls('chat.history').length;
+
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 3, deltaText: ' through' }));
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through'));
+      expect(t.calls('chat.history')).toHaveLength(reads);
+    });
   });
 });

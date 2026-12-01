@@ -99,7 +99,16 @@ async function deliver(
   phase: string,
 ): Promise<void> {
   try {
-    await send(payload);
+    const result = await send(payload);
+    // `sendPush` reports per-device failures on the result instead of throwing,
+    // so a ring that reaches no device would otherwise leave no trace.
+    if (result.failed > 0) {
+      const detail = result.failures.map((failure) => `${failure.host}: ${failure.message}`).join('; ');
+      console.warn(
+        `[push] Could not deliver the call ${phase} to ${result.failed} of ${result.attempted} subscriptions:`,
+        detail,
+      );
+    }
   } catch (error) {
     // A bad VAPID configuration, an invalid payload or an unreadable
     // subscription store: the call goes on, the operator just does not get a push.

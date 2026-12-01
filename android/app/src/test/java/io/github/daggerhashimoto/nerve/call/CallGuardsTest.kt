@@ -257,6 +257,100 @@ class CallGuardsTest {
     }
 
     @Test
+    fun aFallbackEndingRestoresTheActiveServiceCall() {
+        val end = CallGuards.afterFallbackEnds(
+            current = "call_aaaaaaaa",
+            fallback = "call_bbbbbbbb",
+            ringingNow = "call_bbbbbbbb",
+            hasEnded = { it == "call_bbbbbbbb" },
+        )
+        assertTrue(end.applyRinging)
+        assertEquals("call_aaaaaaaa", end.ringing)
+        assertNull(end.finishCurrent)
+        // A is answerable again after B's fallback id is replaced by A's.
+        assertTrue(CallGuards.canAnswer(end.ringing, "call_aaaaaaaa", deadline = Long.MAX_VALUE, now = 0))
+    }
+
+    @Test
+    fun aFallbackTimeoutRestoresTheActiveServiceCall() {
+        // The deadline callback uses the same decision as an ended push.
+        val end = CallGuards.afterFallbackEnds(
+            current = "call_aaaaaaaa",
+            fallback = "call_bbbbbbbb",
+            ringingNow = "call_bbbbbbbb",
+            hasEnded = { it == "call_bbbbbbbb" },
+        )
+        assertTrue(end.applyRinging)
+        assertEquals("call_aaaaaaaa", end.ringing)
+        assertTrue(CallGuards.canAnswer(end.ringing, "call_aaaaaaaa", deadline = Long.MAX_VALUE, now = 0))
+    }
+
+    @Test
+    fun aFallbackEndingFinishesTheServiceCallIfItAlsoEnded() {
+        val end = CallGuards.afterFallbackEnds(
+            current = "call_aaaaaaaa",
+            fallback = "call_bbbbbbbb",
+            ringingNow = "call_bbbbbbbb",
+            hasEnded = { it == "call_bbbbbbbb" || it == "call_aaaaaaaa" },
+        )
+        assertTrue(end.applyRinging)
+        assertNull(end.ringing)
+        assertEquals("call_aaaaaaaa", end.finishCurrent)
+    }
+
+    @Test
+    fun aNewerRingingIdIsNotClobberedWhenAFallbackEnds() {
+        val end = CallGuards.afterFallbackEnds(
+            current = "call_aaaaaaaa",
+            fallback = "call_bbbbbbbb",
+            ringingNow = "call_cccccccc",
+            hasEnded = { it == "call_bbbbbbbb" },
+        )
+        assertFalse(end.applyRinging)
+        assertEquals("call_aaaaaaaa", end.ringing)
+        assertNull(end.finishCurrent)
+    }
+
+    @Test
+    fun aFallbackForTheServicesOwnCallDoesNotClearItsRingingId() {
+        val end = CallGuards.afterFallbackEnds(
+            current = "call_bbbbbbbb",
+            fallback = "call_bbbbbbbb",
+            ringingNow = "call_bbbbbbbb",
+            hasEnded = { false },
+        )
+        assertFalse(end.applyRinging)
+        assertEquals("call_bbbbbbbb", end.ringing)
+        assertNull(end.finishCurrent)
+    }
+
+    @Test
+    fun aFallbackForTheServicesEndedCallFinishesIt() {
+        val end = CallGuards.afterFallbackEnds(
+            current = "call_bbbbbbbb",
+            fallback = "call_bbbbbbbb",
+            ringingNow = "call_bbbbbbbb",
+            hasEnded = { it == "call_bbbbbbbb" },
+        )
+        assertTrue(end.applyRinging)
+        assertNull(end.ringing)
+        assertEquals("call_bbbbbbbb", end.finishCurrent)
+    }
+
+    @Test
+    fun aFallbackEndingWithNoServiceCallOnlyClearsItself() {
+        val end = CallGuards.afterFallbackEnds(
+            current = null,
+            fallback = "call_bbbbbbbb",
+            ringingNow = "call_bbbbbbbb",
+            hasEnded = { true },
+        )
+        assertTrue(end.applyRinging)
+        assertNull(end.ringing)
+        assertNull(end.finishCurrent)
+    }
+
+    @Test
     fun finishingACallOnlyClaimsItsOwnFallback() {
         assertEquals("call_aaaaaaaa", CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_aaaaaaaa"))
         assertNull(CallGuards.finishFallbackTarget("call_aaaaaaaa", "call_aaaaaaaa", "call_bbbbbbbb"))

@@ -55,21 +55,6 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     reporter.ok(`Node.js v${preflight.nodeVersion}`);
     reporter.ok(`npm ${preflight.npmVersion}`);
 
-    // The restart runs unattended after the build. If it would need a password,
-    // stop now, before anything changes: otherwise the restart fails, the
-    // rollback rebuilds the old version, and its restart fails the same way.
-    const restartManager = options.noRestart ? null : detectServiceManager();
-    const manualRestart = restartManager?.manualRestartCommand() ?? null;
-    if (manualRestart) {
-      const pin = options.version ? ` --version ${options.version}` : '';
-      throw new UpdateError(
-        `Restarting the Nerve service needs a password, which the updater cannot enter\n` +
-          `  Fix: npm run update --${pin} --yes --no-restart && ${manualRestart}`,
-        'preflight',
-        EXIT_CODES.PREFLIGHT,
-      );
-    }
-
     // ── 3. Resolve version ─────────────────────────────────────────
     stageNum++;
     reporter.stage('Resolving version', stageNum, totalStages);
@@ -87,6 +72,21 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
           ? 'latest tag fallback'
           : 'pinned version';
     reporter.info(`v${resolved.current} → v${resolved.version} (${sourceLabel})`);
+
+    // The restart runs unattended after the build. If it would need a password,
+    // stop now, before anything changes: otherwise the restart fails, the
+    // rollback rebuilds the old version, and its restart fails the same way.
+    // Checked only for a run that would change something; a dry run just warns.
+    const restartManager = options.noRestart ? null : detectServiceManager();
+    const manualRestart = restartManager?.manualRestartCommand() ?? null;
+    if (manualRestart) {
+      const pin = options.version ? ` --version ${options.version}` : '';
+      const message =
+        `Restarting the Nerve service needs a password, which the updater cannot enter\n` +
+        `  Fix: npm run update --${pin} --yes --no-restart && ${manualRestart}`;
+      if (!options.dryRun) throw new UpdateError(message, 'preflight', EXIT_CODES.PREFLIGHT);
+      reporter.warn(message);
+    }
 
     // ── Dry-run stops here ─────────────────────────────────────────
     if (options.dryRun) {

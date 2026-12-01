@@ -45,6 +45,7 @@ vi.mock('./rollback.js', () => ({ rollback: mocks.rollback }));
 const { orchestrate } = await import('./orchestrator.js');
 const { EXIT_CODES } = await import('./types.js');
 const { createSnapshot } = await import('./snapshot.js');
+const { resolveVersion } = await import('./release-resolver.js');
 const { gitFetchAndCheckout, buildProject } = await import('./installer.js');
 
 function makeReporter(): Reporter {
@@ -89,6 +90,7 @@ describe('orchestrate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.detectServiceManager.mockReturnValue(null);
+    vi.mocked(resolveVersion).mockReset(); // drops a once-value a failed test left unused
     mocks.refreshBundledSkills.mockReturnValue({ ok: true });
     mocks.rollback.mockResolvedValue({ success: true, snapshot: { version: '1.0.0' } });
     mocks.checkHealth.mockResolvedValue({ healthy: true, versionMatch: true, reportedVersion: '1.1.0' });
@@ -142,13 +144,14 @@ describe('orchestrate', () => {
     const passwordService = () =>
       makeServiceManager({ manualRestartCommand: () => 'sudo systemctl restart nerve.service' });
 
-    it('stops at preflight, before the snapshot, with the command that works', async () => {
+    it('stops an update with exit 10 before the snapshot, with the command that works', async () => {
       mocks.detectServiceManager.mockReturnValue(passwordService());
       const reporter = makeReporter();
 
       const code = await orchestrate(options, reporter);
 
       expect(code).toBe(EXIT_CODES.PREFLIGHT);
+      expect(resolveVersion).toHaveBeenCalledTimes(1);
       expect(createSnapshot).not.toHaveBeenCalled();
       expect(gitFetchAndCheckout).not.toHaveBeenCalled();
       expect(buildProject).not.toHaveBeenCalled();
@@ -167,6 +170,39 @@ describe('orchestrate', () => {
       expect(reporter.fail).toHaveBeenCalledWith(
         expect.stringContaining('npm run update -- --version v1.1.0 --yes --no-restart && sudo systemctl restart nerve.service'),
       );
+    });
+
+    it('still reports an install that is already up to date as usual', async () => {
+      mocks.detectServiceManager.mockReturnValue(passwordService());
+      vi.mocked(resolveVersion).mockResolvedValueOnce({
+        current: '1.1.0',
+        version: '1.1.0',
+        tag: 'v1.1.0',
+        source: 'release',
+        isUpToDate: true,
+      });
+      const reporter = makeReporter();
+
+      const code = await orchestrate(options, reporter);
+
+      expect(code).toBe(EXIT_CODES.UP_TO_DATE);
+      expect(reporter.ok).toHaveBeenCalledWith('Already up to date (v1.1.0)');
+      expect(reporter.fail).not.toHaveBeenCalled();
+    });
+
+    it('only warns, with the same fix, in a dry run', async () => {
+      mocks.detectServiceManager.mockReturnValue(passwordService());
+      const reporter = makeReporter();
+
+      const code = await orchestrate({ ...options, dryRun: true }, reporter);
+
+      expect(code).toBe(EXIT_CODES.SUCCESS);
+      expect(reporter.warn).toHaveBeenCalledWith(
+        expect.stringContaining('npm run update -- --yes --no-restart && sudo systemctl restart nerve.service'),
+      );
+      expect(reporter.fail).not.toHaveBeenCalled();
+      expect(reporter.dry).toHaveBeenCalledWith('Would snapshot current state');
+      expect(createSnapshot).not.toHaveBeenCalled();
     });
 
     it('updates with --no-restart, which leaves the restart to the operator', async () => {

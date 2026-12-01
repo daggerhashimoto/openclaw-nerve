@@ -31,4 +31,25 @@ class CallNotificationsTest {
         posted.remove(CallNotifications.incomingId(fallback = false))
         assertEquals("call_bbbbbbbb", posted[CallNotifications.incomingId(fallback = true)])
     }
+
+    @Test
+    fun eachCallGetsItsOwnPendingIntentIdentity() {
+        // Decline PendingIntents share a request code and component, and extras
+        // don't count toward their identity. Without a per-call identifier,
+        // building B's Decline (FLAG_UPDATE_CURRENT) rewrote A's declinePath.
+        assertNotEquals(
+            CallNotifications.intentIdentity("call_aaaaaaaa"),
+            CallNotifications.intentIdentity("call_bbbbbbbb"),
+        )
+    }
+
+    @Test
+    fun theSameCallKeepsItsPendingIntentIdentity() {
+        // A rebuild for the same call (the fallback re-posting it) must still
+        // update that call's PendingIntent rather than leave a stale one.
+        assertEquals(
+            CallNotifications.intentIdentity("call_aaaaaaaa"),
+            CallNotifications.intentIdentity("call_aaaaaaaa"),
+        )
+    }
 }

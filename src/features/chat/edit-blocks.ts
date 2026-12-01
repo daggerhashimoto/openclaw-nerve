@@ -9,8 +9,11 @@ export interface EditBlock {
  * Codex-harness edits arrive as `apply_patch` calls, not `Edit` calls. Two shapes exist:
  * the app-server shape `{ changes: [{ path, kind: { type }, diff }] }` where `diff` is a unified
  * hunk, and the CLI shape `{ input: "*** Begin Patch ... *** End Patch" }`.
+ *
+ * The tool patterns here close on a real newline before the fence: pretty-printed JSON escapes the
+ * newlines inside its strings, so a ``` in an edited file's text is never taken for the closing fence.
  */
-const APPLY_PATCH_PATTERN = /\*\*tool:\*\*\s*`apply_patch`\s*\n```json\n([\s\S]*?)```/g;
+const APPLY_PATCH_PATTERN = /\*\*tool:\*\*\s*`apply_patch`\s*\n```json\n([\s\S]*?)\n```/g;
 
 interface PatchChange {
   path: string;
@@ -102,7 +105,7 @@ function applyPatchChanges(rawText: string): PatchChange[] {
 export function extractEditBlocks(rawText: string): EditBlock[] {
   const blocks: EditBlock[] = [];
   
-  const toolPattern = /\*\*tool:\*\*\s*`(Edit|edit)`\s*\n```json\n([\s\S]*?)```/g;
+  const toolPattern = /\*\*tool:\*\*\s*`(Edit|edit)`\s*\n```json\n([\s\S]*?)\n```/g;
   let match;
 
   const collectBlock = (input: Record<string, unknown>, fallbackPath = '') => {
@@ -164,7 +167,7 @@ export interface WriteBlock {
 export function extractWriteBlocks(rawText: string): WriteBlock[] {
   const blocks: WriteBlock[] = [];
   
-  const toolPattern = /\*\*tool:\*\*\s*`(Write|write)`\s*\n```json\n([\s\S]*?)```/g;
+  const toolPattern = /\*\*tool:\*\*\s*`(Write|write)`\s*\n```json\n([\s\S]*?)\n```/g;
   let match;
   
   while ((match = toolPattern.exec(rawText)) !== null) {

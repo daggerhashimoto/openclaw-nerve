@@ -20,12 +20,14 @@ The script runs five numbered stages: Prerequisites, Download, Install and build
 | `--repo <url>` | Git repository URL. Defaults to the upstream repository. |
 | `--skip-setup` | Skip the setup wizard. If there is no `.env`, one is generated from the gateway config. |
 | `--dry-run` | Simulate the install without changing anything. |
-| `--gateway-token <token>` | Gateway token for the prerequisite check and for a generated `.env`. |
-| `--gateway-url <url>` | Gateway URL: an absolute `http://` or `https://` URL without query or fragment. Used for the gateway probe and for a generated `.env`. |
+| `--gateway-token <token>` | Gateway token for the prerequisite check, for a generated `.env`, and as the setup wizard's gateway token (see below). |
+| `--gateway-url <url>` | Gateway URL: an absolute `http://` or `https://` URL without query or fragment. Used for the gateway probe, for a generated `.env`, and as the Gateway URL of the setup wizard (see below). |
 | `--access-mode <mode>` | Run setup non-interactively with this access mode: `local`, `network`, `custom`, `tailscale-ip` or `tailscale-serve`. The legacy value `tailscale` means `tailscale-ip`. |
 | `--help`, `-h` | Show usage. |
 
-`--gateway-token` and `--gateway-url` are not passed to the setup wizard. They only affect the gateway probe and the `.env` that the installer generates itself (see 4.1).
+`--gateway-url` reaches the setup wizard through the `NERVE_INSTALLER_GATEWAY_URL` environment variable, which the installer exports. The interactive wizard offers it as the default Gateway URL, and `--access-mode` (setup `--defaults`) tests and writes it, in both cases ahead of the URL in an existing `.env` and the local gateway found in `~/.openclaw/openclaw.json`. Without `--gateway-url`, setup uses the URL in `.env`, then the local gateway's URL, then `http://127.0.0.1:18789`.
+
+`--gateway-token` reaches the setup wizard through `NERVE_INSTALLER_GATEWAY_TOKEN`, which the installer sets on the `npm run setup` command only, never for `npm ci`, the build or any other step. The interactive wizard offers it as the token to use, and `--access-mode` tests and writes it, in both cases ahead of the token in an existing `.env`, the one found in `~/.openclaw/openclaw.json` and `OPENCLAW_GATEWAY_TOKEN`. Without `--gateway-token`, setup keeps its own order. So `--gateway-url X --gateway-token T --access-mode M` tests X with T.
 
 Unknown options, missing values and invalid values exit 1.
 

@@ -540,6 +540,9 @@ if [[ -n "$GATEWAY_URL_OVERRIDE" ]]; then
   fi
   GATEWAY_URL_OVERRIDE="$normalized_gateway_url"
 fi
+# The setup wizard started below reads --gateway-url from here. --gateway-token goes
+# onto the setup commands themselves, so npm ci and the dependency installs never see it.
+export NERVE_INSTALLER_GATEWAY_URL="$GATEWAY_URL_OVERRIDE"
 
 # ── Detect interactive mode ───────────────────────────────────────────
 # When piped via curl | bash, stdin is the pipe — but /dev/tty still
@@ -1165,7 +1168,7 @@ else
         if read -r answer < /dev/tty 2>/dev/null; then
           if [[ "$(echo "$answer" | tr "[:upper:]" "[:lower:]")" == "y" ]]; then
             echo ""
-            NERVE_INSTALLER=1 npm run setup < /dev/tty 2>/dev/null || {
+            NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/tty 2>/dev/null || {
               warn "Setup wizard failed (no TTY?) — run ${CYAN}npm run setup${NC} manually"
             }
           else
@@ -1179,20 +1182,20 @@ else
       fi
     elif [[ -n "$ACCESS_MODE" ]]; then
       info "Explicit access mode requested — running non-interactive setup wizard..."
-      NERVE_INSTALLER=1 npm run setup -- --defaults --access-mode "$ACCESS_MODE" || {
+      NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup -- --defaults --access-mode "$ACCESS_MODE" || {
         fail "Setup failed for --access-mode ${ACCESS_MODE}"
         exit 1
       }
     elif [[ "$INTERACTIVE" == "true" ]]; then
       # The wizard's exit code tells Ctrl+C at a prompt (130) from a failure.
       setup_status=0
-      NERVE_INSTALLER=1 npm run setup < /dev/tty || setup_status=$?
+      NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/tty || setup_status=$?
       if [[ "$setup_status" -eq 130 ]]; then
         warn "Setup cancelled. Nerve is built but not configured, and was not started."
         printf '  %b  %b→%b Run: %s\n' "$RAIL" "$CYAN" "$NC" "cd $(shell_quote "$INSTALL_DIR") && npm run setup"
         exit 130
       elif [[ "$setup_status" -ne 0 ]]; then
-        warn "Setup wizard failed. Falling back to the gateway token in OpenClaw's config, which is not verified..."
+        warn "Setup wizard failed. Writing .env from the gateway settings without checking the token..."
         generate_env_from_gateway
         if [[ "$ENV_MISSING" != "true" ]]; then
           ENV_UNVERIFIED=true

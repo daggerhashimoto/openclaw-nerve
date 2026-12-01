@@ -104,7 +104,7 @@ Setup also installs the bundled agent skills (`nerve-kanban` and `nerve-rich-out
 |------|-----------|
 | *(none)* | Full interactive wizard. If `.env` has a gateway token, asks whether to update it, start fresh or cancel. |
 | `--check` | Validates the config, tests the gateway connection, and exits. Changes nothing. |
-| `--defaults` | No prompts. Auto-detects the gateway token (or fails if none is found), keeps existing values, fills in defaults, and writes `.env` only after the gateway check passes. Enables auth when the access mode or existing configuration exposes Nerve beyond localhost and a password hash or gateway token is available. |
+| `--defaults` | No prompts. Auto-detects the gateway token (or fails if none is found), keeps existing values, fills in defaults (the gateway URL comes from the local OpenClaw config, port included, unless `.env` or the installer's `--gateway-url` already has one), and writes `.env` only after the gateway check passes. Enables auth when the access mode or existing configuration exposes Nerve beyond localhost and a password hash or gateway token is available. |
 | `--access-mode <mode>` | Access mode for `--defaults`: `local`, `network`, `custom`, `tailscale-ip` (alias `tailscale`), or `tailscale-serve`. A Tailscale mode that is not ready falls back (Serve to tailnet IP, then to localhost) and prints follow-up steps. |
 
 ### What setup writes

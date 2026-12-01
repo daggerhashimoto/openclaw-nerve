@@ -27,6 +27,9 @@ server.log
 agent-log.json
 *.log
 
+# macOS launchd wrapper written by install.sh
+/start.sh
+
 # Environment
 .env
 .env.tmp

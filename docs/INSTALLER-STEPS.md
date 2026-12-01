@@ -148,7 +148,7 @@ Prints the target ref and what the clone or update would do.
 
 If `INSTALL_DIR/.git` exists:
 
-- The installer checks for local changes with `git status --porcelain --untracked-files=normal`, so untracked files count too.
+- The installer checks for local changes with `git status --porcelain --untracked-files=normal`, so untracked files count too. The `start.sh` wrapper that the macOS launchd step writes (5B.1) is listed in `.gitignore`, so a rerun does not see it as a local change.
 - With local changes:
   - interactive mode warns that updating discards tracked edits and asks `Continue and overwrite local changes? (y/N)`;
   - non-interactive mode, or a terminal it cannot read, aborts with exit 1.

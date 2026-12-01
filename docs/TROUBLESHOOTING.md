@@ -569,7 +569,7 @@ Runs that never finish end with `Run timed out (polling limit reached)`.
 
 **Fix:**
 
-- Use the stop button, or Ctrl+C while a reply is generating, to abort.
+- Use the stop button or Escape while a reply is generating to abort. On macOS, Ctrl+C also aborts; on Windows and Linux, Ctrl+C only copies.
 - Refresh sessions to resync from the gateway.
 
 ---

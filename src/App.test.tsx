@@ -176,6 +176,7 @@ vi.mock('@/contexts/ChatContext', () => ({
     showResetConfirm: false,
     confirmReset: vi.fn(),
     cancelReset: vi.fn(),
+    ...chatOverrides,
   }),
 }));
 
@@ -1737,6 +1738,52 @@ describe('App entry links', () => {
       sessionContext.sessions = sessions;
       sessionContext.sessionsReady = true;
     }
+  });
+});
+
+/** Per-test values merged over the mocked chat context, such as a reply in progress. */
+const chatOverrides = vi.hoisted(() => ({}) as { isGenerating?: boolean; handleAbort?: () => void });
+
+describe('App Ctrl+C while a reply streams', () => {
+  const lastShortcuts = () => (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []) as ShortcutConfig[];
+  const ctrlC = () => lastShortcuts().find((shortcut) => shortcut.key === 'c' && shortcut.ctrl);
+  const setPlatform = (platform: string) => {
+    Object.defineProperty(window.navigator, 'platform', { configurable: true, value: platform });
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    mockViewport(false);
+    chatOverrides.isGenerating = true;
+    chatOverrides.handleAbort = vi.fn();
+  });
+
+  afterEach(() => {
+    delete chatOverrides.isGenerating;
+    delete chatOverrides.handleAbort;
+    // Drop the own property so the environment's platform getter shows again.
+    delete (window.navigator as { platform?: string }).platform;
+  });
+
+  it.each(['Win32', 'Linux x86_64'])('leaves Ctrl+C to copy on %s and keeps the reply running', (platform) => {
+    setPlatform(platform);
+    render(<App />);
+
+    const shortcut = ctrlC();
+    expect(shortcut?.preventDefault).toBe(false);
+    act(() => shortcut?.handler());
+
+    expect(chatOverrides.handleAbort).not.toHaveBeenCalled();
+  });
+
+  it('stops the reply on a Mac, where copy is Cmd+C', () => {
+    setPlatform('MacIntel');
+    render(<App />);
+
+    act(() => ctrlC()?.handler());
+
+    expect(chatOverrides.handleAbort).toHaveBeenCalledTimes(1);
   });
 });
 

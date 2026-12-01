@@ -216,6 +216,27 @@ function readStored(data: unknown): StoredNotificationData {
   };
 }
 
+/**
+ * Serialize notification work per tag. Push events run independently, and a
+ * cancel that reads the tag's notifications before its ring's
+ * `showNotification` has committed would close nothing and leave the ring on
+ * screen. Every push for one tag goes through this chain, so a cancel always
+ * runs after any pending ring commit. Different tags stay independent.
+ */
+function createNotificationQueue(): (tag: string, task: () => Promise<void>) => Promise<void> {
+  const tails = new Map<string, Promise<void>>();
+  return (tag, task) => {
+    const previous = tails.get(tag) ?? Promise.resolve();
+    const next = previous.then(task, task);
+    tails.set(tag, next);
+    const done = () => {
+      if (tails.get(tag) === next) tails.delete(tag);
+    };
+    void next.then(done, done);
+    return next;
+  };
+}
+
 async function showMessage(scope: ServiceWorkerGlobalScope, message: PushMessage): Promise<void> {
   if (message.kind === 'call-cancel') {
     // Replace the ring (same tag) with a silent notification so the push
@@ -329,8 +350,13 @@ async function handleSubscriptionChange(
 export function registerPushHandlers(
   scope: ServiceWorkerGlobalScope = self as unknown as ServiceWorkerGlobalScope,
 ): void {
+  const enqueueNotification = createNotificationQueue();
+
   scope.addEventListener('push', (event) => {
-    event.waitUntil(showMessage(scope, parsePushMessage(event.data)));
+    const message = parsePushMessage(event.data);
+    // Both the ring and its cancel share a tag, so the cancel cannot read the
+    // notification list until the ring's showNotification has committed.
+    event.waitUntil(enqueueNotification(message.tag, () => showMessage(scope, message)));
   });
 
   scope.addEventListener('notificationclick', (event) => {

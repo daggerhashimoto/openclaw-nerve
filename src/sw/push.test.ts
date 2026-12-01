@@ -141,6 +141,34 @@ describe('push: call', () => {
 });
 
 describe('push: notice', () => {
+  it('keeps a notice independent of a pending ring on another tag', async () => {
+    const { dispatch, showNotification } = createScope();
+    let releaseRing!: () => void;
+    const ringGate = new Promise<void>((resolve) => {
+      releaseRing = resolve;
+    });
+    const show = showNotification.getMockImplementation();
+    if (!show) throw new Error('showNotification mock is missing');
+    showNotification.mockImplementationOnce(async (title, options) => {
+      await ringGate;
+      return show(title, options);
+    });
+
+    const ringWork = dispatch('push', { data: pushData(callMessage) });
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledTimes(1));
+
+    await dispatch('push', {
+      data: pushData({ v: 1, kind: 'notice', title: 'Deploy finished', body: 'Live', tag: 'deploy', url: '/' }),
+    });
+    expect(showNotification).toHaveBeenLastCalledWith(
+      'Deploy finished',
+      expect.objectContaining({ tag: 'deploy' }),
+    );
+
+    releaseRing();
+    await ringWork;
+  });
+
   it('shows a quiet notification with the payload actions and no ring behaviour', async () => {
     const { dispatch, showNotification } = createScope();
 
@@ -217,6 +245,39 @@ describe('push: call-cancel', () => {
     expect(events.filter((entry) => entry.startsWith('close:'))).toHaveLength(2);
     expect(ring.close).toHaveBeenCalled();
     expect(events.indexOf('show:call:abc')).toBeLessThan(events.indexOf('close:call:abc'));
+  });
+
+  it('serializes a cancel behind a ring whose showNotification is still committing', async () => {
+    const { dispatch, open, showNotification } = createScope();
+    let releaseRing!: () => void;
+    const ringGate = new Promise<void>((resolve) => {
+      releaseRing = resolve;
+    });
+    const show = showNotification.getMockImplementation();
+    if (!show) throw new Error('showNotification mock is missing');
+    showNotification.mockImplementationOnce(async (title, options) => {
+      await ringGate;
+      return show(title, options);
+    });
+
+    const ringWork = dispatch('push', { data: pushData(callMessage) });
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledTimes(1));
+
+    const cancelWork = dispatch('push', {
+      data: pushData({ v: 1, kind: 'call-cancel', title: 'Call ended', body: '', tag: 'call:abc', url: '/' }),
+    });
+    // Let an unserialized cancel run to completion before the ring commits.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    releaseRing();
+    await Promise.all([ringWork, cancelWork]);
+
+    const tagged = open.filter((notification) => notification.tag === 'call:abc');
+    const ring = tagged.find((notification) => (notification.data as { kind?: string } | undefined)?.kind === 'call');
+    expect(tagged).toHaveLength(2);
+    expect(ring).toBeDefined();
+    expect(ring?.close).toHaveBeenCalled();
+    expect(tagged.every((notification) => notification.close.mock.calls.length > 0)).toBe(true);
   });
 
   it('leaves notifications with other tags alone', async () => {

@@ -96,7 +96,7 @@ Edge TTS works without a key. Xiaomi MiMo is enabled by saving `MIMO_API_KEY` in
 
 Custom `MEMORY_PATH`, `MEMORY_DIR` and `SESSIONS_DIR`. Most users skip this.
 
-Setup also copies the bundled agent skills to `~/.openclaw/workspace/skills`.
+Setup also installs the bundled agent skills (`nerve-kanban` and `nerve-rich-output`) into OpenClaw's shared skills directory, `<state dir>/skills`, so every agent sees them. The state dir is `OPENCLAW_STATE_DIR`, else `~/.openclaw-<name>` for `OPENCLAW_PROFILE=<name>`, else `~/.openclaw`; `OPENCLAW_CONFIG_PATH` does not move it. `npm run skills:install` does the same step on its own, and `install.sh` and `npm run update` run it, so a rerun or an update refreshes the skills. A copy that an earlier version left in `<state dir>/workspace/skills` is removed, because a workspace skill outranks a shared one.
 
 ### Modes summary
 
@@ -111,7 +111,7 @@ Setup also copies the bundled agent skills to `~/.openclaw/workspace/skills`.
 
 - Before overwriting, setup copies the existing `.env` to `.env.backup`, or to `.env.backup.YYYY-MM-DD` when `.env.backup` already exists.
 - `.env` is written through `.env.tmp` and a rename, then set to mode `600`, as are the backups. An interrupted run removes `.env.tmp`.
-- Setup manages these keys: `GATEWAY_URL`, `GATEWAY_TOKEN`, `AGENT_NAME`, `PORT`, `HOST`, `SSL_PORT`, `OPENAI_API_KEY`, `REPLICATE_API_TOKEN`, the `NERVE_AUTH`, `NERVE_PASSWORD_HASH`, `NERVE_SESSION_SECRET` and `NERVE_SESSION_TTL` auth keys, `ALLOWED_ORIGINS`, `CSP_CONNECT_EXTRA`, `WS_ALLOWED_HOSTS`, `MEMORY_PATH`, `MEMORY_DIR`, `SESSIONS_DIR`, `USAGE_FILE` and `FILE_BROWSER_ROOT`. Every run rewrites these. Any other variable is kept as written, for example `MIMO_API_KEY`, `NERVE_PUBLIC_ORIGIN`, `TRUSTED_PROXIES`, `NERVE_WORKSPACE_REMOTE`, `NERVE_LANGUAGE` or the `NERVE_UPLOAD_*` flags. Setup appends them after its own block under `# Preserved from your previous .env (not managed by setup)`, with the comment lines directly above each. A repeated variable keeps its last value, and other comments and blank lines are not carried over. Choose **Start fresh** in the wizard to drop them; they stay in the backup.
+- Setup manages these keys: `GATEWAY_URL`, `GATEWAY_TOKEN`, `AGENT_NAME`, `PORT`, `HOST`, `SSL_PORT`, `OPENAI_API_KEY`, `REPLICATE_API_TOKEN`, the `NERVE_AUTH`, `NERVE_PASSWORD_HASH`, `NERVE_SESSION_SECRET` and `NERVE_SESSION_TTL` auth keys, `ALLOWED_ORIGINS`, `CSP_CONNECT_EXTRA`, `WS_ALLOWED_HOSTS`, `MEMORY_PATH`, `MEMORY_DIR`, `SESSIONS_DIR` and `FILE_BROWSER_ROOT`. Every run rewrites these. Any other variable is kept as written, for example `MIMO_API_KEY`, `NERVE_PUBLIC_ORIGIN`, `TRUSTED_PROXIES`, `NERVE_WORKSPACE_REMOTE`, `NERVE_LANGUAGE` or the `NERVE_UPLOAD_*` flags. Setup appends them after its own block under `# Preserved from your previous .env (not managed by setup)`, with the comment lines directly above each. A repeated variable keeps its last value, and other comments and blank lines are not carried over. Choose **Start fresh** in the wizard to drop them; they stay in the backup.
 
 ---
 
@@ -343,9 +343,10 @@ REPLICATE_BASE_URL=https://api.replicate.com/v1
 |----------|---------|-------------|
 | `OPENCLAW_CONFIG_PATH` | `~/.openclaw/openclaw.json` | OpenClaw config file. Nerve reads it for the model list, agent workspaces and skills; setup also patches it and treats its directory as the OpenClaw home. |
 | `OPENCLAW_BIN` | auto-detected | Path to the `openclaw` binary, used for gateway restart and skills. Without it, Nerve checks next to the running Node binary, Homebrew and system paths, then falls back to `openclaw` on `PATH`. |
-| `CODEX_DIR` | `.codex` | Codex CLI directory, relative to your home directory. Nerve reads `auth.json` and `sessions/` from it for the Codex usage limits display. |
+| `CODEX_DIR` | `.codex` | Codex CLI directory, relative to your home directory. Nerve reads `auth.json` and `sessions/` from it for the OpenAI plan limits, only when the Gateway reports none. |
+| `CLAUDE_BIN` | auto-detected | Path to the `claude` CLI, used only for the Claude plan limits when the Gateway reports none. Without it, Nerve checks `~/.local/bin`, `~/.claude/local`, `/usr/local/bin`, `/opt/homebrew/bin`, the `PATH` of the server, the global folders of npm, pnpm, Volta, Bun and Yarn, nvm, fnm, asdf and mise, and finally asks your login shell (`command -v claude`). A `CLAUDE_BIN` that points nowhere is reported, not searched past. |
 | `BD_BIN` | auto-detected | Path to the Beads `bd` binary used to show bead details. Without it, Nerve checks `~/.local/bin`, `~/.npm-global/bin`, `~/.volta/bin` and `~/.bun/bin`, then falls back to `bd` on `PATH`. |
-| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`), web push state (`push/`: the generated VAPID keypair and device subscriptions), and the Attention board's thread summaries (`attention/summaries.json`) and Today paragraphs (`attention/day-summary.json`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
+| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`), the working folder of the Claude plan-limits fallback (`claude-usage/`), web push state (`push/`: the generated VAPID keypair and device subscriptions), and the Attention board's thread summaries (`attention/summaries.json`) and Today paragraphs (`attention/day-summary.json`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
 | `NERVE_WORKSPACE_REMOTE` | `false` | Set to `true` to treat agent workspaces as remote: the file and config panels go through gateway RPC instead of the local disk, the Memory panel shows a "Sandboxed workspace" notice instead of its list (manage memories on the gateway host), file watching is off, and binary previews and file mutations (rename, move, trash) are unavailable. Without it, Nerve treats a workspace as remote when its directory does not exist locally. |
 
 ### File paths
@@ -356,8 +357,7 @@ REPLICATE_BASE_URL=https://api.replicate.com/v1
 | `FILE_BROWSER_MAX_TREE_ENTRIES` | `5000` | Most entries one file tree response returns across all expanded directories. Larger directories page. Invalid values fall back to the default. |
 | `MEMORY_PATH` | `~/.openclaw/workspace/MEMORY.md` | Main agent's long-term memory file. Its directory is the main workspace root. |
 | `MEMORY_DIR` | `~/.openclaw/workspace/memory` | Main agent's daily memory files (`YYYY-MM-DD.md`) |
-| `SESSIONS_DIR` | `~/.openclaw/agents/main/sessions` | Main agent's session transcript directory, read for token usage and session lookups |
-| `USAGE_FILE` | `~/.openclaw/token-usage.json` | Cumulative token usage data |
+| `SESSIONS_DIR` | `~/.openclaw/agents/main/sessions` | Main agent's session transcript directory, read for session lookups. Token usage reads it only from a Gateway without `sessions.usage` |
 | `NERVE_VOICE_PHRASES_PATH` | `~/.nerve/voice-phrases.json` | Location of the per-language voice phrase overrides |
 | `NERVE_WATCH_WORKSPACE_RECURSIVE` | `true` | Recursive `fs.watch` for workspace `file.changed` events outside `MEMORY.md` and `memory/`. Set to `false` if Linux runs out of inotify watchers (`ENOSPC`). Memory watchers stay on. |
 
@@ -372,17 +372,28 @@ NERVE_WATCH_WORKSPACE_RECURSIVE=false
 
 ### Uploads
 
-Files attached in the chat composer are uploaded to the server, saved in the main workspace, and sent to the agent as file references. The browser reads these flags from `GET /api/upload-config`. Boolean flags accept `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off`; invalid values fall back to the default.
+Any file can be attached in the chat composer (paperclip, drag and drop, paste). How it reaches the agent depends on the Gateway:
+
+- **A Gateway that advertises attachment limits** (`policy.attachments` in its connect reply, current OpenClaw) takes each non-image file in `chat.send` itself. The Gateway stores the file where the agent reads it, so this works when Nerve runs on another host, for sandboxed agents, and wherever the agent's workspace is. Its limits apply: one attachment up to `agents.defaults.mediaMaxMb` (20 MB by default), and the whole request within the Gateway's frame limit (25 MB by default, with files about a third larger as base64). Nerve refuses a file over a limit in the composer, before sending, and names the limit. Nothing on the Nerve side caps the size. To allow bigger files, raise `agents.defaults.mediaMaxMb` in OpenClaw's configuration; the frame limit also has to allow them.
+- **Images** keep going through the server as before: saved in the main workspace and sent to the agent as a file reference.
+- **An older Gateway** that advertises no limits keeps the old way for every file: uploaded to the server, saved in the main workspace, and sent as a file reference. The flags below then decide what the picker offers, and the inline cap applies.
+
+The browser reads these flags from `GET /api/upload-config`. Boolean flags accept `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off`; invalid values fall back to the default.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `NERVE_UPLOAD_INLINE_ENABLED` | `true` | Allow attaching files from the browser (paperclip, drag and drop, pasted images) |
-| `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | `false` | Allow attaching existing workspace files by path, and the file browser's add-to-chat action. Also widens the picker to all file types. |
-| `NERVE_UPLOAD_TWO_MODE_ENABLED` | `false` | Widens the file picker from images to all file types |
-| `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | `4` | Size cap for non-image browser uploads, in MB. Images are not capped by this. |
-| `NERVE_UPLOAD_STAGING_TEMP_DIR` | `<workspace>/.temp/nerve-uploads` | Where browser uploads are saved, in dated subfolders. Must be inside the main workspace root, or uploads fail. `~` is expanded. |
+| `NERVE_UPLOAD_INLINE_ENABLED` | `true` | Allow attaching files from the browser (paperclip, drag and drop, pasted files). `false` turns browser uploads off entirely, whatever the Gateway allows. |
+| `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | `false` | Allow attaching existing workspace files by path, and the file browser's add-to-chat action. Also widens the picker to all file types on a Gateway without attachment limits. |
+| `NERVE_UPLOAD_TWO_MODE_ENABLED` | `false` | Only for a Gateway without attachment limits: widens the file picker from images to all file types. A current Gateway needs no flag, since its picker always offers every type. |
+| `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | `4` | Only for a Gateway without attachment limits: size cap for non-image browser uploads, in MB. A current Gateway's limits replace it. Images are not capped by this. |
+| `NERVE_UPLOAD_STAGING_TEMP_DIR` | `<workspace>/.temp/nerve-uploads` | Where browser uploads that go as file references (images, and every file with an older Gateway) are saved, in dated subfolders. Must be inside the main workspace root, or uploads fail. `~` is expanded. |
+| `NERVE_INBOUND_MEDIA_DIR` | `<OpenClaw state dir>/media/inbound` | Where the Gateway keeps the files that came with chat prompts, for the download links in the chat. Set it only when that directory is mounted on this server at another path. |
 
-A message can carry up to 4 attachments. All files picked at once go to the server in one request, so they share the request body limit (about 13 MB).
+A message can carry up to 4 attachments. All files picked at once that go as file references (images, or every file with an older Gateway) go to the server in one request, so they share the request body limit (about 13 MB). Files that go as attachments are sent to the Gateway directly and are not bound by it.
+
+#### Downloading attached files from the chat
+
+A file attached to a prompt is listed in the chat with its name, size and type. The Gateway records it as a `media://inbound/<id>` reference and documents no call that returns its bytes to a client, so Nerve serves the download itself, from the Gateway's media store (`media/inbound/` in OpenClaw's state directory: `OPENCLAW_STATE_DIR`, else `~/.openclaw-<profile>` when `OPENCLAW_PROFILE` names a profile other than `default`, else `~/.openclaw`, with `OPENCLAW_HOME` taking the place of the home directory; the state directory does not follow `OPENCLAW_CONFIG_PATH`, which can point outside it). That works when `GATEWAY_URL` points at this machine (`localhost`, `127.x.x.x` or `::1`) and the directory exists, or when `NERVE_INBOUND_MEDIA_DIR` is set. When the Gateway runs on another host, the chat still lists the file but offers no download link.
 
 ### TTS cache
 
@@ -470,10 +481,21 @@ The Settings drawer has four sections: **Connection**, **Audio**, **Appearance**
 | UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |
 | Font size, editor font size | Appearance | Browser |
 | Show events, activity log, hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
+| Show system resources in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host section) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
 | Install app (where the browser offers it) | App | Browser |
 | Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |
 
 Pinned sessions are also stored per browser.
+
+### Host section
+
+The end of **Connection** shows the machine Nerve runs on, not the browser's: CPU (total, per core, load average, iowait and steal where the platform has them), memory (used, available, buffers and cache, swap, RAM-backed mounts such as `/tmp`, and out-of-memory kills since boot on Linux), disks (each local filesystem with inodes, plus read and write rates; network mounts such as NFS, SMB and sshfs are left out, because reading one whose server has stopped answering would hold up Nerve), network rates per interface, Nerve's own process and the OpenClaw gateway with the busiest and largest processes (names and PIDs only), and the host's name, OS, kernel, uptime and temperatures. About 15 minutes of history draw as sparklines.
+
+- It reads only while Settings is open on Connection and the browser tab is visible, and it keeps still under performance mode and reduced motion. With the status bar toggle off and Settings closed, nothing is requested.
+- Colour only: a figure turns the operator colour at 85% or more and red at 95% or more, with the state in words ("high", "critical") beside it. Nothing alerts, notifies or raises an Attention item.
+- The numbers are for the signed-in operator. No agent can read them (see [`GET /api/system/resources`](./API.md#system-resources)).
+- A field the platform cannot provide is hidden. A VPS has no temperatures; a Mac has no iowait, steal or out-of-memory count, and its swap shows as a size without a percentage because macOS grows swap on demand.
+- On a Mac, memory used is app memory plus wired plus compressed, the way Activity Monitor counts it, so it reads lower than `top`'s PhysMem line, which counts cached files as used. The status bar's Disk is the root filesystem (the Data volume on a Mac).
 
 ---
 

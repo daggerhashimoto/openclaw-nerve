@@ -9,7 +9,12 @@ export interface ImageAttachment {
 /** Image data as stored on messages (no id needed: not user-removable) */
 export type MessageImage = Omit<ImageAttachment, 'id'>;
 
-export type UploadMode = 'inline' | 'file_reference';
+/**
+ * How an upload reaches the agent: `inline` and `file_reference` (a path in the upload
+ * manifest in the message text) or `gateway_attachment` (a `chat.send` attachment the
+ * Gateway stores for the agent, with nothing in the text).
+ */
+export type UploadMode = 'inline' | 'file_reference' | 'gateway_attachment';
 export type UploadAttachmentOrigin = 'upload' | 'server_path';
 
 export interface UploadAttachmentPolicy {
@@ -52,7 +57,11 @@ export interface UploadPreparationMetadata {
 export interface FileUploadReference {
   kind: 'local_path';
   path: string;
-  uri: string;
+  /**
+   * The `file://` form of `path`. Not sent to the agent (see appendUploadManifest),
+   * so a prompt written since then has none; earlier ones in history do.
+   */
+  uri?: string;
 }
 
 export interface UploadAttachmentDescriptor {
@@ -66,6 +75,8 @@ export interface UploadAttachmentDescriptor {
   reference?: FileUploadReference;
   preparation?: UploadPreparationMetadata;
   policy: UploadAttachmentPolicy;
+  /** On a gateway attachment read back from history: its `media://inbound/<id>` reference. */
+  mediaRef?: string;
 }
 
 export interface UploadManifestOptions {
@@ -74,12 +85,39 @@ export interface UploadManifestOptions {
   allowSubagentForwarding: boolean;
 }
 
-export interface OutgoingUploadPayload {
-  descriptors: UploadAttachmentDescriptor[];
-  manifest: UploadManifestOptions;
+/** A file the message carries as a `chat.send` attachment; its bytes are read when the message goes out. */
+export interface GatewayUploadFile {
+  /** The descriptor in the payload that stands for this file. */
+  descriptorId: string;
+  file: File;
+  /** Where the file came from: the picker or a drop (`file`), or the clipboard (`paste`). */
+  origin: 'file' | 'paste';
 }
 
+export interface OutgoingUploadPayload {
+  /** Every attachment of the message, for its bubble; `gateway_attachment` ones stay out of the manifest. */
+  descriptors: UploadAttachmentDescriptor[];
+  manifest: UploadManifestOptions;
+  /** The files sent as `chat.send` attachments. */
+  gatewayFiles?: GatewayUploadFile[];
+}
+
+/** What a send came to, for a composer that keeps its draft when the Gateway refused it. */
+export type SendResult = { ok: true } | { ok: false; error: string };
+
 export type ChatMsgRole = 'user' | 'assistant' | 'tool' | 'toolResult' | 'system' | 'event';
+
+/**
+ * An assistant row with nothing to show: no words, images or charts. A transcript
+ * entry of tool blocks or an unknown block type used to reach the screen as one,
+ * a name and a time above an empty body; the panel never draws it.
+ */
+export function isBlankAssistantRow(msg: ChatMsg): boolean {
+  if (msg.role !== 'assistant') return false;
+  if (msg.isThinking || msg.isSystemNotification || msg.questionSummary || msg.streaming) return false;
+  if (msg.images?.length || msg.extractedImages?.length || msg.charts?.length || msg.uploadAttachments?.length) return false;
+  return !(msg.rawText || '').trim() && !(msg.html || '').replace(/<[^>]*>/g, '').trim();
+}
 
 /** Whether a message should default to collapsed state */
 export function isMessageCollapsible(msg: ChatMsg): boolean {
@@ -96,6 +134,8 @@ export interface ToolGroupEntry {
   preview: string;
   /** The call's result as plain text, when its transcript entry carried it (see ChatMsg.toolResult) */
   result?: string;
+  /** The result said the tool failed (see ChatMsg.toolError). */
+  error?: boolean;
   /** Transcript id of the entry this call came from, when the gateway gave one. */
   entryId?: string;
 }
@@ -149,6 +189,18 @@ export interface ChatMsg {
   idempotencyKey?: string;
   /** On a reply from history that ended its run: the run's id, which its live final carries too */
   terminalRunId?: string;
+  /**
+   * On a prompt from history that is the Claude CLI session import's copy of a prompt (no send
+   * key) and whose gateway row was not in the same read. It shows alone when a read starts
+   * between the two rows; a merge drops it once the gateway row is in the transcript too.
+   */
+  importedPromptCopy?: boolean;
+  /**
+   * On a reply that came as a run's live final (a chat final frame): the run the frame names, when it
+   * names one. Once history holds the reply that ended the run, or the current turn's recorded ending
+   * reply has this row's words, this row is a second copy of it.
+   */
+  liveFinal?: { runId?: string };
   /** Grouped tool calls: when set, this is a grouped tool bubble */
   toolGroup?: ToolGroupEntry[];
   /**
@@ -157,8 +209,16 @@ export interface ChatMsg {
    * never parsed as markdown or HTML; an empty string is an empty result.
    */
   toolResult?: string;
+  /** On a tool call row: the result marked the call as failed (`isError`, `is_error`). */
+  toolError?: boolean;
   /** Intermediate assistant message (narration between tool calls, not the final answer) */
   intermediate?: boolean;
+  /**
+   * A message that arrived on its own: another agent's forwarded message, a subagent
+   * completion report, a cron result, or a post the agent sent the operator with the
+   * message tool. It is never narration, whatever tool rows follow it.
+   */
+  delivered?: boolean;
   /** Extracted chart data for inline rendering */
   charts?: ChartData[];
   /** Extracted image URLs from agent messages (markdown, MEDIA:, bare URLs) */

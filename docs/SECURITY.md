@@ -34,7 +34,7 @@ Nerve is a **local-first** web cockpit for an AI agent. Its security model assum
 | Threat | Mitigation |
 |--------|------------|
 | **Cross-site requests (CSRF)** | Cross-origin requests that need a CORS preflight (JSON bodies, `PUT`, `PATCH`, `DELETE`) are allowed only from listed origins. With auth on, the session cookie is `SameSite=Strict`, so browsers do not send it on cross-site requests. |
-| **Cross-site scripting (XSS)** | CSP `script-src 'self' https://s3.tradingview.com` with no inline scripts. Markdown renders without raw HTML, and every place that injects HTML runs it through DOMPurify. KaTeX runs with `trust: false`. |
+| **Cross-site scripting (XSS)** | CSP `script-src 'self' https://s3.tradingview.com` with no inline scripts. Markdown renders without raw HTML, apart from one exception that builds elements itself (see Markdown below), and every place that injects HTML runs it through DOMPurify. KaTeX runs with `trust: false`. |
 | **Clickjacking** | `X-Frame-Options: SAMEORIGIN` and CSP `frame-ancestors 'self'`: only Nerve itself can frame its pages (the PDF viewer does). |
 | **Network sniffing** | Optional HTTPS. `Strict-Transport-Security` when `NODE_ENV=production`. |
 | **Abuse and resource exhaustion** | Per-client rate limits on most API routes, a global request body limit, and a 10,000-entry cap on the rate limit store. |
@@ -43,7 +43,7 @@ Nerve is a **local-first** web cockpit for an AI agent. Its security model assum
 | **Gateway token exfiltration** | Server-side injection never sends the token to the browser (a user can still type it in as the login password or in the connect dialog). The server injects it only for trusted clients and only toward the gateway named in `GATEWAY_URL`, and fetches gateway media for trusted clients only. |
 | **Spoofed client IPs** | The rate limiter uses the TCP socket address and honours `X-Forwarded-For` only from `TRUSTED_PROXIES`. |
 | **MIME sniffing** | `X-Content-Type-Options: nosniff` on every response. |
-| **Active content in served files** | `/api/files` forces SVG downloads; `/api/files/raw` sends SVG under a sandboxing Content-Security-Policy; `/api/chat-media` and `/api/sessions/media` pass only raster images. |
+| **Active content in served files** | `/api/files` forces SVG downloads; `/api/files/raw` sends SVG under a sandboxing Content-Security-Policy; `/api/chat-media` and `/api/sessions/media` pass only raster images; `/api/chat-attachment` sends an uploaded file only as an `attachment` download of unknown type, so uploaded HTML or SVG never renders from Nerve's origin. |
 | **CSP directive injection** | `CSP_CONNECT_EXTRA` is sanitised: semicolons and newlines are stripped, and only `http(s)://` and `ws(s)://` sources are kept. |
 | **Malformed CORS origins** | `ALLOWED_ORIGINS` entries are normalised with `new URL()`. Malformed entries and `null` are ignored. |
 
@@ -291,6 +291,16 @@ The response includes absolute server paths, which the client sends to the agent
 
 ## Gateway media
 
+### `GET /api/chat-attachment`
+
+Downloads a file that came with a chat prompt, read from the Gateway's `media/inbound/` directory on this machine (the Gateway documents no client call that returns such a file).
+
+- Only trusted clients (an authenticated session, or loopback with auth off) are served; others get 403.
+- The reference must be `media://inbound/<id>` with `<id>` one file name. The file must be a regular file whose real path is directly inside the inbound directory; symbolic links, directories and anything outside are answered 404.
+- The response is always `Content-Disposition: attachment` with `Content-Type: application/octet-stream`, `nosniff` and a sandboxing `Content-Security-Policy`, whatever the file is, so an uploaded HTML or SVG file cannot run in Nerve's origin. The download name is cleaned of control characters, quotes and separators.
+- Nothing is served when the Gateway is on another host, unless `NERVE_INBOUND_MEDIA_DIR` names the directory.
+- Client-side size checks against the Gateway's attachment limits are a convenience; the Gateway's own answer decides.
+
 ### `GET /api/chat-media`
 
 Proxies images the gateway hosts for chat replies. Those URLs need the gateway token, which the browser never holds.
@@ -302,7 +312,7 @@ Proxies images the gateway hosts for chat replies. Those URLs need the gateway t
 
 ### `GET /api/sessions/media`
 
-Serves an image that `chat.history` left out of a message. The client sends a session key, a message timestamp and an image index, plus the `artifactId` when current OpenClaw supplied one. With an `artifactId` (form `artifact_transcript_image_<base64url>`, at most 8192 characters), the server downloads the image from the gateway with `artifacts.download`, so no file is read. Without it (older OpenClaw), the server maps the key to a transcript through `SESSIONS_DIR/sessions.json`, so no client path reaches the file system, and a missing `sessions.json` gives 404. Only `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `image/avif` are served, inline and with `nosniff`. Any other recorded type returns 415, and an unreachable gateway returns 502.
+Serves an image that `chat.history` left out of a message. The client sends a session key, a message timestamp and an image index, plus the `artifactId` when current OpenClaw supplied one. With an `artifactId` (form `artifact_transcript_image_<base64url>` or `artifact_managed_image_<id>`, at most 8192 characters), the server downloads the image from the gateway with `artifacts.download`, so no file is read. For managed media the gateway answers with a short-lived URL; the server fetches it only when it is on the gateway's own origin, does not follow redirects, sends no credential with it and takes at most 12 MiB. Without it (older OpenClaw), the server maps the key to a transcript through `SESSIONS_DIR/sessions.json`, so no client path reaches the file system, and a missing `sessions.json` gives 404. Only `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `image/avif` are served, inline and with `nosniff`. Any other recorded type returns 415, and an unreachable gateway returns 502.
 
 ---
 
@@ -414,6 +424,7 @@ Exceeding the global limit returns **413 Request body too large**.
 | `/api/memories` (`date`) | `^[a-zA-Z0-9._-]+$` and no `..` |
 | `/api/workspace/:key` | Fixed key to file map (`soul` to `SOUL.md`, `tools`, `identity`, `user`, `agents`, `heartbeat`, `chatPathLinks` to `CHAT_PATH_LINKS.json`); no user-supplied paths |
 | `/api/chat-media` | One accepted gateway path shape, re-checked after URL parsing |
+| `/api/chat-attachment` | Only `media://inbound/<id>`, where the id is one name (no separators, no leading dot, no query); the file must be a regular file directly inside the Gateway's `media/inbound/` directory after links are resolved, and a link is refused |
 | `/api/sessions/media` | No client path; artifact id checked against the gateway's id shape, or session key to transcript through `sessions.json` |
 
 ---
@@ -452,7 +463,7 @@ The setup wizard sets `.env` and its backups to mode `600`. Keys saved from Sett
 
 | Measure | Details |
 |---------|---------|
-| **Markdown** | Rendered with `react-markdown` without raw HTML |
+| **Markdown** | Rendered with `react-markdown` without raw HTML: an HTML tag in a message is shown as text. The one exception is `remarkDetails`, which reads exactly `<details>`, `<details open>`, `<summary>` and their closing tags and builds a `details` element with a `summary` from them. It copies no attribute (a tag with `onclick`, `style` or any attribute but a bare `open` does not match), re-parses the inside as markdown, and leaves an unclosed disclosure and every other tag as text |
 | **DOMPurify** | Every HTML injection (code highlighting, diffs, file previews, tool call output, streaming text) goes through `sanitizeHtml()`: a tag and attribute allowlist, with `script`, `style`, `iframe`, `object`, `embed`, `form`, `input`, `svg` and `math` forbidden |
 | **CSP** | `script-src 'self' https://s3.tradingview.com` blocks inline scripts and limits external scripts to the TradingView widget |
 | **No eval** | No `eval()`, `new Function()` or direct `innerHTML` assignment |

@@ -1,12 +1,18 @@
 /**
- * Claude Code usage limits — spawns Claude CLI via node-pty, sends `/usage`,
- * and parses the output.
+ * Claude Code usage limits: the fallback for hosts whose Gateway reports no
+ * Claude plan windows. Spawns the Claude CLI via node-pty, sends `/usage`, and
+ * parses the output.
  *
  * The flow:
- *  1. Spawn `claude` in a PTY (needed for its interactive TUI)
- *  2. Wait for the ready prompt (handling workspace trust prompts if shown)
- *  3. Send `/usage` + Enter
- *  4. Parse the ANSI-stripped output for session and weekly usage percentages
+ *  1. Find the CLI (`CLAUDE_BIN`, the usual install folders, then a login shell)
+ *     and check it finished its first-run setup. Neither step starts the CLI,
+ *     so a missing or half-installed CLI fails at once with the reason.
+ *  2. Spawn `claude` in a PTY (needed for its interactive TUI) in Nerve's own
+ *     `claude-usage` folder, never a shared one such as `/tmp`
+ *  3. Wait for the ready prompt (handling the workspace trust prompt for that
+ *     folder, and stopping at once on a first-run or sign-in screen)
+ *  4. Send `/usage` + Enter
+ *  5. Parse the ANSI-stripped output for session and weekly usage percentages
  *
  * Exported {@link getClaudeUsage} returns raw usage data consumed by the
  * `/api/claude-code-limits` route, which normalises reset timestamps.
@@ -14,9 +20,15 @@
  */
 
 import * as nodePty from 'node-pty';
-import { existsSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import {
+  claudeBinOverride,
+  ensureClaudeUsageDir,
+  findClaudeBin,
+  findClaudeBinViaLoginShell,
+  hasCompletedOnboarding,
+} from '../lib/claude-cli.js';
 import { ensureSpawnHelperExecutable } from '../lib/pty-spawn-helper.js';
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -27,11 +39,45 @@ interface RawLimitWindow {
   resets_at: string;
 }
 
+/** Why the CLI gave no limits, so the panel can say more than "unavailable". */
+export type ClaudeUsageFailure =
+  | 'not-installed'
+  | 'first-run'
+  | 'not-signed-in'
+  | 'start-timeout'
+  | 'no-data'
+  | 'spawn-failed';
+
 export interface RawClaudeLimits {
   available: boolean;
   session_limit?: RawLimitWindow | null;
   weekly_limit?: RawLimitWindow | null;
   error?: string;
+  reason?: ClaudeUsageFailure;
+}
+
+const START_TIMEOUT_MS = 10_000;
+
+const FAILURE_MESSAGES: Record<Exclude<ClaudeUsageFailure, 'not-installed' | 'spawn-failed'>, string> = {
+  'first-run': 'Claude Code has not finished its first-run setup. Run claude once as the user that runs Nerve, then check again.',
+  'not-signed-in': 'Claude Code is not signed in. Run claude as the user that runs Nerve and sign in with /login.',
+  'start-timeout': `Claude Code did not reach its prompt within ${START_TIMEOUT_MS / 1000} seconds.`,
+  'no-data': 'Claude Code printed no plan usage. Plan limits need a full Claude login; a setup token or an API key may not show them.',
+};
+
+function failure(reason: Exclude<ClaudeUsageFailure, 'not-installed' | 'spawn-failed'>): RawClaudeLimits {
+  return { available: false, reason, error: FAILURE_MESSAGES[reason] };
+}
+
+function notInstalled(): RawClaudeLimits {
+  const override = claudeBinOverride();
+  return {
+    available: false,
+    reason: 'not-installed',
+    error: override
+      ? `CLAUDE_BIN points to ${override}, which is not an executable file.`
+      : 'Claude Code is not installed for the user that runs Nerve. Install it, or set CLAUDE_BIN to its path.',
+  };
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -56,22 +102,6 @@ export function stripAnsi(s: string): string {
     .replace(/\x1B[^[\]].?/g, '')
     // Carriage returns
     .replace(/\r/g, '');
-}
-
-function resolveClaudeBin(): string {
-  // Check common Claude CLI install locations in priority order.
-  // The server process (especially under systemd/launchd) often has a
-  // minimal PATH that doesn't include these directories.
-  const candidates = [
-    join(homedir(), '.local', 'bin', 'claude'),           // Linux native install
-    join(homedir(), '.claude', 'local', 'claude'),         // macOS native install
-    '/usr/local/bin/claude',                               // Homebrew / manual
-    '/opt/homebrew/bin/claude',                            // Homebrew ARM macOS
-  ];
-  for (const p of candidates) {
-    if (existsSync(p)) return p;
-  }
-  return 'claude'; // fall back to PATH lookup
 }
 
 function sleep(ms: number): Promise<void> {
@@ -126,6 +156,19 @@ function endsWithBarePrompt(clean: string): boolean {
   return /[❯>]\s*$/.test(clean.replace(TRUST_OPTION_CURSOR_RE, ''));
 }
 
+/**
+ * The first-run theme picker. Its `❯` selection cursor looks like the REPL
+ * prompt, so it is checked before the ready prompt, never after.
+ */
+function hasFirstRunScreen(clean: string): boolean {
+  return /choose the text style|let'?s get started|security notes/i.test(clean);
+}
+
+/** The sign-in screen the CLI shows when it has no usable login. */
+function hasLoginScreen(clean: string): boolean {
+  return /select login method|please run \/login|not logged in|invalid api key/i.test(clean);
+}
+
 /** Check if the buffer contains a workspace trust prompt */
 function hasTrustPrompt(clean: string): boolean {
   const lower = clean.toLowerCase();
@@ -177,25 +220,30 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
     ensureSpawnHelperExecutable();
   }
 
-  const claudeBin = resolveClaudeBin();
+  // Looking for the CLI and checking its first-run flag start nothing, so a
+  // missing or never-started CLI is reported before any process exists.
+  let claudeBin = findClaudeBin();
+  if (!claudeBin && !claudeBinOverride()) claudeBin = await findClaudeBinViaLoginShell();
+  if (!claudeBin) return notInstalled();
+  if (!hasCompletedOnboarding()) return failure('first-run');
+
   let pty: nodePty.IPty | null = null;
   let buffer = '';
 
   try {
-    // Ensure ~/.local/bin is in PATH — under systemd the default PATH is
-    // minimal and Claude CLI prints a "not in PATH" warning instead of
-    // starting the interactive REPL.
+    // Under systemd or launchd the default PATH is minimal. The CLI's own folder
+    // and ~/.local/bin go first, and so does the folder of the Node running
+    // Nerve: an npm install of the CLI starts with `#!/usr/bin/env node`.
     const spawnEnv = { ...process.env } as Record<string, string>;
-    const localBin = join(homedir(), '.local', 'bin');
-    if (spawnEnv.PATH && !spawnEnv.PATH.split(':').includes(localBin)) {
-      spawnEnv.PATH = `${localBin}:${spawnEnv.PATH}`;
-    }
+    const extraPath = [dirname(claudeBin), dirname(process.execPath), join(homedir(), '.local', 'bin')];
+    const pathParts = (spawnEnv.PATH ?? '').split(delimiter).filter(Boolean);
+    spawnEnv.PATH = [...extraPath.filter((dir) => !pathParts.includes(dir)), ...pathParts].join(delimiter);
 
     pty = nodePty.spawn(claudeBin, [], {
       name: 'xterm-256color',
       cols: 200,
       rows: 50,
-      cwd: tmpdir(),
+      cwd: ensureClaudeUsageDir(),
       env: spawnEnv,
     });
 
@@ -205,16 +253,22 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
 
     const getBuffer = () => buffer;
 
-    // Step 1: Wait for either a trust prompt (with its menu choices) or the ready prompt (max 15s)
+    // Step 1: Wait for a trust prompt (with its menu choices), the ready prompt, or a
+    // screen that means the CLI cannot be used yet. Those screens come first because
+    // the theme picker's selection cursor looks like the ready prompt.
     const gotInitial = await pollFor(
       getBuffer,
-      (clean) => (hasTrustPrompt(clean) ? hasTrustPromptChoice(clean) : hasReadyPrompt(clean)),
-      15_000,
+      (clean) =>
+        hasFirstRunScreen(clean) ||
+        hasLoginScreen(clean) ||
+        (hasTrustPrompt(clean) ? hasTrustPromptChoice(clean) : hasReadyPrompt(clean)),
+      START_TIMEOUT_MS,
     );
 
-    if (!gotInitial) {
-      return { available: false, error: 'Timeout waiting for Claude to start' };
-    }
+    if (!gotInitial) return failure('start-timeout');
+    const initial = stripAnsi(buffer);
+    if (hasFirstRunScreen(initial)) return failure('first-run');
+    if (hasLoginScreen(initial)) return failure('not-signed-in');
 
     // Step 2: If trust prompt, select "Yes, I trust this folder" and wait for ready prompt
     if (hasTrustPrompt(stripAnsi(buffer))) {
@@ -229,7 +283,7 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
           50,
         );
         if (!gotSelection) {
-          return { available: false, error: 'Timeout waiting for Claude after trust prompt' };
+          return { available: false, reason: 'start-timeout', error: 'Claude Code did not reach its prompt after the trust prompt.' };
         }
       }
       const postTrustOffset = buffer.length;
@@ -257,7 +311,7 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
         15_000,
       );
       if (!gotReady) {
-        return { available: false, error: 'Timeout waiting for Claude after trust prompt' };
+        return { available: false, reason: 'start-timeout', error: 'Claude Code did not reach its prompt after the trust prompt.' };
       }
     }
 
@@ -276,7 +330,7 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
 
     if (!gotUsage) {
       console.error('Claude usage: no usage data found in output. Buffer (stripped):', stripAnsi(buffer).slice(-2000));
-      return { available: false, error: 'No usage data found in Claude output' };
+      return failure('no-data');
     }
 
     // Parse the collected output
@@ -346,6 +400,7 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
     console.error('Error fetching Claude usage via PTY:', error);
     return {
       available: false,
+      reason: 'spawn-failed',
       error: error instanceof Error ? error.message : 'Unknown error',
     };
   } finally {

@@ -5,6 +5,7 @@ import { normalizeUiSoundVolume, setUiSoundVolume as applyUiSoundVolume } from '
 import { type ThemeName, applyTheme, loadStoredTheme } from '@/lib/themes';
 import { type FontName, applyFont, fontNames, DEFAULT_FONT } from '@/lib/fonts';
 import { PERFORMANCE_MODE_STORAGE_KEY, isPerformanceModePreferenceEnabled } from '@/lib/performanceMode';
+import { SYSTEM_RESOURCES_STORAGE_KEY, isSystemResourcesPreferenceEnabled } from '@/lib/systemResourcesPreference';
 
 export type STTProvider = 'local' | 'openai';
 export type STTInputMode = 'browser' | 'local' | 'hybrid';
@@ -57,6 +58,9 @@ interface SettingsContextValue {
   toggleKanbanVisible: () => void;
   performanceMode: boolean;
   togglePerformanceMode: () => void;
+  /** Show the host's CPU, memory and disk in the status bar (off by default). */
+  showSystemResources: boolean;
+  toggleShowSystemResources: () => void;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -183,6 +187,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return saved !== 'false';
   });
   const [performanceMode, setPerformanceMode] = useState(isPerformanceModePreferenceEnabled);
+  const [showSystemResources, setShowSystemResources] = useState(isSystemResourcesPreferenceEnabled);
   const { speak } = useTTS(soundEnabled, ttsProvider, ttsModel || undefined);
   const wakeWordToggleRef = useRef<(() => void) | null>(null);
 
@@ -222,6 +227,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== null && event.key !== PERFORMANCE_MODE_STORAGE_KEY) return;
       setPerformanceMode(isPerformanceModePreferenceEnabled());
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // The status bar readout follows the other tabs the same way
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== SYSTEM_RESOURCES_STORAGE_KEY) return;
+      setShowSystemResources(isSystemResourcesPreferenceEnabled());
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
@@ -422,6 +437,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     setPerformanceMode(next);
   }, [performanceMode]);
 
+  const toggleShowSystemResources = useCallback(() => {
+    const next = !showSystemResources;
+    try {
+      localStorage.setItem(SYSTEM_RESOURCES_STORAGE_KEY, String(next));
+    } catch {
+      // Without storage the choice could not outlive this tab or reach the others, so keep the toggle where it was.
+      return;
+    }
+    setShowSystemResources(next);
+  }, [showSystemResources]);
+
   const value = useMemo<SettingsContextValue>(() => ({
     soundEnabled,
     toggleSound,
@@ -469,6 +495,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     toggleKanbanVisible,
     performanceMode,
     togglePerformanceMode,
+    showSystemResources,
+    toggleShowSystemResources,
   }), [
     soundEnabled, toggleSound, uiSoundVolume, setUiSoundVolume,
     ttsProvider, ttsModel, changeTtsProvider, changeTtsModel, toggleTtsProvider,
@@ -480,7 +508,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     commandPaletteButtonVisible, toggleCommandPaletteButtonVisible,
     theme, setTheme, font, setFont,
     fontSize, setFontSize, editorFontSize, setEditorFontSize, kanbanVisible, toggleKanbanVisible,
-    performanceMode, togglePerformanceMode,
+    performanceMode, togglePerformanceMode, showSystemResources, toggleShowSystemResources,
   ]);
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

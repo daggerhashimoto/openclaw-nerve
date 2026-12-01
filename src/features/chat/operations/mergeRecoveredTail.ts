@@ -1,5 +1,6 @@
 import type { ChatMsg } from '@/features/chat/types';
 import { transcriptRowId } from './loadHistory';
+import { TWIN_WINDOW_MS, normalizePromptText } from './cliImportedPrompt';
 
 function hashString(input: string): number {
   let hash = 0;
@@ -73,6 +74,65 @@ function recordsPrompt(row: ChatMsg, prompt: ChatMsg): boolean {
 function isExactMatch(existingRow: ChatMsg, recoveredRow: ChatMsg): boolean {
   const id = transcriptRowId(recoveredRow);
   return (id !== null && id === transcriptRowId(existingRow)) || recordsPrompt(recoveredRow, existingRow);
+}
+
+const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
+
+/** How far apart a live reply and history's copy of it may be in time (the live final comes stamped when it arrived). */
+const SAME_REPLY_WINDOW_MS = 60_000;
+
+function comparableText(row: ChatMsg): string {
+  return (row.rawText || '').trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Whether `live`, a reply on screen that has no transcript id (a chat final), is the reply
+ * history recorded as `recorded`: the same words close in time, or the same run's last reply.
+ */
+function isLiveCopyOf(live: ChatMsg, recorded: ChatMsg): boolean {
+  if (live.terminalRunId && live.terminalRunId === recorded.terminalRunId) return true;
+  const text = comparableText(live);
+  return text !== '' && text === comparableText(recorded)
+    && Math.abs(live.timestamp.getTime() - recorded.timestamp.getTime()) < SAME_REPLY_WINDOW_MS;
+}
+
+/**
+ * History's copy of each row already on screen, with the images the screen's copy has when history's
+ * has none. A read can answer a message without them (an entry cut down to a placeholder, images the
+ * gateway left out), and a row never loses its images that way. A prompt sent from here and history's
+ * record of it count as one row, so a prompt's local preview carries over to the recorded copy, and so
+ * do a live reply (a chat final has no transcript id) and the reply history recorded for it: each live
+ * row gives its images to one copy only. Carrying them over also makes the two rows look alike to the
+ * matcher (see messageSignature), so a merge sees one row where it would see two.
+ */
+export function keepingShownImages(rows: ChatMsg[], shown: readonly ChatMsg[]): ChatMsg[] {
+  const withImages = shown.filter(hasImages);
+  if (withImages.length === 0) return rows;
+  const byId = new Map<string, ChatMsg>();
+  for (const row of withImages) {
+    const id = transcriptRowId(row);
+    if (id) byId.set(id, row);
+  }
+  const liveReplies = withImages.filter((row) => row.role === 'assistant' && transcriptRowId(row) === null);
+  const claimed = new Set<ChatMsg>();
+  return rows.map((row) => {
+    if (hasImages(row)) return row;
+    const id = transcriptRowId(row);
+    let before = (id ? byId.get(id) : undefined) ?? withImages.find((prompt) => recordsPrompt(row, prompt));
+    if (!before && id && row.role === 'assistant') {
+      // The nearest unclaimed live reply that is this reply
+      before = liveReplies
+        .filter((live) => !claimed.has(live) && isLiveCopyOf(live, row))
+        .sort((a, b) => Math.abs(a.timestamp.getTime() - row.timestamp.getTime()) - Math.abs(b.timestamp.getTime() - row.timestamp.getTime()))[0];
+      if (before) claimed.add(before);
+    }
+    if (!before) return row;
+    return {
+      ...row,
+      ...(before.images?.length ? { images: before.images } : {}),
+      ...(before.extractedImages?.length ? { extractedImages: before.extractedImages } : {}),
+    };
+  });
 }
 
 /** Whether existing[existingIdx] and recovered[recoveredIdx] are the same message. */
@@ -370,8 +430,38 @@ function restoreRowsAfterWindow(merged: ChatMsg[], previous: ChatMsg[], history:
  * than the read's window.
  */
 export function keepUnsentMessages(previous: ChatMsg[], history: ChatMsg[]): ChatMsg[] {
-  const kept = restoreUnsentPrompts(restoreRowsAfterWindow(history, previous, history), previous, 0);
-  return restoreLocalNotices(kept, previous);
+  const rows = keepingShownImages(history, previous);
+  const kept = restoreUnsentPrompts(restoreRowsAfterWindow(rows, previous, rows), previous, 0);
+  return withoutRepeatedPromptCopies(restoreLocalNotices(kept, previous));
+}
+
+/**
+ * Drop the Claude CLI import's copy of a prompt once the transcript also holds the gateway's
+ * row of it. A read that begins between the two rows shows the copy alone (loadHistory keeps
+ * it, marked); another read then brings the gateway row, under another transcript id, so the
+ * merge cannot tell they are one prompt. The gateway's row is a user row with a send key and
+ * the same words, at most a few minutes from the copy; each answers one copy.
+ */
+function withoutRepeatedPromptCopies(rows: ChatMsg[]): ChatMsg[] {
+  if (!rows.some((row) => row.importedPromptCopy)) return rows;
+  const claimed = new Set<ChatMsg>();
+  const dropped = new Set<ChatMsg>();
+  for (const copy of rows) {
+    if (!copy.importedPromptCopy) continue;
+    const words = normalizePromptText(copy.rawText || '');
+    const twin = rows.find((row) => (
+      row.role === 'user'
+      && !row.importedPromptCopy
+      && Boolean(row.idempotencyKey)
+      && !claimed.has(row)
+      && Math.abs(row.timestamp.getTime() - copy.timestamp.getTime()) <= TWIN_WINDOW_MS
+      && normalizePromptText(row.rawText || '') === words
+    ));
+    if (!twin) continue;
+    claimed.add(twin);
+    dropped.add(copy);
+  }
+  return dropped.size === 0 ? rows : rows.filter((row) => !dropped.has(row));
 }
 
 /**
@@ -399,12 +489,13 @@ function restoreLocalNotices(merged: ChatMsg[], previous: readonly ChatMsg[]): C
  * unaffected prefix messages.
  */
 export function mergeRecoveredTail(existing: ChatMsg[], recovered: ChatMsg[]): ChatMsg[] {
-  return restoreLocalNotices(mergeTail(existing, recovered), existing);
+  return withoutRepeatedPromptCopies(restoreLocalNotices(mergeTail(existing, recovered), existing));
 }
 
-function mergeTail(existing: ChatMsg[], recovered: ChatMsg[]): ChatMsg[] {
-  if (recovered.length === 0) return existing;
-  if (existing.length === 0) return recovered;
+function mergeTail(existing: ChatMsg[], recoveredRows: ChatMsg[]): ChatMsg[] {
+  if (recoveredRows.length === 0) return existing;
+  if (existing.length === 0) return recoveredRows;
+  const recovered = keepingShownImages(recoveredRows, existing);
 
   const same = createRowMatcher(existing, recovered);
 
@@ -439,4 +530,34 @@ function mergeTail(existing: ChatMsg[], recovered: ChatMsg[]): ChatMsg[] {
   // sent yet carry over; any other local row could be a copy of a recovered row
   // that no longer matches, so keeping it could show it twice.
   return restoreUnsentPrompts(recovered, existing, 0);
+}
+
+/**
+ * The recovered rows without the replies the run's stream bubble is already showing:
+ * `streamed` is the text streamed so far. Rows that hold more than text always stay: thinking,
+ * tool rows, what the agent delivered (a post, an image) and anything with an image, which a
+ * text comparison cannot vouch for.
+ */
+export function withoutStreamedReplies(recovered: ChatMsg[], existing: readonly ChatMsg[], streamed: string): ChatMsg[] {
+  return recovered.filter((msg) => {
+    // Always keep non-assistant messages (user, system, etc.)
+    if (msg.role !== 'assistant') return true;
+    // Always keep thinking blocks
+    if (msg.isThinking) return true;
+    // Always keep tool groups / intermediate tool messages, deliveries and images
+    if (msg.toolGroup || msg.intermediate || msg.delivered || hasImages(msg)) return true;
+    const text = (msg.rawText || '').trim();
+    // A reply already in the transcript is not a duplicate of the stream
+    // bubble: the merge replaces the same row, while dropping it would
+    // remove it from the screen.
+    if (text && existing.some((row) => row.role === 'assistant'
+      && (row.rawText || '').trim() === text)) return true;
+    // Drop assistant text that duplicates the active stream buffer.
+    // Require minimum length to avoid suppressing short legitimate messages
+    // like "Yes." or "Done" that could be common substrings.
+    if (text.length >= 20 && streamed.includes(text)) return false;
+    // For short texts, require exact match with the buffer (normalized).
+    if (text && text.length < 20 && streamed.trim() === text) return false;
+    return true;
+  });
 }

@@ -11,6 +11,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Authentication](#authentication)
 - [Health](#health)
 - [Server info](#server-info)
+- [System resources](#system-resources)
 - [Version](#version)
 - [Connect defaults](#connect-defaults)
 - [Events (SSE)](#events-sse)
@@ -170,6 +171,78 @@ Returns server time, gateway process start time, timezone, agent name and the de
 | `timezone` | `string` | IANA timezone of the server |
 | `agentName` | `string` | Configured agent display name |
 | `defaultAgentWorkspaceRoot` | `string \| null` | `agents.defaults.workspace` from the active OpenClaw config, resolved to an absolute path. `null` when it is not set. |
+
+---
+
+## System resources
+
+### `GET /api/system/resources`
+
+The host Nerve runs on: CPU, memory, disks, network, processes and temperatures, plus about 15 minutes of history for the Host section's sparklines. It serves the signed-in operator's browser (Settings > Connection > Host, and the optional status bar readout) and nothing else: it needs the session cookie when `NERVE_AUTH=true`, and a calls token for `/api/calls` does not open it. No agent tool reads it. Like every other route, it is open to any local caller when `NERVE_AUTH=false`.
+
+One sampler serves every caller. It starts on the first request, samples every 2 seconds while somebody keeps asking, and stops 30 seconds after the last request, so Nerve does nothing for this while nobody looks. CPU and the rates come from the change between two samples over the time that really passed. The first request after a start waits up to about a second for the first change, so it already carries percentages.
+
+Linux reads `/proc` and `/sys`; macOS runs `vm_stat`, `sysctl`, `df`, `netstat`, `ioreg` and `ps`, which cost real CPU, so on a Mac the status bar view starts only `vm_stat` and `df`, and the process table and disk rates refresh every 10 seconds. Any other platform gets CPU, load and plain memory from Node's `os` module. A field the platform cannot provide is `null` (or left out of a list), never an error.
+
+**Rate limit:** 150/min, room for several tabs polling every couple of seconds
+
+**Query parameters:**
+
+| Parameter | Description |
+|-----------|-------------|
+| `view=summary` | Return only `{ sampledAt, cpuPercent, memoryPercent, disk }`, and leave the process table unread. The status bar readout uses this. `disk` is `{ mount, percent }` for the root filesystem, or the Data volume on a Mac |
+| `since` | Epoch ms of the newest history point the caller already has. `history` then holds only newer points |
+
+**Response (full view, trimmed):**
+
+```json
+{
+  "platform": "linux",
+  "sampledAt": 1796052043059,
+  "intervalMs": 2000,
+  "historyWindowMs": 900000,
+  "cpu": { "percent": 23.4, "perCore": [20.1, 26.7], "cores": 2, "model": "Intel Core Processor", "load": [0.24, 0.23, 0.26], "iowait": 0.4, "steal": 0.1 },
+  "memory": {
+    "totalBytes": 12238282752, "usedBytes": 4338503680, "availableBytes": 7899779072, "usedPercent": 35.4,
+    "cachedBytes": 3466399744, "wiredBytes": null, "compressedBytes": null,
+    "swap": { "totalBytes": 8589930496, "usedBytes": 896460800, "usedPercent": 10.4 },
+    "tmpfs": [{ "mount": "/tmp", "fsType": "tmpfs", "totalBytes": 6119141376, "usedBytes": 160489472, "availableBytes": 5958651904, "usedPercent": 2.6, "inodesTotal": 1048576, "inodesUsed": 12149, "inodesPercent": 1.2 }],
+    "oomKills": 2
+  },
+  "disks": {
+    "mounts": [{ "mount": "/", "fsType": "ext4", "totalBytes": 102915489792, "usedBytes": 51156316160, "availableBytes": 51742396416, "usedPercent": 49.7, "inodesTotal": 12418560, "inodesUsed": 990764, "inodesPercent": 8.0 }],
+    "readBytesPerSec": 0, "writeBytesPerSec": 18432
+  },
+  "network": { "interfaces": [{ "name": "ens3", "rxBytesPerSec": 1024, "txBytesPerSec": 2048 }] },
+  "processes": {
+    "nerve": { "pid": 1234, "name": "node", "cpuPercent": 1.2, "memoryBytes": 94371840 },
+    "gateway": { "pid": 987, "name": "openclaw-gatewa", "cpuPercent": 0.4, "memoryBytes": 412000000 },
+    "topCpu": [{ "pid": 4321, "name": "node", "cpuPercent": 85.3, "memoryBytes": 120000000 }],
+    "topMemory": [{ "pid": 555, "name": "chrome", "cpuPercent": 3.1, "memoryBytes": 900000000 }]
+  },
+  "host": { "hostname": "box", "os": "Ubuntu 26.04 LTS", "kernel": "Linux 7.0.0-28-generic", "uptimeSeconds": 4772802, "nodeVersion": "v22.22.3", "temperatures": null },
+  "history": [{ "t": 1796052043059, "cpu": 23.4, "mem": 35.4, "rx": 1024, "tx": 2048 }]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `cpu.percent` | Busy share of all CPUs since the previous sample: everything except idle and iowait, steal included (the reading `htop` gives). `null` until two samples exist |
+| `cpu.iowait`, `cpu.steal` | Percent of CPU time waiting on disk and taken by the hypervisor. Linux only, `null` elsewhere |
+| `memory.usedBytes` | Linux: `MemTotal - MemAvailable`, which is what `free` calls used. macOS: app memory plus wired plus compressed, as Activity Monitor counts it (`top`'s PhysMem also counts cached files as used) |
+| `memory.cachedBytes` | Buffers plus page cache (Linux) or file-backed pages (macOS) |
+| `memory.wiredBytes`, `memory.compressedBytes` | macOS only, so the figures reconcile with `top` |
+| `memory.swap.usedPercent` | `null` on macOS, where swap grows on demand |
+| `memory.tmpfs` | RAM-backed mounts (`/tmp`, `/dev/shm`) of at least 64 MiB, largest first. Their files are held in memory. Linux only |
+| `memory.oomKills` | Processes the kernel's OOM killer has ended since boot. Linux only |
+| `disks.mounts` | Real filesystems with `df`'s numbers. `usedPercent` is `used / (used + available)`, df's Capacity. Pseudo filesystems, snap images, repeats of one device and (on a Mac) the APFS helper volumes are left out |
+| `disks.readBytesPerSec`, `writeBytesPerSec` | Summed over whole disks |
+| `network.interfaces` | Up to 6 interfaces that have carried traffic, busiest first. Loopback and container plumbing are left out |
+| `processes` | Present for the full view only. Names and PIDs: never a command line, an argument or an environment. `cpuPercent` is percent of one core as `top` shows it, so it can pass 100. Nerve's own row is named `Nerve`. `gateway` (named `OpenClaw gateway`) is the process listening on the port of the gateway URL when that URL is this machine (found by its socket in `/proc` on Linux, by `lsof` on macOS), or else a process named `openclaw-gateway`; it is `null` when the gateway runs elsewhere. A Node process whose name is only `MainThread` is listed by its program's file name, `node`, never its path |
+| `host.temperatures` | Linux `thermal_zone*` and `hwmon` sensors, up to 6; `null` when there are none (most VPSes) and on macOS |
+| `history` | Up to `historyWindowMs` of points, one per sample: `cpu` and `mem` in percent, `rx` and `tx` in bytes per second summed over interfaces. A gap in `t` means nobody was reading |
+
+The client colours a figure with the operator colour from 85% and red from 95%, with the state in words beside it. Nothing alerts or notifies.
 
 ---
 
@@ -888,54 +961,83 @@ Custom phrase overrides are stored in `~/.nerve/voice-phrases.json` (created on 
 
 ### `GET /api/tokens`
 
-Returns token usage and cost, aggregated per provider from session transcript files, plus persistent cumulative totals.
+Returns token usage and OpenClaw's cost estimate for one date range, per provider. The numbers come from the Gateway's `sessions.usage` over the persistent Gateway connection, so they cover every agent and need no local files; Nerve and the Gateway can run on different hosts.
 
 **Rate limit:** General (60/min)
+
+**Query parameters:**
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `range` | `30d` | `today`, `7d` or `30d`. Each ends today and counts days inclusive, so `30d` on Nov 30 is Nov 1 to Nov 30. Anything else returns 400 |
+| `tz` | the server's zone | An IANA time zone such as `Europe/Vienna`, used to decide where days start and end. An unknown zone falls back to the default |
 
 **Response:**
 
 ```json
 {
-  "totalCost": 1.2345,
-  "totalInput": 500000,
-  "totalOutput": 120000,
-  "totalMessages": 85,
+  "source": "gateway",
+  "range": "30d",
+  "startDate": "2026-11-01",
+  "endDate": "2026-11-30",
+  "totalCost": 0.96,
+  "subscriptionEstimate": 293.21,
+  "totalInput": 27842056,
+  "totalOutput": 6195421,
+  "totalCacheRead": 1195102236,
+  "totalMessages": 7936,
+  "totalErrors": 176,
   "entries": [
     {
-      "source": "anthropic",
-      "cost": 0.9812,
-      "messageCount": 60,
-      "inputTokens": 400000,
-      "outputTokens": 100000,
-      "cacheReadTokens": 250000,
-      "errorCount": 2
+      "source": "claude-cli",
+      "cost": 287.17,
+      "billing": "subscription",
+      "messageCount": 479,
+      "inputTokens": 5232,
+      "outputTokens": 3621583,
+      "cacheReadTokens": 358375339,
+      "cacheWriteTokens": 20831728,
+      "totalTokens": 382833882,
+      "missingCostEntries": 4
     }
   ],
-  "persistent": {
-    "totalInput": 1500000,
-    "totalOutput": 400000,
-    "totalCost": 5.6789,
-    "lastUpdated": "2025-02-15T10:00:00.000Z"
-  },
-  "updatedAt": 1708100000000
+  "incomplete": false,
+  "cacheStatus": "fresh",
+  "missingCostEntries": 0,
+  "updatedAt": 1796050488643
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `totalCost`, `totalInput`, `totalOutput`, `totalMessages` | `number` | Totals across all providers. `totalCost` is rounded to 4 decimals |
-| `entries` | `object[]` | One entry per provider (`source`), sorted by cost, highest first. `cost` is rounded to 4 decimals. `errorCount` counts transcript error records for that provider |
-| `persistent` | `object` | High-water mark of input tokens, output tokens and cost. Values only ever increase, so they survive session compaction. `lastUpdated` is an ISO timestamp |
+| `source` | `"gateway" \| "files"` | `files` only for a Gateway without `sessions.usage`; see below |
+| `range`, `startDate`, `endDate` | `string` | The range answered and its first and last day. `files` answers with `range: "all"` and no dates |
+| `totalCost` | `number` | OpenClaw's estimate of the spend **billed per token**, in dollars. Providers on a plan are left out |
+| `subscriptionEstimate` | `number` | What the providers on a plan would have cost at API prices. Not billed, and not in `totalCost` |
+| `totalInput`, `totalOutput`, `totalCacheRead`, `totalMessages` | `number` | Totals across all listed providers |
+| `totalErrors` | `number` | Errors across the whole fleet. The Gateway keeps no per-provider error count, so entries carry no `errorCount` (the `files` source does) |
+| `entries` | `object[]` | One entry per provider (`source`), highest cost first. `OpenClaw`'s own delivery notes are left out |
+| `entries[].billing` | `"per-token" \| "subscription"` | See the rule below |
+| `entries[].missingCostEntries` | `number` | Messages OpenClaw had no price for; they count as $0 |
+| `incomplete` | `boolean` | The totals may be short: OpenClaw's usage cache is not `fresh`, or providers billed per token have unpriced messages |
+| `cacheStatus` | `string` | OpenClaw's cache state: `fresh`, `refreshing`, `partial` or `stale` |
+| `missingCostEntries` | `number` | Unpriced messages among the providers billed per token |
+| `error`, `stale` | `string`, `boolean` | Present when the Gateway could not answer. With `stale: true` the numbers are the last good ones; otherwise the entries are empty. The status stays 200 |
 | `updatedAt` | `number` | Time of the response, epoch ms |
 
-How the numbers are built:
+**Per token or on a plan.** OpenClaw does not say how a credential is billed, so Nerve decides per provider, in one place (`billingFor` in `server/lib/gateway-usage.ts`), following OpenClaw's own convention of showing tokens only for plans:
 
-- Nerve reads every `*.jsonl` transcript in `SESSIONS_DIR` (default `~/.openclaw/agents/main/sessions`). When the path has the form `.../agents/<id>/sessions`, it also scans the `sessions` folder of every other agent under `.../agents/`.
-- A line counts when it is a `message` record with `usage` data and a provider other than `openclaw`. `error` records only add to the provider's `errorCount`. Malformed lines and unreadable files are skipped.
-- The persistent totals are stored in `USAGE_FILE` (default `~/.openclaw/token-usage.json`). The file is rewritten on every request, so `lastUpdated` always shows the time of the latest request.
-- The transcript scan is cached for 60 seconds to avoid repeated filesystem scans.
+- A provider id ending in `-cli` (`claude-cli`, ...) is a CLI runtime that reuses a subscription: `subscription`.
+- A provider that `usage.status` reports with a plan and at least one quota window (for example OpenAI with ChatGPT Plus) has a plan credential: `subscription`. `openai-codex` and `codex` count as `openai`. A provider with both a plan and an API key is treated as a plan, as OpenClaw's composer does.
+- Everything else is `per-token`.
 
-**Errors:** an unexpected failure (for example, the usage file cannot be written) returns 500 with JSON `{ "error": "Internal server error" }`.
+If `usage.status` fails, only the first rule applies until it answers again.
+
+**Older Gateways.** When the Gateway answers `unknown method` for `sessions.usage`, Nerve scans the `*.jsonl` transcripts in `SESSIONS_DIR` (and the `sessions` folder of every other agent beside it) as before. That layout is no longer written by current OpenClaw releases, and the scan has no date range. Any other failure is reported in `error` instead of reading as $0.
+
+Results are cached per range and time zone for 60 seconds, and for 30 seconds while the cache is not `fresh`.
+
+**Errors:** an invalid `range` returns 400 with `{ "error": "Invalid range. Use today, 7d or 30d." }`.
 
 ---
 
@@ -1425,7 +1527,7 @@ If the transcript cannot be found, the endpoint returns 200 with `{ "ok": true, 
 
 ### `GET /api/sessions/media`
 
-Returns an image that chat history left out of a message. On current OpenClaw, `chat.history` puts an `artifactId` on each omitted image, and the server downloads the image from the gateway with `artifacts.download`. Without an `artifactId` (older OpenClaw), the server looks the session up in the main agent's `sessions.json`, opens its transcript, and returns the image block at the given index of the message with the given timestamp.
+Returns an image that chat history left out of a message. On current OpenClaw, `chat.history` puts an `artifactId` on each omitted image, and the server downloads the image from the gateway with `artifacts.download`. The gateway answers with the bytes (an image held in the transcript) or with a short-lived URL on its own origin (managed media), which the server then fetches without any gateway credential, accepting only images up to 12 MiB. Without an `artifactId` (older OpenClaw), the server looks the session up in the main agent's `sessions.json`, opens its transcript, and returns the image block at the given index of the message with the given timestamp.
 
 **Rate limit:** General (60/min)
 
@@ -1436,7 +1538,7 @@ Returns an image that chat history left out of a message. On current OpenClaw, `
 | `sessionKey` | `string` | Yes | Session key. Without `artifactId`, it must be present in `sessions.json` |
 | `timestamp` | `number` | Yes | `timestamp` of the transcript message |
 | `imageIndex` | `integer` | No | Zero-based index among the message's image blocks. Default `0` |
-| `artifactId` | `string` | No | The gateway's id for an omitted image: `artifact_transcript_image_` followed by base64url characters, at most 8192 characters. When present, the image is downloaded from the gateway and `sessions.json` is not read |
+| `artifactId` | `string` | No | The gateway's id for an omitted image: `artifact_transcript_image_` or `artifact_managed_image_` followed by base64url characters (a managed id ends in a UUID), at most 8192 characters. When present, the image is downloaded from the gateway and `sessions.json` is not read |
 
 **Response:** the raw image bytes, with `Content-Type` set to the recorded MIME type (lower-cased, parameters removed), `X-Content-Type-Options: nosniff`, `Content-Disposition: inline; filename="message-<timestamp>-image-<index>.<ext>"`. Only `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `image/avif` are served. The handler sets `Cache-Control: private, no-cache`; the API cache middleware preserves a route's non-public cache header, so clients receive that value and must revalidate protected media.
 
@@ -2581,7 +2683,7 @@ Checks run in this order: path shape (400), gateway token (503), trusted client 
 
 ## Uploads
 
-These routes support chat attachments. The client reads the upload policy from `GET /api/upload-config`, and can ask `POST /api/upload-reference/resolve` to turn a workspace file, or an uploaded file, into a canonical file reference.
+These routes support chat attachments. The client reads the upload policy from `GET /api/upload-config`, and can ask `POST /api/upload-reference/resolve` to turn a workspace file, or an uploaded file, into a canonical file reference. That reference path is for images and for a Gateway that advertises no attachment limits: with limits, a non-image file is sent to the Gateway in `chat.send` and never reaches these routes. `GET /api/chat-attachment` downloads a file that came with a prompt.
 
 ### `GET /api/upload-config`
 
@@ -2605,7 +2707,7 @@ Returns the attachment policy: which upload modes are on and the limits for inli
 | `twoModeEnabled` | `boolean` | `false` | `NERVE_UPLOAD_TWO_MODE_ENABLED` | Lets the file picker accept any file type instead of images only |
 | `inlineEnabled` | `boolean` | `true` | `NERVE_UPLOAD_INLINE_ENABLED` | Browser file uploads are enabled |
 | `fileReferenceEnabled` | `boolean` | `false` | `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | Attachments can be sent as workspace file references. Also enables attaching by path and "Add to chat" in the file browser, and lets the file picker accept any file type |
-| `inlineAttachmentMaxMb` | `number` | `4` | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | Size cap in MB for browser upload attachments that are not images |
+| `inlineAttachmentMaxMb` | `number` | `4` | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | Size cap in MB for browser upload attachments that are not images. Used only with a Gateway that advertises no attachment limits; otherwise the Gateway's limits apply |
 
 Boolean variables accept `1`, `true`, `yes`, `on`, `0`, `false`, `no` and `off` (case-insensitive, trimmed). Any other value, or an unset variable, gives the default. Number variables must be finite and greater than 0 (fractions are allowed); otherwise the default is used.
 
@@ -2686,13 +2788,42 @@ The date is UTC. The upload directory can be moved with `NERVE_UPLOAD_STAGING_TE
 | 403 | `Resolved attachment path is outside the workspace root.` | The real path is outside the workspace root, or the staging directory is outside it |
 | 500 | The error message, or `Failed to resolve canonical upload reference` | Any other failure, including a request that is neither JSON nor form data (message from the runtime, for example `Content-Type was not one of "multipart/form-data" or "application/x-www-form-urlencoded".`) |
 
+### `GET /api/chat-attachment/status`
+
+Says whether `GET /api/chat-attachment` can serve files from this server, so the chat shows a download link only where it leads somewhere.
+
+**Rate limit:** General (60/min)
+
+**Response:** `{ "available": true }`. It is `true` when `NERVE_INBOUND_MEDIA_DIR` is set and is a directory, or when `GATEWAY_URL` points at this machine (`localhost`, `127.x.x.x`, `::1`) and the Gateway's `media/inbound/` directory exists. Otherwise `false`.
+
+### `GET /api/chat-attachment`
+
+Downloads a file that came with a chat prompt. A prompt sent with files (`chat.send` attachments) is recorded with `media://inbound/<id>` references; the Gateway documents no client call that returns their bytes, so Nerve reads the file from the Gateway's media store itself.
+
+**Rate limit:** General (60/min)
+
+| Query parameter | Required | Description |
+|-----------------|----------|-------------|
+| `ref` | Yes | The reference: `media://inbound/<id>`, where `<id>` is one file name (no `/`, `\`, leading dot, query or fragment) |
+| `name` | No | File name for the download. Control characters, quotes, `/` and `\` are removed. Defaults to the stored name without the id the Gateway adds |
+
+The response is always a download: `Content-Type: application/octet-stream`, `Content-Disposition: attachment` (with an ASCII `filename` and a UTF-8 `filename*`), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`. An uploaded HTML or SVG file is never rendered from Nerve's origin.
+
+**Errors:** all bodies are `{ "ok": false, "error": "<message>" }`.
+
+| Status | Condition |
+|--------|-----------|
+| 400 | `ref` is missing or not an inbound media reference |
+| 403 | The client is not trusted (auth is off and the request is not from loopback) |
+| 404 | Downloads are not available from this server, or the file is not in the media directory, or it is a link or a directory |
+
 ---
 
 ## Codex limits
 
 ### `GET /api/codex-limits`
 
-Returns OpenAI Codex rate limit information. Tries the ChatGPT usage API first (needs the access token in `~/.codex/auth.json`), then falls back to the newest local Codex session files (`~/.codex/sessions/**/*.jsonl`, latest 10 files). Results are cached for 5 minutes (30 seconds after an unavailable result).
+Returns the OpenAI plan limits (the ChatGPT or Codex windows). It reads the Gateway's `usage.status` first, which works on any host the Gateway can reach. Only when the Gateway reports no OpenAI windows does it use the local Codex CLI: the ChatGPT usage API (needs the access token in `~/.codex/auth.json`), then the newest local Codex session files (`~/.codex/sessions/**/*.jsonl`, latest 10 files). The Gateway answer is cached for 1 minute; the local fallback for 5 minutes (30 seconds after an unavailable result).
 
 **Rate limit:** None
 
@@ -2701,38 +2832,38 @@ Returns OpenAI Codex rate limit information. Tries the ChatGPT usage API first (
 ```json
 {
   "available": true,
-  "source": "api",
+  "source": "gateway",
+  "plan_type": "plus",
+  "windows": [
+    { "label": "5h", "used_percent": 20, "left_percent": 80, "resets_at_epoch": 1796068478000 },
+    { "label": "Week", "used_percent": 3, "left_percent": 97, "resets_at_epoch": 1796593022000 }
+  ],
   "five_hour_limit": {
-    "used_percent": 45.2,
-    "left_percent": 54.8,
-    "resets_at": 1708110000,
+    "used_percent": 20,
+    "left_percent": 80,
+    "resets_at": 1796068478,
     "resets_at_formatted": "14:00"
   },
   "weekly_limit": {
-    "used_percent": 12.0,
-    "left_percent": 88.0,
-    "resets_at": 1708300000,
-    "resets_at_formatted": "Feb 17, 14:00"
-  },
-  "credits": {
-    "has_credits": true,
-    "unlimited": false,
-    "balance": 50.0
-  },
-  "plan_type": "pro"
+    "used_percent": 3,
+    "left_percent": 97,
+    "resets_at": 1796593022,
+    "resets_at_formatted": "Dec 07, 14:00"
+  }
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `available` | `boolean` | `false` when no data source worked |
-| `source` | `"api" \| "local"` | Where the numbers came from |
-| `*_limit.resets_at` | `number \| null` | Reset time in epoch **seconds** |
-| `*_limit.resets_at_formatted` | `string \| null` | 24-hour time on the server, with day and month for the weekly window |
-| `credits.balance` | `number \| null` | Credit balance, when reported |
+| `available` | `boolean` | `false` when no source worked |
+| `source` | `"gateway" \| "api" \| "local"` | Where the numbers came from |
+| `windows` | `object[]` | Every window in one shape for all sources: the source's `label` (`5h`, `Week`, or a model name), `used_percent`, `left_percent` and `resets_at_epoch` (epoch **milliseconds**, or `null`) |
+| `five_hour_limit`, `weekly_limit` | `object` | The two main windows in the older shape. `resets_at` is epoch **seconds** and `resets_at_formatted` a 24-hour time on the server, with day and month for the weekly window |
+| `credits.balance` | `number \| null` | Credit balance, when reported (the `api` source) |
 | `plan_type` | `string \| null` | Plan name, when reported |
+| `reason` | `"no-source" \| "error"` | When `available` is `false`: `no-source` means nothing on this host could report plan limits (the panel hides the section); `error` means a source failed and `error` says why |
 
-When nothing is found the response is `{ "available": false, "error": "No Codex data found" }` with status 200. An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Codex limits" }`.
+When nothing is found the response is `{ "available": false, "reason": "no-source", "error": "No Codex data found" }` with status 200. When the Gateway itself failed, `reason` is `error` and `error` carries its message. An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Codex limits" }`. The Gateway's account email is never forwarded.
 
 ---
 
@@ -2740,7 +2871,14 @@ When nothing is found the response is `{ "available": false, "error": "No Codex 
 
 ### `GET /api/claude-code-limits`
 
-Returns Claude Code usage limits by running the Claude CLI in a pseudo-terminal and parsing its `/usage` output. The CLI prints reset times in UTC as text; Nerve converts them to epoch milliseconds. Results are cached for 5 minutes (30 seconds after an unavailable result).
+Returns the Claude plan limits. It reads the Gateway's `usage.status` first (a Claude plan credential in OpenClaw reports its session and weekly windows there). Only when the Gateway reports no Claude windows does it fall back to the Claude CLI, which Nerve runs in a pseudo-terminal to read its `/usage` screen; the CLI prints reset times in UTC as text and Nerve converts them to epoch milliseconds. The Gateway answer is cached for 1 minute; the CLI result for 5 minutes.
+
+The CLI fallback never starts a CLI that cannot answer, and fails at once with the reason:
+
+- It finds `claude` through `CLAUDE_BIN`, the usual install folders, `PATH`, npm, pnpm, Volta, Bun, Yarn, nvm, fnm, asdf and mise, and finally the user's login shell. Not found is `reason: "no-source"`, not an error.
+- It checks that the CLI finished its first-run setup (`hasCompletedOnboarding` in `~/.claude.json`) before spawning anything, because a first start writes onboarding state into `~/.claude`.
+- It runs in `${NERVE_DATA_DIR:-~/.nerve}/claude-usage` (owner only), never in `/tmp`. If the CLI asks to trust that folder, Nerve accepts for that folder only.
+- A first-run or sign-in screen on the CLI ends the check at once, and so does a CLI that shows no plan usage (a setup token or an API key may not have any).
 
 **Rate limit:** None
 
@@ -2749,30 +2887,39 @@ Returns Claude Code usage limits by running the Claude CLI in a pseudo-terminal 
 ```json
 {
   "available": true,
+  "source": "gateway",
+  "plan": "Max (20x)",
+  "windows": [
+    { "label": "5h", "used_percent": 41, "left_percent": 59, "resets_at_epoch": 1796068478000 },
+    { "label": "Week", "used_percent": 12, "left_percent": 88, "resets_at_epoch": 1796593022000 }
+  ],
   "session_limit": {
-    "used_percent": 30.0,
-    "left_percent": 70.0,
-    "resets_at_epoch": 1708110000000,
-    "resets_at_raw": "7:59pm (UTC)"
+    "used_percent": 41,
+    "left_percent": 59,
+    "resets_at_epoch": 1796068478000,
+    "resets_at_raw": "2026-11-30T19:34:38.000Z"
   },
   "weekly_limit": {
-    "used_percent": 8.5,
-    "left_percent": 91.5,
-    "resets_at_epoch": 1708300000000,
-    "resets_at_raw": "Feb 18, 6:59pm"
+    "used_percent": 12,
+    "left_percent": 88,
+    "resets_at_epoch": 1796593022000,
+    "resets_at_raw": "2026-12-06T21:17:02.000Z"
   }
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `available` | `boolean` | `false` when the CLI is missing or its output could not be read |
-| `session_limit`, `weekly_limit` | `object` | Present when the CLI reported that window |
-| `*.resets_at_epoch` | `number \| null` | Reset time in epoch milliseconds, `null` if the text could not be parsed |
-| `*.resets_at_raw` | `string` | The reset text as the CLI printed it |
-| `error` | `string` | Present when `available` is `false` |
+| `available` | `boolean` | `false` when no source gave limits |
+| `source` | `"gateway" \| "claude-cli"` | Where the numbers came from |
+| `plan` | `string \| null` | Plan name from the Gateway, such as `Max (20x)` |
+| `windows` | `object[]` | Every window in one shape for all sources: the source's `label` (`5h`, `Week`, or a model name), `used_percent`, `left_percent` and `resets_at_epoch` (epoch ms, or `null`) |
+| `session_limit`, `weekly_limit` | `object` | The two main windows in the older shape. `resets_at_raw` is the reset text as the CLI printed it (an ISO time from the Gateway) |
+| `error` | `string` | When `available` is `false`, why |
+| `reason` | `"no-source" \| "error"` | `no-source`: the CLI is not installed and the Gateway has no Claude plan, so the panel hides the section. `error`: a source failed and `error` says why |
+| `failure` | `string` | The CLI's failure as a code: `not-installed`, `first-run`, `not-signed-in`, `start-timeout`, `no-data` or `spawn-failed` |
 
-An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Claude Code limits" }`.
+An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Claude Code limits" }`. The Gateway's account email is never forwarded.
 
 ---
 

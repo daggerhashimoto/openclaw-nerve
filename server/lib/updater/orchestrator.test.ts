@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Reporter, ServiceManager } from './types.js';
 
 const mocks = vi.hoisted(() => ({
+  refreshBundledSkills: vi.fn(),
   rollback: vi.fn(),
   detectServiceManager: vi.fn(),
   checkHealth: vi.fn(),
@@ -29,7 +30,11 @@ vi.mock('./release-resolver.js', () => ({
 vi.mock('./snapshot.js', () => ({
   createSnapshot: vi.fn(() => ({ ref: 'abcdef1234567890', version: '1.0.0' })),
 }));
-vi.mock('./installer.js', () => ({ gitFetchAndCheckout: vi.fn(), buildProject: vi.fn() }));
+vi.mock('./installer.js', () => ({
+  gitFetchAndCheckout: vi.fn(),
+  buildProject: vi.fn(),
+  refreshBundledSkills: mocks.refreshBundledSkills,
+}));
 vi.mock('./service-manager.js', () => ({ detectServiceManager: mocks.detectServiceManager }));
 vi.mock('./health.js', () => ({
   checkHealth: mocks.checkHealth,
@@ -80,6 +85,7 @@ const options = {
 describe('orchestrate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.refreshBundledSkills.mockReturnValue({ ok: true });
     mocks.rollback.mockResolvedValue({ success: true, snapshot: { version: '1.0.0' } });
     mocks.checkHealth.mockResolvedValue({ healthy: true, versionMatch: true, reportedVersion: '1.1.0' });
   });
@@ -126,5 +132,68 @@ describe('orchestrate', () => {
     const code = await orchestrate(options, makeReporter());
 
     expect(code).toBe(EXIT_CODES.ROLLBACK);
+  });
+
+  describe('bundled agent skills', () => {
+    it('refreshes them after a healthy restart, as the last stage', async () => {
+      mocks.detectServiceManager.mockReturnValue(makeServiceManager());
+      vi.useFakeTimers();
+      try {
+        const reporter = makeReporter();
+        const pending = orchestrate(options, reporter);
+        await vi.runAllTimersAsync();
+        const code = await pending;
+
+        expect(code).toBe(EXIT_CODES.SUCCESS);
+        expect(mocks.refreshBundledSkills).toHaveBeenCalledWith(options.cwd);
+        expect(reporter.ok).toHaveBeenCalledWith('Bundled agent skills refreshed');
+        const stages = vi.mocked(reporter.stage).mock.calls;
+        expect(stages.at(-1)?.slice(0, 1)).toEqual(['Agent skills']);
+        // Every stage counts toward the same total, the skills stage included.
+        expect(new Set(stages.map((call) => call[2])).size).toBe(1);
+        expect(stages.at(-1)?.[1]).toBe(stages.at(-1)?.[2]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('only warns, and still succeeds, when they cannot be refreshed', async () => {
+      mocks.detectServiceManager.mockReturnValue(makeServiceManager());
+      mocks.refreshBundledSkills.mockReturnValue({ ok: false, error: 'tsx: not found' });
+      vi.useFakeTimers();
+      try {
+        const reporter = makeReporter();
+        const pending = orchestrate(options, reporter);
+        await vi.runAllTimersAsync();
+        const code = await pending;
+
+        expect(code).toBe(EXIT_CODES.SUCCESS);
+        expect(mocks.rollback).not.toHaveBeenCalled();
+        expect(reporter.warn).toHaveBeenCalledWith(expect.stringContaining('tsx: not found'));
+        expect(reporter.cmd).toHaveBeenCalledWith('npm run skills:install');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves them alone when the update is rolled back', async () => {
+      mocks.detectServiceManager.mockReturnValue(
+        makeServiceManager({ restart: vi.fn(async () => { throw new Error('boom'); }) }),
+      );
+
+      await orchestrate(options, makeReporter());
+
+      expect(mocks.rollback).toHaveBeenCalledTimes(1);
+      expect(mocks.refreshBundledSkills).not.toHaveBeenCalled();
+    });
+
+    it('is named in a dry run and not run', async () => {
+      const reporter = makeReporter();
+      const code = await orchestrate({ ...options, dryRun: true }, reporter);
+
+      expect(code).toBe(EXIT_CODES.SUCCESS);
+      expect(reporter.dry).toHaveBeenCalledWith('Would refresh the bundled agent skills');
+      expect(mocks.refreshBundledSkills).not.toHaveBeenCalled();
+    });
   });
 });

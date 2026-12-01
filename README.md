@@ -72,7 +72,9 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 - **Watch cron runs as separate sessions** instead of treating automation like a black box
 - **Delegate work onto a kanban board** and review what came back
 - **Ask for a chart** and get a real chart, not a code block pretending to be one
-- **View Google Maps inline** by sending the embed link from Maps' *Share, Embed a map* (the iframe's `src` URL)
+- **View Google Maps inline** when an agent sends a Maps embed link
+- **Get diagrams, math and collapsible sections** in replies, and clickable workspace file paths
+- **Teach every agent all of it** with the bundled `nerve-rich-output` skill, which the installer puts in OpenClaw's shared skills directory (see [Agent markers](docs/AGENT-MARKERS.md))
 - **Track token usage, costs, and context pressure** while long tasks run
 - **Inspect subagent activity** without losing the main thread
 - **Switch between per-agent workspaces and memory** without losing context
@@ -218,7 +220,7 @@ For the full threat model and hardening details, see **[docs/SECURITY.md](docs/S
 - **[Architecture](docs/ARCHITECTURE.md):** codebase structure and system design
 - **[Configuration](docs/CONFIGURATION.md):** `.env` variables and setup behavior
 - **[Deployment guides](docs/README.md):** local, hybrid, and cloud setups
-- **[Agent markers](docs/AGENT-MARKERS.md):** TTS, charts, kanban markers, and rich UI output
+- **[Agent markers](docs/AGENT-MARKERS.md):** the index of everything an agent can render in chat (charts, flow diagrams, math, maps, images, path links, `<details>`, TTS and kanban markers) and the `nerve-rich-output` skill that teaches it
 - **[API](docs/API.md):** every server endpoint
 - **[Troubleshooting](docs/TROUBLESHOOTING.md):** common issues and fixes
 - **[Tailscale guide](docs/TAILSCALE.md):** private remote access via tailnet IP or Tailscale Serve

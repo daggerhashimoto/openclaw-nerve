@@ -6,13 +6,17 @@
  */
 import { generateMsgId } from '@/features/chat/types';
 import type { ChatMsg, ChatMsgRole, ToolGroupEntry, UploadAttachmentDescriptor } from '@/features/chat/types';
-import type { ChatMessage, ContentBlock, ChatHistoryResponse } from '@/types';
+import type { ChatMessage, ContentBlock, ChatHistoryResponse, SubagentCompletion } from '@/types';
 import {
   extractText,
   describeToolUse,
   renderMarkdown,
   isToolCallBlock,
   isToolResultBlock,
+  isToolErrorBlock,
+  toolBlockId,
+  toolDisplayName,
+  toolResultName,
   toolResultText,
 } from '@/utils/helpers';
 import { decodeHtmlEntities, esc } from '@/lib/formatting';
@@ -21,6 +25,9 @@ import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-blocks';
 import { extractImages } from '@/features/chat/extractImages';
 import { readRunReport } from './inFlightRun';
+import { withWholeRows } from './oversizedRows';
+import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
+import { mediaAttachmentChips } from './inboundMedia';
 import type { RunReport } from './inFlightRun';
 import type { MessageImage } from '@/features/chat/types';
 
@@ -56,24 +63,79 @@ function dedupeExtractedImages(images: Array<{ url: string; alt?: string }>): Ar
 const GATEWAY_CHAT_MEDIA_PREFIX = '/api/chat/media/outgoing/';
 
 /**
- * An image block that points at gateway-hosted media, as a displayable image. The gateway path
- * needs the gateway token, so the browser loads it through Nerve's /api/chat-media proxy.
+ * A gateway-hosted image as a displayable image. The gateway path needs the gateway token,
+ * so the browser loads it through Nerve's /api/chat-media proxy.
  */
-function gatewayMediaImage(block: ContentBlock): { url: string; alt?: string } | null {
-  const ref = [block.url, block.openUrl].find(
+function gatewayMediaImage(source: { url?: string; openUrl?: string }, alt: string): { url: string; alt?: string } | null {
+  const ref = [source.url, source.openUrl].find(
     (value): value is string => typeof value === 'string' && value.startsWith(GATEWAY_CHAT_MEDIA_PREFIX),
   );
   if (!ref) return null;
-  return { url: `/api/chat-media?path=${encodeURIComponent(ref)}`, alt: block.alt || 'Agent image' };
+  return { url: `/api/chat-media?path=${encodeURIComponent(ref)}`, alt };
 }
 
-/** Every gateway-hosted image in a message's content blocks. */
-function extractGatewayMediaImages(content: ContentBlock[]): Array<{ url: string; alt?: string }> {
-  return content.flatMap((block) => {
-    if (block.type !== 'image') return [];
-    const image = gatewayMediaImage(block);
-    return image ? [image] : [];
-  });
+/**
+ * An `attachment` block (a message tool post carries its files this way) as an image, when the
+ * file is one. Other files (the real ones seen are HTML documents) have no inline view here.
+ */
+function attachmentImage(block: ContentBlock): { url: string; alt?: string } | null {
+  const attachment = block.type === 'attachment' ? block.attachment : undefined;
+  if (!attachment) return null;
+  const mime = attachment.mimeType?.toLowerCase();
+  const isImage = mime ? mime.startsWith('image/') && mime !== 'image/svg+xml' : attachment.kind === 'image';
+  return isImage ? gatewayMediaImage(attachment, attachment.label || 'Agent image') : null;
+}
+
+/**
+ * The images a message's content blocks point at, in block order:
+ * - gateway-hosted media, from an image block or an image attachment;
+ * - an image chat.history left out (`omitted`), which loads through /api/sessions/media. That
+ *   needs the session and the message's time, and takes the artifact id current OpenClaw gives it.
+ * Inline base64 images are read elsewhere (extractImageBlocks).
+ */
+function extractBlockImages(
+  content: ContentBlock[],
+  options: { sessionKey?: string; messageTimestampMs?: number },
+): Array<{ url: string; alt?: string }> {
+  const extracted: Array<{ url: string; alt?: string }> = [];
+  // Omitted images are looked up in the transcript, which needs the session and timestamp;
+  // gateway-hosted images carry their own path and render without either (live finals too).
+  const hasTimestamp = Number.isFinite(options.messageTimestampMs);
+  const timestampMs = options.messageTimestampMs as number;
+  let imageIndex = 0;
+  for (const block of content) {
+    const attached = attachmentImage(block);
+    if (attached) extracted.push(attached);
+    if (block.type !== 'image') continue;
+    const gatewayImage = gatewayMediaImage(block, block.alt || 'Agent image');
+    if (gatewayImage) {
+      extracted.push(gatewayImage);
+    } else if (block.omitted && hasTimestamp && options.sessionKey) {
+      const extension = imageExtensionFromMimeType(block.mimeType || block.source?.media_type);
+      // Current OpenClaw names the stored image with an artifact id the server downloads it by;
+      // older gateways leave the server to find it in the transcript by timestamp and index.
+      const artifactParam = typeof block.artifactId === 'string' && block.artifactId
+        ? `&artifactId=${encodeURIComponent(block.artifactId)}`
+        : '';
+      extracted.push({
+        url: `/api/sessions/media?sessionKey=${encodeURIComponent(options.sessionKey)}&timestamp=${timestampMs}&imageIndex=${imageIndex}${artifactParam}`,
+        alt: `message-${timestampMs}-image-${imageIndex}.${extension}`,
+      });
+    }
+    imageIndex += 1;
+  }
+  return extracted;
+}
+
+/**
+ * Whether a message's content blocks hold an image to show: an inline image, gateway-hosted media,
+ * an image attachment, or one chat.history left out that can be looked up. A voice file named in
+ * the message's media fields is not one.
+ */
+function hasImageBlocks(message: ChatMessage, sessionKey: string | undefined, messageTimestampMs: number | undefined): boolean {
+  const content = message.content;
+  return Array.isArray(content)
+    && (extractImageBlocks(content).length > 0 || extractBlockImages(content, { sessionKey, messageTimestampMs }).length > 0);
 }
 
 function extractLegacyMessageImages(
@@ -100,32 +162,7 @@ function extractLegacyMessageImages(
     });
   }
 
-  if (Array.isArray(message.content)) {
-    // Omitted images are looked up in the transcript, which needs the session and timestamp;
-    // gateway-hosted images carry their own path and render without either (live finals too).
-    const hasTimestamp = Number.isFinite(options.messageTimestampMs);
-    const timestampMs = options.messageTimestampMs as number;
-    let imageIndex = 0;
-    for (const block of message.content) {
-      if (block.type !== 'image') continue;
-      const gatewayImage = gatewayMediaImage(block);
-      if (gatewayImage) {
-        extracted.push(gatewayImage);
-      } else if (block.omitted && hasTimestamp && options.sessionKey) {
-        const extension = imageExtensionFromMimeType(block.mimeType || block.source?.media_type);
-        // Current OpenClaw names the stored image with an artifact id the server downloads it by;
-        // older gateways leave the server to find it in the transcript by timestamp and index.
-        const artifactParam = typeof block.artifactId === 'string' && block.artifactId
-          ? `&artifactId=${encodeURIComponent(block.artifactId)}`
-          : '';
-        extracted.push({
-          url: `/api/sessions/media?sessionKey=${encodeURIComponent(options.sessionKey)}&timestamp=${timestampMs}&imageIndex=${imageIndex}${artifactParam}`,
-          alt: `message-${timestampMs}-image-${imageIndex}.${extension}`,
-        });
-      }
-      imageIndex += 1;
-    }
-  }
+  if (Array.isArray(message.content)) extracted.push(...extractBlockImages(message.content, options));
 
   return extracted;
 }
@@ -278,14 +315,28 @@ export function detectSystemNotification(text: string): { match: boolean; label:
   return { match: false, label: '' };
 }
 
+/**
+ * Whether a content block can show anything: text, an image (or an attachment that is a
+ * displayable image), a tool call or result (a tool row), a subagent completion (a
+ * notification strip) or a thinking trace that is not empty. A block of any other type (a
+ * hidden reasoning trace, a part no renderer knows, a document attachment) shows nothing,
+ * so a message of only those is not a message.
+ */
+function isShownBlock(block: ContentBlock): boolean {
+  if (block.type === 'text') return Boolean(block.text?.trim());
+  if (block.type === 'thinking') return Boolean(((block as { thinking?: string }).thinking || block.text || '').trim());
+  return block.type === 'image'
+    || attachmentImage(block) !== null
+    || block.type === 'subagent_completion'
+    || isToolCallBlock(block)
+    || isToolResultBlock(block);
+}
+
 function hasVisibleContent(message: ChatMessage, trimmedText: string): boolean {
   if (trimmedText) return true;
-  if (
-    Array.isArray(message.content)
-    && message.content.some((block) => block.type !== 'text' || Boolean(block.text?.trim()))
-  ) {
-    return true;
-  }
+  if (Array.isArray(message.content) && message.content.some(isShownBlock)) return true;
+  // A prompt of files alone: its words are empty and its chips are the message
+  if (mediaAttachmentChips(message).length > 0) return true;
   return Boolean(
     message.MediaPath
     || message.MediaPaths?.length
@@ -335,13 +386,14 @@ export function filterMessage(m: ChatMessage): boolean {
 const HEARTBEAT_TOOL = 'heartbeat_respond';
 
 function isHeartbeatToolCall(block: ContentBlock): boolean {
-  return isToolCallBlock(block) && block.name === HEARTBEAT_TOOL;
+  return isToolCallBlock(block) && toolDisplayName(block.name ?? '') === HEARTBEAT_TOOL;
 }
 
 function isHeartbeatResultBlock(block: ContentBlock, callIds: Set<string>): boolean {
   if (!isToolResultBlock(block)) return false;
-  if (block.toolName === HEARTBEAT_TOOL) return true;
-  return block.toolCallId !== undefined && callIds.has(block.toolCallId);
+  if (toolResultName(block) === HEARTBEAT_TOOL) return true;
+  const callId = toolBlockId(block);
+  return callId !== undefined && callIds.has(callId);
 }
 
 function isHeartbeatResultMessage(message: ChatMessage, callIds: Set<string>): boolean {
@@ -351,7 +403,7 @@ function isHeartbeatResultMessage(message: ChatMessage, callIds: Set<string>): b
 }
 
 function isUnnamedResultBlock(block: ContentBlock): boolean {
-  return isToolResultBlock(block) && !block.toolName && !block.toolCallId;
+  return isToolResultBlock(block) && !toolResultName(block) && !toolBlockId(block);
 }
 
 function isUnnamedResultMessage(message: ChatMessage): boolean {
@@ -366,7 +418,8 @@ function heartbeatCallIds(messages: ChatMessage[]): Set<string> {
   for (const message of messages) {
     if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
-      if (isHeartbeatToolCall(block) && block.id) callIds.add(block.id);
+      const callId = toolBlockId(block);
+      if (isHeartbeatToolCall(block) && callId) callIds.add(callId);
     }
   }
   return callIds;
@@ -563,11 +616,12 @@ function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
   const args: Record<string, unknown> = typeof rawArgs === 'string'
     ? (() => { try { return JSON.parse(rawArgs); } catch { return { value: rawArgs }; } })()
     : rawArgs;
-  const desc = describeToolUse(block.name || 'unknown', args) || block.name || 'unknown';
+  const name = toolDisplayName(block.name || 'unknown');
+  const desc = describeToolUse(name, args) || name;
   return {
     role: 'tool',
     html: renderMarkdown(desc),
-    rawText: `**tool:** \`${block.name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``,
+    rawText: `**tool:** \`${name}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``,
     timestamp,
     streaming: false,
   };
@@ -577,7 +631,8 @@ function toolCallRow(block: ContentBlock, timestamp: Date): ChatMsg {
 function resultRowDescription(block: ContentBlock, text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   const preview = flat.length > 80 ? flat.slice(0, 80) + '\u2026' : flat;
-  const label = block.toolName ? `${block.toolName} result` : 'tool result';
+  const toolName = toolResultName(block);
+  const label = toolName ? `${toolName} result` : 'tool result';
   return preview ? `${label}: ${preview}` : label;
 }
 
@@ -602,19 +657,23 @@ function appendToolBlock(
 ): void {
   if (isToolCallBlock(block)) {
     const row = toolCallRow(block, timestamp);
-    if (block.id) calls.set(block.id, row);
+    const id = toolBlockId(block);
+    if (id) calls.set(id, row);
     rows.push(row);
     return;
   }
 
   const text = toolResultText(block);
+  const failed = isToolErrorBlock(block);
   const previous = rows[rows.length - 1];
-  const named = block.toolCallId ? calls.get(block.toolCallId) : undefined;
+  const callId = toolBlockId(block);
+  const named = callId ? calls.get(callId) : undefined;
   // Only a call row: a text run of a tool-role entry is a tool row too
   const previousCall = previous?.role === 'tool' && previous.rawText.startsWith('**tool:**') ? previous : undefined;
   const call = named ?? previousCall;
   if (call && call.toolResult === undefined) {
     call.toolResult = text;
+    if (failed) call.toolError = true;
     return;
   }
   if (options.keepUnansweredResults) {
@@ -625,10 +684,32 @@ function appendToolBlock(
       timestamp,
       streaming: false,
       toolResult: text,
+      ...(failed ? { toolError: true } : {}),
     });
     return;
   }
   rows.push({ role: 'toolResult', html: renderMarkdown(text), rawText: text, timestamp, streaming: false });
+}
+
+/**
+ * A finished subagent as the notification strip a finished subagent gets from its
+ * announcement text: its label says what finished, and it opens to the run and session.
+ */
+function subagentCompletionRow(completion: SubagentCompletion | undefined, timestamp: Date): ChatMsg {
+  const label = `Subagent completed: ${completion?.label?.trim() || 'subagent'}`;
+  const details = [
+    completion?.sessionKey ? `Session: ${completion.sessionKey}` : '',
+    completion?.runId ? `Run: ${completion.runId}` : '',
+  ].filter(Boolean);
+  return {
+    role: 'system',
+    html: esc(label),
+    rawText: [label, ...details].join('\n'),
+    timestamp,
+    streaming: false,
+    isSystemNotification: true,
+    systemLabel: label,
+  };
 }
 
 export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: string } = {}): ChatMsg[] {
@@ -636,6 +717,18 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
   const parsedTimestamp = ts ? new Date(ts as string | number) : null;
   const hasPersistedTimestamp = Boolean(parsedTimestamp && Number.isFinite(parsedTimestamp.getTime()));
   const timestamp = hasPersistedTimestamp ? parsedTimestamp as Date : new Date();
+
+  // The entry that reports subagents done (`subagent_completion` blocks, the runs in
+  // `subagentCompletions`) holds no text: each run is a notification strip, and
+  // whatever else the entry holds is read as an entry of its own.
+  if (m.role === 'assistant' && Array.isArray(m.content) && m.content.some((b) => b.type === 'subagent_completion')) {
+    const completions = m.subagentCompletions?.length ? m.subagentCompletions : [undefined];
+    const rest = m.content.filter((b) => b.type !== 'subagent_completion');
+    return [
+      ...completions.map((completion) => subagentCompletionRow(completion, timestamp)),
+      ...(rest.some(isShownBlock) ? splitToolCallMessage({ ...m, content: rest }, options) : []),
+    ];
+  }
 
   // Interleave assistant messages with array content containing tool calls, results or thinking
   if (m.role === 'assistant' && Array.isArray(m.content)) {
@@ -659,7 +752,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
         const { cleaned: ttsStripped } = extractTTSMarkers(displayText);
         const { cleaned: chartCleaned, charts } = extractChartMarkers(ttsStripped);
         const { cleaned, images: extractedImages } = extractImages(chartCleaned);
-        if (cleaned.trim() || extractedImages.length > 0) {
+        if (cleaned.trim() || extractedImages.length > 0 || charts.length > 0) {
           result.push({
             role: 'assistant',
             html: renderMarkdown(cleaned),
@@ -695,12 +788,17 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
       }
       flushText(); // Final text block
 
-      // Attach any image content blocks to the result: inline data as images, gateway-hosted
-      // attachments (generated images) as extracted images loaded through the media proxy.
-      const gatewayImages = extractGatewayMediaImages(m.content as ContentBlock[]);
+      // Attach any image content blocks to the result: inline data as images; gateway-hosted media
+      // (generated images) and images chat.history left out as extracted images, which load through
+      // the media proxy and the session media route.
+      const gatewayImages = extractBlockImages(m.content as ContentBlock[], {
+        sessionKey: options.sessionKey,
+        messageTimestampMs: hasPersistedTimestamp ? timestamp.getTime() : undefined,
+      });
       if (contentImages.length > 0 || gatewayImages.length > 0) {
-        // Find last assistant message to attach images to, or create one
-        const lastAssistant = [...result].reverse().find(r => r.role === 'assistant' || r.role === m.role as ChatMsgRole);
+        // Find last assistant message to attach images to, or create one. A thinking row shows no
+        // images, so one on it would never be seen.
+        const lastAssistant = [...result].reverse().find(r => !r.isThinking && (r.role === 'assistant' || r.role === m.role as ChatMsgRole));
         if (lastAssistant) {
           if (contentImages.length > 0) lastAssistant.images = [...(lastAssistant.images || []), ...contentImages];
           if (gatewayImages.length > 0) {
@@ -736,7 +834,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
       const keepUnansweredResults = m.role !== 'toolResult' && m.role !== 'tool';
       let run: ContentBlock[] = [];
       const flushRun = () => {
-        const shown = run.some((b) => (b.type === 'text' && Boolean(b.text?.trim())) || b.type === 'image');
+        const shown = run.some((b) => (b.type === 'text' && Boolean(b.text?.trim())) || b.type === 'image' || attachmentImage(b) !== null);
         if (shown) rows.push(...splitToolCallMessage({ ...m, content: run }, options));
         run = [];
       };
@@ -759,6 +857,11 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
     rawText = stripInternalRuntimeContext(rawText);
   }
 
+  // A prompt the Claude CLI session import wrote: what the CLI backend added is not what was typed
+  if (m.role === 'user' && isClaudeCliImport(m)) {
+    rawText = stripCliImportedPrompt(rawText);
+  }
+
   // Strip gateway decorations from user messages
   let isVoice = false;
   if (m.role === 'user') {
@@ -769,13 +872,17 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
     // Strip the [voice] prefix tag (internal marker for TTS hint injection)
     rawText = rawText.replace(/^\[voice\]\s*/, '');
     // After all decorations are removed, a voice-only message with no
-    // transcription text becomes empty: drop it to avoid a ghost bubble.
-    if (!rawText.trim()) return [];
+    // transcription text becomes empty: drop it to avoid a ghost bubble
+    // (a prompt of files alone has its chips to show, and one of images alone has its images).
+    if (!rawText.trim() && mediaAttachmentChips(m).length === 0 && !hasImageBlocks(m, options.sessionKey, hasPersistedTimestamp ? timestamp.getTime() : undefined)) return [];
   }
 
-  const { cleanedText: uploadManifestStripped, uploadAttachments } = m.role === 'user'
+  const { cleanedText: uploadManifestStripped, uploadAttachments: manifestAttachments } = m.role === 'user'
     ? extractUploadAttachments(rawText)
     : { cleanedText: rawText, uploadAttachments: undefined };
+  // Files that came as `chat.send` attachments are listed by the gateway beside the text, not in it
+  const attachmentChips = [...(manifestAttachments ?? []), ...mediaAttachmentChips(m)];
+  const uploadAttachments = attachmentChips.length > 0 ? attachmentChips : undefined;
 
   rawText = uploadManifestStripped;
 
@@ -795,6 +902,7 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
           ...(charts.length > 0 ? { charts } : {}),
           ...(isVoice && seg.role === 'user' ? { isVoice: true } : {}),
           ...(uploadAttachments && seg.role === 'user' ? { uploadAttachments } : {}),
+          ...(seg.role === 'user' && isImportedPromptCopy(m) ? { importedPromptCopy: true } : {}),
         };
       });
     }
@@ -815,6 +923,12 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
   // Extract image content blocks (base64 images from gateway)
   const contentImages = Array.isArray(m.content) ? extractImageBlocks(m.content as ContentBlock[]) : [];
 
+  // An assistant entry with nothing to show (blocks no renderer knows, blank text) is no row,
+  // the way a voice prompt with no words is none: an empty reply is not worth a header.
+  if (isAssistant && !text.trim() && combinedExtractedImages.length === 0 && contentImages.length === 0 && charts.length === 0) {
+    return [];
+  }
+
   // Tag system notifications (subagent/cron completions) for collapsible strip rendering
   const sysNotif = m.role === 'user' ? detectSystemNotification(rawText) : { match: false, label: '' };
 
@@ -829,11 +943,15 @@ export function splitToolCallMessage(m: ChatMessage, options: { sessionKey?: str
     ...(contentImages.length > 0 ? { images: contentImages } : {}),
     ...(uploadAttachments ? { uploadAttachments } : {}),
     ...(isVoice ? { isVoice: true } : {}),
+    // A copy that reached here had no gateway row in this read (see withoutImportedPromptTwins)
+    ...(isImportedPromptCopy(m) ? { importedPromptCopy: true } : {}),
     ...(sysNotif.match ? { isSystemNotification: true, systemLabel: sysNotif.label } : {}),
   }];
 }
 
 // ─── Grouping ──────────────────────────────────────────────────────────────────
+
+const hasShownImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
 
 /** Collapse consecutive tool messages into grouped bubbles. */
 export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
@@ -841,6 +959,7 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
   let toolBuffer: ChatMsg[] = [];
   // Images rescued from dropped tool results: attach to next assistant message
   let pendingImages: MessageImage[] = [];
+  let pendingExtracted: Array<{ url: string; alt?: string }> = [];
 
   const flushTools = () => {
     if (toolBuffer.length === 0) return;
@@ -860,10 +979,12 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
         const hasWrites = extractWriteBlocks(t.rawText).length > 0;
         if (hasEdits || hasWrites) {
           filtered.push(t);
-        } else if (t.images && t.images.length > 0) {
-          // Rescue images from tool results that would otherwise be dropped.
-          // These get attached to the next assistant message for display.
-          pendingImages.push(...t.images);
+        } else if (hasShownImages(t)) {
+          // Rescue images from tool results that would otherwise be dropped (inline ones, and
+          // gateway-hosted ones, which are extracted images). These get attached to the next
+          // assistant message for display.
+          if (t.images?.length) pendingImages.push(...t.images);
+          if (t.extractedImages?.length) pendingExtracted.push(...t.extractedImages);
         }
       }
     }
@@ -878,6 +999,7 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
           rawText: t.rawText,
           preview: plainPreview || t.rawText.slice(0, 80),
           ...(t.toolResult !== undefined ? { result: t.toolResult } : {}),
+          ...(t.toolError ? { error: true } : {}),
           ...(t.msgId ? { entryId: t.msgId } : {}),
         };
       });
@@ -900,10 +1022,16 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
       toolBuffer.push(msg);
     } else {
       flushTools();
-      // Attach any rescued images from preceding tool results
-      if (pendingImages.length > 0 && msg.role === 'assistant') {
-        grouped.push({ ...msg, images: [...(msg.images || []), ...pendingImages] });
+      // Attach any rescued images from preceding tool results to the next reply: a thinking row
+      // shows no images, so one on it would never be seen
+      if ((pendingImages.length > 0 || pendingExtracted.length > 0) && msg.role === 'assistant' && !msg.isThinking) {
+        grouped.push({
+          ...msg,
+          ...(pendingImages.length > 0 ? { images: [...(msg.images || []), ...pendingImages] } : {}),
+          ...(pendingExtracted.length > 0 ? { extractedImages: dedupeExtractedImages([...(msg.extractedImages || []), ...pendingExtracted]) } : {}),
+        });
         pendingImages = [];
+        pendingExtracted = [];
       } else {
         grouped.push(msg);
       }
@@ -913,16 +1041,18 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
 
   // If images remain after the last flush (no following assistant message),
   // create a standalone message for them
-  if (pendingImages.length > 0) {
+  if (pendingImages.length > 0 || pendingExtracted.length > 0) {
     const lastTs = grouped.length > 0 ? grouped[grouped.length - 1].timestamp : new Date();
     grouped.push({
       role: 'assistant',
       html: '',
       rawText: '',
       timestamp: lastTs,
-      images: pendingImages,
+      ...(pendingImages.length > 0 ? { images: pendingImages } : {}),
+      ...(pendingExtracted.length > 0 ? { extractedImages: dedupeExtractedImages(pendingExtracted) } : {}),
     });
     pendingImages = [];
+    pendingExtracted = [];
   }
 
   return grouped;
@@ -931,28 +1061,45 @@ export function groupToolMessages(msgs: ChatMsg[]): ChatMsg[] {
 // ─── Intermediate tagging ──────────────────────────────────────────────────────
 
 /**
+ * A row that is a delivery in its own right, not narration between tool calls: the
+ * reply that ended its run, a message that arrived on its own (a forwarded message, a
+ * completion report, a cron result), or a row with a chart or an image (the narration
+ * view shows text only, so the chart or image would vanish).
+ */
+function standsOnItsOwn(msg: ChatMsg): boolean {
+  return Boolean(
+    msg.terminalRunId
+    || msg.delivered
+    || msg.charts?.length
+    || msg.images?.length
+    || msg.extractedImages?.length,
+  );
+}
+
+/**
  * Mark assistant messages that are "intermediate": narration between tool calls,
  * not the final answer.
  *
  * An assistant message is intermediate if it is followed by tool messages before
- * the next user message (or end of input). processChatMessages calls this once
- * per turn, so turns whose prompt is hidden are kept apart as well.
+ * the next user message or the reply that ended its run (or end of input).
+ * processChatMessages calls this once per turn, so turns whose prompt is hidden are
+ * kept apart as well.
  */
 export function tagIntermediateMessages(msgs: ChatMsg[]): ChatMsg[] {
   // Work on a shallow copy so we don't mutate the input
   const tagged = msgs.map(m => ({ ...m }));
 
   for (let i = 0; i < tagged.length; i++) {
-    if (tagged[i].role !== 'assistant' || tagged[i].isThinking) continue;
+    if (tagged[i].role !== 'assistant' || tagged[i].isThinking || standsOnItsOwn(tagged[i])) continue;
     let hasToolAfter = false;
     for (let j = i + 1; j < tagged.length; j++) {
-      if (tagged[j].role === 'user') break;
+      if (tagged[j].role === 'user' || tagged[j].terminalRunId) break;
       if (tagged[j].role === 'tool' || tagged[j].role === 'toolResult' || tagged[j].toolGroup) {
         hasToolAfter = true;
         break;
       }
     }
-    if (hasToolAfter && !(tagged[i].charts?.length)) {
+    if (hasToolAfter) {
       tagged[i].intermediate = true;
     }
   }
@@ -962,27 +1109,141 @@ export function tagIntermediateMessages(msgs: ChatMsg[]): ChatMsg[] {
 
 // ─── Full pipeline ─────────────────────────────────────────────────────────────
 
+/** The idempotency key prefix of a Claude CLI run's final reply: `cli-assistant:<runId>`. */
+const CLI_REPLY_KEY_PREFIX = 'cli-assistant:';
+
+/**
+ * The run a reply ended, or undefined when the entry ended none.
+ *
+ * The gateway marks the last reply of an embedded run `runTerminal`. A Claude CLI
+ * run's final is not marked; its idempotency key says it is the run's reply
+ * (`cli-assistant:<runId>`, extended for runs the gateway names itself). The rest of a
+ * CLI run (narration, tool rows) is imported without a runId. A reply a run posted
+ * along the way (the message tool's post has a runId and a stop reason too) is no
+ * run's last reply.
+ */
+function endedRunId(message: ChatMessage): string | undefined {
+  const runId = message.__openclaw?.runId;
+  if (message.role !== 'assistant' || !runId) return undefined;
+  if (message.__openclaw?.runTerminal === true) return runId;
+  const key = message.idempotencyKey ?? message.__openclaw?.idempotencyKey;
+  const replyKey = `${CLI_REPLY_KEY_PREFIX}${runId}`;
+  return key === replyKey || key?.startsWith(`${replyKey}:`) ? runId : undefined;
+}
+
+/**
+ * An entry nobody typed that tells the operator something: another agent's forwarded
+ * message, a subagent completion report, an automation (cron) result. It is never
+ * narration of the run that follows it.
+ */
+function arrivesOnItsOwn(message: ChatMessage): boolean {
+  return message.provenance?.kind === 'inter_session'
+    || Boolean(message.subagentCompletions?.length)
+    || Boolean(message.openclawAutomation);
+}
+
+/**
+ * A message the agent sent to the operator along the way (the message tool's post, a
+ * generated image), which the gateway mirrors into the transcript as a delivery. It is
+ * written to the operator, not narration, though the run goes on with tools after it.
+ */
+function isDeliveryMirror(message: ChatMessage): boolean {
+  const key = message.idempotencyKey ?? message.__openclaw?.idempotencyKey;
+  return Boolean(message.openclawDeliveryMirror)
+    || message.model === 'delivery-mirror'
+    || Boolean(key?.includes(':message-tool:'));
+}
+
+/** An entry that begins agent work on its own, with no prompt of the operator's in front of it. */
+function startsWork(message: ChatMessage): boolean {
+  return arrivesOnItsOwn(message) || Boolean(message.__openclaw?.continuation);
+}
+
+/**
+ * A user entry the operator did not write: one with no text and no image (an image block,
+ * or an attachment that is an image), only tool results or nothing. The Claude CLI records
+ * a run's tool results as user entries, and pairing a result with its call leaves the entry
+ * behind empty. Such an entry is part of the run, so it does not start a turn.
+ */
+function carriesNoPrompt(message: ChatMessage): boolean {
+  return message.role === 'user'
+    && Array.isArray(message.content)
+    && !message.content.some((block) => block.type === 'image' || attachmentImage(block) !== null
+      || (block.type === 'text' && Boolean(block.text?.trim())));
+}
+
 /**
  * Split raw history into turns. A turn starts at a user message (including
- * prompts filterMessage hides), at the gateway's turnBoundary marker (left where
- * it stripped a heartbeat prompt), or when the run changes (other prompts the
- * gateway hides without a marker).
+ * prompts filterMessage hides, but not an entry that only carries tool results), at
+ * the gateway's turnBoundary marker (left where it stripped a heartbeat prompt),
+ * when the run changes (other prompts the gateway hides without a marker), at an
+ * entry that begins agent work on its own (a forwarded message, a subagent
+ * completion, a cron result, a wake), and at the first entry after a run's final
+ * reply that is not part of that run.
+ *
+ * The last rule is for Claude CLI sessions: their imported narration and tool rows
+ * carry no runId, so the run changes only at the next final. Rows that follow a final
+ * with no runId, or another one, belong to a later run.
  */
-function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
+export function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
   const turns: ChatMessage[][] = [];
   let previousRunId: string | undefined;
+  // The run a final reply just ended: an entry after it belongs to another run unless it names this one
+  let endedRun: string | undefined;
 
   for (const message of messages) {
     const runId = message.__openclaw?.runId;
-    const startsTurn = message.role === 'user'
+    const startsTurn = (message.role === 'user' && !carriesNoPrompt(message))
       || message.__openclaw?.turnBoundary === true
-      || Boolean(runId && previousRunId && runId !== previousRunId);
+      || Boolean(runId && previousRunId && runId !== previousRunId)
+      || startsWork(message)
+      || (endedRun !== undefined && runId !== endedRun);
     if (startsTurn || turns.length === 0) turns.push([]);
     turns[turns.length - 1].push(message);
     if (runId) previousRunId = runId;
+    const ended = endedRunId(message);
+    if (ended) endedRun = ended;
+    else if (startsTurn) endedRun = undefined;
   }
 
   return turns;
+}
+
+/**
+ * The turns of a raw history read, after the steps that look across entries: heartbeat
+ * calls are taken out, an imported copy of a prompt is dropped, a tool result moves to
+ * its call, a search call learns its query.
+ *
+ * Entries before a turn can change it: the CLI's copy of a prompt is dropped once an older
+ * page brings the gateway's row of it, and a result moves to a call an older page holds. So
+ * a read in pages gives the turns a read of the whole transcript gives only for the same set
+ * of entries held, which is why historyPaging prepares all the entries it holds again with
+ * every read and process again only the turns that came out different.
+ */
+export function prepareTurns(messages: ChatMessage[]): ChatMessage[][] {
+  return splitIntoTurns(withSearchQueries(withPairedToolResults(withoutImportedPromptTwins(stripHeartbeatToolCalls(messages)))));
+}
+
+/**
+ * The rows of each prepared turn. Each turn is processed on its own: otherwise the tool
+ * calls of a background turn with a hidden prompt (heartbeat, wake event) would tag the
+ * previous turn's final answer as intermediate.
+ */
+export function processTurns(turns: ChatMessage[][], options: { sessionKey?: string } = {}): ChatMsg[][] {
+  const rows = turns.map((turn) => {
+    const chatMsgs: ChatMsg[] = turn
+      .filter(filterMessage)
+      .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message), message));
+    return tagIntermediateMessages(groupToolMessages(chatMsgs));
+  });
+
+  // Messages the gateway gave no id (older gateways) still need one for React keys.
+  for (const turnRows of rows) {
+    for (const msg of turnRows) {
+      if (!msg.msgId) msg.msgId = generateMsgId();
+    }
+  }
+  return rows;
 }
 
 /**
@@ -990,24 +1251,73 @@ function splitIntoTurns(messages: ChatMessage[]): ChatMessage[][] {
  * used by chat.history:
  *
  * turns → filter → split → group → tag
- *
- * Each turn is processed on its own: otherwise the tool calls of a background
- * turn with a hidden prompt (heartbeat, wake event) would tag the previous
- * turn's final answer as intermediate.
  */
 export function processChatMessages(messages: ChatMessage[], options: { sessionKey?: string } = {}): ChatMsg[] {
-  const tagged = splitIntoTurns(withSearchQueries(stripHeartbeatToolCalls(messages))).flatMap((turn) => {
-    const chatMsgs: ChatMsg[] = turn
-      .filter(filterMessage)
-      .flatMap((message) => withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message));
-    return tagIntermediateMessages(groupToolMessages(chatMsgs));
+  return processTurns(prepareTurns(messages), options).flat();
+}
+
+/**
+ * Move each tool result to the entry that holds its call. Claude Code records a call
+ * and its result as separate entries (a result is a `user` entry, or the next
+ * `assistant` entry when the call stood alone), and parallel calls come before any
+ * of their results. A result with the id of an earlier call goes right after that
+ * call block, so the call's row carries it, whichever entries the two came in and
+ * wherever a turn is cut.
+ *
+ * The entry a result leaves stays in place (empty, so it is not shown) and keeps
+ * its place among the turns. A result whose call is not in the read stays where
+ * it is, and shows as a result row. Entries that are themselves tool results
+ * (role `toolResult` or `tool`) and a call with a result already beside it are left alone.
+ */
+function withPairedToolResults(messages: ChatMessage[]): ChatMessage[] {
+  const callEntry = new Map<string, number>();
+  messages.forEach((message, index) => {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) return;
+    for (const block of message.content) {
+      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
+      if (id && !callEntry.has(id)) callEntry.set(id, index);
+    }
+  });
+  if (callEntry.size === 0) return messages;
+
+  // A call answered inside its own entry has its result; a later one is not another answer
+  const answered = new Set<string>();
+  messages.forEach((message, index) => {
+    if (!Array.isArray(message.content)) return;
+    for (const block of message.content) {
+      const id = isToolResultBlock(block) ? toolBlockId(block) : undefined;
+      if (id && callEntry.get(id) === index) answered.add(id);
+    }
   });
 
-  // Messages the gateway gave no id (older gateways) still need one for React keys.
-  for (const msg of tagged) {
-    if (!msg.msgId) msg.msgId = generateMsgId();
-  }
-  return tagged;
+  const moved = new Map<string, ContentBlock>();
+  const result = messages.map((message, index) => {
+    if ((message.role !== 'user' && message.role !== 'assistant') || !Array.isArray(message.content)) return message;
+    const kept = message.content.filter((block) => {
+      const id = isToolResultBlock(block) ? toolBlockId(block) : undefined;
+      const callIndex = id ? callEntry.get(id) : undefined;
+      if (!id || callIndex === undefined || callIndex >= index || answered.has(id)) return true;
+      answered.add(id);
+      moved.set(id, block);
+      return false;
+    });
+    return kept.length === message.content.length ? message : { ...message, content: kept };
+  });
+  if (moved.size === 0) return messages;
+
+  return result.map((message, index) => {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) return message;
+    if (!message.content.some((block) => {
+      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
+      return id !== undefined && callEntry.get(id) === index && moved.has(id);
+    })) return message;
+    const content = message.content.flatMap((block) => {
+      const id = isToolCallBlock(block) ? toolBlockId(block) : undefined;
+      const answer = id !== undefined && callEntry.get(id) === index ? moved.get(id) : undefined;
+      return answer ? [block, answer] : [block];
+    });
+    return { ...message, content };
+  });
 }
 
 /** What a web search result says it searched for or opened, or null when it says neither. */
@@ -1081,12 +1391,23 @@ function withSendKey(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
 
 /**
  * The reply that ended its run keeps the run's id, so the run's live final can
- * tell it is this reply (mergeFinalMessages). The gateway marks one reply per run.
+ * tell it is this reply (mergeFinalMessages). One reply per run is marked: the one
+ * the gateway marks `runTerminal`, or a Claude CLI run's final (see endedRunId).
  */
 function withRunTerminal(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
-  const runId = source.__openclaw?.runId;
-  if (source.role !== 'assistant' || source.__openclaw?.runTerminal !== true || !runId) return parts;
+  const runId = endedRunId(source);
+  if (!runId) return parts;
   return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, terminalRunId: runId } : part));
+}
+
+/**
+ * A forwarded message, a completion report, a cron result or an agent's post to the
+ * operator is never narration, whatever tool rows follow it. Only the first kind starts
+ * a turn (see startsWork): a post comes in the middle of its run.
+ */
+function withDelivered(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
+  if (source.role !== 'assistant' || !(arrivesOnItsOwn(source) || isDeliveryMirror(source))) return parts;
+  return parts.map((part) => (part.role === 'assistant' && !part.isThinking ? { ...part, delivered: true } : part));
 }
 
 /**
@@ -1128,7 +1449,8 @@ export async function loadChatHistory(params: {
   const { rpc, sessionKey, limit = 100, onLatestHeartbeat, onRunActive, onRunReport, onComplete } = params;
 
   const res = await rpc('chat.history', { sessionKey, limit }) as ChatHistoryResponse;
-  const msgs = res?.messages || [];
+  // A row the gateway cut short is read whole, so its text and images show
+  const msgs = await withWholeRows(rpc, sessionKey, res?.sessionId, res?.messages || []);
   // A reply can be cut short by the gateway's size budget, so its own word comes first
   onComplete?.(typeof res?.hasMore === 'boolean' ? !res.hasMore : msgs.length < limit);
   onLatestHeartbeat?.(latestHeartbeatAt(msgs));

@@ -3,6 +3,10 @@ import type { ProcessingStage, ActivityLogEntry, ChatStreamState } from '@/conte
 import { ToolCallBlock } from './ToolCallBlock';
 import { MessageBubble } from './MessageBubble';
 import { dayKey, dayLabel, extractMemories } from './utils';
+import { anchorOf, anchorShift, firstVisibleIndex } from './scrollAnchor';
+import type { ScrollAnchor } from './scrollAnchor';
+import { DEFAULT_VISIBLE_COUNT } from '@/hooks/useChatMessages';
+import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
 
 /** A hairline across the transcript with a word on it: a day, or the way to older messages */
 function TranscriptDivider({ label }: { label: string }) {
@@ -12,18 +16,37 @@ function TranscriptDivider({ label }: { label: string }) {
     </div>
   );
 }
+/** The top of the transcript when reading older messages failed: the reason is in the title, the way on is the button */
+function OlderHistoryError({ error, onRetry }: { error: string | null; onRetry?: () => void }) {
+  return (
+    <div className="nerve-divider" role="alert" title={error ?? undefined}>
+      <span>
+        Could not load older messages.{' '}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="cursor-pointer rounded-sm text-foreground underline underline-offset-2 transition-colors duration-[120ms] hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            Retry
+          </button>
+        )}
+      </span>
+    </div>
+  );
+}
 import { LiveHorizon } from './LiveHorizon';
 import { InputBar, type InputBarHandle } from './InputBar';
 import { SearchBar } from './SearchBar';
 import { useMessageSearch } from './useMessageSearch';
 import { ActivityLog, ChatHeader, ProcessingIndicator, ScrollToBottomButton, StreamingMessage, ToolGroupBlock, toolStackClass } from './components';
-import { isMessageCollapsible } from './types';
-import type { ChatMsg, ImageAttachment, OutgoingUploadPayload } from './types';
+import { isBlankAssistantRow, isMessageCollapsible } from './types';
+import type { ChatMsg, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
 import type { BeadLinkTarget } from '@/features/beads';
 
 interface ChatPanelProps {
   messages: ChatMsg[];
-  onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | Promise<void>;
+  onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
   onAbort: () => void;
   isGenerating: boolean;
   stream: ChatStreamState;
@@ -51,6 +74,12 @@ interface ChatPanelProps {
   loadMore?: () => boolean;
   /** Whether there are older messages to load */
   hasMore?: boolean;
+  /** The way back to older messages: a page being read, a read that failed, the start of the conversation */
+  olderHistory?: OlderHistoryStatus;
+  /** Read the older page again after it failed */
+  onRetryOlder?: () => void;
+  /** The reader has seen that loaded pages were dropped: stop saying so */
+  onDismissReloaded?: () => void;
   /** True once this room's history has been fetched; an empty room says so only then */
   historyLoaded?: boolean;
   /** The open room; a new one opens at its latest message. */
@@ -93,8 +122,26 @@ function isCollapsedByDefault(msg: ChatMsg): boolean {
   return Boolean(msg.isThinking) || Boolean(msg.isSystemNotification) || isMessageCollapsible(msg);
 }
 
+const NO_OLDER_HISTORY: OlderHistoryStatus = { state: 'idle', error: null, start: false, reloaded: false, hidden: false };
+
+/** A room left reading older rows: the row being read, and the last row it showed (what arrived after is news) */
+interface LeftRoom {
+  anchor: ScrollAnchor;
+  lastKey: string | null;
+}
+
 /** How long the search waits for a match's highlight to render (a lazy body) before it stops watching. */
 const SEARCH_MARK_WAIT_MS = 2000;
+
+/** Whether the list has no layout box: another view hides the mounted panel, so nothing in it can be measured. */
+function hasNoLayout(el: HTMLElement): boolean {
+  return !el.isConnected || (el.clientHeight === 0 && el.getBoundingClientRect().height === 0);
+}
+
+/** What a row is known by across renders, or an empty string for a row with no id. */
+function rowKeyOf(msg: ChatMsg | undefined): string {
+  return msg?.msgId || msg?.tempId || '';
+}
 
 /** The key a row's open or folded state is kept under. */
 function collapseKeyOf(msg: ChatMsg | undefined, index: number): string | number {
@@ -115,7 +162,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   processingStage,
   lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
-  loadMore, hasMore = false, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
+  loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath,
   pathLinkPrefixes,
@@ -141,18 +188,119 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const [processingTime, setProcessingTime] = useState(0);
   const processingStart = useRef<number | null>(null);
   const prevMessageCount = useRef(0);
+  const prevNewestKey = useRef('');
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const isLoadingMore = useRef(false);
   // The room on screen, as of the last commit
   const roomRef = useRef(roomKey);
   const loadMoreRef = useRef(loadMore);
   const hasMoreRef = useRef(hasMore);
 
+  // The way back to older messages as the observer callback should see it
+  const olderStateRef = useRef(olderHistory.state);
+  const hiddenRef = useRef(olderHistory.hidden);
+  const reloadedRef = useRef(olderHistory.reloaded);
+  const reloadedDividerRef = useRef<HTMLDivElement>(null);
+  const onDismissReloadedRef = useRef(onDismissReloaded);
+  // The first row in view and where it stands, so rows that come in above it (a page of older
+  // messages, rows shown from above the window, an image that loads) never move what is read
+  const anchorRef = useRef<ScrollAnchor | null>(null);
+  const rowNodesRef = useRef<HTMLElement[]>([]);
+  // Where each room was left, when it was left reading above its end; and where the room just opened was
+  const anchorsByRoomRef = useRef(new Map<string, LeftRoom>());
+  const leftAnchorRef = useRef<LeftRoom | null>(null);
+  // What the room on screen shows, as of the last commit: what is remembered of it when it is left
+  const shownRef = useRef<{ count: number; lastKey: string | null }>({ count: 0, lastKey: null });
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
   // Keep refs in sync so the observer callback always sees current values
   useEffect(() => { loadMoreRef.current = loadMore; }, [loadMore]);
   useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
+  useEffect(() => { olderStateRef.current = olderHistory.state; }, [olderHistory.state]);
+  useEffect(() => { hiddenRef.current = olderHistory.hidden; }, [olderHistory.hidden]);
+  useEffect(() => { reloadedRef.current = olderHistory.reloaded; }, [olderHistory.reloaded]);
+  useEffect(() => { onDismissReloadedRef.current = onDismissReloaded; }, [onDismissReloaded]);
 
-  // Infinite scroll: load older messages when sentinel enters viewport
+  /** The rows on the page, from top to bottom */
+  const readRowNodes = useCallback(() => {
+    const content = contentRef.current;
+    rowNodesRef.current = content ? Array.from(content.querySelectorAll<HTMLElement>('[data-row-key]')) : [];
+    return rowNodesRef.current;
+  }, []);
+
+  /** Remember the first row in view and where it stands. Nothing is held while the chat follows the conversation. */
+  const captureAnchor = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || followingRef.current) {
+      anchorRef.current = null;
+      return;
+    }
+    // A hidden panel measures every row as zero: the row that was being read stays remembered until it shows again
+    if (hasNoLayout(el)) return;
+    const nodes = rowNodesRef.current;
+    const edge = el.getBoundingClientRect().top;
+    const first = firstVisibleIndex(nodes.length, (i) => nodes[i].getBoundingClientRect().bottom, edge);
+    anchorRef.current = first < 0
+      ? null
+      : anchorOf(nodes.slice(first, first + 4).map((node) => ({ key: node.dataset.rowKey ?? '', top: node.getBoundingClientRect().top - edge })));
+  }, []);
+
+  /** Scroll until the remembered row stands where it did. */
+  const restoreAnchor = useCallback(() => {
+    const el = scrollRef.current;
+    const anchor = anchorRef.current;
+    if (!el || !anchor || followingRef.current || hasNoLayout(el)) return;
+    const nodes = rowNodesRef.current;
+    const edge = el.getBoundingClientRect().top;
+    const shift = anchorShift(anchor, (key) => {
+      const node = nodes.find((candidate) => candidate.dataset.rowKey === key);
+      return node && node.isConnected ? node.getBoundingClientRect().top - edge : null;
+    });
+    if (Math.abs(shift) < 1) return;
+    el.scrollTop += shift;
+    lastScrollTop.current = el.scrollTop;
+  }, []);
+
+  /**
+   * A room opened again after it was left reading above its end: once the rows it shows are the
+   * ones it was left on, the view goes back to the row that was being read. When the room's first
+   * rows do not hold that row (`final`), it is not there any more and the room opens at its end.
+   */
+  const takeLeftAnchor = useCallback((final: boolean) => {
+    const left = leftAnchorRef.current;
+    const nodes = rowNodesRef.current;
+    if (!left || nodes.length === 0) return;
+    if (left.anchor.rows.some((row) => nodes.some((node) => node.dataset.rowKey === row.key))) {
+      leftAnchorRef.current = null;
+      followingRef.current = false;
+      setAutoScroll(false);
+      anchorRef.current = left.anchor;
+      // What arrived while the room was away is below the row being read: the way down says how much
+      const rowsNow = messagesRef.current;
+      const last = left.lastKey === null ? -1 : rowsNow.findIndex((row) => (row.msgId || row.tempId) === left.lastKey);
+      setUnreadCount(last >= 0 ? rowsNow.length - last - 1 : 0);
+      prevMessageCount.current = rowsNow.length;
+      prevNewestKey.current = rowKeyOf(rowsNow[rowsNow.length - 1]);
+    } else if (final) {
+      leftAnchorRef.current = null;
+    }
+  }, []);
+
+  // The rows changed above or below the view: read them again and hold the row in view where it was
+  useLayoutEffect(() => {
+    // A room just opened: the room effect below places the view
+    if (roomRef.current !== roomKey) return;
+    const lastRow = messages[messages.length - 1];
+    shownRef.current = { count: messages.length, lastKey: lastRow ? lastRow.msgId || lastRow.tempId || null : null };
+    readRowNodes();
+    takeLeftAnchor(true);
+    restoreAnchor();
+    captureAnchor();
+  }, [messages, olderHistory.state, hasMore, roomKey, readRowNodes, takeLeftAnchor, restoreAnchor, captureAnchor]);
+
+  // Infinite scroll: load older messages when the sentinel enters the view. It is observed again
+  // whenever the top of the list changes, so a sentinel still in view after rows came in asks for more.
+  const topKey = `${messages[0]?.msgId ?? ''}:${messages.length}:${olderHistory.state}:${olderHistory.hidden}`;
   useEffect(() => {
     if (!loadMoreRef.current || !hasMoreRef.current) return;
     const sentinel = sentinelRef.current;
@@ -161,35 +309,31 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries[0].isIntersecting || isLoadingMore.current || !loadMoreRef.current || !hasMoreRef.current) return;
-        isLoadingMore.current = true;
-
-        // Preserve scroll position: record distance from bottom before prepend
-        const prevScrollHeight = container.scrollHeight;
-        const prevScrollTop = container.scrollTop;
-        const room = roomRef.current;
-
+        if (!entries[0].isIntersecting || !loadMoreRef.current || !hasMoreRef.current) return;
+        // After a failure the Retry button asks for the page; rows read before it are still there to show
+        if (olderStateRef.current === 'error' && !hiddenRef.current) return;
+        captureAnchor();
         loadMoreRef.current();
-
-        // After React commits DOM updates, restore scroll position.
-        // Double-rAF ensures we run after React's commit + browser layout.
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            isLoadingMore.current = false;
-            // A room opened meanwhile starts at its own latest message, not at this one's place
-            if (roomRef.current !== room) return;
-            const newScrollHeight = container.scrollHeight;
-            const delta = newScrollHeight - prevScrollHeight;
-            container.scrollTop = prevScrollTop + delta;
-          });
-        });
       },
       { root: container, rootMargin: '200px 0px 0px 0px', threshold: 0 },
     );
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loadMore, hasMore]);
+  }, [loadMore, hasMore, topKey, captureAnchor]);
+
+  // Pages the reader had loaded were dropped: the divider that says so is brought into view, unless the
+  // chat follows the conversation (the reader is at the end, and has nothing above to miss)
+  useEffect(() => {
+    if (!olderHistory.reloaded) return;
+    if (followingRef.current) {
+      onDismissReloadedRef.current?.();
+      return;
+    }
+    reloadedDividerRef.current?.scrollIntoView({ block: 'start' });
+    // That scroll is the panel's own: it is not the reader moving up
+    if (scrollRef.current) lastScrollTop.current = scrollRef.current.scrollTop;
+  }, [olderHistory.reloaded]);
 
   // Expose focusInput to parent
   useImperativeHandle(ref, () => ({
@@ -254,7 +398,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     if (scrollRef.current && autoScroll) {
       requestAnimationFrame(() => {
         const el = scrollRef.current;
-        if (!el) return;
+        if (!el || !followingRef.current) return;
         el.scrollTop = el.scrollHeight;
         lastScrollTop.current = el.scrollTop;
       });
@@ -266,7 +410,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   // opening, history arriving) never show from the top for a frame first.
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || !autoScroll) return;
+    // (the ref knows at once what the state will say a render later: a room opened where it was left is not at its end)
+    if (!el || !autoScroll || !followingRef.current) return;
     el.scrollTop = el.scrollHeight;
     lastScrollTop.current = el.scrollTop;
   }, [messages, autoScroll]);
@@ -276,7 +421,20 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   // first, so nothing else brings the view back down.
   useLayoutEffect(() => {
     if (roomRef.current === roomKey) return;
+    // The room being left is remembered where it was read, unless it was left at its end
+    const leftRoom = roomRef.current;
+    const anchors = anchorsByRoomRef.current;
+    if (leftRoom !== undefined) {
+      anchors.delete(leftRoom);
+      // Only a room left with older rows shown (beyond the default window) is worth coming back to where it was
+      if (!followingRef.current && anchorRef.current && shownRef.current.count > DEFAULT_VISIBLE_COUNT) {
+        anchors.set(leftRoom, { anchor: anchorRef.current, lastKey: shownRef.current.lastKey });
+        while (anchors.size > 12) anchors.delete(anchors.keys().next().value as string);
+      }
+    }
+    leftAnchorRef.current = roomKey !== undefined ? anchors.get(roomKey) ?? null : null;
     roomRef.current = roomKey;
+    anchorRef.current = null;
     followingRef.current = true;
     setAutoScroll(true);
     setUnreadCount(0);
@@ -284,7 +442,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     lastScrollTop.current = el.scrollTop;
-  }, [roomKey]);
+    // The rows of the room may be here already (when they are the old room's, nothing matches yet)
+    readRowNodes();
+    takeLeftAnchor(false);
+    restoreAnchor();
+    captureAnchor();
+  }, [roomKey, readRowNodes, takeLeftAnchor, restoreAnchor, captureAnchor]);
 
   // Content that grows after it rendered (a lazy chart, an image that loads, an embed)
   // changes no message, so follow it here while the chat follows the conversation.
@@ -293,13 +456,17 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      if (!followingRef.current) return;
+      if (!followingRef.current) {
+        // Something above the view grew or shrank (an image loaded, a row opened): the row being read stays
+        restoreAnchor();
+        return;
+      }
       el.scrollTop = el.scrollHeight;
       lastScrollTop.current = el.scrollTop;
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+  }, [restoreAnchor]);
 
   // NOTE: Cmd+F and Escape are now handled globally in App.tsx via useKeyboardShortcuts
 
@@ -333,13 +500,19 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     return stop;
   }, [revealToken, matchIndex]);
 
-  // Track unread messages when scrolled up
+  // Track unread messages when scrolled up: the rows that came in after the newest one that was there.
+  // Older rows read above do not count, whatever their number.
   useEffect(() => {
-    if (!autoScroll && messages.length > prevMessageCount.current) {
-      setUnreadCount(prev => prev + (messages.length - prevMessageCount.current));
+    if (!autoScroll) {
+      const before = prevNewestKey.current;
+      const at = before ? messages.findIndex((m) => rowKeyOf(m) === before) : -1;
+      // When that row is gone (a live reply history has since recorded) the count is what the rows grew by
+      const added = at >= 0 ? messages.length - at - 1 : Math.max(0, messages.length - prevMessageCount.current);
+      if (added > 0) setUnreadCount(prev => prev + added);
     }
     prevMessageCount.current = messages.length;
-  }, [messages.length, autoScroll]);
+    prevNewestKey.current = rowKeyOf(messages[messages.length - 1]);
+  }, [messages, autoScroll]);
 
   // Processing timer: from the run's own start when it began before the room
   // opened, else from when it came on screen
@@ -370,10 +543,17 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       followingRef.current = true;
       setAutoScroll(true);
       setUnreadCount(0);
+      if (reloadedRef.current) onDismissReloadedRef.current?.();
     } else if (movedUp) {
       followingRef.current = false;
       setAutoScroll(false);
     }
+    // The reader scrolled up past the divider that says pages were dropped: it was seen
+    if (movedUp && reloadedRef.current) {
+      const divider = reloadedDividerRef.current;
+      if (divider && divider.getBoundingClientRect().top > el.getBoundingClientRect().top) onDismissReloadedRef.current?.();
+    }
+    captureAnchor();
   };
 
   const handleScrollToBottom = () => {
@@ -426,6 +606,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       return (
         <div
           key={stableKey}
+          data-row-key={stableKey}
           ref={(el) => { if (el) messageRefs.current.set(i, el); }}
         >
           {msg.toolGroup ? (
@@ -456,6 +637,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     return (
       <div
         key={stableKey}
+        data-row-key={stableKey}
         ref={(el) => { if (el) messageRefs.current.set(i, el); }}
       >
         <MessageBubble
@@ -480,36 +662,42 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     );
   };
 
+  // A reply with nothing in it is never a bubble, whatever put it in the list. The rows
+  // that remain keep their place in `messages`: search and collapse key on that index.
+  const shown = messages
+    .map((msg, index) => ({ msg, index, day: dayKey(msg.timestamp) }))
+    .filter(({ msg }) => !isBlankAssistantRow(msg));
+
   // Day dividers: only when the visible transcript spans more than one day, so a single
-  // day's room carries no label at all. The first group gets its label too.
-  const dayKeys = messages.map((m) => dayKey(m.timestamp));
-  const spansDays = new Set(dayKeys).size > 1;
-  const dividerBefore = (i: number): ReactNode | null => {
+  // day's room carries no label at all. The first group gets its label too. A row that
+  // is not drawn neither opens a day nor keeps one apart.
+  const spansDays = new Set(shown.map((row) => row.day)).size > 1;
+  const dividerBefore = (k: number): ReactNode | null => {
     if (!spansDays) return null;
-    if (i > 0 && dayKeys[i] === dayKeys[i - 1]) return null;
-    return <TranscriptDivider key={`day-${dayKeys[i]}-${i}`} label={dayLabel(messages[i].timestamp)} />;
+    if (k > 0 && shown[k].day === shown[k - 1].day) return null;
+    return <TranscriptDivider key={`day-${shown[k].day}-${shown[k].index}`} label={dayLabel(shown[k].msg.timestamp)} />;
   };
 
   // Consecutive tool messages share one bordered stack, rows split by 1px rules.
   const transcript: ReactNode[] = [];
-  for (let i = 0; i < messages.length; i++) {
-    const msg = messages[i];
-    const divider = dividerBefore(i);
+  for (let k = 0; k < shown.length; k++) {
+    const { msg, index } = shown[k];
+    const divider = dividerBefore(k);
     if (divider) transcript.push(divider);
     if (!isToolMessage(msg)) {
-      transcript.push(renderMessage(msg, i));
+      transcript.push(renderMessage(msg, index));
       continue;
     }
-    const runStart = i;
+    const runStart = k;
     const run: ReactNode[] = [];
     // A stack never crosses a day boundary: the next day's tools start a new stack after its divider.
-    while (i < messages.length && isToolMessage(messages[i]) && (i === runStart || dayKeys[i] === dayKeys[i - 1])) {
-      run.push(renderMessage(messages[i], i));
-      i++;
+    while (k < shown.length && isToolMessage(shown[k].msg) && (k === runStart || shown[k].day === shown[k - 1].day)) {
+      run.push(renderMessage(shown[k].msg, shown[k].index));
+      k++;
     }
-    i--;
-    const first = messages[runStart];
-    const runKey = `tools-${first.msgId || first.tempId || `${first.timestamp.getTime()}-${runStart}`}`;
+    k--;
+    const first = shown[runStart].msg;
+    const runKey = `tools-${first.msgId || first.tempId || `${first.timestamp.getTime()}-${shown[runStart].index}`}`;
     transcript.push(
       <div key={runKey} className={`my-1.5 ml-6 ${toolStackClass}`}>
         {run}
@@ -559,13 +747,24 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
         role="log"
         aria-label="Chat messages"
         className="nerve-room flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6"
+        // The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well
+        style={{ overflowAnchor: 'none' }}
       >
         {/* The transcript takes the whole column; prose is capped only on very wide screens (--reading-measure) */}
         <div ref={contentRef} className="flex w-full flex-col gap-1 py-4">
-          {/* Infinite scroll sentinel + "load more" indicator */}
-          {hasMore && (
+          {/* The way back to older messages: the sentinel that asks for more, a page being read, a read that failed, the start */}
+          {olderHistory.state === 'error' && <OlderHistoryError error={olderHistory.error} onRetry={onRetryOlder} />}
+          {(olderHistory.state !== 'error' || olderHistory.hidden) && hasMore && (
             <div ref={sentinelRef}>
-              <TranscriptDivider label="Older messages" />
+              <TranscriptDivider label={olderHistory.state === 'loading' ? 'Loading older messages' : 'Older messages'} />
+            </div>
+          )}
+          {!hasMore && olderHistory.state === 'idle' && olderHistory.start && messages.length > 0 && (
+            <TranscriptDivider label="Start of conversation" />
+          )}
+          {olderHistory.reloaded && (
+            <div ref={reloadedDividerRef} data-reloaded-divider>
+              <TranscriptDivider label="Reloaded from the latest messages" />
             </div>
           )}
 

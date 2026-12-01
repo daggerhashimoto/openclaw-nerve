@@ -1,60 +1,133 @@
 /**
- * GET /api/tokens — Token usage statistics with persistent tracking.
+ * GET /api/tokens: Token usage and spend for one date range.
  *
- * Scans `.jsonl` session transcript files in the sessions directory for
- * accumulated cost and token data, aggregated by provider. Results are
- * cached for 60 s and also persisted via the usage tracker (high-water mark).
+ * Reads the Gateway's `sessions.usage` (see {@link fetchUsageReport}), so it
+ * covers every agent, needs no local files and works when the Gateway runs on
+ * another host. Only an older Gateway without that method falls back to
+ * scanning `.jsonl` transcripts on disk, and that scan has no date range.
+ * Results are cached for 60 s (30 s while OpenClaw is still refreshing).
  * @module
  */
 
 import { Hono } from 'hono';
-import { updateUsage } from '../lib/usage-tracker.js';
+import {
+  DEFAULT_USAGE_RANGE,
+  assembleReport,
+  fetchUsageReport,
+  isUnsupportedMethodError,
+  isUsageRange,
+  isValidTimeZone,
+  serverTimeZone,
+  type UsageRange,
+  type UsageReport,
+  type UsageRow,
+} from '../lib/gateway-usage.js';
+import { createCachedFetch } from '../lib/cached-fetch.js';
 import {
   resolveSessionTranscriptDirs,
   scanTranscriptUsageFromDirs,
-  type SessionCostData,
 } from '../lib/token-usage.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { config } from '../lib/config.js';
 
 const app = new Hono();
 
-// ── Session cost scanning (cached 60s) ───────────────────────────────
+// ── Report loading ───────────────────────────────────────────────────
 
-const EMPTY_COST_DATA: SessionCostData = { totalCost: 0, totalInput: 0, totalOutput: 0, totalMessages: 0, entries: [] };
-const COST_CACHE_TTL = 60_000;
-let costCache: { data: SessionCostData; ts: number } = { data: EMPTY_COST_DATA, ts: 0 };
-
-/**
- * Scan all `.jsonl` session files and aggregate token usage by provider.
- * Results are cached for {@link COST_CACHE_TTL} ms.
- */
-async function scanSessionCosts(): Promise<SessionCostData> {
-  const now = Date.now();
-  if (costCache.ts && now - costCache.ts < COST_CACHE_TTL) return costCache.data;
-
+/** Spend from the legacy transcript layout, for a Gateway that predates `sessions.usage`. */
+async function scanTranscriptReport(): Promise<UsageReport> {
   const sessionDirs = await resolveSessionTranscriptDirs(config.sessionsDir);
-  const result = await scanTranscriptUsageFromDirs(sessionDirs);
-  costCache = { data: result, ts: now };
-  return result;
+  const data = await scanTranscriptUsageFromDirs(sessionDirs);
+  const rows: UsageRow[] = data.entries.map((entry) => ({
+    source: entry.source,
+    cost: entry.cost,
+    messageCount: entry.messageCount,
+    inputTokens: entry.inputTokens,
+    outputTokens: entry.outputTokens,
+    cacheReadTokens: entry.cacheReadTokens,
+    cacheWriteTokens: 0,
+    totalTokens: entry.inputTokens + entry.outputTokens + entry.cacheReadTokens,
+    errorCount: entry.errorCount,
+    missingCostEntries: 0,
+  }));
+  return assembleReport(rows, new Set(), { source: 'files', range: 'all' });
+}
+
+async function loadReport(range: UsageRange, tz: string): Promise<UsageReport> {
+  try {
+    return await fetchUsageReport(range, tz);
+  } catch (err) {
+    if (isUnsupportedMethodError(err)) return scanTranscriptReport();
+    throw err;
+  }
+}
+
+// ── Cache ────────────────────────────────────────────────────────────
+
+const MAX_CACHED_VIEWS = 16;
+
+interface View {
+  fetch: () => Promise<UsageReport>;
+  /** The last report that loaded, served with a note while the Gateway is failing. */
+  lastGood: UsageReport | null;
+}
+
+const views = new Map<string, View>();
+
+/** One cache per range and time zone. A report OpenClaw is still refreshing is retried after 30 s, not 60 s. */
+function viewFor(range: UsageRange, tz: string): View {
+  const key = `${range}|${tz}`;
+  let view = views.get(key);
+  if (!view) {
+    if (views.size >= MAX_CACHED_VIEWS) views.clear();
+    const created: View = {
+      lastGood: null,
+      fetch: createCachedFetch(
+        async () => {
+          const report = await loadReport(range, tz);
+          created.lastGood = report;
+          return report;
+        },
+        60_000,
+        { isValid: (report) => report.cacheStatus === undefined || report.cacheStatus === 'fresh' },
+      ),
+    };
+    view = created;
+    views.set(key, view);
+  }
+  return view;
+}
+
+/** Forget every cached report (tests). */
+export function resetTokenCaches(): void {
+  views.clear();
 }
 
 // ── Route ────────────────────────────────────────────────────────────
 
 app.get('/api/tokens', rateLimitGeneral, async (c) => {
-  const costData = await scanSessionCosts();
-  const persistent = await updateUsage(costData.totalInput, costData.totalOutput, costData.totalCost);
+  const rangeParam = c.req.query('range') ?? DEFAULT_USAGE_RANGE;
+  if (!isUsageRange(rangeParam)) {
+    return c.json({ error: 'Invalid range. Use today, 7d or 30d.' }, 400);
+  }
+  const tzParam = c.req.query('tz');
+  const tz = tzParam && isValidTimeZone(tzParam) ? tzParam : serverTimeZone();
 
-  return c.json({
-    ...costData,
-    persistent: {
-      totalInput: persistent.totalInput,
-      totalOutput: persistent.totalOutput,
-      totalCost: persistent.totalCost,
-      lastUpdated: persistent.lastUpdated,
-    },
-    updatedAt: Date.now(),
-  });
+  const view = viewFor(rangeParam, tz);
+  try {
+    return c.json({ ...(await view.fetch()), updatedAt: Date.now() });
+  } catch (err) {
+    const error = err instanceof Error ? err.message : 'Usage is unavailable';
+    console.warn('[tokens] usage report failed:', error);
+    if (view.lastGood) {
+      return c.json({ ...view.lastGood, stale: true, error, updatedAt: Date.now() });
+    }
+    return c.json({
+      ...assembleReport([], new Set(), { source: 'gateway', range: rangeParam }),
+      error,
+      updatedAt: Date.now(),
+    });
+  }
 });
 
 export default app;

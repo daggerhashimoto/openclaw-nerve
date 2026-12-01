@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 
 vi.mock('@/features/markdown/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content, onOpenWorkspacePath }: { content: string; onOpenWorkspacePath?: ((path: string) => void) & { handlerId?: string }; onOpenBeadId?: ((beadId: string) => void) }) => (
@@ -265,5 +265,25 @@ describe('MessageBubble', () => {
       expect(getByText('2 KB')).toBeTruthy();
       expect(queryByText('1 KB')).toBeNull();
     });
+  });
+
+  it('copies the raw text of a message, a bars fence as written and not as drawn', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const rawText = 'Sugar per 100 ml:\n\n```bars\n{"items":[{"label":"Sprite","value":3.8}]}\n```';
+
+    const { getByRole } = render(
+      <MessageBubble
+        msg={makeMessage({ role: 'assistant', rawText })}
+        index={0}
+        isCollapsed={false}
+        isMemoryCollapsed={false}
+        onToggleCollapse={() => {}}
+        onToggleMemory={() => {}}
+      />,
+    );
+    fireEvent.click(getByRole('button', { name: 'Copy message to clipboard' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(rawText));
   });
 });

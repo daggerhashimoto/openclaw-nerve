@@ -1,3 +1,13 @@
+/**
+ * Legacy usage scan: add up provider usage from `.jsonl` session transcripts.
+ *
+ * OpenClaw releases that keep sessions and transcripts in a per-agent SQLite
+ * database no longer write these files, so this only serves a Gateway that
+ * predates `sessions.usage`. `/api/tokens` reads the Gateway first and calls
+ * this only when the Gateway reports the method unknown.
+ * @module
+ */
+
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';

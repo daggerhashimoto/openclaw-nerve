@@ -1,6 +1,6 @@
 /** Tests for the pure message helpers in useChatMessages. */
 import { describe, it, expect } from 'vitest';
-import { isLikelyDuplicateMessage, mergeFinalMessages } from './useChatMessages';
+import { isLikelyDuplicateMessage, markLiveFinal, mergeFinalMessages } from './useChatMessages';
 import { processChatMessages } from '@/features/chat/operations/loadHistory';
 import type { ChatMsg } from '@/features/chat/types';
 import type { ChatMessage } from '@/types';
@@ -212,17 +212,103 @@ describe('mergeFinalMessages', () => {
       expect(texts(result)).toEqual(['Write about clouds', 'Clouds form.', 'And rain?', 'Clouds form.']);
     });
 
-    it('does not take the run\'s final reply for a final with other text', () => {
+    it('takes the run\'s final reply for the final when the frame words it differently', () => {
       const existing = [
         historyRow('user', 'Write about clouds', 'e1', T),
         runReply('Rain falls.', 'e2', T + 1000, 'run-1'),
         historyRow('user', 'And snow?', 'e3', T + 3000),
       ];
 
-      const result = mergeFinalMessages(existing, [liveRow('Clouds form.', T + 5000)], 'run-1');
+      const result = mergeFinalMessages(existing, [liveRow('Rain falls. Done.', T + 5000)], 'run-1');
 
-      expect(texts(result)).toEqual(['Write about clouds', 'Rain falls.', 'And snow?', 'Clouds form.']);
+      expect(result).toEqual(existing);
     });
+
+    it('takes the current turn\'s recorded ending reply for the final when the frame names another run, however late it is', () => {
+      const existing = [
+        historyRow('user', 'Audit task 10', 'e1', T),
+        runReply('Task 10 audit is verified complete.', 'e2', T + 18_000, 'run-1'),
+      ];
+
+      const late = liveRow('Task 10 audit is verified complete.', T + 103_000);
+      expect(mergeFinalMessages(existing, [late], 'client-run-9')).toEqual(existing);
+      // A frame that names no run at all
+      expect(mergeFinalMessages(existing, [late])).toEqual(existing);
+      // The words are what tell it from another reply
+      expect(texts(mergeFinalMessages(existing, [liveRow('Task 10 audit failed.', T + 20_000)], 'client-run-9')))
+        .toEqual(['Audit task 10', 'Task 10 audit is verified complete.', 'Task 10 audit failed.']);
+    });
+
+    it('gives the recorded copy the images of the live final when history\'s has none', () => {
+      const existing = [
+        historyRow('user', 'Make an image', 'e1', T),
+        runReply('Here it is.', 'e2', T + 1000, 'run-1'),
+      ];
+      const image = { mimeType: 'image/png', content: 'AAAA', preview: 'data:,', name: 'image' };
+      const live = { ...liveRow('Here it is.', T + 2000), images: [image] };
+
+      for (const [name, runId, row] of [
+        ['the same run', 'run-1', live],
+        ['the same run, worded differently', 'run-1', { ...live, rawText: 'Here it is!' }],
+        ['another run, the same words, minutes late', 'client-run-9', { ...live, timestamp: new Date(T + 200_000) }],
+      ] as const) {
+        const result = mergeFinalMessages(existing, [row], runId);
+        expect(result, name).toHaveLength(2);
+        expect(result[1].images, name).toEqual([image]);
+        expect(result[1].msgId, name).toBe(existing[1].msgId);
+      }
+    });
+
+    it('gives the run id alone to the reply that ends the run, the last of the frame, and matches the others by their words', () => {
+      const existing = [
+        historyRow('user', 'Check the logs', 'e1', T),
+        runReply('Done.', 'e2', T + 1000, 'run-1'),
+      ];
+
+      const result = mergeFinalMessages(existing, [liveRow('I checked the logs.', T + 2000), liveRow('Done.', T + 2500)], 'run-1');
+
+      // "Done." is the recorded reply; the narration before it is a row of its own, not the recorded reply's copy
+      expect(texts(result).filter((text) => text === 'Done.')).toHaveLength(1);
+      expect(texts(result)).toContain('I checked the logs.');
+      expect(result.find((row) => row.rawText === 'Done.')?.msgId).toBe(existing[1].msgId);
+    });
+
+    it('does not take a user row of a multi-message final for the recorded reply with the same words', () => {
+      const existing = [
+        historyRow('user', 'Say it', 'e1', T),
+        runReply('Done.', 'e2', T + 1000, 'run-1'),
+      ];
+      const user = { ...liveRow('Done.', T + 2000), role: 'user' as const };
+
+      const result = mergeFinalMessages(existing, [user], 'client-run-9');
+
+      expect(result.map((row) => [row.role, row.rawText])).toEqual([['user', 'Say it'], ['assistant', 'Done.'], ['user', 'Done.']]);
+    });
+
+    it('does not take an earlier turn\'s ending reply with the same words for a final of the current turn', () => {
+      const existing = [
+        historyRow('user', 'First request', 'e1', T),
+        runReply('Done.', 'e2', T + 1000, 'run-1'),
+        historyRow('user', 'Second request', 'e3', T + 3000),
+      ];
+
+      const result = mergeFinalMessages(existing, [liveRow('Done.', T + 120_000)], 'client-run-9');
+
+      expect(texts(result)).toEqual(['First request', 'Done.', 'Second request', 'Done.']);
+    });
+  });
+});
+
+describe('markLiveFinal', () => {
+  it('marks the replies of a final frame with the run it names, and leaves thinking and other rows alone', () => {
+    const reply = liveRow('Done.', T);
+    const thinking = { ...liveRow('hmm', T), isThinking: true };
+    const user = historyRow('user', 'Hi', 'e1', T);
+    const [marked, think, prompt] = markLiveFinal([reply, thinking, user], 'run-1');
+    expect(marked.liveFinal).toEqual({ runId: 'run-1' });
+    expect(think).toBe(thinking);
+    expect(prompt).toBe(user);
+    expect(markLiveFinal([reply])[0].liveFinal).toEqual({});
   });
 });
 

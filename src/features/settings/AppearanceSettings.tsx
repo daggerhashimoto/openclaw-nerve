@@ -1,4 +1,4 @@
-import { Monitor, Eye, Type, Activity, ALargeSmall, Code2, Columns3, Command, Gauge } from 'lucide-react';
+import { Monitor, Eye, Type, Activity, ALargeSmall, Code2, Columns3, Command, Gauge, Cpu } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { useSettings } from '@/contexts/SettingsContext';
@@ -55,6 +55,8 @@ export function AppearanceSettings() {
     toggleKanbanVisible,
     performanceMode,
     togglePerformanceMode,
+    showSystemResources,
+    toggleShowSystemResources,
     theme,
     setTheme,
     font,
@@ -204,6 +206,22 @@ export function AppearanceSettings() {
           checked={logVisible}
           onCheckedChange={toggleLog}
           aria-label="Toggle log panel visibility"
+        />
+      </div>
+
+      {/* Host resources in the status bar */}
+      <div className="settings-row items-start justify-between">
+        <div className="flex items-center gap-3">
+          <Cpu size={14} className="text-muted-foreground" aria-hidden="true" />
+          <div className="flex flex-col">
+            <span className="text-[0.867rem] font-medium text-foreground" id="system-resources-label">Show system resources in the status bar</span>
+            <span className="text-[0.8rem] text-muted-foreground">CPU, memory and disk of the machine Nerve runs on. Click it for details.</span>
+          </div>
+        </div>
+        <Switch
+          checked={showSystemResources}
+          onCheckedChange={toggleShowSystemResources}
+          aria-labelledby="system-resources-label"
         />
       </div>
 

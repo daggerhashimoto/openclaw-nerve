@@ -1,10 +1,12 @@
 /**
- * GET /api/codex-limits — Codex (OpenAI) rate limit information.
+ * GET /api/codex-limits: OpenAI plan limits (the ChatGPT / Codex windows).
  *
- * Fetches usage data from the OpenAI WHAM API using a locally-stored access
- * token (`~/.codex/auth.json`). Falls back to parsing the most recent local
- * `.jsonl` session files if the API is unreachable. Results are cached via
- * {@link createCachedFetch} (5 min TTL, 30 s on failure).
+ * Reads the Gateway's `usage.status` first, which works on any host the
+ * Gateway can reach. Only when it reports no OpenAI windows does this look at
+ * the local Codex CLI: the OpenAI WHAM API with the access token in
+ * `~/.codex/auth.json`, then the most recent local `.jsonl` session files.
+ * The local fallback is cached via {@link createCachedFetch} (5 min TTL, 30 s
+ * on failure); the Gateway answer is cached for a minute in `gateway-usage`.
  * @module
  */
 
@@ -14,6 +16,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { CODEX_DIR } from '../lib/constants.js';
 import { createCachedFetch } from '../lib/cached-fetch.js';
+import { fetchUsageStatus, findProviderWindows, pickWindows, type LimitWindow as GatewayWindow } from '../lib/gateway-usage.js';
 
 const app = new Hono();
 
@@ -39,10 +42,25 @@ interface RateLimits {
   plan_type: string | null;
 }
 
+/** One quota window in the shape every limits source is turned into. */
+interface PlanWindow {
+  /** The label the source gave it, such as `5h` or `Week`. */
+  label: string;
+  used_percent: number;
+  left_percent: number;
+  /** Reset time in epoch milliseconds. */
+  resets_at_epoch: number | null;
+}
+
 interface CodexLimitsResponse {
   available: boolean;
-  source?: string;
+  source?: 'gateway' | 'api' | 'local';
+  /** Why there are no limits. */
   error?: string;
+  /** `no-source` when nothing here could have them (the panel hides the section); `error` when a source failed. */
+  reason?: 'no-source' | 'error';
+  /** Every window, in one shape for all sources. */
+  windows?: PlanWindow[];
   five_hour_limit?: LimitWindow;
   weekly_limit?: LimitWindow;
   credits?: Credits;
@@ -202,30 +220,81 @@ async function parseLocalSessions(): Promise<RateLimits | null> {
   return null;
 }
 
-// ── Cached fetcher ───────────────────────────────────────────────────
+// ── Sources ──────────────────────────────────────────────────────────
 
-async function getCodexLimits(): Promise<CodexLimitsResponse> {
+/** Provider ids the Gateway may use for the ChatGPT / Codex plan. */
+const OPENAI_PROVIDER_IDS = ['openai', 'openai-codex', 'codex'];
+
+function toWindows(limits: RateLimits): PlanWindow[] {
+  const windows: PlanWindow[] = [];
+  const add = (label: string, w: LimitWindow | undefined) => {
+    if (!w) return;
+    windows.push({
+      label,
+      used_percent: w.used_percent,
+      left_percent: w.left_percent,
+      resets_at_epoch: typeof w.resets_at === 'number' ? w.resets_at * 1000 : null,
+    });
+  };
+  add('5h', limits.five_hour_limit);
+  add('Week', limits.weekly_limit);
+  return windows;
+}
+
+/** The legacy response field for one Gateway window, which counts reset time in epoch seconds. */
+function legacyWindow(w: GatewayWindow | undefined, includeDate = false): LimitWindow | undefined {
+  if (!w) return undefined;
+  return buildLimitWindow(w.used_percent, w.resets_at_epoch === null ? null : Math.floor(w.resets_at_epoch / 1000), includeDate);
+}
+
+/** The Codex CLI on this host, for a Gateway that reports no OpenAI windows. */
+async function getLocalCodexLimits(): Promise<CodexLimitsResponse> {
   const token = await getAccessToken();
   if (token) {
     const apiLimits = await fetchFromAPI(token);
-    if (apiLimits) return { available: true, source: 'api', ...apiLimits };
+    if (apiLimits) return { available: true, source: 'api', windows: toWindows(apiLimits), ...apiLimits };
   }
 
   const localLimits = await parseLocalSessions();
-  if (localLimits) return { available: true, source: 'local', ...localLimits };
+  if (localLimits) return { available: true, source: 'local', windows: toWindows(localLimits), ...localLimits };
 
-  return { available: false, error: 'No Codex data found' };
+  return { available: false, reason: 'no-source', error: 'No Codex data found' };
 }
 
-const getCodexLimitsCached = createCachedFetch(getCodexLimits, undefined, {
+const getLocalCodexLimitsCached = createCachedFetch(getLocalCodexLimits, undefined, {
   isValid: (r) => r.available,
 });
+
+async function getCodexLimits(): Promise<CodexLimitsResponse> {
+  const status = await fetchUsageStatus();
+  const openai = findProviderWindows(status.providers, OPENAI_PROVIDER_IDS);
+  if (openai) {
+    const { short, week } = pickWindows(openai.windows);
+    return {
+      available: true,
+      source: 'gateway',
+      windows: openai.windows,
+      five_hour_limit: legacyWindow(short),
+      weekly_limit: legacyWindow(week, true),
+      plan_type: openai.plan,
+    };
+  }
+
+  const local = await getLocalCodexLimitsCached();
+  if (local.available) return local;
+
+  // Nothing local either. A Gateway that failed (as opposed to one that simply has no OpenAI plan) is a reason worth showing.
+  if (status.error && !status.unsupported) {
+    return { available: false, reason: 'error', error: `The Gateway could not report plan limits: ${status.error}` };
+  }
+  return local;
+}
 
 // ── Route ────────────────────────────────────────────────────────────
 
 app.get('/api/codex-limits', async (c) => {
   try {
-    return c.json(await getCodexLimitsCached());
+    return c.json(await getCodexLimits());
   } catch (error) {
     console.error('Error fetching Codex limits:', error);
     return c.json({ available: false, error: 'Failed to fetch Codex limits' }, 500);

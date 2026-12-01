@@ -11,9 +11,9 @@
 /** Mask a token for display, with a guard for short tokens. */
 // Show token in prompts so users can verify what they entered
 
-import { existsSync, readdirSync, mkdirSync, copyFileSync, lstatSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { execSync } from 'node:child_process';
-import { resolve, join } from 'node:path';
+import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
@@ -50,13 +50,13 @@ import {
 import { getTailscaleState, type TailscaleState } from './lib/tailscale.js';
 import { detectAgentDisplayNameDefault } from './lib/agent-name-default.js';
 import { printDeploymentGuides, shouldPrintDeploymentGuides } from './lib/deployment-guides.js';
+import { installBundledSkills } from './lib/openclaw-skills.js';
 
 const PROJECT_ROOT = resolve(process.cwd());
 const ENV_PATH = resolve(PROJECT_ROOT, '.env');
 const CERT_PATH = resolve(PROJECT_ROOT, 'certs', 'cert.pem');
 const KEY_PATH = resolve(PROJECT_ROOT, 'certs', 'key.pem');
 const SKILLS_SRC = resolve(PROJECT_ROOT, 'skills');
-const SKILLS_DEST = resolve(homedir(), '.openclaw', 'workspace', 'skills');
 const TOTAL_SECTIONS = 6;
 
 const args = process.argv.slice(2);
@@ -119,21 +119,6 @@ process.on('SIGINT', () => {
 
 // ── Skill installation ───────────────────────────────────────────────
 
-function copyDirSync(src: string, dest: string): void {
-  mkdirSync(dest, { recursive: true });
-  for (const entry of readdirSync(src)) {
-    const srcPath = join(src, entry);
-    const destPath = join(dest, entry);
-    const stat = lstatSync(srcPath);
-    if (stat.isSymbolicLink()) continue;
-    if (stat.isDirectory()) {
-      copyDirSync(srcPath, destPath);
-    } else {
-      copyFileSync(srcPath, destPath);
-    }
-  }
-}
-
 /** Whether the certificate pair exists. */
 function hasHttpsCerts(): boolean {
   return existsSync(CERT_PATH) && existsSync(KEY_PATH);
@@ -147,34 +132,19 @@ function httpsListenerWillStart(config: EnvConfig): boolean {
   return hasHttpsCerts() && config.SSL_PORT !== '';
 }
 
-function installBundledSkills(): void {
-  if (!existsSync(SKILLS_SRC)) return;
-
-  let installed = 0;
-  let entries: string[];
-  try {
-    entries = readdirSync(SKILLS_SRC);
-  } catch {
-    return;
-  }
-
-  for (const skillName of entries) {
-    try {
-      const skillSrc = join(SKILLS_SRC, skillName);
-      if (!lstatSync(skillSrc).isDirectory()) continue;
-      if (!existsSync(join(skillSrc, 'SKILL.md'))) continue;
-
-      const skillDest = join(SKILLS_DEST, skillName);
-      copyDirSync(skillSrc, skillDest);
-      installed++;
-    } catch (err) {
-      warn(`Failed to install skill "${skillName}": ${(err as Error).message}`);
-    }
-  }
-
-  if (installed > 0) {
-    success(`Installed ${installed} bundled skill${installed > 1 ? 's' : ''} to ${SKILLS_DEST}`);
-  }
+/**
+ * Install the bundled skills into OpenClaw's shared skills directory (see
+ * scripts/lib/openclaw-skills.ts). install.sh and the updater run the same step
+ * themselves, so under the installer there is nothing left to do here.
+ */
+function installSkills(): void {
+  if (process.env.NERVE_INSTALLER) return;
+  installBundledSkills({
+    sourceDir: SKILLS_SRC,
+    env: process.env,
+    osHome: homedir(),
+    log: { ok: success, info, warn },
+  });
 }
 
 // ── Main ─────────────────────────────────────────────────────────────
@@ -287,7 +257,7 @@ async function main(): Promise<void> {
   success('Configuration written to .env');
 
   // Install bundled agent skills
-  installBundledSkills();
+  installSkills();
 
   printSummary(config);
 
@@ -922,7 +892,6 @@ async function collectInteractive(
     if (existing.MEMORY_PATH) config.MEMORY_PATH = existing.MEMORY_PATH;
     if (existing.MEMORY_DIR) config.MEMORY_DIR = existing.MEMORY_DIR;
     if (existing.SESSIONS_DIR) config.SESSIONS_DIR = existing.SESSIONS_DIR;
-    if (existing.USAGE_FILE) config.USAGE_FILE = existing.USAGE_FILE;
   }
 
   return config;
@@ -1263,7 +1232,7 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
 
   success('Configuration written to .env');
 
-  installBundledSkills();
+  installSkills();
 
   printSummary(config);
   if (shouldPrintDeploymentGuides({ invokedFromInstaller: process.env.NERVE_INSTALLER === '1', defaultsMode: true })) {

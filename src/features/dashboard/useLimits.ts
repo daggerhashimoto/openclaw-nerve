@@ -1,39 +1,39 @@
 /**
- * useLimits — Hook for polling Codex and Claude Code rate limits.
+ * useLimits: Hook for polling the OpenAI (Codex) and Claude plan limits.
  *
- * Fetches limits every 60s with graceful handling of unavailable services.
+ * Both routes answer from the Gateway's plan windows first and from a local CLI
+ * only when the Gateway has none. Each answer arrives in one shape: a list of
+ * windows, or the reason there are none. Polls every 60s.
  */
 
 import { useState, useEffect } from 'react';
 
 // ── Limits types ─────────────────────────────────────────────────────
 
-export interface LimitEntry {
+/** One quota window of a plan, such as the 5 hour window or the week. */
+export interface LimitWindow {
+  /** The source's own label (`5h`, `Week`, a model name). */
+  label: string;
   used_percent: number;
   left_percent: number;
+  /** Reset time in epoch milliseconds, or null when the source gave none. */
+  resets_at_epoch: number | null;
 }
 
-export interface CodexLimitEntry extends LimitEntry {
-  resets_at: number | null; // epoch seconds
-  resets_at_formatted: string | null; // legacy
-}
-
-export interface CodexLimits {
+export interface ProviderLimits {
   available: boolean;
-  five_hour_limit?: CodexLimitEntry;
-  weekly_limit?: CodexLimitEntry;
+  /** Where the windows came from: `gateway`, or a local CLI. */
+  source?: string;
+  plan?: string | null;
+  windows?: LimitWindow[];
+  /** Why there are none. */
+  error?: string;
+  /** `no-source`: nothing on this host could report them, so the section stays hidden. */
+  reason?: 'no-source' | 'error';
 }
 
-export interface ClaudeLimitEntry extends LimitEntry {
-  resets_at_epoch: number | null; // epoch ms (normalised server-side)
-  resets_at_raw: string;          // original string as fallback
-}
-
-export interface ClaudeCodeLimits {
-  available: boolean;
-  session_limit?: ClaudeLimitEntry;
-  weekly_limit?: ClaudeLimitEntry;
-}
+export type CodexLimits = ProviderLimits;
+export type ClaudeCodeLimits = ProviderLimits;
 
 export interface UseLimitsReturn {
   codexLimits: CodexLimits | null;
@@ -43,9 +43,19 @@ export interface UseLimitsReturn {
 }
 
 const POLL_INTERVAL_MS = 60_000;
-const GRACE_MS = 60_000; // keep loading state for 60s before showing "unavailable"
 
-/** Hook to fetch and expose rate-limit / usage data from the gateway. */
+/** Fetch one limits route, keeping the last good answer when a later one fails. */
+async function fetchLimits(url: string): Promise<ProviderLimits> {
+  try {
+    const res = await fetch(url);
+    const json = (await res.json()) as ProviderLimits;
+    return typeof json?.available === 'boolean' ? json : { available: false, reason: 'error', error: 'Unexpected answer from Nerve' };
+  } catch {
+    return { available: false, reason: 'error', error: 'Could not reach Nerve' };
+  }
+}
+
+/** Hook to fetch and expose plan limits from the gateway. */
 export function useLimits(): UseLimitsReturn {
   const [codexLimits, setCodexLimits] = useState<CodexLimits | null>(null);
   const [claudeLimits, setClaudeLimits] = useState<ClaudeCodeLimits | null>(null);
@@ -54,51 +64,29 @@ export function useLimits(): UseLimitsReturn {
 
   useEffect(() => {
     let cancelled = false;
-    const startedAt = Date.now();
 
-    async function fetchCodex() {
-      try {
-        const res = await fetch('/api/codex-limits');
-        const json = (await res.json()) as CodexLimits;
-        if (!cancelled && json.available) {
-          setCodexLimits(json);
-          setCodexLastChecked(Date.now());
-        } else if (!cancelled) {
-          setCodexLimits((prev) => prev ?? { available: false });
-        }
-      } catch {
-        if (!cancelled) setCodexLimits((prev) => prev ?? { available: false });
+    async function refresh(
+      url: string,
+      setLimits: (update: (prev: ProviderLimits | null) => ProviderLimits) => void,
+      setChecked: (at: number) => void,
+    ) {
+      const limits = await fetchLimits(url);
+      if (cancelled) return;
+      if (limits.available) {
+        setLimits(() => limits);
+        setChecked(Date.now());
+      } else {
+        setLimits((prev) => (prev?.available ? prev : limits));
       }
     }
 
-    async function fetchClaude() {
-      try {
-        const res = await fetch('/api/claude-code-limits');
-        const json = (await res.json()) as ClaudeCodeLimits;
-        if (!cancelled) {
-          if (json.available) {
-            setClaudeLimits(json);
-            setClaudeLastChecked(Date.now());
-          } else {
-            setClaudeLimits((prev) => {
-              if (prev?.available) return prev; // preserve good data
-              if (Date.now() - startedAt < GRACE_MS) return prev; // stay in loading state
-              return { available: false };
-            });
-          }
-        }
-      } catch {
-        if (!cancelled) setClaudeLimits((prev) => prev ?? (Date.now() - startedAt < GRACE_MS ? null : { available: false }));
-      }
+    function refreshAll() {
+      void refresh('/api/codex-limits', setCodexLimits, setCodexLastChecked);
+      void refresh('/api/claude-code-limits', setClaudeLimits, setClaudeLastChecked);
     }
 
-    fetchCodex();
-    fetchClaude();
-
-    const id = setInterval(() => {
-      fetchCodex();
-      fetchClaude();
-    }, POLL_INTERVAL_MS);
+    refreshAll();
+    const id = setInterval(refreshAll, POLL_INTERVAL_MS);
 
     return () => {
       cancelled = true;

@@ -5,10 +5,24 @@
  * history loading, and message merge/dedup utilities.
  */
 import { useState, useRef, useCallback, useMemo } from 'react';
-import { isUnsentPrompt, keepUnsentMessages, loadChatHistory, transcriptRowId } from '@/features/chat/operations';
-import type { RunReport } from '@/features/chat/operations';
+import { isUnsentPrompt, keepUnsentMessages, mergeRecoveredTail, processChatMessages, transcriptRowId } from '@/features/chat/operations';
+import {
+  absorbTail,
+  hasEntryIds,
+  historyRows,
+  holdsRecordedLiveFinal,
+  joinsHeld,
+  prependPage,
+  readChatHistory,
+  rowEntryId,
+  screenRows,
+  startHistory,
+  uniteEntries,
+} from '@/features/chat/operations/historyPaging';
+import type { ChatHistoryRead, RoomHistory } from '@/features/chat/operations/historyPaging';
 import { generateMsgId, systemNotice } from '@/features/chat/types';
 import type { ChatMsg } from '@/features/chat/types';
+import type { RunReport } from '@/features/chat/operations';
 
 // ─── Constants ──────────────────────────────────────────────────────────────────
 
@@ -26,6 +40,22 @@ export const FIRST_PAGE_LIMIT = 100;
 const CACHED_ROWS = DEFAULT_VISIBLE_COUNT;
 /** Rooms kept; the one left longest ago goes first. */
 const CACHED_ROOMS = 12;
+/** Rooms kept with every older page loaded (the others keep their last screen): pages are large. */
+const CACHED_PAGED_ROOMS = 3;
+/** Entries asked for in each older page; the gateway's byte budget usually ends a page sooner. */
+export const OLDER_PAGE_LIMIT = 200;
+/**
+ * The byte budget asked of a room's first page, once the gateway has shown it takes
+ * cursors (the Control UI asks the same of its initial tail). A smaller first page
+ * paints sooner; the rest comes as the reader scrolls.
+ */
+export const FIRST_PAGE_MAX_BYTES = 256 * 1024;
+/** Older rows left hidden below which the next page is read ahead, so scrolling up does not wait for it. */
+const READ_AHEAD_ROWS = 60;
+/** Pages in a row that bring no row (hidden entries) before the read waits for the reader to scroll again. */
+const MAX_EMPTY_PAGES = 12;
+/** Pages read back from a read of the newest entries that joins nothing held, before the loaded pages are given up. */
+export const MAX_JOIN_PAGES = 5;
 /** A room read this recently (by a hover) is not read again before it opens. */
 const PREFETCH_FRESH_MS = 30_000;
 
@@ -36,12 +66,7 @@ function isSettledRow(msg: ChatMsg): boolean {
 }
 
 interface HistoryPage {
-  rows: ChatMsg[];
-  /** The read holds the whole transcript. */
-  complete: boolean;
-  heartbeatAt: number | null;
-  /** What the read says of a run going on the room */
-  run: RunReport;
+  read: ChatHistoryRead;
   /** The run read token taken as the read went out */
   runToken: number;
 }
@@ -49,9 +74,49 @@ interface HistoryPage {
 interface CachedRoom {
   rows: ChatMsg[];
   at: number;
+  /** How many of the newest rows the room showed when it was left */
+  visible: number;
+  /** The transcript with its older pages, for a room left with some loaded */
+  history: RoomHistory | null;
+}
+
+/** What the top of the transcript shows of the way back to older messages. */
+export interface OlderHistoryStatus {
+  /** `loading` while a page is read, `error` when the last read failed (the cursor is kept for a retry) */
+  state: 'idle' | 'loading' | 'error';
+  error: string | null;
+  /** The first message of the conversation is loaded */
+  start: boolean;
+  /** Pages the reader had loaded were dropped: a read could not be joined to them */
+  reloaded: boolean;
+  /** Rows read are still hidden above the window: showing them needs no page */
+  hidden: boolean;
+}
+
+const NO_OLDER: OlderHistoryStatus = { state: 'idle', error: null, start: false, reloaded: false, hidden: false };
+
+/** What a read of the transcript brings to the screen, before it is put there. */
+export interface StagedRead {
+  /** The rows of the transcript held with the read united to it */
+  rows: ChatMsg[];
+  /** Show them: with what only this screen holds put back on top. Returns the rows now on screen. */
+  apply: (options?: {
+    /** The window shows the newest rows again (a room with nothing on screen) */
+    resetVisible?: boolean;
+    /** Show the rows even when the read changed nothing */
+    force?: boolean;
+    /** Rows of the transcript to leave out (a reply the live stream shows) */
+    without?: (row: ChatMsg) => boolean;
+    /** For entries with no ids, which a read cannot be united by: keep the rows on screen and merge into them */
+    merge?: boolean;
+    /** Only if no read was put on screen since `readsApplied()` gave this count: a read that went out earlier is older */
+    after?: number;
+  }) => ChatMsg[];
 }
 
 // ─── Pure helpers (exported for testing / reuse) ────────────────────────────────
+
+const hasImages = (row: ChatMsg) => Boolean(row.images?.length || row.extractedImages?.length);
 
 export function normalizeComparableText(text: string): string {
   return text.trim().replace(/\s+/g, ' ');
@@ -89,19 +154,47 @@ function currentTurnStart(msgs: ChatMsg[]): number {
 }
 
 /**
- * Index of the reply history recorded as the last one of run `runId` when its text
- * is the live final's, or -1. The gateway marks one such reply per run, so it is
- * this final wherever it sits and however far apart their times are: a compaction
- * can hold the final back for minutes, and a prompt sent meanwhile starts a new
- * turn. The history copy can also carry an attachment the final lacks.
+ * Index of the reply history recorded as the last one of run `runId`, or -1. The gateway
+ * marks one such reply per run, so it is this final wherever it sits, however far apart
+ * their times are and however the words differ: a compaction can hold the final back for
+ * minutes, a prompt sent meanwhile starts a new turn, and the final's text can be worded
+ * a little differently from the record (`endsRun`: the last reply of the frame, which is the one
+ * that ends the run). A reply with the live final's words comes first.
+ * The history copy can also carry an attachment the final lacks.
  */
-function runTerminalCopy(msgs: ChatMsg[], live: ChatMsg, runId: string | undefined, claimed: Set<ChatMsg>): number {
+function runTerminalCopy(msgs: ChatMsg[], live: ChatMsg, runId: string | undefined, claimed: Set<ChatMsg>, endsRun: boolean): number {
   if (!runId || live.role !== 'assistant' || live.isThinking) return -1;
   const text = normalizeComparableText(live.rawText);
+  let found = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].terminalRunId === runId && !claimed.has(msgs[i]) && normalizeComparableText(msgs[i].rawText) === text) return i;
+    if (msgs[i].terminalRunId !== runId || claimed.has(msgs[i])) continue;
+    if (normalizeComparableText(msgs[i].rawText) === text) return i;
+    if (found < 0) found = i;
   }
-  return -1;
+  // The run id alone says it only for the reply that ends the run; an earlier reply of the frame has its words or nothing
+  return endsRun ? found : -1;
+}
+
+/**
+ * A reply history recorded as the end of a run, with the live final's words: the final's
+ * copy when the frame names no run history knows. Meant for the rows of the current turn, so
+ * how long ago it was recorded does not matter.
+ */
+function isRecordedEndingReply(row: ChatMsg, live: ChatMsg): boolean {
+  return live.role === 'assistant'
+    && Boolean(row.terminalRunId)
+    && Boolean(transcriptRowId(row))
+    && row.role === 'assistant'
+    && normalizeComparableText(row.rawText) === normalizeComparableText(live.rawText);
+}
+
+/**
+ * Mark the replies among the rows of a final frame, with the run the frame names when it
+ * names one: once history holds the reply that ended that run, or the current turn's
+ * recorded ending reply with the same words, the marked row is a second copy of it.
+ */
+export function markLiveFinal(rows: ChatMsg[], runId?: string): ChatMsg[] {
+  return rows.map((row) => (row.role === 'assistant' && !row.isThinking ? { ...row, liveFinal: runId ? { runId } : {} } : row));
 }
 
 /**
@@ -114,19 +207,33 @@ export function mergeFinalMessages(existing: ChatMsg[], incoming: ChatMsg[], run
   // Rows that already took an incoming row's place, so one row never stands in for two.
   const claimed = new Set<ChatMsg>();
 
-  for (const msg of incoming) {
-    let match = runTerminalCopy(merged, msg, runId, claimed);
+  // The reply that ends the run is the last of the frame that is not thinking
+  const endsRun = incoming.map((row) => row.role === 'assistant' && !row.isThinking).lastIndexOf(true);
+
+  for (const [index, msg] of incoming.entries()) {
+    let match = runTerminalCopy(merged, msg, runId, claimed, index === endsRun);
     // Otherwise a history read can show the reply before its live final arrives, and
     // by then other rows can follow it (a tool result, a system line), so the whole
     // turn is searched, not just the last row. A live final carries no transcript id,
     // so the match is by content and time (isLikelyDuplicateMessage).
     const turnStart = currentTurnStart(merged);
     for (let i = merged.length - 1; match < 0 && i >= turnStart; i--) {
-      if (!claimed.has(merged[i]) && isLikelyDuplicateMessage(merged[i], msg)) match = i;
+      if (claimed.has(merged[i])) continue;
+      // A frame can name another run than history does, or none, and come minutes late: the
+      // turn's recorded ending reply with the same words is its copy, whenever it was recorded.
+      if (isLikelyDuplicateMessage(merged[i], msg) || (!msg.isThinking && isRecordedEndingReply(merged[i], msg))) match = i;
     }
     if (match >= 0) {
       // The history copy stays: it has the transcript id and whatever history adds to it.
       if (transcriptRowId(merged[match])) {
+        // ...with the images the live reply carries, when history's copy has none
+        if (hasImages(msg) && !hasImages(merged[match])) {
+          merged[match] = {
+            ...merged[match],
+            ...(msg.images?.length ? { images: msg.images } : {}),
+            ...(msg.extractedImages?.length ? { extractedImages: msg.extractedImages } : {}),
+          };
+        }
         claimed.add(merged[match]);
       } else {
         merged[match] = msg;
@@ -190,6 +297,15 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   const [hasMore, setHasMore] = useState(false);
   // True once the current room's history has been fetched (or failed), so an empty room can say so
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [older, setOlderState] = useState<OlderHistoryStatus>(NO_OLDER);
+  // The status as the code that reads pages sees it (a failure stops reading on its own)
+  const olderRef = useRef<OlderHistoryStatus>(NO_OLDER);
+  const setOlder = useCallback((next: OlderHistoryStatus | ((prev: OlderHistoryStatus) => OlderHistoryStatus)) => {
+    const value = typeof next === 'function' ? next(olderRef.current) : next;
+    if (value === olderRef.current) return;
+    olderRef.current = value;
+    setOlderState(value);
+  }, []);
 
   // Full history buffer + visible window for infinite scroll
   const allMessagesRef = useRef<ChatMsg[]>([]);
@@ -198,6 +314,20 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   const historyRequestRef = useRef(0);
   // The room whose rows are in the buffer
   const bufferRoomRef = useRef<string | null>(null);
+  // The transcript held for the room on screen: its entries, their rows, the way back to older ones
+  const heldRef = useRef<{ room: string; history: RoomHistory } | null>(null);
+  // Identity of the transcript held; a room switch, a reset or a reload makes a page still out stale
+  const heldEpochRef = useRef(0);
+  // The epoch a page is being read in, so one read is out at a time
+  const pageEpochRef = useRef<number | null>(null);
+  // The gateway has answered with a cursor: it takes `maxBytes` too
+  const cursorsRef = useRef(false);
+  // How many reads were put on screen, for a read that was out meanwhile to know it is older
+  const appliedReadsRef = useRef(0);
+  // The last read put on screen left rows out (a reply the live bubble shows)
+  const filteredRef = useRef(false);
+  // The pages the last walk back through a cursor read, while no read of the room has used them
+  const walkRef = useRef<{ room: string; epoch: number; read: ChatHistoryRead } | null>(null);
   // The last screen of each room left (or read by a hover), shown at once when it opens again
   const roomCacheRef = useRef(new Map<string, CachedRoom>());
   // First-page reads a hover started, by room; the room's load uses one still out
@@ -208,76 +338,239 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   // not opened since it started (the room may have been reset meanwhile)
   const roomOpensRef = useRef(new Map<string, number>());
 
-  const readHistory = useCallback(async (sessionKey: string, limit: number): Promise<HistoryPage> => {
-    let complete = false;
-    let heartbeatAt: number | null = null;
-    let run: RunReport = { active: null, run: null };
-    const runToken = getRunReadToken?.() ?? 0;
-    const rows = await loadChatHistory({
-      rpc,
-      sessionKey,
-      limit,
-      onComplete: (value) => { complete = value; },
-      onLatestHeartbeat: (at) => { heartbeatAt = at; },
-      onRunReport: (report) => { run = report; },
-    });
-    return { rows, complete, heartbeatAt, run, runToken };
-  }, [rpc, getRunReadToken]);
+  /** The transcript held for `room`, when it is the room on screen. */
+  const heldFor = useCallback((room: string | null): RoomHistory | null => {
+    const held = heldRef.current;
+    return room !== null && held && held.room === room && bufferRoomRef.current === room ? held.history : null;
+  }, []);
 
-  /** Keep the last screen of `room`'s rows, or forget the room when none is worth keeping (after a reset). */
-  const rememberRoom = useCallback((room: string | null, rows: ChatMsg[]) => {
+  /** Whether an older page can be read for the room on screen. */
+  const hasCursor = useCallback(() => Boolean(heldFor(bufferRoomRef.current)?.cursor), [heldFor]);
+
+  /**
+   * Read the newest entries of a room. A read that joins nothing of what is held for the
+   * room (the transcript grew by more than it holds, as it can between short reads) is
+   * followed back through its cursor until it does, up to `MAX_JOIN_PAGES` pages, and
+   * the entries read on the way come with it: the loaded pages are given up only when
+   * it still joins nothing, or the gateway says the conversation changed. Every read of
+   * the newest end that is put on screen goes through here.
+   */
+  const readTail = useCallback(async (
+    room: string,
+    limit: number,
+    options: { maxBytes?: number; join?: boolean } = {},
+  ): Promise<ChatHistoryRead> => {
+    let read = await readChatHistory({ rpc, sessionKey: room, limit, ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}) });
+    if (read.olderCursor) cursorsRef.current = true;
+    if (options.join === false) return read;
+    const epoch = heldEpochRef.current;
+    const needsWalk = () => {
+      const held = heldFor(room);
+      return Boolean(read.olderCursor)
+        && held !== null
+        && heldEpochRef.current === epoch
+        && !joinsHeld(held, read.raw)
+        && !(held.sessionId && read.sessionId && held.sessionId !== read.sessionId);
+    };
+
+    // A read that was not used (a run frame came while it was out) leaves the pages it read back: they
+    // are still the pages before this read, when it shares an entry with them
+    const walked = walkRef.current;
+    let carriesWalk = false;
+    if (needsWalk() && walked && walked.room === room && walked.epoch === epoch) {
+      const united = uniteEntries(walked.read.raw, read.raw);
+      if (united) {
+        read = { ...read, raw: united, olderCursor: walked.read.olderCursor, complete: walked.read.complete };
+        carriesWalk = true;
+      }
+    }
+
+    let pagesRead = 0;
+    while (pagesRead < MAX_JOIN_PAGES && needsWalk()) {
+      let page: ChatHistoryRead;
+      try {
+        page = await readChatHistory({ rpc, sessionKey: room, limit: OLDER_PAGE_LIMIT, cursor: read.olderCursor! });
+      } catch {
+        // A page that cannot be read does not take the read that was with it: it stands as it is
+        break;
+      }
+      pagesRead += 1;
+      if (page.windowReset || heldEpochRef.current !== epoch) break;
+      const known = new Set(read.raw.map((message) => message.__openclaw?.id));
+      read = {
+        ...read,
+        raw: [...page.raw.filter((message) => !known.has(message.__openclaw?.id)), ...read.raw],
+        olderCursor: page.olderCursor,
+        complete: page.olderCursor === null,
+      };
+    }
+    // Kept for the next read of the room: this one may be thrown away before it reaches the screen
+    if ((carriesWalk || pagesRead > 0) && heldEpochRef.current === epoch) walkRef.current = { room, epoch, read };
+    return read;
+  }, [heldFor, rpc]);
+
+  const readHistory = useCallback(async (sessionKey: string, limit: number): Promise<HistoryPage> => {
+    const runToken = getRunReadToken?.() ?? 0;
+    const read = await readTail(sessionKey, limit, cursorsRef.current && limit === FIRST_PAGE_LIMIT ? { maxBytes: FIRST_PAGE_MAX_BYTES } : {});
+    return { read, runToken };
+  }, [readTail, getRunReadToken]);
+
+  /**
+   * Keep the last screen of `room`'s rows, or forget the room when none is worth keeping (after a reset).
+   * A room left with older pages loaded keeps them all, for the few rooms that can afford it.
+   */
+  const rememberRoom = useCallback((room: string | null, rows: ChatMsg[], history: RoomHistory | null, visible = DEFAULT_VISIBLE_COUNT) => {
     if (!room) return;
     const cache = roomCacheRef.current;
     cache.delete(room);
-    const settled = rows.filter(isSettledRow).slice(-CACHED_ROWS);
-    if (settled.length === 0) return;
-    cache.set(room, { rows: settled, at: Date.now() });
+    const settled = rows.filter(isSettledRow);
+    const paged = history !== null && history.pages > 0;
+    const kept = paged ? settled : settled.slice(-CACHED_ROWS);
+    if (kept.length === 0) return;
+    cache.set(room, { rows: kept, at: Date.now(), visible, history: paged ? history : null });
     while (cache.size > CACHED_ROOMS) cache.delete(cache.keys().next().value as string);
+    // Older pages are kept for the rooms left most recently; the rest keep their last screen
+    const pagedRooms = [...cache.entries()].filter(([, value]) => value.history !== null);
+    for (const [key, value] of pagedRooms.slice(0, Math.max(0, pagedRooms.length - CACHED_PAGED_ROOMS))) {
+      cache.set(key, { ...value, rows: value.rows.slice(-CACHED_ROWS), history: null });
+    }
   }, []);
+
+  /** Whether rows read are hidden above the window. */
+  const setHidden = useCallback((hidden: boolean) => {
+    setOlder((prev) => (prev.hidden === hidden ? prev : { ...prev, hidden }));
+  }, [setOlder]);
 
   /** Apply the windowed view of messages to React state. */
   const applyMessageWindow = useCallback((all: ChatMsg[], resetVisibleWindow = false) => {
+    const previous = allMessagesRef.current;
     allMessagesRef.current = all;
+    // Older rows are there to scroll back to while some are hidden, or while a page can be read
+    const olderBeyond = hasCursor();
 
     if (resetVisibleWindow) {
       const nextVisible = all.length <= DEFAULT_VISIBLE_COUNT ? all.length : DEFAULT_VISIBLE_COUNT;
       setVisibleCount(nextVisible);
       visibleCountRef.current = nextVisible;
-      setHasMore(all.length > nextVisible);
+      setHasMore(all.length > nextVisible || olderBeyond);
+      setHidden(all.length > nextVisible);
       setMessages(all.slice(-nextVisible));
       return;
     }
 
-    const currentVisible = all.length === 0
+    let currentVisible = all.length === 0
       ? 0
       : Math.max(DEFAULT_VISIBLE_COUNT, Math.min(visibleCountRef.current, all.length));
+    // While more than the default is shown, the reader has scrolled back: rows that come at the
+    // end widen the window by as many, so its top stays on the row it was on
+    if (visibleCountRef.current > DEFAULT_VISIBLE_COUNT && previous.length >= visibleCountRef.current) {
+      const top = previous[previous.length - visibleCountRef.current];
+      const at = top?.msgId ? all.findIndex((row) => row.msgId === top.msgId) : -1;
+      if (at >= 0) currentVisible = all.length - at;
+    }
     // The window can widen here (a room opened with a few rows gets its full read);
     // loading more starts from what is shown
-    visibleCountRef.current = Math.max(visibleCountRef.current, currentVisible);
-    setHasMore(all.length > currentVisible);
+    // While rows are hidden above the window the count is what is shown, so loading more reveals them
+    // (rows taken away below the top make it smaller); with everything shown the wider count is kept
+    visibleCountRef.current = all.length > currentVisible ? currentVisible : Math.max(visibleCountRef.current, currentVisible);
+    setHasMore(all.length > currentVisible || olderBeyond);
+    setHidden(all.length > currentVisible);
     setMessages(all.slice(-currentVisible));
-  }, []);
+  }, [hasCursor, setHidden]);
+
+  /** What the top of the transcript says, from the transcript held. */
+  const syncOlder = useCallback((history: RoomHistory | null, patch: Partial<OlderHistoryStatus> = {}) => {
+    setOlder((prev) => {
+      const next = { ...prev, start: Boolean(history?.start && !history.cursor), ...patch };
+      return next.state === prev.state && next.error === prev.error && next.start === prev.start && next.reloaded === prev.reloaded ? prev : next;
+    });
+  }, [setOlder]);
+
+  /**
+   * Unite a read with the room's transcript. Nothing is shown until `apply` is called, so
+   * a caller can look at the rows first (whether the read holds a run's reply).
+   */
+  const stageRead = useCallback((sk: string, read: ChatHistoryRead): StagedRead => {
+    if (!hasEntryIds(read.raw)) {
+      // Entries with no ids cannot be united or told apart: the read stands alone, as rows
+      const fresh = processChatMessages(read.raw, { sessionKey: sk });
+      return {
+        rows: fresh,
+        apply: ({ resetVisible = false, merge = false, after } = {}) => {
+          if (after !== undefined && after !== appliedReadsRef.current) return allMessagesRef.current;
+          appliedReadsRef.current += 1;
+          const onScreen = allMessagesRef.current;
+          const rows = sk !== currentSessionRef.current
+            ? fresh
+            : merge ? mergeRecoveredTail(onScreen, fresh) : keepUnsentMessages(onScreen, fresh);
+          heldRef.current = null;
+          bufferRoomRef.current = sk;
+          syncOlder(null, { start: read.complete });
+          applyMessageWindow(rows, resetVisible);
+          return rows;
+        },
+      };
+    }
+
+    const held = heldFor(sk);
+    // Nothing is held for the room to say another conversation is meant, and an empty read says nothing else: it changes nothing
+    if (!held && read.raw.length === 0) return { rows: [], apply: () => allMessagesRef.current };
+    const { history, dropped, replaced } = absorbTail(held, read, { sessionKey: sk });
+    return {
+      rows: historyRows(history),
+      apply: ({ resetVisible = false, force = false, without, after } = {}) => {
+        if (after !== undefined && after !== appliedReadsRef.current) return allMessagesRef.current;
+        // A read that says nothing new changes nothing, unless a live final on screen is the copy of a reply it holds
+        // ...and unless a display filter comes with it, or the last read had one (the rows it left out are due back)
+        const filtered = Boolean(without) || filteredRef.current;
+        if (history === held && !force && !filtered && !holdsRecordedLiveFinal(allMessagesRef.current, history)) return allMessagesRef.current;
+        filteredRef.current = Boolean(without);
+        appliedReadsRef.current += 1;
+        // A page still out belongs to the transcript that was replaced
+        if (replaced) heldEpochRef.current += 1;
+        // What a walk read back is held now, or was left behind with the transcript it belonged to
+        walkRef.current = null;
+        heldRef.current = { room: sk, history };
+        bufferRoomRef.current = sk;
+        // A read that joined nothing held starts the transcript over: rows made of the entries dropped go with them
+        const onScreen = replaced ? allMessagesRef.current.filter((row) => rowEntryId(row) === null) : allMessagesRef.current;
+        const rows = sk === currentSessionRef.current ? screenRows(onScreen, history, without) : historyRows(history);
+        // The page that was out was read for the transcript that is gone: it is dropped when it lands, so nothing is loading
+        syncOlder(history, replaced ? { state: 'idle', error: null, ...(dropped ? { reloaded: true } : {}) } : {});
+        applyMessageWindow(rows, resetVisible);
+        return rows;
+      },
+    };
+  }, [applyMessageWindow, currentSessionRef, heldFor, syncOlder]);
 
   /**
    * Load chat history from the gateway. A room with nothing on screen reads a
    * short first page, shows it, then reads the full window; rows already on
    * screen (kept from an earlier visit, or live) stay up while the full read is out.
+   * A gateway that gives cursors needs no full read: older pages come as the reader
+   * scrolls back.
    */
-  const loadHistory = useCallback(async (session?: string) => {
+  const loadHistory = useCallback(async (session?: string, options: { restart?: boolean } = {}) => {
     const sk = session || currentSessionRef.current;
     const requestId = ++historyRequestRef.current;
     const isCurrent = () => historyRequestRef.current === requestId;
+    if (options.restart) {
+      // The transcript held no longer joins what is on screen: read it again from its newest end
+      heldRef.current = null;
+      heldEpochRef.current += 1;
+      walkRef.current = null;
+      syncOlder(null, { reloaded: true, state: 'idle', error: null });
+    }
     let onScreen = bufferRoomRef.current === sk && allMessagesRef.current.length > 0;
     const apply = (page: HistoryPage) => {
-      if (sk === currentSessionRef.current) onLatestHeartbeat?.(page.heartbeatAt);
+      const sameRoom = sk === currentSessionRef.current;
+      if (sameRoom) onLatestHeartbeat?.(page.read.heartbeatAt);
       // Prompts still sending or that failed to send are not in history; keep them
       // (read now, so one sent while the request was out is kept too).
-      const sameRoom = sk === currentSessionRef.current;
       // Rows on screen keep their place: the reader may have started scrolling back.
-      applyMessageWindow(sameRoom ? keepUnsentMessages(allMessagesRef.current, page.rows) : page.rows, !onScreen);
-      bufferRoomRef.current = sk;
+      stageRead(sk, page.read).apply({ resetVisible: !onScreen, force: true });
       onScreen = true;
-      if (sameRoom) onRunReport?.(sk, page.run, page.runToken);
+      if (sameRoom) onRunReport?.(sk, page.read.run, page.runToken);
     };
     try {
       // A hover may have started this room's first page already
@@ -290,7 +583,13 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
         // A hover read went out before the room opened, so what it says of a run is
         // too old to show; a run it saw going is read again now. One it missed is
         // reported by the read that follows the subscription.
-        if (first.complete && !(pending && first.run.active)) return;
+        const runToCheck = Boolean(pending && first.read.run.active);
+        if (first.read.complete && !runToCheck) return;
+        if (first.read.olderCursor && !runToCheck && heldFor(sk)?.cursor) {
+          // Older pages come on scroll; the first one is read ahead so it is there before it is needed
+          void fetchOlderRef.current();
+          return;
+        }
       }
       const full = await readHistory(sk, HISTORY_LIMIT);
       if (!isCurrent()) return;
@@ -304,25 +603,93 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     } finally {
       if (isCurrent()) setHistoryLoaded(true);
     }
-  }, [applyMessageWindow, currentSessionRef, onLatestHeartbeat, onRunReport, readHistory]);
+  }, [applyMessageWindow, currentSessionRef, heldFor, onLatestHeartbeat, onRunReport, readHistory, stageRead, syncOlder]);
 
-  /** Load more (older) messages — returns true if there are still more to show. */
+  // The page read goes through a ref: loadHistory is defined first and reads ahead after its own read
+  const fetchOlderRef = useRef<(retry?: boolean) => Promise<void>>(async () => {});
+
+  /**
+   * Read the page before the oldest entries held and put it on screen. Pages that bring
+   * no row (the gateway hides entries) are followed by the next, up to a point; one
+   * page is read at a time, and one that lands after the room changed is dropped.
+   */
+  const fetchOlder = useCallback(async (retry = false) => {
+    const room = bufferRoomRef.current;
+    if (!room || !heldFor(room)?.cursor) return;
+    // After a failure the reader asks again with Retry; scrolling does not
+    if (olderRef.current.state === 'error' && !retry) return;
+    const epoch = heldEpochRef.current;
+    if (pageEpochRef.current === epoch) return;
+    const isCurrent = () => heldEpochRef.current === epoch && bufferRoomRef.current === room;
+    pageEpochRef.current = epoch;
+    syncOlder(heldFor(room), { state: 'loading', error: null });
+    try {
+      for (let empty = 0; empty < MAX_EMPTY_PAGES; empty++) {
+        const before = heldFor(room);
+        if (!before?.cursor) break;
+        const page = await readChatHistory({ rpc, sessionKey: room, limit: OLDER_PAGE_LIMIT, cursor: before.cursor });
+        if (!isCurrent()) return;
+        if (page.windowReset || (before.sessionId && page.sessionId && before.sessionId !== page.sessionId)) {
+          // The conversation changed under the cursor: what is loaded no longer joins it
+          pageEpochRef.current = null;
+          void loadHistoryRef.current(room, { restart: true });
+          return;
+        }
+        const now = heldFor(room);
+        // A read of the newest entries came meanwhile and moved the cursor: this page is of the old one
+        if (!now || now.cursor !== before.cursor) continue;
+        const joined = prependPage(now, page, { sessionKey: room });
+        if (!joined) throw new Error('older messages came without ids');
+        const rowsBefore = historyRows(now).length;
+        heldRef.current = { room, history: joined };
+        applyMessageWindow(screenRows(allMessagesRef.current, joined), false);
+        syncOlder(joined, { state: 'loading', error: null });
+        if (!joined.cursor || historyRows(joined).length > rowsBefore) break;
+      }
+      syncOlder(heldFor(room), { state: 'idle', error: null });
+    } catch (e) {
+      if (isCurrent()) syncOlder(heldFor(room), { state: 'error', error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      if (pageEpochRef.current === epoch) pageEpochRef.current = null;
+    }
+  }, [applyMessageWindow, heldFor, rpc, syncOlder]);
+  fetchOlderRef.current = fetchOlder;
+  const loadHistoryRef = useRef(loadHistory);
+  loadHistoryRef.current = loadHistory;
+
+  /**
+   * Show older messages: reveal the rows buffered above the window, and read the
+   * next page while few are left. Returns true while older messages remain.
+   */
   const loadMore = useCallback(() => {
     const all = allMessagesRef.current;
     const currentVisible = visibleCountRef.current;
-    if (all.length <= currentVisible) {
-      setHasMore(false);
-      return false;
+    const hidden = all.length - currentVisible;
+    if (hidden > 0) {
+      const newCount = Math.min(all.length, currentVisible + LOAD_MORE_BATCH);
+      setVisibleCount(newCount);
+      visibleCountRef.current = newCount;
+      setMessages(all.slice(-newCount));
+      if (all.length - newCount < READ_AHEAD_ROWS) void fetchOlderRef.current();
+    } else {
+      void fetchOlderRef.current();
     }
+    setHidden(all.length > visibleCountRef.current);
+    const more = all.length > visibleCountRef.current || hasCursor();
+    setHasMore(more);
+    return more;
+  }, [hasCursor, setHidden]);
 
-    const newCount = Math.min(all.length, currentVisible + LOAD_MORE_BATCH);
-    setVisibleCount(newCount);
-    visibleCountRef.current = newCount;
-    setMessages(all.slice(-newCount));
-    const stillMore = newCount < all.length;
-    setHasMore(stillMore);
-    return stillMore;
-  }, []);
+  /** Read the older page again after it failed. */
+  const retryOlder = useCallback(() => { void fetchOlderRef.current(true); }, []);
+
+  /** How many reads were put on screen so far (see `after` of a staged read). */
+  const readsApplied = useCallback(() => appliedReadsRef.current, []);
+
+  /** The reader has seen that loaded pages were dropped. */
+  const dismissReloaded = useCallback(() => {
+    setOlder((prev) => (prev.reloaded ? { ...prev, reloaded: false } : prev));
+  }, [setOlder]);
 
   /** Get all messages (full buffer, not just visible window). */
   const getAllMessages = useCallback(() => allMessagesRef.current, []);
@@ -332,20 +699,44 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     allMessagesRef.current = typeof updater === 'function' ? updater(allMessagesRef.current) : updater;
   }, []);
 
+  /** Forget the transcript held for the room on screen (a reset: what it held is gone). */
+  const discardHistory = useCallback(() => {
+    // A read that went out for the conversation that is gone must not bring it back, whichever way it lands
+    historyRequestRef.current += 1;
+    appliedReadsRef.current += 1;
+    heldRef.current = null;
+    heldEpochRef.current += 1;
+    walkRef.current = null;
+    setOlder(NO_OLDER);
+  }, [setOlder]);
+
   /**
    * Reset message state for a session switch. The room being left keeps its
    * last screen; `room`, the room opening, shows its own kept screen at once
    * when it has one, and the history load brings it up to date.
    */
   const resetMessageState = useCallback((room?: string) => {
-    rememberRoom(bufferRoomRef.current, allMessagesRef.current);
+    rememberRoom(bufferRoomRef.current, allMessagesRef.current, heldFor(bufferRoomRef.current), visibleCountRef.current);
     historyRequestRef.current += 1;
+    heldEpochRef.current += 1;
+    walkRef.current = null;
     bufferRoomRef.current = room ?? null;
     if (room) roomOpensRef.current.set(room, (roomOpensRef.current.get(room) ?? 0) + 1);
     setHistoryLoaded(false);
     const kept = room ? roomCacheRef.current.get(room) : undefined;
+    heldRef.current = room && kept?.history ? { room, history: kept.history } : null;
+    setOlder({ ...NO_OLDER, start: Boolean(kept?.history?.start && !kept.history.cursor) });
     if (kept) {
       applyMessageWindow(kept.rows, true);
+      // A room left with older rows shown opens with them shown: the reader is where they were
+      const visible = Math.min(kept.rows.length, kept.visible);
+      if (kept.history && visible > visibleCountRef.current) {
+        setVisibleCount(visible);
+        visibleCountRef.current = visible;
+        setHidden(kept.rows.length > visible);
+        setHasMore(kept.rows.length > visible || hasCursor());
+        setMessages(kept.rows.slice(-visible));
+      }
       return;
     }
     setMessages([]);
@@ -353,7 +744,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     visibleCountRef.current = DEFAULT_VISIBLE_COUNT;
     setHasMore(false);
     allMessagesRef.current = [];
-  }, [applyMessageWindow, rememberRoom]);
+  }, [applyMessageWindow, hasCursor, heldFor, rememberRoom, setHidden, setOlder]);
 
   /**
    * Read a room's first page before it opens (the pointer is on its row), so
@@ -363,13 +754,19 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   const prefetchHistory = useCallback((room: string) => {
     if (!room || room === currentSessionRef.current || prefetchesRef.current.has(room)) return;
     const kept = roomCacheRef.current.get(room);
-    if (kept && Date.now() - kept.at < PREFETCH_FRESH_MS) return;
+    // A room kept with its older pages shows them all when it opens: a first page would only replace them
+    if (kept && (kept.history || Date.now() - kept.at < PREFETCH_FRESH_MS)) return;
     const epoch = keptEpochRef.current;
     const opens = roomOpensRef.current.get(room) ?? 0;
     const read = readHistory(room, FIRST_PAGE_LIMIT)
       .then((page) => {
         // A room opened meanwhile takes this page through its load, and keeps what it shows when left
-        if (epoch === keptEpochRef.current && opens === (roomOpensRef.current.get(room) ?? 0)) rememberRoom(room, page.rows);
+        if (epoch === keptEpochRef.current && opens === (roomOpensRef.current.get(room) ?? 0) && !roomCacheRef.current.get(room)?.history) {
+          const rows = hasEntryIds(page.read.raw)
+            ? historyRows(startHistory(page.read, { sessionKey: room }))
+            : processChatMessages(page.read.raw, { sessionKey: room });
+          rememberRoom(room, rows, null);
+        }
         return page;
       })
       .catch(() => null)
@@ -388,31 +785,50 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     // The rows on screen came from the last connection too: leaving them keeps nothing
     // until a read on this one has replaced them
     bufferRoomRef.current = null;
-  }, []);
+    heldRef.current = null;
+    heldEpochRef.current += 1;
+    walkRef.current = null;
+    cursorsRef.current = false;
+    setOlder(NO_OLDER);
+  }, [setOlder]);
 
   return useMemo(() => ({
     messages,
     setMessages,
     hasMore,
+    older,
     historyLoaded,
     applyMessageWindow,
+    stageRead,
+    readTail,
     loadHistory,
     loadMore,
+    retryOlder,
+    dismissReloaded,
+    readsApplied,
     getAllMessages,
     setAllMessages,
+    discardHistory,
     resetMessageState,
     prefetchHistory,
     forgetRooms,
   }), [
     messages,
     hasMore,
+    older,
     historyLoaded,
     setMessages,
     applyMessageWindow,
+    stageRead,
+    readTail,
     loadHistory,
     loadMore,
+    retryOlder,
+    dismissReloaded,
+    readsApplied,
     getAllMessages,
     setAllMessages,
+    discardHistory,
     resetMessageState,
     prefetchHistory,
     forgetRooms,

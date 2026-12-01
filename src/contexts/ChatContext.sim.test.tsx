@@ -77,7 +77,8 @@ function shownRows(messages: ChatMsg[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const m of messages) {
     if ((m.role !== 'user' && m.role !== 'assistant') || m.pending || m.failed || m.streaming) continue;
-    const key = `${m.role}: ${m.rawText}`;
+    // A final worded differently shows as its recorded reply once history holds it: the same row
+    const key = `${m.role}: ${m.rawText.replace(/ Done\.$/, '')}`;
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
@@ -140,11 +141,31 @@ interface SimResult {
   config: SimConfig;
 }
 
-async function simulate(seed: number): Promise<SimResult> {
-  const gw = new SimGateway(seed, [
-    { role: 'user', text: 'Earlier question' },
-    { role: 'assistant', text: 'Earlier answer' },
-  ]);
+/** A conversation older than a page holds, for the seeds that page: a page holds about 25 of its entries. */
+const PAGED_BUDGET = 4_500;
+const PAGED_ROWS = Array.from({ length: 30 }, (_, i) => (
+  i % 2 === 0
+    ? { role: 'user' as const, text: `Earlier question ${i / 2 + 1}` }
+    : { role: 'assistant' as const, text: `Earlier answer ${(i + 1) / 2}` }
+));
+
+/** Read back to the start of the conversation: the reader scrolls to the top, page after page. */
+async function scrollToStart(app: Awaited<ReturnType<typeof mount>>, gw: SimGateway) {
+  for (let i = 0; i < 40 && app.getChat().hasMore; i++) {
+    await act(async () => { app.getChat().loadMore(); });
+    await settle(gw);
+  }
+}
+
+async function simulate(seed: number, paged = false): Promise<SimResult> {
+  const gw = paged
+    ? new SimGateway(seed, PAGED_ROWS, { defaultMaxBytes: PAGED_BUDGET })
+    : new SimGateway(seed, [
+      { role: 'user', text: 'Earlier question' },
+      { role: 'assistant', text: 'Earlier answer' },
+    ]);
+  // The final frames of some runs are stamped late or word the reply differently
+  gw.finalSkew = 'mixed';
   const config = { ...randomConfig(gw.rng), ...(withDrops ? {} : { drops: 0 }) };
   gw.trace.push(`seed ${seed} ${JSON.stringify(config)}`);
   const app = await mount(gw);
@@ -226,8 +247,11 @@ async function simulate(seed: number): Promise<SimResult> {
     await tick(0);
 
     const now = shownRows(app.getChat().messages);
-    for (const [row, count] of shown) {
-      if (!vanished && (now.get(row) ?? 0) < count) {
+    // With the room paged the window of 50 rows slides as the run adds rows: one leaving it is not one lost
+    for (const [row, count] of paged ? [] : shown) {
+      // Rows of the sim say something of their own, so one is expected on screen once it was shown (a second copy
+      // a live final left beside the recorded reply for a moment is taken away, and that is no row lost)
+      if (!vanished && (now.get(row) ?? 0) < Math.min(count, 1)) {
         vanished = `a row left the screen at step ${step}: ${JSON.stringify(row.slice(0, 70))}`;
         gw.trace.push(`!! ${vanished}`);
       }
@@ -243,6 +267,7 @@ async function simulate(seed: number): Promise<SimResult> {
   await act(async () => {
     await Promise.all(sendsOut);
   });
+  if (paged) await scrollToStart(app, gw);
 
   const chat = app.getChat();
   const problems: string[] = [];
@@ -263,10 +288,11 @@ async function simulate(seed: number): Promise<SimResult> {
   app.unmount();
 
   // The oracle: a fresh page load of the transcript the gateway ended with.
-  const fresh = new SimGateway(seed);
+  const fresh = new SimGateway(seed, [], paged ? { defaultMaxBytes: PAGED_BUDGET } : false);
   fresh.transcript.push(...structuredClone(gw.transcript));
   const coldApp = await mount(fresh);
   await settle(fresh);
+  if (paged) await scrollToStart(coldApp, fresh);
   const cold = coldApp.getChat().messages.map(view);
   coldApp.unmount();
 
@@ -288,23 +314,35 @@ describe('chat view under a simulated gateway', () => {
   });
 
   it.each(seedsToRun())('seed %i ends where a fresh load of its transcript would', async (seed) => {
-    const result = await simulate(seed);
-    const verbose = Boolean(process.env.SIM_SEED);
-    const mismatch = JSON.stringify(result.live) !== JSON.stringify(result.cold);
-    if (mismatch || result.problems.length || verbose) {
-      const report = [
-        `seed ${seed} ${JSON.stringify(result.config)}`,
-        ...result.problems.map((p) => `problem: ${p}`),
-        mismatch ? 'live view differs from a fresh load:' : 'live view matches a fresh load',
-        `  live: ${JSON.stringify(result.live)}`,
-        `  cold: ${JSON.stringify(result.cold)}`,
-        `reproduce: SIM_SEED=${seed} npx vitest run src/contexts/ChatContext.sim.test.tsx`,
-        'trace (last 120 lines):',
-        ...result.trace.slice(-120).map((l) => `  ${l}`),
-      ].join('\n');
-      if (verbose) console.log(report);
-      expect.soft(result.problems, report).toEqual([]);
-      expect(result.live, report).toEqual(result.cold);
-    }
+    await expectToEndWhereAFreshLoadWould(seed, false);
+  }, 60_000);
+
+  // The same seeds with the room paged (two pages of older entries before the run starts) and the reader scrolled back
+  // to the start at the end: the pages loaded along the way and the pages of a fresh load agree.
+  it.each(seedsToRun().slice(0, PAGED_SEEDS))('seed %i, with the room paged, ends where a fresh load of its transcript would', async (seed) => {
+    await expectToEndWhereAFreshLoadWould(seed, true);
   }, 60_000);
 });
+
+const PAGED_SEEDS = Number(process.env.SIM_PAGED_SEEDS ?? 30);
+
+async function expectToEndWhereAFreshLoadWould(seed: number, paged: boolean) {
+  const result = await simulate(seed, paged);
+  const verbose = Boolean(process.env.SIM_SEED);
+  const mismatch = JSON.stringify(result.live) !== JSON.stringify(result.cold);
+  if (mismatch || result.problems.length || verbose) {
+    const report = [
+      `seed ${seed} ${JSON.stringify(result.config)}${paged ? ' (paged)' : ''}`,
+      ...result.problems.map((p) => `problem: ${p}`),
+      mismatch ? 'live view differs from a fresh load:' : 'live view matches a fresh load',
+      `  live: ${JSON.stringify(result.live)}`,
+      `  cold: ${JSON.stringify(result.cold)}`,
+      `reproduce: SIM_SEED=${seed} npx vitest run src/contexts/ChatContext.sim.test.tsx`,
+      'trace (last 120 lines):',
+      ...result.trace.slice(-120).map((l) => `  ${l}`),
+    ].join('\n');
+    if (verbose) console.log(report);
+    expect.soft(result.problems, report).toEqual([]);
+    expect(result.live, report).toEqual(result.cold);
+  }
+}

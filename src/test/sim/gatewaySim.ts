@@ -17,11 +17,22 @@
  *   are forgotten, and the next connection numbers frames from 1 again;
  * - a run spends time between its steps (tools run, the model streams);
  * - runs started from a channel reach only connections subscribed to the session.
+ *
+ * With `paging` on, `chat.history` also pages the way OpenClaw 2026.11 does: a read
+ * returns the newest entries that fit `limit` and the byte budget (`maxBytes`, 512 KiB
+ * by default), with an opaque `olderCursor` to the page before them while older entries
+ * exist, and `cursor` reads that page. A cursor page sets no `hasMore`; its cursor is
+ * absent exactly when it reaches the start. A cursor from another conversation
+ * (`rotateSession`) answers `windowReset` with a replacement tail. A page can be made
+ * to fail with `failNextPages`.
  */
 import type { GatewayEvent } from '@/types';
 
 export const SIM_SESSION = 'agent:main:main';
 export const SIM_START = 1_700_000_015_000;
+/** The gateway's default page budget for `chat.history`. */
+export const SIM_PAGE_BYTES = 512 * 1024;
+const UTF8 = new TextEncoder();
 
 export class Rng {
   private state: number;
@@ -90,6 +101,11 @@ interface Run {
   steps: Array<() => void>;
 }
 
+export interface SimPaging {
+  /** The budget a page is cut to when the read names none (bytes of JSON) */
+  defaultMaxBytes?: number;
+}
+
 export interface SimConfig {
   /** Runs Nerve sends, as prompts the simulated user types. */
   nerveRuns: number;
@@ -114,6 +130,17 @@ export class SimGateway {
   connectionState: 'connected' | 'reconnecting' = 'connected';
   /** Idempotency keys of sends the gateway accepted, whether or not the client heard back. */
   readonly acceptedSends = new Set<string>();
+  /** Every `chat.history` request the gateway took, as the client sent it. */
+  readonly historyRequests: Array<Record<string, unknown>> = [];
+  /** Cursor reads left to fail with an error before the gateway answers them again. */
+  failNextPages = 0;
+  /**
+   * How a run's final frame reads against the reply row the gateway recorded: `exact`, stamped
+   * 85 s `late`, or worded `different`ly and stamped half a second late; `mixed` takes them in turn.
+   */
+  finalSkew: 'exact' | 'late' | 'different' | 'mixed' = 'exact';
+  /** The stored conversation's id, when paging is on; a new one invalidates every cursor. */
+  sessionId = 'sim-session-1';
 
   private handler: ((msg: GatewayEvent) => void) | null = null;
   private conn: Connection | null;
@@ -126,7 +153,10 @@ export class SimGateway {
   private active: Run | null = null;
   private queued: Run[] = [];
 
-  constructor(seed: number, initialRows: Array<{ role: 'user' | 'assistant'; text: string }> = []) {
+  private readonly paging: SimPaging | null;
+
+  constructor(seed: number, initialRows: Array<{ role: 'user' | 'assistant'; text: string }> = [], paging: SimPaging | boolean = false) {
+    this.paging = paging ? (paging === true ? {} : paging) : null;
     this.rng = new Rng(seed);
     this.conn = this.newConnection();
     for (const row of initialRows) {
@@ -208,7 +238,8 @@ export class SimGateway {
         this.handler?.(d.frame);
       } else {
         this.log(`deliver res ${d.req.method}#${d.req.id}`);
-        d.req.resolve(d.payload);
+        if (d.payload instanceof Error) d.req.reject(d.payload);
+        else d.req.resolve(d.payload);
       }
     }
   }
@@ -284,6 +315,8 @@ export class SimGateway {
   private handle(req: Request): unknown {
     const { method, params } = req;
     if (method === 'chat.history') {
+      this.historyRequests.push(structuredClone(params));
+      if (this.paging) return this.historyPage(params);
       const limit = typeof params.limit === 'number' ? params.limit : 200;
       const running = this.active !== null || this.queued.length > 0;
       return {
@@ -309,6 +342,61 @@ export class SimGateway {
       return {};
     }
     return {};
+  }
+
+  /** The conversation changed under every cursor handed out: a reset, a compaction, another branch. */
+  rotateSession(): void {
+    this.sessionId = `sim-session-${Number(this.sessionId.split('-').pop()) + 1}`;
+    this.log(`session rotated to ${this.sessionId}`);
+  }
+
+  private cursorFor(entryId: string): string {
+    return `history-page:${this.sessionId}:${entryId}`;
+  }
+
+  /** `chat.history` with paging: newest entries within `limit` and the byte budget, or the page before a cursor. */
+  private historyPage(params: Record<string, unknown>): unknown {
+    const limit = typeof params.limit === 'number' ? params.limit : 200;
+    const budget = typeof params.maxBytes === 'number' ? params.maxBytes : (this.paging?.defaultMaxBytes ?? SIM_PAGE_BYTES);
+    const running = this.active !== null || this.queued.length > 0;
+    const sessionInfo = { key: SIM_SESSION, hasActiveRun: running, ...(running ? { status: 'running' } : {}) };
+    const cursor = typeof params.cursor === 'string' ? params.cursor : null;
+
+    let end = this.transcript.length;
+    let reset = false;
+    if (cursor) {
+      if (this.failNextPages > 0) {
+        this.failNextPages -= 1;
+        return new Error('history page unavailable');
+      }
+      const [, sessionId, entryId] = /^history-page:([^:]+):(.+)$/.exec(cursor) ?? [];
+      const at = this.transcript.findIndex((row) => (row.__openclaw as { id: string }).id === entryId);
+      if (sessionId !== this.sessionId || at < 0) reset = true;
+      else end = at;
+    }
+
+    let start = end;
+    let bytes = 0;
+    while (start > 0 && end - start < limit) {
+      // The budget is bytes on the wire: UTF-8, as the gateway measures the serialized entry
+      const size = UTF8.encode(JSON.stringify(this.transcript[start - 1])).length;
+      // A page always holds an entry, however large it is
+      if (start < end && bytes + size > budget) break;
+      bytes += size;
+      start -= 1;
+    }
+    const first = this.transcript[start];
+    const olderCursor = start > 0 && first ? this.cursorFor((first.__openclaw as { id: string }).id) : undefined;
+    return {
+      sessionKey: SIM_SESSION,
+      sessionId: this.sessionId,
+      messages: structuredClone(this.transcript.slice(start, end)),
+      sessionInfo,
+      ...(olderCursor ? { olderCursor } : {}),
+      // Only a tail read says there is more; a cursor page has its cursor to say it
+      ...(cursor ? {} : { hasMore: start > 0, totalMessages: this.transcript.length, nextOffset: end - start }),
+      ...(reset ? { windowReset: true } : {}),
+    };
   }
 
   private emit(event: string, payload: Record<string, unknown>, audience: Audience): void {
@@ -435,10 +523,17 @@ export class SimGateway {
         __openclaw: { runId: run.id, runTerminal: true },
       }, run.id);
     });
+    // A final frame does not always read like the row the gateway recorded: it can be stamped
+    // minutes late, or word the reply a little differently (no rng: seeds play the same)
+    const skew = this.finalSkew === 'mixed' ? (['late', 'different', 'exact'] as const)[n % 3] : this.finalSkew;
     const final = () => this.emit('chat', chat({
       state: 'final',
       stopReason: 'stop',
-      message: { role: 'assistant', content: [{ type: 'text', text: reply }], timestamp: replyRow!.timestamp },
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: skew === 'different' ? `${reply} Done.` : reply }],
+        timestamp: replyRow!.timestamp + (skew === 'late' ? 85_000 : skew === 'different' ? 500 : 0),
+      },
     }), audience);
     const end = () => this.emit('agent', agent('lifecycle', { phase: 'end', endedAt: Date.now() }), audience);
     // OpenClaw 2026.9 broadcasts the lifecycle end as soon as the agent turn

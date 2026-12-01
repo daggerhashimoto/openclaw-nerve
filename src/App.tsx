@@ -153,7 +153,7 @@ export default function App({ onLogout }: AppProps) {
     lastEventTimestamp, runStartedAt, activityLog, currentToolDescription,
     lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
-    loadMore, hasMore, historyLoaded, prefetchHistory,
+    loadMore, hasMore, olderHistory, retryOlderHistory, dismissReloadedHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
 
@@ -297,6 +297,7 @@ export default function App({ onLogout }: AppProps) {
     kanbanVisible,
     commandPaletteButtonVisible,
     performanceMode,
+    showSystemResources,
   } = useSettings();
 
   // Connection management (extracted hook)
@@ -469,7 +470,7 @@ export default function App({ onLogout }: AppProps) {
   }, [handleFileChanged]);
 
   // Dashboard data (extracted hook) — single SSE connection handles all events
-  const { memories, memoriesLoading, tokenData, remoteWorkspace, refreshMemories } = useDashboardData({
+  const { memories, memoriesLoading, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: incomingCalls.handleServerEvent,
@@ -477,6 +478,8 @@ export default function App({ onLogout }: AppProps) {
 
   // UI state
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Set while Settings was opened to land on the Host section (the status bar readout); the id lets a second click scroll again.
+  const [settingsFocus, setSettingsFocus] = useState<{ id: number; section: 'host' } | null>(null);
   const [booted, setBooted] = useState(false);
   const [logGlow, setLogGlow] = useState(false);
   const [isMobileTopBarHidden, setIsMobileTopBarHidden] = useState(false);
@@ -716,9 +719,19 @@ export default function App({ onLogout }: AppProps) {
   }, []);
 
   // Build command list with stable references
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const openSettings = useCallback(() => {
+    setSettingsFocus(null);
+    setSettingsOpen(true);
+  }, []);
+  const openHostSettings = useCallback(() => {
+    setSettingsFocus((prev) => ({ id: (prev?.id ?? 0) + 1, section: 'host' }));
+    setSettingsOpen(true);
+  }, []);
   const openSearch = useCallback(() => setSearchOpen(true), []);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setSettingsFocus(null);
+  }, []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
 
@@ -1139,6 +1152,9 @@ export default function App({ onLogout }: AppProps) {
             sessionName={chatRoomNames.sessionName}
             agentHue={currentAgentHue}
             loadMore={loadMore}
+            olderHistory={olderHistory}
+            onRetryOlder={retryOlderHistory}
+            onDismissReloaded={dismissReloadedHistory}
             hasMore={hasMore}
             historyLoaded={historyLoaded}
             roomKey={currentSession}
@@ -1352,6 +1368,8 @@ export default function App({ onLogout }: AppProps) {
           onSettings={openSettings}
           agentLogEntries={agentLogEntries}
           tokenData={tokenData}
+          tokenRange={tokenRange}
+          onTokenRangeChange={setTokenRange}
           logGlow={logGlow}
           eventEntries={eventEntries}
           eventsVisible={eventsVisible}
@@ -1385,6 +1403,7 @@ export default function App({ onLogout }: AppProps) {
           <SettingsDrawer
             open={settingsOpen}
             onClose={closeSettings}
+            focus={settingsFocus}
             gatewayUrl={editableUrl}
             gatewayToken={editableToken}
             onUrlChange={setEditableUrl}
@@ -1556,6 +1575,8 @@ export default function App({ onLogout }: AppProps) {
           contextLimit={contextLimit}
           lastHeartbeatAt={lastHeartbeatAt}
           performanceMode={performanceMode}
+          showResources={showSystemResources}
+          onOpenResources={openHostSettings}
         />
       </div>
 

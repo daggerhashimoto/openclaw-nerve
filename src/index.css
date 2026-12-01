@@ -1450,7 +1450,8 @@ html[data-theme="light"] .nerve-horizon {
   max-width: 100%;
 }
 .msg-body > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl),
-.msg-body > .markdown-content > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl) {
+.msg-body > .markdown-content > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl),
+.msg-body > .markdown-content > details > :is(summary, p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr, dl) {
   max-width: var(--reading-measure);
 }
 .msg-body .markdown-content {
@@ -1929,8 +1930,220 @@ html[data-theme="light"] .nerve-horizon {
   aspect-ratio: 4 / 3;
   min-height: 240px;
 }
+/* A ```bars fence (BarsBlock): a ranked list of labelled bars in a plate, like a flow figure's sibling.
+ * Label left, value right in tabular numerals, a rounded track under them filled to value/max; the
+ * default fill is the neutral secondary text colour, and an item's colour replaces it. The list resets
+ * the markdown list rules above (ul, li and p carry their own margins and markers there). */
+.markdown-content .markdown-bars {
+  width: 100%;
+  max-width: 44rem;
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-plate);
+  text-align: left;
+}
+@media (min-width: 640px) {
+  .markdown-content .markdown-bars {
+    padding: 1rem;
+  }
+}
+.markdown-content .markdown-bars-title {
+  margin-bottom: 0.75rem;
+  font-size: 0.867rem;
+  font-weight: 600;
+  color: var(--color-foreground);
+}
+.markdown-content .markdown-bars-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.markdown-content .markdown-bars-list > li {
+  margin: 0;
+}
+.markdown-content .markdown-bars-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.867rem;
+  line-height: 1.3;
+  color: var(--color-foreground);
+}
+.markdown-content .markdown-bars-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.markdown-content .markdown-bars-value {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.markdown-content .markdown-bars-track {
+  height: 0.5rem;
+  margin-top: 0.375rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  /* A step off the plate toward the text colour: Raised alone nearly vanishes on the Workbench plates. */
+  background: color-mix(in srgb, var(--color-foreground) 11%, var(--color-plate));
+}
+.markdown-content .markdown-bars-fill {
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--color-muted-foreground);
+}
+.markdown-content .markdown-bars-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.5rem;
+  margin-top: 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--color-muted-foreground);
+}
+.markdown-content .markdown-bars-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The source chip and its list share the footer's flex line; the opened list takes a line of its own. */
+.markdown-content .markdown-bars-sources {
+  display: contents;
+}
+.markdown-content .markdown-bars-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  padding: 0.125rem 0.5rem;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--color-raised);
+  font: inherit;
+  font-size: 0.733rem;
+  line-height: 1.3;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+  transition: color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.markdown-content .markdown-bars-chip:hover,
+.markdown-content .markdown-bars-chip[aria-expanded='true'] {
+  color: var(--color-foreground);
+}
+.markdown-content .markdown-bars-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.markdown-content .markdown-bars-chip-icon {
+  flex: none;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.markdown-content .markdown-bars-chip[aria-expanded='true'] .markdown-bars-chip-icon {
+  transform: rotate(180deg);
+}
+.markdown-content .markdown-bars-source-list {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.markdown-content .markdown-bars-source-list > li {
+  margin: 0;
+}
+.markdown-content .markdown-bars-source-link {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: var(--row-unit);
+  padding: 0.25rem 0.375rem;
+  border-radius: 3px;
+  color: var(--color-foreground);
+  text-decoration: none;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.markdown-content .markdown-bars-source-link:hover {
+  background: var(--color-raised);
+}
+.markdown-content .markdown-bars-source-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--color-pane-edge);
+  text-underline-offset: 0.2em;
+}
+.markdown-content .markdown-bars-source-host {
+  flex: none;
+  font-size: 0.733rem;
+  color: var(--color-muted-foreground);
+}
+/* Phones: a 44px touch target for the chip and the links, the visible chip staying small. */
+@media (max-width: 640px) {
+  .markdown-content .markdown-bars-chip::after {
+    content: '';
+    position: absolute;
+    inset: -0.9rem -0.25rem;
+  }
+  .markdown-content .markdown-bars-source-link {
+    min-height: 2.75rem;
+    align-items: center;
+  }
+}
 .markdown-content p {
   @apply my-2;
+}
+/* A <details> disclosure (remarkDetails): the summary is a row on the row unit with a chevron that
+ * turns when it opens, in the secondary colour, Raised on hover; the content sits under the chevron. */
+.markdown-content details {
+  @apply my-2;
+}
+.markdown-content details > summary {
+  display: block;
+  min-height: var(--row-unit);
+  box-sizing: border-box;
+  padding: 0.3rem 0.25rem;
+  border-radius: 3px;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+  list-style: none;
+  transition: color 120ms cubic-bezier(0.2, 0, 0, 1), background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.markdown-content details > summary::-webkit-details-marker {
+  display: none;
+}
+.markdown-content details > summary::before {
+  content: '';
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-inline-end: 0.55rem;
+  vertical-align: 0.1em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.markdown-content details[open] > summary::before {
+  transform: rotate(45deg);
+}
+.markdown-content details > summary:hover {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+}
+.markdown-content details > :not(summary) {
+  margin-inline-start: 1.15rem;
 }
 .markdown-content ul,
 .markdown-content ol {

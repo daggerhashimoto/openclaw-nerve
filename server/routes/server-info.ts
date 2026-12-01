@@ -4,7 +4,8 @@
  * Returns `serverTime` (epoch ms), `gatewayStartedAt` (epoch ms), `timezone`,
  * and `agentName` so the frontend can show a real-time server clock and true
  * gateway uptime. Gateway start time is derived from `/proc` on Linux and
- * from `ps -o lstart` on platforms like macOS, then cached for 30 s.
+ * from `ps -o lstart` on platforms like macOS, then cached for 30 s. The process is found by
+ * the port in the gateway URL when that is this machine, else by its name.
  * @module
  */
 
@@ -14,6 +15,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { config } from '../lib/config.js';
 import { getDefaultAgentWorkspaceRoot } from '../lib/openclaw-config.js';
+import { GATEWAY_COMM_PREFIX } from '../lib/gateway-process.js';
+import { gatewayLocator } from '../lib/gateway-locator.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 
 const app = new Hono();
@@ -37,8 +40,6 @@ async function execFileText(file: string, args: string[]): Promise<string> {
   });
 }
 
-const GATEWAY_COMM_PREFIX = 'openclaw-gatewa';
-
 async function getGatewayPidFromPgrep(): Promise<string> {
   const stdout = await execFileText('pgrep', ['-f', GATEWAY_COMM_PREFIX]);
   return stdout.split('\n')[0] || '';
@@ -56,6 +57,11 @@ async function getGatewayPidFromPs(): Promise<string> {
 }
 
 async function getGatewayPid(): Promise<string> {
+  // The process that listens on the gateway's port: the one mark that works when every Node
+  // process is named `MainThread`. Where the gateway URL is not this machine it finds nothing.
+  const listening = await gatewayLocator.find();
+  if (listening !== null) return String(listening);
+
   if (isLinux) {
     try {
       const pid = await getGatewayPidFromPgrep();

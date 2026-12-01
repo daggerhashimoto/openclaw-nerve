@@ -186,3 +186,11 @@ export function getContextLimit(_model: string): number {
 export const CONTEXT_WARNING_THRESHOLD = 75;
 /** Percentage of context used before showing a red critical warning. */
 export const CONTEXT_CRITICAL_THRESHOLD = 90;
+
+/** Percent of a host resource (CPU, memory, a disk) in use before it turns the operator colour. */
+export const RESOURCE_WARNING_THRESHOLD = 85;
+/** Percent of a host resource in use before it turns red. */
+export const RESOURCE_CRITICAL_THRESHOLD = 95;
+/** Degrees Celsius at which a sensor turns the operator colour, and red. */
+export const TEMPERATURE_WARNING_C = 85;
+export const TEMPERATURE_CRITICAL_C = 95;

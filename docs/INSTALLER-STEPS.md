@@ -200,6 +200,19 @@ If `ffmpeg` is missing:
 
 A failed install is a warning, not a failure.
 
+### 3.6 Bundled agent skills (`npm run skills:install`)
+
+The skills in `skills/` (`nerve-kanban`, `nerve-rich-output`) go into OpenClaw's shared skills directory, `<state dir>/skills`, so every agent sees them. Earlier versions copied them to `~/.openclaw/workspace/skills`, which only the `main` agent reads. In dry-run mode the step is only announced.
+
+This is a step of its own, not a part of the setup wizard, because an install over an existing `.env` and a non-interactive install never reach the wizard, and an update still has to refresh the skills.
+
+- **State dir:** the one OpenClaw uses, resolved in this order: `OPENCLAW_STATE_DIR`; `~/.openclaw-<name>` when `OPENCLAW_PROFILE=<name>` (the profile `default` is none); else `~/.openclaw`. `OPENCLAW_CONFIG_PATH` does not move it: OpenClaw keeps the config file and the state dir apart. The home directory is `OPENCLAW_HOME`, then `HOME`, then `USERPROFILE`. Blank values and the words `undefined` and `null` count as unset. The installer's own other steps still read `~/.openclaw/openclaw.json` (see 0.4); only this step follows the state dir.
+- **Refresh:** each bundled skill directory is replaced as a whole, so a file a newer version dropped does not stay. Other skills in the directory are untouched. A skill that is a symbolic link there is left alone with a warning (a checkout the operator develops in).
+- **Migration:** after a skill is in place, the copy of the same name in `<state dir>/workspace/skills` is removed, because a workspace skill outranks a shared one and would keep serving an outdated copy to `main`. Only directories named like a bundled skill are removed, and only once the shared copy was installed.
+- **Failure:** a warning with the command to run by hand (`npm run skills:install`); the install goes on and still exits 0.
+
+Updates do the same: `npm run update` runs `npm run skills:install` from the new checkout after the health check (see [UPDATING.md](./UPDATING.md)), and rerunning `install.sh` runs it after the build.
+
 ---
 
 ## 4. Stage 4 of 5: Configure
@@ -342,7 +355,7 @@ If nothing needs changing, the step ends silently.
 - It tests the gateway (`GET /health`, then `POST /tools/invoke` with `sessions_list` and the token) before writing anything. A failed test exits 1, and `--defaults` prints `Refusing to write .env because gateway auth could not be verified`.
 - Authentication prompts appear whenever the chosen mode or detected Serve configuration exposes Nerve beyond localhost (a non-loopback `HOST`, a non-loopback `ALLOWED_ORIGINS` entry, or a Tailscale Serve endpoint or TCP forward reaching Nerve). Declining a password still enables auth, using the existing `NERVE_PASSWORD_HASH` when one is set, otherwise the gateway token. In `--defaults` mode, auth is enabled automatically in those cases when a password hash or gateway token is available.
 - It generates `NERVE_SESSION_SECRET` if missing, writes `.env` with mode `0600`, backs up the previous file to `.env.backup` (or `.env.backup.<date>` if that exists), and keeps the settings it does not manage as written unless you choose Start fresh.
-- It copies the bundled skills from `skills/` to `~/.openclaw/workspace/skills/`.
+- Unless the installer ran it already (`NERVE_INSTALLER=1`), it installs the bundled agent skills the same way as step 3.6.
 - With `NERVE_INSTALLER=1` (set by the installer) it skips the banner and the "next steps" text, and draws its summary inside the installer's rail.
 - `npm run setup -- --check` validates an existing `.env` and tests the gateway without changing anything.
 

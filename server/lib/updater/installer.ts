@@ -1,5 +1,5 @@
 /**
- * Git checkout + npm install + build.
+ * Git checkout + npm install + build, and the bundled skills refresh.
  */
 
 import { execSync } from 'node:child_process';
@@ -67,6 +67,20 @@ export function buildProject(cwd: string): void {
         EXIT_CODES.BUILD,
       );
     }
+  }
+}
+
+/**
+ * Refresh the bundled agent skills in OpenClaw's shared skills directory, with
+ * the script of the checkout that was just built (so a new release's skills
+ * come with it). It never throws: skills are not worth rolling an update back.
+ */
+export function refreshBundledSkills(cwd: string): { ok: true } | { ok: false; error: string } {
+  try {
+    execSync('npm run --silent skills:install', { cwd, stdio: 'pipe', timeout: EXEC_TIMEOUT });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
   }
 }
 

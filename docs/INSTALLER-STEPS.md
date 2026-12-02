@@ -29,6 +29,8 @@ The script runs five numbered stages: Prerequisites, Download, Install and build
 
 `--gateway-token` reaches the setup wizard through `NERVE_INSTALLER_GATEWAY_TOKEN`, which the installer sets on the `npm run setup` command only, never for `npm ci`, the build or any other step. The interactive wizard offers it as the token to use, and `--access-mode` tests and writes it, in both cases ahead of the token in an existing `.env`, the one found in `~/.openclaw/openclaw.json` and `OPENCLAW_GATEWAY_TOKEN`. Without `--gateway-token`, setup keeps its own order. So `--gateway-url X --gateway-token T --access-mode M` tests X with T.
 
+This precedence applies only when setup runs. With an existing `.env`, setup runs only when an interactive install without `--access-mode` is answered yes to `Run setup wizard anyway?`. Every other run, including every run with `--access-mode`, keeps the existing configuration, so neither flag is tested or written. The Configure decision table in 4.2 lists which runs start setup.
+
 Unknown options, missing values and invalid values exit 1.
 
 Two environment variables matter: `NERVE_INSTALL_DIR` (default install directory) and `GITHUB_TOKEN` or `GH_TOKEN` (sent with the latest-release lookup to avoid anonymous rate limits).
@@ -150,7 +152,7 @@ Prints the target ref and what the clone or update would do.
 
 If `INSTALL_DIR/.git` exists:
 
-- The installer checks for local changes with `git status --porcelain --untracked-files=normal`, so untracked files count too. The `start.sh` wrapper that the macOS launchd step writes (5B.1) is listed in `.gitignore`, so a rerun does not see it as a local change.
+- The installer checks for local changes with `git status --porcelain --untracked-files=normal`, so untracked files count too. The `start.sh` wrapper that the macOS launchd step writes (5B.1) is listed in `.gitignore`, so a rerun does not see it as a local change. An install from before that rule still has `start.sh` untracked, and the check runs before the checkout that brings the rule, so the check also ignores an untracked `start.sh` at the repository root. Edits to a tracked `start.sh` and any other untracked file still count.
 - With local changes:
   - interactive mode warns that updating discards tracked edits and asks `Continue and overwrite local changes? (y/N)`;
   - non-interactive mode, or a terminal it cannot read, aborts with exit 1.
@@ -249,7 +251,7 @@ In a real run, the first matching case applies.
 |------|----------|
 | Dry-run | Prints the simulated setup path (and `GATEWAY_URL` if `--gateway-url` is set), then continues. |
 | `--skip-setup` | `.env` exists: keep it. No `.env`: run `generate_env_from_gateway`. |
-| `.env` exists, interactive, no `--access-mode` | Asks `Run setup wizard anyway? (y/N)`. Yes: `NERVE_INSTALLER=1 npm run setup` (a failure only warns). No, or the answer cannot be read: keep the existing config. |
+| `.env` exists, interactive, no `--access-mode` | Asks `Run setup wizard anyway? (y/N)`. Yes: `NERVE_INSTALLER=1 npm run setup` (a failure only warns; Ctrl+C at a prompt prints `Setup cancelled. Keeping the existing configuration.`, and the install continues with the existing `.env`). No, or the answer cannot be read: keep the existing config. |
 | `.env` exists, any other situation | Keep it. This includes any run with `--access-mode`, which is ignored when `.env` exists. |
 | No `.env`, `--access-mode` given | Runs `NERVE_INSTALLER=1 npm run setup -- --defaults --access-mode <mode>`, in interactive and non-interactive runs alike. A failure exits 1 with `Setup failed for --access-mode <mode>`. It never falls back to raw `.env` generation. |
 | No `.env`, interactive | Runs the wizard (`NERVE_INSTALLER=1 npm run setup`) and keeps its output visible. Ctrl+C at a prompt (wizard exit code 130) stops the installer with `Setup cancelled`: no `.env` is written and no service is installed. Any other failure, for example a gateway token the wizard rejects, falls back to `generate_env_from_gateway`, which does not verify the token. The install then finishes, but the success headline is replaced by `Nerve is configured with a gateway token that was never verified` with the command to run (`cd <INSTALL_DIR> && npm run setup`), and the exit code is 2. |

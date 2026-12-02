@@ -134,8 +134,12 @@ check_port() {
 }
 
 repo_has_local_changes() {
-  local repo_dir="$1"
-  git -C "$repo_dir" status --porcelain --untracked-files=normal 2>/dev/null | grep -q .
+  local repo_dir="$1" changes
+  changes=$(git -C "$repo_dir" status --porcelain --untracked-files=normal 2>/dev/null) || return 1
+  # An install from before .gitignore listed start.sh (the macOS launchd wrapper) still has
+  # it untracked, and this check runs before the checkout that brings the rule. Edits to a
+  # tracked start.sh and any other untracked file still count.
+  grep -qv -e '^?? start\.sh$' -e '^$' <<< "$changes"
 }
 
 # Run a command as root: directly when the installer is root, otherwise through
@@ -1168,9 +1172,14 @@ else
         if read -r answer < /dev/tty 2>/dev/null; then
           if [[ "$(echo "$answer" | tr "[:upper:]" "[:lower:]")" == "y" ]]; then
             echo ""
-            NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/tty 2>/dev/null || {
+            # Ctrl+C at a prompt (130) is the operator's choice, not a failure.
+            setup_status=0
+            NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/tty 2>/dev/null || setup_status=$?
+            if [[ "$setup_status" -eq 130 ]]; then
+              info "Setup cancelled. Keeping the existing configuration."
+            elif [[ "$setup_status" -ne 0 ]]; then
               warn "Setup wizard failed (no TTY?) — run ${CYAN}npm run setup${NC} manually"
-            }
+            fi
           else
             ok "Keeping existing configuration"
           fi

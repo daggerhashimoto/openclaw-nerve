@@ -22,11 +22,12 @@ npm run setup -- --help                                  # Show help
 
 #### 1. Gateway connection
 
-Setup asks for the gateway URL (default: the existing `.env` value, then the port in the local OpenClaw config, then `http://127.0.0.1:18789`) and the gateway token. It uses the first token it finds in this order:
+Setup asks for the gateway URL (default: the URL `install.sh --gateway-url` passed, when the installer runs setup, then the existing `.env` value, then the port in the local OpenClaw config, then `http://127.0.0.1:18789`) and the gateway token. It uses the first token it finds in this order:
 
-1. `GATEWAY_TOKEN` in the existing `.env`
-2. The local gateway config: `OPENCLAW_GATEWAY_TOKEN` in the systemd unit (`~/.config/systemd/user/openclaw-gateway.service` or `/etc/systemd/system/openclaw-gateway.service`), then `gateway.auth.token` in `~/.openclaw/openclaw.json`
-3. The `OPENCLAW_GATEWAY_TOKEN` environment variable
+1. The token `install.sh --gateway-token` passed, when the installer runs setup. It replaces any `GATEWAY_TOKEN` already in `.env`, and the wizard asks `Use the token from --gateway-token?` without printing it again.
+2. `GATEWAY_TOKEN` in the existing `.env`
+3. The local gateway config: `OPENCLAW_GATEWAY_TOKEN` in the systemd unit (`~/.config/systemd/user/openclaw-gateway.service` or `/etc/systemd/system/openclaw-gateway.service`), then `gateway.auth.token` in `~/.openclaw/openclaw.json`
+4. The `OPENCLAW_GATEWAY_TOKEN` environment variable
 
 The systemd unit wins over `openclaw.json` because the gateway process uses the unit's value when the two differ. A `gateway.auth.token` stored as a secret reference is resolved when possible; otherwise setup asks for the token.
 
@@ -104,7 +105,7 @@ Setup also installs the bundled agent skills (`nerve-kanban` and `nerve-rich-out
 |------|-----------|
 | *(none)* | Full interactive wizard. If `.env` has a gateway token, asks whether to update it, start fresh or cancel. |
 | `--check` | Validates the config, tests the gateway connection, and exits. Changes nothing. |
-| `--defaults` | No prompts. Auto-detects the gateway token (or fails if none is found), keeps existing values, fills in defaults (the gateway URL comes from the local OpenClaw config, port included, unless `.env` or the installer's `--gateway-url` already has one), and writes `.env` only after the gateway check passes. Enables auth when the access mode or existing configuration exposes Nerve beyond localhost and a password hash or gateway token is available. |
+| `--defaults` | No prompts. Keeps existing `.env` values and fills in defaults, with one exception: when `install.sh` runs it, the installer's `--gateway-token` replaces `GATEWAY_TOKEN` and `--gateway-url` replaces `GATEWAY_URL`. Otherwise it auto-detects the gateway token (or fails if none is found), and the gateway URL comes from `.env`, then the local OpenClaw config (port included). Writes `.env` only after the gateway check passes. Enables auth when the access mode or existing configuration exposes Nerve beyond localhost and a password hash or gateway token is available. |
 | `--access-mode <mode>` | Access mode for `--defaults`: `local`, `network`, `custom`, `tailscale-ip` (alias `tailscale`), or `tailscale-serve`. A Tailscale mode that is not ready falls back (Serve to tailnet IP, then to localhost) and prints follow-up steps. |
 
 ### What setup writes

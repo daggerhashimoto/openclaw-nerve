@@ -1332,6 +1332,79 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
     }, TEST_TIMEOUT_MS);
   });
 
+  describe('the local changes check before an update', () => {
+    const GIT_ENV = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+
+    /** An install directory at the old state: a clean checkout whose .gitignore has no start.sh rule. */
+    function oldInstall(committed: Record<string, string> = {}): string {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'nerve-install-sh-repo-'));
+      tempRoots.push(dir);
+      const files: Record<string, string> = { 'README.md': '# nerve\n', '.gitignore': 'node_modules\n*.log\n', ...committed };
+      for (const [name, content] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        writeFileSync(path.join(dir, name), content);
+      }
+      for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'old release']]) {
+        const git = spawnSync('git', args, { cwd: dir, env: GIT_ENV, encoding: 'utf8' });
+        if (git.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${git.stderr}`);
+      }
+      return dir;
+    }
+
+    /** What install.sh's repo_has_local_changes says about a directory, run with the real git. */
+    function hasLocalChanges(dir: string): boolean {
+      const fn = readFileSync(INSTALLER, 'utf8').match(/^repo_has_local_changes\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
+      if (!fn) throw new Error('install.sh must define repo_has_local_changes');
+      const script = `set -euo pipefail\n${fn}\nif repo_has_local_changes "$1"; then echo dirty; else echo clean; fi`;
+      const run = spawnSync(findTool('bash'), ['-c', script, 'check', dir], { env: GIT_ENV, encoding: 'utf8' });
+      if (run.status !== 0) throw new Error(`check failed: ${run.stderr}`);
+      return run.stdout.trim() === 'dirty';
+    }
+
+    it('reports a clean checkout as unchanged', ({ expect }) => {
+      expect(hasLocalChanges(oldInstall())).toBe(false);
+    });
+
+    it('does not count the untracked start.sh an older install left at the root', ({ expect }) => {
+      const dir = oldInstall();
+      writeFileSync(path.join(dir, 'start.sh'), '#!/bin/bash\n');
+      expect(hasLocalChanges(dir)).toBe(false);
+    });
+
+    it('still counts another untracked file next to that start.sh', ({ expect }) => {
+      const dir = oldInstall();
+      writeFileSync(path.join(dir, 'start.sh'), '#!/bin/bash\n');
+      writeFileSync(path.join(dir, 'notes.txt'), 'mine\n');
+      expect(hasLocalChanges(dir)).toBe(true);
+    });
+
+    it('still counts an untracked file that is not start.sh', ({ expect }) => {
+      const dir = oldInstall();
+      writeFileSync(path.join(dir, 'notes.txt'), 'mine\n');
+      expect(hasLocalChanges(dir)).toBe(true);
+    });
+
+    it('still counts an untracked start.sh in a subdirectory', ({ expect }) => {
+      const dir = oldInstall({ 'docs/guide.md': 'guide\n' });
+      writeFileSync(path.join(dir, 'docs', 'start.sh'), '#!/bin/bash\n');
+      expect(hasLocalChanges(dir)).toBe(true);
+    });
+
+    it('still counts an edit to a tracked start.sh', ({ expect }) => {
+      const dir = oldInstall({ 'start.sh': '#!/bin/bash\n' });
+      writeFileSync(path.join(dir, 'start.sh'), '#!/bin/bash\necho edited\n');
+      expect(hasLocalChanges(dir)).toBe(true);
+    });
+  });
+
   describe('failing steps are reported instead of silently ending the install', () => {
     it('treats a failed speech model download as a warning and removes the partial file', async ({ expect }) => {
       const run = await install({ speechModel: 'download-fails' });

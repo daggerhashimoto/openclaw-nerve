@@ -128,9 +128,11 @@ export function detectedTokenPrompt(opts: {
       default: false,
     };
   }
-  const tokenLabel = opts.source === 'installer'
-    ? 'token from --gateway-token'
-    : opts.source === 'env' ? 'environment token' : 'detected token';
+  // The operator typed this token on the command line, so the prompt does not print it again.
+  if (opts.source === 'installer') {
+    return { message: 'Use the token from --gateway-token?', default: true };
+  }
+  const tokenLabel = opts.source === 'env' ? 'environment token' : 'detected token';
   return { message: `Use ${tokenLabel} (${opts.token})?`, default: true };
 }
 

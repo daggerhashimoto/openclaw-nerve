@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   BACK_GUARD_STATE_KEY,
+  HISTORY_CLEARED_EVENT,
   createBackNavigator,
   type BackNavigationWindow,
 } from './backNavigation';
@@ -30,6 +31,7 @@ function createFakeWindow({
   let index = restoredGuard ? 1 : 0;
   let exited = false;
   const listeners = new Set<() => void>();
+  const clearedListeners = new Set<() => void>();
   const queued: Array<() => void> = [];
 
   const traverseTo = (target: number) => {
@@ -51,6 +53,9 @@ function createFakeWindow({
       entries.push({ state: data });
       index += 1;
     },
+    replaceState(data: unknown) {
+      entries[index] = { state: data };
+    },
     back() {
       if (traversal === 'sync') {
         traverseTo(index - 1);
@@ -71,10 +76,10 @@ function createFakeWindow({
   const win: BackNavigationWindow = {
     history,
     addEventListener(type, listener) {
-      if (type === 'popstate') listeners.add(listener);
+      (type === HISTORY_CLEARED_EVENT ? clearedListeners : listeners).add(listener);
     },
     removeEventListener(type, listener) {
-      if (type === 'popstate') listeners.delete(listener);
+      (type === HISTORY_CLEARED_EVENT ? clearedListeners : listeners).delete(listener);
     },
   };
 
@@ -88,6 +93,15 @@ function createFakeWindow({
       flush();
     },
     exited: () => exited,
+    /** The Android app's WebView.clearHistory(): only the current entry is left. */
+    clearHistory: () => {
+      entries.splice(0, entries.length, entries[index]);
+      index = 0;
+    },
+    /** The app dispatches this after clearing the back list. */
+    dispatchHistoryCleared: () => {
+      for (const listener of clearedListeners) listener();
+    },
     depth: () => index,
     entries: () => entries,
     guard: () => {
@@ -384,5 +398,69 @@ describe('back navigator', () => {
     expect(fake.depth()).toBe(0);
     expect(fake.guard()).toBeUndefined();
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  describe('after the Android app clears the back list', () => {
+    it('pushes the guard again, so back closes the open surface instead of leaving the app', () => {
+      const fake = createFakeWindow();
+      const nav = createBackNavigator(fake.win);
+      nav.attach();
+      const onBack = vi.fn();
+      const unregister = nav.register(onBack);
+
+      // The answer-link load finished after the call screen registered its handler.
+      fake.clearHistory();
+      expect(fake.depth()).toBe(0);
+      fake.dispatchHistoryCleared();
+
+      expect(fake.depth()).toBe(1);
+      expect(fake.guard()).toBeDefined();
+      expect(fake.entries()[0].state).toEqual({});
+
+      fake.pressBack();
+      expect(onBack).toHaveBeenCalledTimes(1);
+      expect(fake.exited()).toBe(false);
+      expect(fake.depth()).toBe(1);
+
+      // Closing the surface removes the guard, and the next back leaves the app.
+      unregister();
+      expect(fake.depth()).toBe(0);
+      fake.pressBack();
+      expect(fake.exited()).toBe(true);
+    });
+
+    it('keeps the rest of the cleared entry\'s state', () => {
+      const fake = createFakeWindow();
+      fake.history.replaceState({ view: 'chat' }, '');
+      const nav = createBackNavigator(fake.win);
+      nav.attach();
+      nav.register(vi.fn());
+      fake.clearHistory();
+      fake.dispatchHistoryCleared();
+      expect(fake.entries()[0].state).toEqual({ view: 'chat' });
+      expect(fake.depth()).toBe(1);
+    });
+
+    it('does nothing at the root, so back still leaves the app', () => {
+      const fake = createFakeWindow();
+      const nav = createBackNavigator(fake.win);
+      nav.attach();
+      fake.clearHistory();
+      fake.dispatchHistoryCleared();
+      expect(fake.depth()).toBe(0);
+      fake.pressBack();
+      expect(fake.exited()).toBe(true);
+    });
+
+    it('stops listening after detach', () => {
+      const fake = createFakeWindow();
+      const nav = createBackNavigator(fake.win);
+      nav.attach();
+      nav.register(vi.fn());
+      nav.detach();
+      fake.clearHistory();
+      fake.dispatchHistoryCleared();
+      expect(fake.depth()).toBe(0);
+    });
   });
 });

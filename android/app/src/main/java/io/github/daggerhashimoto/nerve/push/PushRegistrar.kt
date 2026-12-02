@@ -114,13 +114,19 @@ object PushRegistrar {
             if (attempt.needsSignIn) return@async report(prefs, STATUS_NOT_SIGNED_IN, done)
             val body = res.body
             when {
-                res.code == 404 -> report(prefs, "This Nerve has no native call support yet. Update Nerve.", done)
+                res.code == 404 -> {
+                    prefs.nativeRinging = false
+                    report(prefs, "This Nerve has no native call support yet. Update Nerve.", done)
+                }
                 !res.ok || body == null -> report(prefs, "Nerve said: ${res.error}", done)
-                !body.optBoolean("enabled") -> report(
-                    prefs,
-                    body.optString("reason").ifBlank { "Native push is off on the Nerve server." },
-                    done,
-                )
+                !body.optBoolean("enabled") -> {
+                    prefs.nativeRinging = false
+                    report(
+                        prefs,
+                        body.optString("reason").ifBlank { "Native push is off on the Nerve server." },
+                        done,
+                    )
+                }
                 else -> {
                     val fcm = body.optJSONObject("fcm")
                         ?: return@async report(prefs, "Nerve sent no Firebase settings.", done)
@@ -168,6 +174,7 @@ object PushRegistrar {
         val keyDigest = RegistrationRules.keyDigest(keyBytes)
         val fingerprint = RegistrationRules.fingerprint(origin, token, prefs.installationId, BuildConfig.VERSION_NAME, keyDigest)
         if (RegistrationRules.isFresh(force, prefs.deviceId, fingerprint, prefs.registeredFingerprint, prefs.registeredAt, now)) {
+            prefs.nativeRinging = true
             return report(prefs, STATUS_REGISTERED, done)
         }
 
@@ -196,6 +203,7 @@ object PushRegistrar {
             prefs.deviceId = id
             prefs.registeredFingerprint = fingerprint
             prefs.registeredAt = System.currentTimeMillis()
+            prefs.nativeRinging = true
             if (prefs.pushOptedOut) {
                 // Unregister was tapped while this registration was in flight.
                 retryUnregister(app, origin)
@@ -271,14 +279,16 @@ object PushRegistrar {
     }
 
     /**
-     * This phone rings for Nerve's calls itself: the last registration attempt
-     * ended registered, and the operator hasn't unregistered. Any other outcome
-     * (native push off on the server, not signed in, unreachable, never
-     * registered) is false, and the page then rings with its own ringtone.
+     * This phone rings for Nerve's calls itself. Only a definite answer changes
+     * it: a registration that succeeded turns it on; Nerve saying native push is
+     * off (or unsupported), Unregister, or a new Nerve URL turns it off. A failed
+     * attempt (Nerve unreachable, a 5xx, not signed in) keeps the last value,
+     * while the status text shows the error. When it is off the page rings with
+     * its own ringtone.
      */
     fun ringsCalls(context: Context): Boolean {
         val prefs = Prefs(context)
-        return !prefs.pushOptedOut && prefs.deviceId != null && prefs.pushStatus == STATUS_REGISTERED
+        return !prefs.pushOptedOut && prefs.deviceId != null && prefs.nativeRinging
     }
 
     /** A late answer for an origin that is no longer configured: change nothing. */

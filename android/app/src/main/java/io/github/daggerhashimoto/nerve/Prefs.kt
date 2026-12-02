@@ -85,6 +85,16 @@ class Prefs(context: Context) {
         get() = prefs.getLong("registration_attempt_at", 0)
         set(value) = prefs.edit { putLong("registration_attempt_at", value) }
 
+    /**
+     * Nerve sends this phone call pushes, as far as the last definite answer
+     * said: set by a registration that succeeded, cleared when Nerve said
+     * native push is off and with the registration. A failed attempt (Nerve
+     * unreachable, a 5xx, not signed in) leaves it as it was.
+     */
+    var nativeRinging: Boolean
+        get() = prefs.getBoolean("native_ringing", false)
+        set(value) = prefs.edit { putBoolean("native_ringing", value) }
+
     /** Human-readable push status for the setup screen. */
     var pushStatus: String?
         get() = prefs.getString("push_status", null)
@@ -110,6 +120,7 @@ class Prefs(context: Context) {
 
     fun clearRegistration() = prefs.edit {
         remove("device_id")
+        remove("native_ringing")
         remove("registered_fingerprint")
         remove("registered_at")
     }

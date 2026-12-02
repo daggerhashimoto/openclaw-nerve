@@ -129,7 +129,10 @@ function isOperatorStop(session: GatewaySessionSummary): boolean {
 
 function isTerminalSuccess(session: GatewaySessionSummary): boolean {
   const agentState = String(session.agentState ?? '').toLowerCase();
-  if (sessionStatus(session) === 'done' || (agentState === 'idle' && !session.busy && !session.processing)) return true;
+  if (
+    sessionStatus(session) === 'done'
+    || (agentState === 'idle' && !session.busy && !session.processing && !session.hasActiveRun)
+  ) return true;
   return typeof session.endedAt === 'number' && !isBusySession(session);
 }
 

@@ -381,6 +381,28 @@ describe('subagent-spawn helper', () => {
       expect(String(reports[0].params.message)).toContain('Result:\npartial work');
     });
 
+    it('does not report an idle row that still has an active run as complete, and does not delete the child', async () => {
+      const calls = mockChildRow({ status: 'running', agentState: 'idle', hasActiveRun: true });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'delete' });
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(parentReports(calls)).toHaveLength(0);
+      expect(calls.some((call) => call.method === 'sessions.delete')).toBe(false);
+    });
+
+    it('still reports an idle row with no active run as complete, then deletes the child', async () => {
+      const calls = mockChildRow({ status: 'running', agentState: 'idle', hasActiveRun: false });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'delete' });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      const reports = parentReports(calls);
+      expect(reports).toHaveLength(1);
+      expect(String(reports[0].params.message)).toContain('Outcome: completed');
+      expect(calls.filter((call) => call.method === 'sessions.delete').map((call) => call.params.key)).toEqual([childKey]);
+    });
+
     it('does not count a session with an active run as ended just because endedAt is set', async () => {
       const calls = mockChildRow({ status: 'queued', hasActiveRun: true, endedAt: 1_700_000_000_000 });
 

@@ -183,7 +183,7 @@ curl http://127.0.0.1:3080/health
 
 **Cause:** Nerve opened its WebSocket but the gateway did not answer: it is down or restarting (Nerve started first at boot, `openclaw update` is running), or the URL points at a host Nerve may not reach (see "Target not allowed" below).
 
-**Fix:** Start the gateway (`openclaw gateway status`). When the dialog came up by itself (server-side auth, official gateway URL), Nerve keeps trying in the background, waiting 1 second at first and up to 30 seconds between attempts, and connects as soon as the gateway answers. It stops trying when you press **Connect to gateway**, edit the URL or token, or close the page. A connection you start by hand, to a URL you typed, is tried once.
+**Fix:** Start the gateway (`openclaw gateway start`; `openclaw gateway status` shows whether it is running). When the dialog came up by itself (server-side auth, official gateway URL), Nerve keeps trying in the background, waiting 1 second at first and up to 30 seconds between attempts, and connects as soon as the gateway answers. It stops trying when you press **Connect to gateway**, edit the URL or token, or close the page. A connection you start by hand, to a URL you typed, is tried once.
 
 ### Auto-connect does not happen
 

@@ -21,6 +21,8 @@
  * - `items` is required: 1..30 entries, each with a non-empty `label` (at most
  *   80 characters) and a finite `value` of at least 0. Anything else makes the
  *   block invalid, and the caller falls back to a normal code block.
+ * - `title`, `unit` and `note` are cut to 140, 16 and 400 characters rather than
+ *   failing the block, as source titles are cut to 80.
  * - `color` is cosmetic. It is kept only when it is `#RGB`, `#RRGGBB` or a
  *   theme token (`accent`, `chart-1` to `chart-5`, `muted`); any other value is
  *   ignored, so no author text ever reaches a CSS property.
@@ -92,13 +94,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** A caption-like string: trimmed and cut to `max` characters, like a source title. */
 function optionalString(value: unknown, field: string, max: number): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'string') fail(`${field} must be a string`);
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.length > max) fail(`${field} is too long (max ${max} characters)`);
-  return trimmed;
+  return value.trim().slice(0, max) || undefined;
 }
 
 /** Decimal places a number needs, read from its shortest string form (1e-7 included). */

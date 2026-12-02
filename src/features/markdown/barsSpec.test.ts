@@ -192,10 +192,19 @@ describe('parseBarsSpec: invalid input', () => {
   it('rejects decimals that is not a number, and fields of the wrong type or length', () => {
     expect(error({ ...ONE, decimals: '2' })).toMatch(/decimals must be a number/);
     expect(error({ ...ONE, title: 5 })).toMatch(/title must be a string/);
-    expect(error({ ...ONE, title: 'x'.repeat(141) })).toMatch(/title is too long/);
-    expect(error({ ...ONE, unit: 'x'.repeat(17) })).toMatch(/unit is too long/);
-    expect(error({ ...ONE, note: 'x'.repeat(401) })).toMatch(/note is too long/);
     expect(error({ ...ONE, sources: 'https://example.com' })).toMatch(/sources must be an array/);
+  });
+
+  it('cuts a title, unit or note that is over its limit instead of failing the block', () => {
+    const long = spec({ ...ONE, title: 'x'.repeat(141), unit: 'tokens per second', note: 'n'.repeat(401) });
+    expect(long.title).toBe('x'.repeat(140));
+    expect(long.unit).toBe('tokens per second'.slice(0, 16));
+    expect(long.note).toBe('n'.repeat(400));
+    // At the limit nothing is cut.
+    const atLimit = spec({ ...ONE, title: 'x'.repeat(140), unit: 'u'.repeat(16), note: 'n'.repeat(400) });
+    expect(atLimit.title).toHaveLength(140);
+    expect(atLimit.unit).toHaveLength(16);
+    expect(atLimit.note).toHaveLength(400);
   });
 });
 

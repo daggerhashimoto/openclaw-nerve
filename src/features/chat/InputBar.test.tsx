@@ -735,7 +735,7 @@ describe('InputBar', () => {
     expect(screen.queryByText('File Reference')).not.toBeInTheDocument();
   });
 
-  it('rejects oversized non-image browser uploads with browse-by-path guidance', async () => {
+  it('rejects oversized non-image browser uploads and says to choose a smaller file', async () => {
     render(<InputBar onSend={vi.fn()} isGenerating={false} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -751,7 +751,7 @@ describe('InputBar', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/too large to send as a browser upload/i)).toBeInTheDocument();
-      expect(screen.getByText(/choose a smaller file or browse by path/i)).toBeInTheDocument();
+      expect(screen.getByText(/choose a smaller file, or attach it with "Add to chat" in the file browser\./i)).toBeInTheDocument();
     });
     expect(screen.queryByText('too-big.zip')).not.toBeInTheDocument();
   });
@@ -1083,7 +1083,7 @@ describe('InputBar', () => {
     expect(attachButton).toBeDisabled();
   });
 
-  it('rejects browser uploads when inline uploads are disabled and directs the user to browse by path', async () => {
+  it('rejects browser uploads when inline uploads are disabled and points at the file browser\'s Add to chat', async () => {
     uploadConfigResponse.inlineEnabled = false;
     uploadConfigResponse.fileReferenceEnabled = true;
 
@@ -1100,7 +1100,8 @@ describe('InputBar', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/browser uploads are disabled by configuration/i)).toBeInTheDocument();
-      expect(screen.getByText(/enable uploads or browse by path/i)).toBeInTheDocument();
+      expect(screen.getByText(/attach a workspace file with "Add to chat" in the file browser/i)).toBeInTheDocument();
+      expect(screen.queryByText(/browse by path/i)).not.toBeInTheDocument();
     });
     expect(screen.queryByText('vision-off.png')).not.toBeInTheDocument();
   });
@@ -1559,6 +1560,20 @@ describe('InputBar ArrowUp behavior', () => {
 
     expect(navigateUp).toHaveBeenCalledWith('current draft');
     expect(input.value).toBe('previous command');
+  });
+
+  it('sends from the Send button while the agent is answering, as Enter does', async () => {
+    const onSend = vi.fn(async () => ({ ok: true }));
+    render(<InputBar onSend={onSend} isGenerating />);
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: 'also check the tests' } });
+
+    const send = screen.getByRole('button', { name: 'Send message' });
+    expect(send).toBeEnabled();
+    expect(send).not.toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(send);
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('also check the tests', undefined, undefined));
   });
 
   it('lets a plain Escape through to the app, which stops a running reply with it', () => {

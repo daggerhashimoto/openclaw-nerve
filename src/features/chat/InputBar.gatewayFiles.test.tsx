@@ -444,6 +444,40 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(chips[0].textContent).toContain('two.bin');
     });
 
+    it('clears the too-large mark of a file once the file that pushed it over is removed, and sends it', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+
+      pick(fileOf('one.pdf', 'application/pdf', 10 * MB), fileOf('two.pdf', 'application/pdf', 10 * MB));
+      await waitFor(() => expect(document.querySelectorAll('[data-attachment-state="error"]')).toHaveLength(1));
+
+      fireEvent.click(screen.getByLabelText('Remove one.pdf'));
+
+      await waitFor(() => expect(document.querySelectorAll('[data-attachment-state="error"]')).toHaveLength(0));
+      expect(screen.queryByText(/too large for one message/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+      expect(sentPayload(onSend).gatewayFiles?.map((f) => f.file.name)).toEqual(['two.pdf']);
+    });
+
+    it('keeps a file marked when it still does not fit beside the files left', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(
+        fileOf('one.bin', 'application/octet-stream', 12 * MB),
+        fileOf('two.bin', 'application/octet-stream', 1 * MB),
+        fileOf('three.bin', 'application/octet-stream', 8 * MB),
+      );
+      await waitFor(() => expect(screen.getByText('three.bin')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Remove two.bin'));
+
+      await waitFor(() => expect(screen.queryByText('two.bin')).not.toBeInTheDocument());
+      const chips = [...document.querySelectorAll('[data-attachment-state="error"]')];
+      expect(chips).toHaveLength(1);
+      expect(chips[0].textContent).toContain('three.bin');
+    });
+
     it('allows a file as large as the limit says when the frame has room', async () => {
       policyMock.value = { maxBytes: 20 * MB, maxImageBytes: 6 * MB, maxPayload: null };
       render(<InputBar onSend={vi.fn()} isGenerating={false} />);

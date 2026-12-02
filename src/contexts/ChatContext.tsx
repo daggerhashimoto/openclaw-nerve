@@ -1178,6 +1178,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     ttsHook.trackVoiceMessage(text);
 
     const { msg: userMsg, tempId } = buildUserMessage({ text, images, uploadPayload });
+    // A message sent while a run is on screen goes into that run or after it (OpenClaw
+    // steers it in, or queues it), and the ack cannot say which. The reply streaming
+    // stays, and that run ends with its own frames; a run that follows starts with its own.
+    const runOnScreen = isGeneratingRef.current || activeRunIdRef.current !== null;
 
     incrementGeneration();
     runEpochRef.current += 1;
@@ -1186,8 +1190,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.setAllMessages(prev => [...prev, userMsg]);
     msgHook.setMessages((prev: ChatMsg[]) => [...prev, userMsg]);
     setIsGenerating(true);
-    streamHook.setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
-    setProcessingStage('thinking');
+    if (!runOnScreen) {
+      streamHook.setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
+      setProcessingStage('thinking');
+    }
 
     // The bubble's tempId is the send key: the gateway records the prompt under it, so a
     // history read can tell its recorded copy apart from another prompt with the same text.
@@ -1208,12 +1214,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const run = getOrCreateRunState(runsRef.current, ack.runId, currentSessionRef.current);
         run.status = ack.status;
         run.finalized = false;
-        activeRunIdRef.current = ack.runId;
-        endedRunIdRef.current = null;
+        if (!runOnScreen) {
+          activeRunIdRef.current = ack.runId;
+          endedRunIdRef.current = null;
+          startThinking(ack.runId);
+        }
         if (isVoice && voiceSendSeqRef.current === sendSeq) {
           voiceRunRef.current = { runId: ack.runId };
         }
-        startThinking(ack.runId);
       }
 
       // Confirm the message (functional updater to avoid race after await)
@@ -1235,7 +1243,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const errMsgBubble = systemNotice(`Send error: ${errMsg}`);
       msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
-      setIsGenerating(false);
+      // A run that was on screen before this send is still going
+      if (!runOnScreen) setIsGenerating(false);
       return { ok: false, error: errMsg };
     }
   }, [rpc, msgHook, streamHook, ttsHook, clearVoiceMessage, incrementGeneration, setProcessingStage, startThinking]);

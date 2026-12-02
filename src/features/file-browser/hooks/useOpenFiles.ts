@@ -693,6 +693,10 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
         recentSaveMtimes.current.set(scopedPathKey, data.mtime);
         setTimeout(() => recentSaveMtimes.current.delete(scopedPathKey), 2000);
 
+        // A read of this file that left before the save answers with the file as it was before it, so
+        // it must not land on the tab this save just brought up to date.
+        nextReadRequestToken(requestAgentId, filePath);
+
         if (ownsRequestState) {
           setOpenFiles((prev) => {
             const next = prev.map((openFile) => {
@@ -729,7 +733,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       savingPaths.current.delete(scopedPathKey);
       return { ok: false };
     }
-  }, [reconcileDirtyFileSnapshotAfterSave, rememberDirtyFiles, setChangedOnDisk]);
+  }, [nextReadRequestToken, reconcileDirtyFileSnapshotAfterSave, rememberDirtyFiles, setChangedOnDisk]);
 
   const saveFile = useCallback(async (
     filePath: string,
@@ -889,8 +893,8 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
    * Catch the open tabs up after the server-events stream came back from a drop, which lost the
    * `file.changed` events sent meanwhile. Each text tab is read again: a clean one whose file moved on takes
    * the new version, one with unsaved edits keeps them and is flagged `changedOnDisk`, and one whose file is
-   * unchanged stays as it is. Nothing is locked. Images, PDFs, audio and video are left alone: the watcher
-   * never reported them, and reloading their viewer would reset a page or a playing video.
+   * unchanged stays as it is. Nothing is locked. Images, PDFs, audio and video are left alone: their viewers
+   * refresh from live `file.changed` events, and reloading one here would reset a page or a playing video.
    */
   const resyncOpenFiles = useCallback(() => {
     for (const file of openFilesRef.current) {

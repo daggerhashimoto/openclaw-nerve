@@ -528,6 +528,8 @@ describe('useOpenFiles', () => {
       ['main', [
         createJsonResponse({ ok: true, content: 'main original', mtime: 11 }),
         mainRestoreRead.promise,
+        // The save lands while that restore read is out, so the restore reads again: the file as the save left it.
+        createJsonResponse({ ok: true, content: 'main unsaved draft', mtime: 99 }),
       ]],
       ['research', [
         createJsonResponse({ ok: true, content: 'research original', mtime: 22 }),
@@ -1740,6 +1742,8 @@ describe('useOpenFiles', () => {
       ['main', [
         createJsonResponse({ ok: true, content: 'main original', mtime: 11 }),
         mainRestoreRead.promise,
+        // The save lands while that restore read is out, so the restore reads again: the file as the save left it.
+        createJsonResponse({ ok: true, content: 'main saved draft', mtime: 99 }),
       ]],
       ['research', [
         createJsonResponse({ ok: true, content: 'research original', mtime: 22 }),
@@ -2993,18 +2997,63 @@ describe('useOpenFiles', () => {
     });
 
     it('does not lock a tab, so no agent-editing overlay appears', async () => {
-      const disk: Disk = { 'notes.md': { content: 'original', mtime: 1 } };
-      mockDisk(disk);
+      mockDisk({ 'notes.md': { content: 'original', mtime: 1 } });
       const hook = await openNotes();
-      disk['notes.md'] = { content: 'newer', mtime: 2 };
+
+      // Hold the read, so the tab as committed while the reconnect read is out can be looked at.
+      const held = createDeferred<Response>();
+      vi.mocked(fetch).mockImplementation(async () => await held.promise);
+      act(() => {
+        hook.result.current.resyncOpenFiles();
+      });
+      expect(hook.result.current.openFiles[0].locked).toBe(false);
 
       await act(async () => {
-        hook.result.current.resyncOpenFiles();
+        held.resolve(createJsonResponse({ ok: true, content: 'newer', mtime: 2 }));
         await Promise.resolve();
-        expect(hook.result.current.openFiles[0].locked).toBe(false);
       });
       await waitFor(() => expect(hook.result.current.openFiles[0].content).toBe('newer'));
       expect(hook.result.current.openFiles[0].locked).toBe(false);
+    });
+
+    it('keeps a save that finished while the reconnect read of that tab was still out', async () => {
+      mockDisk({ 'notes.md': { content: 'original', mtime: 1 } });
+      const hook = await openNotes();
+      act(() => {
+        hook.result.current.updateContent('notes.md', 'my edit');
+      });
+
+      // The reconnect read left before the save and answers after it, with the file as it was.
+      const held = createDeferred<Response>();
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        if (getRequestUrl(input).pathname === '/api/files/write') return createJsonResponse({ ok: true, mtime: 2 });
+        return await held.promise;
+      });
+      act(() => {
+        hook.result.current.resyncOpenFiles();
+      });
+      await act(async () => {
+        await hook.result.current.saveFile('notes.md');
+      });
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        content: 'my edit',
+        savedContent: 'my edit',
+        dirty: false,
+        mtime: 2,
+      });
+
+      await act(async () => {
+        held.resolve(createJsonResponse({ ok: true, content: 'original', mtime: 1 }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        content: 'my edit',
+        savedContent: 'my edit',
+        dirty: false,
+        mtime: 2,
+        changedOnDisk: false,
+      });
     });
 
     it('leaves a tab that is still opening to its own read', async () => {

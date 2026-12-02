@@ -19,7 +19,23 @@ describe('TTS routes', () => {
     openaiResult?: { ok: boolean; buf?: Buffer; message?: string; status?: number; contentType?: string };
     replicateResult?: { ok: boolean; buf?: Buffer; message?: string; status?: number };
     xiaomiResult?: { ok: boolean; buf?: Buffer; message?: string; status?: number; contentType?: string };
+    /** Back the TTS cache with a real Map so a second request can hit it. */
+    realCache?: boolean;
+    /** The voice settings the route reads on every request; mutate it to change them. */
+    voiceState?: {
+      edge: { voice: string };
+      xiaomi: { model: string; voice: string; style: string };
+      qwen: Record<string, string>;
+      qwenLanguage: string;
+    };
   } = {}) {
+    const cacheMap = new Map<string, Buffer>();
+    const voiceState = overrides.voiceState || {
+      edge: { voice: 'en-US-JennyNeural' },
+      xiaomi: { model: 'mimo-v2-tts', voice: 'mimo_default', style: 'Happy' },
+      qwen: {},
+      qwenLanguage: 'English',
+    };
     vi.doMock('../lib/config.js', () => ({
       config: {
         auth: false, port: 3000, host: '127.0.0.1', sslPort: 3443,
@@ -34,8 +50,10 @@ describe('TTS routes', () => {
       rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
     }));
     vi.doMock('../services/tts-cache.js', () => ({
-      getTtsCache: vi.fn(() => null),
-      setTtsCache: vi.fn(),
+      getTtsCache: vi.fn((hash: string) => (overrides.realCache ? cacheMap.get(hash) ?? null : null)),
+      setTtsCache: vi.fn((hash: string, buf: Buffer) => {
+        if (overrides.realCache) cacheMap.set(hash, buf);
+      }),
     }));
     vi.doMock('../services/edge-tts.js', () => ({
       synthesizeEdge: vi.fn(async () =>
@@ -60,10 +78,12 @@ describe('TTS routes', () => {
     vi.doMock('../lib/tts-config.js', () => ({
       getTTSConfig: vi.fn(() => ({
         openai: { voice: 'alloy', realtimeVoice: 'marin', model: 'tts-1', instructions: '' },
-        edge: { voice: 'en-US-JennyNeural' },
-        qwen: {},
-        xiaomi: { model: 'mimo-v2-tts', voice: 'mimo_default', style: 'Happy' },
+        edge: voiceState.edge,
+        qwen: voiceState.qwen,
+        xiaomi: voiceState.xiaomi,
       })),
+      resolveEdgeTTSVoice: vi.fn(() => ({ voice: voiceState.edge.voice, language: 'en', fallback: false })),
+      resolveQwen3Language: vi.fn(() => ({ voice: voiceState.qwenLanguage, language: 'en', fallback: false })),
       updateTTSConfig: vi.fn((patch: unknown) => patch),
     }));
   }
@@ -190,6 +210,79 @@ describe('TTS routes', () => {
         body: JSON.stringify({ text: 'Hello' }),
       });
       expect(res.status).toBe(500);
+    });
+
+    describe('cache follows the configured voice', () => {
+      function say(app: Hono, body: Record<string, unknown>) {
+        return app.request('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Done.', ...body }),
+        });
+      }
+
+      it('reuses cached audio while the voice is unchanged', async () => {
+        mockDeps({ realCache: true });
+        const app = await buildApp();
+        const { synthesizeEdge } = await import('../services/edge-tts.js');
+        await say(app, { provider: 'edge' });
+        await say(app, { provider: 'edge' });
+        expect(synthesizeEdge).toHaveBeenCalledTimes(1);
+      });
+
+      it('speaks a repeated line in the new Edge voice', async () => {
+        const voiceState = {
+          edge: { voice: 'en-US-JennyNeural' },
+          xiaomi: { model: 'mimo-v2-tts', voice: 'mimo_default', style: '' },
+          qwen: {},
+          qwenLanguage: 'English',
+        };
+        mockDeps({ realCache: true, voiceState });
+        const app = await buildApp();
+        const { synthesizeEdge } = await import('../services/edge-tts.js');
+        await say(app, { provider: 'edge' });
+        voiceState.edge = { voice: 'en-GB-SoniaNeural' };
+        await say(app, { provider: 'edge' });
+        expect(synthesizeEdge).toHaveBeenCalledTimes(2);
+      });
+
+      it('speaks a repeated line in the new Xiaomi voice and model', async () => {
+        const voiceState = {
+          edge: { voice: 'en-US-JennyNeural' },
+          xiaomi: { model: 'mimo-v2-tts', voice: 'mimo_default', style: '' },
+          qwen: {},
+          qwenLanguage: 'English',
+        };
+        mockDeps({ realCache: true, voiceState });
+        const app = await buildApp();
+        const { synthesizeXiaomi } = await import('../services/xiaomi-tts.js');
+        await say(app, { provider: 'xiaomi' });
+        voiceState.xiaomi = { ...voiceState.xiaomi, voice: 'default_en' };
+        await say(app, { provider: 'xiaomi' });
+        expect(synthesizeXiaomi).toHaveBeenCalledTimes(2);
+        voiceState.xiaomi = { ...voiceState.xiaomi, model: 'mimo-v3-tts' };
+        await say(app, { provider: 'xiaomi' });
+        expect(synthesizeXiaomi).toHaveBeenCalledTimes(3);
+      });
+
+      it('speaks a repeated line in the new Qwen voice description and language', async () => {
+        const voiceState = {
+          edge: { voice: 'en-US-JennyNeural' },
+          xiaomi: { model: 'mimo-v2-tts', voice: 'mimo_default', style: '' },
+          qwen: { mode: 'voice_design', voiceDescription: 'A calm older man' },
+          qwenLanguage: 'English',
+        };
+        mockDeps({ realCache: true, voiceState });
+        const app = await buildApp();
+        const { synthesizeReplicate } = await import('../services/replicate-tts.js');
+        await say(app, { provider: 'replicate' });
+        voiceState.qwen = { ...voiceState.qwen, voiceDescription: 'A bright young woman' };
+        await say(app, { provider: 'replicate' });
+        expect(synthesizeReplicate).toHaveBeenCalledTimes(2);
+        voiceState.qwenLanguage = 'German';
+        await say(app, { provider: 'replicate' });
+        expect(synthesizeReplicate).toHaveBeenCalledTimes(3);
+      });
     });
 
     it('returns 400 for text exceeding max length', async () => {

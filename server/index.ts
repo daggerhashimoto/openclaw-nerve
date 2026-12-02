@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import https from 'node:https';
+import type https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import app from './app.js';
@@ -17,7 +17,7 @@ import { releaseWhisperContext } from './services/whisper-local.js';
 import { config, validateConfig, printStartupBanner, probeGateway } from './lib/config.js';
 import { setupWebSocketProxy, closeAllWebSockets } from './lib/ws-proxy.js';
 import { startFileWatcher, stopFileWatcher } from './lib/file-watcher.js';
-import { httpsListenerEnabled } from './lib/https-listener.js';
+import { httpsListenerEnabled, startHttpsListener } from './lib/https-listener.js';
 import { getCallRequestStore } from './lib/call-requests.js';
 import { checkNativePushAtBoot } from './lib/native-push/index.js';
 
@@ -83,92 +83,18 @@ const certsPresent = fs.existsSync(config.certPath) && fs.existsSync(config.keyP
 const sslEnabled = httpsListenerEnabled(process.env.SSL_PORT, certsPresent);
 
 if (sslEnabled) {
-  const sslOptions = {
-    cert: fs.readFileSync(config.certPath),
-    key: fs.readFileSync(config.keyPath),
-  };
-
-  const MAX_BODY_BYTES = config.limits.maxBodyBytes;
-
-  sslServer = https.createServer(sslOptions, async (req, res) => {
-    // Convert Node req/res to fetch Request and forward to Hono
-    const protocol = 'https';
-    const host = req.headers.host || `localhost:${config.sslPort}`;
-    const url = new URL(req.url || '/', `${protocol}://${host}`);
-
-    // Read body with size limit
-    const chunks: Buffer[] = [];
-    let totalBytes = 0;
-    for await (const chunk of req) {
-      totalBytes += (chunk as Buffer).length;
-      if (totalBytes > MAX_BODY_BYTES) {
-        res.writeHead(413, { 'Content-Type': 'text/plain' });
-        res.end('Request body too large');
-        return;
-      }
-      chunks.push(chunk as Buffer);
-    }
-    const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
-
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(req.headers)) {
-      if (value) {
-        if (Array.isArray(value)) {
-          for (const v of value) headers.append(key, v);
-        } else {
-          headers.set(key, value);
-        }
-      }
-    }
-
-    const request = new Request(url.toString(), {
-      method: req.method,
-      headers,
-      body: req.method !== 'GET' && req.method !== 'HEAD' ? body : undefined,
-      duplex: 'half',
-    });
-
-    try {
-      // Pass the Node.js IncomingMessage as env.incoming so @hono/node-server's
-      // getConnInfo() can read the real socket remote address (fixes rate limiting on HTTPS).
-      const response = await app.fetch(request, { incoming: req });
-
-      const responseHeaders = Object.fromEntries(response.headers.entries());
-      const contentType = response.headers.get('content-type') || '';
-
-      // Stream SSE responses instead of buffering (Fix #6: SSE over HTTPS)
-      if (contentType.includes('text/event-stream') && response.body) {
-        res.writeHead(response.status, responseHeaders);
-        const reader = response.body.getReader();
-        const pump = async () => {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) { res.end(); return; }
-            if (!res.writable) { reader.cancel(); return; }
-            res.write(value);
-          }
-        };
-        pump().catch(() => res.end());
-        req.on('close', () => reader.cancel());
-        return;
-      }
-
-      // Buffer non-streaming responses normally
-      res.writeHead(response.status, responseHeaders);
-      const arrayBuf = await response.arrayBuffer();
-      res.end(Buffer.from(arrayBuf));
-    } catch (err) {
-      console.error('[https] error:', (err as Error).message);
-      if (!res.headersSent) {
-        res.writeHead(500);
-      }
-      res.end('Internal Server Error');
-    }
-  });
-
-  sslServer.listen(config.sslPort, config.host, () => {
-    console.log(`\x1b[33m[openclaw-ui]\x1b[0m https://${config.host}:${config.sslPort}`);
-  });
+  sslServer = startHttpsListener(
+    {
+      fetch: app.fetch,
+      port: config.sslPort,
+      hostname: config.host,
+      cert: fs.readFileSync(config.certPath),
+      key: fs.readFileSync(config.keyPath),
+    },
+    () => {
+      console.log(`\x1b[33m[openclaw-ui]\x1b[0m https://${config.host}:${config.sslPort}`);
+    },
+  );
 
   setupWebSocketProxy(sslServer);
 } else if (certsPresent) {

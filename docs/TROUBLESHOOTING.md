@@ -680,7 +680,7 @@ Nerve starts HTTPS on `SSL_PORT` (default 3443) when `certs/cert.pem` and `certs
 
 **Symptom:** Live updates (memory changes, token usage) do not arrive over HTTPS.
 
-**Cause:** The HTTPS server streams `text/event-stream` responses instead of buffering them, and compression skips `/api/events`.
+**Cause:** The HTTPS listener runs on the same adapter as the HTTP one, so it streams every response (`text/event-stream` and large media files included) instead of buffering it, and compression skips `/api/events`.
 
 **Fix:** This should work without changes. If it does not, check:
 

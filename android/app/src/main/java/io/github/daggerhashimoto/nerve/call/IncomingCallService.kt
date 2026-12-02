@@ -135,7 +135,9 @@ class IncomingCallService : Service() {
 
         private fun command(context: Context, action: String, id: String? = null) {
             if (CallState.ringingId == null) return
-            if (id != null && CallState.ringingId != id) return
+            // A silence is checked against the service's own current call when it is handled:
+            // a fallback call can hold ringingId while the service still rings the first one.
+            if (id != null && action != ACTION_SILENCE && CallState.ringingId != id) return
             try {
                 context.startService(Intent(context, IncomingCallService::class.java).setAction(action).putExtra(EXTRA_ID, id))
             } catch (_: Exception) {

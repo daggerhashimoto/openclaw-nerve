@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { IncomingCallSheet } from './IncomingCallSheet';
+import { NATIVE_RING_EVENT, watchNativeRinging } from './nativeRing';
 import type { IncomingCallView } from './useIncomingCalls';
 import type { CallRequest } from './types';
 
@@ -372,5 +373,77 @@ describe('IncomingCallSheet', () => {
     unmount();
     expect(player.stop).toHaveBeenCalledTimes(1);
     expect(stopVibration).toHaveBeenCalledTimes(1);
+  });
+
+  describe('inside the Android app', () => {
+    const APP_UA = 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36 NerveAndroid/0.1.3';
+    const postMessage = vi.fn();
+    const messages = () => postMessage.mock.calls.map(([data]) => JSON.parse(data as string) as Record<string, unknown>);
+    const appSays = (on: boolean) => act(() => {
+      window.dispatchEvent(new CustomEvent(NATIVE_RING_EVENT, { detail: { on } }));
+    });
+
+    beforeEach(() => {
+      vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(APP_UA);
+      (window as unknown as { NerveAndroid?: unknown }).NerveAndroid = { postMessage };
+      watchNativeRinging();
+    });
+
+    afterEach(() => {
+      appSays(false);
+      postMessage.mockClear();
+      delete (window as unknown as { NerveAndroid?: unknown }).NerveAndroid;
+      vi.restoreAllMocks();
+    });
+
+    it('asks the app at boot whether it rings for calls itself', () => {
+      expect(messages()).toContainEqual({ type: 'native-ring-query' });
+    });
+
+    it('leaves the ringing to the app when it rings for calls, and keeps Answer and Decline', () => {
+      appSays(true);
+      const { onAnswer, onDecline } = renderSheet(view());
+      expect(player.start).not.toHaveBeenCalled();
+      expect(startRingVibration).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Answer call from Linus' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Decline call from Linus' }));
+      expect(onAnswer).toHaveBeenCalledTimes(1);
+      expect(onDecline).toHaveBeenCalledTimes(1);
+    });
+
+    it('rings when the app has not answered (an older app) or says it does not ring', () => {
+      renderSheet(view()).unmount();
+      expect(player.start).toHaveBeenCalledTimes(1);
+      appSays(false);
+      renderSheet(view());
+      expect(player.start).toHaveBeenCalledTimes(2);
+      expect(startRingVibration).toHaveBeenCalledTimes(2);
+    });
+
+    it('starts ringing when the app stops ringing for calls (unregistered on the setup screen)', () => {
+      appSays(true);
+      renderSheet(view());
+      expect(player.start).not.toHaveBeenCalled();
+      appSays(false);
+      expect(player.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("silences the app's ringtone on Silence, and once Answer or Decline is pending", () => {
+      appSays(true);
+      const { rerender } = renderSheet(view());
+      expect(messages()).not.toContainEqual(expect.objectContaining({ type: 'ring-silence' }));
+      fireEvent.click(screen.getByTestId('incoming-call-silence'));
+      expect(messages()).toContainEqual({ type: 'ring-silence', id: REQUEST.id });
+
+      postMessage.mockClear();
+      rerender(view({ pending: 'answer' }, { id: 'call_Second' }));
+      expect(messages()).toContainEqual({ type: 'ring-silence', id: 'call_Second' });
+    });
+
+    it("leaves the app's ringtone alone while the page rings itself", () => {
+      renderSheet(view());
+      fireEvent.click(screen.getByTestId('incoming-call-silence'));
+      expect(messages()).not.toContainEqual(expect.objectContaining({ type: 'ring-silence' }));
+    });
   });
 });

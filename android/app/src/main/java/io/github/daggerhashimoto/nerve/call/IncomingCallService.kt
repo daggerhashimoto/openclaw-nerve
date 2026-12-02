@@ -79,8 +79,11 @@ class IncomingCallService : Service() {
             }, (deadline - System.currentTimeMillis()).coerceAtLeast(0))
         }
 
-        /** Stop the sound while the operator unlocks to answer. */
-        fun silence(context: Context) = command(context, ACTION_SILENCE)
+        /**
+         * Stop the sound while the operator unlocks to answer, or when the page's
+         * call sheet silences call [id] (null: whichever call rings).
+         */
+        fun silence(context: Context, id: String? = null) = command(context, ACTION_SILENCE, id)
 
         /** Unlock was cancelled: ring again if the call is still ringing. */
         fun resume(context: Context) = command(context, ACTION_RESUME)

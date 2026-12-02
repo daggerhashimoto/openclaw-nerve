@@ -39,6 +39,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.daggerhashimoto.nerve.call.AppRecordingWatcher
 import io.github.daggerhashimoto.nerve.call.CallAudioRoute
+import io.github.daggerhashimoto.nerve.call.IncomingCallService
 import io.github.daggerhashimoto.nerve.call.OngoingCallService
 import io.github.daggerhashimoto.nerve.call.RecordingSignal
 import io.github.daggerhashimoto.nerve.push.PushRegistrar
@@ -414,6 +415,8 @@ class MainActivity : ComponentActivity() {
         // is in flight then shows as a change as soon as the 401 comes back.
         val sentCookie = signIn.beforeRequest()
         PushRegistrar.refresh(this) { status ->
+            // The outcome may have turned this phone's own ringing on or off.
+            reportNativeRing()
             if (status != PushRegistrar.STATUS_NOT_SIGNED_IN) return@refresh
             if (signIn.notSignedIn(sentCookie, System.currentTimeMillis())) {
                 refreshRegistration()
@@ -450,7 +453,25 @@ class MainActivity : ComponentActivity() {
             }
             "audio-route" -> if (inCall && message.has("speaker")) callAudio.setSpeaker(message.optBoolean("speaker"))
             "audio-route-query" -> reportAudioRoute(inCall && callAudio.isSpeaker)
+            // The page's call sheet rings only when this phone doesn't ring itself.
+            "native-ring-query" -> reportNativeRing()
+            "ring-silence" -> IncomingCallService.silence(this, message.optString("id").ifEmpty { null })
         }
+    }
+
+    /**
+     * Tell the page whether this phone rings for calls itself (registered for
+     * call pushes), so its call sheet doesn't play a second ringtone. Sent on
+     * the page's query, after each registration attempt, and when the app comes
+     * back to the front (the setup screen may have changed it).
+     */
+    private fun reportNativeRing() {
+        if (!::webView.isInitialized || webViewGone) return
+        val on = PushRegistrar.ringsCalls(this)
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('nerve-android:native-ring', { detail: { on: $on } }))",
+            null,
+        )
     }
 
     /** Tell the page where the call plays, for the Speaker button. */
@@ -521,6 +542,7 @@ class MainActivity : ComponentActivity() {
         if (::webView.isInitialized && !webViewGone) {
             webView.resumeTimers()
             webView.onResume()
+            reportNativeRing()
         }
         if (signIn.isWatching(System.currentTimeMillis())) {
             handler.removeCallbacks(signInPoll)

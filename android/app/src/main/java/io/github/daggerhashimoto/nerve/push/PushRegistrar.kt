@@ -30,6 +30,7 @@ import java.util.Base64
 object PushRegistrar {
     const val STATUS_NOT_SIGNED_IN = "Not signed in. Open Nerve and log in."
     private const val STATUS_OPTED_OUT = "Unregistered. This phone won't ring for calls. Tap Register to turn calls back on."
+    private const val STATUS_REGISTERED = "Registered. Calls ring this phone."
 
     private fun options(settings: FirebaseSettings): FirebaseOptions = FirebaseOptions.Builder()
         .setProjectId(settings.projectId)
@@ -167,7 +168,7 @@ object PushRegistrar {
         val keyDigest = RegistrationRules.keyDigest(keyBytes)
         val fingerprint = RegistrationRules.fingerprint(origin, token, prefs.installationId, BuildConfig.VERSION_NAME, keyDigest)
         if (RegistrationRules.isFresh(force, prefs.deviceId, fingerprint, prefs.registeredFingerprint, prefs.registeredAt, now)) {
-            return report(prefs, registeredStatus(), done)
+            return report(prefs, STATUS_REGISTERED, done)
         }
 
         val body = JSONObject()
@@ -200,7 +201,7 @@ object PushRegistrar {
                 retryUnregister(app, origin)
                 return@async report(prefs, STATUS_OPTED_OUT, done)
             }
-            report(prefs, registeredStatus(), done)
+            report(prefs, STATUS_REGISTERED, done)
         }
     }
 
@@ -269,12 +270,21 @@ object PushRegistrar {
         }
     }
 
+    /**
+     * This phone rings for Nerve's calls itself: the last registration attempt
+     * ended registered, and the operator hasn't unregistered. Any other outcome
+     * (native push off on the server, not signed in, unreachable, never
+     * registered) is false, and the page then rings with its own ringtone.
+     */
+    fun ringsCalls(context: Context): Boolean {
+        val prefs = Prefs(context)
+        return !prefs.pushOptedOut && prefs.deviceId != null && prefs.pushStatus == STATUS_REGISTERED
+    }
+
     /** A late answer for an origin that is no longer configured: change nothing. */
     private fun stale(prefs: Prefs, done: ((String) -> Unit)?) {
         done?.invoke(prefs.pushStatus.orEmpty())
     }
-
-    private fun registeredStatus() = "Registered. Calls ring this phone."
 
     private fun report(prefs: Prefs, status: String, done: ((String) -> Unit)?) {
         prefs.pushStatus = status

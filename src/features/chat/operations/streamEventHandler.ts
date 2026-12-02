@@ -219,19 +219,32 @@ export function extractStreamDelta(
 }
 
 /**
- * A run's text so far from its snapshot and the live text that began after it
- * started. A snapshot that holds all the live text is cut where the live text
- * ends, since the next append goes on from there (the gateway's buffer can be
- * ahead of what it has sent); otherwise the live text picks up where the two
- * overlap, or at the snapshot's end when they do not.
+ * A run's text so far from its snapshot and the live text received since the
+ * room opened, or null when the two do not line up.
+ *
+ * The gateway's snapshot and its chat frames come from the same buffer, and the
+ * snapshot was read after the first live append (the first `shared` characters
+ * of `live`) went out, so the live text starts at a place in the snapshot from
+ * where the two agree for at least that long. The snapshot can end before the
+ * live text does (appends sent while the read was out) or after it (text not
+ * sent yet, which the next append brings), by a few words either way. Of the
+ * places that agree, the one where the two would end closest together is
+ * taken, so the same words earlier in the reply are not mistaken for it.
  */
-export function joinStreamText(snapshot: string, live: string): string {
-  const at = live ? snapshot.lastIndexOf(live) : -1;
-  if (at >= 0) return snapshot.slice(0, at) + live;
-  for (let overlap = Math.min(snapshot.length, live.length); overlap > 0; overlap -= 1) {
-    if (snapshot.endsWith(live.slice(0, overlap))) return snapshot + live.slice(overlap);
+export function joinStreamText(snapshot: string, live: string, shared: number): string | null {
+  let best: number | null = null;
+  let bestGap = Infinity;
+  for (let at = snapshot.length - shared; at >= 0; at -= 1) {
+    const rest = snapshot.length - at;
+    const gap = Math.abs(rest - live.length);
+    // Further back, the two would only end further apart.
+    if (rest > live.length && gap >= bestGap) break;
+    if (gap < bestGap && snapshot.startsWith(rest < live.length ? live.slice(0, rest) : live, at)) {
+      best = at;
+      bestGap = gap;
+    }
   }
-  return snapshot + live;
+  return best === null ? null : snapshot.slice(0, best) + live;
 }
 
 /** Streamed reply text as shown: TTS and chart markers taken out. */

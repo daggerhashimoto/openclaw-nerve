@@ -701,42 +701,87 @@ describe('ChatContext when coming back to a room mid-run', () => {
   describe('when the reply is streaming as the room opens', () => {
     const occurrences = (text: string, part: string) => text.split(part).length - 1;
 
+    // The base read goes out after the first append, so the gateway's snapshot holds it.
     it.each([
-      ['before the append', null, 'Looking through the logs and the disk'],
-      ['after the append', 'Looking through the logs and the disk', 'Looking through the logs and the disk'],
-      ['part way into the append', 'Looking through the logs and the', 'Looking through the logs and the disk'],
+      ['ending where the appends do', [' and the disk'], 'Looking through the logs and the disk', 'Looking through the logs and the disk', ' is full'],
       // The gateway's buffer is ahead of what it has sent: the next append carries the rest.
-      ['past the append', 'Looking through the logs and the disk is', 'Looking through the logs and the disk'],
-    ])('a bare append that lands before any read starts from the first word (snapshot taken %s)', async (_when, lateText, whole) => {
+      ['ahead of the appends', [' and the disk'], 'Looking through the logs and the disk is', 'Looking through the logs and the disk', ' is full'],
+      // An append went out while the read was out.
+      ['behind a later append', [' and the disk', ' is'], 'Looking through the logs and the disk', 'Looking through the logs and the disk is', ' full'],
+    ])('a bare append that lands before any read starts from the first word (snapshot %s)', async (_when, appends, snapshotText, whole, next) => {
       const t = await setup(LINUS);
       t.runGoing();
       t.hold.reads = true;
-      t.hold.late = lateText !== null;
+      t.hold.late = true;
       await t.goTo(MAIN);
       await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
 
-      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      appends.forEach((deltaText, i) => t.emit('chat', t.chatFrame({ state: 'delta', seq: 9 + i, deltaText })));
       await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
       // Only the end of a sentence is in: the thinking indicator stays up instead.
       await t.settle();
       expect(t.getChat().stream.html).toBe('');
       expect(t.getChat().processingStage).not.toBeNull();
 
-      if (lateText !== null) t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: lateText };
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: snapshotText };
       await t.releaseReads();
       await waitFor(() => expect(t.getChat().stream.html).toContain(whole));
       expect(occurrences(t.getChat().stream.html, 'and the')).toBe(1);
 
       // Later appends go on from the whole text.
-      t.emit('chat', t.chatFrame({ state: 'delta', seq: 10, deltaText: ' is full' }));
-      await waitFor(() => expect(t.getChat().stream.html).toContain(`${whole} is full`));
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 20, deltaText: next }));
+      await waitFor(() => expect(t.getChat().stream.html).toContain(`${whole}${next}`));
       expect(occurrences(t.getChat().stream.html, 'Looking')).toBe(1);
+    });
+
+    it('a bare append shows as it is when the snapshot does not hold it', async () => {
+      const t = await setup(LINUS);
+      t.runGoing();
+      t.hold.reads = true;
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
+
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await t.settle();
+      expect(t.getChat().stream.html).toBe('');
+      await t.releaseReads();
+
+      await waitFor(() => expect(t.getChat().stream.html).toContain('and the disk'));
+      expect(t.getChat().stream.html).not.toContain('Looking');
+    });
+
+    it('a base read still out from an earlier visit leaves the run of a later visit waiting for its own', async () => {
+      const t = await setup(LINUS);
+      t.runGoing();
+      t.hold.reads = true;
+      t.hold.late = true;
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await t.settle();
+      const firstVisit = t.held.length;
+
+      await t.goTo(LINUS);
+      await t.goTo(MAIN);
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 12, deltaText: ' is full' }));
+      await t.settle();
+      // The first visit's reads land now, its base read among them.
+      await act(async () => {
+        t.held.splice(0, firstVisit).forEach((answer) => answer());
+      });
+      await t.settle();
+      expect(t.getChat().stream.html).toBe('');
+
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: 'Looking through the logs and the disk is full' };
+      await t.releaseReads();
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs and the disk is full'));
     });
 
     it('a bare append under another id than the snapshot also starts from the first word, and its final takes the run down', async () => {
       const t = await setup(LINUS);
       t.runGoing();
       t.hold.reads = true;
+      t.hold.late = true;
       await t.goTo(MAIN);
       await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
 
@@ -744,6 +789,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
       t.emit('chat', clientRun({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
       await t.settle();
       expect(t.getChat().stream.html).toBe('');
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: 'Looking through the logs and the disk' };
       await t.releaseReads();
       await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs and the disk'));
 
@@ -786,12 +832,14 @@ describe('ChatContext when coming back to a room mid-run', () => {
       t.rooms[MAIN].trimLongReads = true;
       // Rows kept from the first visit show at once, so only the long read goes out for them.
       t.hold.reads = true;
+      t.hold.late = true;
       await t.goTo(MAIN);
       await waitFor(() => expect(t.held).toHaveLength(1));
 
       t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
       await waitFor(() => expect(t.held).toHaveLength(2));
       expect(t.getChat().stream.html).toBe('');
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: 'Looking through the logs and the disk' };
       // The long read lands first, its snapshot with no text; the short one brings it.
       await t.releaseReads();
 

@@ -1,6 +1,6 @@
 /** Tests for root workspace watcher discovery. */
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { broadcast } from '../routes/events.js';
 
 type WatchCallback = (eventType: string, filename: string | Buffer | null) => void;
@@ -139,6 +139,14 @@ describe('startFileWatcher', () => {
 });
 
 describe('workspace tree watcher', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   async function startTreeWatcher() {
     runtime.workspaceWatchRecursive = true;
     runtime.configPath = '/tmp/home/.openclaw/openclaw.json';
@@ -158,6 +166,7 @@ describe('workspace tree watcher', () => {
     for (const file of ['charts/q4.png', 'reports/summary.PDF', 'renders/demo.mp4', 'notes/standup.mp3']) {
       tree.callback('rename', file);
     }
+    vi.advanceTimersByTime(500);
 
     expect(vi.mocked(broadcast).mock.calls).toEqual([
       ['file.changed', { path: 'charts/q4.png', agentId: 'main' }],
@@ -184,8 +193,95 @@ describe('workspace tree watcher', () => {
     tree.callback('change', 'renders/demo.mp4');
     tree.callback('change', 'renders/demo.mp4');
     tree.callback('change', 'renders/other.mp4');
+    vi.advanceTimersByTime(500);
 
     expect(vi.mocked(broadcast).mock.calls.map(([, data]) => (data as { path: string }).path))
       .toEqual(['renders/demo.mp4', 'renders/other.mp4']);
+  });
+
+  it('announces a path after the last write of a quick burst, not only after the first', async () => {
+    const tree = await startTreeWatcher();
+
+    tree.callback('change', 'notes/plan.md');
+    vi.advanceTimersByTime(100);
+    tree.callback('change', 'notes/plan.md');
+    vi.advanceTimersByTime(100);
+    tree.callback('change', 'notes/plan.md');
+    expect(broadcast).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(300);
+    expect(vi.mocked(broadcast).mock.calls).toEqual([
+      ['file.changed', { path: 'notes/plan.md', agentId: 'main' }],
+    ]);
+
+    vi.advanceTimersByTime(5000);
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps announcing a file that is written to all the time', async () => {
+    const tree = await startTreeWatcher();
+
+    for (let i = 0; i < 20; i++) {
+      tree.callback('change', 'logs/progress.txt');
+      vi.advanceTimersByTime(100);
+    }
+
+    expect(vi.mocked(broadcast).mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('announces a later change to the same path as a new event', async () => {
+    const tree = await startTreeWatcher();
+
+    tree.callback('change', 'notes/plan.md');
+    vi.advanceTimersByTime(500);
+    tree.callback('change', 'notes/plan.md');
+    vi.advanceTimersByTime(500);
+
+    expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends nothing after the watcher is stopped', async () => {
+    const mod = await loadWatcherModule();
+    runtime.workspaceWatchRecursive = true;
+    runtime.existing = new Set(['/tmp/home/workspace']);
+    await mod.startFileWatcher();
+    const tree = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace');
+
+    tree?.callback('change', 'notes/plan.md');
+    mod.stopFileWatcher();
+    vi.advanceTimersByTime(1000);
+
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+});
+
+describe('memory watchers', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('announces a daily memory file after the last write of a burst', async () => {
+    runtime.existing = new Set(['/tmp/home/workspace', '/tmp/home/workspace/memory']);
+
+    const mod = await loadWatcherModule();
+    await mod.startFileWatcher();
+
+    const memoryDir = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace/memory');
+    if (!memoryDir) throw new Error('memory directory was not watched');
+
+    memoryDir.callback('change', '2026-12-02.md');
+    vi.advanceTimersByTime(200);
+    memoryDir.callback('change', '2026-12-02.md');
+    expect(broadcast).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(300);
+    expect(vi.mocked(broadcast).mock.calls).toEqual([
+      ['memory.changed', { source: 'file', file: '2026-12-02.md', agentId: 'main' }],
+      ['file.changed', { path: 'memory/2026-12-02.md', agentId: 'main' }],
+    ]);
   });
 });

@@ -6,7 +6,9 @@
  * - `memory.changed` — for backward compat (memory panel refresh)
  * - `file.changed` — for file browser (editor reload / AI lock)
  *
- * Per-source debouncing prevents duplicate events from a single save.
+ * Per-source debouncing prevents duplicate events from a single save. The
+ * event goes out at the end of the window, so a burst of writes to one path
+ * always ends with an event that follows the last write.
  * @module
  */
 
@@ -25,23 +27,26 @@ const memoryDirWatchers = new Map<string, FSWatcher>();
 const workspaceWatchers = new Map<string, FSWatcher>();
 
 // Per-source debounce to avoid multiple events for single save
-// (separate timers so MEMORY.md changes don't suppress daily file changes)
-const lastBroadcastBySource = new Map<string, number>();
+// (separate timers so MEMORY.md changes don't suppress daily file changes).
+// The first change of a burst starts a window; later changes inside it join
+// the same send, which goes out when the window ends. The window is not reset
+// by later changes, so a file appended to all the time still updates every
+// DEBOUNCE_MS instead of waiting for the writes to stop.
+const pendingBySource = new Map<string, NodeJS.Timeout>();
 const DEBOUNCE_MS = 500;
-const MAX_SOURCES = 500;
 const WORKSPACE_PREFIX = 'workspace-';
 
-function shouldBroadcast(source: string): boolean {
-  const now = Date.now();
-  const last = lastBroadcastBySource.get(source) ?? 0;
-  if (now - last < DEBOUNCE_MS) {
-    return false;
-  }
-  if (lastBroadcastBySource.size >= MAX_SOURCES) {
-    lastBroadcastBySource.clear();
-  }
-  lastBroadcastBySource.set(source, now);
-  return true;
+function broadcastSoon(source: string, send: () => void): void {
+  if (pendingBySource.has(source)) return;
+  pendingBySource.set(source, setTimeout(() => {
+    pendingBySource.delete(source);
+    send();
+  }, DEBOUNCE_MS));
+}
+
+function clearPendingBroadcasts(): void {
+  for (const timer of pendingBySource.values()) clearTimeout(timer);
+  pendingBySource.clear();
 }
 
 function getWatchFilename(filename: string | Buffer | null): string | null {
@@ -120,11 +125,11 @@ function watchWorkspaceMemoryFile(workspace: AgentWorkspace): void {
   try {
     const watcher = watch(workspace.memoryPath, (eventType) => {
       if (eventType !== 'change') return;
-      if (!shouldBroadcast(getScopedSourceKey(workspace.agentId, 'MEMORY.md'))) return;
-
-      console.log(`[file-watcher] ${workspace.agentId}: MEMORY.md changed`);
-      broadcastWorkspaceMemoryChanged(workspace.agentId, 'MEMORY.md');
-      broadcastWorkspaceFileChanged(workspace.agentId, 'MEMORY.md');
+      broadcastSoon(getScopedSourceKey(workspace.agentId, 'MEMORY.md'), () => {
+        console.log(`[file-watcher] ${workspace.agentId}: MEMORY.md changed`);
+        broadcastWorkspaceMemoryChanged(workspace.agentId, 'MEMORY.md');
+        broadcastWorkspaceFileChanged(workspace.agentId, 'MEMORY.md');
+      });
     });
 
     memoryWatchers.set(workspace.agentId, watcher);
@@ -141,11 +146,11 @@ function watchWorkspaceMemoryDir(workspace: AgentWorkspace): void {
     const watcher = watch(workspace.memoryDir, (_eventType, filename) => {
       const file = getWatchFilename(filename);
       if (!file?.endsWith('.md')) return;
-      if (!shouldBroadcast(getScopedSourceKey(workspace.agentId, `daily:${file}`))) return;
-
-      console.log(`[file-watcher] ${workspace.agentId}: ${file} changed`);
-      broadcastWorkspaceMemoryChanged(workspace.agentId, file);
-      broadcastWorkspaceFileChanged(workspace.agentId, `memory/${file}`);
+      broadcastSoon(getScopedSourceKey(workspace.agentId, `daily:${file}`), () => {
+        console.log(`[file-watcher] ${workspace.agentId}: ${file} changed`);
+        broadcastWorkspaceMemoryChanged(workspace.agentId, file);
+        broadcastWorkspaceFileChanged(workspace.agentId, `memory/${file}`);
+      });
     });
 
     memoryDirWatchers.set(workspace.agentId, watcher);
@@ -169,10 +174,10 @@ function watchWorkspaceTree(workspace: AgentWorkspace): void {
       if (segments.some(seg => seg && (isExcluded(seg) || seg.startsWith('.')))) return;
 
       if (normalized === 'MEMORY.md' || normalized.startsWith('memory/')) return;
-      if (!shouldBroadcast(getScopedSourceKey(workspace.agentId, `workspace:${normalized}`))) return;
-
-      console.log(`[file-watcher] ${workspace.agentId}: workspace ${normalized} changed`);
-      broadcastWorkspaceFileChanged(workspace.agentId, normalized);
+      broadcastSoon(getScopedSourceKey(workspace.agentId, `workspace:${normalized}`), () => {
+        console.log(`[file-watcher] ${workspace.agentId}: workspace ${normalized} changed`);
+        broadcastWorkspaceFileChanged(workspace.agentId, normalized);
+      });
     });
 
     workspaceWatchers.set(workspace.agentId, watcher);
@@ -267,6 +272,7 @@ export async function startFileWatcher(): Promise<void> {
  * Call this during graceful shutdown.
  */
 export function stopFileWatcher(): void {
+  clearPendingBroadcasts();
   closeWatchers(rootDirWatchers);
   closeWatchers(memoryWatchers);
   closeWatchers(memoryDirWatchers);

@@ -20,6 +20,7 @@ import { startFileWatcher, stopFileWatcher } from './lib/file-watcher.js';
 import { httpsListenerEnabled, startHttpsListener } from './lib/https-listener.js';
 import { getCallRequestStore } from './lib/call-requests.js';
 import { checkNativePushAtBoot } from './lib/native-push/index.js';
+import { resumeKanbanRuns } from './routes/kanban.js';
 
 // ── Startup banner + validation ──────────────────────────────────────
 
@@ -73,6 +74,11 @@ setupWebSocketProxy(httpServer as unknown as import('node:http').Server);
 
 // Non-blocking gateway health check
 probeGateway();
+
+// Pick up Kanban runs the previous server left going: their pollers lived in memory, so without
+// this a task that was running at the restart stays in In Progress for good. Not awaited, and it
+// never rejects.
+void resumeKanbanRuns();
 
 // ── HTTPS server (for secure context — microphone access, WSS proxy) ─
 

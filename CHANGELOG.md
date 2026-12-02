@@ -22,6 +22,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The wordmark reads `nerve` in lowercase IBM Plex Mono in every theme, the same lockup as nerve.zone and the docs. The face is self-hosted, so it no longer depends on Google Fonts (PR #444)
 
 ### Fixed
+- The installer's closing box shows the address the browser must use, the first `ALLOWED_ORIGINS` entry, so a Tailscale IP install connects instead of loading a page that never reaches the gateway
+- Rerunning `install.sh` on a Mac no longer reports local changes because of the installer's own `start.sh`, so non-interactive reruns no longer abort
+- A remote gateway named in `GATEWAY_URL` connects without a `WS_ALLOWED_HOSTS` entry, so `install.sh --gateway-url ... --skip-setup` gives a working chat
+- Ctrl+C in the installer's setup wizard stops the install. A wizard that fails no longer ends in "Nerve installed!": its reason shows and the installer says the gateway token was never verified
+- `install.sh --gateway-url` and `--gateway-token` reach the setup wizard, which tests and writes that gateway with that token instead of the local default
+- A send the Gateway refuses keeps its text and screenshots in the composer, with the reason, in the room it was sent from; anything typed meanwhile is kept after it
+- Sending while scrolled up follows your message to the end of the chat, and your own message no longer counts as unread
+- Several phone photos picked at once upload: each file goes in its own request, and one that is too large is named while the others stay attached
+- Pasting cells from Excel or Numbers, or a slide, pastes the text instead of a picture of it; files copied in Finder still attach
+- Coming back to a room while the agent writes shows the reply from its first word instead of from the middle of a sentence
+- An open subagent room that has finished is no longer read every 3 seconds for as long as it stays open
+- Chat search looks in every message the client holds, not only the 50 on screen, and Search older reads back for a reply that is not loaded yet
+- Edits and writes of files that contain a code fence keep their diff and file preview
+- After a footnote or anchor click, later replies with the same footnote or heading no longer pull the chat to it, and a reload opens at the newest message
+- A file deleted under an open tab shows as deleted, and saving that tab no longer brings the file back without asking
+- Renaming or moving an open file no longer locks its tab or reloads it over unsaved edits
+- The changed-on-disk notice belongs to its tab: it names the file, acts on that file only, stays until you choose, and comes back after switching agents
+- Open tabs and the open folders of the file tree catch up after the event stream reconnects, for example after a laptop wakes or Nerve restarts
+- Closing a tab with unsaved edits asks to Save, Discard or Cancel, and reloading the page asks too while any file has unsaved edits
+- An agent's change inside an expanded folder no longer empties its expanded subfolders, and a closed folder lists its contents fresh when it opens
+- New or regenerated images, PDFs, video and audio appear in the file tree, and an open viewer shows the new version
+- The Config tab follows SOUL.md and the other workspace files on disk, so Edit no longer starts from an old copy and Save no longer writes it over the agent's change
+- Clicking an idle agent's row asks about unsaved workspace edits based on the current state, not the state when the row last drew
+- On a phone, picking a session in the top bar's Sessions panel closes the panel
+- Escape closes Settings first when it is open over a top bar panel
+- A subagent from the spawn dialog that is stopped, times out or is interrupted no longer wakes its parent an hour later with a false "timed out" report
+- A failed first connect says why, and the automatic connect keeps trying until the gateway is back
+- Videos and large downloads stream over Nerve's own HTTPS port instead of loading whole into memory first
+- Hybrid dictation no longer waits indefinitely for the server after the browser's recognition restarted: it sends the browser text after 15 seconds
+- The sound switch is named "Sounds and spoken replies", since it also turns reading replies aloud on and off
+- A failed run in an agent's main chat shows on Attention as failing
+- "Since you looked" catches up after a night away with the tab left open
+- An inline reply that finished while the phone slept or the connection dropped shows the agent's answer instead of "No word from the agent for 90 seconds"
+- A question answered from the Attention board stays there with the agent's reply until dismissed, and a parked question comes back at its time however old it is
+- Abort on a task also stops the agent's session, instead of leaving it working with its result thrown away
+- Tasks that were running when Nerve restarted pick up their run again and finish, instead of staying In Progress for good
+- The Crons tab and its badge refresh while the tab is open
 - Escape closes the dialog, drawer, menu or picker in front of it. A global shortcut caught every Escape first, so none of them closed on it, and pressing Escape while an agent replied stopped the reply instead. Escape now stops a reply only from Chat, when nothing else used the key, and Escape out of input history keeps the draft
 - On Windows and Linux, Ctrl+C copies without stopping a streaming reply. Only Apple keyboards, where copy is Cmd+C, keep Ctrl+C as a stop key
 - An agent's question from last night, or from before 04:00, still waits on Attention in the morning. Questions were read only from chats active since 04:00, so they dropped off Waiting on you, and a question parked with Later never came back. Waiting on you now looks three days back; Today stays day-bound

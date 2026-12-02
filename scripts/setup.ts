@@ -23,6 +23,7 @@ import { checkPrerequisites, type PrereqResult } from './lib/prereq-check.js';
 import {
   isValidUrl,
   isValidPort,
+  chooseFreePort,
   testGatewayConnection,
   isValidOpenAIKey,
   isValidReplicateToken,
@@ -58,6 +59,7 @@ import {
 import { getTailscaleState, type TailscaleState } from './lib/tailscale.js';
 import { detectAgentDisplayNameDefault } from './lib/agent-name-default.js';
 import { printDeploymentGuides, shouldPrintDeploymentGuides } from './lib/deployment-guides.js';
+import { printNextSteps } from './lib/next-steps.js';
 import { installBundledSkills } from './lib/openclaw-skills.js';
 
 const PROJECT_ROOT = resolve(process.cwd());
@@ -271,7 +273,7 @@ async function main(): Promise<void> {
 
   // When invoked from install.sh, build is already done — skip misleading "next steps"
   if (!process.env.NERVE_INSTALLER) {
-    printNextSteps(config);
+    printNextSteps(config.PORT || DEFAULTS.PORT);
     printDeploymentGuides();
   }
 }
@@ -441,6 +443,21 @@ async function collectInteractive(
   });
 
   let port = existing.PORT || DEFAULTS.PORT;
+  if (accessMode !== 'custom') {
+    // Custom setup asks for the port itself; the other modes write the default without asking.
+    port = await chooseFreePort({
+      port,
+      existingPort: existing.PORT,
+      ask: async (takenPort) => {
+        warn(`Port ${takenPort} is already in use`);
+        return input({
+          theme: promptTheme,
+          message: 'HTTP port',
+          validate: (val) => (isValidPort(parseInt(val, 10)) ? true : 'Please enter a valid port (1–65535)'),
+        });
+      },
+    });
+  }
   config.PORT = port;
   let sslPort: string | undefined;
   let accessPlan = buildAccessPlan({ profile: 'local', port });
@@ -960,17 +977,6 @@ function printSummary(config: EnvConfig): void {
     console.log(`  \x1b[2m│\x1b[0m  Auth       ${authLabel.padEnd(28)}\x1b[2m│\x1b[0m`);
     console.log('  \x1b[2m└─────────────────────────────────────────┘\x1b[0m');
   }
-}
-
-function printNextSteps(config: EnvConfig): void {
-  const port = config.PORT || DEFAULTS.PORT;
-  console.log('');
-  console.log('  \x1b[1mNext steps:\x1b[0m');
-  console.log(`    Development:   \x1b[36mnpm run dev\x1b[0m && \x1b[36mnpm run dev:server\x1b[0m`);
-  console.log(`    Production:    \x1b[36mnpm run prod\x1b[0m`);
-  console.log('');
-  console.log(`  Open \x1b[36mhttp://localhost:${port}\x1b[0m in your browser.`);
-  console.log('');
 }
 
 // ── --check mode ─────────────────────────────────────────────────────

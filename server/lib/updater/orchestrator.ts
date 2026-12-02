@@ -77,7 +77,7 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     // stop now, before anything changes: otherwise the restart fails, the
     // rollback rebuilds the old version, and its restart fails the same way.
     // Checked only for a run that would change something; a dry run just warns.
-    const restartManager = options.noRestart ? null : detectServiceManager();
+    const restartManager = options.noRestart ? null : detectServiceManager(options.cwd);
     const manualRestart = restartManager?.manualRestartCommand() ?? null;
     if (manualRestart) {
       const pin = options.version ? ` --version ${options.version}` : '';
@@ -267,11 +267,7 @@ async function handleFailure(
   } else if (stage === 'restart' || stage === 'health') {
     if (serviceManager) {
       reporter.hint('Check service logs:');
-      reporter.cmd(
-        serviceManager.name === 'systemd'
-          ? 'journalctl -u nerve -n 50 --no-pager'
-          : 'log show --predicate \'processImagePath contains "nerve"\' --last 5m',
-      );
+      reporter.cmd(serviceManager.logsCommand(50));
     }
   }
 
@@ -293,7 +289,7 @@ async function handleManualRollback(
     reporter.ok('Lock acquired');
 
     reporter.stage('Rolling back', 2, 2);
-    const serviceManager = detectServiceManager();
+    const serviceManager = detectServiceManager(options.cwd);
     const result = await rollback(options.cwd, serviceManager, reporter);
 
     if (result.success) {

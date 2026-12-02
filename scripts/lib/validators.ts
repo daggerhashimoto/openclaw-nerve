@@ -32,6 +32,26 @@ export async function isPortAvailable(port: number, host: string = '127.0.0.1'):
   });
 }
 
+/**
+ * The port setup writes into .env: `port` when nothing listens on it, otherwise
+ * the first port `ask` returns that nothing listens on. A port already in the
+ * .env is kept unchecked, because a running Nerve holds it.
+ */
+export async function chooseFreePort(opts: {
+  port: string;
+  existingPort?: string;
+  ask: (takenPort: string) => Promise<string>;
+  isAvailable?: (port: number) => Promise<boolean>;
+}): Promise<string> {
+  const isAvailable = opts.isAvailable ?? isPortAvailable;
+  let port = opts.port;
+  if (port === opts.existingPort) return port;
+  while (!(await isAvailable(Number(port)))) {
+    port = await opts.ask(port);
+  }
+  return port;
+}
+
 /** Test if the OpenClaw gateway is reachable and, when provided, the token is actually accepted. */
 export async function testGatewayConnection(url: string, token?: string): Promise<{ ok: boolean; message: string }> {
   try {

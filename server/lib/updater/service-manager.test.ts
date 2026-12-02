@@ -6,6 +6,7 @@ vi.mock('node:child_process', () => ({ execSync: mocks.execSync }));
 
 const { detectServiceManager } = await import('./service-manager.js');
 
+const INSTALL_DIR = '/Users/me/nerve';
 const LIST_SYSTEM = 'systemctl list-units --type=service --all --no-legend';
 const LIST_USER = 'systemctl --user list-units --type=service --all --no-legend';
 const SUDO_CHECK = 'sudo -n -l systemctl restart nerve.service';
@@ -48,7 +49,7 @@ describe('systemd service manager', () => {
 
     it('restarts through sudo -n, so it never waits on a password prompt', async () => {
       fakeSystemd('system', { sudo: true });
-      const manager = detectServiceManager();
+      const manager = detectServiceManager(INSTALL_DIR);
 
       await manager?.restart();
 
@@ -58,14 +59,14 @@ describe('systemd service manager', () => {
     it('needs no manual restart when sudo runs the restart without a password', () => {
       fakeSystemd('system', { sudo: true });
 
-      expect(detectServiceManager()?.manualRestartCommand()).toBeNull();
+      expect(detectServiceManager(INSTALL_DIR)?.manualRestartCommand()).toBeNull();
       expect(commandsRun()).toContain(SUDO_CHECK);
     });
 
     it('hands out the sudo restart command when sudo would ask for a password', () => {
       fakeSystemd('system', { sudo: false });
 
-      expect(detectServiceManager()?.manualRestartCommand()).toBe('sudo systemctl restart nerve.service');
+      expect(detectServiceManager(INSTALL_DIR)?.manualRestartCommand()).toBe('sudo systemctl restart nerve.service');
     });
   });
 
@@ -76,7 +77,7 @@ describe('systemd service manager', () => {
 
     it('restarts a system unit with plain systemctl and never asks sudo', async () => {
       fakeSystemd('system');
-      const manager = detectServiceManager();
+      const manager = detectServiceManager(INSTALL_DIR);
 
       expect(manager?.manualRestartCommand()).toBeNull();
       await manager?.restart();
@@ -89,12 +90,83 @@ describe('systemd service manager', () => {
   it('restarts a user unit with systemctl --user and never asks sudo', async () => {
     vi.spyOn(process, 'getuid').mockReturnValue(1000);
     fakeSystemd('user');
-    const manager = detectServiceManager();
+    const manager = detectServiceManager(INSTALL_DIR);
 
     expect(manager?.manualRestartCommand()).toBeNull();
     await manager?.restart();
 
     expect(commandsRun().at(-1)).toBe('systemctl --user restart nerve.service');
     expect(commandsRun().some((cmd) => cmd.startsWith('sudo'))).toBe(false);
+  });
+});
+
+describe('systemd logs', () => {
+  beforeEach(() => {
+    mocks.execSync.mockReset();
+    vi.spyOn(process, 'getuid').mockReturnValue(1000);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('are the journal of the unit, with --user for a user unit', () => {
+    fakeSystemd('system');
+    expect(detectServiceManager(INSTALL_DIR)?.logsCommand(50)).toBe('journalctl -u nerve.service -n 50 --no-pager');
+
+    fakeSystemd('user');
+    expect(detectServiceManager(INSTALL_DIR)?.logsCommand(50)).toBe('journalctl --user -u nerve.service -n 50 --no-pager');
+  });
+});
+
+describe('launchd service manager', () => {
+  const LOG_TAIL = "tail -n 20 '/Users/me/nerve/nerve.log'";
+
+  function fakeLaunchd() {
+    mocks.execSync.mockImplementation((cmd: string) => {
+      if (cmd === 'systemctl --version') throw new Error('systemctl: command not found');
+      if (cmd === 'launchctl list') return Buffer.from('PID\tStatus\tLabel\n4242\t0\tcom.nerve.server\n');
+      if (cmd === LOG_TAIL) return Buffer.from('Nerve started on :3080\n');
+      return Buffer.from('');
+    });
+  }
+
+  beforeEach(() => {
+    mocks.execSync.mockReset();
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('reads the log the installer sends Nerve output to, not the unified log', async () => {
+    fakeLaunchd();
+    const manager = detectServiceManager(INSTALL_DIR);
+
+    expect(manager?.name).toBe('launchd');
+    await expect(manager?.getLogs(20)).resolves.toBe('Nerve started on :3080\n');
+    expect(commandsRun().some((cmd) => cmd.includes('log show'))).toBe(false);
+  });
+
+  it('is not detected off macOS, so the platform mock above is what makes it appear', () => {
+    fakeLaunchd();
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+
+    expect(detectServiceManager(INSTALL_DIR)).toBeNull();
+  });
+
+  it('hints at tailing nerve.log in the install directory', () => {
+    fakeLaunchd();
+
+    expect(detectServiceManager(INSTALL_DIR)?.logsCommand(50)).toBe("tail -n 50 '/Users/me/nerve/nerve.log'");
+  });
+
+  it('quotes an install directory that holds a space or a quote', () => {
+    fakeLaunchd();
+
+    expect(detectServiceManager("/Users/me/it's nerve")?.logsCommand(50)).toBe(
+      "tail -n 50 '/Users/me/it'\\''s nerve/nerve.log'",
+    );
   });
 });

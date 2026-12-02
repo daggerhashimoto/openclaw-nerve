@@ -81,6 +81,8 @@ export interface ServiceManager {
   manualRestartCommand(): string | null;
   isActive(): Promise<boolean>;
   getLogs(lines: number): Promise<string>;
+  /** The shell command that prints the service's last log lines, for the failure hints. */
+  logsCommand(lines: number): string;
 }
 
 // ── Update result ────────────────────────────────────────────────────

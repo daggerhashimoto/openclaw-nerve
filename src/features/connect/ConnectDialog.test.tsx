@@ -158,4 +158,28 @@ describe('ConnectDialog', () => {
 
     expect(onConnect).toHaveBeenCalledWith('ws://custom.example/ws', 'custom-token');
   });
+
+  it('tells its owner when the operator edits the URL or the token', () => {
+    const onEdit = vi.fn();
+    render(
+      <ConnectDialog
+        open
+        onConnect={vi.fn(async () => {})}
+        onEdit={onEdit}
+        error=""
+        defaultUrl="ws://custom.example/ws"
+        defaultToken=""
+        officialUrl="ws://official.example/ws"
+        serverSideAuth
+      />,
+    );
+
+    expect(onEdit).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('WebSocket endpoint'), { target: { value: 'ws://other.example/ws' } });
+    expect(onEdit).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText('Gateway token'), { target: { value: 'typed' } });
+    expect(onEdit).toHaveBeenCalledTimes(2);
+  });
 });

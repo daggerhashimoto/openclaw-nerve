@@ -33,6 +33,14 @@ const CONNECT_TIMEOUT_MS = 10000;
 const RPC_TIMEOUT_MS = 30000;
 const INSTANCE_ID_STORAGE_KEY = 'oc-webchat-instance-id';
 
+/** How long to wait before reconnect attempt `attempt` (1 is the first): exponential backoff with jitter, capped. */
+export function reconnectDelayMs(attempt: number): number {
+  return Math.min(
+    RECONNECT_BASE_DELAY * Math.pow(1.5, attempt - 1) + Math.random() * 500,
+    RECONNECT_MAX_DELAY,
+  );
+}
+
 function generateInstanceId(): string {
   return crypto.randomUUID ? crypto.randomUUID() : `inst-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -291,7 +299,7 @@ export function useWebSocket(): UseWebSocketReturn {
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         // Stale connection: a newer doConnect has already superseded this one.
         // Guard BEFORE touching shared refs - otherwise a late close from the
         // previous socket clobbers the current attempt's timeout and pending
@@ -302,6 +310,13 @@ export function useWebSocket(): UseWebSocketReturn {
         rejectPending(new Error('WebSocket disconnected'));
 
         if (connectRejectRef.current) {
+          // The connect never completed. A reconnect stays quiet, but a first connect
+          // that closes without an error event (the proxy ends a refused gateway or a
+          // blocked target with a clean close) must still say why, or the connect form
+          // shows an empty error area.
+          if (!isReconnect) {
+            setConnectError(prev => prev || ev.reason || `Gateway unreachable at ${url}`);
+          }
           settleConnectFailure(new Error('WebSocket disconnected before connect completed'));
         }
 
@@ -315,11 +330,7 @@ export function useWebSocket(): UseWebSocketReturn {
         const attempt = ++reconnectAttemptRef.current;
         setReconnectAttempt(attempt);
 
-        // Exponential backoff with jitter
-        const delay = Math.min(
-          RECONNECT_BASE_DELAY * Math.pow(1.5, attempt - 1) + Math.random() * 500,
-          RECONNECT_MAX_DELAY
-        );
+        const delay = reconnectDelayMs(attempt);
 
         console.debug(`[WS] Reconnecting in ${Math.round(delay)}ms (attempt ${attempt})`);
         setConnectionState('reconnecting');

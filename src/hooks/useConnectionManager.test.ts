@@ -186,4 +186,180 @@ describe('useConnectionManager', () => {
     expect(result.current.editableUrl).toBe('ws://127.0.0.1:18789/ws');
     expect(result.current.editableToken).toBe('');
   });
+
+  describe('when the gateway is not up yet', () => {
+    const OFFICIAL = 'ws://127.0.0.1:18789/ws';
+
+    function serveDefaults(serverSideAuth = true) {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ wsUrl: OFFICIAL, token: null, serverSideAuth }),
+      });
+    }
+
+    /** Let the defaults fetch and the attempt it starts settle, then move the clock. */
+    async function advance(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // No jitter, so the backoff is 1000, 1500, 2250 ms, the same as a reconnect.
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      connectMock.mockReset();
+    });
+
+    it('retries the automatic connect on the reconnect backoff until it connects', async () => {
+      serveDefaults();
+      connectMock
+        .mockRejectedValueOnce(new Error('down'))
+        .mockRejectedValueOnce(new Error('down'))
+        .mockRejectedValueOnce(new Error('down'));
+
+      const mod = await import('./useConnectionManager');
+      const { result } = renderHook(() => mod.useConnectionManager());
+
+      await advance(0);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+      expect(result.current.dialogOpen).toBe(true);
+
+      await advance(999);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+      await advance(1);
+      expect(connectMock).toHaveBeenCalledTimes(2);
+
+      await advance(1500);
+      expect(connectMock).toHaveBeenCalledTimes(3);
+
+      // The fourth attempt gets through: the form closes and the retrying ends.
+      await advance(2250);
+      expect(connectMock).toHaveBeenCalledTimes(4);
+      expect(connectMock).toHaveBeenLastCalledWith(OFFICIAL, '');
+      expect(result.current.dialogOpen).toBe(false);
+
+      await advance(120_000);
+      expect(connectMock).toHaveBeenCalledTimes(4);
+    });
+
+    it('stops retrying once the operator connects by hand', async () => {
+      serveDefaults();
+      connectMock.mockRejectedValue(new Error('down'));
+
+      const mod = await import('./useConnectionManager');
+      const { result } = renderHook(() => mod.useConnectionManager());
+
+      await advance(0);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await result.current.handleConnect('ws://other.host:18789', 'typed-token').catch(() => {});
+      });
+      expect(connectMock).toHaveBeenCalledTimes(2);
+
+      // Neither the automatic connect nor the manual one is tried again.
+      await advance(300_000);
+      expect(connectMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops retrying once the operator edits the URL or token', async () => {
+      serveDefaults();
+      connectMock.mockRejectedValue(new Error('down'));
+
+      const mod = await import('./useConnectionManager');
+      const { result } = renderHook(() => mod.useConnectionManager());
+
+      await advance(0);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        result.current.cancelAutoConnect();
+      });
+
+      await advance(300_000);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not let an attempt already in flight schedule another after the operator takes over', async () => {
+      serveDefaults();
+      let failAttempt: (e: Error) => void = () => {};
+      connectMock.mockImplementationOnce(() => new Promise<void>((_, reject) => { failAttempt = reject; }));
+
+      const mod = await import('./useConnectionManager');
+      const { result } = renderHook(() => mod.useConnectionManager());
+
+      await advance(0);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        result.current.cancelAutoConnect();
+      });
+      failAttempt(new Error('Connection timed out'));
+
+      await advance(300_000);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops retrying when the page goes away', async () => {
+      serveDefaults();
+      connectMock.mockRejectedValue(new Error('down'));
+
+      const mod = await import('./useConnectionManager');
+      const { unmount } = renderHook(() => mod.useConnectionManager());
+
+      await advance(0);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+
+      unmount();
+
+      await advance(300_000);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops retrying once the operator reconnects from the status bar', async () => {
+      serveDefaults();
+      connectMock.mockRejectedValue(new Error('down'));
+
+      const mod = await import('./useConnectionManager');
+      const { result } = renderHook(() => mod.useConnectionManager());
+
+      await advance(0);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        const pending = result.current.handleReconnect();
+        await vi.advanceTimersByTimeAsync(100);
+        await pending;
+      });
+      expect(connectMock).toHaveBeenCalledTimes(2);
+
+      await advance(300_000);
+      expect(connectMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('never retries a manual connect to a URL the operator typed', async () => {
+      // No server-side auth, so nothing connects on its own.
+      serveDefaults(false);
+      connectMock.mockRejectedValue(new Error('down'));
+
+      const mod = await import('./useConnectionManager');
+      const { result } = renderHook(() => mod.useConnectionManager());
+
+      await advance(0);
+      expect(connectMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await result.current.handleConnect('ws://typed.host:18789', 'typed-token').catch(() => {});
+      });
+      expect(connectMock).toHaveBeenCalledTimes(1);
+
+      await advance(300_000);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+    });
+  });
 });

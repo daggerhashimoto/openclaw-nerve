@@ -159,8 +159,8 @@ The workspace scope follows the owning top-level agent:
 
 | Hook | Purpose |
 |------|---------|
-| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter |
-| `useConnectionManager` | Auto-connect, official gateway URL resolution from `/api/connect-defaults`, `serverSideAuth` gating, saved credentials |
+| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter; a first connect that closes without completing sets the close reason, or `Gateway unreachable at <url>`, as the connect error |
+| `useConnectionManager` | Auto-connect (retried on the reconnect backoff while the connect form is up, until the operator connects, edits the form or leaves), official gateway URL resolution from `/api/connect-defaults`, `serverSideAuth` gating, saved credentials |
 | `useChatMessages`, `useChatStreaming`, `useChatRecovery`, `useChatTTS` | The four parts of `ChatContext` |
 | `useDashboardData` | Memories and token usage over REST, refreshed by SSE events |
 | `useServerEvents` | SSE client for `/api/events` |

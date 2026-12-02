@@ -42,6 +42,7 @@ export function KanbanPanel({
     tasksByStatus,
     statusCounts,
     boardColumns,
+    boardConfig,
     executeTask,
     approveTask,
     rejectTask,
@@ -151,6 +152,12 @@ export function KanbanPanel({
     [abortTask, keepSelected],
   );
 
+  /* ── Clear the search and priority filters (the header's search box follows) ── */
+  const filtersActive = Boolean(filters.q || filters.priority.length > 0 || filters.assignee || filters.labels.length > 0);
+  const handleClearFilters = useCallback(() => {
+    setFilters({ q: '', priority: [], assignee: '', labels: [] });
+  }, [setFilters]);
+
   /* ── Delete handler ── */
   const handleDelete = useCallback(async (id: string) => {
     await deleteTask(id);
@@ -185,9 +192,12 @@ export function KanbanPanel({
           error={error}
           onRetry={() => fetchTasks()}
           hasAnyTasks={tasks.length > 0}
+          filtersActive={filtersActive}
+          onClearFilters={handleClearFilters}
           onCreateTask={openCreateDialog}
           reorderTask={reorderTask}
           boardColumns={boardColumns}
+          columns={boardConfig?.columns}
         />
       </div>
 
@@ -201,6 +211,7 @@ export function KanbanPanel({
       {/* Task Detail Drawer */}
       <TaskDetailDrawer
         task={drawerTask}
+        columns={boardConfig?.columns}
         onClose={handleCloseDrawer}
         onUpdate={handleUpdate}
         onDelete={handleDelete}

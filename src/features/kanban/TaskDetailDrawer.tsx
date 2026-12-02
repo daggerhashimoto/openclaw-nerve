@@ -10,12 +10,12 @@ import { useAgentHues } from '@/lib/agentColors';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { COLUMN_LABELS, type KanbanTask, type TaskStatus, type TaskPriority } from './types';
-import type { UpdateTaskPayload, VersionConflictError } from './hooks/useKanban';
+import type { BoardColumnConfig, UpdateTaskPayload, VersionConflictError } from './hooks/useKanban';
 import { AssigneeCombobox } from './components/AssigneeCombobox';
 import { buildAssigneeOptionsForEdit } from './lib/assigneeOptions';
 import {
   RUN_WORD, RUN_WORD_CLASS, assigneeAgentId, columnTitle, getTaskPriorityLabel, getTaskPriority, getTaskRunStatus,
-  getTaskStatus, runPaneState, taskPaneState,
+  runPaneState, taskPaneState,
 } from './tone';
 
 const MarkdownRenderer = lazy(() =>
@@ -60,6 +60,8 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 
 interface TaskDetailDrawerProps {
   task: KanbanTask | null;
+  /** The board's columns from its config: the Status choices and the titles they carry. */
+  columns?: BoardColumnConfig[];
   onClose: () => void;
   onUpdate: (id: string, payload: UpdateTaskPayload) => Promise<KanbanTask>;
   onDelete: (id: string) => Promise<void>;
@@ -75,7 +77,7 @@ interface TaskDetailDrawerProps {
  * glass), the body is a flat form with the description as an operator window, then the
  * details, the run and the result in sections; the footer holds the workflow actions.
  */
-export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
+export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, onExecute, onApprove, onReject, onAbort }: TaskDetailDrawerProps) {
   const { sessions, agentName } = useSessionContext();
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
@@ -107,7 +109,7 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
     if (!opened && dirtyRef.current) return;
     setEditTitle(task.title);
     setEditDescription(task.description || '');
-    setEditStatus(getTaskStatus(task.status));
+    setEditStatus(task.status);
     setEditPriority(getTaskPriority(task.priority));
     setEditLabels(task.labels.join(', '));
     setEditAssignee(task.assignee || '');
@@ -155,7 +157,8 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
       const saved = await onUpdate(task.id, {
         title: editTitle.trim(),
         description: editDescription.trim() || null,
-        status: editStatus,
+        // Only a move sends the status, so saving an edit never relocates the task
+        ...(editStatus !== task.status ? { status: editStatus } : {}),
         priority: editPriority,
         labels,
         assignee: editAssignee.trim() || null,
@@ -171,7 +174,7 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
           // Refresh drawer fields with latest server state so user can retry
           setEditTitle(latest.title);
           setEditDescription(latest.description || '');
-          setEditStatus(getTaskStatus(latest.status));
+          setEditStatus(latest.status);
           setEditPriority(getTaskPriority(latest.priority));
           setEditLabels(latest.labels.join(', '));
           setEditAssignee(latest.assignee || '');
@@ -275,6 +278,15 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
   }, [task?.id]);
 
   const isOpen = task !== null;
+  const titleFor = useCallback((key: string) => columns?.find(c => c.key === key)?.title, [columns]);
+  /* Status choices: the board's columns, hidden ones too; the task's own column always stays one */
+  const statusOptions = useMemo(() => {
+    const options = columns?.length
+      ? columns.map(c => ({ key: c.key, title: c.title }))
+      : Object.entries(COLUMN_LABELS).map(([key, title]) => ({ key, title }));
+    if (task && !options.some(o => o.key === task.status)) options.push({ key: task.status, title: columnTitle(task.status) });
+    return options;
+  }, [columns, task]);
   const assigneeOptions = useMemo(
     () => buildAssigneeOptionsForEdit(sessions, task?.assignee ?? null, agentName),
     [agentName, sessions, task?.assignee],
@@ -316,7 +328,7 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
             <div className="flex min-h-[2.933rem] shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
               <Pane state={paneState} hue={hue} label={paneStateLabel(paneState)} />
               <span className="min-w-0 flex-1 truncate text-[0.867rem] text-foreground">
-                {columnTitle(task.status)}
+                {columnTitle(task.status, titleFor(task.status))}
                 <span className="text-muted-foreground"> · {getTaskPriorityLabel(editPriority)} priority</span>
               </span>
               <button
@@ -394,8 +406,8 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
                       onChange={e => { setEditStatus(e.target.value as TaskStatus); markDirty(); }}
                       className={selectClass}
                     >
-                      {Object.entries(COLUMN_LABELS).map(([val, label]) => (
-                        <option key={val} value={val}>{columnTitle(val, label)}</option>
+                      {statusOptions.map(({ key, title }) => (
+                        <option key={key} value={key}>{columnTitle(key, title)}</option>
                       ))}
                     </select>
                   </div>

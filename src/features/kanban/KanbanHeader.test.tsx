@@ -70,6 +70,15 @@ function createRecordingNavigator() {
 }
 
 describe('KanbanHeader', () => {
+  it('empties the search box when the board clears the search', () => {
+    const { rerender } = renderHeader({ filters: { q: 'invoice', priority: [], assignee: '', labels: [] } });
+    expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toHaveValue('invoice');
+
+    rerender(<KanbanHeader {...headerProps()} />);
+
+    expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toHaveValue('');
+  });
+
   it('keeps the proposal inbox closed until asked', () => {
     renderHeader();
 

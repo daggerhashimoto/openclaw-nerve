@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { useAgentHues } from '@/lib/agentColors';
 import type { KanbanTask, TaskStatus } from './types';
 import { COLUMNS } from './types';
+import type { BoardColumnConfig } from './hooks/useKanban';
 import { KanbanColumn } from './KanbanColumn';
 import { KanbanCard } from './KanbanCard';
 import { useKanbanDragDrop } from './hooks/useKanbanDragDrop';
@@ -16,10 +17,15 @@ interface KanbanBoardProps {
   error: string | null;
   onRetry: () => void;
   hasAnyTasks: boolean;
+  /** A search or filter is narrowing the board: no tasks then does not mean an empty board. */
+  filtersActive: boolean;
+  onClearFilters: () => void;
   onCreateTask: () => void;
   reorderTask: (id: string, version: number, targetStatus: TaskStatus, targetIndex: number) => Promise<KanbanTask>;
   /** Visible columns in display order, derived from board config. Falls back to COLUMNS. */
   boardColumns?: TaskStatus[];
+  /** Board config columns: each lane carries the title set there. */
+  columns?: BoardColumnConfig[];
 }
 
 const NO_IDS: readonly string[] = [];
@@ -47,11 +53,15 @@ export const KanbanBoard = memo(function KanbanBoard({
   error,
   onRetry,
   hasAnyTasks,
+  filtersActive,
+  onClearFilters,
   onCreateTask,
   reorderTask,
   boardColumns: boardColumnsProp,
+  columns,
 }: KanbanBoardProps) {
   const activeColumns = boardColumnsProp ?? COLUMNS;
+  const titleFor = useCallback((key: string) => columns?.find(c => c.key === key)?.title, [columns]);
 
   /* Build flat task list from the tasksByStatus prop */
   const propTasks = useMemo(() => {
@@ -166,6 +176,23 @@ export const KanbanBoard = memo(function KanbanBoard({
     );
   }
 
+  /* Nothing matches the search or filter: say so, with the way back */
+  if (!hasAnyTasks && filtersActive) {
+    return (
+      <div className="flex flex-1 items-center justify-center px-4">
+        <div className="max-w-[420px] select-none text-center">
+          <h3 className="mb-1 text-[1.067rem] font-semibold text-foreground">No tasks match</h3>
+          <p className="mb-4 text-[0.867rem] text-muted-foreground">
+            Nothing fits the search or priority you set.
+          </p>
+          <Button size="sm" variant="outline" onClick={onClearFilters}>
+            Clear filters
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   /* Empty board */
   if (!hasAnyTasks) {
     return (
@@ -199,6 +226,7 @@ export const KanbanBoard = memo(function KanbanBoard({
             <KanbanColumn
               key={status}
               status={status}
+              label={titleFor(status)}
               tasks={localTasksByStatus(status)}
               onCardClick={onCardClick}
               hueFor={hueForTask}

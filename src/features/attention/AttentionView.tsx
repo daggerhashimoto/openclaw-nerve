@@ -395,10 +395,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     signal: `${currentEpoch}|${refreshSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
   });
   // Replies sent from items, as [session key, send id]: read as one string, so the board rebuilds
-  // when one is sent or dismissed, not on every word of it.
+  // when one is sent or dismissed, not on every word of it. A reply that failed answered nothing:
+  // its question waits again, with the error under it.
   const itemSendsId = useSyncExternalStore(replyStore.subscribe, () => JSON.stringify(replyStore.keys().flatMap((key) => {
     const reply = replyStore.get(key);
-    return reply?.origin === 'item' ? [[key, reply.id]] : [];
+    return reply?.origin === 'item' && reply.status !== 'error' ? [[key, reply.id]] : [];
   })));
   const itemSends = useMemo(() => JSON.parse(itemSendsId) as Array<[string, string]>, [itemSendsId]);
   const [answering, setAnswering] = useState<ReadonlyMap<string, AnsweredAsk>>(() => new Map());
@@ -688,7 +689,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   /** Brings a parked item back by its board key; Later keeps it under its own key. */
   const bringBack = (key: string) => {
     const parked = board.later.find((entry) => entry.item.key === key);
-    laterList.bringBack(parked?.entry.key ?? key);
+    // Its entry wakes at the click; the board's clock moves there too, or it would hold the item
+    // in Later until the next tick.
+    setTick(laterList.bringBack(parked?.entry.key ?? key));
     focusRequest.current = { key, fallback: ['attention-decide', 'attention-headline'] };
     if (parked) announce(`‘${parked.item.title}’ is back.`);
   };

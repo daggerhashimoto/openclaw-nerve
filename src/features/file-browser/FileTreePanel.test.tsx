@@ -1721,9 +1721,12 @@ describe('FileTreePanel', () => {
       });
 
       const onPathChangeStart = vi.fn();
+      // What the open-files state had been told by the moment the move request reached the server.
+      let toldWhenMoveWasSent: unknown[][] | null = null;
       const mockFetch = vi.mocked(global.fetch);
       mockFetch.mockImplementation(async (input) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url === '/api/files/move') toldWhenMoveWasSent = onPathChangeStart.mock.calls.map((call) => [...call]);
         return {
           ok: true,
           json: async () => (url === '/api/files/move'
@@ -1750,6 +1753,7 @@ describe('FileTreePanel', () => {
       fireEvent.drop(screen.getByTitle('src'), { dataTransfer });
 
       await waitFor(() => expect(mockOnRemapOpenPaths).toHaveBeenCalledWith('README.md', 'src/README.md', 'main'));
+      expect(toldWhenMoveWasSent).toEqual([['README.md', 'main']]);
       expect(onPathChangeStart).toHaveBeenCalledTimes(1);
       expect(onPathChangeStart).toHaveBeenCalledWith('README.md', 'main');
     });

@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GatewayEvent } from '@/types';
+import { claudeCliTranscript, embeddedTranscript } from '@/test/fixtures/historyTranscripts';
+import type { ChatMessage, GatewayEvent } from '@/types';
 import {
   REPLY_TIMEOUT_MS,
   STOPPED_MESSAGE,
@@ -14,12 +15,21 @@ import {
 const MAIN = 'agent:main:main';
 const OTHER = 'agent:forge:subagent:fix';
 
-function fakeGateway(ack: (params: Record<string, unknown>) => Promise<unknown> = async (params) => ({
-  runId: params.idempotencyKey,
-  status: 'started',
-})) {
+/** What `chat.history` answers: the entries, and whether the gateway has a run going on the session. */
+function historyOf(messages: ChatMessage[], active?: boolean) {
+  return { messages, ...(active === undefined ? {} : { sessionInfo: { hasActiveRun: active } }) };
+}
+
+function fakeGateway(
+  ack: (params: Record<string, unknown>) => Promise<unknown> = async (params) => ({
+    runId: params.idempotencyKey,
+    status: 'started',
+  }),
+  history: () => Promise<unknown> = async () => historyOf([]),
+) {
   const handlers = new Set<(event: GatewayEvent) => void>();
   const rpc = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (method === 'chat.history') return history();
     if (method !== 'chat.send') throw new Error(`unexpected ${method}`);
     return ack(params);
   });
@@ -44,11 +54,29 @@ async function sendAndAck(store: InlineReplies, sessionKey: string, text: string
   });
 }
 
+/** The ack of a gateway that names the run as its transcript does (the fixtures' runs are `r1`, `r2`, ... and `run-1`, ...). */
+function ackRun(runId: string, status = 'started') {
+  return async () => ({ runId, status });
+}
+
+/** The next send carries this key, so the prompt the fixtures record under `<key>:user` is the one just sent. */
+function sendsWithKey(key: string) {
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(key as ReturnType<typeof crypto.randomUUID>);
+}
+
+/** Lets the clock run for `ms`, and what it starts (a history read) finish. */
+async function runClock(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -189,12 +217,13 @@ describe('createInlineReplies', () => {
     await sendAndAck(store, MAIN, 'Run the audit');
     const runId = runIdOf(gateway.rpc);
 
-    act(() => { vi.advanceTimersByTime(REPLY_TIMEOUT_MS - 1_000); });
+    await runClock(REPLY_TIMEOUT_MS - 1_000);
     gateway.emit('agent', { sessionKey: MAIN, runId, stream: 'tool', data: { phase: 'start', name: 'exec', toolCallId: 't1' } });
-    act(() => { vi.advanceTimersByTime(REPLY_TIMEOUT_MS - 1_000); });
+    await runClock(REPLY_TIMEOUT_MS - 1_000);
     expect(store.get(MAIN)?.status).toBe('working');
 
-    act(() => { vi.advanceTimersByTime(1_000); });
+    // History, read when the clock runs out, holds no reply
+    await runClock(1_000);
     expect(store.get(MAIN)).toMatchObject({ status: 'error', error: TIMEOUT_MESSAGE });
     expect(store.isBusy(MAIN)).toBe(false);
   });
@@ -252,6 +281,202 @@ describe('createInlineReplies', () => {
   });
 });
 
+/**
+ * A reply that finishes while the connection is down leaves no frame to see: the gateway does not
+ * send again what a connection missed, so the reply is found in history. The prompts of the
+ * transcripts are recorded under `s1`, `s2`, ... with runs `r1`, `r2`, ... (embedded agent), and under
+ * `k1`, `k2`, ... with runs `run-1`, `run-2`, ... (Claude CLI).
+ */
+describe('a reply that finishes while the connection is down', () => {
+  const ASKED = 'Thanks. Is the build green?';
+  const REPLY = 'Yes, the build is green.';
+
+  it('shows the reply when the connection is back, though the clock ran out while it was down', async () => {
+    // The overdue clock fires as the phone wakes, before the socket is up again: nothing can be read yet
+    let history: () => Promise<unknown> = async () => { throw new Error('Not connected'); };
+    const gateway = fakeGateway(ackRun('r2'), () => history());
+    const store = createInlineReplies(gateway);
+    sendsWithKey('s2');
+    await sendAndAck(store, MAIN, ASKED);
+    gateway.emit('chat', { sessionKey: MAIN, runId: 's2', state: 'delta', seq: 1, deltaText: 'Let me look' });
+
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)).toMatchObject({ status: 'working', text: 'Let me look', error: null });
+    expect(store.isBusy(MAIN)).toBe(true);
+
+    // Still down a minute and a half later
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)).toMatchObject({ status: 'working', error: null });
+
+    // The transcript goes on after the reply (a heartbeat, a cron result): they are not the reply
+    history = async () => historyOf(embeddedTranscript(), false);
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: REPLY, error: null });
+    expect(store.get(MAIN)?.endedAt).toBeDefined();
+    expect(store.isBusy(MAIN)).toBe(false);
+    expect(gateway.handlers.size).toBe(0);
+  });
+
+  it('reads history when the clock runs out with the connection up, and a reply there ends the run as done', async () => {
+    const gateway = fakeGateway(ackRun('r2'), async () => historyOf(embeddedTranscript(), false));
+    const store = createInlineReplies(gateway);
+    sendsWithKey('s2');
+    await sendAndAck(store, MAIN, ASKED);
+
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: REPLY, error: null });
+    expect(gateway.rpc).toHaveBeenCalledWith('chat.history', expect.objectContaining({ sessionKey: MAIN }));
+  });
+
+  it('finds the reply of a Claude CLI agent, among the turns before and after it', async () => {
+    const gateway = fakeGateway(ackRun('run-2'), async () => historyOf(claudeCliTranscript(), false));
+    const store = createInlineReplies(gateway);
+    sendsWithKey('k2');
+    await sendAndAck(store, MAIN, 'Is the preview up, and what port is it on');
+
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: 'The preview is up on port 3197.' });
+  });
+
+  it('leaves a run that is still going alone on a reconnect, and gives it a whole clock again', async () => {
+    // The run's turn so far: its prompt, narration, two tool calls and their results; no reply yet
+    const going = embeddedTranscript().slice(0, 6);
+    const gateway = fakeGateway(undefined, async () => historyOf(going, true));
+    const store = createInlineReplies(gateway);
+    sendsWithKey('s1');
+    await sendAndAck(store, MAIN, 'List the open pull requests');
+
+    await runClock(REPLY_TIMEOUT_MS - 10_000);
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)).toMatchObject({ status: 'working', text: '' });
+
+    // The clock started again at the reconnect, so the time before it does not count
+    await runClock(REPLY_TIMEOUT_MS - 10_000);
+    expect(store.get(MAIN)?.status).toBe('working');
+
+    // Its frames come again, and the final ends it
+    gateway.emit('chat', { sessionKey: MAIN, runId: 's1', state: 'final', seq: 9, message: 'Two pull requests are open.' });
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: 'Two pull requests are open.' });
+  });
+
+  it('does not take narration between tool calls for the reply, even when no run is reported going', async () => {
+    const stopped = embeddedTranscript().slice(0, 6);
+    const gateway = fakeGateway(undefined, async () => historyOf(stopped, false));
+    const store = createInlineReplies(gateway);
+    sendsWithKey('s1');
+    await sendAndAck(store, MAIN, 'List the open pull requests');
+
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)?.status).toBe('working');
+    // A read after the reconnect never gives the run up; the clock does
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)).toMatchObject({ status: 'error', error: TIMEOUT_MESSAGE });
+  });
+
+  it('gives the run up as an error only when the history it reads holds no reply to the send', async () => {
+    const gateway = fakeGateway(undefined, async () => historyOf(embeddedTranscript(), false));
+    const store = createInlineReplies(gateway);
+    // Its prompt is not in the read: other turns are not its reply
+    sendsWithKey('s9');
+    await sendAndAck(store, MAIN, 'Something else entirely');
+
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)?.status).toBe('working');
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)).toMatchObject({ status: 'error', error: TIMEOUT_MESSAGE });
+  });
+
+  it('does not take the reply of a run the send queued behind for its own', async () => {
+    // The prompt is recorded when it is sent, before the reply of the run it waits for; its own run has not started
+    const embedded = embeddedTranscript();
+    const queued = {
+      role: 'user',
+      content: 'Also check the logs',
+      timestamp: Date.now(),
+      idempotencyKey: 'q1:user',
+      __openclaw: { id: 'q1-prompt', idempotencyKey: 'q1:user' },
+    } as ChatMessage;
+    const waiting = [...embedded.slice(0, 6), queued, embedded[6]];
+    let history = historyOf(waiting, true);
+    const gateway = fakeGateway(ackRun('q1'), async () => history);
+    const store = createInlineReplies(gateway);
+    sendsWithKey('q1');
+    await sendAndAck(store, MAIN, 'Also check the logs');
+
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)).toMatchObject({ status: 'working', text: '' });
+
+    // Its own run starts and ends: the second reply after its prompt is the one
+    const answer = {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'The logs are clean.' }],
+      timestamp: Date.now(),
+      __openclaw: { id: 'q1-final', runId: 'q1', runTerminal: true },
+    } as ChatMessage;
+    history = historyOf([...waiting, answer], false);
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: 'The logs are clean.' });
+  });
+
+  it('takes the reply of the run a send was steered into, the first after its prompt', async () => {
+    const gateway = fakeGateway(ackRun('s2', 'ok'), async () => historyOf(embeddedTranscript(), false));
+    const store = createInlineReplies(gateway);
+    sendsWithKey('s2');
+    await sendAndAck(store, MAIN, ASKED);
+
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: REPLY });
+  });
+
+  it('takes the only reply after the prompt when the gateway names the run differently', async () => {
+    // The last turn of the transcript: its prompt and its reply, nothing after
+    const gateway = fakeGateway(undefined, async () => historyOf(embeddedTranscript(), false));
+    const store = createInlineReplies(gateway);
+    sendsWithKey('s4');
+    await sendAndAck(store, MAIN, 'Show me the diff');
+
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: 'The diff touches a.ts only.' });
+  });
+
+  it('does not choose between two replies when the run it names is not the send\'s', async () => {
+    // A heartbeat ended a run after the reply: which of them answers the prompt cannot be told
+    const gateway = fakeGateway(undefined, async () => historyOf(embeddedTranscript(), false));
+    const store = createInlineReplies(gateway);
+    sendsWithKey('s2');
+    await sendAndAck(store, MAIN, ASKED);
+
+    await act(async () => { store.recover(); });
+    expect(store.get(MAIN)?.status).toBe('working');
+    await runClock(REPLY_TIMEOUT_MS);
+    expect(store.get(MAIN)).toMatchObject({ status: 'error', error: TIMEOUT_MESSAGE });
+  });
+
+  it('keeps a run going that speaks while its history is being read', async () => {
+    let answer: (value: unknown) => void = () => {};
+    const gateway = fakeGateway(undefined, () => new Promise((resolve) => { answer = resolve; }));
+    const store = createInlineReplies(gateway);
+    sendsWithKey('s2');
+    await sendAndAck(store, MAIN, ASKED);
+
+    await runClock(REPLY_TIMEOUT_MS);
+    gateway.emit('chat', { sessionKey: MAIN, runId: 's2', state: 'delta', seq: 1, deltaText: 'Looking now' });
+    await act(async () => { answer(historyOf([], false)); });
+    expect(store.get(MAIN)).toMatchObject({ status: 'working', text: 'Looking now', error: null });
+
+    gateway.emit('chat', { sessionKey: MAIN, runId: 's2', state: 'final', seq: 2, message: 'Looking now. All green.' });
+    expect(store.get(MAIN)).toMatchObject({ status: 'done', text: 'Looking now. All green.' });
+  });
+
+  it('asks the gateway for nothing on a reconnect when no reply is in flight', async () => {
+    const gateway = fakeGateway();
+    const store = createInlineReplies(gateway);
+
+    await act(async () => { store.recover(); });
+    expect(gateway.rpc).not.toHaveBeenCalled();
+  });
+});
+
 const gatewayMock = vi.fn();
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => gatewayMock(),
@@ -281,5 +506,30 @@ describe('useInlineReplies', () => {
     expect(result.current.board).toMatchObject({ status: 'working', text: 'Working on it' });
     expect(result.current.item).toBeUndefined();
     expect(result.current.other).toBeUndefined();
+  });
+
+  it('reads a reply in flight from history each time the connection comes back, and not before', async () => {
+    const gateway = fakeGateway(ackRun('r2'), async () => historyOf(embeddedTranscript(), false));
+    gatewayMock.mockReturnValue({ ...gateway, connectionState: 'connected' });
+    const { result, rerender } = renderHook(() => {
+      const store = useInlineReplies();
+      return { store, board: useInlineReply(store, MAIN, 'board') };
+    });
+    sendsWithKey('s2');
+    await act(async () => {
+      await result.current.store.send(MAIN, 'Thanks. Is the build green?', 'board');
+    });
+    const reads = () => gateway.rpc.mock.calls.filter(([method]) => method === 'chat.history').length;
+    expect(reads()).toBe(0);
+
+    gatewayMock.mockReturnValue({ ...gateway, connectionState: 'reconnecting' });
+    await act(async () => { rerender(); });
+    expect(reads()).toBe(0);
+    expect(result.current.board?.status).toBe('working');
+
+    gatewayMock.mockReturnValue({ ...gateway, connectionState: 'connected' });
+    await act(async () => { rerender(); });
+    expect(reads()).toBe(1);
+    expect(result.current.board).toMatchObject({ status: 'done', text: 'Yes, the build is green.' });
   });
 });

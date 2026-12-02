@@ -57,6 +57,25 @@ describe('VoicePhrasesModal', () => {
     expect(puts[0].body.wakePhrases).toEqual([]);
   });
 
+  it('keeps Save off when the stored phrases could not be read, so blank fields never overwrite them', async () => {
+    const puts: PutCall[] = [];
+    globalThis.fetch = vi.fn((input: string | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        puts.push({ url: String(input), body: JSON.parse(String(init.body)) });
+        return Promise.resolve({ ok: true, text: () => Promise.resolve('') } as Response);
+      }
+      return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) } as Response);
+    }) as typeof fetch;
+    renderModal();
+
+    const save = screen.getByRole('button', { name: 'Save phrases' });
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    await screen.findByPlaceholderText('Send phrase 1...');
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(puts).toHaveLength(0);
+  });
+
   it('sends the typed wake phrase trimmed', async () => {
     const puts = mockPhrasesApi({ wakePhrases: [], stopPhrases: ['envoie'], cancelPhrases: ['annule'] });
     const onClose = renderModal();

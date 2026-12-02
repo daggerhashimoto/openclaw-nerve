@@ -63,11 +63,32 @@ function saveSelectedPath(agentId: string, path: string | null) {
 const NO_EXPANDED_PATHS: ReadonlySet<string> = new Set();
 
 /**
+ * Drops the loaded children of every collapsed directory under `entries`, however deep, and keeps those of the
+ * expanded ones. A subtree kept across a refresh can hold the listing of a folder that was closed inside it.
+ */
+function clearClosedChildren(entries: TreeEntry[], expandedPaths: ReadonlySet<string>): TreeEntry[] {
+  let changed = false;
+  const next = entries.map((entry) => {
+    if (entry.type !== 'directory' || !entry.children) return entry;
+    if (!expandedPaths.has(entry.path)) {
+      changed = true;
+      return { ...entry, children: null };
+    }
+    const children = clearClosedChildren(entry.children, expandedPaths);
+    if (children === entry.children) return entry;
+    changed = true;
+    return { ...entry, children };
+  });
+  return changed ? next : entries;
+}
+
+/**
  * Fresh listings are one level deep, so their subdirectories arrive unloaded.
  * Carry over what is already loaded under each same-path directory that is
- * expanded; the fresh list still decides which entries exist, so deleted ones
- * drop out. A collapsed directory starts over, so opening it reads it again
- * instead of showing what it held when it was closed.
+ * expanded (with its own collapsed subfolders starting over); the fresh list
+ * still decides which entries exist, so deleted ones drop out. A collapsed
+ * directory starts over, so opening it reads it again instead of showing what
+ * it held when it was closed.
  */
 function keepLoadedChildren(
   existing: TreeEntry[] | null | undefined,
@@ -88,7 +109,7 @@ function keepLoadedChildren(
     }
     return {
       ...entry,
-      children: prior.children,
+      children: clearClosedChildren(prior.children, expandedPaths),
       ...(prior.childrenTruncated ? { childrenTruncated: true } : {}),
     };
   });
@@ -244,10 +265,12 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     saveSelectedPath(scopedAgentId, selectedPath);
   }, [scopedAgentId, selectedPath]);
 
-  // Fetch a directory's children
+  // Fetch a directory's children. A caller that can be overtaken (a refresh) passes `isCurrent`: once it
+  // says the request is out of date, its answer, error or not, changes nothing.
   const fetchChildren = useCallback(async (
     dirPath: string,
     requestAgentId = agentIdRef.current,
+    isCurrent?: () => boolean,
   ): Promise<TreeEntry[] | null> => {
     try {
       const { response: res, payload: data } = await fetchTreeListing<{
@@ -255,6 +278,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
         entries?: TreeEntry[];
         workspaceInfo?: { isCustomWorkspace: boolean; rootPath: string };
       }>(buildTreeUrl(dirPath, requestAgentId, showHiddenEntries));
+      if (isCurrent && !isCurrent()) return null;
       if (!res.ok) {
         if (dirPath && (res.status === 400 || res.status === 404) && agentIdRef.current === requestAgentId) {
           setExpandedPaths((prev) => {
@@ -397,10 +421,14 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     const requestAgentId = agentIdRef.current;
     const version = (refreshVersionsRef.current.get(dirPath) ?? 0) + 1;
     refreshVersionsRef.current.set(dirPath, version);
-    const children = await fetchChildren(dirPath, requestAgentId);
-    if (!mountedRef.current || !children || agentIdRef.current !== requestAgentId) return;
-    // A newer refresh of this directory went out after this one, so its answer is the one to show.
-    if (refreshVersionsRef.current.get(dirPath) !== version) return;
+    // Out of date once a newer refresh of this directory went out, or the whole tree was loaded again
+    // since (another agent, a changed listing filter, Refresh): the tree it described is gone.
+    const reloadVersion = requestVersionRef.current;
+    const isCurrent = () => (
+      refreshVersionsRef.current.get(dirPath) === version && requestVersionRef.current === reloadVersion
+    );
+    const children = await fetchChildren(dirPath, requestAgentId, isCurrent);
+    if (!mountedRef.current || !children || agentIdRef.current !== requestAgentId || !isCurrent()) return;
 
     // Which folders are open is read when the answer lands: one closed meanwhile starts over.
     const expanded = expandedPathsRef.current;
@@ -408,6 +436,18 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     if (!dirPath) {
       setEntries((prev) => {
         const next = keepLoadedChildren(prev, children, expanded);
+        entriesRef.current = next;
+        entryIndexRef.current = indexEntries(next);
+        return next;
+      });
+      return;
+    }
+
+    // Closed while its listing was on its way: show nothing for it, and clear what it held, so opening it
+    // later lists it again instead of showing a listing that was already out of date.
+    if (!expanded.has(dirPath)) {
+      setEntries((prev) => {
+        const next = clearEntryFromTree(prev, dirPath);
         entriesRef.current = next;
         entryIndexRef.current = indexEntries(next);
         return next;

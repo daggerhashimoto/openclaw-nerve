@@ -177,7 +177,8 @@ export function WorkspacePanel({
 }: WorkspacePanelProps) {
   const { kanbanVisible } = useSettings();
   const [activeTab, setActiveTab] = useState<TabId>(() => getInitialTab(kanbanVisible));
-  const { activeCount } = useCrons();
+  // One instance for the tab badge and the Crons tab, polling while the tab is in view
+  const crons = useCrons({ active: activeTab === 'crons' });
 
   const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(() => new Set([activeTab]));
 
@@ -230,7 +231,7 @@ export function WorkspacePanel({
       <WorkspaceTabs
         activeTab={activeTab}
         onTabChange={handleTabChange}
-        cronCount={activeCount || undefined}
+        cronCount={crons.activeCount || undefined}
         kanbanCount={undefined}
         showKanban={kanbanVisible}
       />
@@ -253,7 +254,7 @@ export function WorkspacePanel({
         </div>
         <div className={activeTab === 'crons' ? 'h-full' : 'hidden'} hidden={activeTab !== 'crons'} role="tabpanel" id="workspace-tabpanel-crons" aria-labelledby="workspace-tab-crons">
           {visitedTabs.has('crons') && (
-            <CronsTab focusCronId={focusCronId} focusNonce={focusNonce} />
+            <CronsTab crons={crons} focusCronId={focusCronId} focusNonce={focusNonce} />
           )}
         </div>
         <div className={activeTab === 'config' ? 'h-full' : 'hidden'} hidden={activeTab !== 'config'} role="tabpanel" id="workspace-tabpanel-config" aria-labelledby="workspace-tab-config">

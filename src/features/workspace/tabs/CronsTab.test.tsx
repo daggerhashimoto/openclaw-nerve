@@ -4,7 +4,8 @@ import { CronsTab } from './CronsTab';
 import type { CronJob } from '../hooks/useCrons';
 
 const mockUseCrons = vi.fn(() => ({
-  jobs: [],
+  jobs: [] as CronJob[],
+  activeCount: 0,
   isLoading: false,
   error: null as string | null,
   fetchJobs: vi.fn(),
@@ -14,10 +15,6 @@ const mockUseCrons = vi.fn(() => ({
   addJob: vi.fn(),
   updateJob: vi.fn(),
   deleteJob: vi.fn(),
-}));
-
-vi.mock('../hooks/useCrons', () => ({
-  useCrons: () => mockUseCrons(),
 }));
 
 vi.mock('./CronDialog', () => ({
@@ -47,6 +44,7 @@ describe('CronsTab', () => {
   it('shows the error banner and hides the empty state when fetching crons fails', () => {
     mockUseCrons.mockReturnValue({
       jobs: [],
+      activeCount: 0,
       isLoading: false,
       error: 'Failed to fetch crons',
       fetchJobs: vi.fn(),
@@ -58,7 +56,7 @@ describe('CronsTab', () => {
       deleteJob: vi.fn(),
     });
 
-    render(<CronsTab />);
+    render(<CronsTab crons={mockUseCrons()} />);
 
     expect(screen.getByText('Failed to fetch crons')).toBeInTheDocument();
     expect(screen.queryByText(/no scheduled tasks yet/i)).not.toBeInTheDocument();
@@ -67,6 +65,7 @@ describe('CronsTab', () => {
   it('closes the cron settings menu on Escape before the panel it sits in', () => {
     mockUseCrons.mockReturnValue({
       jobs: [makeJob('cron-1', 'Nightly digest')],
+      activeCount: 0,
       isLoading: false,
       error: null,
       fetchJobs: vi.fn(),
@@ -84,7 +83,7 @@ describe('CronsTab', () => {
     };
     document.addEventListener('keydown', panel);
     try {
-      render(<CronsTab />);
+      render(<CronsTab crons={mockUseCrons()} />);
       const settings = screen.getByRole('button', { name: 'Cron settings for Nightly digest' });
       fireEvent.click(settings);
       expect(settings).toHaveAttribute('aria-expanded', 'true');
@@ -101,6 +100,7 @@ describe('CronsTab', () => {
     const fetchRuns = vi.fn(async () => [{ timestamp: new Date().toISOString(), status: 'ok' }]);
     mockUseCrons.mockReturnValue({
       jobs: [makeJob('cron-1', 'Nightly digest'), makeJob('cron-2', 'Weekly review')],
+      activeCount: 0,
       isLoading: false,
       error: null,
       fetchJobs: vi.fn(),
@@ -112,7 +112,7 @@ describe('CronsTab', () => {
       deleteJob: vi.fn(),
     });
 
-    render(<CronsTab focusCronId="cron-2" />);
+    render(<CronsTab crons={mockUseCrons()} focusCronId="cron-2" />);
 
     const focused = screen.getByRole('button', { name: 'Weekly review' });
     await waitFor(() => expect(focused).toHaveAttribute('aria-expanded', 'true'));
@@ -127,6 +127,7 @@ describe('CronsTab', () => {
     const fetchRuns = vi.fn(async () => [{ timestamp: new Date().toISOString(), status: 'ok' }]);
     mockUseCrons.mockReturnValue({
       jobs: [makeJob('cron-1', 'Nightly digest'), makeJob('cron-2', 'Weekly review')],
+      activeCount: 0,
       isLoading: false,
       error: null,
       fetchJobs: vi.fn(),
@@ -138,7 +139,7 @@ describe('CronsTab', () => {
       deleteJob: vi.fn(),
     });
 
-    const { rerender } = render(<CronsTab focusCronId="cron-2" focusNonce={1} />);
+    const { rerender } = render(<CronsTab crons={mockUseCrons()} focusCronId="cron-2" focusNonce={1} />);
     const row = screen.getByRole('button', { name: 'Weekly review' });
     await waitFor(() => expect(row).toHaveAttribute('aria-expanded', 'true'));
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
@@ -147,10 +148,10 @@ describe('CronsTab', () => {
     expect(row).toHaveAttribute('aria-expanded', 'false');
 
     // The same request again changes nothing.
-    rerender(<CronsTab focusCronId="cron-2" focusNonce={1} />);
+    rerender(<CronsTab crons={mockUseCrons()} focusCronId="cron-2" focusNonce={1} />);
     expect(row).toHaveAttribute('aria-expanded', 'false');
 
-    rerender(<CronsTab focusCronId="cron-2" focusNonce={2} />);
+    rerender(<CronsTab crons={mockUseCrons()} focusCronId="cron-2" focusNonce={2} />);
     await waitFor(() => expect(row).toHaveAttribute('aria-expanded', 'true'));
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
   });

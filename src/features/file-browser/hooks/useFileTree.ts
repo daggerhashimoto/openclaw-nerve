@@ -483,8 +483,11 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
    */
   const refreshOpenDirectories = useCallback(async () => {
     const requestAgentId = agentIdRef.current;
+    const reloadVersion = requestVersionRef.current;
     for (const dirPath of ['', ...orderedExpansionPaths(expandedPaths)]) {
-      if (agentIdRef.current !== requestAgentId) return;
+      // Another agent, or the whole tree loaded again (a changed listing filter, Refresh): what is left to
+      // list belongs to a tree that is gone, and these calls would still ask with the old filter.
+      if (agentIdRef.current !== requestAgentId || requestVersionRef.current !== reloadVersion) return;
       await refreshDirectory(dirPath);
     }
   }, [expandedPaths, refreshDirectory]);

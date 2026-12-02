@@ -2224,6 +2224,52 @@ describe('useFileTree', () => {
         expect(result.current.entries.map((entry) => entry.path)).toEqual(['notes.md']);
       });
 
+      it('stops a catch-up that is under way when the hidden-files filter changes, so it asks for nothing with the old filter', async () => {
+        const requests: Array<{ dir: string; showHidden: boolean }> = [];
+        const rootAnswer = createDeferred<Response>();
+        let holdRoot = false;
+        vi.mocked(fetch).mockImplementation(async (input) => {
+          const url = getRequestUrl(input);
+          const dirPath = url.searchParams.get('path') ?? '';
+          const showHidden = url.searchParams.get('showHidden') === 'true';
+          requests.push({ dir: dirPath, showHidden });
+          if (holdRoot && dirPath === '' && showHidden) {
+            holdRoot = false;
+            return await rootAnswer.promise;
+          }
+          if (dirPath === '') return answer(showHidden ? [dir('docs'), file('.env.example')] : [dir('docs')]);
+          return answer([file(`${dirPath}/a.md`)]);
+        });
+        const { result, rerender } = renderHook(
+          ({ hidden }) => useFileTree('main', hidden),
+          { initialProps: { hidden: true } },
+        );
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        await act(async () => {
+          await result.current.toggleDirectory('docs');
+        });
+        await waitFor(() => expect(childPaths(result.current.entries, 'docs')).toEqual(['docs/a.md']));
+
+        // The catch-up after a reconnect has docs still to list when hidden files are turned off.
+        holdRoot = true;
+        let catchUp!: Promise<void>;
+        act(() => {
+          catchUp = result.current.refreshOpenDirectories();
+        });
+        await waitFor(() => expect(holdRoot).toBe(false));
+        rerender({ hidden: false });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        const requestsBeforeAnswer = requests.length;
+
+        await act(async () => {
+          rootAnswer.resolve(answer([dir('docs'), file('.env.example')]));
+          await catchUp;
+        });
+
+        expect(requests.slice(requestsBeforeAnswer).filter((request) => request.showHidden)).toEqual([]);
+        expect(result.current.entries.map((entry) => entry.path)).toEqual(['docs']);
+      });
+
       it('does not keep the listing of a folder that was closed before its reconnect listing arrived', async () => {
         const listings = new Map<string, TreeEntry[]>([
           ['', [dir('projects')]],

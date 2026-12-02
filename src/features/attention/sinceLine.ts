@@ -7,7 +7,9 @@
  * to their rows. Pure.
  */
 
+import type { KanbanTask } from '@/features/kanban/types';
 import { formatDayClock } from './briefCopy';
+import { doneTimeOf } from './today/buildDay';
 import type { AttentionItem } from './types';
 
 /** A look this long ago counts as having been away. */
@@ -39,6 +41,8 @@ export interface SinceInput {
   waiting: readonly AttentionItem[];
   failing: readonly AttentionItem[];
   done: readonly AttentionItem[];
+  /** The kanban tasks: those that reached done since the last look are counted. */
+  tasks: readonly KanbanTask[];
   /** An agent's name by id. */
   nameOf: (agentId: string) => string;
 }
@@ -92,10 +96,14 @@ export function composeSinceLine(input: SinceInput): SinceLine | null {
     clauses.push({ text: `${failing.length} things started failing`, ids: failing.map(idOf), lane: 'failing' });
   }
 
-  // What finished: tasks by count, recovered crons by name.
+  // What finished: tasks by count (the ones that reached done, timed as Done today times them),
+  // recovered crons by name.
   const done = input.done.filter(isNew);
-  const tasks = done.filter((item) => item.kind === 'task-finished');
-  if (tasks.length > 0) clauses.push({ text: `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} done`, ids: tasks.map(idOf), lane: 'done' });
+  const tasks = input.tasks.filter((task) => {
+    const at = task.status === 'done' ? doneTimeOf(task) : undefined;
+    return at !== undefined && at > lastLook && at <= now + 60_000;
+  });
+  if (tasks.length > 0) clauses.push({ text: `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} done`, ids: tasks.map((task) => `tasks:${task.id}`), lane: 'done' });
   for (const item of done.filter((entry) => entry.kind === 'cron-recovered')) {
     clauses.push({ text: `${item.title} recovered`, ids: [idOf(item)], lane: 'done' });
   }

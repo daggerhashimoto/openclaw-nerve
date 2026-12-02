@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { KanbanTask } from '@/features/kanban/types';
 import { composeSinceLine, sinceSentence, type SinceInput } from './sinceLine';
 import type { AttentionItem } from './types';
 
@@ -25,6 +26,24 @@ function item(id: string, kind: AttentionItem['kind'], updatedAt: number, overri
   };
 }
 
+function doneTask(id: string, completedAt: number | undefined, overrides: Partial<KanbanTask> = {}): KanbanTask {
+  return {
+    id,
+    title: id,
+    status: 'done',
+    priority: 'normal',
+    createdBy: 'operator',
+    createdAt: at(8),
+    updatedAt: completedAt ?? at(8),
+    version: 1,
+    labels: [],
+    columnOrder: 0,
+    feedback: [],
+    ...(completedAt !== undefined ? { completedAt } : {}),
+    ...overrides,
+  };
+}
+
 function compose(overrides: Partial<SinceInput> = {}) {
   return composeSinceLine({
     lastLook: LOOK,
@@ -32,6 +51,7 @@ function compose(overrides: Partial<SinceInput> = {}) {
     waiting: [],
     failing: [],
     done: [],
+    tasks: [],
     nameOf: (id) => names[id] ?? id,
     ...overrides,
   });
@@ -46,11 +66,13 @@ describe('composeSinceLine', () => {
         item('q', 'ask', at(20), { ownerId: 'kim' }),
       ],
       failing: [item('location-watch', 'cron-failed', at(19, 5))],
-      done: [item('t1', 'task-finished', at(19)), item('t2', 'task-finished', at(20))],
+      tasks: [doneTask('t1', at(19)), doneTask('t2', at(20))],
     })!;
     expect(sinceSentence(line)).toBe('Since 18:40: Linus sent 4 reviews, Kim asked a question, location-watch started failing, 2 tasks done.');
     expect(line.clauses[0].ids).toEqual(['tasks:r1', 'tasks:r2', 'tasks:r3', 'tasks:r4']);
     expect(line.clauses[2]).toMatchObject({ lane: 'failing', ids: ['crons:location-watch'] });
+    // The tasks clause jumps to the tasks' own rows in Done today.
+    expect(line.clauses[3]).toMatchObject({ lane: 'done', ids: ['tasks:t1', 'tasks:t2'] });
     // The same board makes the same sentence.
     expect(sinceSentence(compose({ waiting: [item('r1', 'review', at(19))] })!)).toBe('Since 18:40: Linus sent a review.');
   });
@@ -78,5 +100,31 @@ describe('composeSinceLine', () => {
       done: [item('morning-brief', 'cron-recovered', at(20))],
     })!;
     expect(sinceSentence(line)).toBe('Since 18:40: 3 things started failing, morning-brief recovered.');
+  });
+
+  it('counts tasks that reached done since the last look, as Done today times them', () => {
+    const line = compose({
+      tasks: [
+        doneTask('closed-by-agent', at(19, 10)),
+        // An older card without completedAt is timed by its result, then its newest note.
+        doneTask('merge-watch', undefined, { resultAt: at(20, 30) }),
+        doneTask('noted', undefined, { feedback: [{ at: at(20), by: 'agent:linus', note: 'Merged #12.' }] }),
+        // Finished before the last look, still in review, and never timed: none of them count.
+        doneTask('earlier', at(17)),
+        doneTask('in-review', at(19), { status: 'review' }),
+        doneTask('untimed', undefined),
+      ],
+    })!;
+    expect(sinceSentence(line)).toBe('Since 18:40: 3 tasks done.');
+    expect(line.clauses[0].ids).toEqual(['tasks:closed-by-agent', 'tasks:merge-watch', 'tasks:noted']);
+  });
+
+  it('does not count a task whose run finished but which has not reached done', () => {
+    const line = compose({ done: [item('t1', 'task-finished', at(19))], tasks: [doneTask('t1', undefined, { status: 'in_progress' })] });
+    expect(line).toBeNull();
+  });
+
+  it('says one task in the singular', () => {
+    expect(sinceSentence(compose({ tasks: [doneTask('t1', at(19))] })!)).toBe('Since 18:40: 1 task done.');
   });
 });

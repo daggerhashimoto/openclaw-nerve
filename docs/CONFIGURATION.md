@@ -211,7 +211,7 @@ The browser sends its selected provider (Edge for new browsers), so this order a
 | `WHISPER_MODEL` | `base` | Local model: `tiny` (75 MB), `base` (142 MB) or `small` (466 MB), all multilingual, or the English-only `tiny.en`, `base.en`, `small.en` |
 | `WHISPER_MODEL_DIR` | `~/.nerve/models` | Directory for downloaded model files |
 | `NERVE_LANGUAGE` | `en` | Voice language (ISO 639-1). Unsupported values fall back to `en`. Legacy `LANGUAGE` is still read but deprecated. |
-| `EDGE_VOICE_GENDER` | `female` | Edge TTS voice gender: `female` or `male` |
+| `EDGE_VOICE_GENDER` | `female` | Edge TTS voice gender, `female` or `male`. It picks the language's default voice only when no Edge voice saved in Settings applies (see below); there is no Settings control for it |
 
 ```bash
 STT_PROVIDER=local
@@ -219,7 +219,9 @@ WHISPER_MODEL=base
 NERVE_LANGUAGE=en
 ```
 
-Language is always chosen explicitly; there is no auto-detect mode. Changing the language, Edge voice gender, STT provider or STT model in Settings writes `NERVE_LANGUAGE`, `EDGE_VOICE_GENDER`, `STT_PROVIDER` or `WHISPER_MODEL` to `.env`, so the change survives a restart. A model that has to download first is written once the download finishes and the server switches to it.
+Language is always chosen explicitly; there is no auto-detect mode. Changing the language, STT provider or STT model in Settings writes `NERVE_LANGUAGE`, `STT_PROVIDER` or `WHISPER_MODEL` to `.env`, so the change survives a restart. A model that has to download first is written once the download finishes and the server switches to it.
+
+The Edge voice gender is set in `.env` (`EDGE_VOICE_GENDER`), or with `PUT /api/language`, which writes it there. Settings, Audio, Voice (shown while the TTS provider is Edge) picks a specific Edge voice instead and saves it to `tts-config.json`, and that voice takes priority: in English any picked voice other than the gender's default (`en-US-AriaNeural` for female, `en-US-GuyNeural` for male) wins, and in another language the picked voice wins when it belongs to that language. The gender only chooses the language's default voice when no picked voice applies. The saved voice starts as `en-US-AriaNeural`, so for a male English voice pick Guy or Ryan in Settings; `EDGE_VOICE_GENDER=male` alone leaves Aria speaking.
 
 Local STT needs `ffmpeg` to convert recordings to 16 kHz mono WAV; the installer installs it. The installer also downloads the configured model from Hugging Face. Picking a model in Settings, Audio downloads it in the background if it is missing. If the model file is missing when you dictate, transcription fails with "Speech model not found at ...".
 

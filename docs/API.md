@@ -1316,7 +1316,7 @@ All fields are optional. Unknown fields are dropped. The log is capped at 200 en
 
 ### `GET /api/gateway/models`
 
-Returns the models defined in the active OpenClaw config. This endpoint is config-backed, not CLI-discovered or cache-backed. The config file is `OPENCLAW_CONFIG_PATH` if set, otherwise `~/.openclaw/openclaw.json`.
+Returns the models the model picker offers. Nerve asks the gateway's `models.list` RPC first (`includeDetails: true`, 15 second timeout), so the list covers every model enabled on the gateway, not only those named in the OpenClaw config. The config only enriches those rows (aliases and roles), and a missing or unreadable config does not hide models the gateway reports. The endpoint falls back to the config alone when the gateway is unreachable or predates `models.list`, when it answers with no models, or when every row it sends has `available: false`. The config file is `OPENCLAW_CONFIG_PATH` if set, otherwise `~/.openclaw/openclaw.json`.
 
 **Rate limit:** General (60/min)
 
@@ -1330,27 +1330,35 @@ Returns the models defined in the active OpenClaw config. This endpoint is confi
       "label": "claude-sonnet-4-20250514",
       "provider": "anthropic",
       "configured": true,
-      "role": "primary"
+      "role": "primary",
+      "available": true,
+      "tags": ["default", "configured"],
+      "thinkingLevels": [{ "id": "off" }, { "id": "low" }, { "id": "high", "label": "High" }],
+      "thinkingDefault": "low"
     }
   ],
   "error": null,
-  "source": "config"
+  "source": "gateway"
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `models` | `array` | Models from `agents.defaults.model` (primary and fallbacks) and the `agents.defaults.models` allowlist |
-| `models[].id` | `string` | Full model id, `provider/model` |
-| `models[].label` | `string` | The entry's `alias` if one is set, otherwise the model id without the provider prefix |
-| `models[].provider` | `string` | Part of the id before the first `/` |
-| `models[].alias` | `string` | Only present when the allowlist entry sets an `alias` |
-| `models[].configured` | `true` | Always `true` |
-| `models[].role` | `"primary" \| "fallback" \| "allowed"` | Order of the list is primary, fallbacks, then the remaining allowlist entries sorted by id |
-| `error` | `string \| null` | `"Could not read OpenClaw config."` or `"No models configured in OpenClaw config."`, otherwise `null` |
-| `source` | `"config"` | Identifies the backing source |
+| `models` | `array` | With `source: "gateway"`, the gateway's rows in the order it sent them, without duplicate ids and without rows marked `available: false`. With `source: "config"`, the primary and fallbacks from `agents.defaults.model`, then the remaining `agents.defaults.models` allowlist entries sorted by id |
+| `models[].id` | `string` | Full model id, `provider/model`. The gateway's bare id is prefixed with its provider |
+| `models[].label` | `string` | The alias if one is set, otherwise (gateway source) the row's `name`, otherwise the model id without the provider prefix |
+| `models[].provider` | `string` | The row's provider. For config entries, the part of the id before the first `/` |
+| `models[].alias` | `string` | Only present when an alias is set: the config's `alias` for the model, else the gateway row's |
+| `models[].configured` | `boolean` | Gateway source: `true` when the gateway tags the model `configured`, when it is the primary or a fallback, or when the config's allowlist names it; `false` for a model the gateway offers that none of these covers. Config source: always `true` |
+| `models[].role` | `"primary" \| "fallback" \| "allowed"` | Gateway source: from the config's primary and fallbacks and the gateway's `default` and `fallback` tags, otherwise `allowed`. Config source: primary, fallbacks, then the allowlist |
+| `models[].available` | `boolean` | Gateway source only, when the row carries it. Rows with `false` are left out, so it is `true` when present |
+| `models[].tags` | `string[]` | Gateway source only: the row's tags (such as `default`, `configured`), when it has any |
+| `models[].thinkingLevels` | `array` | Gateway source only: the thinking levels this model supports, as `{ id, label? }` with lower-cased, de-duplicated ids. Entries that are not valid level ids are dropped, and the field is absent when none is left |
+| `models[].thinkingDefault` | `string` | Gateway source only: the level an unset thinking level resolves to for this model, lower-cased |
+| `error` | `string \| null` | `null` for the gateway source. For the config source `"Could not read OpenClaw config."` or `"No models configured in OpenClaw config."`, otherwise `null` |
+| `source` | `"gateway" \| "config"` | Which of the two answered |
 
-If the config cannot be read, or no models are configured, the endpoint still returns 200 with an empty `models` array and the matching `error` string.
+When the config fallback is used and the config cannot be read, or no models are configured, the endpoint still returns 200 with an empty `models` array and the matching `error` string.
 
 ### `GET /api/gateway/session-info`
 
@@ -1622,7 +1630,7 @@ After the spawn the server polls the child session every 5 seconds (for about an
 
 ### `POST /api/attention/summaries`
 
-"What happened" summaries of agent threads for the Attention board's cards and Start here. For each session key Nerve reads the thread with `chat.history` (last 40 messages) and returns a cached summary when the newest user or assistant text message is unchanged. Otherwise it starts a one-shot model run in the background (gateway `agent` with `modelRun: true` and `promptMode: "none"` in a throwaway explicit session, so the summarized thread gets nothing) and answers `pending`; poll again. At most two summaries run at once, each is cut off after 90 seconds, and a failed one is retried after 5 minutes. A thread that keeps changing is summarized again at most once a minute; until then it answers `pending` with the previous text. The model is `NERVE_ATTENTION_SUMMARY_MODEL`, or the thread agent's default model when it is unset. Ready summaries are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
+"What happened" summaries of agent threads for the Attention board's cards, Start here and Today's chats, with the question each thread puts to the operator. For each session key Nerve reads the thread with `chat.history` (last 40 messages) and returns a cached summary when the newest user or assistant text message is unchanged. Otherwise it starts a one-shot model run in the background (gateway `agent` with `modelRun: true` and `promptMode: "none"` in a throwaway explicit session, so the summarized thread gets nothing) and answers `pending`; poll again. The same run writes the summary and judges the `ask`: the question the agent's newest message puts to the operator, in one sentence, or none. At most two summaries run at once, each is cut off after 90 seconds, and a failed one is retried after 5 minutes. A thread that keeps changing is summarized again at most once a minute; until then it answers `pending` with the previous text. The model is `NERVE_ATTENTION_SUMMARY_MODEL`, or the thread agent's default model when it is unset. Ready summaries are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
 
 **Request body:**
 
@@ -1630,19 +1638,34 @@ After the spawn the server polls the child session every 5 seconds (for about an
 { "sessionKeys": ["agent:main:subagent:abc"] }
 ```
 
-At most 50 keys are accepted and the first 12 distinct keys are answered.
+Each key is 1 to 512 characters and at most 80 keys are accepted; more, or any other body shape, is `400` with `{ "error": "Expected { sessionKeys: string[] }" }`. Duplicates are dropped and the first 50 distinct keys are answered; later keys are missing from the response.
 
 **Response:**
 
 ```json
 {
   "summaries": {
-    "agent:main:subagent:abc": { "status": "ready", "text": "You asked for a retry fix. The agent patched it and it waits for your review.", "updatedAt": 1795856335163 }
+    "agent:main:subagent:abc": {
+      "status": "ready",
+      "text": "You asked for a retry fix. The agent patched it and it waits for your review.",
+      "updatedAt": 1795856335163,
+      "lastSpeaker": "agent",
+      "lastAt": 1795856330000,
+      "judged": true,
+      "ask": "Should the retry fix be merged?"
+    }
   }
 }
 ```
 
-`status` is `ready`, `pending` (being summarized; `text` holds the previous summary, if any), `error` (the thread could not be read or the last run failed) or `empty` (no user or assistant text yet).
+| Field | Description |
+|-------|-------------|
+| `status` | `ready`; `pending` (being summarized, or summarized again too soon after the last text; `text` holds the previous summary, if any); `error` (the thread could not be read, or the last run failed, and there is no earlier summary: with one, the answer is `ready` with that text); `empty` (no user or assistant text yet) |
+| `text`, `updatedAt` | The summary and when it was written (ms). Absent until the first one exists |
+| `lastSpeaker` | `"operator"` or `"agent"`: who wrote the thread's newest user or assistant text message. Read from the history on every request, never cached, so it is present on every answer built from a read thread, `pending` ones included |
+| `lastAt` | When that message was written (ms), when the history carries a time |
+| `judged` | `true` when `text` and `ask` were written for the thread's newest message. Without it the text may be older than the thread, and no ask can be read from it |
+| `ask` | Only with `judged: true` and `lastSpeaker: "agent"`: the question the agent's newest message puts to the operator, in one sentence. Absent when it asks nothing. The board treats a chat as waiting on the operator when the agent spoke last and `ask` is set |
 
 **Rate limit:** General (60/min)
 
@@ -1650,7 +1673,7 @@ At most 50 keys are accepted and the first 12 distinct keys are answered.
 
 ### `POST /api/attention/day-summary`
 
-The paragraph at the top of the Attention view's Today digest: two or three plain sentences about the day so far, from the day's compact facts the client sends. The facts are fingerprinted; the same facts return the cached text. New facts start one background one-shot model run (the same `agent` call and `NERVE_ATTENTION_SUMMARY_MODEL` as the thread summaries, run as the main agent in a throwaway explicit session) and answer `pending`; poll again. Within 10 minutes of the last text, new facts answer `ready` with that text, and the next request after the interval writes a new one. A failed run is retried after 5 minutes; until then the answer is `error` (or `ready` with the last text). Texts are kept per day in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`, the newest 14 days.
+The paragraph at the top of the Attention view's Today digest: at most two plain sentences about the day so far, from the day's compact facts the client sends. The facts are fingerprinted; the same facts return the cached text. New facts start a background one-shot model run (the same `agent` call and `NERVE_ATTENTION_SUMMARY_MODEL` as the thread summaries, run as the main agent in a throwaway explicit session) and answer `pending`; poll again. The prompt asks for 45 words at most, and the text is cut after its second sentence (and at 360 characters) whatever the model wrote. Within 10 minutes of the last text, changed facts still answer `ready` with that text, and the next request after the interval writes a new one. A change in what waits on the operator, what is failing, how many tasks were done or merged, how many cron jobs fail or which sources could not be read writes a new text at once. A failed run is retried after 5 minutes; until then the answer is `error` when no text exists, otherwise `ready` with the last text. Texts are kept per day in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`, the newest 14 days.
 
 **Request body:**
 
@@ -1658,7 +1681,9 @@ The paragraph at the top of the Attention view's Today digest: two or three plai
 {
   "facts": {
     "day": "2026-11-28",
-    "counts": { "sessions": 9, "done": 7, "merged": 6, "cronOk": 12, "cronFailed": 1 },
+    "counts": { "sessions": 9, "done": 7, "merged": 6, "cronFailed": 1 },
+    "waiting": ["Kim asks whether to merge the retry fix"],
+    "failing": ["Nightly backup: exit code 1"],
     "done": ["18:36 PR #458 merged (Render flow visualizations in chat)", "16:33 Task done: Address PR 452 findings"],
     "chats": ["Linus, cli", "Kim, telegram, needs reply (Review)"],
     "missing": []
@@ -1666,15 +1691,111 @@ The paragraph at the top of the Attention view's Today digest: two or three plai
 }
 ```
 
-`day` is the viewer's local day (`YYYY-MM-DD`). `done` and `chats` hold at most 60 lines of at most 300 characters; `missing` names sources the client could not read, and the model is told not to guess about them.
+| Field | Description |
+|-------|-------------|
+| `day` | The viewer's day key, `YYYY-MM-DD`. The page keeps the previous day's until 04:00 local |
+| `counts` | `sessions`, `done`, `merged` and `cronFailed` (cron jobs whose latest run failed), each an integer from 0 to 1,000,000. `cronOk` is accepted for older pages and ignored |
+| `waiting`, `failing` | Optional, at most 40 lines each: what waits on the operator, and what is failing now with its error. Older pages leave them out |
+| `done`, `chats` | At most 60 lines each: what got done (newest first), and one line per session active today |
+| `missing` | At most 8 names (40 characters each) of sources the client could not read; the model is told not to guess about them |
+
+Every line is at most 300 characters. A body outside these limits is `400` with `{ "error": "Expected { facts }" }`.
 
 **Response:**
 
 ```json
-{ "summary": { "status": "ready", "text": "Six pull requests merged today and the merge watch is closing their cards. Kim is waiting on your review.", "updatedAt": 1795856335163 } }
+{ "summary": { "status": "ready", "text": "Kim is waiting on your review of the retry fix. The nightly backup is failing.", "updatedAt": 1795856335163 } }
 ```
 
-`status` is `ready`, `pending` (being written; `text` holds the previous text for the day, if any) or `error` (the last run failed and no text exists yet).
+`status` is `ready`, `pending` (being written; `text` holds the previous text for the day, if any) or `error` (the last run failed and no text exists yet). `stale: true` accompanies a `ready` text that was written for older facts that matter (what waits, fails or got done) and cannot be rewritten yet because a failed run is backing off; the page shows it as the previous reading, as it does for `pending`.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `GET /api/attention/activity`
+
+The facade's data: per agent, how many assistant and tool entries its transcripts hold in each hour of the working day. Counts only, never message content.
+
+**Query:** `start`, the start of the working day in milliseconds. The page sends 04:00 local (04:00 yesterday before 04:00 today), which only the browser knows. It must be a positive number, otherwise `400` with `{ "error": "Expected ?start=<the working day start in ms>" }`.
+
+Nerve lists the sessions (`sessions.list`, up to 1000) and keeps those active since `start`, leaving out cron runs and its own one-shot model runs (keys containing `:cron:` or `:explicit:`). It reads the newest 1000 entries of each with `sessions.usage.logs` (three at a time) and counts the ones whose role is `assistant`, `tool` or `toolResult` in the 24 hours from `start`. A session whose last activity is unchanged is not read again.
+
+**Response:**
+
+```json
+{
+  "agents": [
+    { "agentId": "linus", "hours": [0, 0, 0, 0, 0, 0, 3, 12, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "coveredFrom": null }
+  ]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `agents` | One row per agent with activity, sorted by `agentId`. An agent's sessions are added together |
+| `agents[].hours` | 24 counts; index 0 is the hour that starts at `start` |
+| `agents[].coveredFrom` | `null` when the whole day is known. Otherwise a time (ms): a transcript was cut off at its newest 1000 entries, or a session could not be read, and the hours before it are unknown, not quiet. With several such sessions the latest time stands |
+
+`502` with `{ "error": "..." }` when the session list cannot be read.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `GET /api/attention/later`
+
+The items the operator parked with Later on the Attention board. Nerve keeps them so a Later set on the phone also holds at the desk, in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`. An entry names the board item by its `key` and says when it comes back: `wake: "time"` at `until` (ms), or `wake: "change"` when the item shows anything newer than `stamp`, its newest activity when it was parked. The server stores the entry; the board does the comparing.
+
+**Response:**
+
+```json
+{
+  "later": [
+    { "key": "<item key>", "wake": "time", "until": 1795860000000, "parkedAt": 1795856400000 },
+    { "key": "<item key>", "wake": "change", "stamp": 1795856335163, "parkedAt": 1795856400000 }
+  ]
+}
+```
+
+Oldest parked first. A time entry stays listed for three days after its `until`, and a change entry for a week after it was parked; then it expires. At most 500 entries are kept, the oldest going first.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `POST /api/attention/later`
+
+Parks an item, replacing any entry its key had.
+
+**Request body:** `{ "key": "<item key>", "wake": "time", "until": 1795860000000 }` or `{ "key": "<item key>", "wake": "change", "stamp": 1795856335163 }`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `key` | `string` | The board item's key, 1 to 1,024 characters |
+| `wake` | `"time" \| "change"` | When it comes back |
+| `until` | `number` | Required for `time`: when, in ms. It must be in the future and within a week |
+| `stamp` | `number` | Optional for `change`: the item's newest activity (ms) when it was parked |
+
+**Response:** `{ "entry": { "key": "...", "wake": "time", "until": 1795860000000, "parkedAt": 1795856400000 } }`.
+
+| Status | Body | Condition |
+|--------|------|-----------|
+| 400 | `{ "error": "Expected { key, wake: 'time', until } or { key, wake: 'change', stamp? }" }` | Invalid body |
+| 400 | `{ "error": "until must be in the future" }` | A `time` entry whose `until` has passed |
+| 400 | `{ "error": "until must be within a week" }` | `until` is more than a week ahead |
+
+**Rate limit:** General (60/min)
+
+---
+
+### `DELETE /api/attention/later`
+
+Brings an item back: `?key=<item key>`. The entry does not go; it wakes now, as a time entry whose time has come, and stays listed until it expires.
+
+**Response:** `{ "ok": true, "removed": true }`. `removed` is `false` when the key was not parked, or its time had already come.
+
+`400` with `{ "error": "Expected ?key=<item key>" }` when `key` is missing or empty.
 
 **Rate limit:** General (60/min)
 

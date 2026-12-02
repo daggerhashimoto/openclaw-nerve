@@ -50,6 +50,12 @@ const PARENT_ROOT_LOOKUP_SESSIONS_LIMIT = 1000;
 const POLL_SESSIONS_LIMIT = 200;
 /** Pages of `sessions.list` a poller reads while it looks for a child: 10 pages of 200 sessions. */
 const POLL_SESSIONS_MAX_PAGES = 10;
+/**
+ * The root an unassigned or operator task runs under: the main agent's own session. A task used to
+ * run as a `sessions_spawn` child of Nerve's HTTP caller, which inherits the `/tools/invoke` deny
+ * list (exec, shell, fs_write and more) and so could not run a shell.
+ */
+const DEFAULT_KANBAN_ROOT_SESSION_KEY = 'agent:main:main';
 
 // ── Session completion poller ────────────────────────────────────────
 
@@ -128,13 +134,6 @@ interface KanbanFallbackRunIdentity {
   runId?: string;
 }
 
-interface PendingPrimarySpawn {
-  runSessionKey: string;
-  prompt: string;
-  model?: string;
-  thinking?: string;
-}
-
 interface PendingFallbackLaunch {
   sessionKey: string;
   parentSessionKey: string;
@@ -149,8 +148,7 @@ type ExecuteTaskAttempt =
   | {
     duplicate: false;
     task: KanbanTask;
-    primarySpawn?: PendingPrimarySpawn;
-    fallbackLaunch?: PendingFallbackLaunch;
+    fallbackLaunch: PendingFallbackLaunch;
   };
 
 class KanbanExecutionPreflightError extends Error {
@@ -158,19 +156,6 @@ class KanbanExecutionPreflightError extends Error {
     super(message);
     this.name = 'KanbanExecutionPreflightError';
   }
-}
-
-/**
- * Intentional platform compromise:
- * - Linux keeps the original master/session-spawn path as primary because it already works there.
- * - macOS defaults to the assignee-root fallback path because the primary subagent spawn flow is known to fail there.
- * Tests can override this with NERVE_KANBAN_EXECUTION_MODE.
- */
-function shouldUseKanbanFallback(): boolean {
-  const mode = process.env.NERVE_KANBAN_EXECUTION_MODE;
-  if (mode === 'primary') return false;
-  if (mode === 'fallback') return true;
-  return process.platform === 'darwin';
 }
 
 function resolveKanbanLaunchOptions(options: {
@@ -408,7 +393,11 @@ async function readFallbackChildMessages(childSessionKey: string): Promise<Array
   return Array.isArray(histResponse.messages) ? histResponse.messages : [];
 }
 
-/** Poll gateway subagents for a kanban run until it finishes, then complete the run. */
+/**
+ * Poll gateway subagents for a kanban run until it finishes, then complete the run. Only for a run
+ * launched with `sessions_spawn` before unassigned tasks moved to the main agent's root, which a
+ * restart picks up again.
+ */
 function pollSessionCompletion(
   store: ReturnType<typeof getKanbanStore>,
   taskId: string,
@@ -535,7 +524,7 @@ function pollSessionCompletion(
   trackTimeout(poll, 3_000);
 }
 
-/** Poll spawned macOS fallback child session until the task finishes. */
+/** Poll a task's child session under its agent root until the task finishes. */
 function pollFallbackSessionCompletion(
   store: ReturnType<typeof getKanbanStore>,
   taskId: string,
@@ -717,8 +706,8 @@ const resumedRunKeys = new Set<string>();
  *
  * The pollers live in memory, so after a restart nothing watched a task whose run was still marked
  * running, and the card stayed in In Progress for good. This starts the poller the execute route
- * would have started, from the identifiers the store kept: the assigned-root one when the assignee
- * resolves to a worker agent, the subagent one otherwise. Each poller reads the run's child
+ * would have started, from the identifiers the store kept: the agent-root one for a run under an
+ * agent root, the subagent one for an older `sessions_spawn` run. Each poller reads the run's child
  * session before the polling limit counts its age, so a run that finished while Nerve was down
  * completes with its result.
  *
@@ -738,7 +727,10 @@ export async function resumeKanbanRuns(): Promise<number> {
       resumed += 1;
 
       const childSessionKey = run.childSessionKey ?? run.sessionId;
-      const parentSessionKey = resolveKanbanAssigneeRootSessionKey(task.assignee);
+      // A `kanban-root:` run is a child of an agent root: the assignee's, or the main agent's for an
+      // unassigned task. Any other run was launched with sessions_spawn before unassigned tasks moved to the main root.
+      const parentSessionKey = resolveKanbanAssigneeRootSessionKey(task.assignee)
+        ?? (run.sessionKey.startsWith('kanban-root:') ? DEFAULT_KANBAN_ROOT_SESSION_KEY : null);
       if (parentSessionKey) {
         pollFallbackSessionCompletion(store, task.id, {
           correlationKey: run.sessionKey,
@@ -1360,51 +1352,50 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
   }
 
   try {
-    const useFallback = shouldUseKanbanFallback();
-
     const execution = await withMutex<ExecuteTaskAttempt>(`kanban-execute:${id}`, async () => {
       const existing = await store.getTask(id);
       if (existing.status === 'in-progress') {
         return { duplicate: true } as const;
       }
 
-      const assignedParentSessionKey = resolveKanbanAssigneeRootSessionKey(existing.assignee);
-      if (assignedParentSessionKey) {
-        const recentSessionsResponse = await gatewayRpcCall('sessions.list', {
-          activeMinutes: PARENT_ROOT_LOOKUP_ACTIVE_MINUTES,
+      // An unassigned or operator task runs under the main agent's root, the same way as an assigned one
+      const parentSessionKey = resolveKanbanAssigneeRootSessionKey(existing.assignee)
+        ?? DEFAULT_KANBAN_ROOT_SESSION_KEY;
+      const recentSessionsResponse = await gatewayRpcCall('sessions.list', {
+        activeMinutes: PARENT_ROOT_LOOKUP_ACTIVE_MINUTES,
+        limit: PARENT_ROOT_LOOKUP_SESSIONS_LIMIT,
+      }) as { sessions?: GatewaySessionSummary[] };
+      const recentSessions = Array.isArray(recentSessionsResponse.sessions) ? recentSessionsResponse.sessions : [];
+
+      let parentSessionExists = recentSessions.some((session) => getSessionKey(session) === parentSessionKey);
+      if (!parentSessionExists) {
+        const fullSessionsResponse = await gatewayRpcCall('sessions.list', {
           limit: PARENT_ROOT_LOOKUP_SESSIONS_LIMIT,
         }) as { sessions?: GatewaySessionSummary[] };
-        const recentSessions = Array.isArray(recentSessionsResponse.sessions) ? recentSessionsResponse.sessions : [];
+        const fullSessions = Array.isArray(fullSessionsResponse.sessions) ? fullSessionsResponse.sessions : [];
+        parentSessionExists = fullSessions.some((session) => getSessionKey(session) === parentSessionKey);
+      }
 
-        let parentSessionExists = recentSessions.some((session) => getSessionKey(session) === assignedParentSessionKey);
-        if (!parentSessionExists) {
-          const fullSessionsResponse = await gatewayRpcCall('sessions.list', {
-            limit: PARENT_ROOT_LOOKUP_SESSIONS_LIMIT,
-          }) as { sessions?: GatewaySessionSummary[] };
-          const fullSessions = Array.isArray(fullSessionsResponse.sessions) ? fullSessionsResponse.sessions : [];
-          parentSessionExists = fullSessions.some((session) => getSessionKey(session) === assignedParentSessionKey);
-        }
+      if (!parentSessionExists) {
+        throw new KanbanExecutionPreflightError(`Parent agent session not found: ${parentSessionKey}`);
+      }
 
-        if (!parentSessionExists) {
-          throw new KanbanExecutionPreflightError(`Parent agent session not found: ${assignedParentSessionKey}`);
-        }
-
-        const config = await store.getConfig();
-        const { model, thinking } = resolveKanbanLaunchOptions({
-          requestedModel: parsed.data.model,
-          taskModel: existing.model,
-          defaultModel: config.defaultModel,
-          requestedThinking: parsed.data.thinking,
-          taskThinking: existing.thinking,
-          defaultThinking: config.defaultThinking,
-        });
-        const persistedModel = parsed.data.model ?? existing.model;
-        const persistedThinking = parsed.data.thinking ?? existing.thinking;
-        const titleSlug = existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
-        const label = `kb-${titleSlug}-${existing.id}-v${existing.version + 1}-${Date.now()}`;
-        const sessionKey = buildKanbanFallbackRunKey(label);
-        const taskDescription = existing.description || existing.title;
-        const prompt = `You are working on a Kanban task.
+      const config = await store.getConfig();
+      const { model, thinking } = resolveKanbanLaunchOptions({
+        requestedModel: parsed.data.model,
+        taskModel: existing.model,
+        defaultModel: config.defaultModel,
+        requestedThinking: parsed.data.thinking,
+        taskThinking: existing.thinking,
+        defaultThinking: config.defaultThinking,
+      });
+      const persistedModel = parsed.data.model ?? existing.model;
+      const persistedThinking = parsed.data.thinking ?? existing.thinking;
+      const titleSlug = existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
+      const label = `kb-${titleSlug}-${existing.id}-v${existing.version + 1}-${Date.now()}`;
+      const sessionKey = buildKanbanFallbackRunKey(label);
+      const taskDescription = existing.description || existing.title;
+      const prompt = `You are working on a Kanban task.
 
 Title: ${existing.title}
 
@@ -1412,61 +1403,24 @@ Description: ${taskDescription}
 
 Deliver your result as a clear summary of what was done.`;
 
-        const task = await store.executeTask(
-          id,
-          {
-            sessionKey,
-            model: persistedModel,
-            thinking: persistedThinking,
-          },
-          'operator',
-        );
-
-        return {
-          duplicate: false,
-          task,
-          fallbackLaunch: {
-            sessionKey,
-            parentSessionKey: assignedParentSessionKey,
-            label,
-            prompt,
-            model,
-            thinking,
-          },
-        } as const;
-      }
-
-      if (useFallback) {
-        throw new KanbanExecutionPreflightError('Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).');
-      }
-
-      const task = await store.executeTask(id, parsed.data, 'operator');
-      const taskDescription = task.description || task.title;
-      const runSessionKey = task.run?.sessionKey;
-      if (!runSessionKey) {
-        throw new Error(`executeTask did not produce a run session key for task ${id}`);
-      }
-
-      const config = await store.getConfig();
-      const { model, thinking } = resolveKanbanLaunchOptions({
-        taskModel: task.model,
-        defaultModel: config.defaultModel,
-        taskThinking: task.thinking,
-        defaultThinking: config.defaultThinking,
-      });
+      const task = await store.executeTask(
+        id,
+        {
+          sessionKey,
+          model: persistedModel,
+          thinking: persistedThinking,
+        },
+        'operator',
+      );
 
       return {
         duplicate: false,
         task,
-        primarySpawn: {
-          runSessionKey,
-          prompt: `You are working on a Kanban task.
-
-Title: ${task.title}
-
-Description: ${taskDescription}
-
-Deliver your result as a clear summary of what was done.`,
+        fallbackLaunch: {
+          sessionKey,
+          parentSessionKey,
+          label,
+          prompt,
           model,
           thinking,
         },
@@ -1477,57 +1431,7 @@ Deliver your result as a clear summary of what was done.`,
       return c.json({ error: 'duplicate_execution', details: 'Task is already being executed' }, 409);
     }
 
-    if (execution.primarySpawn) {
-      const { runSessionKey, prompt, model, thinking } = execution.primarySpawn;
-      const spawnArgs: Record<string, unknown> = {
-        task: prompt,
-        mode: 'run',
-        label: runSessionKey,
-      };
-      if (model) spawnArgs.model = model;
-      if (thinking) spawnArgs.thinking = thinking;
-
-      void trackBackgroundTask(
-        invokeGatewayTool('sessions_spawn', spawnArgs)
-          .then(async (spawnRaw) => {
-            const spawn = parseGatewayResponse(spawnRaw);
-            const childSessionKey = typeof spawn.childSessionKey === 'string'
-              ? spawn.childSessionKey
-              : typeof spawn.sessionKey === 'string'
-                ? spawn.sessionKey
-                : typeof spawn.sessionId === 'string'
-                  ? spawn.sessionId
-                  : undefined;
-            const runId = typeof spawn.runId === 'string' ? spawn.runId : undefined;
-
-            const linkedTask = await store.attachRunIdentifiers(id, runSessionKey, {
-              childSessionKey,
-              runId,
-            });
-            if (!linkedTask) {
-              console.warn(`[kanban] Spawned run metadata arrived after task ${id} moved on from run ${runSessionKey}`);
-              return;
-            }
-
-            pollSessionCompletion(store, id, {
-              correlationKey: runSessionKey,
-              childSessionKey: linkedTask.run?.childSessionKey ?? childSessionKey,
-              runId: linkedTask.run?.runId ?? runId,
-            });
-          })
-          .catch((err) => {
-            console.error(`[kanban] Failed to spawn session for task ${id}:`, err);
-            store.completeRun(id, runSessionKey, undefined, `Spawn failed: ${err.message}`).catch(() => {});
-          }),
-      );
-
-      return c.json(execution.task);
-    }
-
     const { fallbackLaunch } = execution;
-    if (!fallbackLaunch) {
-      throw new Error(`No kanban launch strategy was selected for task ${id}`);
-    }
 
     void trackBackgroundTask((async () => {
       let launchResult: {

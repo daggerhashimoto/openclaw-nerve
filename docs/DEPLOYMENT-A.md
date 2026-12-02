@@ -72,8 +72,8 @@ Open `http://localhost:3080` in your browser. Nerve connects without asking for 
 
 ## Notes
 
-- Kanban tasks launch in one of two ways. A task assigned to a worker agent (not `main`) launches over gateway RPC. An unassigned task launches with the `sessions_spawn` HTTP tool. When Nerve runs on macOS it refuses unassigned tasks by default, so assign each task to a worker agent first.
-- Nerve calls `sessions_spawn` over HTTP (`/tools/invoke`) for unassigned Kanban tasks. Crons, including the Crons tab's Run button, go over gateway RPC. Setup adds `sessions_spawn` to `gateway.tools.allow`.
+- Kanban tasks launch over gateway RPC, as a child session under an agent root: the assignee's root for a task assigned to a worker agent (not `main`), the main agent's root `agent:main:main` for an unassigned task. The child has that agent's tools, shell included.
+- Crons, including the Crons tab's Run button, go over gateway RPC. Setup still adds `sessions_spawn` to `gateway.tools.allow`, which Kanban and Crons no longer use.
 
 ## Common issues
 
@@ -94,19 +94,11 @@ openclaw devices list
 openclaw devices approve <requestId>
 ```
 
-### An unassigned Kanban task fails with a tool error
+### An unassigned Kanban task fails with `Parent agent session not found: agent:main:main`
 
-Nerve launches an unassigned Kanban task with the `sessions_spawn` HTTP tool, and `gateway.tools.allow` is missing it, for example because an OpenClaw update reset the config. The Crons tab's Run button does not use this tool.
+An unassigned task runs under the main agent's root session, and the gateway has none yet.
 
-**Fix:** Re-run `npm run setup`, or add the entries and restart the gateway:
-
-```json
-"gateway": {
-  "tools": {
-    "allow": ["sessions_spawn"]
-  }
-}
-```
+**Fix:** Send the main agent a message once (Nerve's main chat is that session), then run the task again.
 
 ### Browser keeps old credentials
 

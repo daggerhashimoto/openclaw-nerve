@@ -557,18 +557,13 @@ A file that fails for another reason is named in the message too, as `"<name>" w
 
 **Symptom:** Running a Kanban task fails, or the task enters `in-progress` but no worker session links up, the task never reaches `review`, or the parent root never gets the completion update.
 
-**Cause:** Kanban has two execution paths:
-
-- **Assigned tasks** create a child session under the assignee's root through gateway RPC (`sessions.create`, then `sessions.send`). If that root does not exist, the run fails with `Parent agent session not found: <session key>`.
-- **Unassigned or `operator` tasks** use the gateway's `sessions_spawn` HTTP tool, which must be in `gateway.tools.allow`. On macOS this path is disabled and the run fails with `Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).`
+**Cause:** Every task creates a child session under an agent root through gateway RPC (`sessions.create`, then `sessions.send`): the assignee's root, or the main agent's root `agent:main:main` for an unassigned or `operator` task. If that root does not exist, the run fails with `Parent agent session not found: <session key>`.
 
 Runs that never finish end with `Run timed out (polling limit reached)`. A run that was still going when Nerve restarted is picked up again at start-up, so a restart does not leave the task in `in-progress`. If the agent finished while Nerve was down, the task moves to `review` with its final reply, also when the session has since left the session list. If the history does not end with a final reply, the run keeps being polled until it is 60 minutes old, counted from when the run started. If the gateway cannot give the history at all, the run is polled for 60 minutes after Nerve started. It then fails with the timeout above.
 
 **Fix:**
 
-- For assigned tasks, make sure the assignee's root session exists and is healthy.
-- For unassigned tasks, check that `sessions_spawn` is allowed on the gateway.
-- On macOS, assign the task to a live worker root before running it.
+- Make sure the root session exists and is healthy: the assignee's, or for an unassigned task the main agent's (send it a message once if it has none).
 - If the worker never appears, check the gateway connection, the `origin not allowed` entry above, and recent session events.
 
 ### Session stays busy

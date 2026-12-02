@@ -304,7 +304,7 @@ export function TaskDetailDrawer({ task, onClose, onUpdate, onDelete, onExecute,
       <div
         ref={drawerRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={isOpen ? true : undefined}
         aria-label="Task details"
         className={`nerve-drawer pt-safe pr-safe pb-safe fixed right-0 top-0 z-50 flex h-full w-[min(92vw,520px)] max-w-full flex-col overflow-hidden transition-transform duration-[220ms] ease-[var(--arrive-ease)] ${
           isOpen ? 'translate-x-0' : 'translate-x-full'

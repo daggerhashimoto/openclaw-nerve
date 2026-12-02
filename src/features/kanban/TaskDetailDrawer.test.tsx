@@ -116,6 +116,19 @@ describe('TaskDetailDrawer', () => {
     });
   });
 
+  it('is a modal dialog only while a task is open', () => {
+    const { rerender } = render(
+      <TaskDetailDrawer task={null} onClose={vi.fn()} onUpdate={vi.fn()} onDelete={vi.fn()} />,
+    );
+    // Closed, it stays mounted off screen: still a dialog, but it must not claim to hold the page
+    expect(screen.getByRole('dialog', { name: 'Task details', hidden: true })).not.toHaveAttribute('aria-modal');
+
+    rerender(
+      <TaskDetailDrawer task={makeTask()} onClose={vi.fn()} onUpdate={vi.fn()} onDelete={vi.fn()} />,
+    );
+    expect(screen.getByRole('dialog', { name: 'Task details' })).toHaveAttribute('aria-modal', 'true');
+  });
+
   describe('Escape', () => {
     it('closes the Assignee list and leaves the drawer open, then closes the drawer', async () => {
       const user = userEvent.setup();

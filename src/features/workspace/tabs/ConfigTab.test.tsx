@@ -139,4 +139,105 @@ describe('ConfigTab', () => {
       agentId: 'alpha',
     }));
   });
+  describe('when the agent changes the file on disk', () => {
+    function mockSoulDisk(initial: string) {
+      const disk = { soul: initial };
+      const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (!init?.method && url.startsWith('/api/workspace/soul?')) {
+          return Promise.resolve(jsonResponse({ ok: true, content: disk.soul }));
+        }
+        if (init?.method === 'PUT' && url === '/api/workspace/soul') {
+          return Promise.resolve(jsonResponse({ ok: true }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+      return { disk, fetchMock };
+    }
+
+    const soulLoads = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.filter(([url, init]) => !(init as RequestInit | undefined)?.method && String(url).startsWith('/api/workspace/soul?')).length;
+
+    it('shows the new text when SOUL.md changes and the tab is not editing', async () => {
+      const { disk } = mockSoulDisk('old soul');
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      disk.soul = 'agent rewrote soul';
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+
+      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+    });
+
+    it('ignores changes to another file or another agent', async () => {
+      const { fetchMock } = mockSoulDisk('old soul');
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+      expect(soulLoads(fetchMock)).toBe(1);
+
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'IDENTITY.md', agentId: 'alpha', sequence: 1 }} />);
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'bravo', sequence: 2 }} />);
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'notes/SOUL.md', agentId: 'alpha', sequence: 3 }} />);
+
+      expect(soulLoads(fetchMock)).toBe(1);
+    });
+
+    it('leaves an open edit alone, then shows the new text after Cancel', async () => {
+      const user = userEvent.setup();
+      const { disk } = mockSoulDisk('old soul');
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      await user.click(screen.getByTitle('Edit'));
+      const editor = await screen.findByRole('textbox');
+      await user.type(editor, ' mine');
+
+      disk.soul = 'agent rewrote soul';
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+
+      expect(screen.getByRole('textbox')).toHaveValue('old soul mine');
+
+      await user.click(screen.getByRole('button', { name: /cancel/i }));
+      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+
+      await user.click(screen.getByTitle('Edit'));
+      expect(await screen.findByRole('textbox')).toHaveValue('agent rewrote soul');
+    });
+
+    it('does not reload a mounted tab for an event it already holds', async () => {
+      const { fetchMock } = mockSoulDisk('old soul');
+      render(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 4 }} />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      expect(soulLoads(fetchMock)).toBe(1);
+    });
+
+    it('still reports File created when the change event of its own write arrives before the save returns', async () => {
+      const user = userEvent.setup();
+      let resolvePut: (() => void) | undefined;
+      const fetchMock = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
+          return Promise.resolve(jsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 }));
+        }
+        if (init?.method === 'PUT' && url === '/api/workspace/soul') {
+          return new Promise<FetchResponse>((resolve) => {
+            resolvePut = () => resolve(jsonResponse({ ok: true }));
+          });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      await user.click(await screen.findByRole('button', { name: /create soul\.md/i }));
+      await waitFor(() => expect(resolvePut).toBeDefined());
+
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+      resolvePut?.();
+
+      expect(await screen.findByText('File created')).toBeInTheDocument();
+    });
+  });
 });

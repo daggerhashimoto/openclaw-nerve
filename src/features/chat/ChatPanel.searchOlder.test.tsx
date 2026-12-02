@@ -169,14 +169,14 @@ describe('nothing found in the rows loaded', () => {
 
   it('stops reading for the query when another room opens with the search still up', () => {
     let reads = 0;
-    let openRoom = () => {};
+    let openRoom: (room: string) => void = () => {};
     /** A room whose older pages are read as asked; another room opens with its own unread */
     function Rooms() {
       const [room, setRoom] = useState('agent:main:main');
       const [older, setOlder] = useState(OLDER);
       useEffect(() => {
-        openRoom = () => {
-          setRoom('agent:other:main');
+        openRoom = (next: string) => {
+          setRoom(next);
           setOlder(OLDER);
         };
       }, []);
@@ -194,7 +194,12 @@ describe('nothing found in the rows loaded', () => {
     expect(reads).toBe(1);
 
     // Another room opens, its newest rows on screen and its older pages unread
-    act(() => openRoom());
+    act(() => openRoom('agent:other:main'));
+    expect(reads).toBe(1);
+    expect(screen.getByRole('button', { name: 'Search older' })).toBeTruthy();
+
+    // Back in the first room, the search waits for Search older again
+    act(() => openRoom('agent:main:main'));
     expect(reads).toBe(1);
     expect(screen.getByRole('button', { name: 'Search older' })).toBeTruthy();
   });

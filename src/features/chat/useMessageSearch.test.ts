@@ -67,3 +67,24 @@ describe('useMessageSearch over rows held above the screen', () => {
     expect(current(4, 'needle')).toBe(3);
   });
 });
+
+describe('useMessageSearch as rows change under a query', () => {
+  it('stays on the same message when an older page brings a match above it', () => {
+    const hidden = msg({ msgId: 'h', rawText: 'needle above' });
+    const visible = msg({ msgId: 'v', rawText: 'needle on screen' });
+    const { result, rerender } = renderHook(({ rows, firstShown }) => useMessageSearch(rows, firstShown), {
+      initialProps: { rows: [hidden, visible], firstShown: 1 },
+    });
+    act(() => result.current.setQuery('needle'));
+    expect(result.current.currentMatch?.message).toBe(visible);
+
+    const paged = msg({ msgId: 'p', rawText: 'needle from a page' });
+    rerender({ rows: [paged, hidden, visible], firstShown: 2 });
+
+    expect(result.current.currentMatch?.message).toBe(visible);
+    expect(result.current.currentMatchIndex).toBe(2);
+    // Navigation goes on from there
+    act(() => result.current.prevMatch());
+    expect(result.current.currentMatch?.message).toBe(hidden);
+  });
+});

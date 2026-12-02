@@ -76,7 +76,7 @@ When the workspace directory is not on the Nerve host (`server/lib/workspace-det
 | Rename, move, trash, restore, path resolve | Supported | `501` with `Not supported for remote workspaces` |
 | Raw image and binary preview (`/api/files/raw`) | Supported | `404`, not available |
 | Memory | `MEMORY.md` plus daily files under `memory/` | `MEMORY.md` only |
-| Skills | `openclaw skills list --json` scoped to the agent's workspace | No gateway fallback |
+| Skills | `openclaw skills list --json --agent <id>` | No gateway fallback |
 
 One exception: `PUT /api/files/write` goes by `NERVE_WORKSPACE_REMOTE` alone, so a first save can create a new local workspace. With a remote workspace and that variable unset, a save writes a new file on the Nerve host and leaves the remote file unchanged. Set `NERVE_WORKSPACE_REMOTE=true` when the workspace lives on the gateway host.
 
@@ -230,7 +230,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | `upload-config.ts`, `upload-reference.ts` | `GET /api/upload-config`, `POST /api/upload-reference/resolve` | Attachment upload mode and limits; turns uploads or workspace paths into canonical workspace references (images, and every file with a Gateway that advertises no attachment limits; other files go to the Gateway in `chat.send`) |
 | `beads.ts` | `GET /api/beads/:id` | Bead details through the `bd` CLI (`bd show <id> --json`) |
 | `kanban.ts` | `/api/kanban/tasks` (CRUD, `reorder`, `execute`, `complete`, `approve`, `reject`, `abort`), `/api/kanban/proposals` (list, create, `approve`, `reject`), `/api/kanban/config` | Task board. See [Kanban subsystem](#kanban-subsystem) |
-| `skills.ts` | `GET /api/skills` | `openclaw skills list --json` for the agent's workspace |
+| `skills.ts` | `GET /api/skills` | `openclaw skills list --json --agent <id>` for the selected agent |
 | `agent-log.ts` | `GET`/`POST /api/agentlog` | Persisted agent log (Zod-validated, mutex-protected) |
 | `tokens.ts` | `GET /api/tokens` | Token and spend totals for Today, 7 days or 30 days, from the Gateway's `sessions.usage` (every agent, any host). Only a Gateway without that method falls back to scanning `.jsonl` transcripts |
 | `tts.ts` | `POST /api/tts`, `GET`/`PUT /api/tts/config` | Speech synthesis and voice config |

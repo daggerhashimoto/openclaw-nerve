@@ -133,32 +133,93 @@ describe('GET /api/skills', () => {
     expect(json.skills[0].name).toBe('weather');
   });
 
-  it('executes the scoped skills listing against the requested agent workspace', async () => {
+  it('lists the requested agent with --agent and the normal environment', async () => {
     const calls = setupExec(GOOD_SKILLS_JSON);
 
     const app = await buildApp();
     const res = await app.request('/api/skills?agentId=research');
 
     expect(res.status).toBe(200);
-    const configSetCall = findExecCall(calls, ['config', 'set', 'agents.defaults.workspace', researchWorkspace]);
-    const skillsCall = findExecCall(calls, ['skills', 'list', '--json']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toEqual(['skills', 'list', '--json', '--agent', 'research']);
 
-    expect(configSetCall).toBeDefined();
-    expect(skillsCall?.opts).toEqual(expect.objectContaining({ cwd: researchWorkspace }));
+    // No temporary config rewrite and no working-directory guess.
+    expect(calls.some((call) => call.args[0] === 'config')).toBe(false);
+    const opts = calls[0].opts as { env?: NodeJS.ProcessEnv; cwd?: string };
+    expect(opts.cwd).toBeUndefined();
+    expect(opts.env?.OPENCLAW_CONFIG_PATH).toBe(process.env.OPENCLAW_CONFIG_PATH);
   });
 
-  it('falls back to the main workspace when agentId is omitted', async () => {
+  it('asks for the main agent when agentId is omitted', async () => {
     const calls = setupExec(GOOD_SKILLS_JSON);
 
     const app = await buildApp();
     const res = await app.request('/api/skills');
 
     expect(res.status).toBe(200);
-    const configSetCall = findExecCall(calls, ['config', 'set', 'agents.defaults.workspace', mainWorkspace]);
-    const skillsCall = findExecCall(calls, ['skills', 'list', '--json']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toEqual(['skills', 'list', '--json', '--agent', 'main']);
+  });
 
+  it('rejects an invalid agent id without running the CLI', async () => {
+    const calls = setupExec(GOOD_SKILLS_JSON);
+
+    const app = await buildApp();
+    const res = await app.request('/api/skills?agentId=--bad');
+
+    expect(res.status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('falls back to the workspace-scoped listing when the CLI does not know --agent', async () => {
+    const calls: ExecCall[] = [];
+    execFileImpl = (bin, args, opts, cb) => {
+      calls.push({ bin, args, opts: opts as Record<string, unknown> | undefined });
+
+      if (args.includes('--agent')) {
+        const err = Object.assign(new Error('Command failed'), { code: 1 });
+        cb(err, '', "(node:1) ExperimentalWarning: SQLite is an experimental feature\nerror: unknown option '--agent'\n");
+        return;
+      }
+      if (args[0] === 'config' && args[1] === 'set') {
+        cb(null, '', '');
+        return;
+      }
+      if (args[0] === 'skills' && args[1] === 'list' && args[2] === '--json') {
+        cb(null, GOOD_SKILLS_JSON, '');
+        return;
+      }
+      cb(Object.assign(new Error(`Unexpected exec: ${args.join(' ')}`), { code: 'EINVAL' }), '', '');
+    };
+
+    const app = await buildApp();
+    const res = await app.request('/api/skills?agentId=research');
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; skills: Array<{ name: string }> };
+    expect(json.skills).toHaveLength(2);
+
+    const configSetCall = findExecCall(calls, ['config', 'set', 'agents.defaults.workspace', researchWorkspace]);
+    const skillsCall = findExecCall(calls, ['skills', 'list', '--json']);
     expect(configSetCall).toBeDefined();
-    expect(skillsCall?.opts).toEqual(expect.objectContaining({ cwd: mainWorkspace }));
+    expect(skillsCall?.opts).toEqual(expect.objectContaining({ cwd: researchWorkspace }));
+  });
+
+  it('does not fall back when the CLI fails for another reason', async () => {
+    const calls: ExecCall[] = [];
+    execFileImpl = (bin, args, opts, cb) => {
+      calls.push({ bin, args, opts: opts as Record<string, unknown> | undefined });
+      const err = Object.assign(new Error('Command failed'), { code: 1 });
+      cb(err, '', 'Unknown agent id: research\n');
+    };
+
+    const app = await buildApp();
+    const res = await app.request('/api/skills?agentId=research');
+
+    expect(res.status).toBe(502);
+    const json = (await res.json()) as { ok: boolean; error: string };
+    expect(json.error).toMatch(/Unknown agent id: research/);
+    expect(calls).toHaveLength(1);
   });
 
   it('falls back to stderr when skills JSON is emitted there on success', async () => {
@@ -212,12 +273,7 @@ describe('GET /api/skills', () => {
   });
 
   it('fails loud when openclaw binary is missing', async () => {
-    execFileImpl = (_bin, args, _opts, cb) => {
-      if (args[0] === 'config' && args[1] === 'set') {
-        cb(null, '', '');
-        return;
-      }
-
+    execFileImpl = (_bin, _args, _opts, cb) => {
       const err = Object.assign(new Error('spawn /usr/bin/openclaw ENOENT'), { code: 'ENOENT' });
       cb(err, '', '');
     };

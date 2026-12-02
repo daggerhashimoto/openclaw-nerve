@@ -119,6 +119,38 @@ describe('useOpenFiles', () => {
     expect(store.has('nerve-active-tab')).toBe(false);
   });
 
+  it('keeps the status of a read the server refused on the tab, and clears it once the file reads', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    let tooLarge = true;
+    vi.mocked(fetch).mockImplementation(async () => (
+      tooLarge
+        ? createJsonResponse({ ok: false, error: 'File too large (1536KB, max 1MB)' }, { ok: false, status: 413 })
+        : createJsonResponse({ ok: true, content: 'now small', mtime: 2 })
+    ));
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+
+    await act(async () => {
+      await result.current.openFile('out/run.jsonl');
+    });
+
+    expect(result.current.openFiles[0]).toMatchObject({
+      path: 'out/run.jsonl',
+      loading: false,
+      error: 'File too large (1536KB, max 1MB)',
+      errorStatus: 413,
+    });
+
+    tooLarge = false;
+    await act(async () => {
+      await result.current.reloadFile('out/run.jsonl');
+    });
+
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'now small', error: undefined, errorStatus: undefined });
+  });
+
   it('opens and restores video and audio tabs without reading them as text', async () => {
     const { mock } = createLocalStorageMock({
       [getWorkspaceStorageKey('open-files', 'main')]: JSON.stringify(['memo.m4a']),

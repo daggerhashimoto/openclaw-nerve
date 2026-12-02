@@ -1,5 +1,5 @@
 /** The live Settings row: hook + row wired to a mocked client push flow. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -16,6 +16,10 @@ vi.mock('./subscription', () => ({
 }));
 
 import { NotificationsSettings } from './NotificationsRow';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 beforeEach(() => {
   loadPushSnapshot.mockReset();
@@ -87,5 +91,21 @@ describe('NotificationsSettings', () => {
       expect(screen.getByRole('switch', { name: 'Notifications' })).toHaveAttribute('aria-checked', 'false'),
     );
     expect(disablePush).toHaveBeenCalledTimes(1);
+  });
+
+  it('inside the Android app, says calls ring through the app and checks nothing in the WebView', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36 NerveAndroid/0.1.8',
+    );
+    loadPushSnapshot.mockResolvedValue({ status: 'unsupported', reason: 'no-push-manager' });
+
+    render(<NotificationsSettings />);
+
+    expect(screen.getByTestId('push-notifications-description')).toHaveTextContent(
+      "Calls ring through the Nerve app. Open Call setup from the app icon's long-press menu.",
+    );
+    expect(screen.queryByText(/does not support push/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    expect(loadPushSnapshot).not.toHaveBeenCalled();
   });
 });

@@ -409,7 +409,9 @@ need operator verification.
 phone yet. Web push currently fans out to every subscription, so an Android
 PWA with notifications on can ring twice — once from web push and once from
 the native app's FCM. Filtering phones that run the native app out of the web
-push call ring is a follow-up.
+push call ring is a follow-up. Inside the app itself, Settings → App →
+Notifications has no switch: it says calls ring through the Nerve app and
+points to Call setup in the app icon's long-press menu.
 
 ### Subscriptions and rotation
 

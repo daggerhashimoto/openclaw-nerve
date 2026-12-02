@@ -63,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Back at Chat leaves the Android app after an answered call, instead of reloading Nerve once for each call. App 0.1.8
 - When Nerve cannot be reached, the Android app shows its own "Is Tailscale on?" screen with Open Tailscale and Try again, and Try again still answers the call that opened the app. App 0.1.8
 - An agent call rings once with Nerve open in the Android app: the phone's ringtone plays without the web ringtone over it, and Silence, Answer and Decline in the call sheet stop the phone's ringtone too. App 0.1.8
+- On vibrate, an agent call keeps vibrating on phones whose system haptics cut a vibration short, such as the Nothing Phone, instead of buzzing once. App 0.1.8
 - Escape closes the dialog, drawer, menu or picker in front of it. A global shortcut caught every Escape first, so none of them closed on it, and pressing Escape while an agent replied stopped the reply instead. Escape now stops a reply only from Chat, when nothing else used the key, and Escape out of input history keeps the draft
 - On Windows and Linux, Ctrl+C copies without stopping a streaming reply. Only Apple keyboards, where copy is Cmd+C, keep Ctrl+C as a stop key
 - An agent's question from last night, or from before 04:00, still waits on Attention in the morning. Questions were read only from chats active since 04:00, so they dropped off Waiting on you, and a question parked with Later never came back. Waiting on you now looks three days back; Today stays day-bound

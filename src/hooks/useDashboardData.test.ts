@@ -30,6 +30,7 @@ function deferred<T>() {
 
 const subscribeMock = vi.fn(() => () => {});
 let sseHandler: ((event: ServerEvent) => void) | undefined;
+let sseOptions: { onReconnect?: () => void } | undefined;
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({
@@ -39,8 +40,9 @@ vi.mock('@/contexts/GatewayContext', () => ({
 }));
 
 vi.mock('@/hooks/useServerEvents', () => ({
-  useServerEvents: (handler: (event: ServerEvent) => void) => {
+  useServerEvents: (handler: (event: ServerEvent) => void, options?: { onReconnect?: () => void }) => {
     sseHandler = handler;
+    sseOptions = options;
     return { connected: true, reconnectAttempts: 0, lastEvent: null };
   },
 }));
@@ -70,6 +72,7 @@ describe('useDashboardData', () => {
     originalFetch = globalThis.fetch;
     subscribeMock.mockClear();
     sseHandler = undefined;
+    sseOptions = undefined;
   });
 
   afterEach(() => {
@@ -226,6 +229,25 @@ describe('useDashboardData', () => {
       expect(fetchMock).toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
     });
     expect(onFileChanged).toHaveBeenCalledWith('memory/2026-03-19.md', 'alpha');
+  });
+
+  it('tells the caller when the SSE stream is back after a drop, with the latest callback', async () => {
+    globalThis.fetch = vi.fn(async () => jsonResponse({ ok: true, files: [], remoteWorkspace: false })) as typeof globalThis.fetch;
+
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender } = renderHook(
+      ({ onReconnect }) => useDashboardData({ agentId: 'alpha', onReconnect }),
+      { initialProps: { onReconnect: first } },
+    );
+
+    rerender({ onReconnect: second });
+    act(() => {
+      sseOptions?.onReconnect?.();
+    });
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
   });
 
   it('asks for the last 30 days on the browser\'s calendar, and loads a new range without letting the old one land late', async () => {

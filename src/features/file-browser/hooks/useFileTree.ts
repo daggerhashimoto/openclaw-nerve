@@ -394,6 +394,18 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     }
   }, [expandedPaths, refreshDirectory]);
 
+  /**
+   * Lists the root and every open folder again, in place, for changes whose events were missed (the
+   * stream was down). A folder's listing replaces its children, so a folder is read before the ones inside it.
+   */
+  const refreshOpenDirectories = useCallback(async () => {
+    const requestAgentId = agentIdRef.current;
+    for (const dirPath of ['', ...orderedExpansionPaths(expandedPaths)]) {
+      if (agentIdRef.current !== requestAgentId) return;
+      await refreshDirectory(dirPath);
+    }
+  }, [expandedPaths, refreshDirectory]);
+
   const ensureDirectoryLoaded = useCallback(async (dirPath: string, requestAgentId = agentIdRef.current) => {
     const entry = entryIndexRef.current.get(dirPath);
     if (entry?.type !== 'directory') return;
@@ -467,6 +479,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     selectFile,
     refresh,
     handleFileChange,
+    refreshOpenDirectories,
     revealPath,
   };
 }

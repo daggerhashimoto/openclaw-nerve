@@ -116,6 +116,13 @@ interface SaveFileOptions {
   overwrite?: boolean;
 }
 
+interface ReloadFileOptions {
+  /** A tab that has unsaved edits by the time the read lands keeps them and is flagged instead. */
+  keepUnsavedEdits?: boolean;
+  /** Leave a tab alone when the file on disk is the version it already has. */
+  onlyIfChanged?: boolean;
+}
+
 function createSnapshotBackedOpenFile(filePath: string, snapshot: DirtyFileSnapshot): OpenFile {
   return {
     path: filePath,
@@ -735,8 +742,9 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
   /**
    * Reads a tab's file from disk into the tab. With `keepUnsavedEdits` (a change on disk the
    * operator did not ask for), a tab that has unsaved edits by then keeps them and is flagged instead.
+   * With `onlyIfChanged`, a tab whose file has the mtime it already holds is left as it is.
    */
-  const reloadFile = useCallback(async (filePath: string, options?: { keepUnsavedEdits?: boolean }) => {
+  const reloadFile = useCallback(async (filePath: string, options?: ReloadFileOptions) => {
     const requestAgentId = agentIdRef.current;
     const { scopedPathKey, token } = nextReadRequestToken(requestAgentId, filePath);
 
@@ -766,6 +774,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       setOpenFiles((prev) => {
         const next = prev.map((file) => {
           if (file.path !== filePath) return file;
+          if (options?.onlyIfChanged && !file.error && file.mtime === data.mtime) return file;
           if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
           return {
             ...file,
@@ -875,6 +884,20 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       unlockTimers.current.set(scopedPathKey, timer);
     });
   }, [reloadFile, setChangedOnDisk]);
+
+  /**
+   * Catch the open tabs up after the server-events stream came back from a drop, which lost the
+   * `file.changed` events sent meanwhile. Each text tab is read again: a clean one whose file moved on takes
+   * the new version, one with unsaved edits keeps them and is flagged `changedOnDisk`, and one whose file is
+   * unchanged stays as it is. Nothing is locked. Images, PDFs, audio and video are left alone: the watcher
+   * never reported them, and reloading their viewer would reset a page or a playing video.
+   */
+  const resyncOpenFiles = useCallback(() => {
+    for (const file of openFilesRef.current) {
+      if (file.loading || isRawAssetFile(basename(file.path))) continue;
+      void reloadFile(file.path, { keepUnsavedEdits: true, onlyIfChanged: true });
+    }
+  }, [reloadFile]);
 
   /**
    * Remap open editor tabs when a file/folder path changes.
@@ -1035,6 +1058,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     updateContent,
     saveFile,
     reloadFile,
+    resyncOpenFiles,
     handleFileChanged,
     ignorePathChange,
     dismissDiskChange,

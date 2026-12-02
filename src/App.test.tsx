@@ -31,6 +31,8 @@ const {
   topBarRenderSnapshots,
   addWorkspacePathSpy,
   setActiveFileTab,
+  resyncOpenFiles,
+  dashboardOptions,
   useOpenFilesMock,
 } = vi.hoisted(() => {
   const settingsContext = {
@@ -88,6 +90,8 @@ const {
   const topBarRenderSnapshots: Array<{ showKanbanView?: boolean; viewMode?: string }> = [];
   const addWorkspacePathSpy = vi.fn();
   const setActiveFileTab = vi.fn();
+  const resyncOpenFiles = vi.fn();
+  const dashboardOptions: { current: { onReconnect?: () => void } | undefined } = { current: undefined };
 
   const useOpenFilesMock = vi.fn((agentId: string) => ({
     openFiles: [{ path: 'shared.md', name: 'shared.md', content: 'draft', savedContent: 'draft', dirty: dirtyStateByAgent[agentId] ?? false }],
@@ -98,6 +102,7 @@ const {
     updateContent: vi.fn(),
     saveFile: saveFileByAgent[agentId as keyof typeof saveFileByAgent] ?? vi.fn().mockResolvedValue({ ok: true }),
     reloadFile: vi.fn(),
+    resyncOpenFiles,
     handleFileChanged: vi.fn(),
     remapOpenPaths: vi.fn(),
     closeOpenPathsByPrefix: vi.fn(),
@@ -120,6 +125,8 @@ const {
     topBarRenderSnapshots,
     addWorkspacePathSpy,
     setActiveFileTab,
+    resyncOpenFiles,
+    dashboardOptions,
     useOpenFilesMock,
   };
 });
@@ -209,12 +216,15 @@ vi.mock('@/hooks/useConnectionManager', () => ({
 }));
 
 vi.mock('@/hooks/useDashboardData', () => ({
-  useDashboardData: () => ({
-    memories: [],
-    memoriesLoading: false,
-    tokenData: null,
-    refreshMemories: vi.fn(),
-  }),
+  useDashboardData: (options: { onReconnect?: () => void }) => {
+    dashboardOptions.current = options;
+    return {
+      memories: [],
+      memoriesLoading: false,
+      tokenData: null,
+      refreshMemories: vi.fn(),
+    };
+  },
 }));
 
 vi.mock('@/hooks/useGatewayRestart', () => ({
@@ -245,14 +255,20 @@ vi.mock('@/features/command-palette/commands', () => ({
 
 vi.mock('@/features/file-browser', () => ({
   useOpenFiles: useOpenFilesMock,
-  FileTreePanel: ({ onAddToChat, addToChatEnabled }: {
+  FileTreePanel: ({ onAddToChat, addToChatEnabled, resyncRequest }: {
     onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => void | Promise<void>;
     addToChatEnabled?: boolean;
-  }) => (addToChatEnabled ? (
-    <button type="button" data-testid="file-tree-panel" onClick={() => onAddToChat?.('docs/note.md', 'file')}>
-      Trigger add to chat
-    </button>
-  ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>),
+    resyncRequest?: number;
+  }) => (
+    <>
+      {addToChatEnabled ? (
+        <button type="button" data-testid="file-tree-panel" onClick={() => onAddToChat?.('docs/note.md', 'file')}>
+          Trigger add to chat
+        </button>
+      ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>}
+      <span data-testid="file-tree-resync-request">{resyncRequest}</span>
+    </>
+  ),
   TabbedContentArea: ({ workspaceAgentId, onSaveFile, onOverwriteFile, chatPanel, openBeads, onOpenBeadId }: {
     workspaceAgentId: string;
     onSaveFile: (path: string) => void;
@@ -542,6 +558,7 @@ describe('App file workspace scoping', () => {
     Object.values(saveAllDirtyFilesByAgent).forEach((mockFn) => mockFn.mockReset());
     Object.values(discardAllDirtyFilesByAgent).forEach((mockFn) => mockFn.mockReset());
     addWorkspacePathSpy.mockReset();
+    resyncOpenFiles.mockReset();
     uploadConfigState.fileReferenceEnabled = true;
     dirtyStateByAgent.alpha = false;
     dirtyStateByAgent.bravo = false;
@@ -638,6 +655,21 @@ describe('App file workspace scoping', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('reads the open tabs and the tree again when the event stream is back after a drop', async () => {
+    render(<App />);
+
+    const treeRequest = await screen.findByTestId('file-tree-resync-request');
+    expect(treeRequest).toHaveTextContent('0');
+    expect(resyncOpenFiles).not.toHaveBeenCalled();
+
+    act(() => {
+      dashboardOptions.current?.onReconnect?.();
+    });
+
+    expect(resyncOpenFiles).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('file-tree-resync-request')).toHaveTextContent('1');
   });
 
   // The conflict notice itself lives on the tab (TabbedContentArea and useOpenFiles tests); here only the wiring.

@@ -239,5 +239,89 @@ describe('ConfigTab', () => {
 
       expect(await screen.findByText('File created')).toBeInTheDocument();
     });
+
+    it('still reloads the file after Cancel when a change to another file arrived in between', async () => {
+      const user = userEvent.setup();
+      const { disk } = mockSoulDisk('old soul');
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      await user.click(screen.getByTitle('Edit'));
+      await screen.findByRole('textbox');
+
+      disk.soul = 'agent rewrote soul';
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'IDENTITY.md', agentId: 'alpha', sequence: 2 }} />);
+
+      await user.click(screen.getByRole('button', { name: /cancel/i }));
+      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+    });
+
+    it('drops a remembered reload when the operator moves to another file', async () => {
+      const user = userEvent.setup();
+      const { fetchMock } = mockSoulDisk('old soul');
+      const base = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation((input: string | URL | Request, init?: RequestInit) => {
+        if (!init?.method && String(input) === '/api/workspace/identity?agentId=alpha') {
+          return Promise.resolve(jsonResponse({ ok: true, content: 'identity text' }));
+        }
+        return base(input, init);
+      });
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      await user.click(screen.getByTitle('Edit'));
+      await screen.findByRole('textbox');
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+
+      await user.click(screen.getByRole('button', { name: /select config file/i }));
+      await user.click(await screen.findByRole('option', { name: 'IDENTITY.md' }));
+      await user.click(await screen.findByRole('button', { name: /discard/i }));
+      expect(await screen.findByText('identity text')).toBeInTheDocument();
+      const soulLoadsBefore = soulLoads(fetchMock);
+
+      await user.click(screen.getByRole('button', { name: /select config file/i }));
+      await user.click(await screen.findByRole('option', { name: 'SOUL.md' }));
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      // one load for picking the file, none left over from the change seen while editing
+      expect(soulLoads(fetchMock) - soulLoadsBefore).toBe(1);
+    });
+
+    it('keeps Edit off while the reload runs, then edits the new text', async () => {
+      const user = userEvent.setup();
+      let disk = 'old soul';
+      let releaseReload: (() => void) | undefined;
+      let loads = 0;
+      globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
+          loads += 1;
+          if (loads === 1) return Promise.resolve(jsonResponse({ ok: true, content: disk }));
+          return new Promise<FetchResponse>((resolve) => {
+            releaseReload = () => resolve(jsonResponse({ ok: true, content: disk }));
+          });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof globalThis.fetch;
+
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+      expect(screen.getByTitle('Edit')).toBeEnabled();
+
+      disk = 'agent rewrote soul';
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+
+      await waitFor(() => expect(releaseReload).toBeDefined());
+      expect(screen.getByText('old soul')).toBeInTheDocument();
+      expect(screen.getByTitle('Edit')).toBeDisabled();
+
+      releaseReload?.();
+      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTitle('Edit')).toBeEnabled());
+
+      await user.click(screen.getByTitle('Edit'));
+      expect(await screen.findByRole('textbox')).toHaveValue('agent rewrote soul');
+    });
   });
 });

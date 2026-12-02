@@ -6,7 +6,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMsg } from '@/features/chat/types';
 import type { ChatMessage, ContentBlock } from '@/types';
-import { filterMessage, groupToolMessages, loadChatHistory, processChatMessages, splitIntoTurns } from './loadHistory';
+import { readChatHistory } from './historyPaging';
+import { filterMessage, groupToolMessages, processChatMessages, splitIntoTurns } from './loadHistory';
 import { clearRecoveredRows } from './oversizedRows';
 
 const T = 1_795_990_000_000;
@@ -320,6 +321,12 @@ describe('posts the agent sends the operator with the message tool', () => {
 });
 
 describe('a history read that holds an oversized row', () => {
+  /** The rows a read of the room shows: the page as the real reader returns it, then made into rows */
+  const rowsOfARead = async (params: { rpc: (method: string, params: Record<string, unknown>) => Promise<unknown>; sessionKey: string }) => {
+    const { raw } = await readChatHistory({ ...params, limit: 100 });
+    return processChatMessages(raw, { sessionKey: params.sessionKey });
+  };
+
   const placeholderRow = (id: string): ChatMessage => ({
     role: 'assistant',
     timestamp: T,
@@ -344,7 +351,7 @@ describe('a history read that holds an oversized row', () => {
       return { message: whole };
     };
 
-    const rows = await loadChatHistory({ rpc, sessionKey: SESSION });
+    const rows = await rowsOfARead({ rpc, sessionKey: SESSION });
 
     expect(calls[1]).toEqual(['chat.message.get', { sessionKey: SESSION, messageId: 'e2', sessionId: 'sess-1' }]);
     expect(rows.map((m) => m.rawText)).toEqual(['Show it', 'The whole reply.']);
@@ -359,7 +366,7 @@ describe('a history read that holds an oversized row', () => {
       throw new Error('unknown method: chat.message.get');
     };
 
-    const rows = await loadChatHistory({ rpc, sessionKey: SESSION });
+    const rows = await rowsOfARead({ rpc, sessionKey: SESSION });
 
     expect(rows.map((m) => m.rawText)).toEqual(['[chat.history omitted: message too large]']);
   });
@@ -370,7 +377,7 @@ describe('a history read that holds an oversized row', () => {
       ? { messages: [placeholderRow('e2')] }
       : { message: placeholderRow('e2') });
 
-    const rows = await loadChatHistory({ rpc, sessionKey: SESSION });
+    const rows = await rowsOfARead({ rpc, sessionKey: SESSION });
 
     expect(rows.map((m) => m.rawText)).toEqual(['[chat.history omitted: message too large]']);
   });
@@ -394,7 +401,7 @@ describe('a history read that holds an oversized row', () => {
         : { message: { role: 'assistant', content: 'Whole.', __openclaw: { id: 'e2' } } };
     };
 
-    const rows = await loadChatHistory({ rpc, sessionKey: SESSION });
+    const rows = await rowsOfARead({ rpc, sessionKey: SESSION });
 
     expect(methods).toEqual(['chat.history', 'chat.message.get']);
     expect(rows.slice(0, 2).map((m) => m.rawText)).toEqual(['Whole.', 'A normal reply.']);
@@ -409,8 +416,8 @@ describe('a history read that holds an oversized row', () => {
       return { message: { role: 'assistant', content: 'Whole.', __openclaw: { id: 'e2' } } };
     };
 
-    await loadChatHistory({ rpc, sessionKey: SESSION });
-    await loadChatHistory({ rpc, sessionKey: SESSION });
+    await rowsOfARead({ rpc, sessionKey: SESSION });
+    await rowsOfARead({ rpc, sessionKey: SESSION });
 
     expect(gets).toBe(1);
   });
@@ -426,12 +433,12 @@ describe('a history read that holds an oversized row', () => {
         throw new Error('unavailable');
       };
 
-      await loadChatHistory({ rpc, sessionKey: SESSION });
-      await loadChatHistory({ rpc, sessionKey: SESSION });
+      await rowsOfARead({ rpc, sessionKey: SESSION });
+      await rowsOfARead({ rpc, sessionKey: SESSION });
       expect(gets).toBe(1);
 
       vi.advanceTimersByTime(3 * 60_000);
-      await loadChatHistory({ rpc, sessionKey: SESSION });
+      await rowsOfARead({ rpc, sessionKey: SESSION });
       expect(gets).toBe(2);
     } finally {
       vi.useRealTimers();

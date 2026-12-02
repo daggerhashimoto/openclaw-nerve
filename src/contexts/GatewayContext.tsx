@@ -4,7 +4,6 @@ import { useWebSocket, type RpcOptions } from '@/hooks/useWebSocket';
 import type { GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import type { GatewayEvent } from '@/types';
 import { isTopLevelAgentSessionKey } from '@/features/sessions/sessionKeys';
-import { isPerformanceModePreferenceEnabled } from '@/lib/performanceMode';
 
 type EventHandler = (msg: GatewayEvent) => void;
 
@@ -21,7 +20,6 @@ interface GatewayContextValue {
   attachmentPolicy: GatewayAttachmentPolicy | null;
   model: string;
   thinking: string;
-  sparkline: string;
   isVisibleRef: React.MutableRefObject<boolean>;
   /** Subscribe to all gateway events. Returns unsubscribe function. */
   subscribe: (handler: EventHandler) => () => void;
@@ -31,7 +29,6 @@ const GatewayContext = createContext<GatewayContextValue | null>(null);
 
 const SESSIONS_ACTIVE_MINUTES = 24 * 60;
 const SESSIONS_LIMIT = 200;
-const EMPTY_SPARKLINE = '▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁';
 
 /**
  * Normalize a model ref to a consistent string, but preserve the full
@@ -55,9 +52,6 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const { connectionState, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null } = useWebSocket();
   const [model, setModel] = useState('--');
   const [thinking, setThinking] = useState('--');
-  const [sparkline, setSparkline] = useState(EMPTY_SPARKLINE);
-  const activityBuckets = useRef<number[]>(new Array(30).fill(0));
-  const currentBucketEvents = useRef(0);
   const isVisibleRef = useRef(true);
   const subscribersRef = useRef<Set<EventHandler>>(new Set());
 
@@ -78,7 +72,6 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/immutability -- onEvent is a ref from useWebSocket, intentionally mutable
     onEvent.current = (msg: GatewayEvent) => {
-      currentBucketEvents.current++;
       for (const handler of subscribersRef.current) {
         try { handler(msg); } catch (e) { console.error('[GatewayContext] event handler error:', e); }
       }
@@ -122,21 +115,6 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.debug('[GatewayContext] Failed to poll status:', err);
     }
-
-    // Update activity sparkline (skip all tracking + math in performance mode).
-    // Drop history while paused so resuming does not show pre-pause samples as recent.
-    if (isPerformanceModePreferenceEnabled()) {
-      currentBucketEvents.current = 0;
-      activityBuckets.current.fill(0);
-      setSparkline(EMPTY_SPARKLINE);
-      return;
-    }
-    activityBuckets.current.push(currentBucketEvents.current);
-    currentBucketEvents.current = 0;
-    if (activityBuckets.current.length > 30) activityBuckets.current.shift();
-    const blocks = '▁▂▃▄▅▆▇█';
-    const max = Math.max(1, ...activityBuckets.current);
-    setSparkline(activityBuckets.current.slice(-15).map(v => blocks[Math.min(7, Math.floor((v / max) * 7))]).join(''));
   }, []);
 
   // Poll status when connected
@@ -166,12 +144,11 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     attachmentPolicy,
     model,
     thinking,
-    sparkline,
     isVisibleRef,
     subscribe,
   }), [
     connectionState, connect, disconnect, retryNow, rpc, connectError,
-    reconnectAttempt, attachmentPolicy, model, thinking, sparkline, subscribe,
+    reconnectAttempt, attachmentPolicy, model, thinking, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);
 

@@ -172,7 +172,7 @@ function normalizeData(
   if (typeof callId !== 'string' || callId.length === 0 || callId.length > MAX_CALL_ID_LENGTH) {
     throw new PushPayloadError('call payloads need data.callId (a non-empty string)');
   }
-  // The app uses this to refuse a stale Answer without asking the server.
+  // The deadline on the server's clock. Neither the worker nor the app compares it with the device clock; the server refuses a stale Answer.
   return { ...data, expiresAt: typeof data?.expiresAt === 'number' ? data.expiresAt : expiresAt };
 }
 

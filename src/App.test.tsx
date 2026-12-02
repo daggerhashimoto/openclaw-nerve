@@ -148,7 +148,6 @@ vi.mock('@/contexts/GatewayContext', () => ({
     connectError: null,
     reconnectAttempt: connection.reconnectAttempt,
     model: 'gpt-test',
-    sparkline: [],
   }),
 }));
 

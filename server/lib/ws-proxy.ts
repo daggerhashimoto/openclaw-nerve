@@ -22,33 +22,12 @@ import { randomUUID } from 'node:crypto';
 import { config, WS_ALLOWED_HOSTS, SESSION_COOKIE_NAME } from './config.js';
 import { verifySession, parseSessionCookie } from './session.js';
 import { createDeviceBlock, getDeviceIdentity } from './device-identity.js';
-import { gatewayRpcCall } from './gateway-rpc.js';
 import { canInjectGatewayToken } from './trust-utils.js';
 import { isAllowedOrigin, isLocalHost } from './origin-utils.js';
 import { BoundedWebSocketSender } from './ws-backpressure.js';
 
 /** @internal — exported for test overrides */
 export const _internals = { challengeTimeoutMs: 5_000 };
-
-/**
- * Methods the gateway restricts for webchat clients.
- * We intercept these and proxy via `openclaw gateway call` (full CLI scopes).
- */
-const RESTRICTED_METHODS = new Set([
-  'sessions.patch',
-  'sessions.delete',
-  'sessions.reset',
-  'sessions.compact',
-]);
-const CONTROL_UI_CLIENT_ID = 'openclaw-control-ui';
-
-/**
- * Execute a gateway RPC call, bypassing webchat restrictions.
- * Delegates to the shared gateway-rpc module.
- */
-function gatewayCall(method: string, params: Record<string, unknown>): Promise<unknown> {
-  return gatewayRpcCall(method, params);
-}
 
 /** Whether a ws(s) or http(s) URL uses TLS. */
 function isSecureScheme(url: URL): boolean {
@@ -271,8 +250,6 @@ function createGatewayRelay(
   let savedConnectMsg: Record<string, unknown> | null = null;
   /** Whether the saved connect message has been dispatched to the gateway */
   let connectSent = false;
-  /** Whether this connection is using the privileged OpenClaw control UI client id */
-  let isControlUiClient = false;
   /** Timeout handle for challenge nonce deadline */
   let challengeTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -313,11 +290,6 @@ function createGatewayRelay(
       clearTimeout(challengeTimer);
       challengeTimer = null;
     }
-  }
-
-  function updateClientKindFromConnect(msg: Record<string, unknown>): void {
-    const params = (msg.params || {}) as ConnectParams;
-    isControlUiClient = params.client?.id === CONTROL_UI_CLIENT_ID;
   }
 
   /**
@@ -481,7 +453,6 @@ function createGatewayRelay(
           const msg = JSON.parse(data.toString());
           if (msg.type === 'req' && msg.method === 'connect' && msg.params) {
             savedConnectMsg = msg;
-            updateClientKindFromConnect(msg);
             return; // Do NOT add to pending buffer
           }
         } catch { /* pass through */ }
@@ -503,7 +474,6 @@ function createGatewayRelay(
           if (msg.type === 'req' && msg.method === 'connect' && msg.params) {
             // Last-write-wins if multiple connect frames arrive before dispatch.
             savedConnectMsg = msg;
-            updateClientKindFromConnect(msg);
             if (challengeNonce) {
               dispatchConnect(challengeNonce);
             } else {
@@ -528,35 +498,11 @@ function createGatewayRelay(
         // Intercept connect request — defer until challenge nonce arrives
         if (!handshakeComplete && msg.type === 'req' && msg.method === 'connect' && msg.params) {
           savedConnectMsg = msg;
-          updateClientKindFromConnect(msg);
           if (challengeNonce) {
             dispatchConnect(challengeNonce);
           } else {
             startChallengeDeadline();
           }
-          return;
-        }
-
-        // Intercept restricted RPC methods for plain webchat clients only.
-        // Control UI clients are allowed to call these directly on the gateway.
-        if (msg.type === 'req' && RESTRICTED_METHODS.has(msg.method) && !isControlUiClient) {
-          const reqId = msg.id;
-          gatewayCall(msg.method, msg.params || {})
-            .then((result) => {
-              if (clientWs.readyState === WebSocket.OPEN) {
-                sendToClient(JSON.stringify({ type: 'res', id: reqId, ok: true, payload: result }), false);
-              }
-            })
-            .catch((err) => {
-              if (clientWs.readyState === WebSocket.OPEN) {
-                sendToClient(JSON.stringify({
-                  type: 'res',
-                  id: reqId,
-                  ok: false,
-                  error: { code: -32000, message: (err as Error).message },
-                }), false);
-              }
-            });
           return;
         }
       } catch { /* pass through */ }

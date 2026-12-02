@@ -1,0 +1,82 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { VoicePhrasesModal } from './VoicePhrasesModal';
+
+type PutCall = { url: string; body: Record<string, string[]> };
+
+function mockPhrasesApi(stored: { wakePhrases?: string[]; stopPhrases: string[]; cancelPhrases: string[] }) {
+  const puts: PutCall[] = [];
+  globalThis.fetch = vi.fn((input: string | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      puts.push({ url: String(input), body: JSON.parse(String(init.body)) });
+      return Promise.resolve({ ok: true, text: () => Promise.resolve('') } as Response);
+    }
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({ source: 'custom', ...stored }),
+    } as Response);
+  }) as typeof fetch;
+  return puts;
+}
+
+function renderModal(languageCode = 'fr', onClose = vi.fn()) {
+  render(
+    <VoicePhrasesModal
+      open
+      onClose={onClose}
+      languageCode={languageCode}
+      languageName="French"
+      languageNativeName="Francais"
+    />,
+  );
+  return onClose;
+}
+
+describe('VoicePhrasesModal', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('sends an empty wake list when the wake phrase is cleared, so the default comes back', async () => {
+    const puts = mockPhrasesApi({ wakePhrases: ['salut robot'], stopPhrases: ['envoie'], cancelPhrases: ['annule'] });
+    const onClose = renderModal();
+
+    const wakeInput = await screen.findByPlaceholderText('Wake phrase');
+    await waitFor(() => expect(wakeInput).toHaveValue('salut robot'));
+
+    fireEvent.change(wakeInput, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save phrases' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(puts).toHaveLength(1);
+    expect(puts[0].url).toBe('/api/voice-phrases/fr');
+    expect(puts[0].body.wakePhrases).toEqual([]);
+  });
+
+  it('sends the typed wake phrase trimmed', async () => {
+    const puts = mockPhrasesApi({ wakePhrases: [], stopPhrases: ['envoie'], cancelPhrases: ['annule'] });
+    const onClose = renderModal();
+
+    const wakeInput = await screen.findByPlaceholderText('Wake phrase');
+    await screen.findByPlaceholderText('Send phrase 1...');
+
+    fireEvent.change(wakeInput, { target: { value: '  salut robot ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save phrases' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(puts[0].body.wakePhrases).toEqual(['salut robot']);
+  });
+
+  it('does not promise an English fallback for send and cancel in another language', async () => {
+    mockPhrasesApi({ stopPhrases: ['envoie'], cancelPhrases: ['annule'] });
+    renderModal('fr');
+
+    await screen.findByPlaceholderText('Send phrase 1...');
+    expect(screen.getByText(/Set the phrases you'll say in Francais/)).toBeInTheDocument();
+    expect(screen.queryByText(/English phrases always work/i)).not.toBeInTheDocument();
+  });
+});

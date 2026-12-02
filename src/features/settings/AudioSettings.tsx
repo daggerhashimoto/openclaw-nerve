@@ -79,8 +79,6 @@ function getEdgeVoiceOptions(
 function useLanguage() {
   const [state, setState] = useState<LanguageState | null>(null);
   const [support, setSupport] = useState<LanguageSupportEntry[] | null>(null);
-  // Safer default: assume non-multilingual until support endpoint confirms otherwise.
-  const [isMultilingual, setIsMultilingual] = useState(false);
 
   // Fetch current language on mount
   useEffect(() => {
@@ -105,7 +103,6 @@ function useLanguage() {
       .then((supportData) => {
         if (!supportController.signal.aborted && supportData) {
           setSupport(Array.isArray(supportData.languages) ? supportData.languages : null);
-          setIsMultilingual(Boolean(supportData.isMultilingual));
         }
       })
       .catch((err) => {
@@ -137,7 +134,7 @@ function useLanguage() {
     }
   }, []);
 
-  return { state, support, isMultilingual, setLanguage };
+  return { state, support, setLanguage };
 }
 
 /** Single-line input that expands into a textarea on focus, collapses on blur. */
@@ -478,7 +475,7 @@ export function AudioSettings({
     : PROVIDER_MODELS[ttsProvider] || [];
   const effectiveOpenAIModel = ttsModel || config?.openai.model || 'gpt-realtime-2.1-mini';
   const isRealtimeOpenAIModel = ttsProvider === 'openai' && effectiveOpenAIModel === 'gpt-realtime-2.1-mini';
-  const { state: langState, support, isMultilingual, setLanguage } = useLanguage();
+  const { state: langState, support, setLanguage } = useLanguage();
 
   // Fetch API key status once on mount
   const [apiKeys, setApiKeys] = useState<{ openai: boolean; replicate: boolean; xiaomi: boolean }>({ openai: true, replicate: true, xiaomi: true });
@@ -554,6 +551,8 @@ export function AudioSettings({
   }, [langState]);
 
   const isNonEnglishLocalStt = Boolean(langState && langState.language !== 'en' && sttProvider === 'local');
+  // Same rule the server uses for /api/language/support, read from the model picked below.
+  const isMultilingual = !sttModel.endsWith('.en');
   const showEnglishOnlyWarning = isNonEnglishLocalStt && !isMultilingual;
   const showTinyAccuracyWarning = isNonEnglishLocalStt && isMultilingual && sttModel === 'tiny';
 

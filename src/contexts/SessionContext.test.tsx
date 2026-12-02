@@ -516,6 +516,96 @@ describe('SessionContext', () => {
     });
   });
 
+  it('sends a new agent its opening task under the agent id agents.create returns', async () => {
+    // The gateway keeps the underscore in the id; Nerve's own slug would make it `code-reviewer`.
+    let created = false;
+    rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'agents.create') {
+        created = true;
+        return { ok: true, agentId: 'code_reviewer', name: params?.name, workspace: params?.workspace };
+      }
+      if (method === 'sessions.list') {
+        return {
+          sessions: [
+            { sessionKey: 'agent:main:main', label: 'Main' },
+            ...(created ? [{ sessionKey: 'agent:code_reviewer:main', label: 'code_reviewer' }] : []),
+          ],
+        };
+      }
+      return {};
+    });
+
+    function Spawn() {
+      const { spawnSession, currentSession } = useSessionContext();
+      return (
+        <>
+          <div data-testid="current-session">{currentSession}</div>
+          <button data-testid="spawn-underscore" onClick={() => spawnSession({
+            kind: 'root', agentName: 'code_reviewer', task: 'review the diff', model: 'anthropic/claude-sonnet-4-5',
+          })} />
+        </>
+      );
+    }
+
+    render(<SessionProvider><Spawn /></SessionProvider>);
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+    await act(async () => {
+      screen.getByTestId('spawn-underscore').click();
+    });
+
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('sessions.patch', expect.objectContaining({
+        key: 'agent:code_reviewer:main',
+        label: 'code_reviewer',
+      }));
+      expect(rpcMock).toHaveBeenCalledWith('chat.send', expect.objectContaining({
+        sessionKey: 'agent:code_reviewer:main',
+        message: 'review the diff',
+      }));
+      expect(screen.getByTestId('current-session')).toHaveTextContent('agent:code_reviewer:main');
+    });
+    const usedSlugKey = rpcMock.mock.calls.some(([, params]) => (
+      params?.key === 'agent:code-reviewer:main' || params?.sessionKey === 'agent:code-reviewer:main'
+    ));
+    expect(usedSlugKey).toBe(false);
+  });
+
+  it('refuses a new agent whose name is already an agent, instead of sending its task to that agent', async () => {
+    rpcMock.mockImplementation(async (method: string) => {
+      if (method === 'agents.create') throw new Error('agent "writer" already exists');
+      if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:main:main', label: 'Main' }] };
+      return {};
+    });
+
+    let caughtError: Error | null = null;
+    function Spawn() {
+      const { spawnSession } = useSessionContext();
+      return (
+        <button
+          data-testid="spawn-existing"
+          onClick={async () => {
+            try {
+              await spawnSession({ kind: 'root', agentName: 'Writer', task: 'draft the post' });
+            } catch (err) {
+              caughtError = err as Error;
+            }
+          }}
+        />
+      );
+    }
+
+    render(<SessionProvider><Spawn /></SessionProvider>);
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+    await act(async () => {
+      screen.getByTestId('spawn-existing').click();
+    });
+
+    await waitFor(() => expect(caughtError).not.toBeNull());
+    expect(caughtError!.message).toContain('already exists');
+    expect(rpcMock).not.toHaveBeenCalledWith('sessions.patch', expect.anything());
+    expect(rpcMock).not.toHaveBeenCalledWith('chat.send', expect.anything());
+  });
+
   describe('deleteSession', () => {
     // Gateway stand-in: lists what is still stored and refuses keys the way sessions.delete does.
     function installDeleteGateway(initial: Array<Record<string, unknown>>, refuse: (key: string) => string | null) {

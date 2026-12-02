@@ -104,17 +104,18 @@ describe.skipIf(!opensslAvailable())('startHttpsListener', () => {
   }
 
   it('streams a video body while the route is still producing it', async () => {
-    // The route sends one chunk and holds the rest back until the test opens
-    // the gate, the way a long video file arrives from disk. A listener that
-    // reads the whole body before answering never sends the first chunk, so
-    // the gate would never open.
+    // The route sends the start of the body and holds the rest back until the
+    // test opens the gate, the way a long video file arrives from disk. A
+    // listener that reads the whole body before answering never sends the
+    // start, so the gate would never open.
+    const head = 'first';
     let openGate!: () => void;
     const gate = new Promise<void>((resolve) => { openGate = resolve; });
     const encoder = new TextEncoder();
     const { port } = await listen(() => new Response(
       new ReadableStream({
         async start(controller) {
-          controller.enqueue(encoder.encode('first'));
+          controller.enqueue(encoder.encode(head));
           await gate;
           controller.enqueue(encoder.encode('second'));
           controller.close();
@@ -123,12 +124,19 @@ describe.skipIf(!opensslAvailable())('startHttpsListener', () => {
       { headers: { 'Content-Type': 'video/mp4' } },
     ));
 
-    const firstChunk = get(port, '/api/files/raw?path=clip.mp4')
-      .then((res) => new Promise<string>((resolve) => res.once('data', (chunk) => resolve(String(chunk)))));
-    const arrived = await Promise.race([firstChunk, after(3000, 'no chunk within 3 s')]);
+    // A stream keeps no frame boundaries, so the head may arrive in pieces:
+    // collect bytes until all of it is in, and only then open the gate.
+    const headArrived = get(port, '/api/files/raw?path=clip.mp4').then((res) => new Promise<string>((resolve) => {
+      let received = '';
+      res.on('data', (chunk) => {
+        received += String(chunk);
+        if (received.length >= head.length) resolve(received);
+      });
+    }));
+    const arrived = await Promise.race([headArrived, after(3000, 'no data within 3 s')]);
     openGate();
 
-    expect(arrived).toBe('first');
+    expect(arrived).toBe(head);
   });
 
   it('gives the route the client address and an https URL', async () => {

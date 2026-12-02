@@ -15,6 +15,10 @@
  * any working subagent under it is working, not waiting, and a subagent's thread never waits on
  * the operator, since its "user" is the agent that spawned it.
  *
+ * An agent's question the operator is answering from the board (`answering`) stays where it was,
+ * as it was, while the reply runs or shows under it, though its chat works and its summary moves
+ * on; it no longer waits, so it is not in Waiting's lane or counts and never lights the facade.
+ *
  * Later: an item the operator parked (a server-kept entry, see ./later) leaves its lane while
  * the entry holds it, so it counts as neither waiting nor failing and never lights the facade;
  * `later` lists those items for the Later group. The board is all clear when parked items are
@@ -83,7 +87,10 @@ export interface ParkedItem {
 }
 
 export interface Board {
-  /** Now's projection: Failing, Waiting on you, progress and Since you looked. */
+  /**
+   * Now's projection: Failing, Waiting on you, progress and Since you looked. Its decisions also
+   * hold the questions the operator is answering, which the Waiting lane leaves out.
+   */
   brief: AttentionBrief;
   /** Failing items the operator has not marked seen; the counts count these. */
   lanes: Record<Lane, AttentionItem[]>;
@@ -97,6 +104,8 @@ export interface Board {
   counts: BoardCounts;
   /** Items parked with Later, oldest parked first. */
   later: ParkedItem[];
+  /** The keys of the questions the operator is answering: in `brief.decide`, never counted as waiting. */
+  answered: ReadonlySet<string>;
   /** An item's newest activity, which a Later "when it changes" compares against. */
   stampOf: (item: AttentionItem) => number;
 }
@@ -114,6 +123,45 @@ export interface BoardInput extends Omit<AttentionInput, 'asks'> {
   agentNames: ReadonlyMap<string, string>;
   /** Later's entries by their key (see laterKeyOf); without them nothing is parked. */
   later?: ReadonlyMap<string, LaterEntry>;
+  /** The questions the operator is answering, by session key (see {@link answeringAsks}). */
+  answering?: ReadonlyMap<string, AnsweredAsk>;
+}
+
+/**
+ * A question the operator is answering: the item as it was when the reply was sent, and that
+ * send's id. The item is null once a newer question from the agent took its place.
+ */
+export interface AnsweredAsk {
+  item: AttentionItem | null;
+  send: string;
+}
+
+/**
+ * The questions the operator is answering, by session key. When a reply goes from an item into a
+ * chat whose question is on the board, that question is held as it is until the reply is
+ * dismissed or the next one is sent. Once the agent asks something new it is let go for good, so
+ * an answered question never comes back. `sends` are the replies sent from items, as
+ * [session key, send id]. Returns `prev` when nothing changed.
+ */
+export function answeringAsks(
+  prev: ReadonlyMap<string, AnsweredAsk>,
+  sends: ReadonlyArray<readonly [string, string]>,
+  decide: readonly AttentionItem[],
+): ReadonlyMap<string, AnsweredAsk> {
+  const next = new Map<string, AnsweredAsk>();
+  for (const [key, send] of sends) {
+    const current = decide.find((entry) => entry.kind === 'ask' && entry.detail.sessionKey === key);
+    const held = prev.get(key);
+    if (held?.send !== send) {
+      if (current) next.set(key, { item: current, send });
+    } else if (held.item && current && current.key !== held.item.key) {
+      next.set(key, { item: null, send });
+    } else {
+      next.set(key, held);
+    }
+  }
+  const same = next.size === prev.size && [...next].every(([key, value]) => prev.get(key) === value);
+  return same ? prev : next;
 }
 
 /** The chats active this working day (from 04:00), the Today digest's: every one is summarized. */
@@ -241,6 +289,17 @@ export function buildBoard(input: BoardInput): Board {
       },
     });
   }
+  // The question the operator is answering stays as it was, in place of what its chat says now
+  // (working, or no longer asking), until a new question from the agent takes its place.
+  const answered = new Set<string>();
+  for (const [key, { item: held }] of input.answering ?? []) {
+    if (!held) continue;
+    const current = asks.findIndex((item) => item.detail.sessionKey === key);
+    if (current >= 0 && asks[current].key !== held.key) continue;
+    if (current >= 0) asks[current] = held;
+    else asks.push(held);
+    answered.add(held.key);
+  }
   // Asks can only be judged once the sessions are known; until then they share their status.
   const asksStatus: SourceStatus = sessionsStatus.state !== 'live'
     ? sessionsStatus
@@ -261,18 +320,19 @@ export function buildBoard(input: BoardInput): Board {
   const decide = built.decide.filter(parkedIn('waiting'));
   const blocked = built.blocked.filter((item) => item.kind === 'gone-quiet' || parkedIn('failing')(item));
   later.sort((a, b) => a.entry.parkedAt - b.entry.parkedAt || a.item.key.localeCompare(b.item.key));
-  const brief = later.length === 0 ? built : {
+  // A question being answered keeps its place on the board but does not wait on the operator.
+  const brief = later.length === 0 && answered.size === 0 ? built : {
     ...built,
     decide,
     blocked,
-    allClear: built.allClear || (sourcesAllLive(built.sources) && decide.length === 0 && blocked.length === 0 && built.progress.length === 0),
+    allClear: built.allClear || (sourcesAllLive(built.sources) && decide.every((item) => answered.has(item.key)) && blocked.length === 0 && built.progress.length === 0),
   };
   const parkedKeys = new Set(later.map((entry) => entry.item.key));
 
   const quiet = [...brief.blocked, ...brief.seen.blocked].filter((item) => item.kind === 'gone-quiet');
   const lanes: Record<Lane, AttentionItem[]> = {
     failing: failingItems(brief.blocked),
-    waiting: brief.decide,
+    waiting: brief.decide.filter((item) => !answered.has(item.key)),
     working: [...brief.progress, ...quiet],
     done: brief.finished,
   };
@@ -294,7 +354,7 @@ export function buildBoard(input: BoardInput): Board {
     if (live.has(key) || workingBelow(key)) set(key, { lane: 'working' });
   }
   for (const item of asks) {
-    if (!parkedKeys.has(item.key)) set(item.detail.sessionKey, { lane: 'waiting', ask: item.detail.ask });
+    if (!parkedKeys.has(item.key) && !answered.has(item.key)) set(item.detail.sessionKey, { lane: 'waiting', ask: item.detail.ask });
   }
 
   const agents = buildAgents({ brief, sessions, agentStatus, busyState, agentNames, now });
@@ -330,6 +390,7 @@ export function buildBoard(input: BoardInput): Board {
       agents: new Set(agents.map((line) => line.agentId).filter(Boolean)).size,
     },
     later,
+    answered,
     stampOf,
   };
 }

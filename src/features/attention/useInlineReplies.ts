@@ -52,6 +52,8 @@ export type ReplyOrigin = 'board' | 'item';
 export interface InlineReply {
   sessionKey: string;
   origin: ReplyOrigin;
+  /** The send's idempotency key: each send is a new reply, even in the same words. */
+  id: string;
   /** What the operator sent. */
   prompt: string;
   /** Working until the run's final or error, or until history shows its reply. */
@@ -294,7 +296,7 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
       followAny: false,
     };
     runs.set(sessionKey, run);
-    replies.set(sessionKey, { sessionKey, origin, prompt, status: 'working', text: '', error: null });
+    replies.set(sessionKey, { sessionKey, origin, id: idempotencyKey, prompt, status: 'working', text: '', error: null });
     notify();
     if (!unsubscribeGateway) unsubscribeGateway = gateway.subscribe(onEvent);
     arm(sessionKey, run);

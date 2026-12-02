@@ -44,7 +44,7 @@ import { cn } from '@/lib/utils';
 import { getSessionKey } from '@/types';
 import { addSeen, readLastLook, readSeen, writeLastLook } from './attentionStorage';
 import { FIRST_RUN_WINDOW_MS } from './buildAttention';
-import { askChatKeys, buildBoard, chatKeysToday } from './buildBoard';
+import { answeringAsks, askChatKeys, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
 import { publishBoardFleet } from './boardFleet';
 import { checkedAt as checkedAtOf, failingItems, formatClock, headlineFor, kindWord, NOT_CONNECTED, reasonFor } from './briefCopy';
 import { StartHerePlate } from './AttentionCard';
@@ -394,6 +394,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     sessionKeys: summaryKeys,
     signal: `${currentEpoch}|${refreshSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
   });
+  // Replies sent from items, as [session key, send id]: read as one string, so the board rebuilds
+  // when one is sent or dismissed, not on every word of it.
+  const itemSendsId = useSyncExternalStore(replyStore.subscribe, () => JSON.stringify(replyStore.keys().flatMap((key) => {
+    const reply = replyStore.get(key);
+    return reply?.origin === 'item' ? [[key, reply.id]] : [];
+  })));
+  const itemSends = useMemo(() => JSON.parse(itemSendsId) as Array<[string, string]>, [itemSendsId]);
+  const [answering, setAnswering] = useState<ReadonlyMap<string, AnsweredAsk>>(() => new Map());
   // What was asked for, so a placeholder only ever waits on a summary that is coming.
   const askedSummaries = useMemo(() => new Set(summaryKeys), [summaryKeys]);
 
@@ -430,7 +438,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     summariesAsked: askedSummaries,
     agentNames,
     later: laterList.entries,
-  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, askedSummaries, agentNames, laterList.entries]);
+    answering,
+  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, askedSummaries, agentNames, laterList.entries, answering]);
+  // A question answered from its plate or row stays there with the reply under it, on the desk
+  // and on a phone's Now, until the reply is dismissed; the board does not count it as waiting.
+  const nextAnswering = answeringAsks(answering, itemSends, board.brief.decide);
+  if (nextAnswering !== answering) setAnswering(nextAnswering);
   const brief = board.brief;
   const boardSources = brief.sources;
 
@@ -498,9 +511,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const decideStable = [...approvalOrder.items, ...decisionOrder.items];
   let heldFailing = heldOf(failingStable, blocked.newKeys);
   let heldDecide = heldOf(decideStable, decideNew);
+  // The agent's next question in a chat the operator is replying to shows at once: the reply is under it.
+  const replyingIn = new Set(itemSends.map(([key]) => key));
+  const nextQuestions = decideStable
+    .filter((item) => item.kind === 'ask' && replyingIn.has(item.detail.sessionKey ?? '') && heldDecide.includes(item.key))
+    .map((item) => item.key);
   const autoReveal = [
     ...(heldFailing.length > 0 && settledCount(failingStable, blocked.newKeys) === 0 ? heldFailing : []),
-    ...(heldDecide.length > 0 && settledCount(decideStable, decideNew) === 0 ? heldDecide : []),
+    ...(heldDecide.length > 0 && settledCount(decideStable, decideNew) === 0 ? heldDecide : nextQuestions),
   ];
   if (autoReveal.length > 0) {
     const next = new Set([...revealed, ...autoReveal]);
@@ -801,7 +819,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
-  const allClear = brief.allClear && !waiting && connected;
+  // A question being answered is not waiting, but it stays in sight with its reply.
+  const allClear = brief.allClear && decide.length === 0 && !waiting && connected;
   const disconnectedSince = connected ? null : link.lostAt;
 
   const plate = allClear ? undefined : decide.find((item) => item.key === plateKey);
@@ -1187,7 +1206,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // A receipt for the plate's item sits above the plate that moved on; the rest keep their place.
   const plateReceipts = rows.filter((item) => pendingOf(item) && plateCommitted.has(item.key));
   const rowItems = rows.filter((item) => !plateReceipts.includes(item));
-  const decideLive = actionable(decide);
+  // A question being answered is in sight but not waiting.
+  const decideLive = actionable(decide).filter((item) => !board.answered.has(item.key));
   const decideSection = (
     <Section
       id="attention-decide"

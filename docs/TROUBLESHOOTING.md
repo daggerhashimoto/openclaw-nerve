@@ -158,7 +158,7 @@ unset NERVE_AUTH
 
 **Symptom:** A small notice under the top bar reads "Signal lost. Reconnecting." (later "Signal lost. Reconnecting, attempt N.").
 
-**Cause:** The WebSocket to the gateway dropped. Nerve reconnects automatically, waiting 1 second at first and up to 30 seconds between attempts.
+**Cause:** The WebSocket to the gateway dropped. Nerve reconnects automatically, waiting 1 second at first and up to 30 seconds between attempts. It also tries at once when the browser comes back online, when you return to the page and when a gateway restart from Settings succeeds. If the gateway moved or its token changed, correct the URL or token in Settings > Connection and press **Reconnect**, which works while Nerve is still retrying.
 
 **Diagnosis:**
 
@@ -193,7 +193,7 @@ curl http://127.0.0.1:3080/health
 
 - `serverSideAuth` is `true` (the client is trusted and a gateway token is configured)
 - the saved gateway URL is empty or matches the server's gateway URL
-- that first connection succeeds (if it fails, the dialog shows the error and Nerve retries, see above)
+- that first connection succeeds (until then Nerve shows its loading mark, not the form; if the connection fails, the dialog opens with the error and Nerve retries, see above)
 
 **Fix:**
 

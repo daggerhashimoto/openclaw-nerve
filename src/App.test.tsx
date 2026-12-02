@@ -14,6 +14,14 @@ type SaveAllResult = { ok: boolean; failedPath?: string; conflict?: boolean };
 const originalFetch = global.fetch;
 
 const onlineStatus = vi.hoisted(() => ({ value: true }));
+const connection = vi.hoisted(() => ({
+  state: 'connected' as 'disconnected' | 'connecting' | 'connected' | 'reconnecting',
+  reconnectAttempt: 0,
+  dialogOpen: false,
+  restartNotice: null as { ok: boolean; message: string } | null,
+  retryNow: vi.fn(),
+  restartOptions: undefined as { onRestarted?: () => void } | undefined,
+}));
 const chatRun = vi.hoisted(() => ({ isGenerating: false, handleAbort: vi.fn() }));
 vi.mock('@/hooks/useOnlineStatus', () => ({
   useOnlineStatus: () => onlineStatus.value,
@@ -136,9 +144,10 @@ const {
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({
-    connectionState: 'connected',
+    connectionState: connection.state,
+    retryNow: connection.retryNow,
     connectError: null,
-    reconnectAttempt: 0,
+    reconnectAttempt: connection.reconnectAttempt,
     model: 'gpt-test',
     sparkline: [],
   }),
@@ -206,7 +215,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
 
 vi.mock('@/hooks/useConnectionManager', () => ({
   useConnectionManager: () => ({
-    dialogOpen: false,
+    dialogOpen: connection.dialogOpen,
     editableUrl: 'ws://localhost:18789/ws',
     setEditableUrl: vi.fn(),
     officialUrl: 'ws://localhost:18789/ws',
@@ -231,15 +240,18 @@ vi.mock('@/hooks/useDashboardData', () => ({
 }));
 
 vi.mock('@/hooks/useGatewayRestart', () => ({
-  useGatewayRestart: () => ({
-    showGatewayRestartConfirm: false,
-    gatewayRestarting: false,
-    gatewayRestartNotice: null,
-    handleGatewayRestart: vi.fn(),
-    cancelGatewayRestart: vi.fn(),
-    confirmGatewayRestart: vi.fn(),
-    dismissNotice: vi.fn(),
-  }),
+  useGatewayRestart: (options?: { onRestarted?: () => void }) => {
+    connection.restartOptions = options;
+    return {
+      showGatewayRestartConfirm: false,
+      gatewayRestarting: false,
+      gatewayRestartNotice: connection.restartNotice,
+      handleGatewayRestart: vi.fn(),
+      cancelGatewayRestart: vi.fn(),
+      confirmGatewayRestart: vi.fn(),
+      dismissNotice: vi.fn(),
+    };
+  },
 }));
 
 vi.mock('@/hooks/useKeyboardShortcuts', () => ({
@@ -296,7 +308,7 @@ vi.mock('@/features/file-browser', () => ({
 }));
 
 vi.mock('@/features/connect/ConnectDialog', () => ({
-  ConnectDialog: () => null,
+  ConnectDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="connect-dialog" /> : null),
 }));
 
 vi.mock('@/components/TopBar', () => ({
@@ -2121,5 +2133,97 @@ describe('App connectivity banners', () => {
     expect(banner?.className).toContain('top-[calc(env(safe-area-inset-top,0px)+2.933rem)]');
     expect(banner?.className).toContain('max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)]');
     expect(banner?.className).toContain('max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)]');
+  });
+});
+
+describe('App connection screens', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    mockViewport(true);
+  });
+
+  afterEach(() => {
+    connection.state = 'connected';
+    connection.reconnectAttempt = 0;
+    connection.dialogOpen = false;
+    connection.restartNotice = null;
+    connection.retryNow.mockClear();
+    connection.restartOptions = undefined;
+  });
+
+  it('shows the boot mark, not the connect form, while the automatic connect is running', () => {
+    connection.state = 'connecting';
+    render(<App />);
+
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('connect-dialog')).toBeNull();
+  });
+
+  it('swaps the boot mark for the connect form once the form has something to ask', () => {
+    connection.state = 'disconnected';
+    connection.dialogOpen = true;
+    render(<App />);
+
+    expect(screen.getByTestId('connect-dialog')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading')).toBeNull();
+  });
+
+  it('takes the boot mark away once connected, and does not bring it back when the socket drops', async () => {
+    connection.state = 'connecting';
+    const { rerender } = render(<App />);
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument();
+
+    connection.state = 'connected';
+    rerender(<App />);
+    await waitFor(() => expect(screen.queryByLabelText('Loading')).toBeNull());
+
+    connection.state = 'disconnected';
+    rerender(<App />);
+    expect(screen.queryByLabelText('Loading')).toBeNull();
+    expect(screen.queryByTestId('connect-dialog')).toBeNull();
+  });
+
+  it('keeps the connect form away while the socket reconnects after a drop', () => {
+    connection.state = 'reconnecting';
+    connection.dialogOpen = true;
+    render(<App />);
+
+    expect(screen.queryByTestId('connect-dialog')).toBeNull();
+  });
+
+  it('asks the socket to reconnect at once when a gateway restart succeeds', () => {
+    render(<App />);
+
+    connection.restartOptions?.onRestarted?.();
+
+    expect(connection.retryNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows Signal lost while the socket reconnects', () => {
+    connection.state = 'reconnecting';
+    connection.reconnectAttempt = 4;
+    render(<App />);
+
+    expect(screen.getByText('Signal lost. Reconnecting, attempt 4.')).toBeInTheDocument();
+  });
+
+  it('gives the slot to the restart notice, so Signal lost does not stack under "Gateway restarted successfully"', () => {
+    connection.state = 'reconnecting';
+    connection.reconnectAttempt = 4;
+    connection.restartNotice = { ok: true, message: 'Gateway restarted successfully' };
+    render(<App />);
+
+    expect(screen.getByText('Gateway restarted successfully')).toBeInTheDocument();
+    expect(screen.queryByText(/Signal lost/)).toBeNull();
+  });
+
+  it('gives the slot to a failed restart notice too', () => {
+    connection.state = 'reconnecting';
+    connection.restartNotice = { ok: false, message: 'Gateway restart failed' };
+    render(<App />);
+
+    expect(screen.getByText('Gateway restart failed')).toBeInTheDocument();
+    expect(screen.queryByText(/Signal lost/)).toBeNull();
   });
 });

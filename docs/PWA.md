@@ -174,8 +174,8 @@ socket is reconnecting although the browser is online, puts the text back in the
 so the message can be sent again as it was. If the operator has opened another room by
 then, the composer is not given the first room's text. A send, whether accepted or
 refused, only ever removes the files it carried, never one attached after it started.
-Once the browser is online again the gateway's
-existing reconnecting banner carries the reconnect state.
+Once the browser is online again the socket reconnects at once, without waiting out its
+backoff, and the gateway's existing reconnecting banner carries the reconnect state.
 
 ### Entry links
 

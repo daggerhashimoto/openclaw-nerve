@@ -12,6 +12,8 @@ interface GatewayContextValue {
   connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
+  /** Reconnect now instead of when the backoff ends. Does nothing unless the socket is reconnecting. */
+  retryNow: () => void;
   rpc: (method: string, params?: Record<string, unknown>, options?: RpcOptions) => Promise<unknown>;
   connectError: string;
   reconnectAttempt: number;
@@ -50,7 +52,7 @@ function saveConfig(url: string, token: string) {
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connect: wsConnect, disconnect, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null } = useWebSocket();
+  const { connectionState, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null } = useWebSocket();
   const [model, setModel] = useState('--');
   const [thinking, setThinking] = useState('--');
   const [sparkline, setSparkline] = useState(EMPTY_SPARKLINE);
@@ -157,6 +159,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     connectionState,
     connect,
     disconnect,
+    retryNow,
     rpc,
     connectError,
     reconnectAttempt,
@@ -167,7 +170,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     isVisibleRef,
     subscribe,
   }), [
-    connectionState, connect, disconnect, rpc, connectError,
+    connectionState, connect, disconnect, retryNow, rpc, connectError,
     reconnectAttempt, attachmentPolicy, model, thinking, sparkline, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);

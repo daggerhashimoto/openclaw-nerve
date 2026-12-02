@@ -401,6 +401,8 @@ Workflow actions (execute, complete, approve, reject, abort) do not take a versi
 
 Both pollers stop after 720 attempts (60 minutes) and fail the run with "Run timed out (polling limit reached)". They also stop when the task no longer matches the run. A successful run moves the task to `review` with the reply as its result; a failed one returns it to `todo`.
 
+The pollers live in the server's memory, so at start-up `resumeKanbanRuns()` (`server/routes/kanban.ts`, called from `server/index.ts`) picks up every task that is `in-progress` with a `running` run. It starts the same poller the execute route would have started, the assigned-root one when the assignee resolves to a worker agent and the `subagents` one otherwise, from the `sessionKey`, `childSessionKey` and `runId` stored on the run. It runs in the background and does not hold up start-up, and a second call does not poll a run twice. A resumed poller reads the child session before the 60-minute limit counts: a run that finished while Nerve was down completes with its reply as the result, even when it has since dropped out of the session list (the poller then reads the child's history). A run that is still going gets the limit counted from `run.startedAt`, so one that is already past 60 minutes fails with the timeout on the next check.
+
 Model and thinking resolve as: execute request, then task, then the board's `defaultModel` and `defaultThinking`, then OpenClaw's default model. Thinking falls back to `low` when unset or `off`.
 
 ### Markers and proposals

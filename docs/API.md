@@ -3252,6 +3252,7 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 
 **Notes:**
 - Pollers check 3 seconds after launch, then every 5 seconds, for up to 720 checks (about 60 minutes). After that the run fails with `Run timed out (polling limit reached)`.
+- Pollers live in the server process. When Nerve restarts, it picks up every task that is still `in-progress` with a running run, 3 seconds after start-up, from the identifiers stored on the run. The first check reads the child session before the limit counts, so a run that finished while Nerve was down completes as below. For a run that is still going, the 720 checks are counted from `run.startedAt`.
 - On success the task moves to `review` with the agent's last message as `result` (`Completed (no result text)` when there is none). Kanban markers in it become proposals and are stripped from `result`.
 - On failure the task moves back to `todo` with `run.status: "error"` and `run.error` set. A launch failure shows as `Spawn failed: <message>`.
 

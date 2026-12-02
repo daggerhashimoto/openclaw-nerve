@@ -205,18 +205,19 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
     }
   }, [agentId, selectedKey, save, showFeedback]);
 
-  // Warn before unload when editing is active (issue #9)
+  const selectedLabel = FILE_OPTIONS.find(file => file.key === selectedKey)?.label || selectedKey;
+  // An open editor whose text equals the file holds nothing to lose
+  const dirty = editing && editContent !== (content ?? '');
+
+  // Warn before unload only while the editor holds changes (issue #9)
   useEffect(() => {
-    if (!editing) return;
+    if (!dirty) return;
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [editing]);
-
-  const selectedLabel = FILE_OPTIONS.find(file => file.key === selectedKey)?.label || selectedKey;
-  const dirty = editing && editContent !== (content ?? '');
+  }, [dirty]);
 
   // The agent rewrote the file on disk: show it. A change to the shown file is remembered, and the
   // file reloads once no edit is open and no request is running, so Edit never seeds from an old copy.
@@ -240,7 +241,7 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
             value={selectedKey}
             onChange={(value) => {
               if (value === selectedKey) return;
-              if (editing) {
+              if (dirty) {
                 setPendingSwitchKey(value);
                 return;
               }

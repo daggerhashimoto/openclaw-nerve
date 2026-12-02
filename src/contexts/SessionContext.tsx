@@ -4,7 +4,7 @@ import { useGateway } from './GatewayContext';
 import { useSettings } from './SettingsContext';
 import { getSessionKey, type Session, type AgentLogEntry, type EventEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
 import { playPing } from '@/features/voice/audio-feedback';
-import { describeToolUse, extractText } from '@/utils/helpers';
+import { describeToolUse, extractText, toolBlockId } from '@/utils/helpers';
 import { describeLoggedToolCalls } from '@/lib/toolLog';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
@@ -687,9 +687,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
-  const addAgentLogEntry = useCallback((icon: string, text: string) => {
-    const entry: AgentLogEntry = { icon, text, ts: Date.now() };
-    setAgentLogEntries(prev => [entry, ...prev].slice(0, 100));
+  // Every open tab sees the same gateway events, so a line may carry a key naming its event: the
+  // list skips a key it already shows, and the server skips one already in the file.
+  const addAgentLogEntry = useCallback((icon: string, text: string, key?: string) => {
+    const entry: AgentLogEntry = { icon, text, ts: Date.now(), key };
+    setAgentLogEntries(prev => key && prev.some(logged => logged.key === key) ? prev : [entry, ...prev].slice(0, 100));
     fetch('/api/agentlog', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -759,9 +761,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const name = friendlyName(sk);
     const isSubagent = isSubagentSessionKey(sk);
     const isMain = isTopLevelAgentSessionKey(sk);
+    const runId = eventRunId(p);
 
     const processToolBlocks = (blocks: ContentBlock[]) => {
-      for (const desc of describeLoggedToolCalls(blocks, shouldLogTool)) addAgentLogEntry('🔧', desc);
+      for (const block of blocks) {
+        const key = agentLogKey('tool', sk, toolBlockId(block));
+        for (const desc of describeLoggedToolCalls([block], shouldLogTool)) addAgentLogEntry('🔧', desc, key);
+      }
     };
 
     const processMessages = (msgs: ChatMessage[]) => {
@@ -779,12 +785,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const phase = (ap.data as Record<string, unknown> | undefined)?.phase;
         if (phase === 'start') {
           logStateRef.current['_conv_' + sk] = true;
-          addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started');
+          addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started', agentLogKey('start', sk, runId));
         } else if (phase === 'end') {
-          addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed');
+          addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed', agentLogKey('end', sk, runId));
           delete logStateRef.current['_conv_' + sk];
         } else if (phase === 'error') {
-          addAgentLogEntry('❌', isMain ? 'generation failed' : name + ' failed');
+          addAgentLogEntry('❌', isMain ? 'generation failed' : name + ' failed', agentLogKey('error', sk, runId));
           delete logStateRef.current['_conv_' + sk];
         }
         return;
@@ -794,7 +800,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (evt === 'chat') {
       if ((p.state === 'delta' || p.state === 'started') && !logStateRef.current['_conv_' + sk]) {
         logStateRef.current['_conv_' + sk] = true;
-        addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started');
+        addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started', agentLogKey('start', sk, runId));
       }
       if (Array.isArray(p.content)) processToolBlocks(p.content as ContentBlock[]);
       if (Array.isArray(p.messages)) processMessages(p.messages as ChatMessage[]);
@@ -804,12 +810,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             .then((res: unknown) => processMessages((res as ChatHistoryResponse)?.messages || []))
             .catch(() => {});
         }
-        addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed');
+        addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed', agentLogKey('end', sk, runId));
         delete logStateRef.current['_conv_' + sk];
       } else if (p.state === 'error' || p.state === 'aborted') {
         const icon = p.state === 'error' ? '❌' : '⛔';
         const verb = p.state === 'error' ? 'failed' : 'aborted';
-        addAgentLogEntry(icon, isMain ? (p.state === 'error' ? 'generation failed' : 'response aborted') : name + ' ' + verb);
+        addAgentLogEntry(icon, isMain ? (p.state === 'error' ? 'generation failed' : 'response aborted') : name + ' ' + verb, agentLogKey(p.state, sk, runId));
         delete logStateRef.current['_conv_' + sk];
       }
     } else if (evt === 'cron') {
@@ -817,11 +823,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } else if (evt === 'connect.challenge') {
       addAgentLogEntry('🔗', 'connected to gateway');
     } else if (evt.includes('error')) {
-      addAgentLogEntry('❌', (typeof p.message === 'string' ? p.message : p.error) || 'something went wrong');
+      // Two different errors in one run are two lines, so the key holds the text too.
+      const text = (typeof p.message === 'string' ? p.message : p.error) || 'something went wrong';
+      addAgentLogEntry('❌', text, agentLogKey(evt, sk, runId && `${runId}|${text}`));
     } else if (evt === 'exec.approval.requested') {
-      addAgentLogEntry('🔐', 'requesting exec approval');
+      addAgentLogEntry('🔐', 'requesting exec approval', agentLogKey(evt, sk, runId));
     } else if (evt === 'exec.approval.resolved') {
-      addAgentLogEntry('🔓', 'exec approved');
+      addAgentLogEntry('🔓', 'exec approved', agentLogKey(evt, sk, runId));
     }
   }, [addAgentLogEntry, friendlyName, shouldLogTool]);
 
@@ -1467,6 +1475,14 @@ function replyLength(payload: ChatEventPayload, before: number): number | null {
   if (payload.message && typeof payload.message !== 'string') return extractText(payload.message).length;
   if (typeof payload.deltaText !== 'string') return null;
   return payload.replace ? payload.deltaText.length : before + payload.deltaText.length;
+}
+
+/**
+ * What names an agent log line's event the same way in every tab that sees it: the kind, the session and the
+ * run, approval or tool call. None when the event carries no id, so such a line is never taken for another's.
+ */
+function agentLogKey(kind: string, sessionKey: string, id: string | undefined): string | undefined {
+  return id ? `${kind}|${sessionKey}|${id}` : undefined;
 }
 
 function eventRunId(payload: unknown): string | undefined {

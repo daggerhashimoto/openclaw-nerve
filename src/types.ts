@@ -70,6 +70,8 @@ export interface AgentLogEntry {
   icon: string;
   text: string;
   ts: number;
+  /** Names the gateway event behind the line, the same in every tab, so the line is kept once. */
+  key?: string;
 }
 
 /** A gateway event entry shown in the events panel. */

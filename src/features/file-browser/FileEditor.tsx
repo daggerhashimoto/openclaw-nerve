@@ -163,20 +163,28 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
 
   // Error state
   if (file.error) {
+    // A 413 is the size limit: reading the file again can only fail the same way, so there is no Retry.
+    const tooLarge = file.errorStatus === 413;
     return (
       <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground">
         <AlertTriangle size={16} className="text-destructive" />
         <div className="text-[0.867rem]">
-          Failed to load <span className="font-mono text-foreground">{file.name}</span>
+          {tooLarge ? (
+            <><span className="font-mono text-foreground">{file.name}</span> is too large to open</>
+          ) : (
+            <>Failed to load <span className="font-mono text-foreground">{file.name}</span></>
+          )}
         </div>
         <div className="text-[0.8rem]">{file.error}</div>
-        <button
-          onClick={() => onRetry(file.path)}
-          className="mt-1 inline-flex min-h-[var(--row-unit)] items-center gap-1.5 rounded-[3px] px-2 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised"
-        >
-          <RotateCw size={14} />
-          Retry
-        </button>
+        {!tooLarge && (
+          <button
+            onClick={() => onRetry(file.path)}
+            className="mt-1 inline-flex min-h-[var(--row-unit)] items-center gap-1.5 rounded-[3px] px-2 text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised"
+          >
+            <RotateCw size={14} />
+            Retry
+          </button>
+        )}
       </div>
     );
   }

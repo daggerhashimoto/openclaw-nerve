@@ -611,7 +611,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       setOpenFiles((prev) => prev.map((file) => {
         if (file.path !== filePath) return file;
         if (!res.ok || !data?.ok) {
-          return { ...file, loading: false, error: data?.error || 'Failed to load' };
+          return { ...file, loading: false, error: data?.error || 'Failed to load', errorStatus: res.status };
         }
         return {
           ...file,
@@ -620,6 +620,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
           mtime: data.mtime,
           loading: false,
           error: undefined,
+          errorStatus: undefined,
         };
       }));
     } catch {
@@ -772,7 +773,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
             const next = prev.map((file) => {
               if (file.path !== filePath) return file;
               if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
-              return { ...file, error: 'File was deleted', locked: false, loading: false, changedOnDisk: false };
+              return { ...file, error: 'File was deleted', errorStatus: 404, locked: false, loading: false, changedOnDisk: false };
             });
             rememberDirtyFiles(requestAgentId, next);
             return next;
@@ -793,6 +794,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
             dirty: false,
             mtime: data.mtime,
             error: undefined,
+            errorStatus: undefined,
             changedOnDisk: false,
           };
         });

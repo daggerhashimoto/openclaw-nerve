@@ -152,4 +152,20 @@ describe('MarkdownDocumentView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalledWith('docs/guide.md');
   });
+
+  it('says a file over the size limit is too large to open and offers no Retry', () => {
+    render(
+      <MarkdownDocumentView
+        file={{ ...file, error: 'File too large (1536KB, max 1MB)', errorStatus: 413 }}
+        onContentChange={vi.fn()}
+        onSave={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/is too large to open/)).toBeInTheDocument();
+    expect(screen.getByText('File too large (1536KB, max 1MB)')).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to load/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
 });

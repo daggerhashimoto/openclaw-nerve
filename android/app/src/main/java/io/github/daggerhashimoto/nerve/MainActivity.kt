@@ -302,6 +302,11 @@ class MainActivity : ComponentActivity() {
             if (clearHistoryOnFinish) {
                 clearHistoryOnFinish = false
                 view.clearHistory()
+                // A back guard the page pushed before this point (the call screen opened
+                // by an answer link) went with the list: the page pushes it again.
+                if (NerveOrigin.isSameOrigin(origin, url)) {
+                    view.evaluateJavascript("window.dispatchEvent(new CustomEvent('nerve-android:history-cleared'))", null)
+                }
             }
             if (!NerveOrigin.isSameOrigin(origin, url)) return
             CookieManager.getInstance().flush()

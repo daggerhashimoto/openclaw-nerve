@@ -179,7 +179,12 @@ class IncomingCallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_RING -> startRinging(intent)
-            ACTION_SILENCE -> ringer.stop()
+            // A silence for a call that has since been replaced must not stop the new
+            // call's ringer. No id (the unlock path) silences whatever rings.
+            ACTION_SILENCE -> {
+                val id = intent.getStringExtra(EXTRA_ID)
+                if (id == null || id == current?.id) ringer.stop()
+            }
             ACTION_RESUME -> if (current != null) ringer.start()
             ACTION_ANSWERED -> finish(missed = false, id = intent.getStringExtra(EXTRA_ID))
             ACTION_END -> {

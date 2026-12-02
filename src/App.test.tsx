@@ -2013,6 +2013,9 @@ function createTestBackNavigator() {
         entries.push(data);
         index += 1;
       },
+      replaceState(data: unknown) {
+        entries[index] = data;
+      },
       back() {
         if (index === 0) return;
         index -= 1;

@@ -222,11 +222,13 @@ app when the phone rings for calls itself:
   `window.NerveAndroid`. The app answers with a `nerve-android:native-ring`
   DOM event, `{ on }`, and sends it again after each registration attempt and
   when the app comes back to the front (the setup screen may have changed it).
-- `on` is true only while the last registration attempt ended registered and
-  the phone isn't unregistered. Native push off on the server, an older Nerve
-  without it, not signed in, Nerve unreachable at the last attempt, never
-  registered or Unregister on the setup screen all give `false`, and the sheet
-  rings with its own ringtone, as in a browser.
+- Only a definite answer changes `on`. A registration that succeeded turns it
+  on. Nerve saying native push is off, an older Nerve without it, Unregister
+  on the setup screen, and a new Nerve URL turn it off, and so does never
+  having registered. A failed attempt (Nerve unreachable, a 5xx, not signed
+  in) keeps the last value, so a network blip doesn't make a registered phone
+  ring twice; the setup screen still shows the error. With `on` false the
+  sheet rings with its own ringtone, as in a browser.
 - With `on` true the sheet still shows Answer and Decline. Its Silence (and
   Escape), and a pending Answer or Decline, post
   `{ type: "ring-silence", id }`, which stops the app's ringtone for that call;
@@ -270,9 +272,12 @@ app when the phone rings for calls itself:
   WebView's back list once it has finished loading. Without that, each answered
   call left one more page behind, and Back at Chat reloaded Nerve (once per
   call) before it left the app. The page's own back guard for an open surface
-  (Settings, the call sheet, Attention) is pushed by the page; it must come
-  after the clear, or Back would leave the app instead of closing that surface.
-  The first load of the app has nothing before it and is not cleared.
+  (Settings, the call sheet, Attention) can be pushed before the clear (the
+  call screen an answer link opens), and the clear removes it. So after the
+  clear the app dispatches a `nerve-android:history-cleared` DOM event, and the
+  page pushes the guard again while a surface is open; Back then closes that
+  surface instead of leaving the app. The first load of the app has nothing
+  before it and is not cleared.
 - Hang up in the notification dispatches a `nerve-android:hangup` DOM event.
   The web call ends at once, as if End was tapped, and posts `call-active`
   `false`, which ends the call in the app. If the call is still up three

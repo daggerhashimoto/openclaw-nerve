@@ -62,15 +62,25 @@ export function ConfirmDialog({
   }, [onCancel]);
 
   const handleTabKey = useCallback((e: KeyboardEvent) => {
-    if (e.key !== 'Tab' || !dialogRef.current) return;
+    const dialog = dialogRef.current;
+    if (e.key !== 'Tab' || !dialog) return;
 
-    const focusableElements = dialogRef.current.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    const focusableElements = dialog.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
     );
+
+    // While the action runs every control is disabled: Tab has nowhere to go inside, so it stays on the dialog.
+    if (focusableElements.length === 0) {
+      e.preventDefault();
+      dialog.focus();
+      return;
+    }
+
     const firstElement = focusableElements[0];
     const lastElement = focusableElements[focusableElements.length - 1];
 
-    if (e.shiftKey && document.activeElement === firstElement) {
+    // Focus parked on the dialog itself (while busy) counts as being before the first control.
+    if (e.shiftKey && (document.activeElement === firstElement || document.activeElement === dialog)) {
       e.preventDefault();
       lastElement?.focus();
     } else if (!e.shiftKey && document.activeElement === lastElement) {
@@ -94,6 +104,13 @@ export function ConfirmDialog({
     }
   }, [open, handleKeyDown, handleTabKey]);
 
+  // The buttons go disabled while the action runs, and a focused one stops being a place for focus (browsers
+  // differ on where it lands), so park focus on the dialog itself. Declared after the effect above, which
+  // focuses Cancel when the dialog opens already busy.
+  useEffect(() => {
+    if (open && busy) dialogRef.current?.focus();
+  }, [open, busy]);
+
   if (!open) return null;
 
   return (
@@ -105,7 +122,8 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-message"
-        className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[3px] border border-border bg-popover p-5 nerve-menu-shadow"
+        tabIndex={-1}
+        className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[3px] border border-border bg-popover p-5 outline-none nerve-menu-shadow"
       >
         <div className="mb-5">
           <h3 id="confirm-dialog-title" className="text-[1rem] font-semibold text-foreground">{title}</h3>

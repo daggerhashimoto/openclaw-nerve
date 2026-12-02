@@ -4,6 +4,7 @@ import { SessionProvider, useSessionContext } from './SessionContext';
 import { getSessionKey, type GatewayEvent } from '@/types';
 import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { EventLog } from '@/features/activity/EventLog';
+import { useEventEntries } from '@/features/activity/eventLogStore';
 import { sessionPaneState } from '@/lib/paneState';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
@@ -87,8 +88,7 @@ function SessionUnreadProbe() {
 }
 
 function SessionEventLog() {
-  const { eventEntries } = useSessionContext();
-  return <EventLog entries={eventEntries} />;
+  return <EventLog entries={useEventEntries()} />;
 }
 
 function SessionStatusProbe() {

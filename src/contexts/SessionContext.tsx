@@ -2,7 +2,7 @@
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useGateway } from './GatewayContext';
 import { useSettings } from './SettingsContext';
-import { getSessionKey, type Session, type AgentLogEntry, type EventEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
+import { getSessionKey, type Session, type AgentLogEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
 import { playPing } from '@/features/voice/audio-feedback';
 import { describeToolUse, extractText, toolBlockId } from '@/utils/helpers';
 import { describeLoggedToolCalls } from '@/lib/toolLog';
@@ -16,6 +16,7 @@ import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
+import { EventLogContext, EventLogStore } from '@/features/activity/eventLogStore';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -192,7 +193,6 @@ interface SessionContextValue {
   renameSession: (sessionKey: string, label: string) => Promise<void>;
   updateSession: (sessionKey: string, updates: Partial<Session>) => void;
   agentLogEntries: AgentLogEntry[];
-  eventEntries: EventEntry[];
   agentName: string;
 }
 
@@ -206,7 +206,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [sessionsReady, setSessionsReady] = useState(false);
   const [currentSession, setCurrentSessionRaw] = useState('');
   const [agentLogEntries, setAgentLogEntries] = useState<AgentLogEntry[]>([]);
-  const [eventEntries, setEventEntries] = useState<EventEntry[]>([]);
+  const [eventLog] = useState(() => new EventLogStore());
   const [agentStatus, setAgentStatus] = useState<Record<string, GranularAgentState>>({});
   const [streamedTokens, setStreamedTokens] = useState<Record<string, number>>({});
   // Per session, from its chat frames: the reply's length so far, and the characters not yet reported.
@@ -753,8 +753,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       desc = (typeof p.message === 'string' ? p.message : p.error) || 'Error occurred';
     }
 
-    setEventEntries(prev => [{ badge, badgeCls, desc, ts: new Date() }, ...prev].slice(0, 50));
-  }, []);
+    eventLog.add({ badge, badgeCls, desc, ts: new Date() });
+  }, [eventLog]);
 
   const feedAgentLog = useCallback((evt: string, p: EventPayload) => {
     const sk = p.sessionKey || '';
@@ -1445,16 +1445,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     renameSession,
     updateSession: updateSessionFromEvent,
     agentLogEntries,
-    eventEntries,
     agentName,
   }), [
     displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
-    updateSessionFromEvent, agentLogEntries, eventEntries, agentName,
+    updateSessionFromEvent, agentLogEntries, agentName,
   ]);
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <EventLogContext.Provider value={eventLog}>
+      <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+    </EventLogContext.Provider>
+  );
 }
 
 export function useSessionContext() {

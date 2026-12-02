@@ -75,7 +75,6 @@ const {
     spawnSession: vi.fn(),
     renameSession: vi.fn(),
     agentLogEntries: [],
-    eventEntries: [],
     agentName: 'Nerve',
   };
 
@@ -158,14 +157,16 @@ vi.mock('@/contexts/SessionContext', () => ({
 }));
 
 vi.mock('@/contexts/ChatContext', () => ({
-  useChat: () => ({
-    messages: [],
-    isGenerating: chatRun.isGenerating,
+  useChatStream: () => ({
     stream: null,
     processingStage: null,
     lastEventTimestamp: null,
     activityLog: [],
     currentToolDescription: null,
+  }),
+  useChatState: () => ({
+    messages: [],
+    isGenerating: chatRun.isGenerating,
     handleSend: vi.fn(),
     handleAbort: chatRun.handleAbort,
     handleReset: vi.fn(),

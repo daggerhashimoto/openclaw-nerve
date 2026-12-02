@@ -16,11 +16,12 @@ import {
   useMemo,
   lazy,
   Suspense,
+  type ComponentPropsWithRef,
   type UIEvent as ReactUIEvent,
 } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext, type RemoveAgentOpts, type SpawnSessionOpts } from '@/contexts/SessionContext';
-import { useChat } from '@/contexts/ChatContext';
+import { useChatState, useChatStream, type ChatStreamValue } from '@/contexts/ChatContext';
 import { useSettings, type STTInputMode } from '@/contexts/SettingsContext';
 import { getSessionKey } from '@/types';
 import { useConnectionManager } from '@/hooks/useConnectionManager';
@@ -137,6 +138,12 @@ function nextOpenRequestNonce(): number {
 
 const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
 
+/** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
+function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue>) {
+  const stream = useChatStream();
+  return <ChatPanel {...props} {...stream} />;
+}
+
 export default function App({ onLogout }: AppProps) {
   // Gateway state
   const {
@@ -150,19 +157,17 @@ export default function App({ onLogout }: AppProps) {
   const {
     sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
     busyState, agentStatus, streamedTokens, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
-    agentLogEntries, eventEntries,
+    agentLogEntries,
     agentName,
   } = useSessionContext();
 
   // Chat state
   const {
-    messages, isGenerating, stream, processingStage,
-    lastEventTimestamp, runStartedAt, activityLog, currentToolDescription,
-    lastHeartbeatAt,
+    messages, isGenerating, runStartedAt, lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
     loadMore, hasMore, olderHistory, retryOlderHistory, rowsAbove, readOlderHistory, showRowsFrom, dismissReloadedHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
-  } = useChat();
+  } = useChatState();
 
   // OpenClaw ask_user questions: the dock above the composer, summaries in the transcript,
   // and the agents column lit for every session whose agent waits on an answer.
@@ -1248,19 +1253,14 @@ export default function App({ onLogout }: AppProps) {
       visible={viewMode !== 'kanban'}
       chatPanel={
         <PanelErrorBoundary name="Chat">
-          <ChatPanel
+          <LiveChatPanel
             ref={chatPanelRef}
             id="main-chat"
             messages={chatMessages}
             onSend={handleChatSend}
             onAbort={handleAbort}
             isGenerating={isGenerating}
-            stream={stream}
-            processingStage={processingStage}
-            lastEventTimestamp={lastEventTimestamp}
             runStartedAt={runStartedAt}
-            currentToolDescription={currentToolDescription}
-            activityLog={activityLog}
             onWakeWordState={handleWakeWordState}
             onReset={handleReset}
             searchOpen={searchOpen}
@@ -1525,7 +1525,6 @@ export default function App({ onLogout }: AppProps) {
           tokenRange={tokenRange}
           onTokenRangeChange={setTokenRange}
           logGlow={logGlow}
-          eventEntries={eventEntries}
           eventsVisible={eventsVisible}
           logVisible={logVisible}
           mobilePanelButtonsVisible={isCompactLayout}

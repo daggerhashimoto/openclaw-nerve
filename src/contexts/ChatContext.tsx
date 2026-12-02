@@ -127,7 +127,13 @@ interface ChatContextValue {
   cancelReset: () => void;
 }
 
-const ChatContext = createContext<ChatContextValue | null>(null);
+/** The fields that change with each frame of the run on screen, held apart so the shell does not render with them. */
+type ChatStreamFields = 'stream' | 'processingStage' | 'lastEventTimestamp' | 'activityLog' | 'currentToolDescription';
+export type ChatStreamValue = Pick<ChatContextValue, ChatStreamFields>;
+type ChatStateValue = Omit<ChatContextValue, ChatStreamFields>;
+
+const ChatContext = createContext<ChatStateValue | null>(null);
+const ChatStreamContext = createContext<ChatStreamValue | null>(null);
 
 const TERMINAL_STREAM_EVENTS = new Set(['ignore', 'lifecycle_end', 'chat_final', 'chat_aborted', 'chat_error']);
 
@@ -278,6 +284,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   } = recoveryHook;
   const {
     lastEventTimestamp,
+    setStream,
     setProcessingStage,
     setLastEventTimestamp,
     setActivityLog,
@@ -1191,7 +1198,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.setMessages((prev: ChatMsg[]) => [...prev, userMsg]);
     setIsGenerating(true);
     if (!runOnScreen) {
-      streamHook.setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
+      setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
       setProcessingStage('thinking');
     }
 
@@ -1222,7 +1229,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           activeRunIdRef.current = ack.runId;
           endedRunIdRef.current = null;
           if (runOnScreen) {
-            streamHook.setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
+            setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
             setIsGenerating(true);
             setProcessingStage('thinking');
           }
@@ -1256,7 +1263,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (!runOnScreen) setIsGenerating(false);
       return { ok: false, error: errMsg };
     }
-  }, [rpc, msgHook, streamHook, ttsHook, clearVoiceMessage, incrementGeneration, setProcessingStage, startThinking]);
+  }, [rpc, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking]);
 
   // ─── Abort / Reset ────────────────────────────────────────────────────────
   const handleAbort = useCallback(async () => {
@@ -1301,16 +1308,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ─── Context value ────────────────────────────────────────────────────────
-  const value = useMemo<ChatContextValue>(() => ({
-    messages: msgHook.messages,
-    isGenerating,
+  const streamValue = useMemo<ChatStreamValue>(() => ({
     stream: streamHook.stream,
     processingStage: streamHook.processingStage,
-    lastEventTimestamp: lastEventTimestamp,
-    runStartedAt,
-    lastHeartbeatAt,
+    lastEventTimestamp,
     activityLog: streamHook.activityLog,
     currentToolDescription: streamHook.currentToolDescription,
+  }), [streamHook.stream, streamHook.processingStage, lastEventTimestamp, streamHook.activityLog, streamHook.currentToolDescription]);
+
+  const value = useMemo<ChatStateValue>(() => ({
+    messages: msgHook.messages,
+    isGenerating,
+    runStartedAt,
+    lastHeartbeatAt,
     handleSend,
     handleAbort,
     handleReset,
@@ -1331,13 +1341,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }), [
     msgHook.messages,
     isGenerating,
-    streamHook.stream,
-    streamHook.processingStage,
-    lastEventTimestamp,
     runStartedAt,
     lastHeartbeatAt,
-    streamHook.activityLog,
-    streamHook.currentToolDescription,
     handleSend,
     handleAbort,
     handleReset,
@@ -1359,14 +1364,33 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   return (
     <ChatContext.Provider value={value}>
-      {children}
+      <ChatStreamContext.Provider value={streamValue}>
+        {children}
+      </ChatStreamContext.Provider>
     </ChatContext.Provider>
   );
 }
 
+/** The room's chat without the fields that change on every streamed frame: what the shell reads. */
 // eslint-disable-next-line react-refresh/only-export-components -- hook export is intentional
-export function useChat() {
+export function useChatState() {
   const ctx = useContext(ChatContext);
-  if (!ctx) throw new Error('useChat must be used within ChatProvider');
+  if (!ctx) throw new Error('useChatState must be used within ChatProvider');
   return ctx;
+}
+
+/** The streamed text, stage and tool lines of the run on screen; its readers render with every frame. */
+// eslint-disable-next-line react-refresh/only-export-components -- hook export is intentional
+export function useChatStream() {
+  const ctx = useContext(ChatStreamContext);
+  if (!ctx) throw new Error('useChatStream must be used within ChatProvider');
+  return ctx;
+}
+
+/** All of the room's chat, the streamed fields included. */
+// eslint-disable-next-line react-refresh/only-export-components -- hook export is intentional
+export function useChat(): ChatContextValue {
+  const state = useChatState();
+  const stream = useChatStream();
+  return useMemo(() => ({ ...state, ...stream }), [state, stream]);
 }

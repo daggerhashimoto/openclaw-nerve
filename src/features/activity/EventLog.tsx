@@ -2,6 +2,7 @@ import type { EventEntry } from '@/types';
 import { Pane } from '@/components/ui/Pane';
 import { timeAgo } from '@/lib/formatting';
 import { eventKind } from './activityWords';
+import { useEventEntries } from './eventLogStore';
 
 interface EventLogProps {
   entries: EventEntry[];
@@ -32,4 +33,9 @@ export function EventLog({ entries }: EventLogProps) {
       </div>
     </div>
   );
+}
+
+/** The event log the gateway feeds, read here so only the open panel renders with each frame. */
+export function GatewayEventLog() {
+  return <EventLog entries={useEventEntries()} />;
 }

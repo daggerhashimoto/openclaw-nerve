@@ -1665,6 +1665,31 @@ describe('App Escape and a running reply', () => {
   });
 });
 
+describe('App find shortcut', () => {
+  const findShortcut = () =>
+    (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []).find((shortcut) => shortcut.key === 'f' && shortcut.meta);
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+  });
+
+  it('opens the chat search from Chat, and leaves the browser find alone in Attention, which hides the chat', () => {
+    render(<App />);
+    expect(findShortcut()).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+    expect(findShortcut()).toBeUndefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+    expect(findShortcut()).toBeDefined();
+  });
+});
+
 describe('App compact Sessions panel', () => {
   beforeEach(() => {
     localStorage.clear();

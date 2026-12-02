@@ -841,7 +841,8 @@ export default function App({ onLogout }: AppProps) {
   useKeyboardShortcuts([
     { key: 'k', meta: true, handler: handleOpenPalette },
     { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
-    { key: 'f', meta: true, handler: toggleSearch, skipInEditor: true },  // Cmd+F → chat search (yields to CodeMirror search in editor)
+    // Cmd+F → chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
+    ...(viewMode === 'chat' ? [{ key: 'f', meta: true, handler: toggleSearch, skipInEditor: true }] : []),
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
     // While a voice call is open, a call is ringing or the missed-calls panel
     // is open, Escape belongs to that surface. Escape otherwise waits for the

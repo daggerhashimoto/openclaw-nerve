@@ -247,6 +247,8 @@ vi.mock('@/hooks/useKeyboardShortcuts', () => ({
 }));
 
 const paletteSessionSelect = vi.hoisted(() => ({ current: null as ((key: string) => void) | null }));
+/** Every onSelect the Sessions list was handed, in order: its memoized rows keep the first one they saw. */
+const sessionListSelects = vi.hoisted(() => ({ seen: [] as Array<(key: string) => void> }));
 
 vi.mock('@/features/command-palette/commands', () => ({
   createCommands: () => [],
@@ -439,7 +441,9 @@ vi.mock('@/features/sessions/SessionList', () => ({
     onSelect: (key: string) => void;
     onRemoveAgent?: (agentId: string, opts: { deleteFiles: boolean }) => Promise<void>;
     onSpawn?: (opts: { kind: 'root' | 'subagent'; agentName?: string; parentSessionKey?: string; task: string; model: string; thinking: string; cleanup?: string }) => Promise<void>;
-  }) => (
+  }) => {
+    if (!sessionListSelects.seen.includes(onSelect)) sessionListSelects.seen.push(onSelect);
+    return (
     <div>
       <button type="button" onClick={() => onSelect('agent:bravo:main')}>Select Bravo</button>
       <button type="button" onClick={() => onSelect('agent:alpha:subagent:abc')}>Select Alpha Subagent</button>
@@ -486,7 +490,8 @@ vi.mock('@/features/sessions/SessionList', () => ({
         </button>
       )}
     </div>
-  ),
+    );
+  },
 }));
 
 vi.mock('@/features/workspace/WorkspacePanel', () => ({
@@ -943,6 +948,7 @@ describe('App workspace switch guard', () => {
     dirtyStateByAgent.bravo = false;
     saveAllDirtyFilesByAgent.alpha.mockResolvedValue({ ok: true });
     discardAllDirtyFilesByAgent.alpha.mockImplementation(() => {});
+    sessionListSelects.seen.length = 0;
   });
 
   it('does not guard same-agent subagent navigation', () => {
@@ -968,6 +974,44 @@ describe('App workspace switch guard', () => {
       expect(saveAllDirtyFilesByAgent.alpha).toHaveBeenCalledTimes(1);
       expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
     });
+  });
+
+  // The Sessions list keeps an idle row as it was drawn, so the handler a row first received
+  // is the one it calls for the rest of the page's life.
+  it('hands the Sessions list one select handler, however the page changes', () => {
+    dirtyStateByAgent.alpha = false;
+    const { rerender } = render(<App />);
+
+    dirtyStateByAgent.alpha = true;
+    sessionContext.currentSession = 'agent:alpha:subagent:abc';
+    rerender(<App />);
+
+    expect(sessionListSelects.seen).toHaveLength(1);
+  });
+
+  it('asks before leaving edits made after a row was last drawn', () => {
+    dirtyStateByAgent.alpha = false;
+    const { rerender } = render(<App />);
+    const rowSelect = sessionListSelects.seen[0];
+
+    dirtyStateByAgent.alpha = true;
+    rerender(<App />);
+    act(() => rowSelect('agent:bravo:main'));
+
+    expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
+    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+  });
+
+  it('does not ask over edits that were saved after a row was last drawn', () => {
+    const { rerender } = render(<App />);
+    const rowSelect = sessionListSelects.seen[0];
+
+    dirtyStateByAgent.alpha = false;
+    rerender(<App />);
+    act(() => rowSelect('agent:bravo:main'));
+
+    expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
+    expect(screen.queryByText('Unsaved workspace edits')).not.toBeInTheDocument();
   });
 
   it('lets the user cancel a guarded switch without mutating anything', () => {

@@ -111,8 +111,13 @@ A small Kotlin app with one `WebView` that loads the configured Nerve origin.
   on Android 14+), so the call keeps working with the screen off.
 - **What a WebView lacks.** Web Push and the Notifications API don't exist in
   WebView. Feature detection already hides web-push controls there, and the
-  native push replaces them. `beforeinstallprompt` never fires. The service
-  worker from PR #464 works in WebView.
+  native push replaces them. `beforeinstallprompt` never fires. The page
+  doesn't register the service worker in the app (it recognises the app by
+  the `NerveAndroid/<version>` token in the user agent) and removes one an
+  earlier version left. Offline handling is native: a worker would answer a
+  failed page load with the web offline page, and the app's "Can't reach
+  Nerve. Is Tailscale on?" screen, which also keeps a tapped Answer link for
+  Retry, would never show.
 
 ### Answer hand-off
 

@@ -79,7 +79,19 @@ export function useConnectionManager(): ConnectionManagerState {
     }
   }, []);
 
-  useEffect(() => cancelAutoConnect, [cancelAutoConnect]);
+  // Unmounting ends the retrying too. It is a flag and not a cancel, so the replay
+  // of this effect under StrictMode does not cancel a run that has not begun yet.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (autoRetryTimerRef.current) {
+        clearTimeout(autoRetryTimerRef.current);
+        autoRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   /** Connect to the gateway, save config, and close the dialog. */
   const connectAndClose = useCallback(async (url: string, token: string) => {
@@ -107,7 +119,7 @@ export function useConnectionManager(): ConnectionManagerState {
     const tryConnect = () => {
       autoRetryTimerRef.current = null;
       connectAndClose(url, '').catch(() => {
-        if (gen !== autoConnectGenRef.current) return;
+        if (gen !== autoConnectGenRef.current || !mountedRef.current) return;
         autoRetryTimerRef.current = setTimeout(tryConnect, reconnectDelayMs(++attempt));
       });
     };
@@ -120,6 +132,10 @@ export function useConnectionManager(): ConnectionManagerState {
     autoConnectAttempted.current = true;
 
     const saved = loadConfig();
+
+    // An operator who edits the form before the defaults arrive has taken over:
+    // the answer must not start an automatic connect over their typing.
+    const genBeforeDefaults = autoConnectGenRef.current;
 
     // Always fetch defaults once on mount to establish serverSideAuth and officialUrl
     fetchConnectDefaults().then((defaults) => {
@@ -153,7 +169,9 @@ export function useConnectionManager(): ConnectionManagerState {
       if (
         isServerSideAuth &&
         officialWsUrl &&
-        (!savedUrl || savedMatchesOfficial)
+        (!savedUrl || savedMatchesOfficial) &&
+        genBeforeDefaults === autoConnectGenRef.current &&
+        mountedRef.current
       ) {
         startAutoConnect(officialWsUrl);
       }

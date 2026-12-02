@@ -633,6 +633,7 @@ describe('useFileTree', () => {
         'toggleDirectory',
         'selectFile',
         'refresh',
+        'applyPathChange',
         'handleFileChange',
         'refreshOpenDirectories',
         'revealPath',
@@ -2511,6 +2512,145 @@ describe('useFileTree', () => {
         await waitFor(() => {
           expect(childPaths(result.current.entries, 'projects/docs')).toEqual(['projects/docs/newest.md']);
         });
+      });
+    });
+
+    describe('after the panel renamed, moved, trashed or restored something', () => {
+      function projectListings() {
+        return new Map<string, TreeEntry[]>([
+          ['', [dir('projects')]],
+          ['projects', [dir('projects/app'), dir('projects/lib'), file('projects/readme.md')]],
+          ['projects/app', [dir('projects/app/src'), file('projects/app/package.json')]],
+          ['projects/app/src', [file('projects/app/src/index.ts')]],
+          ['projects/lib', [file('projects/lib/util.ts')]],
+        ]);
+      }
+
+      /** Every folder is open: projects, app, app/src and lib. `renders` records what each render showed. */
+      async function renderWithOpenProjects(listings: Map<string, TreeEntry[]>) {
+        serveListings(listings);
+        const renders: { loading: boolean; entryCount: number }[] = [];
+        const hook = renderHook(() => {
+          const api = useFileTree();
+          renders.push({ loading: api.loading, entryCount: api.entries.length });
+          return api;
+        });
+        await waitFor(() => expect(hook.result.current.loading).toBe(false));
+        for (const path of ['projects', 'projects/app', 'projects/app/src', 'projects/lib']) {
+          await act(async () => {
+            await hook.result.current.toggleDirectory(path);
+          });
+        }
+        await waitFor(() => expect(childPaths(hook.result.current.entries, 'projects/lib')).toEqual(['projects/lib/util.ts']));
+        return { ...hook, renders };
+      }
+
+      function listedPaths() {
+        return vi.mocked(fetch).mock.calls.map(([input]) => getRequestUrl(input).searchParams.get('path') ?? '');
+      }
+
+      it('renames an open folder in place: it stays open with its contents, and only its parent and itself are read', async () => {
+        const listings = projectListings();
+        const { result, renders } = await renderWithOpenProjects(listings);
+
+        listings.set('projects', [dir('projects/lib'), dir('projects/web'), file('projects/readme.md')]);
+        listings.set('projects/web', listings.get('projects/app')!.map((entry) => (
+          { ...entry, path: entry.path.replace('projects/app', 'projects/web') }
+        )));
+        listings.set('projects/web/src', [file('projects/web/src/index.ts')]);
+        listings.delete('projects/app');
+        listings.delete('projects/app/src');
+        vi.mocked(fetch).mockClear();
+        renders.length = 0;
+
+        await act(async () => {
+          await result.current.applyPathChange('projects/app', 'projects/web', 'main');
+        });
+
+        expect(listedPaths().sort()).toEqual(['projects', 'projects/web', 'projects/web/src']);
+        expect([...result.current.expandedPaths].sort()).toEqual([
+          'projects',
+          'projects/lib',
+          'projects/web',
+          'projects/web/src',
+        ]);
+        expect(childPaths(result.current.entries, 'projects')).toEqual([
+          'projects/lib',
+          'projects/web',
+          'projects/readme.md',
+        ]);
+        expect(childPaths(result.current.entries, 'projects/web')).toEqual([
+          'projects/web/src',
+          'projects/web/package.json',
+        ]);
+        expect(childPaths(result.current.entries, 'projects/web/src')).toEqual(['projects/web/src/index.ts']);
+        // The sibling kept what it held, and the tree never went back to loading.
+        expect(childPaths(result.current.entries, 'projects/lib')).toEqual(['projects/lib/util.ts']);
+        expect(renders.length).toBeGreaterThan(0);
+        expect(renders.every((render) => !render.loading && render.entryCount > 0)).toBe(true);
+      });
+
+      it('moves a folder into another open folder: both parents are read and it stays open there', async () => {
+        const listings = projectListings();
+        const { result } = await renderWithOpenProjects(listings);
+
+        listings.set('projects', [dir('projects/lib'), file('projects/readme.md')]);
+        listings.set('projects/lib', [dir('projects/lib/app'), file('projects/lib/util.ts')]);
+        listings.set('projects/lib/app', [dir('projects/lib/app/src'), file('projects/lib/app/package.json')]);
+        listings.set('projects/lib/app/src', [file('projects/lib/app/src/index.ts')]);
+        listings.delete('projects/app');
+        listings.delete('projects/app/src');
+        vi.mocked(fetch).mockClear();
+
+        await act(async () => {
+          await result.current.applyPathChange('projects/app', 'projects/lib/app', 'main');
+        });
+
+        expect(listedPaths().sort()).toEqual(['projects', 'projects/lib', 'projects/lib/app', 'projects/lib/app/src']);
+        expect(result.current.expandedPaths.has('projects/app')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/lib/app/src')).toBe(true);
+        expect(childPaths(result.current.entries, 'projects/lib')).toEqual(['projects/lib/app', 'projects/lib/util.ts']);
+        expect(childPaths(result.current.entries, 'projects/lib/app/src')).toEqual(['projects/lib/app/src/index.ts']);
+      });
+
+      it('lists the root for a .trash the tree does not hold yet, and drops the open state of a permanent delete', async () => {
+        const listings = projectListings();
+        const { result } = await renderWithOpenProjects(listings);
+
+        listings.set('', [dir('.trash'), dir('projects')]);
+        listings.set('projects', [dir('projects/lib'), file('projects/readme.md')]);
+        listings.delete('projects/app');
+        listings.delete('projects/app/src');
+        vi.mocked(fetch).mockClear();
+
+        await act(async () => {
+          await result.current.applyPathChange('projects/app', '.trash/app-1', 'main');
+        });
+
+        expect(listedPaths().sort()).toEqual(['', 'projects']);
+        expect(result.current.entries.map((entry) => entry.path)).toEqual(['.trash', 'projects']);
+        // The open state follows the folder into the trash, so an undo brings it back open.
+        expect(result.current.expandedPaths.has('.trash/app-1/src')).toBe(true);
+        expect(result.current.expandedPaths.has('projects/app/src')).toBe(false);
+
+        await act(async () => {
+          await result.current.applyPathChange('projects/lib', '', 'main');
+        });
+        expect(result.current.expandedPaths.has('projects/lib')).toBe(false);
+        expect([...result.current.expandedPaths].some((path) => path.startsWith('/'))).toBe(false);
+      });
+
+      it('ignores a change that finished for another workspace', async () => {
+        const listings = projectListings();
+        const { result } = await renderWithOpenProjects(listings);
+        vi.mocked(fetch).mockClear();
+
+        await act(async () => {
+          await result.current.applyPathChange('projects/app', 'projects/web', 'other-agent');
+        });
+
+        expect(listedPaths()).toEqual([]);
+        expect(result.current.expandedPaths.has('projects/app')).toBe(true);
       });
     });
   });

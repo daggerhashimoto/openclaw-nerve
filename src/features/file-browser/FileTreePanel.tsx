@@ -139,7 +139,7 @@ export function FileTreePanel({
   const { showHiddenWorkspaceEntries } = useSettings();
   const {
     entries, loading, error, expandedPaths, selectedPath,
-    loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, handleFileChange, refreshOpenDirectories, revealPath,
+    loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange, handleFileChange, refreshOpenDirectories, revealPath,
   } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries);
 
   // React to external file changes. Sequence keeps repeated same-path events distinct,
@@ -532,7 +532,7 @@ export function FileTreePanel({
             sourcePath,
             targetDirPath: '.trash',
           });
-          refresh(workspaceAgentId);
+          void applyPathChange(result.from, result.to, workspaceAgentId);
           onRemapOpenPaths?.(result.from, result.to, workspaceAgentId);
           selectFile(result.to, workspaceAgentId);
           showToastForAgent(workspaceAgentId, { type: 'success', message: `Moved ${basename(result.from)} to .trash` }, 3000);
@@ -541,7 +541,7 @@ export function FileTreePanel({
 
         const result = await postFileOp<FileOpResult>('/api/files/trash', { path: sourcePath });
         onCloseOpenPaths?.(result.from, workspaceAgentId);
-        refresh(workspaceAgentId);
+        void applyPathChange(result.from, result.to, workspaceAgentId);
         showToastForAgent(
           workspaceAgentId,
           {
@@ -559,7 +559,7 @@ export function FileTreePanel({
         sourcePath,
         targetDirPath,
       });
-      refresh(workspaceAgentId);
+      void applyPathChange(result.from, result.to, workspaceAgentId);
       onRemapOpenPaths?.(result.from, result.to, workspaceAgentId);
       selectFile(result.to, workspaceAgentId);
       showToastForAgent(workspaceAgentId, { type: 'success', message: `Moved ${basename(result.from)}` }, 3000);
@@ -567,7 +567,7 @@ export function FileTreePanel({
       const message = err instanceof Error ? err.message : 'Move failed';
       showToastForAgent(workspaceAgentId, { type: 'error', message }, 4500);
     }
-  }, [onCloseOpenPaths, onRemapOpenPaths, postFileOp, refresh, selectFile, showToastForAgent, workspaceAgentId, workspaceInfo]);
+  }, [applyPathChange, onCloseOpenPaths, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId, workspaceInfo]);
 
   const canDropToTarget = useCallback((source: TreeEntry, targetDirPath: string): boolean => {
     if (source.path === '.trash') return false;
@@ -692,7 +692,7 @@ export function FileTreePanel({
         newName: nextName,
       }, targetAgentId);
       clearRenameIfCurrent(renameSession);
-      refresh(targetAgentId);
+      void applyPathChange(result.from, result.to, targetAgentId);
       onRemapOpenPaths?.(result.from, result.to, targetAgentId);
       selectFile(result.to, targetAgentId);
       showToastForAgent(targetAgentId, { type: 'success', message: `Renamed to ${basename(result.to)}` }, 3000);
@@ -703,7 +703,7 @@ export function FileTreePanel({
     } finally {
       renameInFlightRef.current.delete(renameSessionKey);
     }
-  }, [clearRenameIfCurrent, onRemapOpenPaths, postFileOp, refresh, renameState, selectFile, showToastForAgent]);
+  }, [applyPathChange, clearRenameIfCurrent, onRemapOpenPaths, postFileOp, renameState, selectFile, showToastForAgent]);
 
   const moveToTrash = useCallback(async (entry: TreeEntry) => {
     const targetAgentId = workspaceAgentId;
@@ -733,7 +733,7 @@ export function FileTreePanel({
     try {
       const result = await postFileOp<FileOpResult>('/api/files/trash', { path: entry.path }, targetAgentId);
       onCloseOpenPaths?.(result.from, targetAgentId);
-      refresh(targetAgentId);
+      void applyPathChange(result.from, result.to, targetAgentId);
       clearContextMenuIfCurrent(originatingContextMenu);
       showToastForAgent(
         targetAgentId,
@@ -750,14 +750,14 @@ export function FileTreePanel({
       showToastForAgent(targetAgentId, { type: 'error', message }, 4500);
       clearContextMenuIfCurrent(originatingContextMenu);
     }
-  }, [clearContextMenuIfCurrent, onCloseOpenPaths, postFileOp, refresh, showToastForAgent, visibleContextMenu, workspaceAgentId, workspaceInfo]);
+  }, [applyPathChange, clearContextMenuIfCurrent, onCloseOpenPaths, postFileOp, showToastForAgent, visibleContextMenu, workspaceAgentId, workspaceInfo]);
 
   const confirmPermanentDelete = useCallback(async (confirmation: ScopedDeleteConfirmation) => {
     const targetAgentId = confirmation.agentId;
     try {
       const result = await postFileOp<FileOpResult>('/api/files/trash', { path: confirmation.entry.path }, targetAgentId);
       onCloseOpenPaths?.(result.from, targetAgentId);
-      refresh(targetAgentId);
+      void applyPathChange(result.from, result.to, targetAgentId);
       showToastForAgent(
         targetAgentId,
         { type: 'success', message: `Permanently deleted ${basename(result.from)}` },
@@ -769,12 +769,12 @@ export function FileTreePanel({
     } finally {
       clearDeleteConfirmationIfCurrent(confirmation);
     }
-  }, [clearDeleteConfirmationIfCurrent, onCloseOpenPaths, postFileOp, refresh, showToastForAgent]);
+  }, [applyPathChange, clearDeleteConfirmationIfCurrent, onCloseOpenPaths, postFileOp, showToastForAgent]);
 
   const restoreEntry = useCallback(async (entryPath: string, targetAgentId = workspaceAgentId) => {
     try {
       const result = await postFileOp<FileOpResult>('/api/files/restore', { path: entryPath }, targetAgentId);
-      refresh(targetAgentId);
+      void applyPathChange(result.from, result.to, targetAgentId);
       onRemapOpenPaths?.(result.from, result.to, targetAgentId);
       selectFile(result.to, targetAgentId);
       showToastForAgent(targetAgentId, { type: 'success', message: `Restored ${basename(result.to)}` }, 3000);
@@ -782,7 +782,7 @@ export function FileTreePanel({
       const message = err instanceof Error ? err.message : 'Restore failed';
       showToastForAgent(targetAgentId, { type: 'error', message }, 4500);
     }
-  }, [onRemapOpenPaths, postFileOp, refresh, selectFile, showToastForAgent, workspaceAgentId]);
+  }, [applyPathChange, onRemapOpenPaths, postFileOp, selectFile, showToastForAgent, workspaceAgentId]);
 
   const handleUndoToast = useCallback(async () => {
     if (!visibleToast || visibleToast.type !== 'undo') return;

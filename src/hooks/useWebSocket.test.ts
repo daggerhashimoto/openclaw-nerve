@@ -242,6 +242,120 @@ describe('useWebSocket', () => {
       expect(result.current.connectError).toBe('Connection timed out — retry');
     });
 
+    describe('a first connect that closes before it completes', () => {
+      /** Track the sockets the hook opens. */
+      function trackSockets(): MockWebSocket[] {
+        const wsInstances: MockWebSocket[] = [];
+        const OriginalMockWS = MockWebSocket;
+        (globalThis as unknown as { WebSocket: typeof MockWebSocket }).WebSocket = class extends OriginalMockWS {
+          constructor(url: string) {
+            super(url);
+            wsInstances.push(this);
+          }
+        };
+        return wsInstances;
+      }
+
+      /** The proxy ends a refused gateway or a blocked target with a close and no error event. */
+      function closeCleanly(ws: MockWebSocket, reason = '') {
+        ws.readyState = MockWebSocket.CLOSED;
+        ws.onclose?.(new CloseEvent('close', { code: reason ? 1008 : 1000, reason }));
+      }
+
+      it('says the gateway is unreachable when the close carries no reason', async () => {
+        const wsInstances = trackSockets();
+        const { result } = renderHook(() => useWebSocket());
+
+        act(() => {
+          result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        act(() => {
+          closeCleanly(wsInstances[0]);
+        });
+
+        expect(result.current.connectionState).toBe('disconnected');
+        expect(result.current.connectError).toBe('Gateway unreachable at ws://localhost:8080');
+      });
+
+      it('shows the reason the proxy closed with', async () => {
+        const wsInstances = trackSockets();
+        const { result } = renderHook(() => useWebSocket());
+
+        act(() => {
+          result.current.connect('ws://remote.example:8080', 'test-token').catch(() => {});
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        act(() => {
+          closeCleanly(wsInstances[0], 'Target not allowed');
+        });
+
+        expect(result.current.connectError).toBe('Target not allowed');
+      });
+
+      it('keeps an error that was already set, such as a failed auth', async () => {
+        const wsInstances = trackSockets();
+        const { result } = renderHook(() => useWebSocket());
+
+        act(() => {
+          result.current.connect('ws://localhost:8080', 'bad-token').catch(() => {});
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        const ws = wsInstances[0];
+        act(() => {
+          ws.simulateMessage({ type: 'event', event: 'connect.challenge', payload: { nonce: 'n' } });
+        });
+        act(() => {
+          ws.simulateMessage({
+            type: 'res',
+            id: getConnectRequest(ws)?.id,
+            ok: false,
+            error: { message: 'bad token' },
+          });
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+
+        expect(result.current.connectError).toBe('Auth failed: bad token');
+      });
+
+      it('stays quiet when a reconnect after a lost connection fails', async () => {
+        const wsInstances = trackSockets();
+        const { result } = renderHook(() => useWebSocket());
+
+        act(() => {
+          result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        act(() => {
+          simulateAuthHandshake(wsInstances[0]);
+        });
+        act(() => {
+          closeCleanly(wsInstances[0]);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000);
+        });
+        expect(wsInstances.length).toBe(2);
+
+        act(() => {
+          closeCleanly(wsInstances[1]);
+        });
+
+        expect(result.current.connectionState).toBe('reconnecting');
+        expect(result.current.connectError).toBe('');
+      });
+    });
+
     it('should transition to connecting state when connect is called', async () => {
       const { result } = renderHook(() => useWebSocket());
       

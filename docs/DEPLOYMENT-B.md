@@ -216,7 +216,7 @@ In the browser, check these separately:
 
 ### `Target not allowed` on WebSocket connect
 
-The browser asked the proxy for a host other than the gateway in `GATEWAY_URL` that is not in `WS_ALLOWED_HOSTS`. Nerve closes the connection with code 1008.
+The browser asked the proxy for a host other than the gateway in `GATEWAY_URL` that is not in `WS_ALLOWED_HOSTS`. Nerve closes the connection with code 1008, and the connect dialog shows `Target not allowed`.
 
 **Fix:** make `GATEWAY_URL` in `.env` the gateway's exact address (same host and port), or add the extra hostname or IP to `WS_ALLOWED_HOSTS`, then restart Nerve.
 

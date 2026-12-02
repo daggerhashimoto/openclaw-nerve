@@ -12,6 +12,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { useGateway, loadConfig, saveConfig } from '@/contexts/GatewayContext';
 import { DEFAULT_GATEWAY_WS } from '@/lib/constants';
 import { areGatewayUrlsEquivalent } from '@/lib/gatewayUrls';
+import { reconnectDelayMs } from '@/hooks/useWebSocket';
 
 export interface ConnectionManagerState {
   dialogOpen: boolean;
@@ -23,6 +24,8 @@ export interface ConnectionManagerState {
   setEditableToken: (token: string) => void;
   handleConnect: (url: string, token: string) => Promise<void>;
   handleReconnect: () => Promise<void>;
+  /** Stop retrying the automatic connect (the operator is editing the form). */
+  cancelAutoConnect: () => void;
   serverSideAuth: boolean;
 }
 
@@ -61,12 +64,55 @@ export function useConnectionManager(): ConnectionManagerState {
   // Track if we've attempted auto-connect to avoid re-running
   const autoConnectAttempted = useRef(false);
 
+  // The automatic connect to the official gateway retries while it fails. The
+  // generation says which run is current, so a cancel also silences a run whose
+  // attempt is still in flight.
+  const autoConnectGenRef = useRef(0);
+  const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /** Stop retrying the automatic connect: the operator took over, or the page is going away. */
+  const cancelAutoConnect = useCallback(() => {
+    autoConnectGenRef.current++;
+    if (autoRetryTimerRef.current) {
+      clearTimeout(autoRetryTimerRef.current);
+      autoRetryTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelAutoConnect, [cancelAutoConnect]);
+
   /** Connect to the gateway, save config, and close the dialog. */
-  const handleConnect = useCallback(async (url: string, token: string) => {
+  const connectAndClose = useCallback(async (url: string, token: string) => {
     saveConfig(url, token);
     await connect(url, token);
     setDialogOpen(false);
   }, [connect]);
+
+  /** The operator's own connect (the dialog's button); it ends any automatic retry. */
+  const handleConnect = useCallback(async (url: string, token: string) => {
+    cancelAutoConnect();
+    await connectAndClose(url, token);
+  }, [cancelAutoConnect, connectAndClose]);
+
+  /**
+   * Connect to the official gateway on the operator's behalf. While it fails the
+   * connect form stays up (with the error), and the attempt repeats on the same
+   * backoff as a reconnect until it connects or the operator takes over, so Nerve
+   * comes up on its own once the gateway is back.
+   */
+  const startAutoConnect = useCallback((url: string) => {
+    cancelAutoConnect();
+    const gen = autoConnectGenRef.current;
+    let attempt = 0;
+    const tryConnect = () => {
+      autoRetryTimerRef.current = null;
+      connectAndClose(url, '').catch(() => {
+        if (gen !== autoConnectGenRef.current) return;
+        autoRetryTimerRef.current = setTimeout(tryConnect, reconnectDelayMs(++attempt));
+      });
+    };
+    tryConnect();
+  }, [cancelAutoConnect, connectAndClose]);
 
   // Fetch server defaults (async, can't run in initializer)
   useEffect(() => {
@@ -109,18 +155,17 @@ export function useConnectionManager(): ConnectionManagerState {
         officialWsUrl &&
         (!savedUrl || savedMatchesOfficial)
       ) {
-        handleConnect(officialWsUrl, '').catch(() => {
-          // Auto-connect failed - user can manually connect via dialog
-        });
+        startAutoConnect(officialWsUrl);
       }
     });
-  }, [handleConnect]);
+  }, [startAutoConnect]);
 
   const handleReconnect = useCallback(async () => {
     // Don't reconnect if already connecting
     if (connectionState === 'connecting' || connectionState === 'reconnecting') {
       return;
     }
+    cancelAutoConnect();
 
     const isOfficialUrl = areGatewayUrlsEquivalent(editableUrl, officialUrl);
     if (editableUrl && (editableToken || (serverSideAuth && isOfficialUrl))) {
@@ -148,7 +193,7 @@ export function useConnectionManager(): ConnectionManagerState {
     } else {
       setDialogOpen(true);
     }
-  }, [connect, disconnect, editableUrl, editableToken, connectionState, serverSideAuth, officialUrl]);
+  }, [cancelAutoConnect, connect, disconnect, editableUrl, editableToken, connectionState, serverSideAuth, officialUrl]);
 
   return {
     dialogOpen,
@@ -160,6 +205,7 @@ export function useConnectionManager(): ConnectionManagerState {
     setEditableToken,
     handleConnect,
     handleReconnect,
+    cancelAutoConnect,
     serverSideAuth,
   };
 }

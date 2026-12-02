@@ -312,7 +312,7 @@ export default function App({ onLogout }: AppProps) {
     editableUrl, setEditableUrl,
     officialUrl,
     editableToken, setEditableToken,
-    handleConnect, handleReconnect,
+    handleConnect, handleReconnect, cancelAutoConnect,
     serverSideAuth,
   } = useConnectionManager();
 
@@ -1443,6 +1443,7 @@ export default function App({ onLogout }: AppProps) {
         defaultToken={editableToken}
         officialUrl={officialUrl}
         serverSideAuth={serverSideAuth}
+        onEdit={cancelAutoConnect}
       />
 
       {/*

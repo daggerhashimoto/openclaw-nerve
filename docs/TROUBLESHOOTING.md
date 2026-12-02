@@ -177,6 +177,14 @@ curl http://127.0.0.1:3080/health
 - If it keeps happening, check firewall rules and the network path.
 - If a stale manual token is saved in the browser, remove `localStorage` key `oc-config` (or clear site data) and reload.
 
+### "Gateway unreachable at ..." in the connect dialog
+
+**Symptom:** The "Connect to your OpenClaw gateway" dialog shows `Gateway unreachable at ws://...`, or the reason the connection closed with, such as `Target not allowed`.
+
+**Cause:** Nerve opened its WebSocket but the gateway did not answer: it is down or restarting (Nerve started first at boot, `openclaw update` is running), or the URL points at a host Nerve may not reach (see "Target not allowed" below).
+
+**Fix:** Start the gateway (`openclaw gateway status`). When the dialog came up by itself (server-side auth, official gateway URL), Nerve keeps trying in the background, waiting 1 second at first and up to 30 seconds between attempts, and connects as soon as the gateway answers. It stops trying when you press **Connect to gateway**, edit the URL or token, or close the page. A connection you start by hand, to a URL you typed, is tried once.
+
 ### Auto-connect does not happen
 
 **Symptom:** The connect dialog appears although the gateway is running.
@@ -185,7 +193,7 @@ curl http://127.0.0.1:3080/health
 
 - `serverSideAuth` is `true` (the client is trusted and a gateway token is configured)
 - the saved gateway URL is empty or matches the server's gateway URL
-- that first connection succeeds
+- that first connection succeeds (if it fails, the dialog shows the error and Nerve retries, see above)
 
 **Fix:**
 
@@ -224,7 +232,7 @@ Setup writes these for its Tailscale, Network and Custom access modes, but not f
 
 ### "Target not allowed" WebSocket error
 
-**Symptom:** The browser console shows the WebSocket closing with code 1008 and reason `Target not allowed`.
+**Symptom:** The browser console shows the WebSocket closing with code 1008 and reason `Target not allowed`, and the connect dialog shows `Target not allowed`.
 
 **Cause:** The browser asked for a gateway other than `GATEWAY_URL` whose hostname is not in `WS_ALLOWED_HOSTS`, or its scheme is not `ws:` or `wss:`.
 

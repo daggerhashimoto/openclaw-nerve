@@ -329,7 +329,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Check in order:**
 
-1. **Sound on?** Settings, Audio, **Sound effects** must be on. It is off by default and also controls spoken replies. (**UI sound volume** affects only the interface chimes, not TTS.)
+1. **Sound on?** Settings, Audio, **Sounds and spoken replies** must be on. It is off by default and controls the chimes too. (**UI sound volume** affects only the interface chimes, not TTS.)
 2. **Provider:** Settings, Audio, **TTS provider**.
 3. **API key present?**
    - OpenAI: `OPENAI_API_KEY`

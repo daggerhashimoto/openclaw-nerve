@@ -168,6 +168,21 @@ describe('createCommands appearance', () => {
   });
 });
 
+describe('createCommands sound command', () => {
+  it('is named for sounds and spoken replies and still found by sound searches', () => {
+    const onToggleSound = vi.fn();
+    const cmds = createCommands({ ...noopActions(), onToggleSound });
+    const sound = cmds.find((c) => c.id === 'sound');
+
+    expect(sound?.label).toBe('Toggle sounds and spoken replies');
+    for (const query of ['sound', 'sound effects', 'spoken', 'tts', 'mute']) {
+      expect(filterCommands(cmds, query).some((c) => c.id === 'sound')).toBe(true);
+    }
+    sound!.action();
+    expect(onToggleSound).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('createCommands view commands', () => {
   it('palette offers Go to Attention', () => {
     for (const canShowKanban of [true, false]) {

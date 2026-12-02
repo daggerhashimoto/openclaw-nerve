@@ -239,7 +239,7 @@ describe('AudioSettings', () => {
   });
 
   describe('UI sound volume', () => {
-    it('changes UI sound volume independently from the sound effects toggle', async () => {
+    it('changes UI sound volume independently from the sounds and spoken replies toggle', async () => {
       const onUiSoundVolumeChange = vi.fn();
       const onToggleSound = vi.fn();
       render(
@@ -282,12 +282,14 @@ describe('AudioSettings', () => {
       expect(screen.getByText('0%')).toBeInTheDocument();
     });
 
-    it('leaves the sound effects toggle as it was', async () => {
+    it('says the sound switch also controls spoken replies', async () => {
       render(<AudioSettings {...baseProps} section="output" />);
 
-      expect(await screen.findByRole('switch', { name: 'Toggle sound effects' })).toBeInTheDocument();
-      expect(screen.getByText('Sound effects')).toBeInTheDocument();
-      expect(screen.queryByText(/spoken replies/i)).not.toBeInTheDocument();
+      const toggle = await screen.findByRole('switch', { name: 'Toggle sounds and spoken replies' });
+      expect(toggle).toBeInTheDocument();
+      expect(screen.getByText('Sounds and spoken replies')).toBeInTheDocument();
+      expect(screen.getByText('Chimes play and replies are read aloud only while this is on.')).toBeInTheDocument();
+      expect(screen.queryByText('Sound effects')).not.toBeInTheDocument();
     });
 
     it('is not part of the input section', () => {

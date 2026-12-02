@@ -470,7 +470,7 @@ The Settings drawer has four sections: **Connection**, **Audio**, **Appearance**
 | Gateway URL and auth token | Connection | Browser (`oc-config`) |
 | Language | Audio | Server, `NERVE_LANGUAGE` in `.env` |
 | Voice phrases | Audio | Server, voice phrases file |
-| Sound effects (also turns spoken replies on or off) | Audio | Browser, off by default |
+| Sounds and spoken replies (one switch for the chimes and for reading replies aloud) | Audio | Browser, off by default |
 | UI sound volume (wake, send and cancel chimes and the completion ping; TTS is unaffected) | Audio | Browser, 100% by default |
 | TTS provider and model | Audio | Browser |
 | TTS voice settings | Audio | Server, `tts-config.json` in the project root |

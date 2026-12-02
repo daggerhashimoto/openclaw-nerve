@@ -131,10 +131,10 @@ export function createCommands(actions: CommandActions): Command[] {
     },
     {
       id: 'sound',
-      label: 'Toggle sound effects',
+      label: 'Toggle sounds and spoken replies',
       action: actions.onToggleSound,
       category: 'settings',
-      keywords: ['audio', 'mute', 'sfx'],
+      keywords: ['audio', 'mute', 'sfx', 'sound effects', 'tts'],
     },
     {
       id: 'settings',

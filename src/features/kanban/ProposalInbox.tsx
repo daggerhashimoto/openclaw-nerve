@@ -21,8 +21,24 @@ function RelativeTime({ ts }: { ts: number }) {
   return <span className="font-mono tabular">{label}</span>;
 }
 
-/* Summary: the title in Reading White, then what the proposal is in one muted line */
-function ProposalSummary({ proposal }: { proposal: KanbanProposal }) {
+/* One changed field's new value as plain text */
+function formatValue(value: unknown): string {
+  if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) return 'none';
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(String).join(', ');
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+/* Summary: the title in Reading White, then what the proposal is in one muted line. An update
+   names its task (the id when the board does not hold it) and lists each field with its new value. */
+function ProposalSummary({
+  proposal,
+  taskTitles,
+}: {
+  proposal: KanbanProposal;
+  taskTitles: Record<string, string>;
+}) {
   const { type, payload } = proposal;
   if (type === 'create') {
     const title = (payload.title as string) || 'Untitled';
@@ -30,7 +46,7 @@ function ProposalSummary({ proposal }: { proposal: KanbanProposal }) {
     const labels = payload.labels as string[] | undefined;
     const parts = ['New task', priority, labels?.join(', ')].filter(Boolean);
     return (
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0">
         <p className="truncate text-[0.867rem] text-foreground">{title}</p>
         <p className="flex flex-wrap gap-x-2 text-[0.8rem] text-muted-foreground">
           {parts.map((part, i) => <span key={i} className="truncate">{part}</span>)}
@@ -42,16 +58,29 @@ function ProposalSummary({ proposal }: { proposal: KanbanProposal }) {
 
   // Update proposal
   const taskId = (payload.id as string) || '???';
-  const changes = Object.keys(payload).filter((k) => k !== 'id');
+  const taskTitle = taskTitles[taskId];
+  const changes = Object.entries(payload).filter(([key]) => key !== 'id');
   return (
-    <div className="min-w-0 flex-1">
-      <p className="truncate text-[0.867rem] text-foreground">
-        Update <span className="font-mono text-[0.8rem] text-muted-foreground">{taskId.slice(0, 8)}</span>
+    <div className="min-w-0">
+      <p className="truncate text-[0.867rem] text-foreground" title={taskTitle ?? taskId}>
+        {taskTitle ?? <span className="font-mono text-[0.8rem]">{taskId}</span>}
       </p>
       <p className="flex flex-wrap gap-x-2 text-[0.8rem] text-muted-foreground">
-        <span className="truncate">{changes.length ? changes.join(', ') : 'no fields'}</span>
+        <span>Update</span>
         <RelativeTime ts={proposal.proposedAt} />
       </p>
+      {changes.length === 0 ? (
+        <p className="text-[0.8rem] text-muted-foreground">no fields</p>
+      ) : (
+        changes.map(([key, value]) => {
+          const text = formatValue(value);
+          return (
+            <p key={key} title={text} className="line-clamp-3 break-words text-[0.8rem] text-muted-foreground">
+              <span className="font-mono">{key}:</span> {text}
+            </p>
+          );
+        })
+      )}
     </div>
   );
 }
@@ -60,15 +89,18 @@ function ProposalSummary({ proposal }: { proposal: KanbanProposal }) {
 function ProposalRow({
   proposal,
   highlighted,
+  taskTitles,
   onApprove,
   onReject,
 }: {
   proposal: KanbanProposal;
   highlighted: boolean;
+  taskTitles: Record<string, string>;
   onApprove: (id: string) => void | Promise<void>;
   onReject: (id: string) => void | Promise<void>;
 }) {
   const [acting, setActing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
 
   /* A proposal opened from outside the inbox scrolls into view once, when its row appears */
@@ -76,19 +108,14 @@ function ProposalRow({
     if (highlighted) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [highlighted]);
 
-  const handleApprove = async () => {
+  /* The server's reason for a failed answer stays on the row, so the buttons never fail silently */
+  const answer = async (action: (id: string) => void | Promise<void>) => {
     setActing(true);
+    setError(null);
     try {
-      await onApprove(proposal.id);
-    } finally {
-      setActing(false);
-    }
-  };
-
-  const handleReject = async () => {
-    setActing(true);
-    try {
-      await onReject(proposal.id);
+      await action(proposal.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The proposal could not be answered.');
     } finally {
       setActing(false);
     }
@@ -103,11 +130,18 @@ function ProposalRow({
       }`}
     >
       <Pane state="operator" size="sm" label="Waiting on you" className="mt-[5px]" />
-      <ProposalSummary proposal={proposal} />
+      <div className="min-w-0 flex-1">
+        <ProposalSummary proposal={proposal} taskTitles={taskTitles} />
+        {error && (
+          <p role="alert" className="m-0 break-words font-mono text-[0.8rem] text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
       <div className="flex shrink-0 items-center gap-0.5">
         <button
           type="button"
-          onClick={handleApprove}
+          onClick={() => answer(onApprove)}
           disabled={acting}
           title="Approve"
           aria-label="Approve proposal"
@@ -118,7 +152,7 @@ function ProposalRow({
         </button>
         <button
           type="button"
-          onClick={handleReject}
+          onClick={() => answer(onReject)}
           disabled={acting}
           title="Reject"
           aria-label="Reject proposal"
@@ -132,6 +166,8 @@ function ProposalRow({
   );
 }
 
+const NO_TITLES: Record<string, string> = {};
+
 /* Main inbox panel */
 interface ProposalInboxProps {
   proposals: KanbanProposal[];
@@ -139,6 +175,8 @@ interface ProposalInboxProps {
   onReject: (id: string) => void | Promise<void>;
   /** The proposal to mark and scroll to, when the inbox was opened for one. */
   highlightId?: string | null;
+  /** Task titles by id, so an update proposal can name the task it changes. */
+  taskTitles?: Record<string, string>;
 }
 
 export const ProposalInbox = memo(function ProposalInbox({
@@ -146,6 +184,7 @@ export const ProposalInbox = memo(function ProposalInbox({
   onApprove,
   onReject,
   highlightId = null,
+  taskTitles = NO_TITLES,
 }: ProposalInboxProps) {
   if (proposals.length === 0) {
     return (
@@ -162,6 +201,7 @@ export const ProposalInbox = memo(function ProposalInbox({
           key={p.id}
           proposal={p}
           highlighted={p.id === highlightId}
+          taskTitles={taskTitles}
           onApprove={onApprove}
           onReject={onReject}
         />

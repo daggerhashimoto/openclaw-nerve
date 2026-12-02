@@ -21,6 +21,13 @@ interface ProposalsResponse {
   proposals: KanbanProposal[];
 }
 
+/** The server's reason a proposal answer failed, or null when it was already handled elsewhere (the phone, Attention). */
+async function answerFailure(res: Response): Promise<Error | null> {
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 409 && body.error === 'already_resolved') return null;
+  return new Error(body.details || body.error || `HTTP ${res.status}`);
+}
+
 export function useProposals() {
   const [proposals, setProposals] = useState<KanbanProposal[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,12 +68,15 @@ export function useProposals() {
     const res = await fetch(`/api/kanban/proposals/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
     });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.details || body.error || `HTTP ${res.status}`);
+    let data: unknown = null;
+    if (res.ok) {
+      data = await res.json();
+    } else {
+      // Anything but "already handled" fails and keeps the row, which shows why
+      const failure = await answerFailure(res);
+      if (failure) throw failure;
     }
-    const data = await res.json();
-    // Remove from local state immediately
+    // Remove from local state immediately; a proposal handled elsewhere goes too
     setProposals((prev) => prev.filter((p) => p.id !== id));
     return data;
   }, []);
@@ -78,10 +88,10 @@ export function useProposals() {
       body: JSON.stringify({ reason }),
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.details || body.error || `HTTP ${res.status}`);
+      const failure = await answerFailure(res);
+      if (failure) throw failure;
     }
-    // Remove from local state immediately
+    // Remove from local state immediately; a proposal handled elsewhere goes too
     setProposals((prev) => prev.filter((p) => p.id !== id));
   }, []);
 

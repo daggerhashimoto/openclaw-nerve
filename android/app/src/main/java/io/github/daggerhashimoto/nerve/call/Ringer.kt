@@ -7,6 +7,8 @@ import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -21,6 +23,7 @@ import android.provider.Settings
 class Ringer(context: Context) {
     private val context = context.applicationContext
     private val audio = context.getSystemService(AudioManager::class.java)
+    private val handler = Handler(Looper.getMainLooper())
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
     private var focus: AudioFocusRequest? = null
@@ -31,6 +34,19 @@ class Ringer(context: Context) {
         .build()
 
     val isRinging: Boolean get() = ringtone?.isPlaying == true || vibrator != null
+
+    // Each ring-ring is its own vibration, started again every cycle. Some phones
+    // cancel a running vibration for their own short system haptics (Nothing OS
+    // does as the call notification appears), and a cancelled repeating waveform
+    // never resumes, so on vibrate a call buzzed once. A cut cycle now comes back
+    // at the next one.
+    private val nextBuzz = object : Runnable {
+        override fun run() {
+            val device = vibrator ?: return
+            buzz(device)
+            handler.postDelayed(this, RingCadence.PERIOD_MS)
+        }
+    }
 
     fun start() {
         if (isRinging) return
@@ -46,6 +62,7 @@ class Ringer(context: Context) {
         } catch (_: Exception) {
         }
         ringtone = null
+        handler.removeCallbacks(nextBuzz)
         vibrator?.cancel()
         vibrator = null
         focus?.let { audio.abandonAudioFocusRequest(it) }
@@ -81,14 +98,26 @@ class Ringer(context: Context) {
             context.getSystemService(Vibrator::class.java)
         }
         if (device == null || !device.hasVibrator()) return
-        // Ring-ring pattern, repeating from the start.
-        val effect = VibrationEffect.createWaveform(longArrayOf(0, 900, 600, 900, 1400), 0)
+        vibrator = device
+        nextBuzz.run()
+    }
+
+    private fun buzz(device: Vibrator) {
+        val effect = VibrationEffect.createWaveform(RingCadence.BUZZ, -1)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             device.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE))
         } else {
             @Suppress("DEPRECATION")
             device.vibrate(effect, ringtoneAttributes)
         }
-        vibrator = device
     }
+}
+
+/** The ring-ring vibration: one cycle's waveform, and how often a cycle starts. */
+internal object RingCadence {
+    /** Off, on, off, on (ms): two 900 ms buzzes, 600 ms apart, starting at once. */
+    val BUZZ = longArrayOf(0, 900, 600, 900)
+
+    /** A cycle every 3.8 s: the buzzes, then 1.4 s of quiet, the same rhythm as before. */
+    const val PERIOD_MS = 3_800L
 }

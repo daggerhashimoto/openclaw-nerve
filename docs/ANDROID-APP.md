@@ -191,8 +191,11 @@ buttons and cellular-call interplay. Details:
   follows the ringer mode: silent mode is silent, vibrate mode only vibrates.
   Do Not Disturb silences it unless the operator lets Nerve's call channel
   override DND.
-- **Vibration**: a repeating waveform with ringtone usage, unless the ringer is
-  silent.
+- **Vibration**: a ring-ring (two 900 ms buzzes) every 3.8 s with ringtone
+  usage, unless the ringer is silent. Each cycle is its own vibration, started
+  again by a timer: some phones (Nothing OS) cancel a running vibration for
+  their own short system haptics as the call notification appears, and a
+  repeating waveform would not come back.
 - **Stop conditions**: Answer, Decline, a `call-ended` push (answered
   elsewhere, cancelled by the agent, missed on the server), or the local
   deadline (`ringUntil`, capped at 120 s). A missed or cancelled call leaves a

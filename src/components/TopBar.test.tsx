@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TopBar } from './TopBar';
 
 vi.mock('./NerveLogo', () => ({
@@ -128,6 +128,79 @@ describe('TopBar', () => {
     });
     expect(launcher).toHaveAttribute('aria-expanded', 'false');
     expect(escape.defaultPrevented).toBe(true);
+  });
+
+  describe('Escape with a dialog opened over the panel', () => {
+    const removers: Array<() => void> = [];
+    afterEach(() => {
+      while (removers.length) removers.pop()?.();
+    });
+
+    /** Settings' own Escape: a document listener added when it opens, after the bar's, that marks the key used. */
+    function openDialogOverPanel(onClose: () => void) {
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      document.body.appendChild(dialog);
+      const handleKey = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        e.preventDefault();
+        onClose();
+      };
+      document.addEventListener('keydown', handleKey);
+      const remove = () => {
+        document.removeEventListener('keydown', handleKey);
+        dialog.remove();
+      };
+      removers.push(remove);
+      return remove;
+    }
+
+    function pressEscape() {
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      act(() => {
+        document.body.dispatchEvent(escape);
+      });
+      return escape;
+    }
+
+    function renderOpenPanel() {
+      renderTopBar({ mobilePanelButtonsVisible: true, workspacePanel: <div /> });
+      const launcher = screen.getByRole('button', { name: /toggle workspace panel/i });
+      fireEvent.click(launcher);
+      expect(launcher).toHaveAttribute('aria-expanded', 'true');
+      return launcher;
+    }
+
+    it('closes the dialog first and leaves the panel behind it open, then closes the panel on the next press', () => {
+      const launcher = renderOpenPanel();
+      const onClose = vi.fn();
+      const removeDialog = openDialogOverPanel(onClose);
+
+      const first = pressEscape();
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(first.defaultPrevented).toBe(true);
+      expect(launcher).toHaveAttribute('aria-expanded', 'true');
+
+      removeDialog();
+      const second = pressEscape();
+      expect(launcher).toHaveAttribute('aria-expanded', 'false');
+      expect(second.defaultPrevented).toBe(true);
+    });
+
+    it('is not held by a closed task drawer, which stays mounted as a dialog that is not modal', () => {
+      const launcher = renderOpenPanel();
+      // The attributes TaskDetailDrawer carries while closed
+      const closedDrawer = document.createElement('div');
+      closedDrawer.setAttribute('role', 'dialog');
+      closedDrawer.setAttribute('aria-label', 'Task details');
+      document.body.appendChild(closedDrawer);
+      removers.push(() => closedDrawer.remove());
+
+      pressEscape();
+
+      expect(launcher).toHaveAttribute('aria-expanded', 'false');
+    });
   });
 
   it('closes the Sessions dropdown once a session is picked from it', () => {

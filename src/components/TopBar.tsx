@@ -138,6 +138,12 @@ interface TopBarProps {
   extraActions?: ReactNode;
 }
 
+/**
+ * A dialog that holds the page while it shows: Settings, a confirm, the call sheet, the task
+ * drawer. Each is modal only while open (the task drawer drops `aria-modal` when closed).
+ */
+const MODAL_DIALOG = '[role="dialog"][aria-modal="true"]';
+
 const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
   live: "Agents working",
   operator: "Waiting on you",
@@ -254,12 +260,14 @@ export function TopBar({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [visiblePanel]);
 
-  // Escape to close, unless a field, menu or dialog in the panel already closed on that key.
-  // Marked used, so the app's own Escape (which stops a running reply) stands down.
+  // Escape to close, unless a field, menu or dialog in the panel already closed on that key, or a
+  // dialog opened over the panel (Settings, from the bar) is showing: that one closes first and
+  // the panel stays as it was. Marked used, so the app's own Escape (which stops a running reply)
+  // stands down.
   useEffect(() => {
     if (!visiblePanel) return;
     function handleKey(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(MODAL_DIALOG)) return;
       e.preventDefault();
       setActivePanel(null);
     }

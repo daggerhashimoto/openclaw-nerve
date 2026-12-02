@@ -677,6 +677,14 @@ describe('since you looked, as one line', () => {
     expect(screen.getByTestId('attention-day-slot').className).toContain('min-h-[calc(4*1.625rem+1.25rem)]');
   });
 
+  it('counts the tasks agents closed while the operator was away', async () => {
+    localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
+    const closed = (id: string, minutesAgo: number) => task({ id, title: id, status: 'done', completedAt: NOW - minutesAgo * MINUTE, updatedAt: NOW - minutesAgo * MINUTE });
+    setSources({ tasks: [closed('d1', 50), closed('d2', 20), closed('older', 200), review('t2', 'Second review', 20)] });
+    await renderView();
+    expect(screen.getByTestId('attention-since-line')).toHaveTextContent('Since 09:22: Forge sent a review, 2 tasks done. Done');
+  });
+
   it('gives way once the operator acts on an item', async () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });

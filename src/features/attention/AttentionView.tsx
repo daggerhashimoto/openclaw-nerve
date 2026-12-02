@@ -1388,6 +1388,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     waiting: board.lanes.waiting,
     failing: board.lanes.failing,
     done: brief.finished,
+    tasks,
     nameOf: agentName,
   }) : null;
   const jumpToClause = (clause: SinceClause) => {

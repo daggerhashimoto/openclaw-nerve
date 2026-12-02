@@ -4,7 +4,7 @@
 
 import { useMemo } from 'react';
 import { sanitizeHtml } from '@/lib/sanitize';
-import { detectLanguage, highlightCode } from '@/lib/highlight';
+import { detectLanguage, highlightCodeLines } from '@/lib/highlight';
 
 interface FileContentViewProps {
   content: string;
@@ -16,11 +16,7 @@ export function FileContentView({ content, filePath }: FileContentViewProps) {
   const lang = detectLanguage(filePath);
   const lines = content.split('\n');
 
-  const highlighted = useMemo(() => {
-    return highlightCode(content, lang);
-  }, [content, lang]);
-
-  const htmlLines = highlighted.split('\n');
+  const htmlLines = useMemo(() => highlightCodeLines(content, lang), [content, lang]);
 
   return (
     <div className="file-content-container">

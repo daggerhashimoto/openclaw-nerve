@@ -135,6 +135,41 @@ export function highlightCode(code: string, lang: string): string {
   }
 }
 
+/**
+ * Highlight code and return one HTML string per source line, for views that draw each line
+ * in its own element. highlight.js spans cross line breaks (block comments, docstrings,
+ * template literals), so the lines are cut with the open spans carried over.
+ */
+export function highlightCodeLines(code: string, lang: string): string[] {
+  return splitHighlightedLines(highlightCode(code, lang));
+}
+
+/**
+ * Split highlighted HTML at its line breaks. A span still open at the end of a line is
+ * closed there and reopened at the start of the next, so every line is balanced and keeps
+ * its colour. A line with no text stays an empty string.
+ */
+export function splitHighlightedLines(html: string): string[] {
+  const lines: string[] = [];
+  const open: string[] = [];
+  let line = '';
+  let hasText = false;
+  for (const part of html.split(/(<span[^>]*>|<\/span>|\n)/)) {
+    if (part === '\n') {
+      lines.push(hasText ? line + '</span>'.repeat(open.length) : '');
+      line = open.join('');
+      hasText = false;
+      continue;
+    }
+    if (part === '</span>') open.pop();
+    else if (part.startsWith('<span')) open.push(part);
+    else if (part) hasText = true;
+    line += part;
+  }
+  lines.push(hasText ? line : '');
+  return lines;
+}
+
 function escapeHtml(s: string): string {
   return s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

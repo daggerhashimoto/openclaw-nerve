@@ -6,6 +6,9 @@
  * dialogs, drawers and the call screen. Rings with a
  * WebAudio ringtone and vibrates where supported while the request is
  * ringing; both stop the moment it is answered, declined, silenced or ends.
+ * Inside the Android app, when the app rings for calls itself, the sheet
+ * leaves the ringing to it and its Silence quiets the app's ringtone instead
+ * (see nativeRing.ts).
  *
  * It is not modal, but it has to stay reachable while a modal dialog is open:
  * focus may move into the sheet without the dialog's focus trap pulling it
@@ -16,6 +19,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, BellOff, Loader2, Phone, PhoneOff } from 'lucide-react';
+import { silenceNativeRing, useNativeRinging } from './nativeRing';
 import { localRingMs } from './ringWindow';
 import { createTonePlayer, RINGTONE, startRingVibration } from './tones';
 import type { IncomingCallView } from './useIncomingCalls';
@@ -68,15 +72,25 @@ export function IncomingCallSheet({ view, agentName, agentHue, onAnswer, onDecli
     return () => clearTimeout(timer);
   }, [isRinging, requestId, createdAt, ringUntil]);
 
+  // In the Android app with call pushes on, the phone itself rings: a second
+  // ringtone would play over it.
+  const nativeRings = useNativeRinging();
   useEffect(() => {
-    if (!shouldRing) return;
+    if (!shouldRing || nativeRings) return;
     player.start();
     const stopVibration = startRingVibration();
     return () => {
       player.stop();
       stopVibration();
     };
-  }, [player, shouldRing]);
+  }, [player, shouldRing, nativeRings]);
+
+  // Silence, Escape, and a pending Answer or Decline quiet the app's ringtone
+  // too; the call ending stops the rest of the app's ring.
+  const quietNative = nativeRings && isRinging && (pending !== null || silencedId === request.id);
+  useEffect(() => {
+    if (quietNative) silenceNativeRing(requestId);
+  }, [quietNative, requestId]);
 
   // Escape silences the ringer without declining, like a phone's side button.
   // Capture phase, so a shortcut or dialog that handles Escape first cannot swallow it.

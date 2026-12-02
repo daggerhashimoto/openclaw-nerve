@@ -215,6 +215,13 @@ unaffected. `sw.js` is served from the site root with
 `Service-Worker-Allowed: /` and `Cache-Control: no-cache`; its scope is `/`.
 The CSP allows workers from the same origin (`worker-src 'self'`).
 
+The native Android app's WebView does not register it. The app adds
+`NerveAndroid/<version>` to its user agent; `registerServiceWorker()` sees it
+(`isNerveAndroidApp()`, `src/pwa/nerveAndroid.ts`), skips registration and
+unregisters a worker an earlier version left. The app has its own offline
+screen, which a worker's `offline.html` would pre-empt. See
+[ANDROID-APP.md](./ANDROID-APP.md).
+
 ## Web push
 
 Nerve can wake an installed or open client with a Web Push message, so an

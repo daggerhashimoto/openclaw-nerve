@@ -102,7 +102,9 @@ A small Kotlin app with one `WebView` that loads the configured Nerve origin.
   finishes while that request is in flight registers right away.
 - **Bridge.** Native code can inject a listener for the Nerve origin only
   (`WebViewCompat.addWebMessageListener`), unlike `addJavascriptInterface`,
-  which is exposed to every frame. v1 doesn't need any web changes; see
+  which is exposed to every frame. The call screen uses it to say when a call
+  is up and to switch the loudspeaker, and the incoming call sheet to learn
+  whether the phone rings for calls itself; see
   [Call lifecycle](#call-lifecycle-inside-the-app).
 - **Background microphone.** Android silences microphone capture for apps in
   the background (Android 9+). During a call the app runs a foreground service
@@ -110,8 +112,13 @@ A small Kotlin app with one `WebView` that loads the configured Nerve origin.
   on Android 14+), so the call keeps working with the screen off.
 - **What a WebView lacks.** Web Push and the Notifications API don't exist in
   WebView. Feature detection already hides web-push controls there, and the
-  native push replaces them. `beforeinstallprompt` never fires. The service
-  worker from PR #464 works in WebView.
+  native push replaces them. `beforeinstallprompt` never fires. The page
+  doesn't register the service worker in the app (it recognises the app by
+  the `NerveAndroid/<version>` token in the user agent) and removes one an
+  earlier version left. Offline handling is native: a worker would answer a
+  failed page load with the web offline page, and the app's "Can't reach
+  Nerve. Is Tailscale on?" screen, which also keeps a tapped Answer link for
+  Retry, would never show.
 
 ### Answer hand-off
 
@@ -129,7 +136,8 @@ FCM data message ─► NervePushService ─► IncomingCallService (rings)
            web app (incoming-calls work) posts /api/calls/<id>/answer
            and opens the PR #463 voice call, which asks for the mic
                                                │
-     onPermissionRequest(audio) ─► grant ─► OngoingCallService (mic FGS)
+     onPermissionRequest(audio) ─► grant
+     call-active true (NerveAndroid) ─► OngoingCallService (mic FGS) + earpiece
 ```
 
 - The deep link is the contract from the incoming-calls work
@@ -203,33 +211,78 @@ buttons and cellular-call interplay. Details:
   remembers recent call ids and ended ids, so a late `call` after its
   `call-ended` never rings, and a duplicate doesn't restart the ring.
 
+### Ringing while Nerve is open
+
+The app rings for a call whether or not Nerve is in front, and the page's
+incoming call sheet has its own ringtone and vibration for browsers. Inside the
+app they would play over each other, so the sheet leaves the ringing to the
+app when the phone rings for calls itself:
+
+- At boot the page posts `{ type: "native-ring-query" }` to
+  `window.NerveAndroid`. The app answers with a `nerve-android:native-ring`
+  DOM event, `{ on }`, and sends it again after each registration attempt and
+  when the app comes back to the front (the setup screen may have changed it).
+- Only a definite answer changes `on`. A registration that succeeded turns it
+  on. Nerve saying native push is off, an older Nerve without it, Unregister
+  on the setup screen, and a new Nerve URL turn it off, and so does never
+  having registered. A failed attempt (Nerve unreachable, a 5xx, not signed
+  in) keeps the last value, so a network blip doesn't make a registered phone
+  ring twice; the setup screen still shows the error. With `on` false the
+  sheet rings with its own ringtone, as in a browser.
+- With `on` true the sheet still shows Answer and Decline. Its Silence (and
+  Escape), and a pending Answer or Decline, post
+  `{ type: "ring-silence", id }`, which stops the app's ringtone for that call;
+  the call notification stays until the call ends.
+- An older app never answers the query, so the page keeps ringing (with the
+  app's ringtone too, as before). An older page never asks and rings as
+  before; nothing else changes for it.
+
 ### Call lifecycle inside the app
 
-- The app starts `OngoingCallService` (type `microphone`, ongoing `CallStyle`
-  notification with Hang up) when it grants the microphone to the page.
-- It stops the service when the app's own audio recording stops, so it needs
-  no web changes. On Android 11+ it watches the `RECORD_AUDIO` app-op for its
-  own package (`AppOpsManager.startWatchingActive`; without `WATCH_APPOPS`
-  Android reports only the caller's uid, and the WebView records under the
-  app's uid). `AudioManager` recording callbacks are not used: they list every
+- The call screen posts `{ type: "call-active", active }` to
+  `window.NerveAndroid`: `true` once the call holds the microphone (after the
+  grant), `false` when it ends or the call screen closes. On `true` the app
+  starts `OngoingCallService` (type `microphone`, ongoing `CallStyle`
+  notification with Hang up) and the earpiece route; on `false` it ends both.
+  Granting the microphone alone starts nothing, so dictating a chat message
+  shows no in-call notification and keeps the normal audio route.
+- The page posts `call-active` `false` once at boot, so the app knows this
+  page load reports its calls. An older page (from a server that predates
+  this) never does: for it the app still treats the microphone grant as the
+  call, as before, and an older app ignores the message.
+- The app also ends the call when its own audio recording stops. On Android
+  11+ it watches the `RECORD_AUDIO` app-op for its own package
+  (`AppOpsManager.startWatchingActive`; without `WATCH_APPOPS` Android reports
+  only the caller's uid, and the WebView records under the app's uid). `AudioManager` recording callbacks are not used: they list every
   app's recordings, anonymised, so another app recording kept the call
   "running". The signal only ends the call once it has shown the app
   recording; it then ends the call after four seconds without recording.
-  If it doesn't show the app recording within 20 seconds of the microphone
-  grant (no app-op event, every poll false or unknown), the app treats it as
+  If it doesn't show the app recording within 20 seconds of the call start
+  (no app-op event, every poll false or unknown), the app treats it as
   unavailable on this phone for that call. Android 10 has no per-app signal
-  for a regular app at all. In both cases the service ends with the WebView's
-  own state: a page navigation (which tears down WebRTC), Hang up, or the app
-  closing. A live call is never cut off because a phone didn't report the
-  app-op. The cost: if the page never starts recording after the grant (the
-  web call failed), the in-call notification stays until one of those
-  happens.
+  for a regular app at all. In both cases the call ends with the page's
+  `call-active` `false` or the WebView's own state: a page navigation (which
+  tears down WebRTC), Hang up, or the app closing. A live call is never cut
+  off because a phone didn't report the app-op. With an older page the cost
+  remains: if the page never starts recording after the grant (the web call
+  failed), the in-call notification stays until one of those happens.
 - A new page load always ends the call, on every Android version.
+- A page the app starts over with (the answer deep link while Nerve is open,
+  the hang-up reload, Retry on the error panel, a new Nerve URL) clears the
+  WebView's back list once it has finished loading. Without that, each answered
+  call left one more page behind, and Back at Chat reloaded Nerve (once per
+  call) before it left the app. The page's own back guard for an open surface
+  (Settings, the call sheet, Attention) can be pushed before the clear (the
+  call screen an answer link opens), and the clear removes it. So after the
+  clear the app dispatches a `nerve-android:history-cleared` DOM event, and the
+  page pushes the guard again while a surface is open; Back then closes that
+  surface instead of leaving the app. The first load of the app has nothing
+  before it and is not cleared.
 - Hang up in the notification dispatches a `nerve-android:hangup` DOM event.
-  If the page doesn't end the recording within a few seconds, the app reloads
-  Nerve, which tears down WebRTC; the web call already closes its server
-  session on `pagehide`. Listening for that event in the PR #463 call hook is
-  an optional improvement.
+  The web call ends at once, as if End was tapped, and posts `call-active`
+  `false`, which ends the call in the app. If the call is still up three
+  seconds later (an older page doesn't listen), the app reloads Nerve, which
+  tears down WebRTC; the web call closes its server session on `pagehide`.
 
 ### Earpiece and loudspeaker
 
@@ -486,7 +539,7 @@ than two minutes from arrival. Worst cases, with the default 45-second ring:
 | Unregister on the setup screen | Remembered across restarts: page loads and token rotation don't register again, and the phone ignores call pushes. If Nerve couldn't be told, the app tells it again on the next page load. Only **Register** undoes it. |
 | Nerve URL changed | The app removes its device from the old server (best effort), makes a new payload key so the old server's pushes no longer open, and registers with the new one only when the phone is not opted out; an Unregister opt-out carries over to the new server, which then gets no registration. A registration answer that arrives after the key changed (even after switching away and back) is ignored, and the stored fingerprint covers a digest of the key, so the next refresh registers the current key. |
 | Call ends while unlocking to answer | The answer link doesn't open; a short message says the call ended. |
-| Ringer silent or vibrate | Respected. |
+| Ringer silent or vibrate | Respected, also with Nerve open: the page plays no ringtone of its own while the phone rings for calls. |
 | Do Not Disturb | Silenced unless the channel may override DND. |
 | Full-screen intent denied | Heads-up call notification with Answer and Decline. |
 | Foreground service refused | Insistent notification on the fallback channel. |
@@ -507,9 +560,22 @@ real phone, check:
   earpiece versus speaker routing, the call continuing with the screen off;
 - Decline, cancel by the agent, server-side timeout, and a call answered on
   another device each stopping the ring;
-- the in-call notification going away a few seconds after the web call hangs
-  up (the `RECORD_AUDIO` app-op signal), also while another app records, and
-  staying for a whole long call (the signal must not end a live call);
+- a call while Nerve is open and in front ringing once (the phone's ringtone,
+  no web ringtone on top), Silence in the page's call sheet stopping the
+  phone's ringtone, and the sheet ringing by itself after Unregister on the
+  setup screen or on a server without native push;
+- Back at Chat with nothing open leaving the app straight away after a call
+  answered while Nerve was open, after Hang up in the in-call notification,
+  and after Retry on the error panel (no Nerve reload, one press); Back still
+  closing the call sheet, Settings, or the Attention view first, also when
+  Attention was the last view used;
+- the in-call notification going away as soon as the web call hangs up, and
+  Hang up in it ending the call without a reload; dictating a message showing
+  no in-call notification, earpiece route or screen-off at the ear;
+- the in-call notification staying for a whole long call, also while another
+  app records (the `RECORD_AUDIO` app-op signal must not end a live call);
+  with a page from an older server, it going away a few seconds after the web
+  call hangs up (that signal);
 - registration right after logging in (no page load), and with
   `NERVE_AUTH=false`;
 - OEM battery managers (Samsung, Xiaomi, OnePlus) not delaying FCM.

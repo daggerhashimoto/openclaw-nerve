@@ -1,17 +1,24 @@
 /**
- * Earpiece or loudspeaker for calls inside the Nerve Android app.
+ * Calls inside the Nerve Android app: when a call is up, and earpiece or
+ * loudspeaker.
  *
  * The app injects `window.NerveAndroid` (an androidx.webkit message listener
- * that only accepts messages from the Nerve origin) and starts every call on
- * the earpiece, or on a connected headset. The page asks for the loudspeaker
- * with `{ type: 'audio-route', speaker }` and learns the current route from the
- * `nerve-android:audio-route` event the app dispatches. In a browser the
- * bridge is absent and nothing here renders or sends.
+ * that only accepts messages from the Nerve origin). The call screen posts
+ * `{ type: 'call-active', active }`: on true the app starts its in-call
+ * service (microphone in the background, Hang up in the notification) and
+ * puts the call on the earpiece, or on a connected headset; on false it ends
+ * both. Granting the microphone alone (dictation) starts nothing. The page
+ * asks for the loudspeaker with `{ type: 'audio-route', speaker }` and learns
+ * the current route from the `nerve-android:audio-route` event the app
+ * dispatches. Hang up in the app's notification dispatches
+ * `nerve-android:hangup`, and the call ends itself. In a browser the bridge is
+ * absent and nothing here renders or sends.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 
 export const AUDIO_ROUTE_EVENT = 'nerve-android:audio-route';
+export const HANGUP_EVENT = 'nerve-android:hangup';
 
 export interface AndroidAudioBridge {
   postMessage(message: string): void;
@@ -21,6 +28,31 @@ export interface AndroidAudioBridge {
 export function getAndroidAudioBridge(win: Window = window): AndroidAudioBridge | null {
   const bridge = (win as unknown as { NerveAndroid?: Partial<AndroidAudioBridge> }).NerveAndroid;
   return bridge && typeof bridge.postMessage === 'function' ? (bridge as AndroidAudioBridge) : null;
+}
+
+function postCallActive(bridge: AndroidAudioBridge, active: boolean): void {
+  bridge.postMessage(JSON.stringify({ type: 'call-active', active }));
+}
+
+/**
+ * Tell the app, once per page load, that this page reports its calls with
+ * `call-active`. An older page never does, so the app then keeps treating a
+ * microphone grant as a call. Runs at boot because dictation can grant the
+ * microphone before the call screen ever loads.
+ */
+export function declareAndroidCallLifecycle(win: Window = window): void {
+  const bridge = getAndroidAudioBridge(win);
+  if (bridge) postCallActive(bridge, false);
+}
+
+/** Report to the app whether a call holds the microphone, and that it ended on unmount. */
+export function useAndroidCallActive(active: boolean, win: Window = window): void {
+  const [bridge] = useState(() => getAndroidAudioBridge(win));
+  useEffect(() => {
+    if (!bridge || !active) return;
+    postCallActive(bridge, true);
+    return () => postCallActive(bridge, false);
+  }, [bridge, active]);
 }
 
 export interface AndroidAudioRoute {

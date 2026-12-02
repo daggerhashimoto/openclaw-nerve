@@ -39,6 +39,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.daggerhashimoto.nerve.call.AppRecordingWatcher
 import io.github.daggerhashimoto.nerve.call.CallAudioRoute
+import io.github.daggerhashimoto.nerve.call.IncomingCallService
 import io.github.daggerhashimoto.nerve.call.OngoingCallService
 import io.github.daggerhashimoto.nerve.call.RecordingSignal
 import io.github.daggerhashimoto.nerve.push.PushRegistrar
@@ -50,7 +51,8 @@ import java.util.UUID
  * Nerve in a WebView. The web app (chat, the PR #463 voice call, login) runs
  * unchanged; this activity adds what a browser tab would otherwise provide:
  * microphone grants for the Nerve origin only, file uploads and downloads,
- * external links, and a microphone foreground service during calls.
+ * external links, and a microphone foreground service during calls (the
+ * page says when a call is up through `window.NerveAndroid`).
  */
 class MainActivity : ComponentActivity() {
     companion object {
@@ -78,6 +80,8 @@ class MainActivity : ComponentActivity() {
     private var origin = ""
     private var failedUrl: String? = null
     private var webViewGone = false
+    /** The page `load()` started replaces the back list: see `load` and `onPageFinished`. */
+    private var clearHistoryOnFinish = false
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     /** Earpiece by default, loudspeaker on request; the call screen's Speaker button drives it. */
@@ -85,12 +89,17 @@ class MainActivity : ComponentActivity() {
     private var pendingAudioRequest: PermissionRequest? = null
 
     // ── Call lifecycle (microphone foreground service) ───────────────
-    // Ends with this app's own recording (AppRecordingWatcher, Android 11+) once
-    // that signal has shown the app recording, and on every Android version when
-    // the page navigates, on Hang up, or when the activity closes: the WebView's
-    // own state. Without a usable signal (Android 10, or a phone that never
-    // reports it during the grace window) only the WebView's state ends it.
+    // A current page says when its call is up with `call-active` (see
+    // onPageMessage); an older page never does, so for it the microphone grant
+    // starts the call. Ends on `call-active` false, with this app's own
+    // recording (AppRecordingWatcher, Android 11+) once that signal has shown
+    // the app recording, and on every Android version when the page navigates,
+    // on Hang up, or when the activity closes: the WebView's own state. Without
+    // a usable signal (Android 10, or a phone that never reports it during the
+    // grace window) and with an older page, only the WebView's state ends it.
     private var inCall = false
+    /** This page load posts `call-active` itself; a mic grant alone (dictation) is then no call. */
+    private var pageReportsCalls = false
     private val signal = RecordingSignal()
     private val recordingPoll = object : Runnable {
         override fun run() {
@@ -104,7 +113,7 @@ class MainActivity : ComponentActivity() {
         if (inCall) {
             // The page didn't end the call: leaving the page tears down WebRTC,
             // and the web call closes its server session on pagehide.
-            webView.loadUrl("$origin/")
+            load("$origin/")
             endCall()
         }
     }
@@ -202,7 +211,7 @@ class MainActivity : ComponentActivity() {
         OngoingCallService.addHangUpListener(hangUpListener)
 
         if (savedInstanceState != null) webView.restoreState(savedInstanceState)
-        if (webView.url == null) load(pathFrom(intent) ?: "$origin/")
+        if (webView.url == null) load(pathFrom(intent) ?: "$origin/", startOver = false)
         if (intent.action == ACTION_SETUP) startActivity(Intent(this, SetupActivity::class.java))
     }
 
@@ -231,10 +240,19 @@ class MainActivity : ComponentActivity() {
         return NerveOrigin.resolve(origin, path)
     }
 
-    private fun load(url: String) {
+    /**
+     * Open a page. A page the app starts over with (answer deep link, hang-up
+     * reload, Retry, new origin) is not a step forward in browsing: the page
+     * before it would stay a back entry, and Back at Chat would reload Nerve
+     * instead of leaving the app, once for every call answered. `clearHistory()`
+     * only works on the committed page, so `onPageFinished` does it for this
+     * load. The first load of the activity has no page before it and is left alone.
+     */
+    private fun load(url: String, startOver: Boolean = true) {
         failedUrl = null
         errorPanel.visibility = View.GONE
         webView.visibility = View.VISIBLE
+        clearHistoryOnFinish = startOver
         webView.loadUrl(url)
     }
 
@@ -274,11 +292,22 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            // A new page tears down the old one's WebRTC call and microphone.
+            // A new page tears down the old one's WebRTC call and microphone,
+            // and says again whether it reports its calls.
+            pageReportsCalls = false
             endCall()
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            if (clearHistoryOnFinish) {
+                clearHistoryOnFinish = false
+                view.clearHistory()
+                // A back guard the page pushed before this point (the call screen opened
+                // by an answer link) went with the list: the page pushes it again.
+                if (NerveOrigin.isSameOrigin(origin, url)) {
+                    view.evaluateJavascript("window.dispatchEvent(new CustomEvent('nerve-android:history-cleared'))", null)
+                }
+            }
             if (!NerveOrigin.isSameOrigin(origin, url)) return
             CookieManager.getInstance().flush()
             // Registers this phone after login, and refreshes it now and then.
@@ -349,10 +378,14 @@ class MainActivity : ComponentActivity() {
     private fun hasMicPermission() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    /** Grant the microphone (only) and keep it alive in the background. */
+    /**
+     * Grant the microphone (only). A page that reports its calls starts the call
+     * with `call-active`, so dictating a message starts nothing; for an older
+     * page the grant is the call, as before.
+     */
     private fun grantAudio(request: PermissionRequest) {
         request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-        startCall()
+        if (!pageReportsCalls) startCall()
     }
 
     private fun startCall() {
@@ -387,6 +420,8 @@ class MainActivity : ComponentActivity() {
         // is in flight then shows as a change as soon as the 401 comes back.
         val sentCookie = signIn.beforeRequest()
         PushRegistrar.refresh(this) { status ->
+            // The outcome may have turned this phone's own ringing on or off.
+            reportNativeRing()
             if (status != PushRegistrar.STATUS_NOT_SIGNED_IN) return@refresh
             if (signIn.notSignedIn(sentCookie, System.currentTimeMillis())) {
                 refreshRegistration()
@@ -398,8 +433,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * `window.NerveAndroid` for the current Nerve origin only: the call screen's
-     * Speaker button and its state. Rebound before a new origin loads.
+     * `window.NerveAndroid` for the current Nerve origin only: when the call
+     * screen's call is up, its Speaker button and its state. Rebound before a
+     * new origin loads.
      */
     private fun bindPageBridge() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
@@ -414,9 +450,33 @@ class MainActivity : ComponentActivity() {
     private fun onPageMessage(data: String?) {
         val message = data?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
         when (message.optString("type")) {
+            // The page posts `false` once at boot to say it reports its calls,
+            // then `true` while a call holds the microphone and `false` when it ends.
+            "call-active" -> {
+                pageReportsCalls = true
+                if (message.optBoolean("active")) startCall() else endCall()
+            }
             "audio-route" -> if (inCall && message.has("speaker")) callAudio.setSpeaker(message.optBoolean("speaker"))
             "audio-route-query" -> reportAudioRoute(inCall && callAudio.isSpeaker)
+            // The page's call sheet rings only when this phone doesn't ring itself.
+            "native-ring-query" -> reportNativeRing()
+            "ring-silence" -> IncomingCallService.silence(this, message.optString("id").ifEmpty { null })
         }
+    }
+
+    /**
+     * Tell the page whether this phone rings for calls itself (registered for
+     * call pushes), so its call sheet doesn't play a second ringtone. Sent on
+     * the page's query, after each registration attempt, and when the app comes
+     * back to the front (the setup screen may have changed it).
+     */
+    private fun reportNativeRing() {
+        if (!::webView.isInitialized || webViewGone) return
+        val on = PushRegistrar.ringsCalls(this)
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('nerve-android:native-ring', { detail: { on: $on } }))",
+            null,
+        )
     }
 
     /** Tell the page where the call plays, for the Speaker button. */
@@ -434,7 +494,8 @@ class MainActivity : ComponentActivity() {
             OngoingCallService.stop(this)
             return
         }
-        // The web call can listen for this and end itself cleanly.
+        // The web call ends itself and posts `call-active` false, which ends the
+        // call here and cancels the reload; an older page doesn't listen.
         webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('nerve-android:hangup'))", null)
         handler.removeCallbacks(forceHangUp)
         handler.postDelayed(forceHangUp, 3_000)
@@ -486,6 +547,7 @@ class MainActivity : ComponentActivity() {
         if (::webView.isInitialized && !webViewGone) {
             webView.resumeTimers()
             webView.onResume()
+            reportNativeRing()
         }
         if (signIn.isWatching(System.currentTimeMillis())) {
             handler.removeCallbacks(signInPoll)

@@ -79,8 +79,11 @@ class IncomingCallService : Service() {
             }, (deadline - System.currentTimeMillis()).coerceAtLeast(0))
         }
 
-        /** Stop the sound while the operator unlocks to answer. */
-        fun silence(context: Context) = command(context, ACTION_SILENCE)
+        /**
+         * Stop the sound while the operator unlocks to answer, or when the page's
+         * call sheet silences call [id] (null: whichever call rings).
+         */
+        fun silence(context: Context, id: String? = null) = command(context, ACTION_SILENCE, id)
 
         /** Unlock was cancelled: ring again if the call is still ringing. */
         fun resume(context: Context) = command(context, ACTION_RESUME)
@@ -132,7 +135,9 @@ class IncomingCallService : Service() {
 
         private fun command(context: Context, action: String, id: String? = null) {
             if (CallState.ringingId == null) return
-            if (id != null && CallState.ringingId != id) return
+            // A silence is checked against the service's own current call when it is handled:
+            // a fallback call can hold ringingId while the service still rings the first one.
+            if (id != null && action != ACTION_SILENCE && CallState.ringingId != id) return
             try {
                 context.startService(Intent(context, IncomingCallService::class.java).setAction(action).putExtra(EXTRA_ID, id))
             } catch (_: Exception) {
@@ -176,7 +181,12 @@ class IncomingCallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_RING -> startRinging(intent)
-            ACTION_SILENCE -> ringer.stop()
+            // A silence for a call that has since been replaced must not stop the new
+            // call's ringer. No id (the unlock path) silences whatever rings.
+            ACTION_SILENCE -> {
+                val id = intent.getStringExtra(EXTRA_ID)
+                if (id == null || id == current?.id) ringer.stop()
+            }
             ACTION_RESUME -> if (current != null) ringer.start()
             ACTION_ANSWERED -> finish(missed = false, id = intent.getStringExtra(EXTRA_ID))
             ACTION_END -> {

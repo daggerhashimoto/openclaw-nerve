@@ -9,10 +9,17 @@
  *
  * Handlers are ordered by priority and then by registration order (the newest wins),
  * so a dialog opened from a drawer closes before the drawer.
+ *
+ * The Android app clears its WebView's back list once a page it starts over with (an
+ * answer link, a reload) has loaded, then dispatches `nerve-android:history-cleared`. A
+ * guard pushed before that went with the cleared list, so the navigator pushes it again.
  */
 
 /** The key the guard entry carries in `history.state`. */
 export const BACK_GUARD_STATE_KEY = '__nerveBackGuard';
+
+/** The Android app cleared the WebView's back list (MainActivity.kt). */
+export const HISTORY_CLEARED_EVENT = 'nerve-android:history-cleared';
 
 export type BackHandler = () => void;
 
@@ -21,10 +28,11 @@ export interface BackNavigationWindow {
   history: {
     readonly state: unknown;
     pushState(data: unknown, unused: string, url?: string | null): void;
+    replaceState(data: unknown, unused: string, url?: string | null): void;
     back(): void;
   };
-  addEventListener(type: 'popstate', listener: () => void): void;
-  removeEventListener(type: 'popstate', listener: () => void): void;
+  addEventListener(type: 'popstate' | typeof HISTORY_CLEARED_EVENT, listener: () => void): void;
+  removeEventListener(type: 'popstate' | typeof HISTORY_CLEARED_EVENT, listener: () => void): void;
 }
 
 export interface BackNavigator {
@@ -112,6 +120,20 @@ export function createBackNavigator(win: BackNavigationWindow): BackNavigator {
     }
   };
 
+  // The Android app cleared the back list: the guard is now the only entry, so Back would
+  // leave the app with a surface open. Turn that entry back into a plain one and push the
+  // guard again on top of it.
+  const onHistoryCleared = () => {
+    if (entries.length === 0 || suppressPops > 0) return;
+    if (isGuardEntry(win.history.state)) {
+      const rest: Record<string, unknown> = { ...(win.history.state as Record<string, unknown>) };
+      delete rest[BACK_GUARD_STATE_KEY];
+      win.history.replaceState(rest, '');
+    }
+    guardActive = false;
+    ensureGuard();
+  };
+
   function ensureGuard() {
     if (guardActive) return;
     // After a reload on a guarded entry, history.state still carries the old guard while
@@ -155,6 +177,7 @@ export function createBackNavigator(win: BackNavigationWindow): BackNavigator {
       if (attached) return;
       attached = true;
       win.addEventListener('popstate', onPopState);
+      win.addEventListener(HISTORY_CLEARED_EVENT, onHistoryCleared);
       // Child effects register before the provider's effect runs; give those handlers
       // their guard now that popstate is being watched.
       if (entries.length > 0) {
@@ -174,6 +197,7 @@ export function createBackNavigator(win: BackNavigationWindow): BackNavigator {
       if (!attached) return;
       attached = false;
       win.removeEventListener('popstate', onPopState);
+      win.removeEventListener(HISTORY_CLEARED_EVENT, onHistoryCleared);
       // Do not leave a guard behind for the next page or a signed-out login screen.
       if (guardActive) {
         guardActive = false;

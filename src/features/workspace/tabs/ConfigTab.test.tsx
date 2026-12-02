@@ -323,5 +323,37 @@ describe('ConfigTab', () => {
       await user.click(screen.getByTitle('Edit'));
       expect(await screen.findByRole('textbox')).toHaveValue('agent rewrote soul');
     });
+
+    it('keeps Edit off after a failed reload until a refresh succeeds', async () => {
+      const user = userEvent.setup();
+      let disk = 'old soul';
+      let loads = 0;
+      globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
+          loads += 1;
+          if (loads === 2) return Promise.resolve(jsonResponse({ ok: false, error: 'Failed to load' }, { ok: false, status: 500 }));
+          return Promise.resolve(jsonResponse({ ok: true, content: disk }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as unknown as typeof globalThis.fetch;
+
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      disk = 'agent rewrote soul';
+      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+
+      expect(await screen.findByText('Failed to load')).toBeInTheDocument();
+      expect(screen.getByText('old soul')).toBeInTheDocument();
+      expect(screen.getByTitle('Edit')).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: /refresh file/i }));
+      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTitle('Edit')).toBeEnabled());
+
+      await user.click(screen.getByTitle('Edit'));
+      expect(await screen.findByRole('textbox')).toHaveValue('agent rewrote soul');
+    });
   });
 });

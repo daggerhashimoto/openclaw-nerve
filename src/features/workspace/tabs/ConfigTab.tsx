@@ -252,10 +252,11 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
             menuClassName={CONFIG_SELECT_MENU_CLASS}
           />
         </div>
+        {/* Off while a load runs, and while a failed load stands: the text shown may be an old copy */}
         {exists && !editing && content !== null && (
           <button
             onClick={handleEdit}
-            disabled={isLoading}
+            disabled={isLoading || error !== null}
             className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
             title="Edit"
             aria-label="Edit file"

@@ -3083,4 +3083,309 @@ describe('useOpenFiles', () => {
       changedOnDisk: false,
     });
   });
+
+  describe('the changed-on-disk flag across agents', () => {
+    type TwoAgentHook = ReturnType<typeof renderTwoAgentHook>;
+
+    function renderTwoAgentHook() {
+      return renderHook(
+        ({ agentId }) => useOpenFiles(agentId),
+        { initialProps: { agentId: 'main' } },
+      );
+    }
+
+    /** Two agents with one open file each: draft.md for main, notes.md for research. */
+    function seedTwoAgents() {
+      const { mock } = createLocalStorageMock({
+        [getWorkspaceStorageKey('open-files', 'main')]: JSON.stringify(['draft.md']),
+        [getWorkspaceStorageKey('active-tab', 'main')]: 'draft.md',
+        [getWorkspaceStorageKey('open-files', 'research')]: JSON.stringify(['notes.md']),
+        [getWorkspaceStorageKey('active-tab', 'research')]: 'notes.md',
+      });
+      vi.stubGlobal('localStorage', mock);
+    }
+
+    /** Serves both agents' files from the read route, draft.md as `disk` says, and hands every write to `answerWrite`. */
+    function mockTwoAgentFiles(
+      answerWrite: (body: { content: string; expectedMtime?: number }) => Response | Promise<Response>,
+      disk = { content: 'main original', mtime: 11 },
+    ) {
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = getRequestUrl(input);
+        const agentId = url.searchParams.get('agentId') || 'main';
+        const path = url.searchParams.get('path');
+
+        if (url.pathname === '/api/files/read' && agentId === 'main' && path === 'draft.md') {
+          return createJsonResponse({ ok: true, ...disk });
+        }
+        if (url.pathname === '/api/files/read' && agentId === 'research' && path === 'notes.md') {
+          return createJsonResponse({ ok: true, content: 'research original', mtime: 22 });
+        }
+        if (url.pathname === '/api/files/write') {
+          return answerWrite(JSON.parse(String(init?.body ?? '{}')));
+        }
+
+        return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+      });
+    }
+
+    const modifiedOnDisk = () => createJsonResponse(
+      { ok: false, error: 'File was modified since you loaded it', currentMtime: 77 },
+      { ok: false, status: 409 },
+    );
+
+    /** The main agent with draft.md open and edited, nothing saved. */
+    async function renderEditedDraft() {
+      const hook = renderTwoAgentHook();
+      await waitFor(() => {
+        expect(hook.result.current.openFiles[0]).toMatchObject({
+          path: 'draft.md',
+          content: 'main original',
+          mtime: 11,
+          loading: false,
+        });
+      });
+      act(() => {
+        hook.result.current.updateContent('draft.md', 'mine');
+      });
+      return hook;
+    }
+
+    async function showResearch(hook: TwoAgentHook) {
+      hook.rerender({ agentId: 'research' });
+      await waitFor(() => {
+        expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'notes.md', content: 'research original' });
+      });
+    }
+
+    async function showMainAgain(hook: TwoAgentHook) {
+      hook.rerender({ agentId: 'main' });
+      await waitFor(() => {
+        expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'draft.md' });
+      });
+    }
+
+    it('keeps the flag of a file that changed under unsaved edits when switching to another agent and back', async () => {
+      seedTwoAgents();
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }));
+      const hook = await renderEditedDraft();
+
+      act(() => {
+        hook.result.current.handleFileChanged('draft.md');
+      });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ dirty: true, changedOnDisk: true });
+
+      await showResearch(hook);
+      expect(hook.result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
+      await showMainAgain(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        path: 'draft.md',
+        content: 'mine',
+        savedContent: 'main original',
+        dirty: true,
+        mtime: 11,
+        changedOnDisk: true,
+      });
+    });
+
+    it('keeps the flag of a save conflict when switching to another agent and back', async () => {
+      seedTwoAgents();
+      mockTwoAgentFiles(modifiedOnDisk);
+      const hook = await renderEditedDraft();
+
+      let saved: { ok: boolean; conflict?: boolean } | undefined;
+      await act(async () => {
+        saved = await hook.result.current.saveFile('draft.md');
+      });
+      expect(saved).toEqual({ ok: false, conflict: true });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ dirty: true, changedOnDisk: true });
+
+      await showResearch(hook);
+      await showMainAgain(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        path: 'draft.md',
+        content: 'mine',
+        dirty: true,
+        mtime: 11,
+        changedOnDisk: true,
+      });
+    });
+
+    it('does not bring the flag back after the operator dismissed it', async () => {
+      seedTwoAgents();
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }));
+      const hook = await renderEditedDraft();
+
+      act(() => {
+        hook.result.current.handleFileChanged('draft.md');
+      });
+      act(() => {
+        hook.result.current.dismissDiskChange('draft.md');
+      });
+
+      await showResearch(hook);
+      await showMainAgain(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, mtime: 11 });
+      expect(hook.result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
+    });
+
+    it('does not bring the flag back after the operator reloaded the file', async () => {
+      seedTwoAgents();
+      const disk = { content: 'main original', mtime: 11 };
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }), disk);
+      const hook = await renderEditedDraft();
+
+      act(() => {
+        hook.result.current.handleFileChanged('draft.md');
+      });
+      disk.content = 'agent version';
+      disk.mtime = 12;
+      await act(async () => {
+        await hook.result.current.reloadFile('draft.md');
+      });
+
+      await showResearch(hook);
+      await showMainAgain(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        content: 'agent version',
+        savedContent: 'agent version',
+        dirty: false,
+        mtime: 12,
+      });
+      expect(hook.result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
+    });
+
+    it('does not bring the flag back after a Keep mine that resolved while another agent was shown', async () => {
+      seedTwoAgents();
+      const write = createDeferred<Response>();
+      mockTwoAgentFiles(() => write.promise);
+      const hook = await renderEditedDraft();
+
+      act(() => {
+        hook.result.current.handleFileChanged('draft.md');
+      });
+      expect(hook.result.current.openFiles[0]?.changedOnDisk).toBe(true);
+
+      let overwrite!: Promise<{ ok: boolean; conflict?: boolean }>;
+      act(() => {
+        overwrite = hook.result.current.saveFile('draft.md', { overwrite: true });
+      });
+      act(() => {
+        hook.result.current.updateContent('draft.md', 'mine, then more');
+      });
+
+      await showResearch(hook);
+
+      await act(async () => {
+        write.resolve(createJsonResponse({ ok: true, mtime: 99 }));
+        await Promise.resolve();
+      });
+      await expect(overwrite).resolves.toEqual({ ok: true });
+
+      await showMainAgain(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        content: 'mine, then more',
+        savedContent: 'mine',
+        dirty: true,
+        mtime: 99,
+      });
+      expect(hook.result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
+    });
+
+    it('flags the file of the agent that saved when its conflict comes back after switching away', async () => {
+      seedTwoAgents();
+      const write = createDeferred<Response>();
+      mockTwoAgentFiles(() => write.promise);
+      const hook = await renderEditedDraft();
+
+      let save!: Promise<{ ok: boolean; conflict?: boolean }>;
+      act(() => {
+        save = hook.result.current.saveFile('draft.md');
+      });
+
+      await showResearch(hook);
+
+      await act(async () => {
+        write.resolve(modifiedOnDisk());
+        await Promise.resolve();
+      });
+      await expect(save).resolves.toEqual({ ok: false, conflict: true });
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({ path: 'notes.md', dirty: false });
+      expect(hook.result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
+
+      await showMainAgain(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        path: 'draft.md',
+        content: 'mine',
+        dirty: true,
+        mtime: 11,
+        changedOnDisk: true,
+      });
+    });
+
+    it('recreates a file that was deleted under unsaved edits when the operator keeps their version', async () => {
+      const { mock } = createLocalStorageMock();
+      vi.stubGlobal('localStorage', mock);
+
+      let deleted = false;
+      const writes: Array<{ content: string; expectedMtime?: number }> = [];
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = getRequestUrl(input);
+        if (url.pathname === '/api/files/read' && url.searchParams.get('path') === 'notes.md') {
+          return createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+        }
+        if (url.pathname === '/api/files/write') {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { content: string; expectedMtime?: number };
+          writes.push({ content: body.content, expectedMtime: body.expectedMtime });
+          return deleted && typeof body.expectedMtime === 'number'
+            ? createJsonResponse({ ok: false, error: 'File was deleted since you loaded it' }, { ok: false, status: 409 })
+            : createJsonResponse({ ok: true, mtime: 9 });
+        }
+
+        return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+      });
+
+      const { result } = renderHook(() => useOpenFiles('main'));
+
+      await act(async () => {
+        await result.current.openFile('notes.md');
+      });
+      act(() => {
+        result.current.updateContent('notes.md', 'mine');
+      });
+
+      deleted = true;
+      let plainSave!: { ok: boolean; conflict?: boolean };
+      await act(async () => {
+        plainSave = await result.current.saveFile('notes.md');
+      });
+      expect(plainSave).toEqual({ ok: false, conflict: true });
+      expect(result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, changedOnDisk: true });
+
+      let overwrite!: { ok: boolean; conflict?: boolean };
+      await act(async () => {
+        overwrite = await result.current.saveFile('notes.md', { overwrite: true });
+      });
+
+      expect(overwrite).toEqual({ ok: true });
+      expect(writes).toEqual([
+        { content: 'mine', expectedMtime: 1 },
+        { content: 'mine', expectedMtime: undefined },
+      ]);
+      expect(result.current.openFiles[0]).toMatchObject({
+        content: 'mine',
+        savedContent: 'mine',
+        dirty: false,
+        mtime: 9,
+        changedOnDisk: false,
+      });
+    });
+  });
 });

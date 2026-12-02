@@ -19,16 +19,6 @@ vi.mock('@/hooks/useOnlineStatus', () => ({
   useOnlineStatus: () => onlineStatus.value,
 }));
 
-function createDeferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 const {
   settingsContext,
   uploadConfigState,
@@ -38,9 +28,7 @@ const {
   discardAllDirtyFilesByAgent,
   discardDirtyFilesFor,
   dirtyStateByAgent,
-  reloadCalls,
   topBarRenderSnapshots,
-  tabRenderSnapshots,
   addWorkspacePathSpy,
   setActiveFileTab,
   useOpenFilesMock,
@@ -81,8 +69,8 @@ const {
   };
 
   const saveFileByAgent = {
-    alpha: vi.fn<[string], Promise<SaveResult>>(),
-    bravo: vi.fn<[string], Promise<SaveResult>>(),
+    alpha: vi.fn<[string, { overwrite?: boolean }?], Promise<SaveResult>>(),
+    bravo: vi.fn<[string, { overwrite?: boolean }?], Promise<SaveResult>>(),
   };
   const saveAllDirtyFilesByAgent = {
     alpha: vi.fn<[], Promise<SaveAllResult>>(),
@@ -97,13 +85,7 @@ const {
     alpha: false,
     bravo: false,
   };
-  const reloadCalls: Array<{ agentId: string; path: string }> = [];
   const topBarRenderSnapshots: Array<{ showKanbanView?: boolean; viewMode?: string }> = [];
-  const tabRenderSnapshots: Array<{
-    workspaceAgentId: string;
-    hasSaveToast: boolean;
-    saveToastPath: string | null;
-  }> = [];
   const addWorkspacePathSpy = vi.fn();
   const setActiveFileTab = vi.fn();
 
@@ -115,9 +97,7 @@ const {
     closeFile: vi.fn(),
     updateContent: vi.fn(),
     saveFile: saveFileByAgent[agentId as keyof typeof saveFileByAgent] ?? vi.fn().mockResolvedValue({ ok: true }),
-    reloadFile: vi.fn((path: string) => {
-      reloadCalls.push({ agentId, path });
-    }),
+    reloadFile: vi.fn(),
     handleFileChanged: vi.fn(),
     remapOpenPaths: vi.fn(),
     closeOpenPathsByPrefix: vi.fn(),
@@ -137,9 +117,7 @@ const {
     discardAllDirtyFilesByAgent,
     discardDirtyFilesFor,
     dirtyStateByAgent,
-    reloadCalls,
     topBarRenderSnapshots,
-    tabRenderSnapshots,
     addWorkspacePathSpy,
     setActiveFileTab,
     useOpenFilesMock,
@@ -275,39 +253,23 @@ vi.mock('@/features/file-browser', () => ({
       Trigger add to chat
     </button>
   ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>),
-  TabbedContentArea: ({ workspaceAgentId, onSaveFile, onReloadFile, saveToast, chatPanel, openBeads, onOpenBeadId }: {
+  TabbedContentArea: ({ workspaceAgentId, onSaveFile, onOverwriteFile, chatPanel, openBeads, onOpenBeadId }: {
     workspaceAgentId: string;
     onSaveFile: (path: string) => void;
-    onReloadFile?: (path: string) => void;
-    saveToast?: { path: string; type: 'conflict' } | null;
+    onOverwriteFile?: (path: string) => void;
     chatPanel?: ReactNode;
     openBeads?: Array<{ id: string; beadId: string }>;
     onOpenBeadId?: (target: { beadId: string }) => void;
-  }) => {
-    tabRenderSnapshots.push({
-      workspaceAgentId,
-      hasSaveToast: Boolean(saveToast),
-      saveToastPath: saveToast?.path ?? null,
-    });
-
-    return (
-      <div>
-        {chatPanel}
-        <div data-testid="workspace-agent">{workspaceAgentId}</div>
-        <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
-        <button type="button" onClick={() => onOpenBeadId?.({ beadId: 'nerve-fms2' })}>Open bead viewer</button>
-        <div data-testid="open-beads">{(openBeads ?? []).map((bead) => bead.beadId).join(',')}</div>
-        {saveToast && (
-          <div>
-            <span>File changed externally.</span>
-            {onReloadFile && (
-              <button type="button" onClick={() => onReloadFile(saveToast.path)}>Reload</button>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  },
+  }) => (
+    <div>
+      {chatPanel}
+      <div data-testid="workspace-agent">{workspaceAgentId}</div>
+      <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
+      <button type="button" onClick={() => onOverwriteFile?.('shared.md')}>Keep mine shared.md</button>
+      <button type="button" onClick={() => onOpenBeadId?.({ beadId: 'nerve-fms2' })}>Open bead viewer</button>
+      <div data-testid="open-beads">{(openBeads ?? []).map((bead) => bead.beadId).join(',')}</div>
+    </div>
+  ),
 }));
 
 vi.mock('@/features/connect/ConnectDialog', () => ({
@@ -569,7 +531,7 @@ afterEach(() => {
   global.fetch = originalFetch;
 });
 
-describe('App save toast workspace scoping', () => {
+describe('App file workspace scoping', () => {
   beforeEach(() => {
     localStorage.clear();
     seedChatLanding();
@@ -585,9 +547,7 @@ describe('App save toast workspace scoping', () => {
     dirtyStateByAgent.bravo = false;
     settingsContext.kanbanVisible = true;
     settingsContext.showSystemResources = false;
-    reloadCalls.length = 0;
     topBarRenderSnapshots.length = 0;
-    tabRenderSnapshots.length = 0;
     useOpenFilesMock.mockClear();
 
     Object.defineProperty(window, 'matchMedia', {
@@ -680,92 +640,21 @@ describe('App save toast workspace scoping', () => {
     }
   });
 
-  it('drops a late save conflict toast after switching workspaces before the save resolves', async () => {
-    const alphaSave = createDeferred<SaveResult>();
-    saveFileByAgent.alpha.mockReturnValue(alphaSave.promise);
-    saveFileByAgent.bravo.mockResolvedValue({ ok: true });
-
-    const { rerender } = render(<App />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save shared.md' }));
-
-    sessionContext.currentSession = 'agent:bravo:main';
-    rerender(<App />);
-
-    expect(screen.getByTestId('workspace-agent')).toHaveTextContent('bravo');
-
-    await act(async () => {
-      alphaSave.resolve({ ok: false, conflict: true });
-      await Promise.resolve();
-    });
-
-    expect(screen.queryByText('File changed externally.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
-  });
-
-  it('never passes a stale save conflict toast into the first render after a workspace switch', async () => {
+  // The conflict notice itself lives on the tab (TabbedContentArea and useOpenFiles tests); here only the wiring.
+  it('saves over the disk version only when the operator picks Keep mine', async () => {
     saveFileByAgent.alpha.mockResolvedValue({ ok: false, conflict: true });
     saveFileByAgent.bravo.mockResolvedValue({ ok: true });
 
-    const { rerender } = render(<App />);
+    render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save shared.md' }));
+    await waitFor(() => expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(1));
+    expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md');
 
-    expect(await screen.findByText('File changed externally.')).toBeInTheDocument();
-
-    const snapshotsBeforeSwitch = tabRenderSnapshots.length;
-    sessionContext.currentSession = 'agent:bravo:main';
-    rerender(<App />);
-
-    const switchSnapshots = tabRenderSnapshots.slice(snapshotsBeforeSwitch);
-    expect(switchSnapshots[0]).toMatchObject({
-      workspaceAgentId: 'bravo',
-      hasSaveToast: false,
-      saveToastPath: null,
-    });
-  });
-
-  it('dismisses an active save conflict toast on workspace switch so reload cannot target the wrong workspace', async () => {
-    saveFileByAgent.alpha.mockResolvedValue({ ok: false, conflict: true });
-    saveFileByAgent.bravo.mockResolvedValue({ ok: true });
-
-    const { rerender } = render(<App />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save shared.md' }));
-
-    expect(await screen.findByText('File changed externally.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
-
-    sessionContext.currentSession = 'agent:bravo:main';
-    rerender(<App />);
-
-    expect(screen.getByTestId('workspace-agent')).toHaveTextContent('bravo');
-    expect(screen.queryByText('File changed externally.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
-    expect(reloadCalls).toEqual([]);
-  });
-
-  it('does not resurface a stale save conflict toast after switching away and back', async () => {
-    saveFileByAgent.alpha.mockResolvedValue({ ok: false, conflict: true });
-    saveFileByAgent.bravo.mockResolvedValue({ ok: true });
-
-    const { rerender } = render(<App />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save shared.md' }));
-
-    expect(await screen.findByText('File changed externally.')).toBeInTheDocument();
-
-    sessionContext.currentSession = 'agent:bravo:main';
-    rerender(<App />);
-
-    expect(screen.queryByText('File changed externally.')).not.toBeInTheDocument();
-
-    sessionContext.currentSession = 'agent:alpha:main';
-    rerender(<App />);
-
-    expect(screen.getByTestId('workspace-agent')).toHaveTextContent('alpha');
-    expect(screen.queryByText('File changed externally.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine shared.md' }));
+    await waitFor(() => expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(2));
+    expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { overwrite: true });
+    expect(saveFileByAgent.bravo).not.toHaveBeenCalled();
   });
 });
 
@@ -777,7 +666,6 @@ describe('App bead tab workspace scoping', () => {
     sessionContext.setCurrentSession.mockReset();
     dirtyStateByAgent.alpha = false;
     dirtyStateByAgent.bravo = false;
-    tabRenderSnapshots.length = 0;
 
     Object.defineProperty(window, 'matchMedia', {
       writable: true,

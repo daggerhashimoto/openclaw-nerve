@@ -1295,22 +1295,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const rootName = opts.agentName?.trim();
       if (!rootName) throw new Error('Agent name is required');
 
-      const sessionKey = buildAgentRootSessionKey(
+      // Nerve's own slug of the name is only a preview: it picks the registration name and the
+      // workspace folder. The gateway derives the real agent id (it keeps `_`, for one), so the
+      // session key comes from the id agents.create answers with. A name that is already an agent
+      // is refused, so the new agent's label and task never land on the one that exists.
+      const previewKey = buildAgentRootSessionKey(
         rootName,
         authoritativeSessions.map(getSessionKey),
       );
-      // Register agent in config (ignore if already registered)
-      const agentId = getRootAgentId(sessionKey);
-      const registrationName = getAgentRegistrationName(rootName, sessionKey);
+      const previewId = getRootAgentId(previewKey);
+      const registrationName = getAgentRegistrationName(rootName, previewKey);
       const workspacePath = defaultAgentWorkspaceRoot
-        ? `${defaultAgentWorkspaceRoot.replace(/\/+$/, '')}/${agentId}`
-        : `~/.openclaw/workspace-${agentId}`;
-      try {
-        await rpc('agents.create', { name: registrationName, workspace: workspacePath });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.includes('already exists')) throw err;
-      }
+        ? `${defaultAgentWorkspaceRoot.replace(/\/+$/, '')}/${previewId}`
+        : `~/.openclaw/workspace-${previewId}`;
+      const created = await rpc('agents.create', { name: registrationName, workspace: workspacePath }) as { agentId?: unknown } | null;
+      const sessionKey = typeof created?.agentId === 'string' && created.agentId
+        ? `agent:${created.agentId}:main`
+        : previewKey;
       const thinkingLevel = opts.thinking ?? null;
 
       await rpc('sessions.patch', {

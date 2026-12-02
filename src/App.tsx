@@ -397,6 +397,19 @@ export default function App({ onLogout }: AppProps) {
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<PendingWorkspaceSwitch | null>(null);
   const [workspaceSwitchAction, setWorkspaceSwitchAction] = useState<'save' | 'discard' | null>(null);
   const [workspaceSwitchError, setWorkspaceSwitchError] = useState<string | null>(null);
+  const [pendingTabClosePath, setPendingTabClosePath] = useState<string | null>(null);
+  const [tabCloseSaving, setTabCloseSaving] = useState(false);
+  const [tabCloseSaveFailed, setTabCloseSaveFailed] = useState(false);
+
+  // The browser asks before a reload or close would drop unsaved edits; the files reopen from disk, not from the edits.
+  useEffect(() => {
+    if (!hasDirtyFiles) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [hasDirtyFiles]);
 
   // A save that meets a newer version on disk raises the tab's own notice (see useOpenFiles), so nothing to show here.
   const handleSaveFile = useCallback((filePath: string) => {
@@ -671,6 +684,7 @@ export default function App({ onLogout }: AppProps) {
     setActiveTab('chat');
   }, [activeTab, setActiveTab, visibleOpenBeads]);
 
+  // Closing a file tab with unsaved edits asks first; every close of a file tab goes through here.
   const closeWorkspaceTab = useCallback((tabId: string) => {
     if (tabId.startsWith('bead:')) {
       setOpenBeads((prev) => prev.filter((bead) => bead.id !== tabId));
@@ -680,8 +694,50 @@ export default function App({ onLogout }: AppProps) {
       return;
     }
 
+    if (openFiles.some((file) => file.path === tabId && file.dirty)) {
+      setTabCloseSaveFailed(false);
+      setPendingTabClosePath(tabId);
+      return;
+    }
+
     closeFile(tabId);
-  }, [activeTab, closeFile, setActiveTab]);
+  }, [activeTab, closeFile, openFiles, setActiveTab]);
+
+  const pendingTabClose = pendingTabClosePath === null
+    ? undefined
+    : openFiles.find((file) => file.path === pendingTabClosePath && file.dirty);
+
+  const handleCancelTabClose = useCallback(() => {
+    if (tabCloseSaving) return;
+    setPendingTabClosePath(null);
+  }, [tabCloseSaving]);
+
+  const handleDiscardTabClose = useCallback(() => {
+    if (tabCloseSaving || pendingTabClosePath === null) return;
+    closeFile(pendingTabClosePath);
+    setPendingTabClosePath(null);
+  }, [closeFile, pendingTabClosePath, tabCloseSaving]);
+
+  // The tab closes only once the save has gone through. A save that meets a newer version on disk raises
+  // its notice on the tab, so the dialog steps aside and brings that tab forward. Any other failure
+  // keeps the dialog open, saying so, to retry, discard or cancel.
+  const handleSaveTabClose = useCallback(async () => {
+    if (tabCloseSaving || pendingTabClosePath === null) return;
+    const path = pendingTabClosePath;
+    setTabCloseSaving(true);
+    setTabCloseSaveFailed(false);
+    const result = await saveFile(path);
+    setTabCloseSaving(false);
+    if (result.ok) {
+      closeFile(path);
+      setPendingTabClosePath(null);
+    } else if (result.conflict) {
+      setActiveTab(path);
+      setPendingTabClosePath(null);
+    } else {
+      setTabCloseSaveFailed(true);
+    }
+  }, [closeFile, pendingTabClosePath, saveFile, setActiveTab, tabCloseSaving]);
 
   const openWorkspacePath = useCallback(async (targetPath: string, basePath?: string) => {
     const params = new URLSearchParams({ path: targetPath, agentId: workspaceAgentId });
@@ -1687,6 +1743,22 @@ export default function App({ onLogout }: AppProps) {
         onConfirm={confirmGatewayRestart}
         onCancel={cancelGatewayRestart}
         variant="warning"
+      />
+
+      {/* Close a file tab with unsaved edits */}
+      <ConfirmDialog
+        open={pendingTabClose !== undefined}
+        title="Unsaved changes"
+        message={tabCloseSaveFailed
+          ? `Could not save ${pendingTabClose?.name ?? 'this file'}. Try again, or discard its changes.`
+          : `${pendingTabClose?.name ?? 'This file'} has unsaved changes. Save them before closing it?`}
+        confirmLabel={tabCloseSaving ? 'Saving...' : 'Save'}
+        alternateLabel="Discard"
+        cancelLabel="Cancel"
+        onConfirm={handleSaveTabClose}
+        onAlternate={handleDiscardTabClose}
+        onCancel={handleCancelTabClose}
+        busy={tabCloseSaving}
       />
 
       <WorkspaceSwitchDialog

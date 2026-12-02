@@ -172,12 +172,12 @@ export function useModelEffort(): UseModelEffortReturn {
   const [resolvedSessionModels, setResolvedSessionModels] = useState<Record<string, string>>({});
   const [resolvedSessionThinking, setResolvedSessionThinking] = useState<Record<string, EffortLevel>>({});
 
+  // The gateway row first: it follows a switch made here. The cache reads the transcript's first
+  // model_change or the cron payload, which says nothing about a switch since, so it only fills in
+  // for rows without a model (cron and subagent rooms).
   const rawCurrentSessionModel = useMemo(() => {
-    const cached = resolvedSessionModels[currentSession];
-    if (cached) return cached;
-
     const s = sessions.find(sess => getSessionKey(sess) === currentSession);
-    return s?.model || null;
+    return s?.model || resolvedSessionModels[currentSession] || null;
   }, [sessions, currentSession, resolvedSessionModels]);
 
   const modelOptionsList = useMemo(
@@ -202,12 +202,10 @@ export function useModelEffort(): UseModelEffortReturn {
   const [prevEffortSource, setPrevEffortSource] = useState<string | null>(null);
 
   // Resolve current session's model.
-  // Priority: resolved cache (from transcript/cron) → session.model from gateway
+  // Priority: session.model from gateway → resolved cache (from transcript/cron, for rows without one)
   const currentSessionModel = useMemo(() => {
     const sessionRecord = sessions.find(sess => getSessionKey(sess) === currentSession);
-
-    // Check cached resolved model first (accurate for cron/subagent sessions)
-    const raw = resolvedSessionModels[currentSession] || sessionRecord?.model;
+    const raw = sessionRecord?.model || resolvedSessionModels[currentSession];
     if (!raw) return null;
 
     if (modelRefsMatch(raw, primaryModelId, modelOptionsList)) {
@@ -514,6 +512,10 @@ export function useModelEffort(): UseModelEffortReturn {
           ? (primaryModelId || patchModel || model || undefined)
           : (patchModel || next);
         updateSession(currentSession, { model: optimisticModel });
+        // A row without a model falls back to the cache, so the cache learns the switch too.
+        if (optimisticModel) {
+          setResolvedSessionModels(cached => ({ ...cached, [currentSession]: optimisticModel }));
+        }
       }
 
       // Schedule a confirmation poll to verify the change took effect

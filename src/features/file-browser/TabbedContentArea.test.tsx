@@ -174,45 +174,103 @@ describe('TabbedContentArea', () => {
     expect(mediaViewerSpy.mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
   });
 
-  it('lets the operator keep their edits or take the disk version when the open file changed on disk', () => {
-    const changed: OpenFile = { ...file, content: '# Mine', dirty: true, changedOnDisk: true };
-    const onOverwriteFile = vi.fn();
-    const onReloadFile = vi.fn();
-    const onDismissDiskChange = vi.fn();
-    const onDismissToast = vi.fn();
-    const renderArea = (activeTab: string) => (
-      <TabbedContentArea
-        activeTab={activeTab}
-        openFiles={[changed]}
-        workspaceAgentId="agent-1"
-        onSelectTab={vi.fn()}
-        onCloseTab={vi.fn()}
-        onContentChange={vi.fn()}
-        onSaveFile={vi.fn()}
-        onRetryFile={vi.fn()}
-        onReloadFile={onReloadFile}
-        onOverwriteFile={onOverwriteFile}
-        onDismissDiskChange={onDismissDiskChange}
-        onDismissToast={onDismissToast}
-        chatPanel={<div>chat</div>}
-      />
-    );
+  describe('the conflict notice', () => {
+    const conflicted: OpenFile = { ...file, content: '# Mine', dirty: true, changedOnDisk: true };
+    const otherConflicted: OpenFile = {
+      ...file,
+      path: 'docs/other.md',
+      name: 'other.md',
+      content: '# Other, mine',
+      dirty: true,
+      changedOnDisk: true,
+    };
+    const clean: OpenFile = { ...file, path: 'docs/clean.md', name: 'clean.md' };
 
-    const { rerender } = render(renderArea('chat'));
-    expect(screen.queryByText('File changed externally.')).not.toBeInTheDocument();
+    function renderArea(
+      activeTab: string,
+      openFiles: OpenFile[],
+      handlers: {
+        onOverwriteFile?: (path: string) => void;
+        onReloadFile?: (path: string) => void;
+        onDismissDiskChange?: (path: string) => void;
+      } = {},
+    ) {
+      return (
+        <TabbedContentArea
+          activeTab={activeTab}
+          openFiles={openFiles}
+          workspaceAgentId="agent-1"
+          onSelectTab={vi.fn()}
+          onCloseTab={vi.fn()}
+          onContentChange={vi.fn()}
+          onSaveFile={vi.fn()}
+          onRetryFile={vi.fn()}
+          chatPanel={<div>chat</div>}
+          {...handlers}
+        />
+      );
+    }
 
-    rerender(renderArea('docs/guide.md'));
-    expect(screen.getByText('File changed externally.')).toBeInTheDocument();
+    it('lets the operator keep their edits or take the disk version when the open file changed on disk', () => {
+      const onOverwriteFile = vi.fn();
+      const onReloadFile = vi.fn();
+      const onDismissDiskChange = vi.fn();
+      const handlers = { onOverwriteFile, onReloadFile, onDismissDiskChange };
 
-    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
-    expect(onOverwriteFile).toHaveBeenCalledWith('docs/guide.md');
-    expect(onReloadFile).not.toHaveBeenCalled();
+      const { rerender } = render(renderArea('chat', [conflicted], handlers));
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
-    expect(onReloadFile).toHaveBeenCalledWith('docs/guide.md');
+      rerender(renderArea('docs/guide.md', [conflicted], handlers));
+      expect(screen.getByRole('status')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(onDismissDiskChange).toHaveBeenCalledWith('docs/guide.md');
-    expect(onDismissToast).toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+      expect(onOverwriteFile).toHaveBeenCalledWith('docs/guide.md');
+      expect(onReloadFile).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+      expect(onReloadFile).toHaveBeenCalledWith('docs/guide.md');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(onDismissDiskChange).toHaveBeenCalledWith('docs/guide.md');
+    });
+
+    it('names the file it is about, and offers nothing while another tab is showing', () => {
+      const onOverwriteFile = vi.fn();
+      const handlers = { onOverwriteFile };
+
+      const { rerender } = render(renderArea('docs/guide.md', [conflicted, clean], handlers));
+      expect(screen.getByRole('status')).toHaveTextContent('guide.md changed on disk.');
+
+      rerender(renderArea('docs/clean.md', [conflicted, clean], handlers));
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Keep mine' })).not.toBeInTheDocument();
+      expect(onOverwriteFile).not.toHaveBeenCalled();
+
+      rerender(renderArea('docs/guide.md', [conflicted, clean], handlers));
+      fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+      expect(onOverwriteFile).toHaveBeenCalledTimes(1);
+      expect(onOverwriteFile).toHaveBeenCalledWith('docs/guide.md');
+    });
+
+    it('acts on the file that is showing when two tabs are in conflict', () => {
+      const onOverwriteFile = vi.fn();
+      const onReloadFile = vi.fn();
+      const onDismissDiskChange = vi.fn();
+      const handlers = { onOverwriteFile, onReloadFile, onDismissDiskChange };
+
+      render(renderArea('docs/other.md', [conflicted, otherConflicted], handlers));
+      expect(screen.getByRole('status')).toHaveTextContent('other.md changed on disk.');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+      expect(onOverwriteFile).toHaveBeenCalledWith('docs/other.md');
+      expect(onReloadFile).toHaveBeenCalledWith('docs/other.md');
+      expect(onDismissDiskChange).toHaveBeenCalledWith('docs/other.md');
+      for (const handler of [onOverwriteFile, onReloadFile, onDismissDiskChange]) {
+        expect(handler).not.toHaveBeenCalledWith('docs/guide.md');
+      }
+    });
   });
 });

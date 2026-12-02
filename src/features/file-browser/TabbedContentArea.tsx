@@ -29,12 +29,6 @@ function EditorFallback() {
   );
 }
 
-interface SaveToast {
-  agentId?: string;
-  path: string;
-  type: 'conflict';
-}
-
 interface TabbedContentAreaProps {
   activeTab: string;
   openFiles: OpenFile[];
@@ -54,8 +48,6 @@ interface TabbedContentAreaProps {
   onOpenBeadId?: (target: BeadLinkTarget) => void;
   pathLinkPrefixes?: string[];
   pathLinkAliases?: Record<string, string>;
-  saveToast?: SaveToast | null;
-  onDismissToast?: () => void;
   /** The chat panel rendered as-is (never unmounted). */
   chatPanel: ReactNode;
   /** False while another view, such as the task board, covers the workspace: media players pause. */
@@ -79,18 +71,13 @@ export function TabbedContentArea({
   onOpenBeadId,
   pathLinkPrefixes,
   pathLinkAliases,
-  saveToast,
-  onDismissToast,
   chatPanel,
   visible = true,
 }: TabbedContentAreaProps) {
   const hasOpenTabs = openFiles.length > 0 || openBeads.length > 0;
-  const visibleSaveToast = saveToast && (!saveToast.agentId || saveToast.agentId === workspaceAgentId)
-    ? saveToast
-    : null;
-  // The showing tab's file changed on disk under unsaved edits, or a save just met a newer version.
-  const activeFile = openFiles.find((file) => file.path === activeTab);
-  const conflictPath = activeFile?.changedOnDisk ? activeFile.path : visibleSaveToast?.path;
+  // The tab on screen changed on disk under unsaved edits, or a save of it met a newer version. The notice
+  // belongs to that tab: it names the file, stays until the operator acts, and acts on that file alone.
+  const conflictFile = openFiles.find((file) => file.path === activeTab && file.changedOnDisk);
 
   return (
     <div className="h-full flex flex-col min-h-0 min-w-0">
@@ -180,20 +167,22 @@ export function TabbedContentArea({
           </div>
         ))}
 
-        {/* Conflict toast: keep the tab's edits (save over the disk) or take the disk version */}
-        {conflictPath && (
+        {/* Conflict notice: keep the tab's edits (save over the disk) or take the disk version */}
+        {conflictFile && (
           <div
             role="status"
             className="absolute bottom-4 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover py-1 pl-3 pr-1 text-[0.867rem] nerve-menu-shadow animate-fade-in"
           >
             <AlertTriangle size={14} className="shrink-0 text-destructive" aria-hidden="true" />
-            <span className="text-foreground">File changed externally.</span>
+            <span className="min-w-0 truncate text-foreground" title={conflictFile.path}>
+              <span className="font-medium">{conflictFile.name}</span> changed on disk.
+            </span>
             {onOverwriteFile && (
               <button
                 type="button"
-                className="inline-flex min-h-[var(--row-unit)] items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
+                className="inline-flex min-h-[var(--row-unit)] shrink-0 items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
                 title="Save your version over the one on disk"
-                onClick={() => onOverwriteFile(conflictPath)}
+                onClick={() => onOverwriteFile(conflictFile.path)}
               >
                 Keep mine
               </button>
@@ -201,9 +190,9 @@ export function TabbedContentArea({
             {onReloadFile && (
               <button
                 type="button"
-                className="inline-flex min-h-[var(--row-unit)] items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
+                className="inline-flex min-h-[var(--row-unit)] shrink-0 items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
                 title="Replace your edits with the version on disk"
-                onClick={() => { onReloadFile(conflictPath); onDismissToast?.(); }}
+                onClick={() => onReloadFile(conflictFile.path)}
               >
                 Reload
               </button>
@@ -211,7 +200,7 @@ export function TabbedContentArea({
             <button
               type="button"
               className="shell-icon-button shrink-0"
-              onClick={() => { onDismissDiskChange?.(conflictPath); onDismissToast?.(); }}
+              onClick={() => onDismissDiskChange?.(conflictFile.path)}
               aria-label="Dismiss"
             >
               <X size={14} />

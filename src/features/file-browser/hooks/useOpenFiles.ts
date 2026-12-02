@@ -98,6 +98,8 @@ interface DirtyFileSnapshot {
   content: string;
   savedContent: string;
   mtime: number;
+  /** The tab's changed-on-disk notice is up, so it comes back with the edits. */
+  changedOnDisk?: boolean;
 }
 
 interface SaveFileTarget {
@@ -124,6 +126,7 @@ function createSnapshotBackedOpenFile(filePath: string, snapshot: DirtyFileSnaps
     locked: false,
     mtime: snapshot.mtime,
     loading: false,
+    changedOnDisk: snapshot.changedOnDisk,
   };
 }
 
@@ -252,6 +255,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
         content: file.content,
         savedContent: file.savedContent,
         mtime: file.mtime,
+        changedOnDisk: file.changedOnDisk,
       });
     }
 
@@ -302,15 +306,43 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     if (snapshot.content === savedContent) {
       dirtyFiles.delete(filePath);
     } else {
+      // The save went through with the file's current mtime, so whatever the notice was about is settled.
       dirtyFiles.set(filePath, {
         ...snapshot,
         savedContent,
         mtime: nextMtime,
+        changedOnDisk: false,
       });
     }
 
     setDirtyFilesForAgent(targetAgentId, dirtyFiles);
   }, [setDirtyFilesForAgent]);
+
+  /**
+   * Raises or clears a file's changed-on-disk notice for one agent. It is set on the open tab while that
+   * agent's tabs are the ones held, and always on its dirty snapshot, so the notice survives switching to
+   * another agent and back, and a save that comes back after a switch still flags the agent that saved.
+   */
+  const setChangedOnDisk = useCallback((targetAgentId: string, filePath: string, changedOnDisk: boolean) => {
+    if (stateOwnerAgentIdRef.current === targetAgentId) {
+      setOpenFiles((prev) => {
+        const next = prev.map((file) => (
+          file.path === filePath && Boolean(file.changedOnDisk) !== changedOnDisk
+            ? { ...file, changedOnDisk }
+            : file
+        ));
+        rememberDirtyFiles(targetAgentId, next);
+        return next;
+      });
+      return;
+    }
+
+    const dirtyFiles = dirtyFilesByAgentRef.current.get(targetAgentId);
+    const snapshot = dirtyFiles?.get(filePath);
+    if (!dirtyFiles || !snapshot) return;
+
+    setDirtyFilesForAgent(targetAgentId, new Map(dirtyFiles).set(filePath, { ...snapshot, changedOnDisk }));
+  }, [rememberDirtyFiles, setDirtyFilesForAgent]);
 
   const remapDirtyFiles = useCallback((targetAgentId: string, fromPath: string, toPath: string) => {
     const dirtyFiles = dirtyFilesByAgentRef.current.get(targetAgentId);
@@ -678,12 +710,9 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       }
 
       if (res.status === 409) {
+        // Raises the tab's notice (Keep mine, Reload or Dismiss), which stays until the operator acts.
         savingPaths.current.delete(scopedPathKey);
-        if (stateOwnerAgentIdRef.current === requestAgentId) {
-          setOpenFiles((prev) => prev.map((openFile) => (
-            openFile.path === filePath ? { ...openFile, changedOnDisk: true } : openFile
-          )));
-        }
+        setChangedOnDisk(requestAgentId, filePath, true);
         return { ok: false, conflict: true };
       }
 
@@ -693,7 +722,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       savingPaths.current.delete(scopedPathKey);
       return { ok: false };
     }
-  }, [reconcileDirtyFileSnapshotAfterSave, rememberDirtyFiles]);
+  }, [reconcileDirtyFileSnapshotAfterSave, rememberDirtyFiles, setChangedOnDisk]);
 
   const saveFile = useCallback(async (
     filePath: string,
@@ -721,11 +750,15 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
       if (!res.ok || !data?.ok) {
         if (res.status === 404) {
-          setOpenFiles((prev) => prev.map((file) => {
-            if (file.path !== filePath) return file;
-            if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
-            return { ...file, error: 'File was deleted', locked: false, loading: false, changedOnDisk: false };
-          }));
+          setOpenFiles((prev) => {
+            const next = prev.map((file) => {
+              if (file.path !== filePath) return file;
+              if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
+              return { ...file, error: 'File was deleted', locked: false, loading: false, changedOnDisk: false };
+            });
+            rememberDirtyFiles(requestAgentId, next);
+            return next;
+          });
         }
         return;
       }
@@ -803,9 +836,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     if (!openFile) return;
 
     if (openFile.dirty) {
-      setOpenFiles((prev) => prev.map((file) => (
-        file.path === changedPath ? { ...file, changedOnDisk: true } : file
-      )));
+      setChangedOnDisk(requestAgentId, changedPath, true);
       return;
     }
 
@@ -843,7 +874,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       }, 5000);
       unlockTimers.current.set(scopedPathKey, timer);
     });
-  }, [reloadFile]);
+  }, [reloadFile, setChangedOnDisk]);
 
   /**
    * Remap open editor tabs when a file/folder path changes.
@@ -942,10 +973,8 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
   /** Hides a tab's changed-on-disk notice. The edits stay, and saving still meets the conflict. */
   const dismissDiskChange = useCallback((filePath: string) => {
-    setOpenFiles((prev) => prev.map((file) => (
-      file.path === filePath && file.changedOnDisk ? { ...file, changedOnDisk: false } : file
-    )));
-  }, []);
+    setChangedOnDisk(agentIdRef.current, filePath, false);
+  }, [setChangedOnDisk]);
 
   const getDirtyFilePaths = useCallback(() => (
     collectDirtyFilePaths(visibleOpenFiles, visibleDirtyFilePaths)

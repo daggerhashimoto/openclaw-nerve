@@ -14,7 +14,6 @@ import {
   useRef,
   useCallback,
   useMemo,
-  useReducer,
   lazy,
   Suspense,
   type UIEvent as ReactUIEvent,
@@ -395,81 +394,19 @@ export default function App({ onLogout }: AppProps) {
     hasDirtyFiles, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
-  // Save with workspace-scoped conflict toast
-  const [saveToast, setSaveToast] = useState<{
-    agentId: string;
-    path: string;
-    type: 'conflict';
-    workspaceVersion: number;
-  } | null>(null);
-  const [workspaceVersion, bumpWorkspaceVersion] = useReducer((version: number) => version + 1, 0);
-  const saveToastTimerRef = useRef<number | null>(null);
-  const workspaceAgentIdRef = useRef(workspaceAgentId);
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<PendingWorkspaceSwitch | null>(null);
   const [workspaceSwitchAction, setWorkspaceSwitchAction] = useState<'save' | 'discard' | null>(null);
   const [workspaceSwitchError, setWorkspaceSwitchError] = useState<string | null>(null);
 
-  const clearSaveToastTimer = useCallback(() => {
-    if (saveToastTimerRef.current !== null) {
-      window.clearTimeout(saveToastTimerRef.current);
-      saveToastTimerRef.current = null;
-    }
-  }, []);
+  // A save that meets a newer version on disk raises the tab's own notice (see useOpenFiles), so nothing to show here.
+  const handleSaveFile = useCallback((filePath: string) => {
+    void saveFile(filePath);
+  }, [saveFile]);
 
-  const dismissSaveToast = useCallback(() => {
-    clearSaveToastTimer();
-    setSaveToast(null);
-  }, [clearSaveToastTimer]);
-
-  const showSaveToastForAgent = useCallback((
-    targetAgentId: string,
-    nextToast: { path: string; type: 'conflict' },
-  ) => {
-    if (workspaceAgentIdRef.current !== targetAgentId) return;
-
-    clearSaveToastTimer();
-    const toastForAgent = {
-      ...nextToast,
-      agentId: targetAgentId,
-      workspaceVersion,
-    };
-    setSaveToast(toastForAgent);
-    saveToastTimerRef.current = window.setTimeout(() => {
-      setSaveToast((currentToast) => (currentToast === toastForAgent ? null : currentToast));
-      saveToastTimerRef.current = null;
-    }, 5000);
-  }, [clearSaveToastTimer, workspaceVersion]);
-
-  useEffect(() => {
-    workspaceAgentIdRef.current = workspaceAgentId;
-    bumpWorkspaceVersion();
-    clearSaveToastTimer();
-  }, [clearSaveToastTimer, workspaceAgentId]);
-
-  useEffect(() => () => clearSaveToastTimer(), [clearSaveToastTimer]);
-
-  const handleSaveFile = useCallback(async (filePath: string, options?: { overwrite?: boolean }) => {
-    const requestAgentId = workspaceAgentId;
-    const result = await saveFile(filePath, options);
-
-    if (workspaceAgentIdRef.current !== requestAgentId) {
-      return;
-    }
-
-    if (!result.ok) {
-      if (result.conflict) {
-        showSaveToastForAgent(requestAgentId, { path: filePath, type: 'conflict' });
-      }
-      return;
-    }
-
-    dismissSaveToast();
-  }, [dismissSaveToast, saveFile, showSaveToastForAgent, workspaceAgentId]);
-
-  // Keep mine on the conflict toast: the tab's edits replace the version on disk.
+  // Keep mine on that notice: the tab's edits replace the version on disk.
   const handleOverwriteFile = useCallback((filePath: string) => {
-    void handleSaveFile(filePath, { overwrite: true });
-  }, [handleSaveFile]);
+    void saveFile(filePath, { overwrite: true });
+  }, [saveFile]);
 
   // Single file.changed handler, feeds both open files and tree refresh.
   const onFileChanged = useCallback((path: string, targetAgentId: string) => {
@@ -1217,11 +1154,6 @@ export default function App({ onLogout }: AppProps) {
     setSttModel(model);
   }, [setSttModel]);
 
-  const visibleSaveToast = saveToast?.agentId === workspaceAgentId
-    && saveToast.workspaceVersion === workspaceVersion
-    ? saveToast
-    : null;
-
   const chatContent = (
     <TabbedContentArea
       activeTab={activeTab}
@@ -1232,8 +1164,6 @@ export default function App({ onLogout }: AppProps) {
       onCloseTab={closeWorkspaceTab}
       onContentChange={updateContent}
       onSaveFile={handleSaveFile}
-      saveToast={visibleSaveToast}
-      onDismissToast={dismissSaveToast}
       onReloadFile={reloadFile}
       onOverwriteFile={handleOverwriteFile}
       onDismissDiskChange={dismissDiskChange}

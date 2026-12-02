@@ -1931,6 +1931,86 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
     expect(body.feedback.length).toBe(0);
   });
 
+  describe('stops the agent session', () => {
+    const childSessionKey = 'agent:reviewer:subagent:abort-child';
+
+    /** An app whose fallback launch links a child session, and a gateway mock that records chat.abort calls. */
+    async function buildAppWithChild(chatAbort?: () => Promise<unknown>) {
+      vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+        buildKanbanFallbackRunKey: buildMockRootSessionKey,
+        resolveKanbanFallbackParentSessionKey: vi.fn(() => 'agent:reviewer:main'),
+        launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
+          sessionKey: buildMockRootSessionKey(label),
+          parentSessionKey,
+          childSessionKey,
+          knownSessionKeysBefore: [parentSessionKey],
+          runId: 'run-abort',
+        })),
+      }));
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'chat.abort' && chatAbort) return chatAbort();
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+        return {};
+      });
+      const app = await buildApp({ executionMode: 'fallback', gatewayRpcMock });
+      const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+      await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+      await waitInRealTime(async () => {
+        const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+        expect(latest.run?.childSessionKey).toBe(childSessionKey);
+      });
+      return { app, task, gatewayRpcMock };
+    }
+
+    it('sends chat.abort for the run\'s child session', async () => {
+      const { app, task, gatewayRpcMock } = await buildAppWithChild();
+
+      const res = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({ note: 'wrong way' }));
+      expect(res.status).toBe(200);
+      const body = await res.json() as KanbanTask;
+      expect(body.status).toBe('todo');
+      expect(body.run!.status).toBe('aborted');
+
+      const abortCalls = gatewayRpcMock.mock.calls.filter((call) => call[0] === 'chat.abort');
+      expect(abortCalls).toHaveLength(1);
+      expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+    });
+
+    it('still succeeds when the gateway call fails', async () => {
+      const { app, task, gatewayRpcMock } = await buildAppWithChild(async () => {
+        throw new Error('gateway down');
+      });
+
+      const res = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
+      expect(res.status).toBe(200);
+      const body = await res.json() as KanbanTask;
+      expect(body.status).toBe('todo');
+      expect(body.run!.status).toBe('aborted');
+      expect(gatewayRpcMock.mock.calls.some((call) => call[0] === 'chat.abort')).toBe(true);
+    });
+
+    it('answers without waiting for a gateway call that never returns', async () => {
+      const { app, task } = await buildAppWithChild(() => new Promise(() => {}));
+
+      const res = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
+      expect(res.status).toBe(200);
+    });
+
+    it('sends nothing when the run has no child session key yet', async () => {
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+        return {};
+      });
+      const app = await buildApp({ executionMode: 'fallback', gatewayRpcMock });
+      const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+      await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+
+      const res = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
+      expect(res.status).toBe(200);
+      expect(gatewayRpcMock.mock.calls.some((call) => call[0] === 'chat.abort')).toBe(false);
+    });
+  });
+
   it('returns 409 for non-in-progress task', async () => {
     const app = await buildApp();
     const task = await createTask(app, { status: 'todo' });

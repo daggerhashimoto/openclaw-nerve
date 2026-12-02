@@ -492,6 +492,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         triggerRecovery('reconnect');
       }
       clearDisconnectState();
+      // The gateway numbers frames per connection, so the new socket counts from 1 again.
+      // What was lost while away is covered by the reconnect read above.
+      lastGatewaySeqRef.current = null;
       // A heartbeat's end may have been missed while away; history is read again on connect.
       heartbeatRuns.settle();
       heartbeatRowsPendingRef.current = false;

@@ -289,4 +289,17 @@ describe('TopBar', () => {
     expect(usage).not.toHaveTextContent('293');
     expect(usage).toHaveAttribute('title', 'Estimated spend billed per token, last 7 days');
   });
+
+  it('shows no spend while usage could not be read, instead of $0.00, and keeps the last reading when there is one', () => {
+    const { unmount } = renderTopBar({
+      tokenData: { totalCost: 0, entries: [], error: 'Gateway connection not ready' },
+    });
+    expect(screen.getByRole('button', { name: /toggle usage panel/i })).not.toHaveTextContent('$');
+    unmount();
+
+    renderTopBar({
+      tokenData: { totalCost: 3.5, entries: [], error: 'Gateway connection not ready', stale: true },
+    });
+    expect(screen.getByRole('button', { name: /toggle usage panel/i })).toHaveTextContent('$3.50');
+  });
 });

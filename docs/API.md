@@ -2837,6 +2837,7 @@ Returns the OpenAI plan limits (the ChatGPT or Codex windows). It reads the Gate
 {
   "available": true,
   "source": "gateway",
+  "plan": "plus",
   "plan_type": "plus",
   "windows": [
     { "label": "5h", "used_percent": 20, "left_percent": 80, "resets_at_epoch": 1796068478000 },
@@ -2864,7 +2865,8 @@ Returns the OpenAI plan limits (the ChatGPT or Codex windows). It reads the Gate
 | `windows` | `object[]` | Every window in one shape for all sources: the source's `label` (`5h`, `Week`, or a model name), `used_percent`, `left_percent` and `resets_at_epoch` (epoch **milliseconds**, or `null`) |
 | `five_hour_limit`, `weekly_limit` | `object` | The two main windows in the older shape. `resets_at` is epoch **seconds** and `resets_at_formatted` a 24-hour time on the server, with day and month for the weekly window |
 | `credits.balance` | `number \| null` | Credit balance, when reported (the `api` source) |
-| `plan_type` | `string \| null` | Plan name, when reported |
+| `plan` | `string \| null` | Plan name, when reported. The panel shows it beside the heading, as it does for Claude |
+| `plan_type` | `string \| null` | The same plan name, in the field older clients read |
 | `reason` | `"no-source" \| "error"` | When `available` is `false`: `no-source` means nothing on this host could report plan limits (the panel hides the section); `error` means a source failed and `error` says why |
 
 When nothing is found the response is `{ "available": false, "reason": "no-source", "error": "No Codex data found" }` with status 200. When the Gateway itself failed, `reason` is `error` and `error` carries its message. An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Codex limits" }`. The Gateway's account email is never forwarded.

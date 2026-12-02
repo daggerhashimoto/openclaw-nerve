@@ -7,11 +7,11 @@
  *   // In render:
  *   {search.isActive && <SearchBar {...search} />}
  *   
- *   // Pass to MessageBubble:
- *   <MessageBubble searchQuery={search.query} ... />
+ *   // Pass to the MessageBubble of a row that holds the query:
+ *   <MessageBubble searchQuery={search.settledQuery} ... />
  */
 
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import type { ChatMsg } from './types';
 
 export interface MessageMatch {
@@ -22,6 +22,8 @@ export interface MessageMatch {
 export interface UseMessageSearchReturn {
   // State
   query: string;
+  /** The query once typing has paused: what the rows mark, so a key does not draw every row that holds it. */
+  settledQuery: string;
   isActive: boolean;
   
   // Results
@@ -54,18 +56,24 @@ function searchableTexts(msg: ChatMsg): string[] {
   return texts;
 }
 
+/** Whether a message holds the query, ignoring case. */
+export function holdsQuery(msg: ChatMsg, query: string): boolean {
+  if (!query.trim()) return false;
+  const q = query.toLowerCase();
+  return searchableTexts(msg).some((text) => text.toLowerCase().includes(q));
+}
+
 /** The messages that hold the query, oldest first. */
 function findMatches(messages: ChatMsg[], query: string): MessageMatch[] {
-  if (!query.trim()) return [];
-  const q = query.toLowerCase();
   const results: MessageMatch[] = [];
   messages.forEach((msg, index) => {
-    if (searchableTexts(msg).some((text) => text.toLowerCase().includes(q))) {
-      results.push({ messageIndex: index, message: msg });
-    }
+    if (holdsQuery(msg, query)) results.push({ messageIndex: index, message: msg });
   });
   return results;
 }
+
+/** How long typing waits before the rows mark the query. */
+const SETTLE_MS = 150;
 
 /** Whether two rows are the same message (a row read again is a new object with the same id). */
 function sameMessage(a: ChatMsg, b: ChatMsg): boolean {
@@ -81,6 +89,13 @@ function sameMessage(a: ChatMsg, b: ChatMsg): boolean {
 export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessageSearchReturn {
   const [query, setQueryState] = useState('');
   const [isActive, setIsActive] = useState(false);
+  // The query the rows mark: it follows `query` once typing pauses, and drops at once when the query empties
+  const [settledQuery, setSettledQuery] = useState('');
+  useEffect(() => {
+    if (!query.trim()) return;
+    const timer = setTimeout(() => setSettledQuery(query), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
   // The current match: its place among the matches, and its message, so rows coming in
   // (an older page with matches of its own) do not move the search off it
   const [current, setCurrent] = useState<{ index: number; message: ChatMsg | null }>({ index: 0, message: null });
@@ -103,6 +118,7 @@ export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessag
 
   const setQuery = useCallback((q: string) => {
     setQueryState(q);
+    if (!q.trim()) setSettledQuery('');
     const found = findMatches(messages, q);
     const onScreen = found.findIndex((match) => match.messageIndex >= firstShown);
     const index = onScreen >= 0 ? onScreen : Math.max(0, found.length - 1);
@@ -132,16 +148,19 @@ export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessag
   const close = useCallback(() => {
     setIsActive(false);
     setQueryState('');
+    setSettledQuery('');
     setCurrent({ index: 0, message: null });
   }, []);
 
   const clear = useCallback(() => {
     setQueryState('');
+    setSettledQuery('');
     setCurrent({ index: 0, message: null });
   }, []);
 
   return {
     query,
+    settledQuery,
     isActive,
     matches,
     matchCount,

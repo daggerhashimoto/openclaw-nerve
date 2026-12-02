@@ -38,7 +38,7 @@ function OlderHistoryError({ error, onRetry }: { error: string | null; onRetry?:
 import { LiveHorizon } from './LiveHorizon';
 import { InputBar, type InputBarHandle } from './InputBar';
 import { SearchBar } from './SearchBar';
-import { useMessageSearch } from './useMessageSearch';
+import { useMessageSearch, holdsQuery } from './useMessageSearch';
 import { ActivityLog, ChatHeader, ProcessingIndicator, ScrollToBottomButton, StreamingMessage, ToolGroupBlock, toolStackClass } from './components';
 import { isBlankAssistantRow, isMessageCollapsible } from './types';
 import type { ChatMsg, ImageAttachment, OutgoingUploadPayload, SendResult } from './types';
@@ -365,6 +365,16 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   // window widens it down to the match; the reveal and scroll below then find it on screen.
   const searchRows = useMemo(() => (rowsAbove.length > 0 ? [...rowsAbove, ...messages] : messages), [rowsAbove, messages]);
   const search = useMessageSearch(searchRows, rowsAbove.length);
+  // The rows the search marks: only a row that holds the query is handed it, and only once typing
+  // pauses, so the rest keep a stable prop and are not drawn again as the query changes
+  const { settledQuery } = search;
+  const markedRows = useMemo(() => {
+    const rows = new Set<number>();
+    messages.forEach((msg, index) => {
+      if (holdsQuery(msg, settledQuery)) rows.add(index);
+    });
+    return rows;
+  }, [messages, settledQuery]);
   const heldMatchIndex = search.currentMatch?.messageIndex;
   const matchAbove = heldMatchIndex !== undefined && heldMatchIndex < rowsAbove.length ? heldMatchIndex : null;
   useEffect(() => {
@@ -406,14 +416,14 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const matchIndex = heldMatchIndex !== undefined && matchAbove === null ? heldMatchIndex - rowsAbove.length : undefined;
   const matchMsg = matchIndex !== undefined ? messages[matchIndex] : undefined;
   const matchKey = matchIndex !== undefined ? collapseKeyOf(matchMsg, matchIndex) : null;
-  const revealToken = matchKey !== null ? JSON.stringify([search.query, search.currentMatchIndex, matchKey]) : null;
+  const revealToken = matchKey !== null ? JSON.stringify([settledQuery, search.currentMatchIndex, matchKey]) : null;
   const [handedOver, setHandedOver] = useState<{ token: string | null; keys: Array<string | number> }>({ token: null, keys: [] });
   // A new current match starts with nothing handed over
   if (handedOver.token !== revealToken) setHandedOver({ token: revealToken, keys: [] });
   const revealed = new Set<string | number>();
   if (matchKey !== null && matchMsg) {
     revealed.add(matchKey);
-    if (memoriesHold(matchMsg, search.query)) revealed.add(`mem-${matchKey}`);
+    if (memoriesHold(matchMsg, settledQuery)) revealed.add(`mem-${matchKey}`);
   }
   if (handedOver.token === revealToken) handedOver.keys.forEach((key) => revealed.delete(key));
   // Row components skip re-renders on new callbacks, so the toggles read the reveal from here
@@ -679,7 +689,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
               index={i}
               isCollapsed={isCollapsed}
               onToggleCollapse={toggleCollapse}
-              searchQuery={search.query}
+              searchQuery={markedRows.has(i) ? settledQuery : undefined}
               isCurrentMatch={isCurrentMatch}
             />
           ) : (
@@ -689,7 +699,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
               index={i}
               isCollapsed={isCollapsed}
               onToggleCollapse={toggleCollapse}
-              searchQuery={search.query}
+              searchQuery={markedRows.has(i) ? settledQuery : undefined}
               isCurrentMatch={isCurrentMatch}
             />
           )}
@@ -712,7 +722,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           onToggleCollapse={toggleCollapse}
           onToggleMemory={toggleMemory}
           firstMessageTime={firstMessageTime}
-          searchQuery={search.query}
+          searchQuery={markedRows.has(i) ? settledQuery : undefined}
           isCurrentMatch={isCurrentMatch}
           agentName={agentName}
           agentHue={agentHue}

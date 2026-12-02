@@ -690,6 +690,161 @@ describe('useModelEffort', () => {
       expectNoBarePrimary(result);
     });
   });
+
+  describe('model after a switch', () => {
+    const GLM = CONFIGURED_MODELS[0];
+    const QWEN = CONFIGURED_MODELS[1];
+    const MAIN = 'agent:main:main';
+    const OTHER = 'agent:main:telegram:direct:424242';
+    const SUBAGENT = 'agent:main:subagent:preview-run';
+
+    // What /api/sessions/runtime says per session key: the model a transcript opened with.
+    function stubRuntime(runtimeModels: Record<string, string | null>) {
+      const runtimeCalls: string[] = [];
+      globalThis.fetch = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url === '/api/gateway/models') {
+          return Promise.resolve(jsonResponse({ models: CONFIGURED_MODELS, error: null }));
+        }
+        if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
+          return Promise.resolve(jsonResponse({}));
+        }
+        if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+          const key = decodeURIComponent(url.split('sessionKey=')[1]);
+          runtimeCalls.push(key);
+          const model = runtimeModels[key] ?? null;
+          return Promise.resolve(jsonResponse({ ok: true, model, thinking: null, missing: model === null }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof globalThis.fetch;
+      return runtimeCalls;
+    }
+
+    // The picked model is held against sync-back for a few seconds. Open the other room after that.
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    function afterPickLockExpired() {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 60_000);
+    }
+
+    // Wait until the runtime route has been asked about `key` more than `seen` times, then let its answer land.
+    async function runtimeAskedAgain(runtimeCalls: string[], key: string, seen: number) {
+      await waitFor(() => {
+        expect(runtimeCalls.filter((asked) => asked === key).length).toBeGreaterThan(seen);
+      });
+      await act(async () => {});
+    }
+
+    // Session context that keeps its rows, so updateSession lands on the row as it does live.
+    // With applyUpdates false the row never changes, as for a row that carries no model.
+    function useRooms(rows: Array<{ key: string; model?: string }>, rpc: ReturnType<typeof vi.fn>, applyUpdates = true) {
+      const state = { currentSession: rows[0].key, sessions: rows.map((row) => ({ ...row })) };
+      const updateSession = vi.fn((key: string, updates: Record<string, unknown>) => {
+        if (!applyUpdates) return;
+        state.sessions = state.sessions.map((row) => (row.key === key ? { ...row, ...updates } : row));
+      });
+      mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: GLM.id, thinking: '--' });
+      mockUseSessionContext.mockImplementation(() => ({ ...state, updateSession }));
+      return state;
+    }
+
+    it('shows the model the gateway row says when the transcript still opens with the old one', async () => {
+      const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
+      useRooms([{ key: MAIN, model: QWEN.id }], vi.fn().mockResolvedValue({ ok: true }));
+
+      const { result } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(runtimeCalls).toContain(MAIN);
+      });
+      await act(async () => {});
+
+      expect(result.current.selectedModel).toBe(QWEN.id);
+    });
+
+    it('keeps the picked model after another room is opened and this one is reopened', async () => {
+      const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([{ key: MAIN, model: GLM.id }, { key: OTHER, model: GLM.id }], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+        expect(result.current.modelOptions.map((option) => option.value)).toContain(QWEN.id);
+      });
+      await runtimeAskedAgain(runtimeCalls, MAIN, 0);
+
+      await act(async () => {
+        await result.current.handleModelChange(QWEN.id);
+      });
+      expect(rpc).toHaveBeenCalledWith('sessions.patch', { key: MAIN, model: QWEN.id });
+      expect(result.current.selectedModel).toBe(QWEN.id);
+
+      afterPickLockExpired();
+      rooms.currentSession = OTHER;
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+      });
+
+      const askedBefore = runtimeCalls.filter((asked) => asked === MAIN).length;
+      rooms.currentSession = MAIN;
+      rerender();
+      await runtimeAskedAgain(runtimeCalls, MAIN, askedBefore);
+
+      expect(result.current.selectedModel).toBe(QWEN.id);
+    });
+
+    it('shows the transcript model for a subagent room whose row has none', async () => {
+      const runtimeCalls = stubRuntime({ [SUBAGENT]: QWEN.id });
+      useRooms([{ key: SUBAGENT }], vi.fn().mockResolvedValue({ ok: true }));
+
+      const { result } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(runtimeCalls).toContain(SUBAGENT);
+      });
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe(QWEN.id);
+      });
+    });
+
+    it('keeps the picked model in a subagent room whose row has no model to follow it', async () => {
+      const runtimeCalls = stubRuntime({});
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([{ key: SUBAGENT }, { key: OTHER, model: GLM.id }], rpc, false);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+        expect(result.current.modelOptions.map((option) => option.value)).toContain(QWEN.id);
+      });
+      await runtimeAskedAgain(runtimeCalls, SUBAGENT, 0);
+
+      await act(async () => {
+        await result.current.handleModelChange(QWEN.id);
+      });
+      expect(result.current.selectedModel).toBe(QWEN.id);
+
+      afterPickLockExpired();
+      rooms.currentSession = OTHER;
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+      });
+
+      const askedBefore = runtimeCalls.filter((asked) => asked === SUBAGENT).length;
+      rooms.currentSession = SUBAGENT;
+      rerender();
+      await runtimeAskedAgain(runtimeCalls, SUBAGENT, askedBefore);
+
+      expect(result.current.selectedModel).toBe(QWEN.id);
+    });
+  });
 });
 
 describe('buildModelCatalogUiError', () => {

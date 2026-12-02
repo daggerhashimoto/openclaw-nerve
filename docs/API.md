@@ -1678,7 +1678,7 @@ The paragraph at the top of the Attention view's Today digest: two or three plai
 
 ### `GET /api/channels`
 
-Lists the messaging channels configured in OpenClaw (for example `whatsapp` or `discord`); the cron dialog uses it to offer delivery channels. Reads the keys of `channels` in `~/.openclaw/openclaw.json` and leaves out `webchat`. The result is cached for 5 minutes.
+Lists the messaging channels configured in OpenClaw (for example `whatsapp` or `discord`); the cron dialog uses it to offer delivery channels. Reads the keys of `channels` in the OpenClaw config and leaves out `webchat`. The config is parsed as JSON5, like OpenClaw does (comments and trailing commas are fine), and found at `OPENCLAW_CONFIG_PATH` when that is set, else at `~/.openclaw/openclaw.json`. A good answer is cached for 5 minutes.
 
 **Rate limit:** General (60/min)
 
@@ -1688,7 +1688,7 @@ Lists the messaging channels configured in OpenClaw (for example `whatsapp` or `
 { "channels": ["whatsapp", "discord"] }
 ```
 
-If the config file cannot be read or has no `channels` object, the response is `{ "channels": [] }`.
+If the config file has no `channels` object, the response is `{ "channels": [] }` and is cached like any other answer. If the config file cannot be read or parsed (for example when the gateway runs on another machine and has no config here), the response is `{ "channels": [] }` for that request only and is not cached, so the next request reads the file again.
 
 ---
 

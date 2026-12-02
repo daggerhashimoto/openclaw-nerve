@@ -498,7 +498,7 @@ MEMORY_PATH=/path/to/.openclaw/workspace/MEMORY.md
 
 **Cause:** Each file goes to the server in its own request, which is capped at about 13 MB. One file over the cap is refused; the others are not affected.
 
-**Fix:** Pick a smaller file, or shrink it first. Non-image files are also capped at `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` (4 MB by default), with their own error message.
+**Fix:** Pick a smaller file, or shrink it first. With a Gateway that advertises no attachment limits, non-image files are also capped at `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` (4 MB by default), with their own error message. A current Gateway's limits replace that cap, and its non-image files do not go through this request.
 
 A file that fails for another reason is named in the message too, as `"<name>" was not uploaded: <reason>`. With an older Nerve, a pick that was too large together failed as a group with "Failed to import browser uploads."
 

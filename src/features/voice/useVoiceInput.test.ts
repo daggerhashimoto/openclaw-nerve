@@ -1128,6 +1128,32 @@ describe('useVoiceInput', () => {
       warnSpy.mockRestore();
     });
 
+    it('stops watching a stalled server request once the hook unmounts', async () => {
+      const held = holdTranscribeRequest();
+      const onTranscription = vi.fn();
+      const { result, unmount } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await recordWithRestartedRecognition(result, null);
+      act(() => {
+        result.current.stopAndTranscribe();
+      });
+      // Past the time limit with no browser text, the request is still being watched.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(held.signal?.aborted).toBe(false);
+
+      unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+
+      // The watch aborted the request, so its finally cleared the interval.
+      expect(held.signal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(onTranscription).not.toHaveBeenCalled();
+    });
+
     it('sends the latest browser text when the server returns nothing', async () => {
       const held = holdTranscribeRequest();
       const onTranscription = vi.fn();

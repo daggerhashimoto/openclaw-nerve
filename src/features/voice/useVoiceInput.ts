@@ -703,8 +703,10 @@ export function useVoiceInput(
           // aborted, so its late answer is never used. With no browser text there is
           // nothing to fall back to, so the wait goes on until some arrives.
           const backendRequest = new AbortController();
+          // A hook that has unmounted needs no answer either: aborting ends the request, and
+          // the finally below then clears the watch, so no interval outlives the hook.
           const abortForBrowserText = () => {
-            if (browserTranscriptRef.current.trim()) backendRequest.abort();
+            if (disposedRef.current || browserTranscriptRef.current.trim()) backendRequest.abort();
           };
           let browserTextWatch: ReturnType<typeof setInterval> | undefined;
           const backendTimer = setTimeout(() => {

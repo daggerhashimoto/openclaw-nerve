@@ -123,7 +123,13 @@ interface ReloadFileOptions {
   onlyIfChanged?: boolean;
 }
 
-function createSnapshotBackedOpenFile(filePath: string, snapshot: DirtyFileSnapshot): OpenFile {
+/**
+ * A tab restored from its dirty snapshot. `diskMtime` is the mtime of the file as just read: when it is not the
+ * one the draft was made from, the file moved on while the draft was away, so the notice goes up. The draft
+ * keeps its own mtime, so a save still meets the conflict check.
+ */
+function createSnapshotBackedOpenFile(filePath: string, snapshot: DirtyFileSnapshot, diskMtime?: number): OpenFile {
+  const movedOnDisk = diskMtime !== undefined && diskMtime !== snapshot.mtime;
   return {
     path: filePath,
     name: basename(filePath),
@@ -133,7 +139,7 @@ function createSnapshotBackedOpenFile(filePath: string, snapshot: DirtyFileSnaps
     locked: false,
     mtime: snapshot.mtime,
     loading: false,
-    changedOnDisk: snapshot.changedOnDisk,
+    changedOnDisk: movedOnDisk ? true : snapshot.changedOnDisk,
   };
 }
 
@@ -459,7 +465,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
         const dirtySnapshot = getDirtySnapshot();
         files.push(dirtySnapshot
-          ? createSnapshotBackedOpenFile(path, dirtySnapshot)
+          ? createSnapshotBackedOpenFile(path, dirtySnapshot, data.mtime)
           : {
               path,
               name: basename(path),

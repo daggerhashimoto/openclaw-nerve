@@ -277,6 +277,45 @@ describe('buildBoard: a question asked before the working day', () => {
       expect(back.later).toEqual([]);
     }
   });
+
+  it('parked past the three days a question waits, it stays in Later and comes back when its time comes', () => {
+    // Asked Thursday 14:00, parked Sunday 10:00 until Monday 09:00: 91 hours old when it comes back.
+    const askedAt = on(26, 14);
+    const chat: Session = { key: 'agent:linus:main', updatedAt: askedAt };
+    const summaries = { [chat.key]: asked('Merge it or wait for CI?', askedAt) };
+    const parkedAt = on(29, 10);
+    const key = buildBoard(input({ now: parkedAt, sessions: [chat], summaries })).lanes.waiting[0].key;
+    const until = laterUntil('morning', parkedAt)!;
+    expect(until).toBe(on(30, 9));
+    const byTime = new Map([[key, { key, wake: 'time' as const, until, parkedAt }]]);
+    const byChange = new Map([[key, { key, wake: 'change' as const, stamp: askedAt, parkedAt }]]);
+
+    // Past three days its chat is still read, and Later still holds it.
+    const pastWindow = askedAt + ASK_WINDOW_MS + HOUR;
+    expect(askChatKeys([chat], pastWindow)).toEqual([]);
+    for (const later of [byTime, byChange]) {
+      expect(askChatKeys([chat], pastWindow, later)).toEqual([chat.key]);
+      const held = buildBoard(input({ now: pastWindow, sessions: [chat], summaries, later }));
+      expect(held.later.map((entry) => entry.item.key)).toEqual([key]);
+      expect(held.lanes.waiting).toEqual([]);
+    }
+
+    // The woken entry (the server keeps it as long as a question waits) brings it back to Waiting.
+    const back = buildBoard(input({ now: until + HOUR, sessions: [chat], summaries, later: byTime }));
+    expect(back.lanes.waiting.map((item) => item.key)).toEqual([key]);
+    expect(back.later).toEqual([]);
+    // It then waits as long as a new question would, and no longer.
+    expect(askChatKeys([chat], until + ASK_WINDOW_MS, byTime)).toEqual([chat.key]);
+    expect(askChatKeys([chat], until + ASK_WINDOW_MS + 1, byTime)).toEqual([]);
+  });
+
+  it('an ordinary question still waits three days, whatever else is parked', () => {
+    const askedAt = on(25, 14);
+    const chat: Session = { key: 'agent:linus:main', updatedAt: askedAt };
+    const other = 'asks:agent:main:main:ask:1';
+    const later = new Map([[other, { key: other, wake: 'change' as const, stamp: 1, parkedAt: on(27, 9) }]]);
+    expect(askChatKeys([chat], askedAt + ASK_WINDOW_MS + 1, later)).toEqual([]);
+  });
 });
 
 describe('buildBoard: Later', () => {

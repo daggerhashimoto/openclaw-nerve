@@ -135,17 +135,26 @@ export const ASK_WINDOW_MS = 3 * 86_400_000;
 /**
  * The chats an agent's question can come from, newest first: the chats the operator talks in
  * (never a spawned run) active in the last three days. Waiting on you is not day-bound, so a
- * question asked last night still waits in the morning, and one parked with Later is still there
- * when its time comes. Every one is summarized; Today's lists stay day-bound ({@link chatKeysToday}).
+ * question asked last night still waits in the morning. A question parked with Later is read for
+ * as long as Later holds it, however old, and once its time has come for three days more, as long
+ * as a new question waits (the server keeps a woken entry that long). Every one is summarized;
+ * Today's lists stay day-bound ({@link chatKeysToday}).
  */
-export function askChatKeys(sessions: readonly Session[], now: number): string[] {
+export function askChatKeys(sessions: readonly Session[], now: number, later?: ReadonlyMap<string, LaterEntry>): string[] {
   const since = now - ASK_WINDOW_MS;
+  // An ask's key is `asks:<session key>:ask:<when it was asked>`, and session keys hold colons.
+  const parked = new Set<string>();
+  for (const entry of later?.values() ?? []) {
+    const cut = entry.key.lastIndexOf(':ask:');
+    if (!entry.key.startsWith('asks:') || cut < 0) continue;
+    if (entry.wake === 'change' || (entry.until ?? 0) >= since) parked.add(entry.key.slice('asks:'.length, cut));
+  }
   const chats: Array<{ key: string; activity: number }> = [];
   for (const session of sessions) {
     const key = getSessionKey(session);
     if (!key || !isChatSession(key) || isSpawnedSession(session)) continue;
     const activity = sessionActivity(session);
-    if (activity !== undefined && activity >= since && activity <= now + 60_000) chats.push({ key, activity });
+    if (activity !== undefined && (activity >= since || parked.has(key)) && activity <= now + 60_000) chats.push({ key, activity });
   }
   return chats.sort((a, b) => b.activity - a.activity).map((chat) => chat.key);
 }
@@ -187,13 +196,13 @@ export function buildBoard(input: BoardInput): Board {
     return false;
   };
 
-  // Chat asks: the chats the operator talks in from the last three days, not working, not
-  // failed, judged as asking.
+  // Chat asks: the chats the operator talks in from the last three days (or parked with Later),
+  // not working, not failed, judged as asking.
   const sessionsStatus = input.sources.sessions;
   const asks: AttentionItem[] = [];
   let loading = false;
   let unreadable = false;
-  for (const key of askChatKeys(sessions, now)) {
+  for (const key of askChatKeys(sessions, now, input.later)) {
     const session = byKey.get(key)!;
     if (live.has(key) || workingBelow(key)) continue;
     if (agentStatus[key]?.status === 'ERROR') continue;

@@ -78,7 +78,7 @@ interface KanbanTask {
 ### TaskRunLink
 ```typescript
 interface TaskRunLink {
-  sessionKey: string;        // run correlation key: "kb-<id>-<ms>" (sessions_spawn) or "kanban-root:kb-..." (assigned)
+  sessionKey: string;        // run correlation key: "kanban-root:kb-..." ("kb-<id>-<ms>" on runs an earlier Nerve spawned)
   childSessionKey?: string;  // real worker session key, attached after launch
   sessionId?: string;        // same value as childSessionKey
   runId?: string;            // gateway run ID when returned
@@ -166,7 +166,7 @@ Handler errors are JSON:
 | `version_conflict` | 409 | `{ error, serverVersion, latest }` | PATCH or reorder with a stale `version`. `latest` is the current task |
 | `invalid_transition` | 409 | `{ error, from, to, message }` | Workflow action not allowed from the task's current state |
 | `duplicate_execution` | 409 | `{ error, details }` | Execute on a task that is already `in-progress`. `details: "Task is already being executed"` |
-| `invalid_execution_target` | 409 | `{ error, details }` | Execute: the assignee's root session is missing, or macOS and the task is unassigned |
+| `invalid_execution_target` | 409 | `{ error, details }` | Execute: the parent root session is missing (the assignee's, or `agent:main:main` for an unassigned task) |
 | `already_resolved` | 409 | `{ error, proposal }` | Approve or reject on a proposal that is not `pending` |
 
 Outside the handlers: `401` JSON from the auth middleware, `429` plain text from the rate limiter, `500 { "error": "Internal server error" }` for unexpected failures (for example a failed gateway session lookup during execute).
@@ -365,8 +365,7 @@ Start an agent run. Moves the task from `todo` or `backlog` to `in-progress` and
 **Launch settings:** model is request, then task `model`, then config `defaultModel` (no model is sent if all are unset). Thinking is request, then task `thinking`, then config `defaultThinking`; empty or `off` launches as `low`. The prompt contains the task title and description.
 
 **How the worker is launched:**
-- Assigned to `agent:<id>`: Nerve checks that `agent:<id>:main` exists, creates a child session `agent:<id>:subagent:<uuid>` under it (`sessions.create`), sends the prompt (`sessions.send`), polls until the child is done, and posts a completion report back into `agent:<id>:main`. Works on every platform.
-- Unassigned or `operator`: launched with the gateway `sessions_spawn` tool and tracked through the `subagents` and `sessions_history` tools. On macOS this is rejected with `409 invalid_execution_target`; assign the task to a live worker agent first.
+- Every task runs under an agent root: `agent:<id>:main` when assigned to `agent:<id>`, `agent:main:main` when unassigned or assigned to `operator`. Nerve checks that the root exists, creates a child session `agent:<id>:subagent:<uuid>` under it (`sessions.create`), sends the prompt (`sessions.send`), polls until the child is done, and posts a completion report back into the root. Works on every platform, and the child has the root agent's tools, `exec` included.
 
 **Response:** `200` with the updated `KanbanTask` (`status: "in-progress"`, `run.status: "running"`, `result` and `resultAt` cleared). `run.childSessionKey` and `run.runId` are attached later.
 
@@ -376,9 +375,9 @@ Start an agent run. Moves the task from `todo` or `backlog` to `in-progress` and
 - `400 validation_error`: invalid JSON or fields.
 - `404 not_found`.
 - `409 duplicate_execution`: task is already `in-progress`, with or without an active run (`details: "Task is already being executed"`).
-- `409 invalid_execution_target`: `Parent agent session not found: agent:<id>:main`, or on macOS `Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).`
+- `409 invalid_execution_target`: `Parent agent session not found: agent:<id>:main` (`agent:main:main` for an unassigned task).
 - `409 invalid_transition`: task not in `todo` or `backlog` (`message: Cannot execute task in "<status>" status; must be "todo" or "backlog"`).
-- `500`: the gateway session lookup for an assigned task failed.
+- `500`: the gateway session lookup for the parent root failed.
 
 ```bash
 curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/execute" \

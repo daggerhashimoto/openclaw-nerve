@@ -323,7 +323,7 @@ A detection layer (`detectNeededConfigChanges`) lists what needs changing withou
 
 1. **Device scopes**: makes sure the gateway's own device in `devices/paired.json` (and the CLI's `identity/device-auth.json`) has the five operator scopes `operator.admin`, `operator.read`, `operator.write`, `operator.approvals` and `operator.pairing`. If `paired.json` is missing, it creates it from `identity/device.json`.
 2. **Pre-pair Nerve device**: registers Nerve's Ed25519 identity (`${NERVE_DATA_DIR:-~/.nerve}/device-identity.json`, generated if absent) in `paired.json` with full operator scopes and the gateway token. The metadata matches Nerve's browser client (platform `web`, client id `webchat-ui`, mode `webchat`, display name `Nerve UI`), so Nerve connects without a manual `openclaw devices approve`.
-3. **Tools allow**: adds `sessions_spawn` to `gateway.tools.allow` when missing. Nerve's server invokes `sessions_spawn` over `/tools/invoke` for Kanban task execution. Cron management, including manual runs, goes through gateway RPC.
+3. **Tools allow**: adds `sessions_spawn` to `gateway.tools.allow` when missing. Nerve's server no longer invokes it: Kanban task execution and cron management, including manual runs, go through gateway RPC.
 4. **Allowed origins**: adds the access plan's origins that are missing from `gateway.controlUi.allowedOrigins`.
    - Localhost-only mode has none, so nothing is added.
    - LAN, tailnet IP or a custom non-loopback bind: `http://<host>:<port>`, plus `https://<host>:<ssl-port>` when HTTPS is enabled. The HTTP origin stays first. The wizard offers HTTPS for LAN, tailnet IP and custom non-loopback binds.

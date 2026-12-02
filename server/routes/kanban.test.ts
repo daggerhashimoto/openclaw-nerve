@@ -94,7 +94,7 @@ async function buildApp(options: { invokeGatewayToolMock?: GatewayToolMock; gate
   const gatewayRpcMock = options.gatewayRpcMock
     ?? (vi.fn(async (method: string) => {
       if (method === 'sessions.list') {
-        return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+        return { sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey: 'agent:reviewer:main' }] };
       }
       return {};
     }) as GatewayRpcMock);
@@ -911,28 +911,22 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     }));
   });
 
-  it('treats legacy agent:main assignees as unassigned on the normal path', async () => {
-    const invokeGatewayToolMock = vi.fn(async () => ({ sessionKey: 'agent:main:subagent:new-child' }));
-    const gatewayRpcMock: GatewayRpcMock = vi.fn(async () => ({ sessions: [] }));
-    const app = await buildApp({ invokeGatewayToolMock, gatewayRpcMock, executionMode: 'primary' });
-    const task = await createTask(app, { status: 'todo', assignee: 'agent:codex' });
-    await overwriteStoredTaskAssignee(task.id, 'agent:main');
-
-    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
-    expect(res.status).toBe(200);
-
-    expect(invokeGatewayToolMock).toHaveBeenCalledWith('sessions_spawn', expect.any(Object));
-    expect(gatewayRpcMock).not.toHaveBeenCalledWith('chat.send', expect.anything());
-  });
-
   it('waits for pending spawn bookkeeping during cleanup', async () => {
     let releaseAttachRunIdentifiers: (() => void) | undefined;
     const attachRunIdentifiersBlocked = new Promise<void>((resolve) => {
       releaseAttachRunIdentifiers = resolve;
     });
 
-    const invokeGatewayToolMock = vi.fn(async () => ({ sessionKey: 'agent:main:subagent:new-child' }));
-    const app = await buildApp({ invokeGatewayToolMock, executionMode: 'primary' });
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: buildMockRootSessionKey,
+      launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
+        sessionKey: buildMockRootSessionKey(label),
+        parentSessionKey,
+        childSessionKey: 'agent:main:subagent:new-child',
+        knownSessionKeysBefore: [parentSessionKey],
+      })),
+    }));
+    const app = await buildApp();
 
     const storeModule = await import('../lib/kanban-store.js');
     const store = storeModule.getKanbanStore();
@@ -962,28 +956,6 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     const tasks = await tasksRes.json() as { items: KanbanTask[] };
     const updated = tasks.items.find((item) => item.id === task.id);
     expect(updated?.run?.childSessionKey).toBe('agent:main:subagent:new-child');
-  });
-
-  it('rejects unassigned execution on the fallback path', async () => {
-    const app = await buildApp({ executionMode: 'fallback' });
-    const task = await createTask(app, { status: 'todo' });
-
-    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
-    expect(res.status).toBe(409);
-    const body = await res.json() as { error: string; details: string };
-    expect(body.error).toBe('invalid_execution_target');
-    expect(body.details).toContain('requires assigning the task to a live worker agent root');
-  });
-
-  it('rejects legacy agent:main assignees on the fallback path', async () => {
-    const app = await buildApp({ executionMode: 'fallback' });
-    const task = await createTask(app, { status: 'todo', assignee: 'agent:codex' });
-    await overwriteStoredTaskAssignee(task.id, 'agent:main');
-
-    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
-    expect(res.status).toBe(409);
-    const body = await res.json() as { error: string; details: string };
-    expect(body.error).toBe('invalid_execution_target');
   });
 
   it('executes a todo task', async () => {
@@ -1034,21 +1006,6 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     expect(body.thinking).toBe('high');
   });
 
-  it('launches unassigned tasks with low thinking when nothing usable is configured', async () => {
-    const invokeGatewayToolMock = vi.fn(async () => ({ sessionKey: 'agent:main:subagent:spawned-child' }));
-    const app = await buildApp({ executionMode: 'primary', invokeGatewayToolMock });
-    const task = await createTask(app, { status: 'todo' });
-
-    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
-    expect(res.status).toBe(200);
-    const body = await res.json() as KanbanTask;
-
-    expect(body.thinking).toBeUndefined();
-    expect(invokeGatewayToolMock).toHaveBeenCalledWith('sessions_spawn', expect.objectContaining({
-      thinking: 'low',
-    }));
-  });
-
   it('launches assigned tasks with low thinking when nothing usable is configured', async () => {
     let launchArgs: { model?: string; thinking?: string } | undefined;
 
@@ -1080,19 +1037,6 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
 
     expect(body.thinking).toBeUndefined();
     expect(launchArgs?.thinking).toBe('low');
-  });
-
-  it('preserves configured board thinking for unassigned launches', async () => {
-    const invokeGatewayToolMock = vi.fn(async () => ({ sessionKey: 'agent:main:subagent:spawned-child' }));
-    const app = await buildApp({ executionMode: 'primary', invokeGatewayToolMock });
-    await app.request('/api/kanban/config', jsonPut({ defaultThinking: 'high' }));
-    const task = await createTask(app, { status: 'todo' });
-
-    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
-    expect(res.status).toBe(200);
-    expect(invokeGatewayToolMock).toHaveBeenCalledWith('sessions_spawn', expect.objectContaining({
-      thinking: 'high',
-    }));
   });
 
   it('preserves configured board thinking for assigned launches', async () => {
@@ -1387,7 +1331,8 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
   it.each([
     { label: 'operator assignee', assignee: 'operator' },
     { label: 'unassigned task', assignee: undefined },
-  ])('keeps sessions_spawn for $label on the normal path', async ({ assignee }) => {
+  ])('launches $label as a child of the main agent root, not through sessions_spawn', async ({ assignee }) => {
+    // A sessions_spawn child of Nerve's HTTP caller inherits the /tools/invoke deny list (exec, shell, fs_write, ...)
     const invokeGatewayToolMock = vi.fn(async () => ({ sessionKey: 'agent:main:subagent:spawned-child' }));
     const launchMock = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
       sessionKey: buildMockRootSessionKey(label),
@@ -1397,11 +1342,10 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
 
     vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
       buildKanbanFallbackRunKey: buildMockRootSessionKey,
-      resolveKanbanFallbackParentSessionKey: vi.fn((value?: string) => value == null || value === 'operator' ? null : 'agent:designer:main'),
       launchKanbanFallbackSubagentViaRpc: launchMock,
     }));
 
-    const app = await buildApp({ executionMode: 'primary', invokeGatewayToolMock });
+    const app = await buildApp({ invokeGatewayToolMock });
     const task = await createTask(app, {
       status: 'todo',
       ...(assignee === undefined ? {} : { assignee }),
@@ -1409,11 +1353,33 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
     expect(res.status).toBe(200);
+    const body = await res.json() as KanbanTask;
+    expect(body.run?.sessionKey).toMatch(/^kanban-root:kb-test-task-/);
 
-    expect(invokeGatewayToolMock).toHaveBeenCalledWith('sessions_spawn', expect.objectContaining({
-      mode: 'run',
-    }));
-    expect(launchMock).not.toHaveBeenCalled();
+    await waitInRealTime(() => {
+      expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({
+        parentSessionKey: 'agent:main:main',
+        thinking: 'low',
+      }));
+    });
+    expect(invokeGatewayToolMock).not.toHaveBeenCalledWith('sessions_spawn', expect.anything());
+  });
+
+  it('fails fast when the main agent root an unassigned task runs under is missing', async () => {
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock });
+    const task = await createTask(app, { status: 'todo' });
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: 'invalid_execution_target',
+      details: 'Parent agent session not found: agent:main:main',
+    });
+    expect(gatewayRpcMock).not.toHaveBeenCalledWith('sessions.create', expect.anything());
   });
 
   it('fails fast when an assigned normal-path root session is missing', async () => {
@@ -1555,7 +1521,7 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     expect(invokeGatewayToolMock).not.toHaveBeenCalled();
   });
 
-  it('treats legacy stored agent:main as unassigned on the normal path', async () => {
+  it('runs a legacy stored agent:main assignee under the main agent root, like an unassigned task', async () => {
     const invokeGatewayToolMock = vi.fn(async () => ({ sessionKey: 'agent:main:subagent:spawned-child' }));
     const launchMock = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
       sessionKey: buildMockRootSessionKey(label),
@@ -1574,78 +1540,16 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
       launchKanbanFallbackSubagentViaRpc: launchMock,
     }));
 
-    const app = await buildApp({ executionMode: 'primary', invokeGatewayToolMock });
+    const app = await buildApp({ invokeGatewayToolMock });
     const task = await createTask(app, { status: 'todo', assignee: 'agent:designer' });
     await overwriteStoredTaskAssignee(task.id, 'agent:main');
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
     expect(res.status).toBe(200);
-    expect(invokeGatewayToolMock).toHaveBeenCalledWith('sessions_spawn', expect.objectContaining({
-      mode: 'run',
-    }));
-    expect(launchMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects legacy stored agent:main on the fallback path', async () => {
-    const launchMock = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
-      sessionKey: buildMockRootSessionKey(label),
-      parentSessionKey,
-      knownSessionKeysBefore: [parentSessionKey],
-    }));
-
-    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
-      buildKanbanFallbackRunKey: buildMockRootSessionKey,
-      resolveKanbanFallbackParentSessionKey: vi.fn((assignee?: string) => {
-        if (!assignee || assignee === 'operator') return null;
-        const match = assignee.match(/^agent:([^:]+)/);
-        if (!match || match[1] === 'main') return null;
-        return `agent:${match[1]}:main`;
-      }),
-      launchKanbanFallbackSubagentViaRpc: launchMock,
-    }));
-
-    const app = await buildApp({ executionMode: 'fallback' });
-    const task = await createTask(app, { status: 'todo', assignee: 'agent:designer' });
-    await overwriteStoredTaskAssignee(task.id, 'agent:main');
-
-    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({
-      error: 'invalid_execution_target',
-      details: 'Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).',
+    await waitInRealTime(() => {
+      expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({ parentSessionKey: 'agent:main:main' }));
     });
-    expect(launchMock).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { label: 'operator assignee', assignee: 'operator' },
-    { label: 'unassigned task', assignee: undefined },
-  ])('rejects $label on the fallback path', async ({ assignee }) => {
-    const launchMock = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
-      sessionKey: buildMockRootSessionKey(label),
-      parentSessionKey,
-      knownSessionKeysBefore: [parentSessionKey],
-    }));
-
-    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
-      buildKanbanFallbackRunKey: buildMockRootSessionKey,
-      resolveKanbanFallbackParentSessionKey: vi.fn((value?: string) => value == null || value === 'operator' ? null : 'agent:designer:main'),
-      launchKanbanFallbackSubagentViaRpc: launchMock,
-    }));
-
-    const app = await buildApp({ executionMode: 'fallback' });
-    const task = await createTask(app, {
-      status: 'todo',
-      ...(assignee === undefined ? {} : { assignee }),
-    });
-
-    const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({
-      error: 'invalid_execution_target',
-      details: 'Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).',
-    });
-    expect(launchMock).not.toHaveBeenCalled();
+    expect(invokeGatewayToolMock).not.toHaveBeenCalled();
   });
 
   it('keeps stored execution settings aligned with the macOS fallback launch', async () => {
@@ -1799,6 +1703,8 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
    */
   async function strandRun(app: Hono, options: {
     assignee?: string;
+    /** An unassigned run launched under the main agent's root (a `kanban-root:` key), not with sessions_spawn */
+    underMainRoot?: boolean;
     ranForMs: number;
     childSessionKey?: string;
     runId?: string;
@@ -1809,7 +1715,7 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
 
     const now = Date.now();
     vi.setSystemTime(now - options.ranForMs);
-    const sessionKey = options.assignee
+    const sessionKey = options.assignee || options.underMainRoot
       ? buildMockRootSessionKey(`kb-stranded-task-${created.id}-v2-${now}`)
       : undefined;
     const running = await store.executeTask(created.id, sessionKey ? { sessionKey } : undefined, 'operator');
@@ -2042,6 +1948,36 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     expect(proposals.some((proposal) => proposal.payload.title === 'follow-up from the saved reply')).toBe(true);
     // The reply that showed the run was over is the one stored: nothing read the history a second time
     expect(historyReads).toBe(1);
+  });
+
+  it('completes an unassigned task that ran under the main agent root, and reports to that root', async () => {
+    const MAIN_CHILD = 'agent:main:subagent:stranded-child';
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') {
+        return { sessions: [{ sessionKey: 'agent:main:main' }, { sessionKey: MAIN_CHILD, status: 'done' }] };
+      }
+      if (method === 'sessions.get') return { messages: reply('Finished under the main root') };
+      return {};
+    });
+    const invokeGatewayToolMock = vi.fn(async () => ({}));
+    const app = await buildApp({ gatewayRpcMock, invokeGatewayToolMock });
+    const stranded = await strandRun(app, {
+      underMainRoot: true,
+      ranForMs: 20 * MINUTE,
+      childSessionKey: MAIN_CHILD,
+    });
+    const mod = await import('./kanban.js');
+
+    await expect(mod.resumeKanbanRuns()).resolves.toBe(1);
+    await pollOnce(3_000, () => {
+      expect(gatewayRpcMock).toHaveBeenCalledWith('sessions.send', expect.objectContaining({ key: 'agent:main:main' }));
+    });
+
+    const completed = await storedTask(stranded.id);
+    expect(completed.status).toBe('review');
+    expect(completed.result).toBe('Finished under the main root');
+    // Not the sessions_spawn poller, which reads the subagents tool and would never find this child
+    expect(invokeGatewayToolMock).not.toHaveBeenCalled();
   });
 
   it('does the same for an unassigned task: the subagent list has dropped the child, its history has the reply', async () => {

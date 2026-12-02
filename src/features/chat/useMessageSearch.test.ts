@@ -87,4 +87,24 @@ describe('useMessageSearch as rows change under a query', () => {
     act(() => result.current.prevMatch());
     expect(result.current.currentMatch?.message).toBe(hidden);
   });
+
+  it('stays on the match it lands on when matches arrive for a query that had none', () => {
+    const other = msg({ msgId: 'o', rawText: 'nothing here' });
+    const { result, rerender } = renderHook(({ rows, firstShown }) => useMessageSearch(rows, firstShown), {
+      initialProps: { rows: [other], firstShown: 0 },
+    });
+    act(() => result.current.setQuery('needle'));
+    expect(result.current.currentMatch).toBeNull();
+
+    const hidden = msg({ msgId: 'h', rawText: 'needle one' });
+    const visible = msg({ msgId: 'v', rawText: 'needle two' });
+    rerender({ rows: [hidden, visible, other], firstShown: 2 });
+    const landed = result.current.currentMatch?.message;
+    expect(landed).toBe(hidden);
+
+    const paged = msg({ msgId: 'p', rawText: 'needle from a page' });
+    rerender({ rows: [paged, hidden, visible, other], firstShown: 3 });
+
+    expect(result.current.currentMatch?.message).toBe(landed);
+  });
 });

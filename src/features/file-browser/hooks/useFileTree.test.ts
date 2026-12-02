@@ -1945,6 +1945,190 @@ describe('useFileTree', () => {
       expect(childPaths(result.current.entries, 'projects/app/src')).toEqual(['projects/app/src/index.ts']);
     });
 
+    describe('a closed folder that held open folders', () => {
+      function teamListings() {
+        return new Map<string, TreeEntry[]>([
+          ['', [dir('projects')]],
+          ['projects', [dir('projects/team')]],
+          ['projects/team', [dir('projects/team/assets'), dir('projects/team/docs'), file('projects/team/notes.md')]],
+          ['projects/team/assets', [file('projects/team/assets/logo.png')]],
+          ['projects/team/docs', [dir('projects/team/docs/old'), file('projects/team/docs/guide.md')]],
+          ['projects/team/docs/old', [file('projects/team/docs/old/v1.md')]],
+        ]);
+      }
+
+      async function openThenCloseTeam(listings: Map<string, TreeEntry[]>, open: string[]) {
+        serveListings(listings);
+        const hook = renderHook(() => useFileTree());
+        await waitFor(() => expect(hook.result.current.loading).toBe(false));
+        for (const path of open) {
+          await act(async () => {
+            await hook.result.current.toggleDirectory(path);
+          });
+        }
+
+        // Only team is closed; projects and the folders inside team stay open in the remembered state.
+        await act(async () => {
+          await hook.result.current.toggleDirectory('projects/team');
+        });
+        expect(hook.result.current.expandedPaths.has('projects/team')).toBe(false);
+
+        // A root file changes, so the root refresh clears what team held.
+        listings.set('', [dir('projects'), file('notes.md')]);
+        await act(async () => {
+          hook.result.current.handleFileChange('notes.md');
+        });
+        await waitFor(() => {
+          expect(hook.result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md']);
+        });
+        expect(childPaths(hook.result.current.entries, 'projects/team')).toBeNull();
+        return hook;
+      }
+
+      function listedPaths() {
+        return vi.mocked(fetch).mock.calls.map(([input]) => getRequestUrl(input).searchParams.get('path') ?? '');
+      }
+
+      it('lists the folders that were open inside it when it is opened again, a folder before the ones in it', async () => {
+        const listings = teamListings();
+        const { result } = await openThenCloseTeam(listings, [
+          'projects',
+          'projects/team',
+          'projects/team/docs',
+          'projects/team/docs/old',
+        ]);
+        expect(result.current.expandedPaths.has('projects/team/docs')).toBe(true);
+        expect(result.current.expandedPaths.has('projects/team/docs/old')).toBe(true);
+
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          await result.current.toggleDirectory('projects/team');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/team/docs/old')).toEqual(['projects/team/docs/old/v1.md']);
+        });
+        expect(childPaths(result.current.entries, 'projects/team/docs')).toEqual([
+          'projects/team/docs/old',
+          'projects/team/docs/guide.md',
+        ]);
+        expect(listedPaths()).toEqual(['projects/team', 'projects/team/docs', 'projects/team/docs/old']);
+        expect(result.current.loadingPaths.size).toBe(0);
+        // They are still open, so the first click on one closes it.
+        expect(result.current.expandedPaths.has('projects/team/docs')).toBe(true);
+        expect(result.current.expandedPaths.has('projects/team/docs/old')).toBe(true);
+      });
+
+      it('leaves the folders the user closed inside it unloaded', async () => {
+        const listings = teamListings();
+        const { result } = await openThenCloseTeam(listings, [
+          'projects',
+          'projects/team',
+          'projects/team/assets',
+          'projects/team/docs',
+          'projects/team/docs/old',
+        ]);
+        // Open team again, then close assets and docs/old on purpose, and team after them.
+        for (const path of [
+          'projects/team',
+          'projects/team/assets',
+          'projects/team/docs/old',
+          'projects/team',
+        ]) {
+          await act(async () => {
+            await result.current.toggleDirectory(path);
+          });
+        }
+        expect(result.current.expandedPaths.has('projects/team')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/team/assets')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/team/docs/old')).toBe(false);
+
+        // The root is refreshed while team is closed, so team is cleared once more.
+        listings.set('', [dir('projects'), file('notes.md'), file('todo.md')]);
+        await act(async () => {
+          result.current.handleFileChange('todo.md');
+        });
+        await waitFor(() => {
+          expect(result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md', 'todo.md']);
+        });
+        expect(childPaths(result.current.entries, 'projects/team')).toBeNull();
+
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          await result.current.toggleDirectory('projects/team');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/team/docs')).toEqual([
+            'projects/team/docs/old',
+            'projects/team/docs/guide.md',
+          ]);
+        });
+        expect(listedPaths()).toEqual(['projects/team', 'projects/team/docs']);
+        expect(childPaths(result.current.entries, 'projects/team/assets')).toBeNull();
+        expect(childPaths(result.current.entries, 'projects/team/docs/old')).toBeNull();
+      });
+
+      it('does not reach a remembered open folder that sits under a folder that is closed', async () => {
+        const listings = teamListings();
+        const { result } = await openThenCloseTeam(listings, [
+          'projects',
+          'projects/team',
+          'projects/team/docs',
+          'projects/team/docs/old',
+        ]);
+        // Open team again, then close docs on purpose (old stays remembered as open under it), and team after it.
+        for (const path of ['projects/team', 'projects/team/docs', 'projects/team']) {
+          await act(async () => {
+            await result.current.toggleDirectory(path);
+          });
+        }
+        expect(result.current.expandedPaths.has('projects/team')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/team/docs')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/team/docs/old')).toBe(true);
+
+        // The root is refreshed while team is closed, so team is cleared once more.
+        listings.set('', [dir('projects'), file('notes.md'), file('todo.md')]);
+        await act(async () => {
+          result.current.handleFileChange('todo.md');
+        });
+        await waitFor(() => {
+          expect(result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md', 'todo.md']);
+        });
+
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          await result.current.toggleDirectory('projects/team');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/team')).not.toBeNull();
+        });
+        expect(listedPaths()).toEqual(['projects/team']);
+        expect(childPaths(result.current.entries, 'projects/team/docs')).toBeNull();
+      });
+
+      it('lists them too when the folder is opened by revealing a path inside it', async () => {
+        const listings = teamListings();
+        const { result } = await openThenCloseTeam(listings, ['projects', 'projects/team', 'projects/team/docs']);
+
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          await result.current.revealPath('projects/team/notes.md', 'file');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/team/docs')).toEqual([
+            'projects/team/docs/old',
+            'projects/team/docs/guide.md',
+          ]);
+        });
+        expect(result.current.selectedPath).toBe('projects/team/notes.md');
+        expect(result.current.expandedPaths.has('projects/team')).toBe(true);
+        expect(result.current.expandedPaths.has('projects/team/docs')).toBe(true);
+      });
+    });
+
     describe('a folder that is closed', () => {
       const listing = (entries: TreeEntry[]) => ({
         ok: true,

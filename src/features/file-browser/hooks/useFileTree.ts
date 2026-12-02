@@ -365,6 +365,52 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     void loadRoot();
   }, [loadRoot]);
 
+  /**
+   * Lists a directory that has no loaded children and puts the listing in the tree. Folders that were open
+   * inside it before it was cleared (a refresh drops the subtree of a closed folder, but the open state of the
+   * folders inside it is remembered) are listed too, so they do not come back open and empty.
+   */
+  const loadDirectory = useCallback(async (dirPath: string, requestAgentId: string) => {
+    const reloadVersion = requestVersionRef.current;
+    const isCurrent = () => (
+      mountedRef.current && agentIdRef.current === requestAgentId && requestVersionRef.current === reloadVersion
+    );
+
+    const listDirectory = async (path: string): Promise<TreeEntry[] | null> => {
+      setLoadingPaths((prev) => new Set([...prev, path]));
+      const children = await fetchChildren(path, requestAgentId);
+      if (!mountedRef.current || agentIdRef.current !== requestAgentId) return null;
+
+      setLoadingPaths((prev) => {
+        const next = new Set(prev);
+        next.delete(path);
+        return next;
+      });
+
+      if (children) {
+        setEntries((prev) => {
+          const next = mergeChildren(prev, path, children);
+          entriesRef.current = next;
+          entryIndexRef.current = indexEntries(next);
+          return next;
+        });
+      }
+      return children;
+    };
+
+    let level = await listDirectory(dirPath);
+    // A folder is listed before the ones inside it, one depth at a time. Only folders that are open and sit
+    // inside a listed one are reached, so one the user closed stays unloaded, and so does everything under it.
+    while (level?.length && isCurrent()) {
+      const expanded = expandedPathsRef.current;
+      const open = level.filter((entry) => entry.type === 'directory' && expanded.has(entry.path));
+      const listings = await mapWithConcurrency(open, RESTORE_EXPANSION_CONCURRENCY, async (entry) => (
+        isCurrent() ? await listDirectory(entry.path) : null
+      ));
+      level = listings.flatMap((listing) => listing ?? []);
+    }
+  }, [fetchChildren]);
+
   const toggleDirectory = useCallback(async (dirPath: string) => {
     setExpandedPaths((prev) => {
       const next = new Set(prev);
@@ -381,26 +427,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     const entry = entryIndexRef.current.get(dirPath);
     if (entry?.children !== null && entry?.children !== undefined) return;
 
-    const requestAgentId = agentIdRef.current;
-    setLoadingPaths((prev) => new Set([...prev, dirPath]));
-    const children = await fetchChildren(dirPath, requestAgentId);
-    if (!mountedRef.current || agentIdRef.current !== requestAgentId) return;
-
-    setLoadingPaths((prev) => {
-      const next = new Set(prev);
-      next.delete(dirPath);
-      return next;
-    });
-
-    if (children) {
-      setEntries((prev) => {
-        const next = mergeChildren(prev, dirPath, children);
-        entriesRef.current = next;
-        entryIndexRef.current = indexEntries(next);
-        return next;
-      });
-    }
-  }, [expandedPaths, fetchChildren]);
+    await loadDirectory(dirPath, agentIdRef.current);
+  }, [expandedPaths, loadDirectory]);
 
   const selectFile = useCallback((filePath: string, targetAgentId = scopedAgentId) => {
     const requestAgentId = normalizeAgentId(targetAgentId);
@@ -497,25 +525,8 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     if (entry?.type !== 'directory') return;
     if (entry.children !== null && entry.children !== undefined) return;
 
-    setLoadingPaths((prev) => new Set([...prev, dirPath]));
-    const children = await fetchChildren(dirPath, requestAgentId);
-    if (!mountedRef.current || agentIdRef.current !== requestAgentId) return;
-
-    setLoadingPaths((prev) => {
-      const next = new Set(prev);
-      next.delete(dirPath);
-      return next;
-    });
-
-    if (children) {
-      setEntries((prev) => {
-        const next = mergeChildren(prev, dirPath, children);
-        entriesRef.current = next;
-        entryIndexRef.current = indexEntries(next);
-        return next;
-      });
-    }
-  }, [fetchChildren]);
+    await loadDirectory(dirPath, requestAgentId);
+  }, [loadDirectory]);
 
   const revealPath = useCallback(async (
     targetPath: string,

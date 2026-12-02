@@ -1,5 +1,6 @@
 import { Bell, BellOff } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
+import { isNerveAndroidApp } from '@/pwa/nerveAndroid';
 import type { PushSnapshot, PushUnsupportedReason } from './subscription';
 import { usePushNotifications, type PushBusy, type PushNotice } from './usePushNotifications';
 
@@ -42,6 +43,22 @@ function describe(snapshot: PushSnapshot | null): string {
   }
 }
 
+function RowHeading({ Icon, description }: { Icon: typeof Bell; description: string }) {
+  return (
+    <div className="flex min-w-0 items-start gap-3">
+      <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
+      <div className="min-w-0">
+        <p className="text-[0.867rem] font-medium text-foreground" id="push-notifications-label">
+          Notifications
+        </p>
+        <p className="text-[0.8rem] text-muted-foreground" data-testid="push-notifications-description">
+          {description}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Settings row for push notifications on this device.
  *
@@ -64,17 +81,7 @@ export function NotificationsRow({
   return (
     <div className="settings-row flex-col items-stretch gap-2">
       <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-3">
-          <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
-          <div className="min-w-0">
-            <p className="text-[0.867rem] font-medium text-foreground" id="push-notifications-label">
-              Notifications
-            </p>
-            <p className="text-[0.8rem] text-muted-foreground" data-testid="push-notifications-description">
-              {describe(snapshot)}
-            </p>
-          </div>
-        </div>
+        <RowHeading Icon={Icon} description={describe(snapshot)} />
         {canToggle && (
           <Switch
             checked={enabled}
@@ -110,8 +117,23 @@ export function NotificationsRow({
   );
 }
 
-/** The live Settings row, wired to this device's push state. */
-export function NotificationsSettings() {
+/**
+ * Inside the Android app the WebView has no web push (no `PushManager`), and
+ * the app rings calls itself, so the browser-push row would only say the
+ * browser cannot be notified. Say where calls ring and where their setup is.
+ */
+function AppNotificationsRow() {
+  return (
+    <div className="settings-row">
+      <RowHeading
+        Icon={Bell}
+        description="Calls ring through the Nerve app. Open Call setup from the app icon's long-press menu."
+      />
+    </div>
+  );
+}
+
+function WebNotificationsSettings() {
   const { snapshot, busy, notice, enable, disable, sendTest } = usePushNotifications();
   return (
     <NotificationsRow
@@ -129,4 +151,9 @@ export function NotificationsSettings() {
       }}
     />
   );
+}
+
+/** The live Settings row, wired to this device's push state. */
+export function NotificationsSettings() {
+  return isNerveAndroidApp() ? <AppNotificationsRow /> : <WebNotificationsSettings />;
 }

@@ -130,6 +130,34 @@ describe('TopBar', () => {
     expect(escape.defaultPrevented).toBe(true);
   });
 
+  it('closes the Sessions dropdown once a session is picked from it', () => {
+    renderTopBar({
+      mobilePanelButtonsVisible: true,
+      sessionsPanel: (closePanel) => <button onClick={closePanel}>Pick room</button>,
+    });
+    const launcher = screen.getByRole('button', { name: /toggle sessions panel/i });
+    fireEvent.click(launcher);
+    expect(launcher).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pick room' }));
+
+    expect(launcher).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Pick room' })).not.toBeInTheDocument();
+  });
+
+  it('leaves a Sessions panel given as plain content open when pressed inside', () => {
+    renderTopBar({
+      mobilePanelButtonsVisible: true,
+      sessionsPanel: <button>Inside</button>,
+    });
+    const launcher = screen.getByRole('button', { name: /toggle sessions panel/i });
+    fireEvent.click(launcher);
+
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Inside' }));
+
+    expect(launcher).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('openPanelRequest opens the workspace panel at compact layout', () => {
     const props = { mobilePanelButtonsVisible: true, workspacePanel: <div data-testid="workspace-content" /> };
     const { rerender } = renderTopBar(props);

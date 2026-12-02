@@ -1360,7 +1360,8 @@ export default function App({ onLogout }: AppProps) {
     </Suspense>
   );
 
-  const compactSessionsPanel = (
+  // Picking a session closes the dropdown, so the room just picked is not left under it
+  const compactSessionsPanel = (closePanel: () => void) => (
     <Suspense fallback={<div className="p-3 text-[0.8rem] text-muted-foreground">Loading sessions…</div>}>
       <PanelErrorBoundary name="Sessions">
         <SessionList
@@ -1370,7 +1371,10 @@ export default function App({ onLogout }: AppProps) {
           awaitingSessions={awaitingSessions}
           agentStatus={agentStatus}
           unreadSessions={unreadSessions}
-          onSelect={handleSessionChange}
+          onSelect={(key) => {
+            closePanel();
+            handleSessionChange(key);
+          }}
           onPrefetch={prefetchHistory}
           onRefresh={refreshSessions}
           onDelete={deleteSession}

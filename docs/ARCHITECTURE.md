@@ -339,7 +339,7 @@ A room opens on its newest entries and reads further back as the reader scrolls,
 Browser → GET /api/events → text/event-stream
 ```
 
-The server emits `memory.changed` and `file.changed` (from the file watcher and the memories API, tagged with `agentId`) and a `ping` every 30 seconds. The client subscribes to those events plus `connected`; nothing else is emitted. Events are not replayed, so when the stream comes back after a drop the client reads its open file tabs and the open folders of the file tree again. SSE is excluded from compression, and slow clients are handled by `sse-backpressure.ts`.
+The server emits `memory.changed` and `file.changed` (from the file watcher and the memories API, tagged with `agentId`) and a `ping` every 30 seconds. The client subscribes to those events plus `connected`; nothing else is emitted. Events are not replayed, so when the stream comes back after a drop the client reads its open text tabs and the open folders of the file tree again. Image, PDF, video and audio viewers are not read again on a reconnect; they refresh from live `file.changed` events. SSE is excluded from compression, and slow clients are handled by `sse-backpressure.ts`.
 
 ### REST
 

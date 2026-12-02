@@ -85,6 +85,8 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // A mount loads the file anyway, so an event already in hand is not replayed
   const lastHandledChangeRef = useRef<number | null>(lastChangedEvent?.sequence ?? null);
+  // The shown file changed on disk while an edit or a request kept the reload back
+  const pendingReloadRef = useRef(false);
 
   const draftKind = getConfigDraftKind(selectedKey);
   const clearDraft = useCallback((fileKey = selectedKey) => {
@@ -116,6 +118,7 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
 
   // Load file when key changes. Reset editing by keying on selectedKey.
   const loadFile = useCallback(() => {
+    pendingReloadRef.current = false;
     load(selectedKey);
   }, [selectedKey, load]);
 
@@ -215,19 +218,18 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
   const selectedLabel = FILE_OPTIONS.find(file => file.key === selectedKey)?.label || selectedKey;
   const dirty = editing && editContent !== (content ?? '');
 
-  // The agent rewrote the file on disk: show it. The event waits while an edit is open or a request
-  // is running, then the file reloads, so Edit never seeds from an old copy.
+  // The agent rewrote the file on disk: show it. A change to the shown file is remembered, and the
+  // file reloads once no edit is open and no request is running, so Edit never seeds from an old copy.
+  // Each event is handled once; a later event for another file cannot cancel the remembered reload.
   useEffect(() => {
-    if (!lastChangedEvent || lastChangedEvent.agentId !== agentId) return;
-    if (lastHandledChangeRef.current === lastChangedEvent.sequence) return;
-    if (lastChangedEvent.path !== selectedLabel) {
+    if (lastChangedEvent && lastChangedEvent.agentId === agentId
+      && lastHandledChangeRef.current !== lastChangedEvent.sequence) {
       lastHandledChangeRef.current = lastChangedEvent.sequence;
-      return;
+      if (lastChangedEvent.path === selectedLabel) pendingReloadRef.current = true;
     }
-    if (editing || isLoading) return;
-    lastHandledChangeRef.current = lastChangedEvent.sequence;
-    load(selectedKey);
-  }, [agentId, editing, isLoading, lastChangedEvent, load, selectedKey, selectedLabel]);
+    if (!pendingReloadRef.current || editing || isLoading) return;
+    loadFile();
+  }, [agentId, editing, isLoading, lastChangedEvent, loadFile, selectedLabel]);
 
   return (
     <div className="h-full flex flex-col min-h-0">
@@ -253,7 +255,8 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
         {exists && !editing && content !== null && (
           <button
             onClick={handleEdit}
-            className="shell-icon-button shrink-0"
+            disabled={isLoading}
+            className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
             title="Edit"
             aria-label="Edit file"
           >
@@ -261,7 +264,7 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
           </button>
         )}
         <button
-          onClick={() => load(selectedKey)}
+          onClick={loadFile}
           disabled={isLoading}
           className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
           title="Refresh"

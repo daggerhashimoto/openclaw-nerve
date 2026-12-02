@@ -1,7 +1,7 @@
 /** useMessageSearch: which messages a chat search finds. */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useMessageSearch } from './useMessageSearch';
+import { useMessageSearch, holdsQuery } from './useMessageSearch';
 import type { ChatMsg } from './types';
 
 const CALL = '**tool:** `read`\n```json\n{\n  "path": "memory/2026-11-15.md"\n}\n```';
@@ -106,5 +106,65 @@ describe('useMessageSearch as rows change under a query', () => {
     rerender({ rows: [paged, hidden, visible, other], firstShown: 3 });
 
     expect(result.current.currentMatch?.message).toBe(landed);
+  });
+});
+
+describe('holdsQuery', () => {
+  it('holds a query in the message text or in a result, ignoring case, and never an empty one', () => {
+    expect(holdsQuery(msg({ rawText: 'Hello there' }), 'HELLO')).toBe(true);
+    expect(holdsQuery(msg({ role: 'tool', rawText: CALL, toolResult: 'a needle here' }), 'needle')).toBe(true);
+    expect(holdsQuery(msg({ rawText: 'Hello there' }), 'needle')).toBe(false);
+    expect(holdsQuery(msg({ rawText: 'Hello there' }), '  ')).toBe(false);
+  });
+});
+
+describe('useMessageSearch settled query', () => {
+  const rows = [msg({ rawText: 'needle one' })];
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('follows the query once typing pauses, while the matches follow every key', () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useMessageSearch(rows));
+
+    act(() => result.current.setQuery('ne'));
+    act(() => { vi.advanceTimersByTime(100); });
+    act(() => result.current.setQuery('need'));
+    expect(result.current.query).toBe('need');
+    expect(result.current.matchCount).toBe(1);
+    expect(result.current.settledQuery).toBe('');
+
+    // A key restarts the wait
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(result.current.settledQuery).toBe('');
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(result.current.settledQuery).toBe('need');
+  });
+
+  it('drops at once when the query is emptied, cleared or the search closed', () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useMessageSearch(rows));
+    const settle = (query: string) => {
+      act(() => result.current.setQuery(query));
+      act(() => { vi.advanceTimersByTime(200); });
+    };
+
+    settle('needle');
+    act(() => result.current.setQuery(''));
+    expect(result.current.settledQuery).toBe('');
+
+    settle('needle');
+    act(() => result.current.clear());
+    expect(result.current.settledQuery).toBe('');
+
+    settle('needle');
+    act(() => result.current.close());
+    expect(result.current.settledQuery).toBe('');
+
+    // A key typed after that does not meet the old query while it waits
+    act(() => result.current.setQuery('n'));
+    expect(result.current.settledQuery).toBe('');
   });
 });

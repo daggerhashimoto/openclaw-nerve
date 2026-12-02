@@ -94,6 +94,9 @@ export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessag
   // The current message wherever it now is; once it is gone, its old place kept within bounds.
   const held = current.message ? matches.findIndex((match) => sameMessage(match.message, current.message!)) : -1;
   const safeMatchIndex = matchCount > 0 ? (held >= 0 ? held : Math.min(current.index, matchCount - 1)) : 0;
+  // That fallback becomes the current message (matches that arrived for a query with none, or
+  // the message gone), so the next rows to come in do not move the search off it either
+  if (matchCount > 0 && held < 0) setCurrent({ index: safeMatchIndex, message: matches[safeMatchIndex].message });
 
   // Current match (null if no matches)
   const currentMatch = matchCount > 0 ? matches[safeMatchIndex] : null;

@@ -47,7 +47,8 @@ export function ConnectionSettings({
   hostScrollRequest,
 }: ConnectionSettingsProps) {
   const [showToken, setShowToken] = useState(false);
-  const busy = connectionState === 'connecting' || connectionState === 'reconnecting';
+  // Reconnect stays available while the socket retries: it applies a new URL or token at once.
+  const busy = connectionState === 'connecting';
 
   return (
     <div className="space-y-4">

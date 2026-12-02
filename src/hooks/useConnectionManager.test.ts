@@ -6,10 +6,11 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 // Mock GatewayContext exports used by useConnectionManager
 const connectMock = vi.fn(async () => {});
 const disconnectMock = vi.fn();
+const gateway = { connectionState: 'disconnected' };
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({
-    connectionState: 'disconnected',
+    connectionState: gateway.connectionState,
     connect: connectMock,
     disconnect: disconnectMock,
   }),
@@ -20,11 +21,16 @@ vi.mock('@/contexts/GatewayContext', () => ({
 describe('useConnectionManager', () => {
   let originalFetch: typeof globalThis.fetch;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     originalFetch = globalThis.fetch;
     vi.resetModules();
     connectMock.mockClear();
     disconnectMock.mockClear();
+    gateway.connectionState = 'disconnected';
+    // The mocked module outlives a test: forget the config the last one saved.
+    const { loadConfig, saveConfig } = await import('../contexts/GatewayContext');
+    vi.mocked(loadConfig).mockReset();
+    vi.mocked(saveConfig).mockClear();
   });
 
   afterEach(() => {
@@ -188,6 +194,62 @@ describe('useConnectionManager', () => {
     expect(result.current.editableToken).toBe('');
   });
 
+  it('reconnects with the edited URL and token while the socket is already reconnecting', async () => {
+    const { loadConfig, saveConfig } = await import('../contexts/GatewayContext');
+    vi.mocked(loadConfig).mockReturnValue({ url: 'ws://old.host:1234/ws', token: 'old-token' });
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ wsUrl: 'ws://default:1234/ws', serverSideAuth: false }),
+    });
+
+    gateway.connectionState = 'reconnecting';
+    const mod = await import('./useConnectionManager');
+    const { result } = renderHook(() => mod.useConnectionManager());
+
+    await waitFor(() => {
+      expect(result.current.officialUrl).toBe('ws://default:1234/ws');
+    });
+
+    act(() => {
+      result.current.setEditableUrl('ws://moved.host:1234/ws');
+      result.current.setEditableToken('new-token');
+    });
+
+    await act(async () => {
+      await result.current.handleReconnect();
+    });
+
+    expect(disconnectMock).toHaveBeenCalledTimes(1);
+    expect(saveConfig).toHaveBeenCalledWith('ws://moved.host:1234/ws', 'new-token');
+    expect(connectMock).toHaveBeenCalledWith('ws://moved.host:1234/ws', 'new-token');
+  });
+
+  it('does not start a second connect while the first one is still in flight', async () => {
+    const { loadConfig } = await import('../contexts/GatewayContext');
+    vi.mocked(loadConfig).mockReturnValue({ url: 'ws://old.host:1234/ws', token: 'old-token' });
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ wsUrl: 'ws://default:1234/ws', serverSideAuth: false }),
+    });
+
+    gateway.connectionState = 'connecting';
+    const mod = await import('./useConnectionManager');
+    const { result } = renderHook(() => mod.useConnectionManager());
+
+    await waitFor(() => {
+      expect(result.current.officialUrl).toBe('ws://default:1234/ws');
+    });
+
+    await act(async () => {
+      await result.current.handleReconnect();
+    });
+
+    expect(disconnectMock).not.toHaveBeenCalled();
+    expect(connectMock).not.toHaveBeenCalled();
+  });
+
   describe('when the gateway is not up yet', () => {
     const OFFICIAL = 'ws://127.0.0.1:18789/ws';
 
@@ -199,12 +261,12 @@ describe('useConnectionManager', () => {
     }
 
     /** The defaults answer arrives only when the returned function is called. */
-    function serveDefaultsLater() {
+    function serveDefaultsLater(serverSideAuth = true) {
       let answer: () => void = () => {};
       globalThis.fetch = vi.fn().mockReturnValue(new Promise((resolve) => {
         answer = () => resolve({
           ok: true,
-          json: async () => ({ wsUrl: OFFICIAL, token: null, serverSideAuth: true }),
+          json: async () => ({ wsUrl: OFFICIAL, token: null, serverSideAuth }),
         });
       }));
       return () => answer();
@@ -437,6 +499,126 @@ describe('useConnectionManager', () => {
 
       await advance(300_000);
       expect(connectMock).toHaveBeenCalledTimes(1);
+    });
+
+    describe('the connect form', () => {
+      it('stays closed while the defaults are on their way', async () => {
+        serveDefaultsLater();
+
+        const mod = await import('./useConnectionManager');
+        const { result } = renderHook(() => mod.useConnectionManager());
+        await advance(0);
+
+        expect(result.current.dialogOpen).toBe(false);
+      });
+
+      it('stays closed while the automatic connect is running, and once it has connected', async () => {
+        serveDefaults();
+        let connected: () => void = () => {};
+        connectMock.mockImplementationOnce(() => new Promise<void>((resolve) => { connected = resolve; }));
+
+        const mod = await import('./useConnectionManager');
+        const { result } = renderHook(() => mod.useConnectionManager());
+        await advance(0);
+
+        expect(connectMock).toHaveBeenCalledTimes(1);
+        expect(result.current.dialogOpen).toBe(false);
+
+        connected();
+        await advance(0);
+
+        expect(result.current.dialogOpen).toBe(false);
+      });
+
+      it('opens when the automatic connect fails, and closes again once a retry connects', async () => {
+        serveDefaults();
+        let fail: (e: Error) => void = () => {};
+        connectMock.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
+
+        const mod = await import('./useConnectionManager');
+        const { result } = renderHook(() => mod.useConnectionManager());
+        await advance(0);
+
+        expect(connectMock).toHaveBeenCalledTimes(1);
+        expect(result.current.dialogOpen).toBe(false);
+
+        fail(new Error('Gateway unreachable'));
+        await advance(0);
+
+        expect(result.current.dialogOpen).toBe(true);
+
+        await advance(1000);
+
+        expect(connectMock).toHaveBeenCalledTimes(2);
+        expect(result.current.dialogOpen).toBe(false);
+      });
+
+      it('opens when the gateway has no server-side auth, so there is nothing to connect to by itself', async () => {
+        const answerDefaults = serveDefaultsLater(false);
+
+        const mod = await import('./useConnectionManager');
+        const { result } = renderHook(() => mod.useConnectionManager());
+        await advance(0);
+        expect(result.current.dialogOpen).toBe(false);
+
+        answerDefaults();
+        await advance(0);
+
+        expect(connectMock).not.toHaveBeenCalled();
+        expect(result.current.dialogOpen).toBe(true);
+      });
+
+      it('opens when the saved gateway is not the official one', async () => {
+        const { loadConfig } = await import('../contexts/GatewayContext');
+        vi.mocked(loadConfig).mockReturnValue({ url: 'ws://custom.host:1234/ws', token: 'saved-token' });
+        const answerDefaults = serveDefaultsLater();
+
+        const mod = await import('./useConnectionManager');
+        const { result } = renderHook(() => mod.useConnectionManager());
+        await advance(0);
+        expect(result.current.dialogOpen).toBe(false);
+
+        answerDefaults();
+        await advance(0);
+
+        expect(connectMock).not.toHaveBeenCalled();
+        expect(result.current.dialogOpen).toBe(true);
+      });
+
+      it('opens when the defaults cannot be fetched', async () => {
+        let failFetch: (e: Error) => void = () => {};
+        globalThis.fetch = vi.fn().mockReturnValue(new Promise((_, reject) => { failFetch = reject; }));
+
+        const mod = await import('./useConnectionManager');
+        const { result } = renderHook(() => mod.useConnectionManager());
+        await advance(0);
+        expect(result.current.dialogOpen).toBe(false);
+
+        failFetch(new Error('offline'));
+        await advance(0);
+
+        expect(connectMock).not.toHaveBeenCalled();
+        expect(result.current.dialogOpen).toBe(true);
+      });
+
+      it('opens when the operator edited the form before the defaults arrived', async () => {
+        const answerDefaults = serveDefaultsLater();
+
+        const mod = await import('./useConnectionManager');
+        const { result } = renderHook(() => mod.useConnectionManager());
+        await advance(0);
+
+        act(() => {
+          result.current.cancelAutoConnect();
+        });
+        expect(result.current.dialogOpen).toBe(false);
+
+        answerDefaults();
+        await advance(0);
+
+        expect(connectMock).not.toHaveBeenCalled();
+        expect(result.current.dialogOpen).toBe(true);
+      });
     });
   });
 });

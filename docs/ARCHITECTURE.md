@@ -159,8 +159,8 @@ The workspace scope follows the owning top-level agent:
 
 | Hook | Purpose |
 |------|---------|
-| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter; a first connect that closes without completing sets the close reason, or `Gateway unreachable at <url>`, as the connect error |
-| `useConnectionManager` | Auto-connect (retried on the reconnect backoff while the connect form is up, until the operator connects, edits the form or leaves), official gateway URL resolution from `/api/connect-defaults`, `serverSideAuth` gating, saved credentials |
+| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter, and `retryNow`, which reconnects at once instead (it runs when the browser comes back online, when the page becomes visible and after a successful gateway restart, and does nothing unless the socket is reconnecting); a first connect that closes without completing sets the close reason, or `Gateway unreachable at <url>`, as the connect error |
+| `useConnectionManager` | Auto-connect (the connect form stays closed, with the boot mark showing, until the connect fails or there is nothing to connect to by itself; the connect is then retried on the reconnect backoff while the form is up, until the operator connects, edits the form or leaves), official gateway URL resolution from `/api/connect-defaults`, `serverSideAuth` gating, saved credentials; Reconnect in Settings also runs while the socket is reconnecting, to apply a new URL or token |
 | `useChatMessages`, `useChatStreaming`, `useChatRecovery`, `useChatTTS` | The four parts of `ChatContext` |
 | `useDashboardData` | Memories and token usage over REST, refreshed by SSE events |
 | `useServerEvents` | SSE client for `/api/events` |

@@ -7,6 +7,10 @@
  * On first load, if no session config exists, fetches /api/connect-defaults
  * from the server to pre-fill (and auto-connect with) the configured gateway
  * URL and token. This bridges the server-side .env config to the browser.
+ *
+ * The connect dialog starts closed, so a load that connects by itself never
+ * shows the form. It opens when there is nothing to connect to by itself, or
+ * when that connect fails.
  */
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useGateway, loadConfig, saveConfig } from '@/contexts/GatewayContext';
@@ -52,7 +56,7 @@ async function fetchConnectDefaults(): Promise<{ wsUrl: string; token: string | 
 export function useConnectionManager(): ConnectionManagerState {
   const { connectionState, connect, disconnect } = useGateway();
 
-  const [dialogOpen, setDialogOpen] = useState(true);
+  const [dialogOpen, setDialogOpen] = useState(false);
 
   // Editable connection settings (local state for settings drawer)
   // Lazy initializers avoid re-parsing sessionStorage on every render
@@ -107,10 +111,10 @@ export function useConnectionManager(): ConnectionManagerState {
   }, [cancelAutoConnect, connectAndClose]);
 
   /**
-   * Connect to the official gateway on the operator's behalf. While it fails the
-   * connect form stays up (with the error), and the attempt repeats on the same
-   * backoff as a reconnect until it connects or the operator takes over, so Nerve
-   * comes up on its own once the gateway is back.
+   * Connect to the official gateway on the operator's behalf. When it fails the
+   * connect form opens (with the error) and stays up, and the attempt repeats on
+   * the same backoff as a reconnect until it connects or the operator takes over,
+   * so Nerve comes up on its own once the gateway is back.
    */
   const startAutoConnect = useCallback((url: string) => {
     cancelAutoConnect();
@@ -120,6 +124,7 @@ export function useConnectionManager(): ConnectionManagerState {
       autoRetryTimerRef.current = null;
       connectAndClose(url, '').catch(() => {
         if (gen !== autoConnectGenRef.current || !mountedRef.current) return;
+        setDialogOpen(true);
         autoRetryTimerRef.current = setTimeout(tryConnect, reconnectDelayMs(++attempt));
       });
     };
@@ -174,13 +179,17 @@ export function useConnectionManager(): ConnectionManagerState {
         mountedRef.current
       ) {
         startAutoConnect(officialWsUrl);
+      } else {
+        // Nothing to connect to by itself: the form is how the operator connects.
+        setDialogOpen(true);
       }
     });
   }, [startAutoConnect]);
 
   const handleReconnect = useCallback(async () => {
-    // Don't reconnect if already connecting
-    if (connectionState === 'connecting' || connectionState === 'reconnecting') {
+    // Don't start a second connect over one in flight. A socket that is reconnecting
+    // may be retrying a gateway that moved: this applies the new URL or token.
+    if (connectionState === 'connecting') {
       return;
     }
     cancelAutoConnect();

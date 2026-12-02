@@ -712,6 +712,235 @@ describe('useWebSocket', () => {
     });
   });
 
+  describe('Retrying a reconnect at once', () => {
+    type Hook = ReturnType<typeof renderHook<ReturnType<typeof useWebSocket>, unknown>>;
+
+    /** Every socket the hook opens, in order. */
+    function trackSockets(): MockWebSocket[] {
+      const sockets: MockWebSocket[] = [];
+      const Base = MockWebSocket;
+      (globalThis as unknown as { WebSocket: typeof MockWebSocket }).WebSocket = class extends Base {
+        constructor(url: string) {
+          super(url);
+          sockets.push(this);
+        }
+      };
+      return sockets;
+    }
+
+    async function settle(ms = 0) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    /** Connect and finish the handshake. */
+    async function connectHook(sockets: MockWebSocket[]): Promise<Hook> {
+      const hook = renderHook(() => useWebSocket());
+      act(() => {
+        hook.result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+      });
+      await settle();
+      act(() => {
+        simulateAuthHandshake(sockets[0]);
+      });
+      expect(hook.result.current.connectionState).toBe('connected');
+      return hook;
+    }
+
+    /** Lose the last socket: the hook is then waiting out its backoff. */
+    async function loseSocket(sockets: MockWebSocket[]) {
+      act(() => {
+        sockets[sockets.length - 1].close();
+      });
+      await settle();
+    }
+
+    function setVisibility(state: 'visible' | 'hidden') {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+
+    beforeEach(() => {
+      // No jitter: the backoff is 1000, 1500, 2250 ms.
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+    });
+
+    afterEach(() => {
+      delete (document as unknown as { visibilityState?: string }).visibilityState;
+    });
+
+    it('reconnects at once instead of waiting out the backoff', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      await loseSocket(sockets);
+      expect(result.current.connectionState).toBe('reconnecting');
+      expect(sockets).toHaveLength(1);
+
+      act(() => {
+        result.current.retryNow();
+      });
+
+      expect(sockets).toHaveLength(2);
+      expect(result.current.connectionState).toBe('reconnecting');
+
+      // The backoff timer it replaced does not open a second socket later.
+      await settle(5000);
+      expect(sockets).toHaveLength(2);
+
+      // And the new socket connects like any reconnect.
+      await act(async () => {
+        simulateAuthHandshake(sockets[1]);
+      });
+      expect(result.current.connectionState).toBe('connected');
+      expect(result.current.reconnectAttempt).toBe(0);
+    });
+
+    it('starts the backoff over, so a retry that fails waits one second again', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      await loseSocket(sockets);
+
+      // Two reconnects fail on their own: the third attempt waits 2250 ms.
+      await settle(1000);
+      expect(sockets).toHaveLength(2);
+      await loseSocket(sockets);
+      await settle(1500);
+      expect(sockets).toHaveLength(3);
+      await loseSocket(sockets);
+      expect(result.current.reconnectAttempt).toBe(3);
+
+      act(() => {
+        result.current.retryNow();
+      });
+      expect(sockets).toHaveLength(4);
+      expect(result.current.reconnectAttempt).toBe(0);
+
+      await loseSocket(sockets);
+      expect(result.current.reconnectAttempt).toBe(1);
+      await settle(999);
+      expect(sockets).toHaveLength(4);
+      await settle(1);
+      expect(sockets).toHaveLength(5);
+    });
+
+    it('does nothing while the socket is connected', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+
+      act(() => {
+        result.current.retryNow();
+      });
+      await settle(5000);
+
+      expect(sockets).toHaveLength(1);
+      expect(result.current.connectionState).toBe('connected');
+    });
+
+    it('does nothing after an intentional disconnect', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      act(() => {
+        result.current.disconnect();
+      });
+      await settle();
+
+      act(() => {
+        result.current.retryNow();
+      });
+      await settle(5000);
+
+      expect(sockets).toHaveLength(1);
+      expect(result.current.connectionState).toBe('disconnected');
+    });
+
+    it('does nothing during a first connect that has not completed', async () => {
+      const sockets = trackSockets();
+      const { result } = renderHook(() => useWebSocket());
+      act(() => {
+        result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+      });
+      await settle();
+
+      act(() => {
+        result.current.retryNow();
+        window.dispatchEvent(new Event('online'));
+      });
+
+      expect(sockets).toHaveLength(1);
+      expect(result.current.connectionState).toBe('connecting');
+    });
+
+    it('retries at once when the browser comes back online', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      await loseSocket(sockets);
+      expect(sockets).toHaveLength(1);
+
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+
+      expect(sockets).toHaveLength(2);
+      expect(result.current.connectionState).toBe('reconnecting');
+    });
+
+    it('does not retry when the browser goes offline', async () => {
+      const sockets = trackSockets();
+      await connectHook(sockets);
+      await loseSocket(sockets);
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+      act(() => {
+        window.dispatchEvent(new Event('offline'));
+      });
+
+      expect(sockets).toHaveLength(1);
+    });
+
+    it('does not touch a healthy socket when the browser reports online', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+      await settle(5000);
+
+      expect(sockets).toHaveLength(1);
+      expect(result.current.connectionState).toBe('connected');
+    });
+
+    it('retries at once when the page becomes visible again, not when it is hidden', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      setVisibility('hidden');
+      await loseSocket(sockets);
+
+      setVisibility('hidden');
+      expect(sockets).toHaveLength(1);
+
+      setVisibility('visible');
+      expect(sockets).toHaveLength(2);
+      expect(result.current.connectionState).toBe('reconnecting');
+    });
+
+    it('asks once when the network and the page come back together', async () => {
+      const sockets = trackSockets();
+      await connectHook(sockets);
+      await loseSocket(sockets);
+      setVisibility('visible');
+
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+
+      expect(sockets).toHaveLength(2);
+    });
+  });
+
   describe('RPC Timeout Handling', () => {
     it('should timeout RPC calls after 30 seconds', async () => {
       const wsInstances: MockWebSocket[] = [];

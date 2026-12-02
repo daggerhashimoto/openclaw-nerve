@@ -5,11 +5,16 @@ interface GatewayRestartNotice {
   message: string;
 }
 
+interface UseGatewayRestartOptions {
+  /** Called once a restart has succeeded, with the gateway listening again: the moment to reconnect. */
+  onRestarted?: () => void;
+}
+
 /**
  * Hook that manages gateway restart UI state: confirmation dialog,
  * in-progress indicator, and success/error notice with auto-dismiss.
  */
-export function useGatewayRestart() {
+export function useGatewayRestart({ onRestarted }: UseGatewayRestartOptions = {}) {
   const [showGatewayRestartConfirm, setShowGatewayRestartConfirm] = useState(false);
   const [gatewayRestarting, setGatewayRestarting] = useState(false);
   const [gatewayRestartNotice, setGatewayRestartNotice] = useState<GatewayRestartNotice | null>(null);
@@ -39,13 +44,14 @@ export function useGatewayRestart() {
       if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
       if (notice.ok) {
         dismissTimerRef.current = setTimeout(() => setGatewayRestartNotice(null), 6000);
+        onRestarted?.();
       }
     } catch (err) {
       setGatewayRestartNotice({ ok: false, message: err instanceof Error ? err.message : 'Gateway restart failed' });
     } finally {
       setGatewayRestarting(false);
     }
-  }, []);
+  }, [onRestarted]);
 
   const dismissNotice = useCallback(() => setGatewayRestartNotice(null), []);
 

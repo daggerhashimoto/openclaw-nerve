@@ -27,6 +27,7 @@ import { useConnectionManager } from '@/hooks/useConnectionManager';
 import { useDashboardData } from '@/hooks/useDashboardData';
 import { useGatewayRestart } from '@/hooks/useGatewayRestart';
 import { ConnectDialog } from '@/features/connect/ConnectDialog';
+import { BootMark } from '@/components/BootMark';
 import { TopBar } from '@/components/TopBar';
 import { StatusBar } from '@/components/StatusBar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -139,7 +140,7 @@ const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
 export default function App({ onLogout }: AppProps) {
   // Gateway state
   const {
-    connectionState, connectError, reconnectAttempt, model,
+    connectionState, connectError, reconnectAttempt, retryNow, model,
   } = useGateway();
 
   // Browser connectivity, so the installed app can say plainly when nothing can be sent.
@@ -466,7 +467,7 @@ export default function App({ onLogout }: AppProps) {
     cancelGatewayRestart,
     confirmGatewayRestart,
     dismissNotice,
-  } = useGatewayRestart();
+  } = useGatewayRestart({ onRestarted: retryNow });
 
   // Command palette state
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -1427,6 +1428,9 @@ export default function App({ onLogout }: AppProps) {
     onOpen: handleOpenCompactFileBrowserFromSwipe,
   });
 
+  // The form shows only while it has something to ask: the connect failed, or there is nothing to connect to by itself.
+  const connectDialogOpen = dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting';
+
   return (
     <div
       className="nerve-shell relative h-dvh flex flex-col overflow-hidden bg-background"
@@ -1448,7 +1452,7 @@ export default function App({ onLogout }: AppProps) {
       <UpdateNotice />
       <PushSubscriptionSync />
       <ConnectDialog
-        open={dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting'}
+        open={connectDialogOpen}
         onConnect={handleConnect}
         error={connectError}
         defaultUrl={editableUrl}
@@ -1457,6 +1461,13 @@ export default function App({ onLogout }: AppProps) {
         serverSideAuth={serverSideAuth}
         onEdit={cancelAutoConnect}
       />
+
+      {/* Until the first connect lands or the form opens, the boot mark covers the shell, as the loading screen before it does. */}
+      {!booted && !connectDialogOpen && (
+        <div className="absolute inset-0 z-50">
+          <BootMark />
+        </div>
+      )}
 
       {/*
        * Connectivity banners. The browser's offline state is the plainest truth: no
@@ -1476,7 +1487,7 @@ export default function App({ onLogout }: AppProps) {
         </div>
       )}
 
-      {isOnline && connectionState === 'reconnecting' && !gatewayRestarting && (
+      {isOnline && connectionState === 'reconnecting' && !gatewayRestarting && !gatewayRestartNotice && (
         <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
           <Pane state="error" />
           <span className="min-w-0 text-left leading-5">

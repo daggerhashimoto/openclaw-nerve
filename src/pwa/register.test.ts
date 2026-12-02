@@ -208,3 +208,50 @@ describe('update flow', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('inside the Nerve Android app', () => {
+  // The app's WebView appends NerveAndroid/<version> to its user agent.
+  const APP_USER_AGENT =
+    'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36 NerveAndroid/0.1.2';
+
+  beforeEach(() => {
+    fakes.instances.length = 0;
+    vi.resetModules();
+    vi.stubEnv('PROD', true);
+    Object.defineProperty(navigator, 'userAgent', { value: APP_USER_AGENT, configurable: true });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'userAgent');
+    vi.unstubAllEnvs();
+  });
+
+  async function bootInApp(getRegistration: () => Promise<unknown>) {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: { getRegistration },
+      configurable: true,
+    });
+    const mod = await import('./register');
+    mod.registerServiceWorker();
+    return mod;
+  }
+
+  it('does not register the worker and removes one an earlier visit left', async () => {
+    const unregister = vi.fn().mockResolvedValue(true);
+    const getRegistration = vi.fn().mockResolvedValue({ unregister });
+
+    const mod = await bootInApp(getRegistration);
+
+    await vi.waitFor(() => expect(unregister).toHaveBeenCalledTimes(1));
+    expect(getRegistration).toHaveBeenCalledWith('/');
+    expect(fakes.instances).toHaveLength(0);
+    expect(mod.getServiceWorkerStatus()).toBe('idle');
+  });
+
+  it('has nothing to remove on a first visit, and a failing lookup breaks nothing', async () => {
+    await bootInApp(vi.fn().mockResolvedValue(undefined));
+    await bootInApp(vi.fn().mockRejectedValue(new Error('storage blocked')));
+
+    expect(fakes.instances).toHaveLength(0);
+  });
+});

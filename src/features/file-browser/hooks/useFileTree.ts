@@ -60,17 +60,32 @@ function saveSelectedPath(agentId: string, path: string | null) {
   }
 }
 
+const NO_EXPANDED_PATHS: ReadonlySet<string> = new Set();
+
 /**
  * Fresh listings are one level deep, so their subdirectories arrive unloaded.
- * Carry over what is already loaded under each same-path directory; the fresh
- * list still decides which entries exist, so deleted ones drop out.
+ * Carry over what is already loaded under each same-path directory that is
+ * expanded; the fresh list still decides which entries exist, so deleted ones
+ * drop out. A collapsed directory starts over, so opening it reads it again
+ * instead of showing what it held when it was closed.
  */
-function keepLoadedChildren(existing: TreeEntry[] | null | undefined, fresh: TreeEntry[]): TreeEntry[] {
+function keepLoadedChildren(
+  existing: TreeEntry[] | null | undefined,
+  fresh: TreeEntry[],
+  expandedPaths: ReadonlySet<string>,
+): TreeEntry[] {
   if (!existing?.length) return fresh;
   const loaded = new Map(existing.map((entry) => [entry.path, entry]));
   return fresh.map((entry) => {
     const prior = loaded.get(entry.path);
-    if (entry.type !== 'directory' || prior?.type !== 'directory' || !prior.children) return entry;
+    if (
+      entry.type !== 'directory'
+      || !expandedPaths.has(entry.path)
+      || prior?.type !== 'directory'
+      || !prior.children
+    ) {
+      return entry;
+    }
     return {
       ...entry,
       children: prior.children,
@@ -79,18 +94,22 @@ function keepLoadedChildren(existing: TreeEntry[] | null | undefined, fresh: Tre
   });
 }
 
-/** Merge freshly loaded children into the tree (immutable update). */
+/**
+ * Merge freshly loaded children into the tree (immutable update). `expandedPaths` names the
+ * directories whose already loaded children survive; a first load has none to keep.
+ */
 function mergeChildren(
   entries: TreeEntry[],
   parentPath: string,
   children: TreeEntry[],
+  expandedPaths: ReadonlySet<string> = NO_EXPANDED_PATHS,
 ): TreeEntry[] {
   return entries.map((entry) => {
     if (entry.path === parentPath && entry.type === 'directory') {
-      return { ...entry, children: keepLoadedChildren(entry.children, children) };
+      return { ...entry, children: keepLoadedChildren(entry.children, children, expandedPaths) };
     }
     if (entry.children && entry.type === 'directory') {
-      return { ...entry, children: mergeChildren(entry.children, parentPath, children) };
+      return { ...entry, children: mergeChildren(entry.children, parentPath, children, expandedPaths) };
     }
     return entry;
   });
@@ -185,7 +204,11 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   const agentIdRef = useRef(scopedAgentId);
   const stateOwnerAgentRef = useRef(scopedAgentId);
   const requestVersionRef = useRef(0);
+  /** Latest refresh number per directory, so a slow answer cannot replace a newer one. */
+  const refreshVersionsRef = useRef<Map<string, number>>(new Map());
+  const expandedPathsRef = useRef(expandedPaths);
   agentIdRef.current = scopedAgentId;
+  expandedPathsRef.current = expandedPaths;
 
   const ownsVisibleState = stateOwnerAgentRef.current === scopedAgentId;
   const visibleEntries = ownsVisibleState ? entries : [];
@@ -372,12 +395,19 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
   /** Refresh a specific directory (or root) when a file changes externally. */
   const refreshDirectory = useCallback(async (dirPath: string) => {
     const requestAgentId = agentIdRef.current;
+    const version = (refreshVersionsRef.current.get(dirPath) ?? 0) + 1;
+    refreshVersionsRef.current.set(dirPath, version);
     const children = await fetchChildren(dirPath, requestAgentId);
     if (!mountedRef.current || !children || agentIdRef.current !== requestAgentId) return;
+    // A newer refresh of this directory went out after this one, so its answer is the one to show.
+    if (refreshVersionsRef.current.get(dirPath) !== version) return;
+
+    // Which folders are open is read when the answer lands: one closed meanwhile starts over.
+    const expanded = expandedPathsRef.current;
 
     if (!dirPath) {
       setEntries((prev) => {
-        const next = keepLoadedChildren(prev, children);
+        const next = keepLoadedChildren(prev, children, expanded);
         entriesRef.current = next;
         entryIndexRef.current = indexEntries(next);
         return next;
@@ -386,7 +416,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     }
 
     setEntries((prev) => {
-      const next = mergeChildren(prev, dirPath, children);
+      const next = mergeChildren(prev, dirPath, children, expanded);
       entriesRef.current = next;
       entryIndexRef.current = indexEntries(next);
       return next;

@@ -383,19 +383,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const firstWord = !run.turnStarted;
     run.turnStarted = true;
     const liveRun = activeRunIdRef.current;
-    const live = liveRun ? runsRef.current.get(liveRun) : undefined;
-    const liveText = live?.bufferText;
-    // Live text that began mid-reply goes on from the snapshot, which holds what came before it.
-    if (liveRun && live?.unbased && snapshot.text) {
-      live.unbased = false;
-      // Its frames name the run by their own id: the run ends under the snapshot's too.
-      if (liveRun !== snapshot.runId) restoredLiveIdRef.current = liveRun;
-      live.bufferRaw = joinStreamText(snapshot.text, live.bufferRaw);
-      live.bufferText = cleanStreamText(live.bufferRaw).cleaned;
-      scheduleStreamingUpdate(liveRun, live.bufferText);
-      setProcessingStage('streaming');
-    } else if (snapshot.text && !liveText && snapshot.text !== run.bufferRaw) {
-      // Snapshot text stands in until live text comes; a later snapshot carries it on.
+    const liveText = liveRun ? runsRef.current.get(liveRun)?.bufferText : '';
+    // Snapshot text stands in until live text comes; a later snapshot carries it on.
+    if (snapshot.text && !liveText && snapshot.text !== run.bufferRaw) {
       run.bufferRaw = snapshot.text;
       run.bufferText = cleanStreamText(snapshot.text).cleaned;
       scheduleStreamingUpdate(snapshot.runId, run.bufferText);
@@ -419,16 +409,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // last frame of the run it sent there, while another room was open. The text
   // before is in the run's snapshot, so a short read goes out at once; the
   // append shows on its own only when that read does not bring it.
-  const readRunBase = useCallback(async (room: string) => {
+  const readRunBase = useCallback(async (room: string, runId: string, run: RunState) => {
     const token = getGeneration();
+    // The run that sent the read, while it still waits: the room may have been left and opened again since.
+    const waiting = () => room === currentSessionRef.current && runsRef.current.get(runId) === run
+      && Boolean(run.unbased) && !run.finalized;
     try {
       const read = await readTail(room, QUIET_RUN_READ_ROWS, { join: false });
       restoreRun(room, read.run, token);
+      // The read went out after the first append was sent, so the snapshot holds that append.
+      const snapshot = read.run.run;
+      const joined = snapshot?.text && waiting() ? joinStreamText(snapshot.text, run.bufferRaw, run.unbased!) : null;
+      if (snapshot && joined !== null) {
+        // Its frames name the run by their own id: the run ends under the snapshot's too.
+        if (runId !== snapshot.runId) restoredLiveIdRef.current = runId;
+        run.bufferRaw = joined;
+        run.bufferText = cleanStreamText(joined).cleaned;
+      }
     } catch { /* the append shows as it is */ } finally {
-      const runId = activeRunIdRef.current;
-      const run = runId ? runsRef.current.get(runId) : undefined;
-      if (room === currentSessionRef.current && runId && run?.unbased && !run.finalized) {
-        run.unbased = false;
+      if (waiting()) {
+        run.unbased = undefined;
         scheduleStreamingUpdate(runId, run.bufferText);
         setProcessingStage('streaming');
       }
@@ -954,10 +954,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           // A bare append with no text before it to go on: the reply began before
           // the room opened. The thinking indicator stays up until its snapshot comes.
           const bare = !(cp.message && typeof cp.message !== 'string') && !cp.replace;
-          if (!bare) run.unbased = false;
+          if (!bare) run.unbased = undefined;
           else if (!run.bufferRaw && delta.text && !run.unbased) {
-            run.unbased = true;
-            void readRunBase(currentSessionRef.current);
+            run.unbased = delta.text.length;
+            void readRunBase(currentSessionRef.current, runId, run);
           }
           run.bufferRaw = delta.text;
           run.bufferText = delta.cleaned;

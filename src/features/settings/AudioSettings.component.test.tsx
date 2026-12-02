@@ -238,6 +238,38 @@ describe('AudioSettings', () => {
     });
   });
 
+  describe('English-only model warning', () => {
+    function mockFrench() {
+      const original = globalThis.fetch;
+      globalThis.fetch = vi.fn((input: string | URL) => {
+        if (String(input) === '/api/language') {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({
+              language: 'fr',
+              supported: [{ code: 'fr', name: 'French', nativeName: 'Francais' }],
+              providers: { edge: true, qwen3: true, openai: true },
+            }),
+          } as Response);
+        }
+        return original(input);
+      }) as typeof fetch;
+    }
+
+    it('follows the STT model chosen below it, without reopening the tab', async () => {
+      mockFrench();
+      const { rerender } = render(<AudioSettings {...baseProps} sttModel="base.en" />);
+
+      expect(await screen.findByText(/Current model is English-only/i)).toBeInTheDocument();
+
+      rerender(<AudioSettings {...baseProps} sttModel="base" />);
+      expect(screen.queryByText(/Current model is English-only/i)).not.toBeInTheDocument();
+
+      rerender(<AudioSettings {...baseProps} sttModel="tiny.en" />);
+      expect(screen.getByText(/Current model is English-only/i)).toBeInTheDocument();
+    });
+  });
+
   describe('UI sound volume', () => {
     it('changes UI sound volume independently from the sounds and spoken replies toggle', async () => {
       const onUiSoundVolumeChange = vi.fn();

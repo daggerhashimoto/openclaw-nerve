@@ -170,14 +170,13 @@ export function VoicePhrasesModal({
     setSaveError(null);
 
     try {
+      // An empty wake list is sent on purpose: it clears a saved custom phrase.
+      const wake = wakePhrase.trim();
       const body: Record<string, string[]> = {
         stopPhrases: stopPhrases.map(p => p.value).filter(v => v.trim()),
         cancelPhrases: cancelPhrases.map(p => p.value).filter(v => v.trim()),
+        wakePhrases: wake ? [wake] : [],
       };
-      const wake = wakePhrase.trim();
-      if (wake.length > 0) {
-        body.wakePhrases = [wake];
-      }
       const resp = await fetch(`/api/voice-phrases/${languageCode}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -207,7 +206,6 @@ export function VoicePhrasesModal({
           </DialogTitle>
           <DialogDescription className="text-[0.867rem] text-muted-foreground">
             Set the phrases you'll say in {languageNativeName} to control voice input.
-            {languageCode !== 'en' && ' English phrases always work as a fallback for send and cancel.'}
           </DialogDescription>
         </DialogHeader>
 

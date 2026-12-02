@@ -653,7 +653,7 @@ Runs that never finish end with `Run timed out (polling limit reached)`. A run t
 
 **Symptom:** The API returns 429 with `Too many requests. Please try again later.`
 
-**Cause:** Per-client, per-path limits per minute: 5 for login, 3 for gateway restart, 10 for TTS, 30 for transcription, and 60 for most other API routes.
+**Cause:** Per-client, per-method, per-path limits per minute: 5 for login, 3 for gateway restart, 10 for TTS, 30 for transcription, 150 for the lists the app polls (Host readout, task list, proposal list), and 60 for most other API routes.
 
 **Fix:**
 

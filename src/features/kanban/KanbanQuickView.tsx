@@ -22,6 +22,8 @@ const NO_IDS: readonly string[] = [];
 interface KanbanQuickViewProps {
   onOpenBoard: () => void;
   onOpenTask: (task: KanbanTask) => void;
+  /** False while the tab that holds this view is hidden: it stops polling until shown again. */
+  active?: boolean;
 }
 
 function TaskRow({ task, hue, onClick }: { task: KanbanTask; hue?: string; onClick: () => void }) {
@@ -80,8 +82,8 @@ function StatusSection({
   );
 }
 
-export function KanbanQuickView({ onOpenBoard, onOpenTask }: KanbanQuickViewProps) {
-  const { tasksByStatus, statusCounts, loading, error } = useKanban();
+export function KanbanQuickView({ onOpenBoard, onOpenTask, active = true }: KanbanQuickViewProps) {
+  const { tasksByStatus, statusCounts, loading, error } = useKanban({ active });
 
   const sections = useMemo(() => {
     return QUICK_STATUSES.map(s => ({

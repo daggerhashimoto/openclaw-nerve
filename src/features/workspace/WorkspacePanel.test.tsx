@@ -45,7 +45,7 @@ vi.mock('@/contexts/SettingsContext', () => ({
 }));
 
 vi.mock('@/features/kanban/KanbanQuickView', () => ({
-  KanbanQuickView: () => <div data-testid="kanban-tab" />,
+  KanbanQuickView: ({ active }: { active?: boolean }) => <div data-testid="kanban-tab" data-active={String(active)} />,
 }));
 
 describe('WorkspacePanel', () => {
@@ -116,6 +116,16 @@ describe('WorkspacePanel', () => {
     );
 
     expect(screen.getByTestId('active-tab')).toHaveTextContent('kanban');
+  });
+
+  it('tells the Tasks quick view to stop polling once another tab is showing', async () => {
+    localStorage.setItem('nerve-workspace-tab', 'kanban');
+
+    render(<WorkspacePanel workspaceAgentId="alpha" memories={[]} onRefreshMemories={vi.fn()} />);
+    expect(await screen.findByTestId('kanban-tab')).toHaveAttribute('data-active', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crons' }));
+    expect(screen.getByTestId('kanban-tab')).toHaveAttribute('data-active', 'false');
   });
 
   it('feeds the tab badge and the Crons tab from one useCrons, polling only while the Crons tab is showing', () => {

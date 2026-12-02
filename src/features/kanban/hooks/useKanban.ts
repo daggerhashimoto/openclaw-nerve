@@ -71,7 +71,16 @@ export interface BoardConfig {
 }
 
 /* ── Hook ── */
-export function useKanban() {
+
+/** How often a board that is in view asks for its tasks again. */
+const POLL_MS = 5_000;
+
+/**
+ * `active` is false while the view that shows this board is hidden (the workspace's Tasks tab
+ * after the operator moved to another tab): it loads once and then asks for nothing until it is
+ * shown again. A page the browser hides asks for nothing either.
+ */
+export function useKanban({ active = true }: { active?: boolean } = {}) {
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -129,11 +138,31 @@ export function useKanban() {
     return () => abortRef.current?.abort();
   }, [filters, fetchTasks]);
 
-  /* Auto-refresh every 5s so board stays current (silent — no loading flash) */
+  /* Auto-refresh every 5s while the board is in view, so it stays current (silent, no loading flash) */
   useEffect(() => {
-    const id = setInterval(() => fetchTasks(undefined, { silent: true }), 5_000);
-    return () => clearInterval(id);
-  }, [fetchTasks]);
+    if (!active) return;
+    const poll = () => {
+      if (document.visibilityState === 'hidden') return;
+      void fetchTasks(undefined, { silent: true });
+    };
+    const id = setInterval(poll, POLL_MS);
+    // Coming back to a hidden page shows the current board at once, not after the next tick
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') poll();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [active, fetchTasks]);
+
+  /* Shown again after being hidden: the tasks are as old as the time away, so refresh now */
+  const wasActiveRef = useRef(active);
+  useEffect(() => {
+    if (active && !wasActiveRef.current) void fetchTasks(undefined, { silent: true });
+    wasActiveRef.current = active;
+  }, [active, fetchTasks]);
 
   /* ── Mutations ── */
   const createTask = useCallback(async (payload: CreateTaskPayload): Promise<KanbanTask> => {

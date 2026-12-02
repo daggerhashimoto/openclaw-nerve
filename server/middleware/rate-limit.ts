@@ -1,7 +1,7 @@
 /**
  * Simple in-memory rate limiter middleware for Hono.
  *
- * Uses a sliding-window approach keyed by `clientIP:path`. Includes automatic
+ * Uses a sliding-window approach keyed by `clientIP:method:path`. Includes automatic
  * periodic cleanup, a hard cap on store size to prevent memory amplification
  * from spoofed IPs, and configurable trusted-proxy support for `X-Forwarded-For`.
  *
@@ -108,7 +108,8 @@ export function rateLimit(config: RateLimitConfig): MiddlewareHandler {
 
     const clientId = getClientId(c);
     const path = c.req.path;
-    const key = `${clientId}:${path}`;
+    // The method is part of the key so a poll on a path can't use up the budget of a write on it
+    const key = `${clientId}:${c.req.method}:${path}`;
     const now = Date.now();
     const cutoff = now - windowMs;
 

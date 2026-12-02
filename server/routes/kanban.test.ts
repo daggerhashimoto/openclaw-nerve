@@ -81,11 +81,16 @@ afterEach(async () => {
   }
 });
 
-async function buildApp(options: { invokeGatewayToolMock?: GatewayToolMock; gatewayRpcMock?: GatewayRpcMock; executionMode?: 'primary' | 'fallback' } = {}): Promise<Hono> {
-  // Mock rate-limit to be a no-op for tests
-  vi.doMock('../middleware/rate-limit.js', () => ({
-    rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
-  }));
+async function buildApp(options: { invokeGatewayToolMock?: GatewayToolMock; gatewayRpcMock?: GatewayRpcMock; executionMode?: 'primary' | 'fallback'; realRateLimit?: boolean } = {}): Promise<Hono> {
+  // Mock rate-limit to be a no-op for tests, unless a test needs the real limits
+  if (options.realRateLimit) {
+    vi.doUnmock('../middleware/rate-limit.js');
+  } else {
+    vi.doMock('../middleware/rate-limit.js', () => ({
+      rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
+      rateLimitPolling: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
+    }));
+  }
 
   process.env.NERVE_KANBAN_EXECUTION_MODE = options.executionMode ?? 'primary';
 
@@ -168,6 +173,32 @@ async function overwriteStoredTaskAssignee(taskId: string, assignee?: string | n
 
   await fs.promises.writeFile(storePath, `${JSON.stringify(raw, null, 2)}\n`);
 }
+
+// ── Rate limits ──────────────────────────────────────────────────────
+
+describe('kanban rate limits', () => {
+  it('lets the board and Attention poll the lists without using up task creation', async () => {
+    const app = await buildApp({ realRateLimit: true });
+
+    // More than the 60 a minute that writes get: a few tabs polling a large board
+    for (let i = 0; i < 100; i += 1) {
+      expect((await app.request('/api/kanban/tasks?limit=200')).status).toBe(200);
+      expect((await app.request('/api/kanban/proposals?status=pending')).status).toBe(200);
+    }
+
+    const created = await app.request('/api/kanban/tasks', json({ title: 'After the polls', createdBy: 'operator' }));
+    expect(created.status).toBe(201);
+  });
+
+  it('still limits the task list at 150 a minute', async () => {
+    const app = await buildApp({ realRateLimit: true });
+
+    for (let i = 0; i < 150; i += 1) {
+      expect((await app.request('/api/kanban/tasks')).status).toBe(200);
+    }
+    expect((await app.request('/api/kanban/tasks')).status).toBe(429);
+  });
+});
 
 // ── GET /api/kanban/tasks ────────────────────────────────────────────
 

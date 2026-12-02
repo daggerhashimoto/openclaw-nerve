@@ -1,10 +1,15 @@
 /**
  * How fast a writing agent's token count grows, as a level from 0 to 1 for the live pane's pill.
  *
- * Nerve has no per-token event, only the session's running token total, which changes when the
- * gateway reports it. The level is read from the growth between two reports and held, then eased
- * down while the count stands still. Pure and cheap: the pane writes one CSS variable per report.
+ * Nerve has no per-token event, and the gateway moves a session's token total only when a turn ends.
+ * While an agent writes, the count is the session's total plus the tokens its chat text has added,
+ * which the session context estimates and reports about twice a second. The level is read from the
+ * growth between two reports and held, then eased down while the count stands still. Pure and cheap:
+ * the pane writes one CSS variable per report.
  */
+
+/** About four characters of prose to a token: how the text of a stream stands in for its token count. */
+export const CHARS_PER_TOKEN = 4;
 
 /**
  * A pill never narrows past this: a quiet stream still reads as a 10x6 pill, clearly apart from the

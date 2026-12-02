@@ -179,6 +179,23 @@ describe('MorphPane token rate', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('lifts the pill for a stream reported twice a second, 30 tokens at a time (60 a second)', () => {
+    vi.useFakeTimers();
+    const { container, rerender } = render(pane({ activity: 'streaming', tokens: 1000 }));
+    expect(rate(container)).toBe('');
+
+    let tokens = 1000;
+    for (let report = 0; report < 4; report += 1) {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      tokens += 30;
+      rerender(pane({ activity: 'streaming', tokens }));
+    }
+
+    expect(Number(rate(container))).toBeGreaterThan(0.85);
+  });
+
   it('lets go of the rate when the agent stops writing', () => {
     vi.useFakeTimers();
     const { container, rerender } = render(pane({ activity: 'streaming', tokens: 1000 }));

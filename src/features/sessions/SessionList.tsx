@@ -31,6 +31,8 @@ interface SessionListProps {
   currentSession: string;
   busyState: Record<string, boolean>;
   agentStatus?: Record<string, GranularAgentState>;
+  /** Tokens each session has written in its current run, added to its total while it writes. */
+  streamedTokens?: Record<string, number>;
   unreadSessions?: Record<string, boolean>;
   /** Sessions whose agent waits on an ask_user answer. */
   awaitingSessions?: Record<string, boolean>;
@@ -118,7 +120,7 @@ function removeModeHint(mode: RemoveMode, workspace: AgentRemovalInfo | undefine
 }
 
 /** Sidebar list of agent sessions with tree structure and context menus. */
-export function SessionList({ sessions, currentSession, busyState, agentStatus, unreadSessions, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete, onRemoveAgent, getAgentRemovalInfo, onSpawn, onRename, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
+export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete, onRemoveAgent, getAgentRemovalInfo, onSpawn, onRename, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
   const [deleteTarget, setDeleteTarget] = useState<{ key: string; label: string; descendantCount: number; isRootAgent: boolean; error?: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<{ agentId: string; label: string; info?: AgentRemovalInfo; error?: string } | null>(null);
@@ -401,7 +403,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
           const isActive = sessionKey === currentSession;
           const currentTokens = node.session.totalTokens || 0;
           const prevTokens = prevTokensRef.current[sessionKey] || 0;
-          const displayTokens = Math.max(currentTokens, prevTokens);
+          const displayTokens = Math.max(currentTokens, prevTokens) + (streamedTokens?.[sessionKey] ?? 0);
           const isExpanded = expandedState[sessionKey] ?? !isCron;
           // A top-level agent leaves through agents.delete; every other row keeps its session Delete.
           const isRemovableAgent = isRootAgent && Boolean(onRemoveAgent);

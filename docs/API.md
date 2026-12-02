@@ -1679,6 +1679,44 @@ The paragraph at the top of the Attention view's Today digest: two or three plai
 
 ---
 
+### `GET /api/attention/seen`
+
+The Attention board items the operator marked seen, kept by Nerve beside the Later list so a failure marked seen on the phone also leaves Failing at the desk. The board reads the list when it opens, every two minutes while it is on screen and the page is visible, and on Refresh, and joins it to the keys its own browser holds. Keys are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/seen.json`, the newest 500.
+
+**Response:**
+
+```json
+{ "seen": ["tasks:f1:task-failed:1795856335163", "crons:c1:cron-failed:2026-11-28T09:00:00.000Z"] }
+```
+
+`seen` lists board item keys, oldest first. A failure's key names its run, so a job failing again is a new item and does not arrive already seen.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `POST /api/attention/seen`
+
+Marks board items seen. A key marked again becomes the newest, so nothing is listed twice, and once more than 500 are kept the oldest go first. Nothing un-sees a key.
+
+**Request body:**
+
+```json
+{ "keys": ["tasks:f1:task-failed:1795856335163"] }
+```
+
+One to 500 keys of at most 1024 characters each; anything else answers 400.
+
+**Response:**
+
+```json
+{ "ok": true }
+```
+
+**Rate limit:** General (60/min)
+
+---
+
 ## Channels
 
 ### `GET /api/channels`

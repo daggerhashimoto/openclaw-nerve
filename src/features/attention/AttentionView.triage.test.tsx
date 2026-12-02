@@ -140,9 +140,9 @@ const announcer = () => screen.getByTestId('attention-announcer');
 const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
 
 function urls() {
-  // Reads the board makes on its own (cron runs, summaries, the Later list) are not actions.
+  // Reads the board makes on its own (cron runs, summaries, the Later and seen lists) are not actions.
   return fetchMock.mock.calls
-    .filter(([url, init]) => !url.endsWith('/runs') && url !== '/api/attention/summaries' && !(url === '/api/attention/later' && !init?.method))
+    .filter(([url, init]) => !url.endsWith('/runs') && url !== '/api/attention/summaries' && !(['/api/attention/later', '/api/attention/seen'].includes(url) && !init?.method))
     .map(([url]) => url);
 }
 

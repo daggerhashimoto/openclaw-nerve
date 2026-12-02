@@ -559,15 +559,17 @@ describe('AttentionView', () => {
     // Gone quiet is not a failure.
     expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull();
 
+    // The board reads the seen list on its own; only the abort is the Stop.
+    const urls = () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
     fireEvent.click(within(line).getByRole('button', { name: 'Stop' }));
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(urls()).not.toContain('/api/kanban/tasks/r1/abort');
     fireEvent.click(within(line).getByRole('button', { name: 'Confirm' }));
     // The line says what will happen and offers Undo until the window closes.
     expect(within(line).getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(urls()).not.toContain('/api/kanban/tasks/r1/abort');
     await pass();
     expect(value.refresh).toHaveBeenCalledTimes(1);
-    expect((fetchMock.mock.calls as unknown as [string][]).map(([url]) => url)).toContain('/api/kanban/tasks/r1/abort');
+    expect(urls()).toContain('/api/kanban/tasks/r1/abort');
     expect(onOpen).not.toHaveBeenCalled();
   });
 
@@ -1069,8 +1071,8 @@ describe('AttentionView', () => {
 
     function calls() {
       return fetchMock.mock.calls
-        // The Later list is read on its own; only a write to it is an action.
-        .filter(([url, init]) => !/\/api\/crons\/[^/]+\/runs$/.test(url) && url !== '/api/attention/summaries' && !(url === '/api/attention/later' && !init?.method))
+        // The Later and seen lists are read on their own; only a write to them is an action.
+        .filter(([url, init]) => !/\/api\/crons\/[^/]+\/runs$/.test(url) && url !== '/api/attention/summaries' && !(['/api/attention/later', '/api/attention/seen'].includes(url) && !init?.method))
         .map(([url, init]) => ({
           url,
           method: init?.method,
@@ -1148,7 +1150,9 @@ describe('AttentionView', () => {
     });
 
     it('a failed send brings the item back with the server error and the buttons enabled', async () => {
-      fetchMock.mockImplementationOnce(async () => respond(400, { error: 'invalid_transition', details: 'Task is not in review' }));
+      fetchMock.mockImplementation(async (url: string) => (
+        url.endsWith('/approve') ? respond(400, { error: 'invalid_transition', details: 'Task is not in review' }) : respond(200, { ok: true })
+      ));
       const value = setSources({ tasks: [task()] });
       renderView();
 

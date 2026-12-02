@@ -1,6 +1,7 @@
 /**
  * Slice 3 on the board: Later (stored on the server, through the undo window, the Later group,
- * the heading and the facade), folded same-kind requests with Approve all, the phone swipe,
+ * the heading and the facade), Mark seen (stored on the server beside it), folded same-kind
+ * requests with Approve all, the phone swipe,
  * Since you looked as one line, the phone's first screen, and the working day's 04:00 start.
  * Today is a stub that hands the desk board a day paragraph.
  */
@@ -56,6 +57,8 @@ const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
 
 /** The server's Later list, as the fake route keeps it. */
 let parked: LaterEntry[] = [];
+/** The server's seen keys, as the fake route keeps them (oldest first). */
+let seenOnServer: string[] = [];
 /** Urls the fake server answers with 409. */
 let failing = new Set<string>();
 let activityStarts: number[] = [];
@@ -74,6 +77,12 @@ function fakeServer(url: string, init?: RequestInit): Response {
     const key = decodeURIComponent(url.slice('/api/attention/later?key='.length));
     parked = parked.filter((entry) => entry.key !== key);
     return json({ ok: true, removed: true });
+  }
+  if (url === '/api/attention/seen' && !init?.method) return json({ seen: seenOnServer });
+  if (url === '/api/attention/seen' && init?.method === 'POST') {
+    const { keys } = JSON.parse(String(init.body)) as { keys: string[] };
+    seenOnServer = [...seenOnServer.filter((key) => !keys.includes(key)), ...keys];
+    return json({ ok: true });
   }
   if (url.startsWith('/api/attention/activity')) {
     activityStarts.push(Number(new URL(url, 'http://x').searchParams.get('start')));
@@ -190,6 +199,7 @@ beforeEach(() => {
   localStorage.clear();
   setAttentionSegment('now');
   parked = [];
+  seenOnServer = [];
   failing = new Set();
   activityStarts = [];
   rpcMock.mockReset();
@@ -348,6 +358,98 @@ describe('Later', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /^In 1 hour/ }));
     expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Later until 12:22');
     expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Later until 12:22: ‘Rotate the API keys’.');
+  });
+});
+
+describe('Mark seen', () => {
+  const FAILED_KEY = `tasks:f1:task-failed:${NOW - 3 * HOUR}`;
+  const SEEN_URL = '/api/attention/seen';
+  const seenReads = () => fetchMock.mock.calls.filter(([url, init]) => url === SEEN_URL && !init?.method);
+
+  it('a failure marked seen on another device leaves Failing here, when the board next reads the list', async () => {
+    setSessions([FORGE, KIM]);
+    settledChats();
+    setSources({ tasks: [failedTask()] });
+    await renderView();
+    expect(heading()).toHaveAccessibleName('1 failing');
+
+    // Marked on the phone while this page stayed open: the list is read again every two minutes.
+    seenOnServer = [FAILED_KEY];
+    await pass(2 * MINUTE);
+    expect(heading()).not.toHaveAccessibleName(/failing/);
+    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('nerve:attention:seen') ?? '[]')).toEqual([FAILED_KEY]);
+  });
+
+  it('is read again on Refresh', async () => {
+    setSources({ tasks: [failedTask()] });
+    await renderView();
+    expect(seenReads()).toHaveLength(1);
+    seenOnServer = [FAILED_KEY];
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await pass(0);
+    expect(seenReads()).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+  });
+
+  it('Mark seen leaves Failing at once and tells the server', async () => {
+    setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rebuild the cache' })] });
+    await renderView();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark Rebuild the index seen' }));
+    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+    await pass(0);
+    expect(posts()).toEqual([{ url: SEEN_URL, method: 'POST', body: { keys: [FAILED_KEY] } }]);
+    expect(seenOnServer).toEqual([FAILED_KEY]);
+  });
+
+  it('Mark all seen is one request with every key', async () => {
+    setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rebuild the cache' })] });
+    await renderView();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all seen' }));
+    await pass(0);
+    expect(posts()).toEqual([{ url: SEEN_URL, method: 'POST', body: { keys: [FAILED_KEY, `tasks:f2:task-failed:${NOW - 3 * HOUR}`] } }]);
+  });
+
+  it('keys marked in this browser before the server kept any are sent up, and what other devices marked joins them', async () => {
+    localStorage.setItem('nerve:attention:seen', JSON.stringify(['tasks:old:task-failed:1']));
+    seenOnServer = ['tasks:phone:task-failed:2'];
+    setSources({ tasks: [failedTask()] });
+    await renderView();
+    expect(posts()).toEqual([{ url: SEEN_URL, method: 'POST', body: { keys: ['tasks:old:task-failed:1'] } }]);
+    expect(seenOnServer).toEqual(['tasks:phone:task-failed:2', 'tasks:old:task-failed:1']);
+    expect(JSON.parse(localStorage.getItem('nerve:attention:seen') ?? '[]')).toEqual(['tasks:old:task-failed:1', 'tasks:phone:task-failed:2']);
+    // Both are known now: the next read sends nothing.
+    await pass(2 * MINUTE);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it('does not send back a key a full server list has dropped, which would push newer marks out', async () => {
+    const full = Array.from({ length: 500 }, (_, index) => `tasks:k${index}:task-failed:1`);
+    localStorage.setItem('nerve:attention:seen', JSON.stringify(['tasks:aged:task-failed:1']));
+    seenOnServer = full;
+    setSources({ tasks: [failedTask()] });
+    await renderView();
+    await pass(2 * MINUTE);
+    expect(posts()).toEqual([]);
+    expect(seenOnServer).toEqual(full);
+  });
+
+  it('a reload keeps a failure seen while the list is still being read', async () => {
+    localStorage.setItem('nerve:attention:seen', JSON.stringify([FAILED_KEY]));
+    fetchMock.mockImplementation(async (url, init) => (url === SEEN_URL && !init?.method ? new Promise<Response>(() => {}) : fakeServer(url, init)));
+    setSources({ tasks: [failedTask()] });
+    await renderView();
+    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+    expect(heading()).not.toHaveAccessibleName(/failing/);
+  });
+
+  it('a list that cannot be read leaves this browser\'s own marks', async () => {
+    localStorage.setItem('nerve:attention:seen', JSON.stringify([FAILED_KEY]));
+    fetchMock.mockImplementation(async (url, init) => (url === SEEN_URL && !init?.method ? json({ error: 'down' }, 500) : fakeServer(url, init)));
+    setSources({ tasks: [failedTask()] });
+    await renderView();
+    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+    expect(posts()).toEqual([]);
   });
 });
 

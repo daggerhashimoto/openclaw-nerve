@@ -967,10 +967,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     setAttachmentError(null);
   }, []);
 
-  const clearStagedAttachments = useCallback(() => {
+  // Only what a send carried leaves the composer; a file staged while it was going out stays.
+  const clearSentAttachments = useCallback((sentIds: ReadonlySet<string>) => {
     setStagedAttachments((prev) => {
-      prev.forEach((item) => revokeAttachmentPreview(item.previewUrl));
-      return [];
+      prev.forEach((item) => {
+        if (sentIds.has(item.id)) revokeAttachmentPreview(item.previewUrl);
+      });
+      return prev.filter((item) => !sentIds.has(item.id));
     });
   }, []);
 
@@ -1145,6 +1148,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
     sendInFlightRef.current = true;
     setIsPreparingInline(true);
+    const sentIds = new Set(stagedAttachments.map((item) => item.id));
     try {
       const descriptors: UploadAttachmentDescriptor[] = [];
       const gatewayFiles: GatewayUploadFile[] = [];
@@ -1213,14 +1217,17 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       // composer the operator has taken to another room is not given the first room's draft.
       if (sent && sent.ok === false && currentSessionRef.current === sendRoom) {
         if (input) {
-          input.value = text ?? '';
+          // What the operator typed while the send was out stays, after the message that came back
+          const typed = input.value.trim() ? input.value : '';
+          input.value = [text, typed].filter(Boolean).join('\n\n');
+          input.setSelectionRange(input.value.length, input.value.length);
           setDraftText(input.value);
           resizeInput();
         }
         setAttachmentError(`The Gateway did not take this message: ${sent.error}`);
         return;
       }
-      clearStagedAttachments();
+      clearSentAttachments(sentIds);
       setAttachmentError(null);
       clearVoiceError();
     } catch (err) {
@@ -1243,7 +1250,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     online,
     buildFileReferenceDescriptor,
     onSend,
-    clearStagedAttachments,
+    clearSentAttachments,
     clearVoiceError,
     resizeInput,
   ]);

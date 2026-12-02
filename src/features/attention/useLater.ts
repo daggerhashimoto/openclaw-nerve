@@ -2,7 +2,7 @@
  * The board's Later list, read from the server when the view shows, every two minutes while it
  * is on screen and the page is visible, and again on Refresh. Parking goes through the board's
  * deferred sends (Undo first); once a park lands its entry is added here at once. Bring back
- * removes the entry at once and tells the server; if that fails the list is read again.
+ * wakes the entry at once and tells the server; if that fails the list is read again.
  *
  * Until the first answer the last list this browser saw stands in, so a reload does not flash
  * parked items back into their lanes. When the list cannot be read nothing counts as parked, so
@@ -97,10 +97,10 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
 
   const bringBack = useCallback((key: string) => {
     setEntries((prev) => {
-      if (!prev.has(key)) return prev;
-      const next = new Map(prev);
-      next.delete(key);
-      return next;
+      const entry = prev.get(key);
+      if (!entry) return prev;
+      // It wakes now, as the server keeps it: a woken entry still lets an old question come back.
+      return new Map(prev).set(key, { key, wake: 'time', until: Date.now(), parkedAt: entry.parkedAt });
     });
     deleteLater(key).catch(() => reload());
   }, [reload]);

@@ -36,7 +36,8 @@
  *
  * Items the operator parked with Later, kept here so a Later set on the phone also holds at the
  * desk. A time entry needs `until` in the future; a change entry may carry `stamp`, the item's
- * newest activity when it was parked. Entries expire on their own.
+ * newest activity when it was parked. DELETE brings an item back: its entry wakes now. A woken
+ * entry is still listed for three days, then entries expire on their own.
  * See {@link createAttentionLater}.
  * @module
  */

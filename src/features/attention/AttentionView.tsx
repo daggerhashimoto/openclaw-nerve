@@ -366,11 +366,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [sessions]);
 
   // Summaries, and the ask judged with each, for every chat an agent's question can come from
-  // (the board's waiting signal, three days back), every chat active today (Today's rows) and the
-  // items shown open on Now, in one request.
+  // (the board's waiting signal, three days back or parked with Later), every chat active today
+  // (Today's rows) and the items shown open on Now, in one request.
   const replyStore = useInlineReplies();
   const chatKeys = useMemo(() => chatKeysToday(sessions, now), [sessions, now]);
-  const askKeys = useMemo(() => askChatKeys(sessions, now), [sessions, now]);
+  const askKeys = useMemo(() => askChatKeys(sessions, now, laterList.entries), [sessions, now, laterList.entries]);
   const [itemSummaryId, setItemSummaryId] = useState('');
   const summaryKeys = useMemo(() => {
     const items = itemSummaryId ? itemSummaryId.split('\n').map((entry) => entry.slice(0, entry.lastIndexOf('@'))) : [];

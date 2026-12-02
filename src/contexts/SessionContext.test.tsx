@@ -2101,6 +2101,28 @@ describe('SessionContext', () => {
     expect(rpcAfterReconnect).not.toHaveBeenCalledWith('sessions.list', expect.anything());
   });
 
+  it('reads the session list once for a turn end, whose lifecycle end and chat final land together, and once more later', async () => {
+    render(
+      <SessionProvider>
+        <SessionStatusProbe />
+      </SessionProvider>,
+    );
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 });
+    });
+    vi.useFakeTimers();
+    const listReads = () => rpcMock.mock.calls.filter(([method, params]) => method === 'sessions.list' && params?.limit === 1000).length;
+    const before = listReads();
+
+    await act(async () => {
+      subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: 'agent:designer:main', runId: 'run-1', stream: 'lifecycle', data: { phase: 'end' } } });
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:designer:main', runId: 'run-1', state: 'final' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+
+    expect(listReads() - before).toBe(2);
+  });
+
   it('uses the latest refresh callback for missing-session fallback refreshes after gateway changes', async () => {
     const rpcBeforeReconnect = vi.fn(async (method: string) => {
       if (method === 'sessions.list') {

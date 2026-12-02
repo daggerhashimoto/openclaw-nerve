@@ -228,6 +228,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const terminalPingSeenRef = useRef<Map<string, number>>(new Map());
   const doneTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const delayedRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const turnEndRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const missingSessionRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   // Refreshes overlap (events, the poll, spawn and delete all start one). Each takes a number when it
@@ -958,6 +959,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }, 1500);
   }, []);
 
+  // A turn's lifecycle end and its chat final land together, and agents often finish close together:
+  // one read for all of them a moment later, then the delayed one for token totals that come late.
+  const scheduleTurnEndRefresh = useCallback(() => {
+    if (turnEndRefreshTimeoutRef.current === null) {
+      turnEndRefreshTimeoutRef.current = setTimeout(() => {
+        turnEndRefreshTimeoutRef.current = null;
+        void refreshSessionsRef.current();
+      }, TURN_END_REFRESH_MS);
+    }
+    scheduleDelayedRefresh();
+  }, [scheduleDelayedRefresh]);
+
   // Subscribe to gateway events for granular status tracking + session state sync + agent log + event log
   useEffect(() => {
     const unsub = subscribe((msg: GatewayEvent) => {
@@ -1004,8 +1017,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
                 markSessionUnread(sk);
                 pingSession(sk, eventRunId(ap));
               }
-              refreshSessions();
-              scheduleDelayedRefresh();
+              scheduleTurnEndRefresh();
             } else if (phase === 'error') {
               setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
@@ -1050,9 +1062,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               markSessionUnread(sk);
               pingSession(sk, eventRunId(cp));
             }
-            refreshSessions();
-            // Delayed refresh to catch token counts that may not be available immediately.
-            scheduleDelayedRefresh();
+            scheduleTurnEndRefresh();
           } else if (state === 'error') {
             setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
             if (isTopLevelAgentSessionKey(sk)) {
@@ -1099,7 +1109,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [subscribe, addEvent, setGranularStatus, countStreamedText, markSessionUnread, pingSession, feedAgentLog, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleDelayedRefresh, heartbeatRuns]);
+  }, [subscribe, addEvent, setGranularStatus, countStreamedText, markSessionUnread, pingSession, feedAgentLog, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1116,6 +1126,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (missingSessionRefreshTimeoutRef.current) {
         clearTimeout(missingSessionRefreshTimeoutRef.current);
         missingSessionRefreshTimeoutRef.current = null;
+      }
+      if (turnEndRefreshTimeoutRef.current) {
+        clearTimeout(turnEndRefreshTimeoutRef.current);
+        turnEndRefreshTimeoutRef.current = null;
       }
     };
   }, []);
@@ -1465,6 +1479,9 @@ export function useSessionContext() {
   if (!ctx) throw new Error('useSessionContext must be used within SessionProvider');
   return ctx;
 }
+
+/** How long a turn end waits for its other end frame, and for other agents ending, before the list is read. */
+const TURN_END_REFRESH_MS = 250;
 
 /** How often a streaming session's text is reported as tokens. */
 const STREAM_REPORT_MS = 500;

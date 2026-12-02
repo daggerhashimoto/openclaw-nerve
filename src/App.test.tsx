@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { StrictMode, forwardRef, useImperativeHandle, type ReactNode } from 'react';
+import { StrictMode, forwardRef, useImperativeHandle, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import App from './App';
 import { useKeyboardShortcuts, type ShortcutConfig } from '@/hooks/useKeyboardShortcuts';
@@ -306,13 +306,19 @@ vi.mock('@/components/TopBar', () => ({
     onSettings,
     extraActions,
     onViewModeChange,
+    mobilePanelButtonsVisible,
+    sessionsPanel,
   }: {
     showKanbanView?: boolean;
     viewMode?: string;
     onSettings?: () => void;
     extraActions?: ReactNode;
     onViewModeChange?: (mode: 'attention' | 'chat' | 'kanban') => void;
+    mobilePanelButtonsVisible?: boolean;
+    sessionsPanel?: ReactNode | ((closePanel: () => void) => ReactNode);
   }) => {
+    // The compact Sessions dropdown, open from the start; its closePanel shuts it as the real bar's does
+    const [sessionsOpen, setSessionsOpen] = useState(true);
     topBarRenderSnapshots.push({ showKanbanView, viewMode } as { showKanbanView?: boolean; viewMode?: string });
     return (
       <div>
@@ -322,6 +328,9 @@ vi.mock('@/components/TopBar', () => ({
         {extraActions}
         <button type="button" onClick={() => onViewModeChange?.('chat')}>Chat chip</button>
         <button type="button" onClick={() => onViewModeChange?.('attention')}>Attention chip</button>
+        {mobilePanelButtonsVisible && sessionsOpen && typeof sessionsPanel === 'function' && (
+          <div data-testid="topbar-sessions-panel">{sessionsPanel(() => setSessionsOpen(false))}</div>
+        )}
       </div>
     );
   },
@@ -1653,6 +1662,36 @@ describe('App Escape and a running reply', () => {
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     act(() => escapeShortcut()?.handler());
     expect(chatRun.handleAbort).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('App compact Sessions panel', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    sessionContext.setCurrentSession.mockReset();
+    dirtyStateByAgent.alpha = false;
+    dirtyStateByAgent.bravo = false;
+  });
+
+  it('closes the dropdown when a session is picked, and shows that session', async () => {
+    mockViewport(true);
+    render(<App />);
+    expect(screen.getByTestId('topbar-sessions-panel')).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Select Bravo' }));
+
+    expect(screen.queryByTestId('topbar-sessions-panel')).not.toBeInTheDocument();
+    await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main'));
+  });
+
+  it('keeps the sessions list in the right column on a wide layout, where nothing is a dropdown', async () => {
+    mockViewport(false);
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: 'Select Bravo' })).toBeInTheDocument();
+    expect(screen.queryByTestId('topbar-sessions-panel')).not.toBeInTheDocument();
   });
 });
 

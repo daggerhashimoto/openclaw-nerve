@@ -110,8 +110,11 @@ interface TopBarProps {
   logVisible: boolean;
   /** Show compact-layout panel launchers (Sessions/Workspace). */
   mobilePanelButtonsVisible?: boolean;
-  /** Renderable Sessions panel content (compact mode). */
-  sessionsPanel?: ReactNode;
+  /**
+   * Renderable Sessions panel content (compact mode). A function gets `closePanel`, so a pick
+   * can close the dropdown instead of leaving it over the chat.
+   */
+  sessionsPanel?: ReactNode | ((closePanel: () => void) => ReactNode);
   /** Renderable Workspace panel content (compact mode). */
   workspacePanel?: ReactNode;
   /** Current view mode (attention, chat or kanban). */
@@ -177,6 +180,8 @@ export function TopBar({
   const togglePanel = useCallback((panel: PanelId) => {
     setActivePanel((prev) => (prev === panel ? null : panel));
   }, []);
+
+  const closePanel = useCallback(() => setActivePanel(null), []);
 
   // Open (never toggle closed) the panel a request names, once per nonce
   useEffect(() => {
@@ -487,7 +492,8 @@ export function TopBar({
             {visiblePanel === "usage" && (
               <TokenUsage data={tokenData} range={tokenRange} onRangeChange={onTokenRangeChange} />
             )}
-            {visiblePanel === "sessions" && sessionsPanel}
+            {visiblePanel === "sessions" &&
+              (typeof sessionsPanel === "function" ? sessionsPanel(closePanel) : sessionsPanel)}
             {visiblePanel === "workspace" && workspacePanel}
           </Suspense>
         </div>

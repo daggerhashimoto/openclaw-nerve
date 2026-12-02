@@ -1,12 +1,11 @@
 /** Tests for loadHistory: filtering, splitting, grouping, and tagging. */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
   filterMessage,
   splitToolCallMessage,
   groupToolMessages,
   tagIntermediateMessages,
   processChatMessages,
-  loadChatHistory,
   latestHeartbeatAt,
   stripHeartbeatToolCalls,
   transcriptRowId,
@@ -1159,58 +1158,18 @@ describe('processChatMessages', () => {
   });
 });
 
-describe('loadChatHistory', () => {
-  it('loads and processes messages via RPC', async () => {
-    const rpc = vi.fn().mockResolvedValue({
-      messages: [
-        { role: 'user', content: 'Hello' },
-        { role: 'assistant', content: 'Hi!' },
-      ],
-    });
-
-    const result = await loadChatHistory({ rpc, sessionKey: 'sk-1' });
-    expect(rpc).toHaveBeenCalledWith('chat.history', { sessionKey: 'sk-1', limit: 100 });
-    expect(result.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('handles empty response', async () => {
-    const rpc = vi.fn().mockResolvedValue({ messages: [] });
-    const result = await loadChatHistory({ rpc, sessionKey: 'sk-1' });
-    expect(result).toHaveLength(0);
-  });
-
-  it('handles null response', async () => {
-    const rpc = vi.fn().mockResolvedValue(null);
-    const result = await loadChatHistory({ rpc, sessionKey: 'sk-1' });
-    expect(result).toHaveLength(0);
-  });
-
-  it('respects custom limit', async () => {
-    const rpc = vi.fn().mockResolvedValue({ messages: [] });
-    await loadChatHistory({ rpc, sessionKey: 'sk', limit: 50 });
-    expect(rpc).toHaveBeenCalledWith('chat.history', { sessionKey: 'sk', limit: 50 });
-  });
-
-  it('propagates RPC errors', async () => {
-    const rpc = vi.fn().mockRejectedValue(new Error('network error'));
-    await expect(loadChatHistory({ rpc, sessionKey: 'sk' })).rejects.toThrow('network error');
-  });
-
-  it('hydrates omitted transcript images through the session media route', async () => {
-    const rpc = vi.fn().mockResolvedValue({
-      messages: [
-        {
-          role: 'assistant',
-          timestamp: 1775131617235,
-          content: [
-            { type: 'text', text: 'generated image' },
-            { type: 'image', omitted: true, mimeType: 'image/png' },
-          ],
-        },
-      ],
-    });
-
-    const result = await loadChatHistory({ rpc, sessionKey: 'agent:main:main' });
+describe('images the gateway left out of a read', () => {
+  it('hydrates omitted transcript images through the session media route', () => {
+    const result = processChatMessages([
+      {
+        role: 'assistant',
+        timestamp: 1775131617235,
+        content: [
+          { type: 'text', text: 'generated image' },
+          { type: 'image', omitted: true, mimeType: 'image/png' },
+        ],
+      },
+    ], { sessionKey: 'agent:main:main' });
 
     expect(result).toHaveLength(1);
     expect(result[0].extractedImages).toEqual([
@@ -1221,60 +1180,18 @@ describe('loadChatHistory', () => {
     ]);
   });
 
-  it('reports the newest heartbeat timestamp to the caller', async () => {
-    const older = Date.parse('2026-11-24T19:05:00Z');
-    const newer = Date.parse('2026-11-24T19:35:00Z');
-    const rpc = vi.fn().mockResolvedValue({
-      messages: [
-        {
-          role: 'assistant',
-          timestamp: older,
-          content: [{ type: 'toolCall', id: 'hb-old', name: 'heartbeat_respond', arguments: {} }],
-        },
-        {
-          role: 'assistant',
-          timestamp: newer,
-          content: [{ type: 'toolCall', id: 'hb-new', name: 'heartbeat_respond', arguments: {} }],
-        },
-      ],
-    });
-    const onLatestHeartbeat = vi.fn();
-
-    await loadChatHistory({ rpc, sessionKey: 'sk', onLatestHeartbeat });
-
-    expect(onLatestHeartbeat).toHaveBeenCalledWith(newer);
-  });
-
-  it('reports no heartbeat for a window without any', async () => {
-    const rpc = vi.fn().mockResolvedValue({
-      messages: [
-        { role: 'user', content: 'Hello' },
-        { role: 'assistant', content: 'Hi!' },
-      ],
-    });
-    const onLatestHeartbeat = vi.fn();
-
-    await loadChatHistory({ rpc, sessionKey: 'sk', onLatestHeartbeat });
-
-    expect(onLatestHeartbeat).toHaveBeenCalledWith(null);
-  });
-
-  it('passes the artifact id current OpenClaw puts on an omitted image to the session media route', async () => {
+  it('passes the artifact id current OpenClaw puts on an omitted image to the session media route', () => {
     const artifactId = 'artifact_transcript_image_eyJzb3VyY2UiOiJzcWxpdGUifQ';
-    const rpc = vi.fn().mockResolvedValue({
-      messages: [
-        {
-          role: 'user',
-          timestamp: 1775131617235,
-          content: [
-            { type: 'text', text: 'look at this' },
-            { type: 'image', omitted: true, bytes: 8, mimeType: 'image/jpeg', artifactId },
-          ],
-        },
-      ],
-    });
-
-    const result = await loadChatHistory({ rpc, sessionKey: 'agent:main:main' });
+    const result = processChatMessages([
+      {
+        role: 'user',
+        timestamp: 1775131617235,
+        content: [
+          { type: 'text', text: 'look at this' },
+          { type: 'image', omitted: true, bytes: 8, mimeType: 'image/jpeg', artifactId },
+        ],
+      },
+    ], { sessionKey: 'agent:main:main' });
 
     expect(result[0].extractedImages).toEqual([
       {

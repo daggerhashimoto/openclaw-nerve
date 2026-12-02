@@ -1,5 +1,4 @@
 export {
-  loadChatHistory,
   processChatMessages,
   filterMessage,
   detectSystemNotification,

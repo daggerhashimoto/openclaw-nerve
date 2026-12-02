@@ -246,7 +246,7 @@ the worker is built with `injectManifest`.
 | `server/lib/push/call-notifier.ts` | Rings subscribed PWAs for agent calls and closes the notification when the call ends |
 | `server/routes/push.ts` | `/api/push/*` routes, behind the normal `/api` auth |
 | `src/sw/push.ts` | Worker: show, click, re-subscribe |
-| `src/push/` | Client: Settings row, subscribe flow, `subscribeToPushActions`, shared contract |
+| `src/push/` | Client: Settings row, subscribe flow, shared contract |
 
 Routes (all require a session when `NERVE_AUTH=true`; see [API](./API.md#web-push)):
 `GET /api/push/public-key`, `POST /api/push/subscribe`,
@@ -353,16 +353,7 @@ carries the clicked action id (`default` for the body).
 }
 ```
 
-The generic app seam is in `src/push/actions.ts`:
-
-- `subscribeToPushActions(handler)` receives the message for an open window.
-- `readCallIntentFromLocation()` / `parseCallIntent(search)` reads `?call=&action=`
-  on a cold start; an unknown or missing `action` means "just open", never an
-  implicit Answer.
-- `clearCallIntentFromLocation()` removes the parameters once the app has
-  taken the intent, so a reload cannot answer twice.
-
-The incoming-call UI wires the same two routes in
+The incoming-call UI wires both routes in
 `src/features/calls/useIncomingCalls.ts`: `takeCallDeepLink()` on load and
 `subscribeToCallActionMessages()` for the worker message. Its parser accepts
 both `nerve:push-action` (what `src/sw/push.ts` posts) and the older

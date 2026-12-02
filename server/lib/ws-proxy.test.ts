@@ -263,7 +263,7 @@ describe('ws-proxy', () => {
   });
 
   describe('message relaying', () => {
-    it('forwards restricted session mutations for control-ui clients instead of intercepting them', async () => {
+    it.each(['openclaw-control-ui', 'nerve-ui'])('forwards a session mutation to the gateway as the client sent it (client id %s)', async (clientId) => {
       const ws = new WebSocket(
         `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`,
       );
@@ -275,7 +275,7 @@ describe('ws-proxy', () => {
         type: 'req',
         method: 'connect',
         id: 'c-control-1',
-        params: { auth: { token: 'test-token' }, client: { id: 'openclaw-control-ui', mode: 'webchat' } },
+        params: { auth: { token: 'test-token' }, client: { id: clientId, mode: 'webchat' } },
       }));
 
       await new Promise<void>((resolve, reject) => {

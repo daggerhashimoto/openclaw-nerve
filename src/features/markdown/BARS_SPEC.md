@@ -52,20 +52,21 @@ Escape.
 | `items[].label` | yes | A non-empty string of at most 80 characters. |
 | `items[].value` | yes | A finite number of at least 0. A string such as `"3.5"` is invalid. |
 | `items[].color` | no | `#RGB`, `#RRGGBB`, or a token: `accent` (the theme's warm highlight), `chart-1` to `chart-5` (the chart palette), `muted` (the neutral default). Anything else is ignored and the bar keeps the default fill. |
-| `title` | no | A caption above the list, up to 140 characters. It names the figure for screen readers. |
-| `unit` | no | A suffix after each value, up to 16 characters. A space is added before it, except before `%` and degree signs. |
+| `title` | no | A caption above the list, up to 140 characters (longer is cut). It names the figure for screen readers. |
+| `unit` | no | A suffix after each value, up to 16 characters (longer is cut). A space is added before it, except before `%` and degree signs. |
 | `decimals` | no | Decimal places for every value, 0 to 4 (larger numbers are capped). Defaults to the most decimals any value is written with, capped at 4, so `3.8` beside `3.65` shows `3.80`. |
 | `max` | no | The value a full track stands for, greater than 0. Defaults to the largest value. A value above it fills the track. |
 | `sort` | no | `desc`, `asc` or `none` (the default, which keeps the order written). Equal values keep the order written. |
-| `note` | no | A muted line under the list, up to 400 characters. |
+| `note` | no | A muted line under the list, up to 400 characters (longer is cut). |
 | `sources` | no | Up to 8 entries of `{ "title": "...", "url": "..." }`. |
 | `sources[].url` | yes | An `http` or `https` URL. An entry with any other URL (or none) is dropped, and the chip is omitted when none are left. |
 | `sources[].title` | no | Up to 80 characters; defaults to the URL's host. |
 
 Unknown fields are ignored. Everything that is cosmetic (colour, source URL) is
-dropped quietly when invalid; everything that decides what the list says
-(`items`, labels, values, `sort`, `max`, `decimals`, the types of the other
-fields and their lengths) makes the whole block invalid.
+dropped quietly when invalid, and a `title`, `unit`, `note` or source title over
+its limit is cut to it; everything that decides what the list says (`items`,
+labels, values, `sort`, `max`, `decimals`, the types of the other fields)
+makes the whole block invalid.
 
 ## Safety
 

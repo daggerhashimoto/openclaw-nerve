@@ -72,6 +72,10 @@ export default function LightweightChart({ chart }: { chart: ChartData }) {
         borderColor: colors.rule,
         tickMarkFormatter: (time: number) => labels[time as number] ?? '',
       },
+      // Points sit at their index, so the crosshair label would otherwise read the index as a 1970 date.
+      localization: {
+        timeFormatter: (time: number) => labels[time] ?? '',
+      },
       autoSize: true,
       height: 320,
     });

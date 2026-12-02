@@ -562,7 +562,7 @@ A file that fails for another reason is named in the message too, as `"<name>" w
 - **Assigned tasks** create a child session under the assignee's root through gateway RPC (`sessions.create`, then `sessions.send`). If that root does not exist, the run fails with `Parent agent session not found: <session key>`.
 - **Unassigned or `operator` tasks** use the gateway's `sessions_spawn` HTTP tool, which must be in `gateway.tools.allow`. On macOS this path is disabled and the run fails with `Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).`
 
-Runs that never finish end with `Run timed out (polling limit reached)`. A run that was still going when Nerve restarted is picked up again at start-up, so a restart does not leave the task in `in-progress`. If the agent finished while Nerve was down, the task moves to `review` with the reply. If it is still going, the 60 minutes count from when the run started.
+Runs that never finish end with `Run timed out (polling limit reached)`. A run that was still going when Nerve restarted is picked up again at start-up, so a restart does not leave the task in `in-progress`. If the agent finished while Nerve was down, the task moves to `review` with its final reply, also when the session has since left the session list. If the history does not end with a final reply, the run keeps being polled until it is 60 minutes old, counted from when the run started. If the gateway cannot give the history at all, the run is polled for 60 minutes after Nerve started. It then fails with the timeout above.
 
 **Fix:**
 

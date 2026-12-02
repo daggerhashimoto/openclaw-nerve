@@ -1768,6 +1768,30 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
 
   const reply = (text: string) => [{ role: 'assistant', content: text }];
 
+  // The last messages of a child, as the gateway writes them. A Claude CLI agent's final reply (what a
+  // 2026.11.12 gateway holds for a finished subagent) carries only `stopReason: 'stop'`. An agent the gateway
+  // runs itself also has `__openclaw.runTerminal` on it. A message that ends in a tool call says `tool_use`
+  // (Claude CLI) or `toolUse`: that is the middle of a run, not its end.
+  type History = (body: string) => Array<Record<string, unknown>>;
+  const textBlock = (body: string) => ({ type: 'text', text: body });
+  const cliFinalReply: History = (body) => [
+    { role: 'assistant', content: [textBlock(body)], stopReason: 'stop', __openclaw: { runId: 'run-1' } },
+  ];
+  const embeddedFinalReply: History = (body) => [
+    { role: 'assistant', content: [textBlock(body)], stopReason: 'stop', __openclaw: { runId: 'run-1', runTerminal: true } },
+  ];
+  const markedFinalReply: History = (body) => [
+    { role: 'assistant', content: [textBlock(body)], __openclaw: { runId: 'run-1', runTerminal: true } },
+  ];
+  const cliNarration: History = (body) => [
+    { role: 'assistant', content: [textBlock(body), { type: 'toolcall', id: 'c1', name: 'exec', arguments: {} }], stopReason: 'tool_use' },
+  ];
+  const embeddedNarration: History = (body) => [
+    { role: 'assistant', content: [textBlock(body), { type: 'toolCall', id: 'c1', name: 'exec', arguments: {} }], stopReason: 'toolUse', __openclaw: { runId: 'run-1' } },
+  ];
+  const answeredByUser: History = (body) => [...cliFinalReply(body), { role: 'user', content: 'One more thing' }];
+  const noHistory: History = () => [];
+
   /**
    * The store as a server that died mid-run leaves it: the task sits in In Progress, its run is
    * still marked running, and this process has no poller for it. It is seeded through the store,
@@ -1816,6 +1840,11 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     return mock.mock.calls.filter(([method]) => method === 'sessions.list').length;
   }
 
+  /** How often a gateway mock was asked for `method` (an RPC) or `tool` (an HTTP tool). */
+  function callsTo(mock: ReturnType<typeof vi.fn>, name: string): number {
+    return mock.mock.calls.filter(([called]) => called === name).length;
+  }
+
   it('completes a task whose child session finished while the server was down', async () => {
     const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
       if (method === 'sessions.list') {
@@ -1862,7 +1891,7 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
   it('completes with the reply when the child finished days ago and has left the session list', async () => {
     const gatewayRpcMock = vi.fn(async (method: string) => {
       if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
-      if (method === 'sessions.get') return { messages: reply('Done three days ago') };
+      if (method === 'sessions.get') return { messages: cliFinalReply('Done three days ago') };
       return {};
     });
     const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
@@ -1884,10 +1913,45 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     expect(gatewayRpcMock).toHaveBeenCalledWith('sessions.get', { key: CHILD, limit: 3, includeTools: true });
   });
 
-  it('logs and fails a stale run by the timeout when its child left the session list and the history cannot be read', async () => {
+  it('fails a stale run by the timeout when its child left the session list and has no history', async () => {
+    // The gateway answers an empty history for a session it does not have
     const gatewayRpcMock = vi.fn(async (method: string) => {
       if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
-      if (method === 'sessions.get') throw new Error('Session not found');
+      if (method === 'sessions.get') return { messages: [] };
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const stranded = await strandRun(app, {
+      assignee: 'agent:reviewer',
+      ranForMs: 3 * 24 * HOUR,
+      childSessionKey: CHILD,
+    });
+    const mod = await import('./kanban.js');
+
+    await mod.resumeKanbanRuns();
+    await pollOnce(3_000, () => {
+      expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1);
+    });
+    // The history was read and holds nothing, so the run's age counts and the next check times it out
+    expect((await storedTask(stranded.id)).run?.status).toBe('running');
+
+    await pollOnce(5_000, async () => {
+      expect((await storedTask(stranded.id)).run?.status).toBe('error');
+    });
+    const failed = await storedTask(stranded.id);
+    expect(failed.status).toBe('todo');
+    expect(failed.run?.error).toBe('Run timed out (polling limit reached)');
+  });
+
+  it('tries the history again after a read that failed, so a finished child that left the list still completes', async () => {
+    // A gateway that is still starting up fails the first read; the run is days old, past any limit
+    let historyUp = false;
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+      if (method === 'sessions.get') {
+        if (!historyUp) throw new Error('Session projection is unavailable before Gateway startup completes');
+        return { messages: cliFinalReply('Finished before the restart') };
+      }
       return {};
     });
     const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
@@ -1903,20 +1967,87 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     await pollOnce(3_000, () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not fetch history'), expect.any(Error));
     });
+    // Nothing was read, so the run's age has not counted and the run is not timed out
     expect((await storedTask(stranded.id)).run?.status).toBe('running');
 
+    historyUp = true;
     await pollOnce(5_000, async () => {
+      expect((await storedTask(stranded.id)).status).toBe('review');
+    });
+    expect((await storedTask(stranded.id)).result).toBe('Finished before the restart');
+  });
+
+  it('keeps reading the history of a child that cannot be read, and times the run out at the normal polling limit', async () => {
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+      if (method === 'sessions.get') throw new Error('Gateway connection not ready');
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const stranded = await strandRun(app, {
+      assignee: 'agent:reviewer',
+      ranForMs: 3 * 24 * HOUR,
+      childSessionKey: CHILD,
+    });
+    const mod = await import('./kanban.js');
+    const { getKanbanStore } = await import('../lib/kanban-store.js');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // With the store read stubbed a poll is all microtasks, so the 720 polls run in one simulated stretch
+    const getTask = vi.spyOn(getKanbanStore(), 'getTask').mockResolvedValue(stranded);
+
+    await mod.resumeKanbanRuns();
+    await vi.advanceTimersByTimeAsync(3_000 + 5_000 * 725);
+    getTask.mockRestore();
+
+    await waitInRealTime(async () => {
       expect((await storedTask(stranded.id)).run?.status).toBe('error');
     });
-    const failed = await storedTask(stranded.id);
-    expect(failed.status).toBe('todo');
-    expect(failed.run?.error).toBe('Run timed out (polling limit reached)');
+    expect((await storedTask(stranded.id)).run?.error).toBe('Run timed out (polling limit reached)');
+    // Every one of the 720 checks tried the history again
+    expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(720);
+  });
+
+  it('keeps the reply that showed a child had finished, so its result does not depend on reading it twice', async () => {
+    let historyReads = 0;
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+      if (method === 'sessions.get') {
+        historyReads += 1;
+        if (historyReads > 1) throw new Error('Gateway connection not ready');
+        return {
+          messages: cliFinalReply('Done\n[kanban:create]{"title":"follow-up from the saved reply"}[/kanban:create]'),
+        };
+      }
+      return {};
+    });
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const stranded = await strandRun(app, {
+      assignee: 'agent:reviewer',
+      ranForMs: 3 * 24 * HOUR,
+      childSessionKey: CHILD,
+    });
+    const mod = await import('./kanban.js');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await mod.resumeKanbanRuns();
+    await pollOnce(3_000, () => {
+      expect(gatewayRpcMock).toHaveBeenCalledWith('sessions.send', expect.objectContaining({ key: 'agent:reviewer:main' }));
+    });
+
+    const completed = await storedTask(stranded.id);
+    expect(completed.status).toBe('review');
+    expect(completed.result).toBe('Done');
+    const proposalsRes = await app.request('/api/kanban/proposals');
+    const { proposals } = await proposalsRes.json() as { proposals: Array<{ payload: Record<string, unknown> }> };
+    expect(proposals.some((proposal) => proposal.payload.title === 'follow-up from the saved reply')).toBe(true);
+    // The reply that showed the run was over is the one stored: nothing read the history a second time
+    expect(historyReads).toBe(1);
   });
 
   it('does the same for an unassigned task: the subagent list has dropped the child, its history has the reply', async () => {
     const invokeGatewayToolMock = vi.fn(async (tool: string) => {
       if (tool === 'subagents') return { active: [], recent: [] };
-      if (tool === 'sessions_history') return { messages: reply('Primary path result') };
+      if (tool === 'sessions_history') return { messages: cliFinalReply('Primary path result') };
       return {};
     });
     const app = await buildApp({ invokeGatewayToolMock, executionMode: 'primary' });
@@ -2193,6 +2324,263 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
       expect((await storedTask(task.id)).status).toBe('review');
     });
     expect((await storedTask(task.id)).result).toBe('Finished during the restart');
+  });
+
+  it('keeps the reply that showed a child had finished on the unassigned path too', async () => {
+    let historyReads = 0;
+    const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+      if (tool === 'subagents') return { active: [], recent: [] };
+      if (tool === 'sessions_history') {
+        historyReads += 1;
+        if (historyReads > 1) throw new Error('Gateway tool invoke failed: 503');
+        return {
+          messages: cliFinalReply('Done\n[kanban:create]{"title":"follow-up from the saved primary reply"}[/kanban:create]'),
+        };
+      }
+      return {};
+    });
+    const app = await buildApp({ invokeGatewayToolMock, executionMode: 'primary' });
+    const stranded = await strandRun(app, {
+      ranForMs: 8 * HOUR,
+      childSessionKey: PRIMARY_CHILD,
+      runId: 'run-primary-kept',
+    });
+    const mod = await import('./kanban.js');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await mod.resumeKanbanRuns();
+    await pollOnce(3_000, async () => {
+      const proposalsRes = await app.request('/api/kanban/proposals');
+      const { proposals } = await proposalsRes.json() as { proposals: Array<{ payload: Record<string, unknown> }> };
+      expect(proposals.some((proposal) => proposal.payload.title === 'follow-up from the saved primary reply')).toBe(true);
+    });
+
+    const completed = await storedTask(stranded.id);
+    expect(completed.status).toBe('review');
+    expect(completed.result).toBe('Done');
+    expect(historyReads).toBe(1);
+  });
+
+  describe('a child that has left the session list', () => {
+    // A child the list does not show is finished only when its history ends with the reply that ended its
+    // run. Assistant text alone proves nothing: a child that is still working has written narration too.
+    const finishedReplies = [
+      { name: 'a Claude CLI final reply, where the model stopped', history: cliFinalReply },
+      { name: 'a final reply the gateway marks runTerminal, where the model stopped', history: embeddedFinalReply },
+      { name: 'a reply the gateway marks runTerminal, with no stop reason', history: markedFinalReply },
+    ];
+    const stillWorking = [
+      { name: 'a Claude CLI message that ends in a tool call', history: cliNarration },
+      { name: 'an embedded message that ends in a tool call', history: embeddedNarration },
+      { name: 'a reply the user has already answered', history: answeredByUser },
+      { name: 'an empty history', history: noHistory },
+    ];
+
+    it.each(finishedReplies)('completes the run on $name', async ({ history }) => {
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+        if (method === 'sessions.get') return { messages: history('The run is over') };
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+      const stranded = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: 20 * MINUTE, childSessionKey: CHILD });
+      const mod = await import('./kanban.js');
+
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+      expect((await storedTask(stranded.id)).result).toBe('The run is over');
+    });
+
+    it.each(stillWorking)('leaves the run going on $name, and completes it once the final reply is there', async ({ history }) => {
+      let messages = history('Still reading the code');
+      const gatewayRpcMock = vi.fn(async (method: string) => {
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+        if (method === 'sessions.get') return { messages };
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+      const stranded = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: 20 * MINUTE, childSessionKey: CHILD });
+      const mod = await import('./kanban.js');
+
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => {
+        expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(1);
+      });
+      // Not the end of a run: nothing is completed, no matter what the assistant wrote
+      expect((await storedTask(stranded.id)).run?.status).toBe('running');
+      expect(callsTo(gatewayRpcMock, 'sessions.send')).toBe(0);
+
+      messages = cliFinalReply('All done');
+      await pollOnce(5_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+      expect((await storedTask(stranded.id)).result).toBe('All done');
+    });
+
+    it.each(finishedReplies)('completes an unassigned run on $name', async ({ history }) => {
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') return { active: [], recent: [] };
+        if (tool === 'sessions_history') return { messages: history('The run is over') };
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock, executionMode: 'primary' });
+      const stranded = await strandRun(app, { ranForMs: 20 * MINUTE, childSessionKey: PRIMARY_CHILD, runId: 'run-primary-final' });
+      const mod = await import('./kanban.js');
+
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+      expect((await storedTask(stranded.id)).result).toBe('The run is over');
+    });
+
+    it.each(stillWorking)('leaves an unassigned run going on $name, and completes it once the final reply is there', async ({ history }) => {
+      let messages = history('Still reading the code');
+      const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+        if (tool === 'subagents') return { active: [], recent: [] };
+        if (tool === 'sessions_history') return { messages };
+        return {};
+      });
+      const app = await buildApp({ invokeGatewayToolMock, executionMode: 'primary' });
+      const stranded = await strandRun(app, { ranForMs: 20 * MINUTE, childSessionKey: PRIMARY_CHILD, runId: 'run-primary-working' });
+      const mod = await import('./kanban.js');
+
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => {
+        expect(callsTo(invokeGatewayToolMock, 'sessions_history')).toBe(1);
+      });
+      expect((await storedTask(stranded.id)).run?.status).toBe('running');
+
+      messages = cliFinalReply('All done');
+      await pollOnce(5_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+      expect((await storedTask(stranded.id)).result).toBe('All done');
+    });
+
+    it('reads the next pages of the list before it treats a child as gone: one still working there is left alone', async () => {
+      const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'sessions.list') {
+          return (params?.offset ?? 0) === 0
+            ? { sessions: [{ sessionKey: 'agent:reviewer:main' }], hasMore: true, nextOffset: 200 }
+            : { sessions: [{ sessionKey: CHILD, agentState: 'busy', busy: true, processing: true }], hasMore: false, nextOffset: null };
+        }
+        if (method === 'sessions.get') return { messages: cliNarration('Let me look at the files') };
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+      const stranded = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: 20 * MINUTE, childSessionKey: CHILD });
+      const mod = await import('./kanban.js');
+
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => {
+        expect(sessionListCalls(gatewayRpcMock)).toBe(2);
+      });
+      // The first page is asked for as the poller always did; the next one continues where the gateway said
+      expect(gatewayRpcMock).toHaveBeenNthCalledWith(1, 'sessions.list', { activeMinutes: 24 * 60, limit: 200 });
+      expect(gatewayRpcMock).toHaveBeenNthCalledWith(2, 'sessions.list', { activeMinutes: 24 * 60, limit: 200, offset: 200 });
+      // The child is on the second page and working: its history is not read and the run goes on
+      expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(0);
+      expect((await storedTask(stranded.id)).run?.status).toBe('running');
+    });
+
+    it('finds a finished child on a later page of the list by its status, whatever its history ends with', async () => {
+      const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'sessions.list') {
+          return (params?.offset ?? 0) === 0
+            ? { sessions: [{ sessionKey: 'agent:reviewer:main' }], hasMore: true, nextOffset: 200 }
+            : { sessions: [{ sessionKey: CHILD, status: 'done' }], hasMore: false, nextOffset: null };
+        }
+        if (method === 'sessions.get') return { messages: cliNarration('Last words') };
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+      const stranded = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: 20 * MINUTE, childSessionKey: CHILD });
+      const mod = await import('./kanban.js');
+
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+      expect(sessionListCalls(gatewayRpcMock)).toBe(2);
+      expect(gatewayRpcMock).toHaveBeenNthCalledWith(2, 'sessions.list', { activeMinutes: 24 * 60, limit: 200, offset: 200 });
+    });
+  });
+
+  describe('a run with no stored child', () => {
+    const OTHER = 'agent:reviewer:subagent:another-task';
+    const OTHER_LABEL = 'kb-another-task-another-task-v2-999';
+
+    /** The label the run's own child was created with: the run key unfolded, with the dash a title cut at 40 characters can leave. */
+    const ownLabelOf = (task: KanbanTask) => task.run!.sessionKey.replace(/^kanban-root:/, '').replace('kb-', 'kb--');
+
+    it('does not attach another task\'s child, and attaches the run\'s own once it shows up', async () => {
+      let listed: Array<Record<string, unknown>> = [
+        { sessionKey: 'agent:reviewer:main' },
+        { sessionKey: OTHER, label: OTHER_LABEL, status: 'done' },
+      ];
+      const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'sessions.list') return { sessions: listed };
+        if (method === 'sessions.get') {
+          return { messages: cliFinalReply(params?.key === CHILD ? 'Its own result' : 'The other task result') };
+        }
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+      const stranded = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: 10 * MINUTE });
+      const mod = await import('./kanban.js');
+
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, () => {
+        expect(sessionListCalls(gatewayRpcMock)).toBe(1);
+      });
+      // The only new child under the root is another task's: it is not this run's, so nothing is attached
+      const waiting = await storedTask(stranded.id);
+      expect(waiting.run?.status).toBe('running');
+      expect(waiting.run?.childSessionKey).toBeUndefined();
+      expect(callsTo(gatewayRpcMock, 'sessions.get')).toBe(0);
+
+      listed = [...listed, { sessionKey: CHILD, label: ownLabelOf(stranded), status: 'done' }];
+      await pollOnce(5_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+      const completed = await storedTask(stranded.id);
+      expect(completed.result).toBe('Its own result');
+      expect(completed.run?.childSessionKey).toBe(CHILD);
+    });
+
+    it('looks on later pages of the list for the run\'s own child', async () => {
+      let ownLabel = '';
+      const gatewayRpcMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'sessions.list') {
+          return (params?.offset ?? 0) === 0
+            ? {
+              sessions: [{ sessionKey: 'agent:reviewer:main' }, { sessionKey: OTHER, label: OTHER_LABEL, status: 'done' }],
+              hasMore: true,
+              nextOffset: 200,
+            }
+            : { sessions: [{ sessionKey: CHILD, label: ownLabel, status: 'done' }], hasMore: false, nextOffset: null };
+        }
+        if (method === 'sessions.get') {
+          return { messages: cliFinalReply(params?.key === CHILD ? 'Its own result' : 'The other task result') };
+        }
+        return {};
+      });
+      const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+      const stranded = await strandRun(app, { assignee: 'agent:reviewer', ranForMs: 10 * MINUTE });
+      ownLabel = ownLabelOf(stranded);
+      const mod = await import('./kanban.js');
+
+      await mod.resumeKanbanRuns();
+      await pollOnce(3_000, async () => {
+        expect((await storedTask(stranded.id)).status).toBe('review');
+      });
+      const completed = await storedTask(stranded.id);
+      expect(completed.result).toBe('Its own result');
+      expect(completed.run?.childSessionKey).toBe(CHILD);
+    });
   });
 });
 

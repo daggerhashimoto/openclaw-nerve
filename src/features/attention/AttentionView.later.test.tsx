@@ -325,6 +325,22 @@ describe('Later', () => {
     expect(screen.queryByRole('button', { name: /^Later \(/ })).toBeNull();
   });
 
+  it('Bring back shows an item parked before this look in Waiting on you, not behind the new pill, while something else waits', async () => {
+    // Parked before a reload: the list is already known when the look begins, so the item is not in
+    // the look's baseline.
+    parked = [{ key: 'tasks:t1:review', wake: 'change', stamp: NOW - 90 * MINUTE, parkedAt: NOW - MINUTE }];
+    localStorage.setItem('nerve:attention:later', JSON.stringify(parked));
+    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
+    await renderView();
+    expect(screen.queryByTestId('attention-new-pill')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bring back Rotate the API keys' }));
+    expect(screen.queryByTestId('attention-new-pill')).toBeNull();
+    expect(itemOf('Rotate the API keys')).toBeInTheDocument();
+    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Second review');
+    expect(heading()).toHaveAccessibleName('2 waiting on you');
+  });
+
   it('a parked item comes back by itself once it changes', async () => {
     parked = [{ key: 'tasks:t1:review', wake: 'change', stamp: NOW - 90 * MINUTE, parkedAt: NOW - MINUTE }];
     settledChats();

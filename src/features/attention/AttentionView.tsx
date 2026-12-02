@@ -694,6 +694,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     // Its entry wakes at the click; the board's clock moves there too, or it would hold the item
     // in Later until the next tick.
     setTick(laterList.bringBack(parked?.entry.key ?? key));
+    // An item parked before this look is not in its baseline, so it would arrive as new and wait
+    // behind the pill; the operator asked for it, so it shows at once.
+    setRevealed((prev) => new Set([...prev, key]));
     focusRequest.current = { key, fallback: ['attention-decide', 'attention-headline'] };
     if (parked) announce(`‘${parked.item.title}’ is back.`);
   };
@@ -887,6 +890,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // Jumps at the desk: Now is the top of the board, Today is Earlier today (opened) or Done.
   const [todayOpen, setTodayOpen] = useState<{ section: TodaySection; n: number } | undefined>(undefined);
   const openToday = (section: TodaySection) => setTodayOpen((prev) => ({ section, n: (prev?.n ?? 0) + 1 }));
+  // Where a jump looks for rows: at the desk the whole board, on a phone only the half it is in,
+  // since the other half stays mounted but hidden.
+  const jumpScope = (half: AttentionSegment): HTMLElement | null => (
+    desk ? rootRef.current : rootRef.current?.querySelector<HTMLElement>(`[data-testid="attention-${half}-pane"]`) ?? null
+  );
   const jumpTo = (next: AttentionSegment) => {
     const root = rootRef.current;
     if (!root) return;
@@ -918,13 +926,19 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // moved, so when nothing on the board dates from that hour the cell shows all of the agent's
   // rows instead. The Unassigned row's cells go to the items with no agent.
   const onCell = (row: FacadeRow, cell: FacadeCell) => {
-    const root = rootRef.current;
-    if (!root) return;
+    if (!rootRef.current) return;
     const lit = cell.failing + cell.waiting > 0;
     const first = facade.hours[0] === cell.hour;
-    const mine = () => (row.agentId
-      ? [...root.querySelectorAll<HTMLElement>('[data-agent]')].filter((el) => el.dataset.agent === row.agentId)
-      : [...root.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')].filter((el) => !el.dataset.agent));
+    // A live cell stands for the agent's working chats, which only Today lists, so on a phone the
+    // jump goes to Today first.
+    const toToday = !desk && cell.state === 'live';
+    const mine = () => {
+      const scope = jumpScope(toToday ? 'today' : 'now');
+      if (!scope) return [];
+      return row.agentId
+        ? [...scope.querySelectorAll<HTMLElement>('[data-agent]')].filter((el) => el.dataset.agent === row.agentId)
+        : [...scope.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')].filter((el) => !el.dataset.agent);
+    };
     const inHour = (els: HTMLElement[]) => els.filter((el) => {
       if (cell.state === 'live') return el.dataset.lane === 'working';
       const at = Number(el.dataset.at);
@@ -949,9 +963,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       else if (last) announce(`Nothing from ${row.name} is on the board.`);
       return hits.length > 0;
     };
-    if (settle(false)) return;
-    openToday('earlier');
-    requestAnimationFrame(() => { settle(true); });
+    const find = () => {
+      if (settle(false)) return;
+      openToday('earlier');
+      requestAnimationFrame(() => { settle(true); });
+    };
+    // Rows in the half that is hidden cannot be scrolled to: look once Today shows.
+    if (toToday) {
+      setSegment('today');
+      requestAnimationFrame(find);
+    } else {
+      find();
+    }
   };
 
   useBoardKeys({
@@ -1395,9 +1418,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }) : null;
   const jumpToClause = (clause: SinceClause) => {
     const find = () => {
-      const root = rootRef.current;
-      if (!root) return;
-      const hits = [...root.querySelectorAll<HTMLElement>('[data-jump]')]
+      // On a phone what finished is in Since you looked on Now, which opens below.
+      const scope = jumpScope('now');
+      if (!scope) return;
+      const hits = [...scope.querySelectorAll<HTMLElement>('[data-jump]')]
         .filter((el) => (el.dataset.jump ?? '').split(' ').some((id) => clause.ids.includes(id)));
       if (hits.length === 0) {
         announce('Those rows are no longer on the board.');

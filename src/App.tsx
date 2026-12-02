@@ -966,13 +966,20 @@ export default function App({ onLogout }: AppProps) {
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession]);
 
   // Picking a session (palette, Sessions list) from the brief should show it, so leave Attention once switched
-  const handleSessionChange = useCallback((key: string) => {
+  const pickSession = useCallback((key: string) => {
     void switchSession(key).then((switched) => {
       if (!switched || viewMode !== 'attention') return;
       setActiveTab('chat');
       setViewMode('chat');
     });
   }, [switchSession, viewMode, setActiveTab, setViewMode]);
+
+  // The Sessions list draws an idle row once and keeps it, so it is handed one function for the life
+  // of the page. That function calls the latest pickSession, which sees the files open now, the
+  // current session and the view when it decides whether to ask before leaving unsaved edits.
+  const pickSessionRef = useRef(pickSession);
+  useEffect(() => { pickSessionRef.current = pickSession; }, [pickSession]);
+  const handleSessionChange = useCallback((key: string) => pickSessionRef.current(key), []);
 
   // Open an item from the brief at its source. Tasks and proposals need the board, so they do
   // nothing while kanban is hidden (the brief does not offer them then).

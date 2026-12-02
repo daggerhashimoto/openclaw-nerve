@@ -172,3 +172,35 @@ describe('apply_patch (Codex harness) support', () => {
     expect(extractEditBlocks(appText)[0].filePath).toBe('src/b.ts');
   });
 });
+
+describe('text that holds a code fence', () => {
+  // The rows are built as ```json + pretty-printed JSON + a closing fence, and JSON leaves backticks raw.
+  const row = (tool: string, args: unknown) => `**tool:** \`${tool}\`\n\`\`\`json\n${JSON.stringify(args, null, 2)}\n\`\`\``;
+  const fenced = 'Run it:\n```bash\nnpm start\n```\nDone.';
+
+  it('keeps the diff of an Edit on a markdown file that holds a fence', () => {
+    const blocks = extractEditBlocks(row('Edit', { file_path: 'README.md', old_string: fenced, new_string: `${fenced}\nMore.` }));
+    expect(blocks).toEqual([{ filePath: 'README.md', oldText: fenced, newText: `${fenced}\nMore.` }]);
+  });
+
+  it('keeps the preview of a Write on a markdown file that holds a fence', () => {
+    const blocks = extractWriteBlocks(row('Write', { file_path: 'SKILL.md', content: fenced }));
+    expect(blocks).toEqual([{ filePath: 'SKILL.md', content: fenced }]);
+  });
+
+  it('keeps the diff of an apply_patch whose hunk holds a fence', () => {
+    const diff = '@@ -1,3 +1,3 @@\n ```bash\n-npm start\n+npm run dev\n ```\n';
+    const text = row('apply_patch', { changes: [{ path: 'README.md', kind: { type: 'update' }, diff }] });
+    expect(extractEditBlocks(text)).toEqual([
+      { filePath: 'README.md', oldText: '```bash\nnpm start\n```\n', newText: '```bash\nnpm run dev\n```\n' },
+    ]);
+  });
+
+  it('reads each of two calls in one message when the first holds a fence', () => {
+    const text = [
+      row('Edit', { file_path: 'a.md', old_string: fenced, new_string: 'x' }),
+      row('Edit', { file_path: 'b.md', old_string: 'y', new_string: 'z' }),
+    ].join('\n');
+    expect(extractEditBlocks(text).map((b) => b.filePath)).toEqual(['a.md', 'b.md']);
+  });
+});

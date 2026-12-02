@@ -14,6 +14,8 @@ interface ConnectDialogProps {
   defaultToken?: string;
   officialUrl?: string | null;
   serverSideAuth?: boolean;
+  /** Called when the operator edits the URL or token, so an automatic retry does not connect over their typing. */
+  onEdit?: () => void;
 }
 
 /** Initial connection dialog for entering the gateway URL and token. */
@@ -25,6 +27,7 @@ export function ConnectDialog({
   defaultToken = '',
   officialUrl,
   serverSideAuth,
+  onEdit,
 }: ConnectDialogProps) {
   const [url, setUrl] = useState(defaultUrl);
   const [token, setToken] = useState(defaultToken);
@@ -103,7 +106,7 @@ export function ConnectDialog({
               </span>
               <Input
                 value={url}
-                onChange={e => setUrl(e.target.value)}
+                onChange={e => { setUrl(e.target.value); onEdit?.(); }}
                 spellCheck={false}
                 placeholder="ws://127.0.0.1:18789"
                 className="cockpit-input cockpit-input-mono h-11 sm:h-[2.133rem]"
@@ -117,7 +120,7 @@ export function ConnectDialog({
                 <Input
                   type="password"
                   value={token}
-                  onChange={e => setToken(e.target.value)}
+                  onChange={e => { setToken(e.target.value); onEdit?.(); }}
                   onKeyDown={e => e.key === 'Enter' && handleConnect()}
                   spellCheck={false}
                   placeholder="Paste the token from your gateway config"

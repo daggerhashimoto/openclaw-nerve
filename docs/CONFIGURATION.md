@@ -22,11 +22,12 @@ npm run setup -- --help                                  # Show help
 
 #### 1. Gateway connection
 
-Setup asks for the gateway URL (default: the existing `.env` value, then the port in the local OpenClaw config, then `http://127.0.0.1:18789`) and the gateway token. It uses the first token it finds in this order:
+Setup asks for the gateway URL (default: the URL `install.sh --gateway-url` passed, when the installer runs setup, then the existing `.env` value, then the port in the local OpenClaw config, then `http://127.0.0.1:18789`) and the gateway token. It uses the first token it finds in this order:
 
-1. `GATEWAY_TOKEN` in the existing `.env`
-2. The local gateway config: `OPENCLAW_GATEWAY_TOKEN` in the systemd unit (`~/.config/systemd/user/openclaw-gateway.service` or `/etc/systemd/system/openclaw-gateway.service`), then `gateway.auth.token` in `~/.openclaw/openclaw.json`
-3. The `OPENCLAW_GATEWAY_TOKEN` environment variable
+1. The token `install.sh --gateway-token` passed, when the installer runs setup. It replaces any `GATEWAY_TOKEN` already in `.env`, and the wizard asks `Use the token from --gateway-token?` without printing it again.
+2. `GATEWAY_TOKEN` in the existing `.env`
+3. The local gateway config: `OPENCLAW_GATEWAY_TOKEN` in the systemd unit (`~/.config/systemd/user/openclaw-gateway.service` or `/etc/systemd/system/openclaw-gateway.service`), then `gateway.auth.token` in `~/.openclaw/openclaw.json`
+4. The `OPENCLAW_GATEWAY_TOKEN` environment variable
 
 The systemd unit wins over `openclaw.json` because the gateway process uses the unit's value when the two differ. A `gateway.auth.token` stored as a secret reference is resolved when possible; otherwise setup asks for the token.
 
@@ -104,7 +105,7 @@ Setup also installs the bundled agent skills (`nerve-kanban` and `nerve-rich-out
 |------|-----------|
 | *(none)* | Full interactive wizard. If `.env` has a gateway token, asks whether to update it, start fresh or cancel. |
 | `--check` | Validates the config, tests the gateway connection, and exits. Changes nothing. |
-| `--defaults` | No prompts. Auto-detects the gateway token (or fails if none is found), keeps existing values, fills in defaults, and writes `.env` only after the gateway check passes. Enables auth when the access mode or existing configuration exposes Nerve beyond localhost and a password hash or gateway token is available. |
+| `--defaults` | No prompts. Keeps existing `.env` values and fills in defaults, with one exception: when `install.sh` runs it, the installer's `--gateway-token` replaces `GATEWAY_TOKEN` and `--gateway-url` replaces `GATEWAY_URL`. Otherwise it auto-detects the gateway token (or fails if none is found), and the gateway URL comes from `.env`, then the local OpenClaw config (port included). Writes `.env` only after the gateway check passes. Enables auth when the access mode or existing configuration exposes Nerve beyond localhost and a password hash or gateway token is available. |
 | `--access-mode <mode>` | Access mode for `--defaults`: `local`, `network`, `custom`, `tailscale-ip` (alias `tailscale`), or `tailscale-serve`. A Tailscale mode that is not ready falls back (Serve to tailnet IP, then to localhost) and prints follow-up steps. |
 
 ### What setup writes
@@ -230,7 +231,7 @@ Voice phrase overrides (stop, cancel and wake phrases) are saved to `~/.nerve/vo
 |----------|---------|-------------|
 | `ALLOWED_ORIGINS` | *(none)* | Extra browser origins for CORS and the WebSocket proxy, comma-separated. Each is normalised with `new URL()`; malformed entries and `null` are ignored. Origins on `localhost`, `127.0.0.1` or `::1` (any port) are always allowed. |
 | `CSP_CONNECT_EXTRA` | *(none)* | Extra CSP `connect-src` sources, space-separated. Only `http://`, `https://`, `ws://` and `wss://` entries are kept; semicolons and newlines are stripped. |
-| `WS_ALLOWED_HOSTS` | `localhost,127.0.0.1,::1` | Extra hostnames the WebSocket proxy may connect to, comma-separated. Nerve injects `GATEWAY_TOKEN` only when the target is the gateway in `GATEWAY_URL` (same host, port and TLS; `localhost`, `127.0.0.1` and `::1` count as one host). For any other host in this list the browser's own token is used. List only gateways you trust. |
+| `WS_ALLOWED_HOSTS` | `localhost,127.0.0.1,::1` | Extra hostnames the WebSocket proxy may connect to, comma-separated. The gateway in `GATEWAY_URL` is always allowed, so list only other hosts. Nerve injects `GATEWAY_TOKEN` only when the target is the gateway in `GATEWAY_URL` (same host, port and TLS; `localhost`, `127.0.0.1` and `::1` count as one host). For any other host in this list the browser's own token is used. List only gateways you trust. |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1,::ffff:127.0.0.1` | Extra proxy IPs whose `X-Forwarded-For` or `X-Real-IP` the rate limiter honours, comma-separated. By default the rate limiter reads `X-Forwarded-For` from the right and takes the first address not listed here, so list every proxy hop; set `TRUSTED_PROXY_HEADER` to use `X-Real-IP` instead. Used only for rate limiting. |
 | `TRUSTED_PROXY_HEADER` | `x-forwarded-for` | Which forwarding header a trusted proxy owns: `x-forwarded-for` (default; walks `X-Forwarded-For` from the right past trusted hops and falls back to `X-Real-IP`) or `x-real-ip` (reads only `X-Real-IP` and ignores `X-Forwarded-For`, for proxies that set only `X-Real-IP` and pass a client-sent `X-Forwarded-For` through). |
 
@@ -389,7 +390,7 @@ The browser reads these flags from `GET /api/upload-config`. Boolean flags accep
 | `NERVE_UPLOAD_STAGING_TEMP_DIR` | `<workspace>/.temp/nerve-uploads` | Where browser uploads that go as file references (images, and every file with an older Gateway) are saved, in dated subfolders. Must be inside the main workspace root, or uploads fail. `~` is expanded. |
 | `NERVE_INBOUND_MEDIA_DIR` | `<OpenClaw state dir>/media/inbound` | Where the Gateway keeps the files that came with chat prompts, for the download links in the chat. Set it only when that directory is mounted on this server at another path. |
 
-A message can carry up to 4 attachments. All files picked at once that go as file references (images, or every file with an older Gateway) go to the server in one request, so they share the request body limit (about 13 MB). Files that go as attachments are sent to the Gateway directly and are not bound by it.
+A message can carry up to 4 attachments. Each file that goes as a file reference (images, or every file with an older Gateway) goes to the server in its own request, so the request body limit (about 13 MB) applies to each file, not to the pick; a file over it is refused with a message naming it, and the others of the pick are still attached. Files that go as attachments are sent to the Gateway directly and are not bound by it.
 
 #### Downloading attached files from the chat
 
@@ -469,7 +470,7 @@ The Settings drawer has four sections: **Connection**, **Audio**, **Appearance**
 | Gateway URL and auth token | Connection | Browser (`oc-config`) |
 | Language | Audio | Server, `NERVE_LANGUAGE` in `.env` |
 | Voice phrases | Audio | Server, voice phrases file |
-| Sound effects (also turns spoken replies on or off) | Audio | Browser, off by default |
+| Sounds and spoken replies (one switch for the chimes and for reading replies aloud) | Audio | Browser, off by default |
 | UI sound volume (wake, send and cancel chimes and the completion ping; TTS is unaffected) | Audio | Browser, 100% by default |
 | TTS provider and model | Audio | Browser |
 | TTS voice settings | Audio | Server, `tts-config.json` in the project root |

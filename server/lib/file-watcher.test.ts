@@ -1,11 +1,13 @@
 /** Tests for root workspace watcher discovery. */
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { broadcast } from '../routes/events.js';
 
 type WatchCallback = (eventType: string, filename: string | Buffer | null) => void;
 type WatchRecord = { target: string; callback: WatchCallback; close: ReturnType<typeof vi.fn> };
 
 const runtime = vi.hoisted(() => ({
+  workspaceWatchRecursive: false,
   configPath: '/tmp/home/.openclaw/openclaw.json',
   existing: new Set<string>(),
   watched: [] as WatchRecord[],
@@ -35,7 +37,7 @@ vi.mock('../routes/events.js', () => ({
 vi.mock('./config.js', () => ({
   config: {
     home: '/tmp/home',
-    workspaceWatchRecursive: false,
+    get workspaceWatchRecursive() { return runtime.workspaceWatchRecursive; },
     memoryPath: '/tmp/home/workspace/MEMORY.md',
     memoryDir: '/tmp/home/workspace/memory',
   },
@@ -57,8 +59,8 @@ vi.mock('./agent-workspace.js', () => ({
 }));
 
 vi.mock('./file-utils.js', () => ({
-  isBinary: () => false,
-  isExcluded: () => false,
+  isBinary: (name: string) => /\.(png|pdf|mp4|mp3)$/i.test(name),
+  isExcluded: (name: string) => name === 'node_modules',
 }));
 
 vi.mock('./openclaw-config.js', () => ({
@@ -80,6 +82,7 @@ afterEach(async () => {
   mod.stopFileWatcher();
   runtime.watched = [];
   runtime.existing.clear();
+  runtime.workspaceWatchRecursive = false;
   runtime.listConfiguredAgentWorkspaces.mockReset();
   runtime.listConfiguredAgentWorkspaces.mockReturnValue([]);
   vi.clearAllMocks();
@@ -132,5 +135,57 @@ describe('startFileWatcher', () => {
       ?.callback('rename', 'workspace-research');
 
     expect(runtime.listConfiguredAgentWorkspaces.mock.calls.length).toBeGreaterThan(initialCalls);
+  });
+});
+
+describe('workspace tree watcher', () => {
+  async function startTreeWatcher() {
+    runtime.workspaceWatchRecursive = true;
+    runtime.configPath = '/tmp/home/.openclaw/openclaw.json';
+    runtime.existing = new Set(['/tmp/home/workspace']);
+
+    const mod = await loadWatcherModule();
+    await mod.startFileWatcher();
+
+    const tree = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace');
+    if (!tree) throw new Error('workspace tree was not watched');
+    return tree;
+  }
+
+  it('announces new and regenerated images, PDFs, video and audio so the tree and open viewers update', async () => {
+    const tree = await startTreeWatcher();
+
+    for (const file of ['charts/q4.png', 'reports/summary.PDF', 'renders/demo.mp4', 'notes/standup.mp3']) {
+      tree.callback('rename', file);
+    }
+
+    expect(vi.mocked(broadcast).mock.calls).toEqual([
+      ['file.changed', { path: 'charts/q4.png', agentId: 'main' }],
+      ['file.changed', { path: 'reports/summary.PDF', agentId: 'main' }],
+      ['file.changed', { path: 'renders/demo.mp4', agentId: 'main' }],
+      ['file.changed', { path: 'notes/standup.mp3', agentId: 'main' }],
+    ]);
+  });
+
+  it('still skips excluded folders, dot paths and the memory files', async () => {
+    const tree = await startTreeWatcher();
+
+    tree.callback('change', 'node_modules/pkg/logo.png');
+    tree.callback('change', '.cache/preview.png');
+    tree.callback('change', 'MEMORY.md');
+    tree.callback('change', 'memory/2026-12-02.md');
+
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it('sends one event per path inside the debounce window', async () => {
+    const tree = await startTreeWatcher();
+
+    tree.callback('change', 'renders/demo.mp4');
+    tree.callback('change', 'renders/demo.mp4');
+    tree.callback('change', 'renders/other.mp4');
+
+    expect(vi.mocked(broadcast).mock.calls.map(([, data]) => (data as { path: string }).path))
+      .toEqual(['renders/demo.mp4', 'renders/other.mp4']);
   });
 });

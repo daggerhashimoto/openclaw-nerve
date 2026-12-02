@@ -1,5 +1,5 @@
 /** Tests for the MarkdownRenderer component. */
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // Mock highlight.js to avoid complex setup
@@ -590,6 +590,72 @@ describe('MarkdownRenderer', () => {
     expect(document.getElementById('日本語')).toBeTruthy();
   });
 
+  describe('URL hash', () => {
+    const originalScrollIntoView = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'scrollIntoView');
+    const scrollIntoView = vi.fn();
+    const nextFrame = () => new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
+
+    beforeEach(() => {
+      scrollIntoView.mockClear();
+      Object.defineProperty(window.HTMLElement.prototype, 'scrollIntoView', {
+        configurable: true,
+        value: scrollIntoView,
+      });
+    });
+
+    afterEach(() => {
+      if (originalScrollIntoView) {
+        Object.defineProperty(window.HTMLElement.prototype, 'scrollIntoView', originalScrollIntoView);
+      } else {
+        delete (window.HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      }
+      window.history.replaceState(null, '', '/');
+    });
+
+    it('a chat message does not scroll to a heading that matches the URL hash', async () => {
+      window.history.replaceState(null, '', '/#next-steps');
+
+      const { rerender } = render(<MarkdownRenderer content={'## Next steps\n\nDone.'} />);
+      await nextFrame();
+      rerender(<MarkdownRenderer content={'## Next steps\n\nDone, and more.'} />);
+      await nextFrame();
+
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('a chat message scrolls to a footnote inside itself without writing the URL hash', () => {
+      render(<MarkdownRenderer content={'A claim.[^1]\n\n[^1]: The source.'} />);
+
+      fireEvent.click(document.querySelector('a[data-footnote-ref]')!);
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(window.location.hash).toBe('');
+    });
+
+    it('a document view scrolls to the URL hash when it mounts, and not again when the content changes', async () => {
+      window.history.replaceState(null, '', '/#risks');
+
+      const { rerender } = render(<MarkdownRenderer syncLocationHash content={'## Risks\n\nSome.'} />);
+      await nextFrame();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      rerender(<MarkdownRenderer syncLocationHash content={'## Risks\n\nSome, rewritten.'} />);
+      await nextFrame();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it('a document view writes the URL hash when an anchor is followed', () => {
+      render(<MarkdownRenderer syncLocationHash content={'[Jump](#risks)\n\n## Risks'} />);
+
+      fireEvent.click(screen.getByRole('link', { name: 'Jump' }));
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(window.location.hash).toBe('#risks');
+    });
+  });
+
   it('handles same-document anchor links in-app without dropping history state', () => {
     const onOpenWorkspacePath = vi.fn();
     const scrollIntoView = vi.fn();
@@ -606,6 +672,7 @@ describe('MarkdownRenderer', () => {
     try {
       render(
         <MarkdownRenderer
+          syncLocationHash
           content={'[Jump](#external-links)\n\n## External Links'}
           onOpenWorkspacePath={onOpenWorkspacePath}
         />,

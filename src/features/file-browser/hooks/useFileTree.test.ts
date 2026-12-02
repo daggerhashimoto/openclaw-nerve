@@ -634,6 +634,7 @@ describe('useFileTree', () => {
         'selectFile',
         'refresh',
         'handleFileChange',
+        'refreshOpenDirectories',
         'revealPath',
       ];
 
@@ -971,6 +972,54 @@ describe('useFileTree', () => {
         expect(result.current.entries.find((entry) => entry.path === 'src')?.children).toHaveLength(1);
         expect(result.current.entries.find((entry) => entry.path === 'src')?.children?.[0]?.path).toBe('src/main.ts');
       });
+    });
+  });
+
+  describe('refreshing the open folders after missed events', () => {
+    it('lists the root and every open folder again in place, outer folders first', async () => {
+      const mockLocalStorage = vi.mocked(localStorage);
+      mockLocalStorage.getItem.mockImplementation((key: string) => (
+        key === getWorkspaceStorageKey('file-tree-expanded', 'main') ? JSON.stringify(['src/lib', 'src']) : null
+      ));
+
+      const disk: Record<string, string[]> = {
+        '': ['src'],
+        src: ['lib'],
+        'src/lib': ['a.ts'],
+      };
+      const listed: string[] = [];
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = new URL(String(input), 'http://localhost');
+        const dir = url.searchParams.get('path') ?? '';
+        listed.push(dir);
+        const entries: TreeEntry[] = (disk[dir] ?? []).map((name) => {
+          const path = dir ? `${dir}/${name}` : name;
+          return { name, path, type: name.includes('.') ? 'file' : 'directory', children: null };
+        });
+        return { ok: true, json: async () => ({ ok: true, entries }) } as Response;
+      });
+
+      const { result } = renderHook(() => useFileTree('main'));
+      await waitFor(() => {
+        expect(result.current.entries[0]?.children?.[0]?.children?.map((entry) => entry.path)).toEqual(['src/lib/a.ts']);
+      });
+
+      // What changed while the stream was down, with no event sent for it.
+      disk[''] = ['src', 'new.md'];
+      disk.src = ['lib', 'b.ts'];
+      disk['src/lib'] = ['a.ts', 'c.ts'];
+      listed.length = 0;
+
+      await act(async () => {
+        await result.current.refreshOpenDirectories();
+      });
+
+      expect(listed).toEqual(['', 'src', 'src/lib']);
+      expect(result.current.entries.map((entry) => entry.path)).toEqual(['src', 'new.md']);
+      const src = result.current.entries[0];
+      expect(src.children?.map((entry) => entry.path)).toEqual(['src/lib', 'src/b.ts']);
+      expect(src.children?.[0]?.children?.map((entry) => entry.path)).toEqual(['src/lib/a.ts', 'src/lib/c.ts']);
+      expect(result.current.loading).toBe(false);
     });
   });
 
@@ -1737,6 +1786,731 @@ describe('useFileTree', () => {
 
       await waitFor(() => {
         expect(result.current.expandedPaths.has('src')).toBe(false);
+      });
+    });
+  });
+
+  describe('refreshing a directory that has expanded subfolders', () => {
+    const dir = (path: string, children: TreeEntry[] | null = null): TreeEntry => ({
+      name: path.split('/').pop()!,
+      path,
+      type: 'directory',
+      children,
+    });
+    const file = (path: string): TreeEntry => ({
+      name: path.split('/').pop()!,
+      path,
+      type: 'file',
+      children: null,
+    });
+
+    /** Serve one-level listings from a mutable map keyed by directory path, like the server does. */
+    function serveListings(listings: Map<string, TreeEntry[]>) {
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const entries = listings.get(getRequestUrl(input).searchParams.get('path') ?? '');
+        if (!entries) {
+          return { ok: false, status: 404, json: async () => ({ ok: false, error: 'Directory not found' }) } as Response;
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            entries,
+            workspaceInfo: { isCustomWorkspace: false, rootPath: '/workspace' },
+          }),
+        } as Response;
+      });
+    }
+
+    async function renderWithExpandedSubfolders(listings: Map<string, TreeEntry[]>) {
+      serveListings(listings);
+      const hook = renderHook(() => useFileTree());
+      await waitFor(() => expect(hook.result.current.loading).toBe(false));
+
+      for (const path of ['projects', 'projects/app', 'projects/app/src']) {
+        await act(async () => {
+          await hook.result.current.toggleDirectory(path);
+        });
+      }
+      await waitFor(() => {
+        expect(hook.result.current.expandedPaths.has('projects/app/src')).toBe(true);
+      });
+      return hook;
+    }
+
+    function childPaths(entries: TreeEntry[], path: string): string[] | null {
+      for (const entry of entries) {
+        if (entry.path === path) return entry.children?.map((child) => child.path) ?? null;
+        if (entry.children) {
+          const found = childPaths(entry.children, path);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+
+    function baseListings() {
+      return new Map<string, TreeEntry[]>([
+        ['', [dir('projects')]],
+        ['projects', [dir('projects/app'), file('projects/readme.md')]],
+        ['projects/app', [dir('projects/app/src'), file('projects/app/package.json')]],
+        ['projects/app/src', [file('projects/app/src/index.ts')]],
+      ]);
+    }
+
+    it('keeps the contents of expanded subfolders when a file appears next to them', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('projects', [dir('projects/app'), file('projects/notes.md'), file('projects/readme.md')]);
+      await act(async () => {
+        result.current.handleFileChange('projects/notes.md');
+      });
+
+      await waitFor(() => {
+        expect(childPaths(result.current.entries, 'projects')).toEqual([
+          'projects/app',
+          'projects/notes.md',
+          'projects/readme.md',
+        ]);
+      });
+      expect(childPaths(result.current.entries, 'projects/app')).toEqual([
+        'projects/app/src',
+        'projects/app/package.json',
+      ]);
+      expect(childPaths(result.current.entries, 'projects/app/src')).toEqual(['projects/app/src/index.ts']);
+    });
+
+    it('drops a subfolder that was deleted on disk and keeps its expanded siblings', async () => {
+      const listings = baseListings();
+      listings.set('projects', [dir('projects/app'), dir('projects/old'), file('projects/readme.md')]);
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('projects', [dir('projects/app'), file('projects/readme.md')]);
+      await act(async () => {
+        result.current.handleFileChange('projects/old');
+      });
+
+      await waitFor(() => {
+        expect(childPaths(result.current.entries, 'projects')).toEqual(['projects/app', 'projects/readme.md']);
+      });
+      expect(childPaths(result.current.entries, 'projects/app/src')).toEqual(['projects/app/src/index.ts']);
+    });
+
+    it('drops a deleted expanded subfolder together with its contents', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('projects', [file('projects/readme.md')]);
+      await act(async () => {
+        result.current.handleFileChange('projects/app');
+      });
+
+      await waitFor(() => {
+        expect(childPaths(result.current.entries, 'projects')).toEqual(['projects/readme.md']);
+      });
+      expect(childPaths(result.current.entries, 'projects/app')).toBeNull();
+    });
+
+    it('shows a folder that was replaced by a file as a file', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('projects', [file('projects/app'), file('projects/readme.md')]);
+      await act(async () => {
+        result.current.handleFileChange('projects/app');
+      });
+
+      await waitFor(() => {
+        const projects = result.current.entries.find((entry) => entry.path === 'projects');
+        expect(projects?.children?.find((child) => child.path === 'projects/app')).toMatchObject({
+          type: 'file',
+          children: null,
+        });
+      });
+    });
+
+    it('keeps the contents of expanded top-level folders when a root file changes', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      listings.set('', [dir('projects'), file('notes.md')]);
+      await act(async () => {
+        result.current.handleFileChange('notes.md');
+      });
+
+      await waitFor(() => {
+        expect(result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md']);
+      });
+      expect(childPaths(result.current.entries, 'projects/app/src')).toEqual(['projects/app/src/index.ts']);
+    });
+
+    describe('a closed folder that held open folders', () => {
+      function teamListings() {
+        return new Map<string, TreeEntry[]>([
+          ['', [dir('projects')]],
+          ['projects', [dir('projects/team')]],
+          ['projects/team', [dir('projects/team/assets'), dir('projects/team/docs'), file('projects/team/notes.md')]],
+          ['projects/team/assets', [file('projects/team/assets/logo.png')]],
+          ['projects/team/docs', [dir('projects/team/docs/old'), file('projects/team/docs/guide.md')]],
+          ['projects/team/docs/old', [file('projects/team/docs/old/v1.md')]],
+        ]);
+      }
+
+      async function openThenCloseTeam(listings: Map<string, TreeEntry[]>, open: string[]) {
+        serveListings(listings);
+        const hook = renderHook(() => useFileTree());
+        await waitFor(() => expect(hook.result.current.loading).toBe(false));
+        for (const path of open) {
+          await act(async () => {
+            await hook.result.current.toggleDirectory(path);
+          });
+        }
+
+        // Only team is closed; projects and the folders inside team stay open in the remembered state.
+        await act(async () => {
+          await hook.result.current.toggleDirectory('projects/team');
+        });
+        expect(hook.result.current.expandedPaths.has('projects/team')).toBe(false);
+
+        // A root file changes, so the root refresh clears what team held.
+        listings.set('', [dir('projects'), file('notes.md')]);
+        await act(async () => {
+          hook.result.current.handleFileChange('notes.md');
+        });
+        await waitFor(() => {
+          expect(hook.result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md']);
+        });
+        expect(childPaths(hook.result.current.entries, 'projects/team')).toBeNull();
+        return hook;
+      }
+
+      function listedPaths() {
+        return vi.mocked(fetch).mock.calls.map(([input]) => getRequestUrl(input).searchParams.get('path') ?? '');
+      }
+
+      it('lists the folders that were open inside it when it is opened again, a folder before the ones in it', async () => {
+        const listings = teamListings();
+        const { result } = await openThenCloseTeam(listings, [
+          'projects',
+          'projects/team',
+          'projects/team/docs',
+          'projects/team/docs/old',
+        ]);
+        expect(result.current.expandedPaths.has('projects/team/docs')).toBe(true);
+        expect(result.current.expandedPaths.has('projects/team/docs/old')).toBe(true);
+
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          await result.current.toggleDirectory('projects/team');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/team/docs/old')).toEqual(['projects/team/docs/old/v1.md']);
+        });
+        expect(childPaths(result.current.entries, 'projects/team/docs')).toEqual([
+          'projects/team/docs/old',
+          'projects/team/docs/guide.md',
+        ]);
+        expect(listedPaths()).toEqual(['projects/team', 'projects/team/docs', 'projects/team/docs/old']);
+        expect(result.current.loadingPaths.size).toBe(0);
+        // They are still open, so the first click on one closes it.
+        expect(result.current.expandedPaths.has('projects/team/docs')).toBe(true);
+        expect(result.current.expandedPaths.has('projects/team/docs/old')).toBe(true);
+      });
+
+      it('leaves the folders the user closed inside it unloaded', async () => {
+        const listings = teamListings();
+        const { result } = await openThenCloseTeam(listings, [
+          'projects',
+          'projects/team',
+          'projects/team/assets',
+          'projects/team/docs',
+          'projects/team/docs/old',
+        ]);
+        // Open team again, then close assets and docs/old on purpose, and team after them.
+        for (const path of [
+          'projects/team',
+          'projects/team/assets',
+          'projects/team/docs/old',
+          'projects/team',
+        ]) {
+          await act(async () => {
+            await result.current.toggleDirectory(path);
+          });
+        }
+        expect(result.current.expandedPaths.has('projects/team')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/team/assets')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/team/docs/old')).toBe(false);
+
+        // The root is refreshed while team is closed, so team is cleared once more.
+        listings.set('', [dir('projects'), file('notes.md'), file('todo.md')]);
+        await act(async () => {
+          result.current.handleFileChange('todo.md');
+        });
+        await waitFor(() => {
+          expect(result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md', 'todo.md']);
+        });
+        expect(childPaths(result.current.entries, 'projects/team')).toBeNull();
+
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          await result.current.toggleDirectory('projects/team');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/team/docs')).toEqual([
+            'projects/team/docs/old',
+            'projects/team/docs/guide.md',
+          ]);
+        });
+        expect(listedPaths()).toEqual(['projects/team', 'projects/team/docs']);
+        expect(childPaths(result.current.entries, 'projects/team/assets')).toBeNull();
+        expect(childPaths(result.current.entries, 'projects/team/docs/old')).toBeNull();
+      });
+
+      it('does not reach a remembered open folder that sits under a folder that is closed', async () => {
+        const listings = teamListings();
+        const { result } = await openThenCloseTeam(listings, [
+          'projects',
+          'projects/team',
+          'projects/team/docs',
+          'projects/team/docs/old',
+        ]);
+        // Open team again, then close docs on purpose (old stays remembered as open under it), and team after it.
+        for (const path of ['projects/team', 'projects/team/docs', 'projects/team']) {
+          await act(async () => {
+            await result.current.toggleDirectory(path);
+          });
+        }
+        expect(result.current.expandedPaths.has('projects/team')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/team/docs')).toBe(false);
+        expect(result.current.expandedPaths.has('projects/team/docs/old')).toBe(true);
+
+        // The root is refreshed while team is closed, so team is cleared once more.
+        listings.set('', [dir('projects'), file('notes.md'), file('todo.md')]);
+        await act(async () => {
+          result.current.handleFileChange('todo.md');
+        });
+        await waitFor(() => {
+          expect(result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md', 'todo.md']);
+        });
+
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          await result.current.toggleDirectory('projects/team');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/team')).not.toBeNull();
+        });
+        expect(listedPaths()).toEqual(['projects/team']);
+        expect(childPaths(result.current.entries, 'projects/team/docs')).toBeNull();
+      });
+
+      it('lists them too when the folder is opened by revealing a path inside it', async () => {
+        const listings = teamListings();
+        const { result } = await openThenCloseTeam(listings, ['projects', 'projects/team', 'projects/team/docs']);
+
+        vi.mocked(fetch).mockClear();
+        await act(async () => {
+          await result.current.revealPath('projects/team/notes.md', 'file');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/team/docs')).toEqual([
+            'projects/team/docs/old',
+            'projects/team/docs/guide.md',
+          ]);
+        });
+        expect(result.current.selectedPath).toBe('projects/team/notes.md');
+        expect(result.current.expandedPaths.has('projects/team')).toBe(true);
+        expect(result.current.expandedPaths.has('projects/team/docs')).toBe(true);
+      });
+    });
+
+    describe('a folder that is closed', () => {
+      const listing = (entries: TreeEntry[]) => ({
+        ok: true,
+        json: async () => ({ ok: true, entries }),
+      } as Response);
+
+      async function renderWithClosedDocs(listings: Map<string, TreeEntry[]>) {
+        serveListings(listings);
+        const hook = renderHook(() => useFileTree());
+        await waitFor(() => expect(hook.result.current.loading).toBe(false));
+
+        await act(async () => {
+          await hook.result.current.toggleDirectory('docs');
+        });
+        await waitFor(() => expect(childPaths(hook.result.current.entries, 'docs')).toEqual(['docs/old.md']));
+        return hook;
+      }
+
+      it('reads its contents again when it is opened after the tree was refreshed', async () => {
+        const listings = new Map<string, TreeEntry[]>([
+          ['', [dir('docs')]],
+          ['docs', [file('docs/old.md')]],
+        ]);
+        const { result } = await renderWithClosedDocs(listings);
+
+        await act(async () => {
+          await result.current.toggleDirectory('docs');
+        });
+        expect(result.current.expandedPaths.has('docs')).toBe(false);
+
+        // While docs is closed an agent replaces old.md with new.md and adds a file at the top.
+        listings.set('docs', [file('docs/new.md')]);
+        listings.set('', [dir('docs'), file('notes.md')]);
+        await act(async () => {
+          result.current.handleFileChange('notes.md');
+        });
+        await waitFor(() => {
+          expect(result.current.entries.map((entry) => entry.path)).toEqual(['docs', 'notes.md']);
+        });
+
+        await act(async () => {
+          await result.current.toggleDirectory('docs');
+        });
+
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'docs')).toEqual(['docs/new.md']);
+        });
+      });
+
+      it('starts over even when it was closed only after the refresh was asked for', async () => {
+        const listings = new Map<string, TreeEntry[]>([
+          ['', [dir('docs')]],
+          ['docs', [file('docs/old.md')]],
+        ]);
+        const { result } = await renderWithClosedDocs(listings);
+
+        // The root is listed again, and docs is closed before that answer lands.
+        const rootAnswer = createDeferred<Response>();
+        vi.mocked(fetch).mockImplementation(async () => await rootAnswer.promise);
+        act(() => {
+          result.current.handleFileChange('notes.md');
+        });
+        await act(async () => {
+          await result.current.toggleDirectory('docs');
+        });
+        expect(result.current.expandedPaths.has('docs')).toBe(false);
+
+        await act(async () => {
+          rootAnswer.resolve(listing([dir('docs'), file('notes.md')]));
+          await Promise.resolve();
+        });
+
+        await waitFor(() => {
+          expect(result.current.entries.map((entry) => entry.path)).toEqual(['docs', 'notes.md']);
+        });
+        expect(childPaths(result.current.entries, 'docs')).toBeNull();
+      });
+    });
+
+    it('publishes only the newest answer when two refreshes of a folder overlap', async () => {
+      const listings = baseListings();
+      const { result } = await renderWithExpandedSubfolders(listings);
+
+      // Two refreshes of projects are out at once, and the older one answers last.
+      const older = createDeferred<Response>();
+      const newer = createDeferred<Response>();
+      const slots = [older, newer];
+      vi.mocked(fetch).mockImplementation(async () => await slots.shift()!.promise);
+      const listing = (entries: TreeEntry[]) => ({ ok: true, json: async () => ({ ok: true, entries }) } as Response);
+
+      act(() => {
+        result.current.handleFileChange('projects/a.md');
+      });
+      act(() => {
+        result.current.handleFileChange('projects/b.md');
+      });
+      await waitFor(() => expect(slots).toHaveLength(0));
+
+      await act(async () => {
+        newer.resolve(listing([dir('projects/app'), file('projects/b.md'), file('projects/readme.md')]));
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(childPaths(result.current.entries, 'projects')).toEqual([
+          'projects/app',
+          'projects/b.md',
+          'projects/readme.md',
+        ]);
+      });
+
+      await act(async () => {
+        older.resolve(listing([dir('projects/app'), file('projects/a.md'), file('projects/readme.md')]));
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(childPaths(result.current.entries, 'projects')).toEqual([
+        'projects/app',
+        'projects/b.md',
+        'projects/readme.md',
+      ]);
+    });
+
+    describe('answers that are out of date by the time they arrive', () => {
+      const answer = (entries: TreeEntry[]) => ({ ok: true, json: async () => ({ ok: true, entries }) } as Response);
+      const notFound = () => ({
+        ok: false,
+        status: 404,
+        json: async () => ({ ok: false, error: 'Directory not found' }),
+      } as Response);
+
+      async function renderWithLoadedDocs(listings: Map<string, TreeEntry[]>) {
+        serveListings(listings);
+        const hook = renderHook(() => useFileTree());
+        await waitFor(() => expect(hook.result.current.loading).toBe(false));
+        await act(async () => {
+          await hook.result.current.toggleDirectory('docs');
+        });
+        await waitFor(() => expect(childPaths(hook.result.current.entries, 'docs')).toEqual(['docs/old.md']));
+        return hook;
+      }
+
+      it('reads a closed folder again when it is opened, even inside an open folder that a refresh kept', async () => {
+        const listings = new Map<string, TreeEntry[]>([
+          ['', [dir('projects')]],
+          ['projects', [dir('projects/app'), dir('projects/docs')]],
+          ['projects/app', [file('projects/app/main.ts')]],
+          ['projects/docs', [file('projects/docs/old.md')]],
+        ]);
+        serveListings(listings);
+        const { result } = renderHook(() => useFileTree());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        for (const path of ['projects', 'projects/app', 'projects/docs']) {
+          await act(async () => {
+            await result.current.toggleDirectory(path);
+          });
+        }
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/docs')).toEqual(['projects/docs/old.md']);
+        });
+
+        // Only docs is closed; projects and app stay open.
+        await act(async () => {
+          await result.current.toggleDirectory('projects/docs');
+        });
+
+        // An agent replaces old.md with new.md and adds a file at the top, which lists the root again.
+        listings.set('projects/docs', [file('projects/docs/new.md')]);
+        listings.set('', [dir('projects'), file('notes.md')]);
+        await act(async () => {
+          result.current.handleFileChange('notes.md');
+        });
+        await waitFor(() => {
+          expect(result.current.entries.map((entry) => entry.path)).toEqual(['projects', 'notes.md']);
+        });
+
+        // The folder that is still open keeps what it showed; the closed one starts over.
+        expect(childPaths(result.current.entries, 'projects/app')).toEqual(['projects/app/main.ts']);
+        expect(childPaths(result.current.entries, 'projects/docs')).toBeNull();
+
+        await act(async () => {
+          await result.current.toggleDirectory('projects/docs');
+        });
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/docs')).toEqual(['projects/docs/new.md']);
+        });
+      });
+
+      it('leaves a folder that a newer refresh found again when an older request hears late that it was gone', async () => {
+        const { result } = await renderWithLoadedDocs(new Map<string, TreeEntry[]>([
+          ['', [dir('docs')]],
+          ['docs', [file('docs/old.md')]],
+        ]));
+
+        // The first refresh of docs asked while it was gone, the second after it was recreated.
+        const lateNotFound = createDeferred<Response>();
+        const recreated = createDeferred<Response>();
+        const slots = [lateNotFound, recreated];
+        vi.mocked(fetch).mockImplementation(async () => await slots.shift()!.promise);
+        act(() => {
+          result.current.handleFileChange('docs/a.md');
+        });
+        act(() => {
+          result.current.handleFileChange('docs/b.md');
+        });
+        await waitFor(() => expect(slots).toHaveLength(0));
+
+        await act(async () => {
+          recreated.resolve(answer([file('docs/new.md')]));
+          await Promise.resolve();
+        });
+        await waitFor(() => expect(childPaths(result.current.entries, 'docs')).toEqual(['docs/new.md']));
+
+        await act(async () => {
+          lateNotFound.resolve(notFound());
+          await Promise.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+
+        expect(result.current.expandedPaths.has('docs')).toBe(true);
+        expect(childPaths(result.current.entries, 'docs')).toEqual(['docs/new.md']);
+      });
+
+      it('still clears a folder when the newest refresh of it finds it gone', async () => {
+        const listings = new Map<string, TreeEntry[]>([
+          ['', [dir('docs')]],
+          ['docs', [file('docs/old.md')]],
+        ]);
+        const { result } = await renderWithLoadedDocs(listings);
+
+        listings.delete('docs');
+        await act(async () => {
+          result.current.handleFileChange('docs/old.md');
+        });
+
+        await waitFor(() => expect(result.current.expandedPaths.has('docs')).toBe(false));
+        expect(childPaths(result.current.entries, 'docs')).toBeNull();
+      });
+
+      it('drops a refresh that went out before the hidden-files filter changed', async () => {
+        const visible = [file('notes.md')];
+        const withHidden = [file('.env.example'), file('notes.md')];
+        let heldRefresh: ReturnType<typeof createDeferred<Response>> | null = null;
+        vi.mocked(fetch).mockImplementation(async (input) => {
+          const showHidden = getRequestUrl(input).searchParams.get('showHidden') === 'true';
+          if (showHidden && heldRefresh) {
+            const held = heldRefresh;
+            heldRefresh = null;
+            return await held.promise;
+          }
+          return answer(showHidden ? withHidden : visible);
+        });
+        const { result, rerender } = renderHook(
+          ({ hidden }) => useFileTree('main', hidden),
+          { initialProps: { hidden: true } },
+        );
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        expect(result.current.entries.map((entry) => entry.path)).toEqual(['.env.example', 'notes.md']);
+
+        // A refresh goes out with hidden files shown, and they are turned off before it answers.
+        const held = createDeferred<Response>();
+        heldRefresh = held;
+        act(() => {
+          result.current.handleFileChange('notes.md');
+        });
+        rerender({ hidden: false });
+        await waitFor(() => {
+          expect(result.current.entries.map((entry) => entry.path)).toEqual(['notes.md']);
+        });
+
+        await act(async () => {
+          held.resolve(answer(withHidden));
+          await Promise.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+
+        expect(result.current.entries.map((entry) => entry.path)).toEqual(['notes.md']);
+      });
+
+      it('stops a catch-up that is under way when the hidden-files filter changes, so it asks for nothing with the old filter', async () => {
+        const requests: Array<{ dir: string; showHidden: boolean }> = [];
+        const rootAnswer = createDeferred<Response>();
+        let holdRoot = false;
+        vi.mocked(fetch).mockImplementation(async (input) => {
+          const url = getRequestUrl(input);
+          const dirPath = url.searchParams.get('path') ?? '';
+          const showHidden = url.searchParams.get('showHidden') === 'true';
+          requests.push({ dir: dirPath, showHidden });
+          if (holdRoot && dirPath === '' && showHidden) {
+            holdRoot = false;
+            return await rootAnswer.promise;
+          }
+          if (dirPath === '') return answer(showHidden ? [dir('docs'), file('.env.example')] : [dir('docs')]);
+          return answer([file(`${dirPath}/a.md`)]);
+        });
+        const { result, rerender } = renderHook(
+          ({ hidden }) => useFileTree('main', hidden),
+          { initialProps: { hidden: true } },
+        );
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        await act(async () => {
+          await result.current.toggleDirectory('docs');
+        });
+        await waitFor(() => expect(childPaths(result.current.entries, 'docs')).toEqual(['docs/a.md']));
+
+        // The catch-up after a reconnect has docs still to list when hidden files are turned off.
+        holdRoot = true;
+        let catchUp!: Promise<void>;
+        act(() => {
+          catchUp = result.current.refreshOpenDirectories();
+        });
+        await waitFor(() => expect(holdRoot).toBe(false));
+        rerender({ hidden: false });
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        const requestsBeforeAnswer = requests.length;
+
+        await act(async () => {
+          rootAnswer.resolve(answer([dir('docs'), file('.env.example')]));
+          await catchUp;
+        });
+
+        expect(requests.slice(requestsBeforeAnswer).filter((request) => request.showHidden)).toEqual([]);
+        expect(result.current.entries.map((entry) => entry.path)).toEqual(['docs']);
+      });
+
+      it('does not keep the listing of a folder that was closed before its reconnect listing arrived', async () => {
+        const listings = new Map<string, TreeEntry[]>([
+          ['', [dir('projects')]],
+          ['projects', [dir('projects/docs'), file('projects/readme.md')]],
+          ['projects/docs', [file('projects/docs/old.md')]],
+        ]);
+        serveListings(listings);
+        const { result } = renderHook(() => useFileTree());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        for (const path of ['projects', 'projects/docs']) {
+          await act(async () => {
+            await result.current.toggleDirectory(path);
+          });
+        }
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/docs')).toEqual(['projects/docs/old.md']);
+        });
+
+        // The catch-up after a reconnect: the root and projects answer at once, docs is still on its way.
+        const docsAnswer = createDeferred<Response>();
+        vi.mocked(fetch).mockImplementation(async (input) => {
+          const dirPath = getRequestUrl(input).searchParams.get('path') ?? '';
+          if (dirPath === 'projects/docs') return await docsAnswer.promise;
+          return answer(dirPath === ''
+            ? [dir('projects')]
+            : [dir('projects/docs'), file('projects/new.md'), file('projects/readme.md')]);
+        });
+        let catchUp!: Promise<void>;
+        act(() => {
+          catchUp = result.current.refreshOpenDirectories();
+        });
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects')).toEqual([
+            'projects/docs',
+            'projects/new.md',
+            'projects/readme.md',
+          ]);
+        });
+
+        // docs is closed before its listing arrives.
+        await act(async () => {
+          await result.current.toggleDirectory('projects/docs');
+        });
+        await act(async () => {
+          docsAnswer.resolve(answer([file('projects/docs/new.md')]));
+          await catchUp;
+        });
+        expect(childPaths(result.current.entries, 'projects/docs')).toBeNull();
+
+        // Opening it reads it.
+        vi.mocked(fetch).mockImplementation(async () => answer([file('projects/docs/newest.md')]));
+        await act(async () => {
+          await result.current.toggleDirectory('projects/docs');
+        });
+        await waitFor(() => {
+          expect(childPaths(result.current.entries, 'projects/docs')).toEqual(['projects/docs/newest.md']);
+        });
       });
     });
   });

@@ -37,7 +37,7 @@ describe('MediaViewer', () => {
     const { container } = render(<MediaViewer file={mediaFile('renders/demo cut.mp4')} agentId="agent-1" active />);
 
     const video = container.querySelector('video');
-    expect(video).toHaveAttribute('src', '/api/files/raw?path=renders%2Fdemo%20cut.mp4&agentId=agent-1');
+    expect(video).toHaveAttribute('src', '/api/files/raw?path=renders%2Fdemo%20cut.mp4&agentId=agent-1&v=0');
     expect(video).toHaveAttribute('controls');
     expect(video).toHaveAttribute('preload', 'metadata');
     expect(container.querySelector('audio')).toBeNull();
@@ -48,10 +48,22 @@ describe('MediaViewer', () => {
 
     expect(container.querySelector('audio')).toHaveAttribute(
       'src',
-      '/api/files/raw?path=notes%2Fstandup.m4a&agentId=agent-1',
+      '/api/files/raw?path=notes%2Fstandup.m4a&agentId=agent-1&v=0',
     );
     expect(screen.getByText('standup.m4a')).toBeInTheDocument();
     expect(container.querySelector('video')).toBeNull();
+  });
+
+  it('asks for the file again when it changes on disk, so the player does not reuse its old copy', () => {
+    const file = mediaFile('renders/demo.mp4');
+    const { container, rerender } = render(<MediaViewer file={file} agentId="agent-1" active />);
+
+    rerender(<MediaViewer file={{ ...file, viewerVersion: 2 }} agentId="agent-1" active />);
+
+    expect(container.querySelector('video')).toHaveAttribute(
+      'src',
+      '/api/files/raw?path=renders%2Fdemo.mp4&agentId=agent-1&v=2',
+    );
   });
 
   it('pauses when its tab stops showing', () => {
@@ -79,7 +91,7 @@ describe('MediaViewer', () => {
     expect(voiceNote.container.querySelector('video')).toBeNull();
     expect(voiceNote.container.querySelector('audio')).toHaveAttribute(
       'src',
-      '/api/files/raw?path=voice-note.webm&agentId=agent-1',
+      '/api/files/raw?path=voice-note.webm&agentId=agent-1&v=0',
     );
   });
 
@@ -93,7 +105,7 @@ describe('MediaViewer', () => {
     expect(await screen.findByText("This browser can't play this video format.")).toBeInTheDocument();
     expect(screen.getByText("Can't play clip.mkv")).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'clip.mkv');
-    expect(fetchMock).toHaveBeenCalledWith('/api/files/raw?path=clip.mkv&agentId=agent-1', {
+    expect(fetchMock).toHaveBeenCalledWith('/api/files/raw?path=clip.mkv&agentId=agent-1&v=0', {
       headers: { Range: 'bytes=0-0' },
     });
   });

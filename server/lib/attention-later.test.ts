@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createAttentionLater as createStore, LATER_CHANGE_TTL_MS, LATER_MAX_ENTRIES, type AttentionLater, type AttentionLaterOptions } from './attention-later.js';
+import { createAttentionLater as createStore, LATER_CHANGE_TTL_MS, LATER_MAX_ENTRIES, LATER_WOKEN_TTL_MS, type AttentionLater, type AttentionLaterOptions } from './attention-later.js';
 
 const HOUR = 3_600_000;
 
@@ -49,12 +49,14 @@ describe('createAttentionLater', () => {
     expect(list.find((entry) => entry.key === 'tasks:t1:review')).toEqual({ key: 'tasks:t1:review', wake: 'change', parkedAt: clock });
   });
 
-  it('wakes a time entry once its time has come, and a change entry after a week', async () => {
+  it('keeps a time entry three days after it woke, so a question it brought back still waits, and drops a change entry after a week', async () => {
     const later = createAttentionLater({ filePath, now: () => clock });
     await later.park({ key: 'a', wake: 'time', until: clock + HOUR });
     await later.park({ key: 'b', wake: 'change', stamp: 1 });
 
-    clock += HOUR - 1;
+    clock += HOUR;
+    expect((await later.list()).map((entry) => entry.key)).toEqual(['a', 'b']);
+    clock += LATER_WOKEN_TTL_MS - 1;
     expect((await later.list()).map((entry) => entry.key)).toEqual(['a', 'b']);
     clock += 1;
     expect((await later.list()).map((entry) => entry.key)).toEqual(['b']);
@@ -62,11 +64,17 @@ describe('createAttentionLater', () => {
     expect(await later.list()).toEqual([]);
   });
 
-  it('brings an item back by key', async () => {
+  it('brings an item back by key: its entry wakes now and is kept as a woken one', async () => {
     const later = createAttentionLater({ filePath, now: () => clock });
-    await later.park({ key: 'a', wake: 'time', until: clock + HOUR });
+    const parkedAt = clock;
+    await later.park({ key: 'a', wake: 'change', stamp: 5 });
+    clock += HOUR;
     expect(await later.remove('a')).toBe(true);
+    expect(await later.list()).toEqual([{ key: 'a', wake: 'time', until: clock, parkedAt }]);
+    // Already back: nothing to bring back.
     expect(await later.remove('a')).toBe(false);
+    expect(await later.remove('b')).toBe(false);
+    clock += LATER_WOKEN_TTL_MS;
     expect(await later.list()).toEqual([]);
   });
 
@@ -78,7 +86,10 @@ describe('createAttentionLater', () => {
     await first.whenIdle();
 
     const second = createAttentionLater({ filePath, now: () => clock });
-    expect(await second.list()).toEqual([{ key: 'b', wake: 'change', stamp: 7, parkedAt: clock }]);
+    expect(await second.list()).toEqual([
+      { key: 'a', wake: 'time', until: clock, parkedAt: clock },
+      { key: 'b', wake: 'change', stamp: 7, parkedAt: clock },
+    ]);
   });
 
   it('reads a missing or broken file as nothing parked', async () => {

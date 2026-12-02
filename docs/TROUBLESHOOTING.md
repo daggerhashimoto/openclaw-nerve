@@ -177,6 +177,14 @@ curl http://127.0.0.1:3080/health
 - If it keeps happening, check firewall rules and the network path.
 - If a stale manual token is saved in the browser, remove `localStorage` key `oc-config` (or clear site data) and reload.
 
+### "Gateway unreachable at ..." in the connect dialog
+
+**Symptom:** The "Connect to your OpenClaw gateway" dialog shows `Gateway unreachable at ws://...`, or the reason the connection closed with, such as `Target not allowed`.
+
+**Cause:** Nerve opened its WebSocket but the gateway did not answer: it is down or restarting (Nerve started first at boot, `openclaw update` is running), or the URL points at a host Nerve may not reach (see "Target not allowed" below).
+
+**Fix:** Start the gateway (`openclaw gateway start`; `openclaw gateway status` shows whether it is running). When the dialog came up by itself (server-side auth, official gateway URL), Nerve keeps trying in the background, waiting 1 second at first and up to 30 seconds between attempts, and connects as soon as the gateway answers. It stops trying when you press **Connect to gateway**, edit the URL or token, or close the page. A connection you start by hand, to a URL you typed, is tried once.
+
 ### Auto-connect does not happen
 
 **Symptom:** The connect dialog appears although the gateway is running.
@@ -185,7 +193,7 @@ curl http://127.0.0.1:3080/health
 
 - `serverSideAuth` is `true` (the client is trusted and a gateway token is configured)
 - the saved gateway URL is empty or matches the server's gateway URL
-- that first connection succeeds
+- that first connection succeeds (if it fails, the dialog shows the error and Nerve retries, see above)
 
 **Fix:**
 
@@ -224,11 +232,11 @@ Setup writes these for its Tailscale, Network and Custom access modes, but not f
 
 ### "Target not allowed" WebSocket error
 
-**Symptom:** The browser console shows the WebSocket closing with code 1008 and reason `Target not allowed`.
+**Symptom:** The browser console shows the WebSocket closing with code 1008 and reason `Target not allowed`, and the connect dialog shows `Target not allowed`.
 
-**Cause:** The gateway URL's hostname is not in `WS_ALLOWED_HOSTS`, or its scheme is not `ws:` or `wss:`.
+**Cause:** The browser asked for a gateway other than `GATEWAY_URL` whose hostname is not in `WS_ALLOWED_HOSTS`, or its scheme is not `ws:` or `wss:`.
 
-**Fix:** Only `localhost`, `127.0.0.1` and `::1` are allowed by default. Add the gateway host to `.env` and restart:
+**Fix:** The gateway in `GATEWAY_URL`, `localhost`, `127.0.0.1` and `::1` are allowed by default. If you connect to a different gateway on purpose, add its host to `.env` and restart:
 
 ```bash
 WS_ALLOWED_HOSTS=mygateway.local
@@ -329,7 +337,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Check in order:**
 
-1. **Sound on?** Settings, Audio, **Sound effects** must be on. It is off by default and also controls spoken replies. (**UI sound volume** affects only the interface chimes, not TTS.)
+1. **Sound on?** Settings, Audio, **Sounds and spoken replies** must be on. It is off by default and controls the chimes too. (**UI sound volume** affects only the interface chimes, not TTS.)
 2. **Provider:** Settings, Audio, **TTS provider**.
 3. **API key present?**
    - OpenAI: `OPENAI_API_KEY`
@@ -492,13 +500,15 @@ MEMORY_PATH=/path/to/.openclaw/workspace/MEMORY.md
 
 ## Uploads
 
-### "Failed to import browser uploads."
+### A photo or file "is too large to upload"
 
-**Symptom:** Attaching files in the composer fails with "Failed to import browser uploads."
+**Symptom:** A file picked in the composer is not attached and the message reads `"<name>" is too large to upload (about 13 MB per file).` The other files of the same pick are attached as usual.
 
-**Cause:** All files picked at once go to the server in one request, which is capped at about 13 MB.
+**Cause:** Each file goes to the server in its own request, which is capped at about 13 MB. One file over the cap is refused; the others are not affected.
 
-**Fix:** Attach fewer or smaller files at a time. Non-image files are also capped at `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` (4 MB by default), with their own error message.
+**Fix:** Pick a smaller file, or shrink it first. With a Gateway that advertises no attachment limits, non-image files are also capped at `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` (4 MB by default), with their own error message. A current Gateway's limits replace that cap, and its non-image files do not go through this request.
+
+A file that fails for another reason is named in the message too, as `"<name>" was not uploaded: <reason>`. With an older Nerve, a pick that was too large together failed as a group with "Failed to import browser uploads."
 
 ### "Resolved attachment path is outside the workspace root."
 
@@ -552,7 +562,7 @@ MEMORY_PATH=/path/to/.openclaw/workspace/MEMORY.md
 - **Assigned tasks** create a child session under the assignee's root through gateway RPC (`sessions.create`, then `sessions.send`). If that root does not exist, the run fails with `Parent agent session not found: <session key>`.
 - **Unassigned or `operator` tasks** use the gateway's `sessions_spawn` HTTP tool, which must be in `gateway.tools.allow`. On macOS this path is disabled and the run fails with `Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).`
 
-Runs that never finish end with `Run timed out (polling limit reached)`.
+Runs that never finish end with `Run timed out (polling limit reached)`. A run that was still going when Nerve restarted is picked up again at start-up, so a restart does not leave the task in `in-progress`. If the agent finished while Nerve was down, the task moves to `review` with its final reply, also when the session has since left the session list. If the history does not end with a final reply, the run keeps being polled until it is 60 minutes old, counted from when the run started. If the gateway cannot give the history at all, the run is polled for 60 minutes after Nerve started. It then fails with the timeout above.
 
 **Fix:**
 
@@ -678,7 +688,7 @@ Nerve starts HTTPS on `SSL_PORT` (default 3443) when `certs/cert.pem` and `certs
 
 **Symptom:** Live updates (memory changes, token usage) do not arrive over HTTPS.
 
-**Cause:** The HTTPS server streams `text/event-stream` responses instead of buffering them, and compression skips `/api/events`.
+**Cause:** The HTTPS listener runs on the same adapter as the HTTP one, so it streams every response (`text/event-stream` and large media files included) instead of buffering it, and compression skips `/api/events`.
 
 **Fix:** This should work without changes. If it does not, check:
 

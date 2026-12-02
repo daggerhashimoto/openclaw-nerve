@@ -48,7 +48,7 @@ vi.mock('./openclaw-bin.js', () => ({
 }));
 
 import { setupWebSocketProxy, closeAllWebSockets, isConfiguredGatewayTarget, gatewayRelayUrl, _internals } from './ws-proxy.js';
-import { config } from './config.js';
+import { config, WS_ALLOWED_HOSTS } from './config.js';
 import { verifySession, parseSessionCookie } from './session.js';
 import { createDeviceBlock } from './device-identity.js';
 import { createServer as createHttpServer } from 'node:http';
@@ -152,6 +152,72 @@ describe('ws-proxy', () => {
       const { code, reason } = await waitForClose(ws);
       expect(code).toBe(1008);
       expect(reason).toContain('not allowed');
+    });
+
+    describe('a remote GATEWAY_URL outside WS_ALLOWED_HOSTS', () => {
+      /** The close the proxy sends within a short window, or null when it keeps the socket open. */
+      async function closeWithin(target: string, ms = 750): Promise<{ code: number; reason: string } | null> {
+        const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(target)}`);
+        const closed = await Promise.race([
+          waitForCloseOrError(ws),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
+        ]);
+        ws.terminate();
+        return closed;
+      }
+
+      /**
+       * Runs `fn` with no loopback host in WS_ALLOWED_HOSTS, so only the
+       * GATEWAY_URL rule can let the mock gateway (on 127.0.0.1) through.
+       */
+      async function withLoopbackNotAllowed(fn: () => Promise<void>): Promise<void> {
+        const removed = ['localhost', '127.0.0.1', '::1'].filter((host) => WS_ALLOWED_HOSTS.delete(host));
+        try {
+          await fn();
+        } finally {
+          for (const host of removed) WS_ALLOWED_HOSTS.add(host);
+        }
+      }
+
+      it('connects upstream to the configured gateway even though its host is not in WS_ALLOWED_HOSTS', async () => {
+        await withLoopbackNotAllowed(async () => {
+          mockedConfig.gatewayUrl = mockGw.httpUrl;
+          const ws = new WebSocket(
+            `ws://127.0.0.1:${proxyPort}/ws?target=${encodeURIComponent(mockGw.url + '/ws')}`,
+          );
+          // The challenge comes from the mock gateway, so the proxy reached it upstream.
+          const parsed = JSON.parse(await waitForMessage(ws));
+          expect(parsed.type).toBe('event');
+          expect(parsed.event).toBe('connect.challenge');
+          ws.close();
+        });
+      });
+
+      it('rejects that same host once GATEWAY_URL names another port', async () => {
+        await withLoopbackNotAllowed(async () => {
+          mockedConfig.gatewayUrl = 'http://127.0.0.1:1';
+          const closed = await closeWithin(mockGw.url + '/ws');
+          expect(closed).toEqual({ code: 1008, reason: 'Target not allowed' });
+        });
+      });
+
+      it('still rejects another host', async () => {
+        mockedConfig.gatewayUrl = 'https://gw.nerve.invalid';
+        const closed = await closeWithin('wss://evil.nerve.invalid/ws');
+        expect(closed).toEqual({ code: 1008, reason: 'Target not allowed' });
+      });
+
+      it('still rejects the gateway host on another port', async () => {
+        mockedConfig.gatewayUrl = 'https://gw.nerve.invalid';
+        const closed = await closeWithin('wss://gw.nerve.invalid:8443/ws');
+        expect(closed).toEqual({ code: 1008, reason: 'Target not allowed' });
+      });
+
+      it('still rejects a scheme that is not ws or wss', async () => {
+        mockedConfig.gatewayUrl = 'https://gw.nerve.invalid';
+        const closed = await closeWithin('https://gw.nerve.invalid/ws');
+        expect(closed).toEqual({ code: 1008, reason: 'Target not allowed' });
+      });
     });
 
     it('allows root path for gateway target', async () => {

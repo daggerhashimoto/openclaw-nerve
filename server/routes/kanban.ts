@@ -48,6 +48,8 @@ const POLL_SESSIONS_ACTIVE_MINUTES = 24 * 60;
 const PARENT_ROOT_LOOKUP_ACTIVE_MINUTES = 7 * 24 * 60;
 const PARENT_ROOT_LOOKUP_SESSIONS_LIMIT = 1000;
 const POLL_SESSIONS_LIMIT = 200;
+/** Pages of `sessions.list` a poller reads while it looks for a child: 10 pages of 200 sessions. */
+const POLL_SESSIONS_MAX_PAGES = 10;
 
 // ── Session completion poller ────────────────────────────────────────
 
@@ -222,6 +224,11 @@ function isFallbackChildSession(sessionKey: string, parentSessionKey: string): b
 function pickSpawnedChildSession(
   sessions: GatewaySessionSummary[],
   identity: KanbanFallbackRunIdentity,
+  /**
+   * A run picked up at start-up has no launch to compare the sessions with: every child under the root
+   * looks new. It takes a child only when the child carries the label this run was launched with.
+   */
+  requireOwnLabel = false,
 ): GatewaySessionSummary | null {
   const unseenChildren = sessions.filter((session) => {
     const sessionKey = getSessionKey(session);
@@ -231,6 +238,13 @@ function pickSpawnedChildSession(
   });
 
   if (unseenChildren.length === 0) return null;
+
+  if (requireOwnLabel) {
+    // The run key is built from the label the child was created with, so the child's label gives the key back
+    return unseenChildren.find(
+      (session) => buildKanbanFallbackRunKey(String(session.label ?? '')) === identity.correlationKey,
+    ) ?? null;
+  }
 
   const exactLabelMatch = unseenChildren.find((session) => session.label === identity.expectedChildLabel);
   if (exactLabelMatch) return exactLabelMatch;
@@ -308,15 +322,102 @@ async function reportKanbanChildCompletionToParent(params: {
   });
 }
 
+interface RunPollOptions {
+  intervalMs?: number;
+  /** Checks before the run is failed as timed out. The default is 720: 60 minutes. */
+  maxAttempts?: number;
+  /**
+   * `run.startedAt` of a run that a previous server process left going, set when a poller picks it
+   * up at start-up. See {@link createRunAgeCounter}.
+   */
+  resumedRunStartedAt?: number;
+}
+
+/**
+ * For a run a previous server process left going: its age counts against the polling limit as if
+ * this poller had watched it all along, but only from the first poll that has seen its child
+ * session, so a run that finished while Nerve was down is completed before the limit can fail it.
+ * A poll that could not see the child (a gateway that is not answering yet) does not call the
+ * returned function, and its attempts count one each as for any run. Called with the poller's
+ * attempt count, it returns the count to go on from; after the first call it changes nothing.
+ */
+function createRunAgeCounter(resumedRunStartedAt: number | undefined, intervalMs: number) {
+  let startedAt = resumedRunStartedAt;
+  return (attempts: number): number => {
+    if (startedAt === undefined) return attempts;
+    const counted = Math.max(attempts, Math.floor((Date.now() - startedAt) / intervalMs));
+    startedAt = undefined;
+    return counted;
+  };
+}
+
+/**
+ * Whether a child session's history ends with the reply that finished its run. Assistant text
+ * alone does not say so: a child that is still working writes narration too. The gateway marks the
+ * final reply `__openclaw.runTerminal` for an agent it runs itself, and the model stopped on it
+ * (`stopReason: 'stop'`). A Claude CLI agent's final reply carries only the stop reason. The
+ * messages before it end in a tool call (`toolUse`, `tool_use`), and a run that waits on a tool
+ * result or a prompt ends in a message that is not the assistant's.
+ */
+function endsWithFinalReply(messages: Array<Record<string, unknown>>): boolean {
+  const last = messages[messages.length - 1];
+  if (last?.role !== 'assistant') return false;
+  const meta = last.__openclaw as { runTerminal?: unknown } | undefined;
+  return meta?.runTerminal === true || last.stopReason === 'stop';
+}
+
+/**
+ * Read `sessions.list` for a poller: the sessions active in the last day, 200 to a page. A poller
+ * that must not take a session missing from the first page for a gone one passes `found`: the
+ * pages after the first are read while `found` says no and the gateway reports more.
+ */
+async function listPollSessions(
+  found?: (sessions: GatewaySessionSummary[]) => boolean,
+): Promise<GatewaySessionSummary[]> {
+  const sessions: GatewaySessionSummary[] = [];
+  let offset = 0;
+  for (let page = 1; page <= POLL_SESSIONS_MAX_PAGES; page += 1) {
+    const response = await gatewayRpcCall('sessions.list', {
+      activeMinutes: POLL_SESSIONS_ACTIVE_MINUTES,
+      limit: POLL_SESSIONS_LIMIT,
+      ...(offset > 0 ? { offset } : {}),
+    }) as { sessions?: GatewaySessionSummary[]; hasMore?: unknown; nextOffset?: unknown };
+    if (Array.isArray(response.sessions)) sessions.push(...response.sessions);
+    if (!found || found(sessions) || response.hasMore !== true || typeof response.nextOffset !== 'number') break;
+    offset = response.nextOffset;
+  }
+  return sessions;
+}
+
+/** Last messages of a child session on the primary path, read with the `sessions_history` tool. */
+async function readPrimaryChildMessages(childSessionKey: string): Promise<Array<Record<string, unknown>>> {
+  const histRaw = await invokeGatewayTool('sessions_history', {
+    sessionKey: childSessionKey,
+    limit: 3,
+  });
+  return (parseGatewayResponse(histRaw).messages ?? []) as Array<Record<string, unknown>>;
+}
+
+/** Last messages of a child session on the assigned-root path, read with `sessions.get`. */
+async function readFallbackChildMessages(childSessionKey: string): Promise<Array<Record<string, unknown>>> {
+  const histResponse = await gatewayRpcCall('sessions.get', {
+    key: childSessionKey,
+    limit: 3,
+    includeTools: true,
+  }) as { messages?: Array<Record<string, unknown>> };
+  return Array.isArray(histResponse.messages) ? histResponse.messages : [];
+}
+
 /** Poll gateway subagents for a kanban run until it finishes, then complete the run. */
 function pollSessionCompletion(
   store: ReturnType<typeof getKanbanStore>,
   taskId: string,
   identity: KanbanRunIdentity,
-  intervalMs = 5_000,
-  maxAttempts = 720, // 60 minutes max
+  { intervalMs = 5_000, maxAttempts = 720, resumedRunStartedAt }: RunPollOptions = {},
 ): void {
   let attempts = 0;
+  const resumed = resumedRunStartedAt !== undefined;
+  const countRunAge = createRunAgeCounter(resumedRunStartedAt, intervalMs);
 
   const poll = async () => {
     attempts++;
@@ -343,7 +444,28 @@ function pollSessionCompletion(
       const recent = (parsed.recent ?? []) as Array<Record<string, unknown>>;
       const all = [...active, ...recent];
 
-      const match = findGatewayRunMatch(all, identity);
+      let match = findGatewayRunMatch(all, identity);
+      // The history that showed the run was over, for the completion below to use
+      let finalMessages: Array<Record<string, unknown>> | undefined;
+      let childRead = true;
+      if (!match && resumed && identity.childSessionKey) {
+        // The list holds every run still going and the ones that ended in the last two hours, so a
+        // run that finished while Nerve was down has left it and is not running. Only a history that
+        // ends with the run's final reply says so: anything else leaves the run going, and so does a
+        // read that fails, which the next poll tries again.
+        try {
+          const messages = await readPrimaryChildMessages(identity.childSessionKey);
+          if (endsWithFinalReply(messages)) {
+            match = { childSessionKey: identity.childSessionKey, status: 'done' };
+            finalMessages = messages;
+          }
+        } catch (err) {
+          childRead = false;
+          console.warn(`[kanban] Could not fetch history for ${identity.correlationKey}:`, err);
+        }
+      }
+      // A resumed run's age counts once the child has been read
+      if (childRead) attempts = countRunAge(attempts);
       if (!match) {
         trackTimeout(poll, intervalMs);
         return;
@@ -364,12 +486,7 @@ function pollSessionCompletion(
           console.warn(`[kanban] Run ${identity.correlationKey} completed without a child session key`);
         } else {
           try {
-            const histRaw = await invokeGatewayTool('sessions_history', {
-              sessionKey: childSessionKey,
-              limit: 3,
-            });
-            const histParsed = parseGatewayResponse(histRaw);
-            const messages = (histParsed.messages ?? []) as Array<Record<string, unknown>>;
+            const messages = finalMessages ?? await readPrimaryChildMessages(childSessionKey);
             resultText = getLastAssistantText(messages, resultText);
           } catch (err) {
             console.warn(`[kanban] Could not fetch history for ${identity.correlationKey}:`, err);
@@ -423,10 +540,11 @@ function pollFallbackSessionCompletion(
   store: ReturnType<typeof getKanbanStore>,
   taskId: string,
   identity: KanbanFallbackRunIdentity,
-  intervalMs = 5_000,
-  maxAttempts = 720,
+  { intervalMs = 5_000, maxAttempts = 720, resumedRunStartedAt }: RunPollOptions = {},
 ): void {
   let attempts = 0;
+  const resumed = resumedRunStartedAt !== undefined;
+  const countRunAge = createRunAgeCounter(resumedRunStartedAt, intervalMs);
 
   const poll = async () => {
     attempts++;
@@ -447,15 +565,18 @@ function pollFallbackSessionCompletion(
         return;
       }
 
-      const sessionsResponse = await gatewayRpcCall('sessions.list', {
-        activeMinutes: POLL_SESSIONS_ACTIVE_MINUTES,
-        limit: POLL_SESSIONS_LIMIT,
-      }) as { sessions?: GatewaySessionSummary[] };
-      const sessions = Array.isArray(sessionsResponse.sessions) ? sessionsResponse.sessions : [];
+      const storedChildKey = task.run?.childSessionKey ?? task.run?.sessionId ?? identity.childSessionKey;
+      // For a resumed run the child may sit on a later page of the list: read pages until it is
+      // there (by its key, or by the run's own label when no key was stored) before it counts as gone
+      const sessions = await listPollSessions(resumed ? (listed) => (
+        storedChildKey
+          ? listed.some((candidate) => getSessionKey(candidate) === storedChildKey)
+          : pickSpawnedChildSession(listed, identity, true) !== null
+      ) : undefined);
 
-      let activeSessionKey = task.run?.childSessionKey ?? task.run?.sessionId ?? identity.childSessionKey;
+      let activeSessionKey = storedChildKey;
       if (!activeSessionKey) {
-        const spawned = pickSpawnedChildSession(sessions, identity);
+        const spawned = pickSpawnedChildSession(sessions, identity, resumed);
         const spawnedSessionKey = spawned ? getSessionKey(spawned) : null;
         if (spawnedSessionKey) {
           activeSessionKey = spawnedSessionKey;
@@ -471,11 +592,34 @@ function pollFallbackSessionCompletion(
       }
 
       if (!activeSessionKey) {
+        // No child to read: the list has been read and has none
+        attempts = countRunAge(attempts);
         trackTimeout(poll, intervalMs);
         return;
       }
 
-      const session = sessions.find((candidate) => getSessionKey(candidate) === activeSessionKey);
+      let session = sessions.find((candidate) => getSessionKey(candidate) === activeSessionKey);
+      // The history that showed the run was over, for the completion below to use
+      let finalMessages: Array<Record<string, unknown>> | undefined;
+      let childRead = true;
+      if (!session && resumed) {
+        // The list is a window of recent sessions: a run that finished before it has left it, and
+        // the pages above did not have the child. Only a history that ends with the run's final
+        // reply says the run is over: anything else leaves the run going, and so does a read that
+        // fails, which the next poll tries again.
+        try {
+          const messages = await readFallbackChildMessages(activeSessionKey);
+          if (endsWithFinalReply(messages)) {
+            session = { sessionKey: activeSessionKey, status: 'done' };
+            finalMessages = messages;
+          }
+        } catch (err) {
+          childRead = false;
+          console.warn(`[kanban] Could not fetch history for ${activeSessionKey}:`, err);
+        }
+      }
+      // A resumed run's age counts once the child has been read
+      if (childRead) attempts = countRunAge(attempts);
       if (!session) {
         trackTimeout(poll, intervalMs);
         return;
@@ -509,12 +653,7 @@ function pollFallbackSessionCompletion(
       if (isDone) {
         let resultText = 'Completed (no result text)';
         try {
-          const histResponse = await gatewayRpcCall('sessions.get', {
-            key: activeSessionKey,
-            limit: 3,
-            includeTools: true,
-          }) as { messages?: Array<Record<string, unknown>> };
-          const messages = Array.isArray(histResponse.messages) ? histResponse.messages : [];
+          const messages = finalMessages ?? await readFallbackChildMessages(activeSessionKey);
           resultText = getLastAssistantText(messages, resultText);
         } catch (err) {
           console.warn(`[kanban] Could not fetch history for ${activeSessionKey}:`, err);
@@ -566,6 +705,66 @@ function pollFallbackSessionCompletion(
   };
 
   trackTimeout(poll, 3_000);
+}
+
+// ── Resuming runs after a restart ────────────────────────────────────
+
+/** Runs already picked up in this process, so the start-up code running twice does not poll one twice. */
+const resumedRunKeys = new Set<string>();
+
+/**
+ * Pick up the runs a previous server process left going.
+ *
+ * The pollers live in memory, so after a restart nothing watched a task whose run was still marked
+ * running, and the card stayed in In Progress for good. This starts the poller the execute route
+ * would have started, from the identifiers the store kept: the assigned-root one when the assignee
+ * resolves to a worker agent, the subagent one otherwise. Each poller reads the run's child
+ * session before the polling limit counts its age, so a run that finished while Nerve was down
+ * completes with its result.
+ *
+ * Call it once at start-up. It only schedules the pollers, so it does not wait for the gateway,
+ * and it never rejects. Returns how many runs it picked up.
+ */
+export async function resumeKanbanRuns(): Promise<number> {
+  try {
+    const store = getKanbanStore();
+    const { items } = await store.listTasks({ status: ['in-progress'], limit: 200 });
+
+    let resumed = 0;
+    for (const task of items) {
+      const run = task.run;
+      if (run?.status !== 'running' || resumedRunKeys.has(run.sessionKey)) continue;
+      resumedRunKeys.add(run.sessionKey);
+      resumed += 1;
+
+      const childSessionKey = run.childSessionKey ?? run.sessionId;
+      const parentSessionKey = resolveKanbanAssigneeRootSessionKey(task.assignee);
+      if (parentSessionKey) {
+        pollFallbackSessionCompletion(store, task.id, {
+          correlationKey: run.sessionKey,
+          parentSessionKey,
+          childSessionKey,
+          expectedChildLabel: run.sessionKey.replace(/^kanban-root:/, ''),
+          knownSessionKeysBefore: [parentSessionKey],
+          runId: run.runId,
+        }, { resumedRunStartedAt: run.startedAt });
+      } else {
+        pollSessionCompletion(store, task.id, {
+          correlationKey: run.sessionKey,
+          childSessionKey,
+          runId: run.runId,
+        }, { resumedRunStartedAt: run.startedAt });
+      }
+    }
+
+    if (resumed > 0) {
+      console.log(`[kanban] Picked up ${resumed} task run(s) the previous server left running`);
+    }
+    return resumed;
+  } catch (err) {
+    console.warn('[kanban] Could not resume running tasks:', err);
+    return 0;
+  }
 }
 
 // ── Zod schemas ──────────────────────────────────────────────────────
@@ -1476,6 +1675,16 @@ app.post('/api/kanban/tasks/:id/abort', rateLimitGeneral, async (c) => {
 
   try {
     const task = await store.abortTask(id, parsed.data.note, 'operator');
+
+    // Stop the agent too, the same chat.abort the app's Stop sends. Best effort and not awaited:
+    // the abort has already happened here, and a slow or down gateway must not hold up the answer.
+    const childSessionKey = task.run?.childSessionKey;
+    if (childSessionKey) {
+      void gatewayRpcCall('chat.abort', { sessionKey: childSessionKey }, 5_000).catch((err) => {
+        console.warn(`[kanban] Could not stop agent session ${childSessionKey} for aborted task ${id}:`, err);
+      });
+    }
+
     return c.json(task);
   } catch (err) {
     return handleWorkflowError(c, err);

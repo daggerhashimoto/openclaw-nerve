@@ -15,10 +15,18 @@
  * A send into a session that is already running is steered into that run: the gateway acks
  * with status "ok" and finishes our run id at once with an empty final, and the answer comes
  * in the active run. Then the store follows whichever run of the session speaks next.
+ *
+ * A reply can finish while the connection is down (a locked phone, a sleeping laptop, a gateway
+ * restart), and the gateway does not send again the frames a connection missed. So the frames
+ * are not the only way a reply ends: history is read when the connection is back, and when the
+ * clock runs out, and a reply it holds for the send ends the run as done. Only a read that
+ * holds none gives the run up as an error. A read that cannot be made settles nothing.
  */
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
+import { readChatHistory } from '@/features/chat/operations/historyPaging';
+import { processChatMessages } from '@/features/chat/operations/loadHistory';
 import { sendChatMessage } from '@/features/chat/operations/sendMessage';
 import {
   classifyStreamEvent,
@@ -27,9 +35,13 @@ import {
 } from '@/features/chat/operations/streamEventHandler';
 import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractTTSMarkers } from '@/features/tts/useTTS';
-import type { ChatEventPayload, GatewayEvent } from '@/types';
+import type { ChatMsg } from '@/features/chat/types';
+import type { ChatEventPayload, ChatMessage, GatewayEvent } from '@/types';
 
-/** With no frame for the run in this long, the reply is given up as an error. */
+/**
+ * With no frame for the run in this long, its history is read: a reply there ends the run as done,
+ * and no reply gives the run up as an error.
+ */
 export const REPLY_TIMEOUT_MS = 90_000;
 export const TIMEOUT_MESSAGE = 'No word from the agent for 90 seconds.';
 export const STOPPED_MESSAGE = 'The run was stopped.';
@@ -40,9 +52,11 @@ export type ReplyOrigin = 'board' | 'item';
 export interface InlineReply {
   sessionKey: string;
   origin: ReplyOrigin;
+  /** The send's idempotency key: each send is a new reply, even in the same words. */
+  id: string;
   /** What the operator sent. */
   prompt: string;
-  /** Working until the run's final or error. */
+  /** Working until the run's final or error, or until history shows its reply. */
   status: 'working' | 'done' | 'error';
   /** The assistant text so far, markers stripped. */
   text: string;
@@ -72,6 +86,11 @@ export interface InlineReplies {
   send: (sessionKey: string, text: string, origin: ReplyOrigin) => Promise<boolean>;
   /** Forgets the session's reply. A run still in flight goes on in the session. */
   dismiss: (sessionKey: string) => void;
+  /**
+   * The connection to the gateway is back. Frames sent while it was down are not sent again, so
+   * each reply in flight is read from history, and ends as done when it finished meanwhile.
+   */
+  recover: () => void;
   /** For useSyncExternalStore. */
   subscribe: (listener: () => void) => () => void;
   /** Points the store at the current gateway functions. */
@@ -81,6 +100,8 @@ export interface InlineReplies {
 }
 
 interface Run {
+  /** The idempotency key of the send: the gateway records the prompt under it. */
+  sendKey: string;
   runIds: Set<string>;
   /** Accumulated raw text, markers included, for the next delta. */
   raw: string;
@@ -106,6 +127,40 @@ function errorOf(payload: ChatEventPayload): string {
 function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   return `attention-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** The newest entries a history read looks at for the reply (the recovery read of the Chat view takes as many). */
+const HISTORY_ROWS = 120;
+
+/** The gateway records a chat.send prompt under its idempotency key, followed by `:user` from 2026.9. */
+function recordsSend(row: ChatMsg, sendKey: string): boolean {
+  return row.role === 'user' && (row.idempotencyKey === `${sendKey}:user` || row.idempotencyKey === sendKey);
+}
+
+/**
+ * The reply to a send in the entries of a history read, or null while they hold none: the reply that
+ * ended the send's own run, which the gateway marks with the run's id (see terminalRunId). Narration
+ * between tool calls is not marked, so a run still going has no reply yet, and a heartbeat or a cron
+ * result written after the reply is not taken for it. A send that queued behind a run is recorded
+ * before that run's reply, so the first reply after the prompt is not always the one.
+ *
+ * When no reply carries an id the send knows (the gateway may name a run differently), the reply is
+ * the only one that ended a run between the prompt and the next prompt, with no run going. A send
+ * steered into a run that was going gets that run's reply, the first after the prompt.
+ */
+function replyTo(raw: ChatMessage[], run: Run, sessionKey: string, active: boolean | null): string | null {
+  const rows = processChatMessages(raw, { sessionKey });
+  const endsRun = (row: ChatMsg) => row.role === 'assistant' && Boolean(row.terminalRunId);
+  const own = rows.filter((row) => endsRun(row) && run.runIds.has(row.terminalRunId as string));
+  if (own.length > 0) return own[own.length - 1].rawText.trim() || null;
+
+  const asked = rows.findIndex((row) => recordsSend(row, run.sendKey));
+  if (asked < 0) return null;
+  // The copy of the prompt a Claude CLI import adds is part of the same prompt
+  const next = rows.findIndex((row, i) => i > asked && row.role === 'user' && !row.importedPromptCopy);
+  const endings = rows.slice(asked + 1, next < 0 ? undefined : next).filter(endsRun);
+  const reply = run.followAny ? endings[0] : active !== true && endings.length === 1 ? endings[0] : undefined;
+  return reply?.rawText.trim() || null;
 }
 
 /** The store itself, without React. */
@@ -143,9 +198,38 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
 
   const arm = (sessionKey: string, run: Run) => {
     if (run.timer) clearTimeout(run.timer);
-    run.timer = setTimeout(() => {
-      if (runs.get(sessionKey) === run) settle(sessionKey, { status: 'error', error: TIMEOUT_MESSAGE });
-    }, REPLY_TIMEOUT_MS);
+    run.timer = setTimeout(() => { void check(sessionKey, run, true); }, REPLY_TIMEOUT_MS);
+  };
+
+  /**
+   * Reads the session's history for the run's reply. With `expired` (the clock ran out) a read that
+   * holds none ends the run as an error; a read after a reconnect only ever ends it as done, since
+   * the run may well be going on. A read that cannot be made (the connection is down, or on its
+   * way back) says nothing: the clock runs again, and the reconnect reads once more.
+   */
+  const check = async (sessionKey: string, run: Run, expired: boolean) => {
+    const clock = run.timer;
+    // A frame, a reconnect or the end of the run while the read was out is newer than the read
+    const current = () => runs.get(sessionKey) === run && run.timer === clock;
+    let text: string | null;
+    try {
+      const read = await readChatHistory({ rpc: gateway.rpc, sessionKey, limit: HISTORY_ROWS });
+      text = replyTo(read.raw, run, sessionKey, read.run.active);
+    } catch {
+      if (expired && current()) arm(sessionKey, run);
+      return;
+    }
+    if (!current()) return;
+    if (text !== null) settle(sessionKey, { status: 'done', text });
+    else if (expired) settle(sessionKey, { status: 'error', error: TIMEOUT_MESSAGE });
+  };
+
+  const recover = () => {
+    for (const [sessionKey, run] of runs) {
+      // The silence was the connection's, not the agent's: the run has a whole clock again
+      arm(sessionKey, run);
+      void check(sessionKey, run, false);
+    }
   };
 
   const onEvent = (event: GatewayEvent) => {
@@ -203,6 +287,7 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
 
     const idempotencyKey = newIdempotencyKey();
     const run: Run = {
+      sendKey: idempotencyKey,
       runIds: new Set([idempotencyKey]),
       raw: '',
       rawRunId: null,
@@ -211,7 +296,7 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
       followAny: false,
     };
     runs.set(sessionKey, run);
-    replies.set(sessionKey, { sessionKey, origin, prompt, status: 'working', text: '', error: null });
+    replies.set(sessionKey, { sessionKey, origin, id: idempotencyKey, prompt, status: 'working', text: '', error: null });
     notify();
     if (!unsubscribeGateway) unsubscribeGateway = gateway.subscribe(onEvent);
     arm(sessionKey, run);
@@ -252,6 +337,7 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
     isBusy: (sessionKey) => runs.has(sessionKey),
     send,
     dismiss,
+    recover,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -263,11 +349,15 @@ export function createInlineReplies(initialGateway: Gateway): InlineReplies {
 
 /** One store for the brief, on the app's gateway connection. */
 export function useInlineReplies(): InlineReplies {
-  const { rpc, subscribe } = useGateway();
+  const { rpc, subscribe, connectionState } = useGateway();
   const [store] = useState(() => createInlineReplies({ rpc, subscribe }));
   useEffect(() => {
     store.setGateway({ rpc, subscribe });
   }, [store, rpc, subscribe]);
+  // Replies that finished while the connection was down left no frames to see.
+  useEffect(() => {
+    if (connectionState === 'connected') store.recover();
+  }, [store, connectionState]);
   useEffect(() => () => store.close(), [store]);
   return store;
 }

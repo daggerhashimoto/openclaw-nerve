@@ -9,7 +9,7 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Play, Plus, Trash2, Pencil, History, Loader2, Settings2 } from 'lucide-react';
-import { useCrons, type CronJob, type CronRun } from '../hooks/useCrons';
+import type { CronJob, CronRun, CronsState } from '../hooks/useCrons';
 import { CronDialog } from './CronDialog';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { Pane } from '@/components/ui/Pane';
@@ -396,6 +396,8 @@ function CronRow({ job, focused, focusKey, onToggle, onRun, onDelete, onEdit, on
 }
 
 interface CronsTabProps {
+  /** The panel's one `useCrons` instance, which its tab badge reads too. */
+  crons: CronsState;
   /** Expand and scroll to this cron row when it changes (the tab was opened from outside). */
   focusCronId?: string | null;
   /** Changes with each request, so asking for the same cron again expands and scrolls to it again. */
@@ -403,8 +405,8 @@ interface CronsTabProps {
 }
 
 /** Workspace tab listing cron jobs with create/edit/delete/toggle controls. */
-export function CronsTab({ focusCronId = null, focusNonce }: CronsTabProps = {}) {
-  const { jobs, isLoading, error, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob } = useCrons();
+export function CronsTab({ crons, focusCronId = null, focusNonce }: CronsTabProps) {
+  const { jobs, isLoading, error, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob } = crons;
   const { refreshSessions } = useSessionContext();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMode, setDialogMode] = useState<'create' | 'edit'>('create');

@@ -20,12 +20,16 @@ The script runs five numbered stages: Prerequisites, Download, Install and build
 | `--repo <url>` | Git repository URL. Defaults to the upstream repository. |
 | `--skip-setup` | Skip the setup wizard. If there is no `.env`, one is generated from the gateway config. |
 | `--dry-run` | Simulate the install without changing anything. |
-| `--gateway-token <token>` | Gateway token for the prerequisite check and for a generated `.env`. |
-| `--gateway-url <url>` | Gateway URL: an absolute `http://` or `https://` URL without query or fragment. Used for the gateway probe and for a generated `.env`. |
+| `--gateway-token <token>` | Gateway token for the prerequisite check, for a generated `.env`, and as the setup wizard's gateway token (see below). |
+| `--gateway-url <url>` | Gateway URL: an absolute `http://` or `https://` URL without query or fragment. Used for the gateway probe, for a generated `.env`, and as the Gateway URL of the setup wizard (see below). |
 | `--access-mode <mode>` | Run setup non-interactively with this access mode: `local`, `network`, `custom`, `tailscale-ip` or `tailscale-serve`. The legacy value `tailscale` means `tailscale-ip`. |
 | `--help`, `-h` | Show usage. |
 
-`--gateway-token` and `--gateway-url` are not passed to the setup wizard. They only affect the gateway probe and the `.env` that the installer generates itself (see 4.1).
+`--gateway-url` reaches the setup wizard through the `NERVE_INSTALLER_GATEWAY_URL` environment variable, which the installer exports. The interactive wizard offers it as the default Gateway URL, and `--access-mode` (setup `--defaults`) tests and writes it, in both cases ahead of the URL in an existing `.env` and the local gateway found in `~/.openclaw/openclaw.json`. Without `--gateway-url`, setup uses the URL in `.env`, then the local gateway's URL, then `http://127.0.0.1:18789`.
+
+`--gateway-token` reaches the setup wizard through `NERVE_INSTALLER_GATEWAY_TOKEN`, which the installer sets on the `npm run setup` command only, never for `npm ci`, the build or any other step. The interactive wizard offers it as the token to use, and `--access-mode` tests and writes it, in both cases ahead of the token in an existing `.env`, the one found in `~/.openclaw/openclaw.json` and `OPENCLAW_GATEWAY_TOKEN`. Without `--gateway-token`, setup keeps its own order. So `--gateway-url X --gateway-token T --access-mode M` tests X with T.
+
+This precedence applies only when setup runs. With an existing `.env`, setup runs only when an interactive install without `--access-mode` is answered yes to `Run setup wizard anyway?`. Every other run, including every run with `--access-mode`, keeps the existing configuration, so neither flag is tested or written. The Configure decision table in 4.2 lists which runs start setup.
 
 Unknown options, missing values and invalid values exit 1.
 
@@ -148,7 +152,7 @@ Prints the target ref and what the clone or update would do.
 
 If `INSTALL_DIR/.git` exists:
 
-- The installer checks for local changes with `git status --porcelain --untracked-files=normal`, so untracked files count too.
+- The installer checks for local changes with `git status --porcelain --untracked-files=normal`, so untracked files count too. The `start.sh` wrapper that the macOS launchd step writes (5B.1) is listed in `.gitignore`, so a rerun does not see it as a local change. An install from before that rule still has `start.sh` untracked, and the check runs before the checkout that brings the rule, so the check also ignores an untracked `start.sh` at the repository root. Edits to a tracked `start.sh` and any other untracked file still count.
 - With local changes:
   - interactive mode warns that updating discards tracked edits and asks `Continue and overwrite local changes? (y/N)`;
   - non-interactive mode, or a terminal it cannot read, aborts with exit 1.
@@ -247,10 +251,10 @@ In a real run, the first matching case applies.
 |------|----------|
 | Dry-run | Prints the simulated setup path (and `GATEWAY_URL` if `--gateway-url` is set), then continues. |
 | `--skip-setup` | `.env` exists: keep it. No `.env`: run `generate_env_from_gateway`. |
-| `.env` exists, interactive, no `--access-mode` | Asks `Run setup wizard anyway? (y/N)`. Yes: `NERVE_INSTALLER=1 npm run setup` (a failure only warns). No, or the answer cannot be read: keep the existing config. |
+| `.env` exists, interactive, no `--access-mode` | Asks `Run setup wizard anyway? (y/N)`. Yes: `NERVE_INSTALLER=1 npm run setup` (a failure only warns; Ctrl+C at a prompt prints `Setup cancelled. Keeping the existing configuration.`, and the install continues with the existing `.env`). No, or the answer cannot be read: keep the existing config. |
 | `.env` exists, any other situation | Keep it. This includes any run with `--access-mode`, which is ignored when `.env` exists. |
 | No `.env`, `--access-mode` given | Runs `NERVE_INSTALLER=1 npm run setup -- --defaults --access-mode <mode>`, in interactive and non-interactive runs alike. A failure exits 1 with `Setup failed for --access-mode <mode>`. It never falls back to raw `.env` generation. |
-| No `.env`, interactive | Runs the wizard (`NERVE_INSTALLER=1 npm run setup`). If the wizard fails or exits early, for example because the gateway token is rejected, the installer falls back to `generate_env_from_gateway`, which does not verify the token. |
+| No `.env`, interactive | Runs the wizard (`NERVE_INSTALLER=1 npm run setup`) and keeps its output visible. Ctrl+C at a prompt (wizard exit code 130) stops the installer with `Setup cancelled`: no `.env` is written and no service is installed. Any other failure, for example a gateway token the wizard rejects, falls back to `generate_env_from_gateway`, which does not verify the token. The install then finishes, but the success headline is replaced by `Nerve is configured with a gateway token that was never verified` with the command to run (`cd <INSTALL_DIR> && npm run setup`), and the exit code is 2. |
 | No `.env`, non-interactive | Runs `generate_env_from_gateway`. |
 
 A non-interactive install without `--access-mode` therefore only writes a minimal `.env`. It applies none of the gateway config changes in 4.3. Running `npm run setup -- --defaults` afterwards applies them.
@@ -475,15 +479,16 @@ When systemd or launchd started Nerve, the installer polls `http://<HOST>:<PORT>
 
 Prints "Done", then one of:
 
-- Nerve answered `/health`: the success box with the URL, plus the restart and log commands for the platform.
-- Otherwise: a headline that says what happened (not started yet, service failed to start, started but not responding, or updated but not restarted), the log command when a service exists, the exact commands to start it, and the URL to open once it runs.
+- Nerve answered `/health`: the success box with the URL, plus the restart and log commands for the platform. If the wizard failed and the installer fell back to an unverified token (see 4.2), the `Nerve installed!` headline is replaced by the unverified token notice.
+- Otherwise: a headline that says what happened (not started yet, service failed to start, started but not responding, or updated but not restarted), the unverified token notice when it applies, the log command when a service exists, the exact commands to start it, and the URL to open once it runs.
 
 Both also list the deployment guides (from `scripts/lib/deployment-guides.json`, when readable) and the install directory.
 
 URL logic:
 
 - Reads `PORT` from `.env` (default `3080`).
-- If `HOST=0.0.0.0`, tries to show a detected LAN IP URL.
+- If `.env` has `ALLOWED_ORIGINS`, shows its first entry. Setup writes the origin the browser must use there (the tailnet IP, the `*.ts.net` name, or the LAN address), and the `/ws` upgrade refuses any other non-loopback origin.
+- Otherwise, if `HOST=0.0.0.0`, tries to show a detected LAN IP URL.
 - Otherwise shows `http://localhost:<port>`.
 
 ### 6.3 Exit semantics
@@ -493,8 +498,9 @@ URL logic:
 | 0 | Nerve answered its health check. |
 | 0 | Installed and configured, but no service was set up (systemd not running, or the user declined the service). The printed `npm start` command starts it. |
 | 0 | Dry-run completed successfully. |
-| 2 | Partial success. Installed, but `.env` is missing or unusable, or Nerve is not running because the service could not be installed (no root access, or a refused path), failed to start, or did not answer its health check. |
+| 2 | Partial success. Installed, but `.env` is missing or unusable, or holds a gateway token the setup wizard never verified (the wizard failed and the installer fell back to the gateway config), or Nerve is not running because the service could not be installed (no root access, or a refused path), failed to start, or did not answer its health check. |
 | 1 | Hard failure: a prerequisite, download, install or build step failed, an option was rejected, `--access-mode` setup failed, or port `3080` was busy and no other port could be chosen (non-interactive run, or an unreadable terminal). |
+| 130 | The user cancelled the setup wizard with Ctrl+C. Nerve is built but not configured or started. Run `cd <INSTALL_DIR> && npm run setup`, or the installer again. |
 
 ---
 

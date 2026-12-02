@@ -12,7 +12,10 @@ import { InputBar, resetInputBarComposerSnapshotForTests } from './InputBar';
 
 const MB = 1024 * 1024;
 
-const { policyMock } = vi.hoisted(() => ({ policyMock: { value: null as GatewayAttachmentPolicy | null } }));
+const { policyMock, roomMock } = vi.hoisted(() => ({
+  policyMock: { value: null as GatewayAttachmentPolicy | null },
+  roomMock: { value: 'agent:main:main' },
+}));
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGatewayAttachmentPolicy: () => policyMock.value,
@@ -48,7 +51,7 @@ vi.mock('@/hooks/useInputHistory', () => ({
 }));
 
 vi.mock('@/contexts/SessionContext', () => ({
-  useSessionContext: () => ({ sessions: [], agentName: 'Agent' }),
+  useSessionContext: () => ({ sessions: [], agentName: 'Agent', currentSession: roomMock.value }),
 }));
 
 vi.mock('@/contexts/SettingsContext', () => ({
@@ -63,6 +66,7 @@ describe('InputBar with a Gateway that takes files', () => {
 
   beforeEach(() => {
     resetInputBarComposerSnapshotForTests();
+    roomMock.value = 'agent:main:main';
     policyMock.value = { maxBytes: 20 * MB, maxImageBytes: 6 * MB, maxPayload: 25 * MB };
     // The server's defaults: no file-reference flags, so the old picker offered images only
     uploadConfig = { twoModeEnabled: false, inlineEnabled: true, fileReferenceEnabled: false, inlineAttachmentMaxMb: 4 };
@@ -108,14 +112,19 @@ describe('InputBar with a Gateway that takes files', () => {
   const resolveCalls = () => vi.mocked(global.fetch).mock.calls.filter(([input]) => String(input).includes('/api/upload-reference/resolve'));
   const sentPayload = (onSend: ReturnType<typeof vi.fn>) => onSend.mock.calls[0][2] as OutgoingUploadPayload;
 
-  function paste(...items: Array<{ kind: string; file: File }>) {
+  type ClipboardItemStub = { kind: string; file: File; text?: string };
+  function pasteAt(target: EventTarget, ...items: ClipboardItemStub[]) {
     const event = new Event('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
-      value: { items: items.map(({ kind, file }) => ({ kind, type: file.type, getAsFile: () => (kind === 'file' ? file : null) })) },
+      value: {
+        items: items.map(({ kind, file }) => ({ kind, type: file.type, getAsFile: () => (kind === 'file' ? file : null) })),
+        getData: (type: string) => items.find((item) => item.kind === 'string' && item.file.type === type)?.text ?? '',
+      },
     });
-    act(() => { document.dispatchEvent(event); });
+    act(() => { target.dispatchEvent(event); });
     return event;
   }
+  const paste = (...items: ClipboardItemStub[]) => pasteAt(document, ...items);
 
   describe('what it offers', () => {
     it('lets the picker choose any file when the Gateway advertises limits, whatever the server flags say', async () => {
@@ -209,6 +218,90 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(event.defaultPrevented).toBe(false);
     });
 
+    it('attaches a screenshot pasted into the composer, which has no text beside it', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = pasteAt(screen.getByLabelText('Message input'), { kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
+
+      expect(event.defaultPrevented).toBe(true);
+      await waitFor(() => expect(screen.getByText('screenshot.png')).toBeInTheDocument());
+    });
+
+    it('pastes the text of cells copied from a spreadsheet and attaches no picture of them', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      // Excel and Numbers put the cells as text, as html and as a rendered picture on the clipboard
+      const event = pasteAt(
+        screen.getByLabelText('Message input'),
+        { kind: 'string', file: fileOf('cells', 'text/plain', 12), text: 'Q1\t120\nQ2\t95' },
+        { kind: 'string', file: fileOf('cells', 'text/html', 40) },
+        { kind: 'file', file: fileOf('image.png', 'image/png', 900) },
+      );
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('image.png')).not.toBeInTheDocument();
+    });
+
+    it('attaches a file copied in Finder, which puts the file name on the clipboard as text', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = pasteAt(
+        screen.getByLabelText('Message input'),
+        { kind: 'string', file: fileOf('summary.pdf', 'text/plain', 11), text: 'summary.pdf' },
+        { kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) },
+      );
+
+      expect(event.defaultPrevented).toBe(true);
+      await waitFor(() => expect(screen.getByText('summary.pdf')).toBeInTheDocument());
+    });
+
+    it('attaches several files copied in Finder, whose names come one to a line', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = pasteAt(
+        screen.getByLabelText('Message input'),
+        { kind: 'string', file: fileOf('names', 'text/plain', 20), text: 'summary.pdf\ndata.csv\n' },
+        { kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) },
+        { kind: 'file', file: fileOf('data.csv', 'text/csv', 300) },
+      );
+
+      expect(event.defaultPrevented).toBe(true);
+      await waitFor(() => {
+        expect(screen.getByText('summary.pdf')).toBeInTheDocument();
+        expect(screen.getByText('data.csv')).toBeInTheDocument();
+      });
+    });
+
+    it('pastes as text a clipboard that only mentions a file name among other words', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      const event = pasteAt(
+        screen.getByLabelText('Message input'),
+        { kind: 'string', file: fileOf('words', 'text/plain', 30), text: 'see summary.pdf for the totals' },
+        { kind: 'file', file: fileOf('summary.pdf', 'application/pdf', 900) },
+      );
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('summary.pdf')).not.toBeInTheDocument();
+    });
+
+    it('leaves a paste into another field of the page alone', async () => {
+      render(
+        <>
+          <input aria-label="Search" />
+          <InputBar onSend={vi.fn()} isGenerating={false} />
+        </>,
+      );
+
+      const event = pasteAt(screen.getByLabelText('Search'), { kind: 'file', file: fileOf('screenshot.png', 'image/png', 900) });
+
+      expect(event.defaultPrevented).toBe(false);
+      await Promise.resolve();
+      expect(screen.queryByText('screenshot.png')).not.toBeInTheDocument();
+    });
+
     it('takes only images from the clipboard when the Gateway sets no limits, as before', async () => {
       policyMock.value = null;
       render(<InputBar onSend={vi.fn()} isGenerating={false} />);
@@ -287,6 +380,23 @@ describe('InputBar with a Gateway that takes files', () => {
 
       await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
       expect(input.value).toBe('');
+    });
+
+    it('clears only the files the message carried, not one attached while it was going out', async () => {
+      let accept: (result: SendResult) => void = () => {};
+      const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { accept = resolve; }));
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      pick(fileOf('notes.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('notes.pdf')).toBeInTheDocument());
+      await act(async () => { accept({ ok: true }); });
+
+      await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
+      expect(screen.getByText('notes.pdf')).toBeInTheDocument();
     });
   });
 
@@ -398,16 +508,95 @@ describe('InputBar with a Gateway that takes files', () => {
       await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
     });
 
-    it('does not bring back a plain message the Gateway refused: its bubble says "Not sent"', async () => {
-      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'busy' } satisfies SendResult);
+    it('brings back a plain message the Gateway refused, so it can be sent again without retyping', async () => {
+      const onSend = vi.fn()
+        .mockResolvedValueOnce({ ok: false, error: 'Not connected' } satisfies SendResult)
+        .mockResolvedValueOnce({ ok: true } satisfies SendResult);
       render(<InputBar onSend={onSend} isGenerating={false} />);
       const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
       fireEvent.input(input, { target: { value: 'just words' } });
 
       fireEvent.click(screen.getByLabelText('Send message'));
 
+      await waitFor(() => expect(screen.getByText(/did not take this message: Not connected/)).toBeInTheDocument());
+      expect(input.value).toBe('just words');
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+      expect(onSend.mock.calls[1][0]).toBe('just words');
+      await waitFor(() => expect(input.value).toBe(''));
+      await waitFor(() => expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument());
+    });
+
+    it('keeps a pasted screenshot and its text in the composer', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' } satisfies SendResult);
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'what is wrong here?' } });
+      paste({ kind: 'file', file: fileOf('screenshot.png', 'image/png', 100) });
+      await waitFor(() => expect(screen.getByText('screenshot.png')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(screen.getByText(/did not take this message: Not connected/)).toBeInTheDocument());
+      expect(input.value).toBe('what is wrong here?');
+      expect(screen.getByText('screenshot.png')).toBeInTheDocument();
+    });
+
+    it('does not put the draft back under another room when the operator moved on before the refusal', async () => {
+      let refuse: (result: SendResult) => void = () => {};
+      const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
+      const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'for the first room' } });
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText('Send message'));
       await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      roomMock.value = 'agent:other:main';
+      rerender(<InputBar onSend={onSend} isGenerating />);
+      await act(async () => { refuse({ ok: false, error: 'Not connected' }); });
+
+      await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
       expect(input.value).toBe('');
+      expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument();
+    });
+
+    it('leaves a file attached in the other room alone when the first room\'s refusal arrives', async () => {
+      let refuse: (result: SendResult) => void = () => {};
+      const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
+      const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      roomMock.value = 'agent:other:main';
+      rerender(<InputBar onSend={onSend} isGenerating />);
+      pick(fileOf('notes.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('notes.pdf')).toBeInTheDocument());
+      await act(async () => { refuse({ ok: false, error: 'Not connected' }); });
+
+      await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
+      expect(screen.getByText('notes.pdf')).toBeInTheDocument();
+    });
+
+    it('keeps what the operator typed while the send was out, after the message that came back', async () => {
+      let refuse: (result: SendResult) => void = () => {};
+      const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'the first message' } });
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      fireEvent.input(input, { target: { value: 'a second thought' } });
+      await act(async () => { refuse({ ok: false, error: 'Not connected' }); });
+
+      await waitFor(() => expect(input.value).toBe('the first message\n\na second thought'));
+      expect(input.selectionStart).toBe(input.value.length);
+      expect(input.selectionEnd).toBe(input.value.length);
     });
   });
 

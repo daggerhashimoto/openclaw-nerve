@@ -44,7 +44,7 @@ import { cn } from '@/lib/utils';
 import { getSessionKey } from '@/types';
 import { addSeen, readLastLook, readSeen, writeLastLook } from './attentionStorage';
 import { FIRST_RUN_WINDOW_MS } from './buildAttention';
-import { askChatKeys, buildBoard, chatKeysToday } from './buildBoard';
+import { answeringAsks, askChatKeys, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
 import { publishBoardFleet } from './boardFleet';
 import { checkedAt as checkedAtOf, failingItems, formatClock, headlineFor, kindWord, NOT_CONNECTED, reasonFor } from './briefCopy';
 import { StartHerePlate } from './AttentionCard';
@@ -238,10 +238,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [prevActive, setPrevActive] = useState(active);
   const [gate, setGate] = useState<Gate>(() => ({ armed: active, baseline: null, awaitSessions: false }));
   const [epoch, setEpoch] = useState(0);
-  // Read once per page session: hopping to a source and back must not reset "since you looked".
-  const [lastLook] = useState(() => readLastLook());
+  // Read when a look begins (the page load, or the tab coming back from a long absence): hopping to
+  // a source and back must not reset "since you looked".
+  const [lastLook, setLastLook] = useState(() => readLastLook());
   // When this look began, for Since you looked: being away is judged once, not as the clock runs.
-  const [lookStart] = useState(() => Date.now());
+  const [lookStart, setLookStart] = useState(() => Date.now());
   // Back from being away: the since-you-looked line will take the day slot once the board answers.
   const awayAtOpen = lastLook !== null && lookStart - lastLook > AWAY_MS;
   // The window cron run history is read for; fixed for the page session so a tick does not re-read it.
@@ -278,11 +279,21 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const hideNew = waiting || currentGate.awaitSessions;
   const baseline = currentGate.baseline;
 
-  // Last look: written when the view goes away or the page is hidden while it is open.
+  // Last look: written when the view goes away or the page is hidden while it is open. A tab kept
+  // open that comes back after more than AWAY_MS hidden starts a new look, as a page load would.
+  const newLook = useRef<() => void>(() => {});
+  const hiddenAt = useRef<number | null>(null);
   useEffect(() => {
     if (!active) return;
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') writeLastLook(Date.now());
+      if (document.visibilityState === 'hidden') {
+        hiddenAt.current = Date.now();
+        writeLastLook(hiddenAt.current);
+        return;
+      }
+      const away = hiddenAt.current === null ? 0 : Date.now() - hiddenAt.current;
+      hiddenAt.current = null;
+      if (away > AWAY_MS) newLook.current();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
@@ -355,11 +366,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [sessions]);
 
   // Summaries, and the ask judged with each, for every chat an agent's question can come from
-  // (the board's waiting signal, three days back), every chat active today (Today's rows) and the
-  // items shown open on Now, in one request.
+  // (the board's waiting signal, three days back or parked with Later), every chat active today
+  // (Today's rows) and the items shown open on Now, in one request.
   const replyStore = useInlineReplies();
   const chatKeys = useMemo(() => chatKeysToday(sessions, now), [sessions, now]);
-  const askKeys = useMemo(() => askChatKeys(sessions, now), [sessions, now]);
+  const askKeys = useMemo(() => askChatKeys(sessions, now, laterList.entries), [sessions, now, laterList.entries]);
   const [itemSummaryId, setItemSummaryId] = useState('');
   const summaryKeys = useMemo(() => {
     const items = itemSummaryId ? itemSummaryId.split('\n').map((entry) => entry.slice(0, entry.lastIndexOf('@'))) : [];
@@ -383,6 +394,15 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     sessionKeys: summaryKeys,
     signal: `${currentEpoch}|${refreshSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
   });
+  // Replies sent from items, as [session key, send id]: read as one string, so the board rebuilds
+  // when one is sent or dismissed, not on every word of it. A reply that failed answered nothing:
+  // its question waits again, with the error under it.
+  const itemSendsId = useSyncExternalStore(replyStore.subscribe, () => JSON.stringify(replyStore.keys().flatMap((key) => {
+    const reply = replyStore.get(key);
+    return reply?.origin === 'item' && reply.status !== 'error' ? [[key, reply.id]] : [];
+  })));
+  const itemSends = useMemo(() => JSON.parse(itemSendsId) as Array<[string, string]>, [itemSendsId]);
+  const [answering, setAnswering] = useState<ReadonlyMap<string, AnsweredAsk>>(() => new Map());
   // What was asked for, so a placeholder only ever waits on a summary that is coming.
   const askedSummaries = useMemo(() => new Set(summaryKeys), [summaryKeys]);
 
@@ -419,7 +439,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     summariesAsked: askedSummaries,
     agentNames,
     later: laterList.entries,
-  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, askedSummaries, agentNames, laterList.entries]);
+    answering,
+  }), [now, lastLook, seen, tasks, proposals, crons, cronRuns.runs, approvals.approvals, sessions, agentStatus, busyState, effectiveSources, summaries, summariesStale, askedSummaries, agentNames, laterList.entries, answering]);
+  // A question answered from its plate or row stays there with the reply under it, on the desk
+  // and on a phone's Now, until the reply is dismissed; the board does not count it as waiting.
+  const nextAnswering = answeringAsks(answering, itemSends, board.brief.decide);
+  if (nextAnswering !== answering) setAnswering(nextAnswering);
   const brief = board.brief;
   const boardSources = brief.sources;
 
@@ -487,9 +512,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const decideStable = [...approvalOrder.items, ...decisionOrder.items];
   let heldFailing = heldOf(failingStable, blocked.newKeys);
   let heldDecide = heldOf(decideStable, decideNew);
+  // The agent's next question in a chat the operator is replying to shows at once: the reply is under it.
+  const replyingIn = new Set(itemSends.map(([key]) => key));
+  const nextQuestions = decideStable
+    .filter((item) => item.kind === 'ask' && replyingIn.has(item.detail.sessionKey ?? '') && heldDecide.includes(item.key))
+    .map((item) => item.key);
   const autoReveal = [
     ...(heldFailing.length > 0 && settledCount(failingStable, blocked.newKeys) === 0 ? heldFailing : []),
-    ...(heldDecide.length > 0 && settledCount(decideStable, decideNew) === 0 ? heldDecide : []),
+    ...(heldDecide.length > 0 && settledCount(decideStable, decideNew) === 0 ? heldDecide : nextQuestions),
   ];
   if (autoReveal.length > 0) {
     const next = new Set([...revealed, ...autoReveal]);
@@ -513,7 +543,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const finishedItems = visible(finished.items);
   const actionable = (items: AttentionItem[]) => items.filter((item) => !pendingOf(item));
   const [preferPlate, setPreferPlate] = useState<string | null>(null);
-  const plateKey = usePlateKey(actionable(decide).map((item) => item.key), decideEpoch, preferPlate);
+  // A question the operator has answered no longer waits, so it never takes the plate.
+  const plateKey = usePlateKey(actionable(decide).filter((item) => !board.answered.has(item.key)).map((item) => item.key), decideEpoch, preferPlate);
 
   const agents = board.agents;
   const working = board.counts.working;
@@ -658,7 +689,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   /** Brings a parked item back by its board key; Later keeps it under its own key. */
   const bringBack = (key: string) => {
     const parked = board.later.find((entry) => entry.item.key === key);
-    laterList.bringBack(parked?.entry.key ?? key);
+    // Its entry wakes at the click; the board's clock moves there too, or it would hold the item
+    // in Later until the next tick.
+    setTick(laterList.bringBack(parked?.entry.key ?? key));
     focusRequest.current = { key, fallback: ['attention-decide', 'attention-headline'] };
     if (parked) announce(`‘${parked.item.title}’ is back.`);
   };
@@ -777,13 +810,25 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     refresh();
   };
 
+  // A new look: the last look written when the page was hidden becomes the one Since you looked
+  // reads from, away is judged afresh, and the board waits for new answers as it does on Refresh.
+  useEffect(() => {
+    newLook.current = () => {
+      setLastLook(readLastLook());
+      setLookStart(Date.now());
+      setSinceDone(false);
+      onRefresh();
+    };
+  });
+
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
   const allClear = brief.allClear && !waiting && connected;
   const disconnectedSince = connected ? null : link.lostAt;
 
-  const plate = allClear ? undefined : decide.find((item) => item.key === plateKey);
+  const plate = allClear ? undefined : decide.find((item) => item.key === plateKey && !board.answered.has(item.key));
   const rows = decide.filter((item) => item !== plate);
+  const answeredRows = decide.filter((item) => board.answered.has(item.key));
   const seenFailing = failingItems(brief.seen.blocked);
 
   // Mark seen is immediate; focus goes on to the next item as with an action.
@@ -1055,9 +1100,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         summary={expanded.has(item.key) ? summaryOf(item) : undefined}
         summaryAwaited={expanded.has(item.key) && summaryAwaitedOf(item)}
         history={options.history}
+        answered={board.answered.has(item.key)}
         nav={options.nav}
-        later={options.later ? laterFor(item) : undefined}
-        swipe={options.swipe ? swipeFor(item) : undefined}
+        later={options.later && !board.answered.has(item.key) ? laterFor(item) : undefined}
+        swipe={options.swipe && !board.answered.has(item.key) ? swipeFor(item) : undefined}
       />
     );
   };
@@ -1165,7 +1211,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // A receipt for the plate's item sits above the plate that moved on; the rest keep their place.
   const plateReceipts = rows.filter((item) => pendingOf(item) && plateCommitted.has(item.key));
   const rowItems = rows.filter((item) => !plateReceipts.includes(item));
-  const decideLive = actionable(decide);
+  // A question being answered is in sight but not waiting.
+  const decideLive = actionable(decide).filter((item) => !board.answered.has(item.key));
   const decideSection = (
     <Section
       id="attention-decide"
@@ -1215,6 +1262,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       </p>
       {/* Failures marked seen stay visible as a collapsed count; they are not gone. */}
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
+      {/* A question the operator answered stays in sight with the agent's reply until it is dismissed. */}
+      {answeredRows.length > 0 && renderRows(answeredRows, undefined, { nav: true })}
       {/* Parked items are not gone either: they wait in Later. */}
       {laterGroup}
     </section>

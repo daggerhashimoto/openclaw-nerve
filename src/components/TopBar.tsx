@@ -110,8 +110,11 @@ interface TopBarProps {
   logVisible: boolean;
   /** Show compact-layout panel launchers (Sessions/Workspace). */
   mobilePanelButtonsVisible?: boolean;
-  /** Renderable Sessions panel content (compact mode). */
-  sessionsPanel?: ReactNode;
+  /**
+   * Renderable Sessions panel content (compact mode). A function gets `closePanel`, so a pick
+   * can close the dropdown instead of leaving it over the chat.
+   */
+  sessionsPanel?: ReactNode | ((closePanel: () => void) => ReactNode);
   /** Renderable Workspace panel content (compact mode). */
   workspacePanel?: ReactNode;
   /** Current view mode (attention, chat or kanban). */
@@ -134,6 +137,12 @@ interface TopBarProps {
   /** Extra controls placed before Settings (for example, missed calls). */
   extraActions?: ReactNode;
 }
+
+/**
+ * A dialog that holds the page while it shows: Settings, a confirm, the call sheet, the task
+ * drawer. Each is modal only while open (the task drawer drops `aria-modal` when closed).
+ */
+const MODAL_DIALOG = '[role="dialog"][aria-modal="true"]';
 
 const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
   live: "Agents working",
@@ -177,6 +186,8 @@ export function TopBar({
   const togglePanel = useCallback((panel: PanelId) => {
     setActivePanel((prev) => (prev === panel ? null : panel));
   }, []);
+
+  const closePanel = useCallback(() => setActivePanel(null), []);
 
   // Open (never toggle closed) the panel a request names, once per nonce
   useEffect(() => {
@@ -249,12 +260,14 @@ export function TopBar({
     return () => document.removeEventListener("mousedown", handleClick);
   }, [visiblePanel]);
 
-  // Escape to close, unless a field, menu or dialog in the panel already closed on that key.
-  // Marked used, so the app's own Escape (which stops a running reply) stands down.
+  // Escape to close, unless a field, menu or dialog in the panel already closed on that key, or a
+  // dialog opened over the panel (Settings, from the bar) is showing: that one closes first and
+  // the panel stays as it was. Marked used, so the app's own Escape (which stops a running reply)
+  // stands down.
   useEffect(() => {
     if (!visiblePanel) return;
     function handleKey(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(MODAL_DIALOG)) return;
       e.preventDefault();
       setActivePanel(null);
     }
@@ -487,7 +500,8 @@ export function TopBar({
             {visiblePanel === "usage" && (
               <TokenUsage data={tokenData} range={tokenRange} onRangeChange={onTokenRangeChange} />
             )}
-            {visiblePanel === "sessions" && sessionsPanel}
+            {visiblePanel === "sessions" &&
+              (typeof sessionsPanel === "function" ? sessionsPanel(closePanel) : sessionsPanel)}
             {visiblePanel === "workspace" && workspacePanel}
           </Suspense>
         </div>

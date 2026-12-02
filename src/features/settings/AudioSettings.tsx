@@ -711,7 +711,7 @@ export function AudioSettings({
         </div>
       )}
 
-      {/* Sound Effects */}
+      {/* Sounds and spoken replies: one switch (oc-sound), off by default */}
       {showOutput && (
         <div className="settings-row items-start justify-between">
           <div className="flex items-center gap-3">
@@ -721,14 +721,14 @@ export function AudioSettings({
               <VolumeX size={14} className="text-muted-foreground" aria-hidden="true" />
             )}
             <div className="flex flex-col">
-              <span className="text-[0.867rem] font-medium text-foreground" id="sound-label">Sound effects</span>
-              <span className="text-[0.8rem] text-muted-foreground">Keep subtle UI cues and audio confirmations enabled.</span>
+              <span className="text-[0.867rem] font-medium text-foreground" id="sound-label">Sounds and spoken replies</span>
+              <span className="text-[0.8rem] text-muted-foreground">Chimes play and replies are read aloud only while this is on.</span>
             </div>
           </div>
           <Switch
             checked={soundEnabled}
             onCheckedChange={onToggleSound}
-            aria-label="Toggle sound effects"
+            aria-label="Toggle sounds and spoken replies"
           />
         </div>
       )}

@@ -559,11 +559,22 @@ describe('file-browser routes', () => {
       expect(json.content).toBe('# Hello World');
     });
 
-    it('returns 403 for non-existent file (resolveWorkspacePath fails)', async () => {
-      // resolveWorkspacePath returns null for non-existent files (unless allowNonExistent)
-      // so the route returns 403 "Invalid or excluded path", not 404
+    it('returns 404 for a file that does not exist, so an open tab can say it was deleted', async () => {
       const app = await buildApp();
       const res = await app.request('/api/files/read?path=nope.md');
+      expect(res.status).toBe(404);
+      expect(((await res.json()) as { error: string }).error).toBe('File not found');
+    });
+
+    it('returns 404 for a file whose folder is gone too', async () => {
+      const app = await buildApp();
+      const res = await app.request('/api/files/read?path=gone/deep/nope.md');
+      expect(res.status).toBe(404);
+    });
+
+    it('still returns 403 for an excluded path that does not exist', async () => {
+      const app = await buildApp();
+      const res = await app.request('/api/files/read?path=node_modules/nope.md');
       expect(res.status).toBe(403);
     });
 
@@ -651,6 +662,35 @@ describe('file-browser routes', () => {
         body: JSON.stringify({ path: 'conflict.md', content: 'updated', expectedMtime: 1 }),
       });
       expect(res.status).toBe(409);
+    });
+
+    it('answers 409 instead of recreating a file that was deleted since it was loaded', async () => {
+      const filePath = path.join(tmpDir, 'deleted.md');
+      await fs.writeFile(filePath, 'original');
+      const { mtimeMs } = await fs.stat(filePath);
+      await fs.rm(filePath);
+
+      const app = await buildApp();
+      const res = await app.request('/api/files/write', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'deleted.md', content: 'edited', expectedMtime: Math.floor(mtimeMs) }),
+      });
+
+      expect(res.status).toBe(409);
+      await expect(fs.access(filePath)).rejects.toThrow();
+    });
+
+    it('still writes a file that is gone when the caller sends no expectedMtime (keep mine)', async () => {
+      const app = await buildApp();
+      const res = await app.request('/api/files/write', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'kept.md', content: 'mine' }),
+      });
+
+      expect(res.status).toBe(200);
+      await expect(fs.readFile(path.join(tmpDir, 'kept.md'), 'utf-8')).resolves.toBe('mine');
     });
   });
 

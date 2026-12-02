@@ -168,7 +168,13 @@ directly. App views then go back to Chat before the app can exit.
 **Offline. The gateway is unreachable and messages will not send.** and the composer
 refuses to send without clearing the draft or its attachments. There is no offline
 queue: a message is either accepted by the Gateway or marked **Not sent** (with a
-`Send error:` line giving the reason). Once the browser is online again the gateway's
+`Send error:` line giving the reason). A send the Gateway refuses, for example while its
+socket is reconnecting although the browser is online, puts the text back in the composer
+(above anything typed since) and keeps the attached files and screenshots, and says why,
+so the message can be sent again as it was. If the operator has opened another room by
+then, the composer is not given the first room's text. A send, whether accepted or
+refused, only ever removes the files it carried, never one attached after it started.
+Once the browser is online again the gateway's
 existing reconnecting banner carries the reconnect state.
 
 ### Entry links

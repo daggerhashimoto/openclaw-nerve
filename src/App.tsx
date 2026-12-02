@@ -14,7 +14,6 @@ import {
   useRef,
   useCallback,
   useMemo,
-  useReducer,
   lazy,
   Suspense,
   type UIEvent as ReactUIEvent,
@@ -160,7 +159,7 @@ export default function App({ onLogout }: AppProps) {
     lastEventTimestamp, runStartedAt, activityLog, currentToolDescription,
     lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
-    loadMore, hasMore, olderHistory, retryOlderHistory, dismissReloadedHistory, historyLoaded, prefetchHistory,
+    loadMore, hasMore, olderHistory, retryOlderHistory, rowsAbove, readOlderHistory, showRowsFrom, dismissReloadedHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChat();
 
@@ -313,7 +312,7 @@ export default function App({ onLogout }: AppProps) {
     editableUrl, setEditableUrl,
     officialUrl,
     editableToken, setEditableToken,
-    handleConnect, handleReconnect,
+    handleConnect, handleReconnect, cancelAutoConnect,
     serverSideAuth,
   } = useConnectionManager();
 
@@ -390,86 +389,37 @@ export default function App({ onLogout }: AppProps) {
   // File browser state
   const {
     openFiles, activeTab, setActiveTab,
-    openFile, closeFile, updateContent, saveFile, reloadFile,
-    handleFileChanged, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
+    openFile, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
+    handleFileChanged, ignorePathChange, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
     hasDirtyFiles, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
 
-  // Save with workspace-scoped conflict toast
-  const [saveToast, setSaveToast] = useState<{
-    agentId: string;
-    path: string;
-    type: 'conflict';
-    workspaceVersion: number;
-  } | null>(null);
-  const [workspaceVersion, bumpWorkspaceVersion] = useReducer((version: number) => version + 1, 0);
-  const saveToastTimerRef = useRef<number | null>(null);
-  const workspaceAgentIdRef = useRef(workspaceAgentId);
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<PendingWorkspaceSwitch | null>(null);
   const [workspaceSwitchAction, setWorkspaceSwitchAction] = useState<'save' | 'discard' | null>(null);
   const [workspaceSwitchError, setWorkspaceSwitchError] = useState<string | null>(null);
+  const [pendingTabClosePath, setPendingTabClosePath] = useState<string | null>(null);
+  const [tabCloseSaving, setTabCloseSaving] = useState(false);
+  const [tabCloseSaveFailed, setTabCloseSaveFailed] = useState(false);
 
-  const clearSaveToastTimer = useCallback(() => {
-    if (saveToastTimerRef.current !== null) {
-      window.clearTimeout(saveToastTimerRef.current);
-      saveToastTimerRef.current = null;
-    }
-  }, []);
-
-  const dismissSaveToast = useCallback(() => {
-    clearSaveToastTimer();
-    setSaveToast(null);
-  }, [clearSaveToastTimer]);
-
-  const showSaveToastForAgent = useCallback((
-    targetAgentId: string,
-    nextToast: { path: string; type: 'conflict' },
-  ) => {
-    if (workspaceAgentIdRef.current !== targetAgentId) return;
-
-    clearSaveToastTimer();
-    const toastForAgent = {
-      ...nextToast,
-      agentId: targetAgentId,
-      workspaceVersion,
-    };
-    setSaveToast(toastForAgent);
-    saveToastTimerRef.current = window.setTimeout(() => {
-      setSaveToast((currentToast) => (currentToast === toastForAgent ? null : currentToast));
-      saveToastTimerRef.current = null;
-    }, 5000);
-  }, [clearSaveToastTimer, workspaceVersion]);
-
+  // The browser asks before a reload or close would drop unsaved edits; the files reopen from disk, not from the edits.
   useEffect(() => {
-    workspaceAgentIdRef.current = workspaceAgentId;
-    bumpWorkspaceVersion();
-    clearSaveToastTimer();
-  }, [clearSaveToastTimer, workspaceAgentId]);
+    if (!hasDirtyFiles) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [hasDirtyFiles]);
 
-  useEffect(() => () => clearSaveToastTimer(), [clearSaveToastTimer]);
+  // A save that meets a newer version on disk raises the tab's own notice (see useOpenFiles), so nothing to show here.
+  const handleSaveFile = useCallback((filePath: string) => {
+    void saveFile(filePath);
+  }, [saveFile]);
 
-  const handleSaveFile = useCallback(async (filePath: string, options?: { overwrite?: boolean }) => {
-    const requestAgentId = workspaceAgentId;
-    const result = await saveFile(filePath, options);
-
-    if (workspaceAgentIdRef.current !== requestAgentId) {
-      return;
-    }
-
-    if (!result.ok) {
-      if (result.conflict) {
-        showSaveToastForAgent(requestAgentId, { path: filePath, type: 'conflict' });
-      }
-      return;
-    }
-
-    dismissSaveToast();
-  }, [dismissSaveToast, saveFile, showSaveToastForAgent, workspaceAgentId]);
-
-  // Keep mine on the conflict toast: the tab's edits replace the version on disk.
+  // Keep mine on that notice: the tab's edits replace the version on disk.
   const handleOverwriteFile = useCallback((filePath: string) => {
-    void handleSaveFile(filePath, { overwrite: true });
-  }, [handleSaveFile]);
+    void saveFile(filePath, { overwrite: true });
+  }, [saveFile]);
 
   // Single file.changed handler, feeds both open files and tree refresh.
   const onFileChanged = useCallback((path: string, targetAgentId: string) => {
@@ -481,11 +431,19 @@ export default function App({ onLogout }: AppProps) {
     });
   }, [handleFileChanged]);
 
+  // The event stream is back after a drop: file changes sent meanwhile are lost, so read the open tabs and the tree again.
+  const [fileTreeResyncRequest, setFileTreeResyncRequest] = useState(0);
+  const onServerReconnect = useCallback(() => {
+    resyncOpenFiles();
+    setFileTreeResyncRequest((request) => request + 1);
+  }, [resyncOpenFiles]);
+
   // Dashboard data (extracted hook) — single SSE connection handles all events
   const { memories, memoriesLoading, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: incomingCalls.handleServerEvent,
+    onReconnect: onServerReconnect,
   });
 
   // UI state
@@ -726,6 +684,7 @@ export default function App({ onLogout }: AppProps) {
     setActiveTab('chat');
   }, [activeTab, setActiveTab, visibleOpenBeads]);
 
+  // Closing a file tab with unsaved edits asks first; every close of a file tab goes through here.
   const closeWorkspaceTab = useCallback((tabId: string) => {
     if (tabId.startsWith('bead:')) {
       setOpenBeads((prev) => prev.filter((bead) => bead.id !== tabId));
@@ -735,8 +694,50 @@ export default function App({ onLogout }: AppProps) {
       return;
     }
 
+    if (openFiles.some((file) => file.path === tabId && file.dirty)) {
+      setTabCloseSaveFailed(false);
+      setPendingTabClosePath(tabId);
+      return;
+    }
+
     closeFile(tabId);
-  }, [activeTab, closeFile, setActiveTab]);
+  }, [activeTab, closeFile, openFiles, setActiveTab]);
+
+  const pendingTabClose = pendingTabClosePath === null
+    ? undefined
+    : openFiles.find((file) => file.path === pendingTabClosePath && file.dirty);
+
+  const handleCancelTabClose = useCallback(() => {
+    if (tabCloseSaving) return;
+    setPendingTabClosePath(null);
+  }, [tabCloseSaving]);
+
+  const handleDiscardTabClose = useCallback(() => {
+    if (tabCloseSaving || pendingTabClosePath === null) return;
+    closeFile(pendingTabClosePath);
+    setPendingTabClosePath(null);
+  }, [closeFile, pendingTabClosePath, tabCloseSaving]);
+
+  // The tab closes only once the save has gone through. A save that meets a newer version on disk raises
+  // its notice on the tab, so the dialog steps aside and brings that tab forward. Any other failure
+  // keeps the dialog open, saying so, to retry, discard or cancel.
+  const handleSaveTabClose = useCallback(async () => {
+    if (tabCloseSaving || pendingTabClosePath === null) return;
+    const path = pendingTabClosePath;
+    setTabCloseSaving(true);
+    setTabCloseSaveFailed(false);
+    const result = await saveFile(path);
+    setTabCloseSaving(false);
+    if (result.ok) {
+      closeFile(path);
+      setPendingTabClosePath(null);
+    } else if (result.conflict) {
+      setActiveTab(path);
+      setPendingTabClosePath(null);
+    } else {
+      setTabCloseSaveFailed(true);
+    }
+  }, [closeFile, pendingTabClosePath, saveFile, setActiveTab, tabCloseSaving]);
 
   const openWorkspacePath = useCallback(async (targetPath: string, basePath?: string) => {
     const params = new URLSearchParams({ path: targetPath, agentId: workspaceAgentId });
@@ -965,13 +966,20 @@ export default function App({ onLogout }: AppProps) {
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession]);
 
   // Picking a session (palette, Sessions list) from the brief should show it, so leave Attention once switched
-  const handleSessionChange = useCallback((key: string) => {
+  const pickSession = useCallback((key: string) => {
     void switchSession(key).then((switched) => {
       if (!switched || viewMode !== 'attention') return;
       setActiveTab('chat');
       setViewMode('chat');
     });
   }, [switchSession, viewMode, setActiveTab, setViewMode]);
+
+  // The Sessions list draws an idle row once and keeps it, so it is handed one function for the life
+  // of the page. That function calls the latest pickSession, which sees the files open now, the
+  // current session and the view when it decides whether to ask before leaving unsaved edits.
+  const pickSessionRef = useRef(pickSession);
+  useEffect(() => { pickSessionRef.current = pickSession; }, [pickSession]);
+  const handleSessionChange = useCallback((key: string) => pickSessionRef.current(key), []);
 
   // Open an item from the brief at its source. Tasks and proposals need the board, so they do
   // nothing while kanban is hidden (the brief does not offer them then).
@@ -1217,11 +1225,6 @@ export default function App({ onLogout }: AppProps) {
     setSttModel(model);
   }, [setSttModel]);
 
-  const visibleSaveToast = saveToast?.agentId === workspaceAgentId
-    && saveToast.workspaceVersion === workspaceVersion
-    ? saveToast
-    : null;
-
   const chatContent = (
     <TabbedContentArea
       activeTab={activeTab}
@@ -1232,8 +1235,6 @@ export default function App({ onLogout }: AppProps) {
       onCloseTab={closeWorkspaceTab}
       onContentChange={updateContent}
       onSaveFile={handleSaveFile}
-      saveToast={visibleSaveToast}
-      onDismissToast={dismissSaveToast}
       onReloadFile={reloadFile}
       onOverwriteFile={handleOverwriteFile}
       onDismissDiskChange={dismissDiskChange}
@@ -1268,6 +1269,9 @@ export default function App({ onLogout }: AppProps) {
             loadMore={loadMore}
             olderHistory={olderHistory}
             onRetryOlder={retryOlderHistory}
+            rowsAbove={rowsAbove}
+            onReadOlder={readOlderHistory}
+            onShowRowsFrom={showRowsFrom}
             onDismissReloaded={dismissReloadedHistory}
             hasMore={hasMore}
             historyLoaded={historyLoaded}
@@ -1348,6 +1352,7 @@ export default function App({ onLogout }: AppProps) {
               onOpenBoard={() => setViewMode('kanban')}
               onOpenTask={openTaskInBoard}
               focusRequest={workspaceFocusRequest}
+              lastChangedEvent={lastChangedEvent}
             />
           </PanelErrorBoundary>
         </div>
@@ -1355,7 +1360,8 @@ export default function App({ onLogout }: AppProps) {
     </Suspense>
   );
 
-  const compactSessionsPanel = (
+  // Picking a session closes the dropdown, so the room just picked is not left under it
+  const compactSessionsPanel = (closePanel: () => void) => (
     <Suspense fallback={<div className="p-3 text-[0.8rem] text-muted-foreground">Loading sessions…</div>}>
       <PanelErrorBoundary name="Sessions">
         <SessionList
@@ -1365,7 +1371,10 @@ export default function App({ onLogout }: AppProps) {
           awaitingSessions={awaitingSessions}
           agentStatus={agentStatus}
           unreadSessions={unreadSessions}
-          onSelect={handleSessionChange}
+          onSelect={(key) => {
+            closePanel();
+            handleSessionChange(key);
+          }}
           onPrefetch={prefetchHistory}
           onRefresh={refreshSessions}
           onDelete={deleteSession}
@@ -1395,6 +1404,7 @@ export default function App({ onLogout }: AppProps) {
           onOpenBoard={() => setViewMode('kanban')}
           onOpenTask={openTaskInBoard}
           focusRequest={workspaceFocusRequest}
+          lastChangedEvent={lastChangedEvent}
         />
       </PanelErrorBoundary>
     </Suspense>
@@ -1444,6 +1454,7 @@ export default function App({ onLogout }: AppProps) {
         defaultToken={editableToken}
         officialUrl={officialUrl}
         serverSideAuth={serverSideAuth}
+        onEdit={cancelAutoConnect}
       />
 
       {/*
@@ -1589,8 +1600,10 @@ export default function App({ onLogout }: AppProps) {
                 onAddToChat={(path, kind, agentId) => chatPanelRef.current?.addWorkspacePath(path, kind, agentId ?? workspaceAgentId)}
                 addToChatEnabled={addToChatEnabled}
                 lastChangedEvent={lastChangedEvent}
+                resyncRequest={fileTreeResyncRequest}
                 revealRequest={revealRequest}
                 onRemapOpenPaths={remapOpenPaths}
+                onPathChangeStart={ignorePathChange}
                 onCloseOpenPaths={closeOpenPathsByPrefix}
                 isCompactLayout={false}
                 collapsed={fileBrowserCollapsed}
@@ -1618,8 +1631,10 @@ export default function App({ onLogout }: AppProps) {
                     onAddToChat={(path, kind, agentId) => chatPanelRef.current?.addWorkspacePath(path, kind, agentId ?? workspaceAgentId)}
                     addToChatEnabled={addToChatEnabled}
                     lastChangedEvent={lastChangedEvent}
+                    resyncRequest={fileTreeResyncRequest}
                     revealRequest={revealRequest}
                     onRemapOpenPaths={remapOpenPaths}
+                    onPathChangeStart={ignorePathChange}
                     onCloseOpenPaths={closeOpenPathsByPrefix}
                     isCompactLayout={true}
                     collapsed={false}
@@ -1742,6 +1757,22 @@ export default function App({ onLogout }: AppProps) {
         onConfirm={confirmGatewayRestart}
         onCancel={cancelGatewayRestart}
         variant="warning"
+      />
+
+      {/* Close a file tab with unsaved edits */}
+      <ConfirmDialog
+        open={pendingTabClose !== undefined}
+        title="Unsaved changes"
+        message={tabCloseSaveFailed
+          ? `Could not save ${pendingTabClose?.name ?? 'this file'}. Try again, or discard its changes.`
+          : `${pendingTabClose?.name ?? 'This file'} has unsaved changes. Save them before closing it?`}
+        confirmLabel={tabCloseSaving ? 'Saving...' : 'Save'}
+        alternateLabel="Discard"
+        cancelLabel="Cancel"
+        onConfirm={handleSaveTabClose}
+        onAlternate={handleDiscardTabClose}
+        onCancel={handleCancelTabClose}
+        busy={tabCloseSaving}
       />
 
       <WorkspaceSwitchDialog

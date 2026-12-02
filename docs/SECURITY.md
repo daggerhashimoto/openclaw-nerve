@@ -347,9 +347,9 @@ The browser reaches the gateway through Nerve's WebSocket proxy at `/ws?target=<
 - The `Origin` must be allowed (see [CORS policy](#cors-policy)); otherwise **403 Origin not allowed**.
 - With auth on, the session cookie must be valid; otherwise **401 Authentication required**.
 
-**Target check.** The target must use `ws:` or `wss:` and its hostname must be in the allowlist; otherwise the socket closes with code `1008` and reason `Target not allowed`.
+**Target check.** The target must use `ws:` or `wss:` and be the gateway in `GATEWAY_URL` (same host, port and TLS) or have its hostname in the allowlist; otherwise the socket closes with code `1008` and reason `Target not allowed`.
 
-**Default allowed hosts:** `localhost`, `127.0.0.1`, `::1`. Extend with `WS_ALLOWED_HOSTS` (comma-separated):
+**Default allowed hosts:** `localhost`, `127.0.0.1`, `::1`, and the gateway in `GATEWAY_URL`. Extend with `WS_ALLOWED_HOSTS` (comma-separated):
 
 ```bash
 WS_ALLOWED_HOSTS=your-host.tailnet-name.ts.net,100.64.0.5

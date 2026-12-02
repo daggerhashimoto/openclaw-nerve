@@ -224,15 +224,18 @@ describe('attention routes', () => {
         ['tasks:t1:review', 'time'],
       ]);
 
+      // Brought back, its entry wakes now: listed as woken, so the board reads it as back.
       const removed = await app.request(`/api/attention/later?key=${encodeURIComponent('tasks:t1:review')}`, { method: 'DELETE' });
       expect(await removed.json()).toEqual({ ok: true, removed: true });
-      const after = await (await app.request('/api/attention/later')).json() as { later: Array<{ key: string }> };
-      expect(after.later.map((entry) => entry.key)).toEqual(['crons:c1:cron-failed:9']);
+      const after = await (await app.request('/api/attention/later')).json() as { later: Array<{ key: string; wake: string; until?: number }> };
+      const woken = after.later.find((entry) => entry.key === 'tasks:t1:review');
+      expect(woken).toMatchObject({ wake: 'time' });
+      expect(woken!.until).toBeLessThanOrEqual(Date.now());
 
       // Kept in the Nerve data dir, beside the other attention files.
       await idle?.();
       const file = JSON.parse(await fs.readFile(path.join(tmpDir, 'attention', 'later.json'), 'utf-8')) as { entries: Array<{ key: string }> };
-      expect(file.entries.map((entry) => entry.key)).toEqual(['crons:c1:cron-failed:9']);
+      expect(file.entries.map((entry) => entry.key).sort()).toEqual(['crons:c1:cron-failed:9', 'tasks:t1:review']);
     });
 
     it('rejects a time in the past, a wake it does not know, and a delete without a key', async () => {

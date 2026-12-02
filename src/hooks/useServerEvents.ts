@@ -5,7 +5,7 @@
  * Automatically reconnects on disconnect with exponential backoff.
  * 
  * Event types:
- * - connected: Initial connection confirmation
+ * - connected: Connection confirmation, on every (re)connect
  * - ping: Keep-alive (every 30s)
  * - memory.changed: Memory file was modified
  * - file.changed: Workspace file was modified
@@ -29,6 +29,11 @@ interface UseServerEventsOptions {
   reconnectBaseDelay?: number;
   /** Maximum reconnection delay in ms (default: 30000) */
   reconnectMaxDelay?: number;
+  /**
+   * Called when the stream is back after a drop (its `connected` event), not on the first connect.
+   * Events sent while it was down are gone, so this is the moment to read again what they would have said.
+   */
+  onReconnect?: () => void;
 }
 
 interface UseServerEventsReturn {
@@ -63,6 +68,7 @@ export function useServerEvents(
     enabled = true,
     reconnectBaseDelay = 1000,
     reconnectMaxDelay = 30000,
+    onReconnect,
   } = options;
 
   const [connected, setConnected] = useState(false);
@@ -72,12 +78,16 @@ export function useServerEvents(
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
   const onEventRef = useRef(onEvent);
+  const onReconnectRef = useRef(onReconnect);
+  /** Set when the stream drops, cleared by the `connected` event that follows it. */
+  const droppedRef = useRef(false);
   const connectRef = useRef<() => void>(null);
 
   // Keep onEvent ref updated to avoid stale closures
   useEffect(() => {
     onEventRef.current = onEvent;
-  }, [onEvent]);
+    onReconnectRef.current = onReconnect;
+  }, [onEvent, onReconnect]);
 
   const connect = useCallback(function connectToSSE() {
     // Don't connect if disabled or already connected
@@ -95,7 +105,12 @@ export function useServerEvents(
     const handleEvent = (e: MessageEvent) => {
       try {
         const data = JSON.parse(e.data) as ServerEvent;
-        
+
+        if (data.event === 'connected' && droppedRef.current) {
+          droppedRef.current = false;
+          onReconnectRef.current?.();
+        }
+
         // Skip ping events for the callback (but update connection state)
         if (data.event !== 'ping') {
           setLastEvent(data);
@@ -121,6 +136,7 @@ export function useServerEvents(
       // Connection failed or closed
       es.close();
       eventSourceRef.current = null;
+      droppedRef.current = true;
       setConnected(false);
 
       // Reconnect with exponential backoff

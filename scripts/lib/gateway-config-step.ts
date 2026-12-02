@@ -128,6 +128,10 @@ export function detectedTokenPrompt(opts: {
       default: false,
     };
   }
+  // The operator typed this token on the command line, so the prompt does not print it again.
+  if (opts.source === 'installer') {
+    return { message: 'Use the token from --gateway-token?', default: true };
+  }
   const tokenLabel = opts.source === 'env' ? 'environment token' : 'detected token';
   return { message: `Use ${tokenLabel} (${opts.token})?`, default: true };
 }
@@ -142,6 +146,9 @@ export function detectedTokenNotice(
       level: 'warn',
       message: `Using this machine's OpenClaw token, which may not match the gateway at ${location.host}. If the check below fails, set GATEWAY_TOKEN in .env to that gateway's token.`,
     };
+  }
+  if (source === 'installer') {
+    return { level: 'success', message: 'Using the gateway token from --gateway-token' };
   }
   return { level: 'success', message: `Auto-detected gateway token${source === 'env' ? ' from environment' : ''}` };
 }

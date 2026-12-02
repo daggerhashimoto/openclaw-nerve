@@ -303,6 +303,18 @@ describe('Later', () => {
     expect(posts()).toEqual([{ url: '/api/attention/later?key=tasks%3At1%3Areview', method: 'DELETE', body: undefined }]);
   });
 
+  it('Bring back returns an item parked until a time at once, though the board\'s clock last ticked before the click', async () => {
+    parked = [{ key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE }];
+    setSources({ tasks: [task()] });
+    await renderView();
+    fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
+    // Twenty seconds on, the 30 s tick has not come yet.
+    vi.setSystemTime(NOW + 20_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Bring back Rotate the API keys' }));
+    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
+    expect(screen.queryByRole('button', { name: /^Later \(/ })).toBeNull();
+  });
+
   it('a parked item comes back by itself once it changes', async () => {
     parked = [{ key: 'tasks:t1:review', wake: 'change', stamp: NOW - 90 * MINUTE, parkedAt: NOW - MINUTE }];
     settledChats();
@@ -697,6 +709,87 @@ describe('since you looked, as one line', () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 10 * MINUTE));
     setSources({ tasks: [task(), review('t2', 'Second review', 5)] });
     await renderView();
+    expect(screen.queryByTestId('attention-since-line')).toBeNull();
+    expect(screen.getByTestId('day-paragraph')).toBeInTheDocument();
+  });
+
+  /** The tab goes to the background or comes back, as the browser reports it. */
+  function setPageVisibility(state: 'hidden' | 'visible') {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  }
+
+  /** The sources answer again after the page is back: new status objects, checked now. */
+  function answerAgain(overrides: Parameters<typeof setSources>[0]) {
+    const at = Date.now();
+    const sources: Record<Polled, SourceStatus> = {
+      tasks: { state: 'live', checkedAt: at },
+      proposals: { state: 'live', checkedAt: at },
+      crons: { state: 'live', checkedAt: at },
+    };
+    sourcesMock.mockReturnValue({ ...setSources(overrides), sources });
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+
+  it('a tab kept open through a night away starts a new look when it comes back', async () => {
+    localStorage.setItem('nerve:attention:lastLook', String(NOW - 10 * MINUTE));
+    const sources = setSources({ tasks: [task()] });
+    const { rerender } = await renderView();
+    expect(screen.queryByTestId('attention-since-line')).toBeNull();
+    sources.refresh.mockClear();
+
+    // The operator leaves the tab at 11:27 and returns in the evening; a review came in meanwhile.
+    vi.setSystemTime(NOW + 5 * MINUTE);
+    setPageVisibility('hidden');
+    vi.setSystemTime(NOW + 10 * HOUR);
+    setPageVisibility('visible');
+    // Like Refresh, it asks the sources again and holds the line until they answer.
+    expect(sources.refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('attention-since-line')).toBeNull();
+    answerAgain({ tasks: [task(), review('t2', 'Second review', -9 * 60)] });
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    await pass(0);
+
+    expect(screen.getByTestId('attention-since-line')).toHaveTextContent('Since 11:27: Forge sent a review.');
+    expect(screen.queryByTestId('day-paragraph')).toBeNull();
+  });
+
+  it('a new look brings the line back for an operator who had already dismissed it', async () => {
+    localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
+    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
+    const { rerender } = await renderView();
+    fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByTestId('attention-since-line')).toBeNull();
+
+    vi.setSystemTime(NOW + 5 * MINUTE);
+    setPageVisibility('hidden');
+    vi.setSystemTime(NOW + 10 * HOUR);
+    setPageVisibility('visible');
+    answerAgain({ tasks: [task(), review('t2', 'Second review', 20), failedTask({ updatedAt: NOW + 9 * HOUR, run: { sessionKey: 'agent:forge:subagent:index', startedAt: NOW + 8 * HOUR, endedAt: NOW + 9 * HOUR, status: 'error', error: 'Tests failed' } })] });
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    await pass(0);
+
+    expect(screen.getByTestId('attention-since-line')).toHaveTextContent('Since 11:27: Rebuild the index started failing.');
+  });
+
+  it('a short hop to another tab keeps the look and asks the sources for nothing', async () => {
+    localStorage.setItem('nerve:attention:lastLook', String(NOW - 10 * MINUTE));
+    const sources = setSources({ tasks: [task()] });
+    const { rerender } = await renderView();
+    sources.refresh.mockClear();
+
+    vi.setSystemTime(NOW + 5 * MINUTE);
+    setPageVisibility('hidden');
+    vi.setSystemTime(NOW + 20 * MINUTE);
+    setPageVisibility('visible');
+    expect(sources.refresh).not.toHaveBeenCalled();
+    answerAgain({ tasks: [task(), review('t2', 'Second review', -15)] });
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    await pass(0);
+
     expect(screen.queryByTestId('attention-since-line')).toBeNull();
     expect(screen.getByTestId('day-paragraph')).toBeInTheDocument();
   });

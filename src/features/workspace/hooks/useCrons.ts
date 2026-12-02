@@ -100,33 +100,61 @@ export function normalizeCronJob(j: Record<string, unknown>): CronJob {
   };
 }
 
-/** Hook to list, create, update, delete, and toggle cron jobs via the gateway API. */
-export function useCrons() {
+/** How often the jobs are loaded again while the Crons tab is in view. */
+const CRONS_POLL_MS = 30_000;
+/** How long after Run now the jobs are loaded again. The gateway answers when the run is queued, so the reload straight after still shows the run before. */
+const CRONS_RUN_REFRESH_MS = 5_000;
+
+/**
+ * Hook to list, create, update, delete, and toggle cron jobs via the gateway API.
+ * While `active` (the Crons tab is in view) the jobs are loaded again on a timer, so a run's result,
+ * a failure and the next-run times do not go stale. Nothing is asked while the page is hidden.
+ */
+export function useCrons({ active = false }: { active?: boolean } = {}) {
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fetchedRef = useRef(false);
+  const inFlightRef = useRef(0);
+  /** The message of the last failed load, so a later good one takes down that banner and no other. */
+  const loadErrorRef = useRef<string | null>(null);
+  const runRefreshRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const setErrorState = useCallback((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
     setError(message);
   }, []);
 
-  const fetchJobs = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
+  // A quiet load is a background reload: no spinner, and the banner only moves for its own failure
+  const loadJobs = useCallback(async (quiet: boolean) => {
+    if (!quiet) {
+      setIsLoading(true);
+      setError(null);
+      loadErrorRef.current = null;
+    }
+    inFlightRef.current += 1;
     try {
       const res = await fetch('/api/crons');
       const data = await res.json().catch(() => null) as { ok?: boolean; result?: { jobs?: unknown[]; details?: { jobs?: unknown[] } }; error?: string } | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
       const rawJobs = data.result?.jobs || data.result?.details?.jobs || (Array.isArray(data.result) ? data.result : []);
       setJobs((rawJobs as Record<string, unknown>[]).map(normalizeCronJob));
+      const failed = loadErrorRef.current;
+      if (failed !== null) {
+        loadErrorRef.current = null;
+        setError(current => (current === failed ? null : current));
+      }
     } catch (err) {
+      loadErrorRef.current = err instanceof Error ? err.message : String(err);
       setErrorState(err);
     } finally {
-      setIsLoading(false);
+      inFlightRef.current -= 1;
+      if (!quiet) setIsLoading(false);
     }
   }, [setErrorState]);
+
+  // Takes no argument, so it can sit straight on an onClick
+  const fetchJobs = useCallback(() => loadJobs(false), [loadJobs]);
 
   // Auto-fetch on first mount so activeCount is available immediately (e.g. for tab badge)
   useEffect(() => {
@@ -135,6 +163,28 @@ export function useCrons() {
       fetchJobs();
     }
   }, [fetchJobs]);
+
+  // While the tab is in view: load now, then every 30 s, and again when the page comes back. A hidden
+  // page asks for nothing, and a request still waiting is waited for rather than queued behind.
+  useEffect(() => {
+    if (!active) return;
+    const poll = () => {
+      if (document.visibilityState === 'hidden' || inFlightRef.current > 0) return;
+      void loadJobs(true);
+    };
+    poll();
+    const timer = setInterval(poll, CRONS_POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') poll();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [active, loadJobs]);
+
+  useEffect(() => () => clearTimeout(runRefreshRef.current), []);
 
   const toggleJob = useCallback(async (id: string, enabled: boolean) => {
     try {
@@ -171,12 +221,15 @@ export function useCrons() {
           ? { ...job, lastRun: nowIso }
           : job
       )));
+      // The run is only queued; look again once it has had time to start (the poll follows it from there)
+      clearTimeout(runRefreshRef.current);
+      runRefreshRef.current = setTimeout(() => { void loadJobs(true); }, CRONS_RUN_REFRESH_MS);
       return true;
     } catch (err) {
       setErrorState(err);
       return false;
     }
-  }, [setErrorState]);
+  }, [loadJobs, setErrorState]);
 
   const fetchRuns = useCallback(async (id: string): Promise<CronRun[]> => {
     try {
@@ -251,3 +304,6 @@ export function useCrons() {
 
   return { jobs, isLoading, error, activeCount, fetchJobs, toggleJob, runJob, fetchRuns, addJob, updateJob, deleteJob };
 }
+
+/** What `useCrons` returns: the one instance the Workspace panel shares between its tab badge and the Crons tab. */
+export type CronsState = ReturnType<typeof useCrons>;

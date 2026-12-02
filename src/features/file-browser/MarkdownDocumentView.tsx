@@ -108,6 +108,7 @@ export function MarkdownDocumentView({
                 onOpenWorkspacePath={(targetPath, basePath) => onOpenWorkspacePath?.(targetPath, basePath ?? file.path)}
                 pathLinkAliases={pathLinkAliases}
                 workspaceAgentId={workspaceAgentId}
+                syncLocationHash
               />
             </Suspense>
           )}

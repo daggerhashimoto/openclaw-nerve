@@ -5,6 +5,7 @@ import {
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
+  joinStreamText,
   extractFinalMessages,
   extractFinalMessage,
   buildActivityLogEntry,
@@ -313,6 +314,36 @@ describe('extractStreamDelta', () => {
       for (const frame of frames) text = extractStreamDelta(frame, text)?.text ?? text;
       expect(text).toBe('Forests absorb carbon dioxide.');
     });
+  });
+});
+
+// A room opened mid-reply gets the live text from some point on; the run's
+// snapshot, read after the first live append went out, holds the text before it.
+describe('joinStreamText', () => {
+  const first = ' and the disk';
+
+  it('keeps the snapshot when it ends where the live text does', () => {
+    expect(joinStreamText('Looking through the logs and the disk', first, first.length)).toBe('Looking through the logs and the disk');
+  });
+
+  it('cuts a snapshot that runs past the live text where the live text ends', () => {
+    expect(joinStreamText('Looking through the logs and the disk is', first, first.length)).toBe('Looking through the logs and the disk');
+    // The snapshot is ahead: its trailing " a" is not sent yet, while the live " a" is the one after "Read".
+    expect(joinStreamText('Read a log', ' a', 2)).toBe('Read a');
+  });
+
+  it('goes on with live text that runs past the snapshot', () => {
+    expect(joinStreamText('Looking through the logs and the disk is', `${first} is full`, first.length)).toBe('Looking through the logs and the disk is full');
+  });
+
+  it('does not mistake the same words earlier in the reply for where the live text starts', () => {
+    expect(joinStreamText('We saw the disk. Then the', ' the disk', 4)).toBe('We saw the disk. Then the disk');
+    expect(joinStreamText('Then the disk. Then the disk', ' the disk', 9)).toBe('Then the disk. Then the disk');
+  });
+
+  it('gives null when the snapshot does not hold the first live append', () => {
+    expect(joinStreamText('Looking through the logs', first, first.length)).toBeNull();
+    expect(joinStreamText('', first, first.length)).toBeNull();
   });
 });
 

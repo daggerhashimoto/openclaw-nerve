@@ -5,28 +5,30 @@ import { WorkspacePanel } from './WorkspacePanel';
 
 const configTabRenderLog: Array<{ agentId: string }> = [];
 const skillsTabRenderLog: string[] = [];
-const mockUseCrons = vi.fn<() => { activeCount: number }>(() => ({
+const mockUseCrons = vi.fn<(options?: { active?: boolean }) => { activeCount: number }>(() => ({
   activeCount: 0,
 }));
 let kanbanVisible = true;
 const mockUseSettings = vi.fn(() => ({ kanbanVisible }));
 
 vi.mock('./WorkspaceTabs', () => ({
-  WorkspaceTabs: ({ activeTab, onTabChange }: { activeTab: string; onTabChange: (tab: 'config') => void }) => (
+  WorkspaceTabs: ({ activeTab, onTabChange, cronCount }: { activeTab: string; onTabChange: (tab: 'config' | 'crons') => void; cronCount?: number }) => (
     <div>
       <button type="button" onClick={() => onTabChange('config')}>Config</button>
+      <button type="button" onClick={() => onTabChange('crons')}>Crons</button>
       <div data-testid="active-tab">{activeTab}</div>
+      <div data-testid="cron-count">{cronCount ?? ''}</div>
     </div>
   ),
 }));
 
 vi.mock('./tabs', () => ({
-  CronsTab: ({ focusCronId, focusNonce }: { focusCronId?: string | null; focusNonce?: number }) => (
-    <div data-testid="crons-tab" data-focus-cron={focusCronId ?? ''} data-focus-nonce={focusNonce ?? ''} />
+  CronsTab: ({ crons, focusCronId, focusNonce }: { crons: { activeCount: number }; focusCronId?: string | null; focusNonce?: number }) => (
+    <div data-testid="crons-tab" data-active-count={crons.activeCount} data-focus-cron={focusCronId ?? ''} data-focus-nonce={focusNonce ?? ''} />
   ),
-  ConfigTab: ({ agentId }: { agentId: string }) => {
+  ConfigTab: ({ agentId, lastChangedEvent }: { agentId: string; lastChangedEvent?: { path: string } | null }) => {
     configTabRenderLog.push({ agentId });
-    return <div data-testid="config-tab">config:{agentId}</div>;
+    return <div data-testid="config-tab" data-changed-path={lastChangedEvent?.path ?? ''}>config:{agentId}</div>;
   },
   SkillsTab: ({ agentId }: { agentId: string }) => {
     skillsTabRenderLog.push(agentId);
@@ -35,7 +37,7 @@ vi.mock('./tabs', () => ({
 }));
 
 vi.mock('./hooks/useCrons', () => ({
-  useCrons: () => mockUseCrons(),
+  useCrons: (options?: { active?: boolean }) => mockUseCrons(options),
 }));
 
 vi.mock('@/contexts/SettingsContext', () => ({
@@ -83,6 +85,17 @@ describe('WorkspacePanel', () => {
     expect(skillsTabRenderLog).toEqual(['alpha']);
   });
 
+  it('hands the latest file.changed event to the Config tab', () => {
+    localStorage.setItem('nerve-workspace-tab', 'config');
+    const props = { workspaceAgentId: 'alpha', memories: [], onRefreshMemories: vi.fn() };
+
+    const { rerender } = render(<WorkspacePanel {...props} />);
+    expect(screen.getByTestId('config-tab')).toHaveAttribute('data-changed-path', '');
+
+    rerender(<WorkspacePanel {...props} lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+    expect(screen.getByTestId('config-tab')).toHaveAttribute('data-changed-path', 'SOUL.md');
+  });
+
   it('falls back to memory when kanban is hidden but persisted as active', () => {
     localStorage.setItem('nerve-workspace-tab', 'kanban');
     kanbanVisible = false;
@@ -103,6 +116,25 @@ describe('WorkspacePanel', () => {
     );
 
     expect(screen.getByTestId('active-tab')).toHaveTextContent('kanban');
+  });
+
+  it('feeds the tab badge and the Crons tab from one useCrons, polling only while the Crons tab is showing', () => {
+    mockUseCrons.mockReturnValue({ activeCount: 3 });
+
+    render(<WorkspacePanel workspaceAgentId="alpha" memories={[]} onRefreshMemories={vi.fn()} />);
+
+    expect(screen.getByTestId('active-tab')).toHaveTextContent('memory');
+    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: false });
+    expect(screen.getByTestId('cron-count')).toHaveTextContent('3');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crons' }));
+
+    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: true });
+    expect(screen.getByTestId('crons-tab')).toHaveAttribute('data-active-count', '3');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Config' }));
+
+    expect(mockUseCrons).toHaveBeenLastCalledWith({ active: false });
   });
 
   it('focusRequest for crons selects the Crons tab', () => {

@@ -236,12 +236,74 @@ describe('buildAttention', () => {
     expect(all(brief).some((i) => i.source === 'sessions')).toBe(false);
   });
 
-  it('top-level agent sessions never appear', () => {
+  it('a running top-level agent session never appears; the agent line already shows it', () => {
     const mainKey = 'agent:kim:main';
     const brief = buildAttention(input({
       sessions: [session({ key: mainKey })],
       busyState: { [mainKey]: true },
-      agentStatus: { [mainKey]: { status: 'ERROR', since: NOW - HOUR } },
+      agentStatus: { [mainKey]: { status: 'THINKING', since: NOW - 5 * 60_000 } },
+    }));
+    expect(all(brief)).toHaveLength(0);
+  });
+
+  it('a failed run in an agent\'s main chat is a failing item that opens the chat', () => {
+    const mainKey = 'agent:kim:main';
+    const since = NOW - 20 * 60_000;
+    const brief = buildAttention(input({
+      sessions: [session({ key: mainKey, label: undefined, startedAt: since - 60_000, lastRunError: 'provider error' })],
+      agentStatus: { [mainKey]: { status: 'ERROR', since } },
+    }));
+    expect(brief.blocked).toHaveLength(1);
+    expect(brief.blocked[0]).toMatchObject({
+      key: `sessions:${mainKey}:session-failed:${since - 60_000}`,
+      kind: 'session-failed',
+      source: 'sessions',
+      ownerId: 'kim',
+      updatedAt: since,
+      open: { type: 'session', key: mainKey },
+    });
+    expect(brief.blocked[0].detail).toMatchObject({ sessionKey: mainKey, error: 'provider error' });
+    expect(brief.progress).toHaveLength(0);
+    expect(brief.allClear).toBe(false);
+  });
+
+  it('the operator\'s own Stop in a main chat leaves no failed item', () => {
+    const mainKey = 'agent:kim:main';
+    const brief = buildAttention(input({
+      sessions: [session({ key: mainKey, status: 'killed', abortedLastRun: true, endedAt: NOW - 10 * 60_000 })],
+      agentStatus: { [mainKey]: { status: 'IDLE', since: NOW - 10 * 60_000 } },
+    }));
+    expect(all(brief)).toHaveLength(0);
+    expect(brief.allClear).toBe(true);
+  });
+
+  it('a main chat\'s failed item clears when a new run starts in it, and a finished run is not a failure', () => {
+    const mainKey = 'agent:kim:main';
+    const failed = buildAttention(input({
+      sessions: [session({ key: mainKey })],
+      agentStatus: { [mainKey]: { status: 'ERROR', since: NOW - 30 * 60_000 } },
+    }));
+    expect(failed.blocked.map((i) => i.kind)).toEqual(['session-failed']);
+
+    const again = buildAttention(input({
+      sessions: [session({ key: mainKey })],
+      busyState: { [mainKey]: true },
+      agentStatus: { [mainKey]: { status: 'THINKING', since: NOW - 60_000 } },
+    }));
+    expect(all(again)).toHaveLength(0);
+
+    const done = buildAttention(input({
+      sessions: [session({ key: mainKey })],
+      agentStatus: { [mainKey]: { status: 'DONE', since: NOW - 60_000 } },
+    }));
+    expect(all(done)).toHaveLength(0);
+  });
+
+  it('a main chat that failed before the working day began is not listed', () => {
+    const mainKey = 'agent:kim:main';
+    const brief = buildAttention(input({
+      sessions: [session({ key: mainKey })],
+      agentStatus: { [mainKey]: { status: 'ERROR', since: NOW - 3 * DAY } },
     }));
     expect(all(brief)).toHaveLength(0);
   });

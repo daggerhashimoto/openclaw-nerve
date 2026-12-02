@@ -6,8 +6,11 @@
  * 'time'`, `until` in ms) or when the item changes (`wake: 'change'`). For a change the client
  * sends `stamp`, the item's newest activity when it was parked (its thread's last message, its
  * task's update, its failing run); the board brings it back once the item shows anything newer.
- * Entries expire: a time entry at its `until`, a change entry a week after it was parked, so keys
- * of items that are long gone do not pile up.
+ * Bringing an item back by hand wakes its entry now, as a time entry whose time has come.
+ * Entries expire, so keys of items that are long gone do not pile up: a time entry three days
+ * after it woke, a change entry a week after it was parked. A woken time entry stays listed (the
+ * board reads it as back) because it is all that keeps an agent's question parked past the three
+ * days a question waits on the board: the question then waits three days from when it came back.
  *
  * Entries live in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`, written
  * atomically after each change.
@@ -40,11 +43,11 @@ export interface LaterRequest {
 }
 
 export interface AttentionLater {
-  /** Every entry still parked, oldest first. */
+  /** Every entry still parked or woken in the last three days, oldest first. */
   list: () => Promise<LaterEntry[]>;
   /** Parks an item, replacing any entry it had. */
   park: (request: LaterRequest) => Promise<LaterEntry>;
-  /** Brings an item back. False when it was not parked. */
+  /** Brings an item back: its entry wakes now. False when it was not parked. */
   remove: (key: string) => Promise<boolean>;
   whenIdle: () => Promise<void>;
 }
@@ -56,6 +59,8 @@ export interface AttentionLaterOptions {
 
 /** A change entry is dropped this long after it was parked. */
 export const LATER_CHANGE_TTL_MS = 7 * 24 * 3_600_000;
+/** A time entry is dropped this long after it woke: as long as an agent's question waits on the board. */
+export const LATER_WOKEN_TTL_MS = 3 * 24 * 3_600_000;
 /** A time entry may not be set further ahead than this. */
 export const LATER_MAX_AHEAD_MS = 7 * 24 * 3_600_000;
 /** Most entries kept; the oldest go first. */
@@ -67,7 +72,7 @@ export function defaultLaterPath(): string {
 }
 
 function expiresAt(entry: LaterEntry): number {
-  return entry.wake === 'time' ? entry.until ?? entry.parkedAt : entry.parkedAt + LATER_CHANGE_TTL_MS;
+  return entry.wake === 'time' ? (entry.until ?? entry.parkedAt) + LATER_WOKEN_TTL_MS : entry.parkedAt + LATER_CHANGE_TTL_MS;
 }
 
 function isEntry(value: unknown): value is LaterEntry {
@@ -149,9 +154,12 @@ export function createAttentionLater({ filePath, now = Date.now }: AttentionLate
     },
     remove: async (key) => {
       await load();
-      const had = entries.delete(key);
-      if (had) persist();
-      return had;
+      const entry = entries.get(key);
+      const at = now();
+      if (!entry || (entry.wake === 'time' && (entry.until ?? 0) <= at)) return false;
+      entries.set(key, { key, wake: 'time', until: at, parkedAt: entry.parkedAt });
+      persist();
+      return true;
     },
     whenIdle: async () => {
       await writeChain;

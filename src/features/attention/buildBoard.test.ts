@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
-import { ASK_WINDOW_MS, askChatKeys, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
+import { answeringAsks, ASK_WINDOW_MS, askChatKeys, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
 import { laterKeyOf, laterUntil } from './later';
 import { buildFacade } from './facade/buildFacade';
@@ -276,6 +276,100 @@ describe('buildBoard: a question asked before the working day', () => {
       expect(back.lanes.waiting.map((item) => item.key)).toEqual([key]);
       expect(back.later).toEqual([]);
     }
+  });
+
+  it('parked past the three days a question waits, it stays in Later and comes back when its time comes', () => {
+    // Asked Thursday 14:00, parked Sunday 10:00 until Monday 09:00: 91 hours old when it comes back.
+    const askedAt = on(26, 14);
+    const chat: Session = { key: 'agent:linus:main', updatedAt: askedAt };
+    const summaries = { [chat.key]: asked('Merge it or wait for CI?', askedAt) };
+    const parkedAt = on(29, 10);
+    const key = buildBoard(input({ now: parkedAt, sessions: [chat], summaries })).lanes.waiting[0].key;
+    const until = laterUntil('morning', parkedAt)!;
+    expect(until).toBe(on(30, 9));
+    const byTime = new Map([[key, { key, wake: 'time' as const, until, parkedAt }]]);
+    const byChange = new Map([[key, { key, wake: 'change' as const, stamp: askedAt, parkedAt }]]);
+
+    // Past three days its chat is still read, and Later still holds it.
+    const pastWindow = askedAt + ASK_WINDOW_MS + HOUR;
+    expect(askChatKeys([chat], pastWindow)).toEqual([]);
+    for (const later of [byTime, byChange]) {
+      expect(askChatKeys([chat], pastWindow, later)).toEqual([chat.key]);
+      const held = buildBoard(input({ now: pastWindow, sessions: [chat], summaries, later }));
+      expect(held.later.map((entry) => entry.item.key)).toEqual([key]);
+      expect(held.lanes.waiting).toEqual([]);
+    }
+
+    // The woken entry (the server keeps it as long as a question waits) brings it back to Waiting.
+    const back = buildBoard(input({ now: until + HOUR, sessions: [chat], summaries, later: byTime }));
+    expect(back.lanes.waiting.map((item) => item.key)).toEqual([key]);
+    expect(back.later).toEqual([]);
+    // It then waits as long as a new question would, and no longer.
+    expect(askChatKeys([chat], until + ASK_WINDOW_MS, byTime)).toEqual([chat.key]);
+    expect(askChatKeys([chat], until + ASK_WINDOW_MS + 1, byTime)).toEqual([]);
+  });
+
+  it('an ordinary question still waits three days, whatever else is parked', () => {
+    const askedAt = on(25, 14);
+    const chat: Session = { key: 'agent:linus:main', updatedAt: askedAt };
+    const other = 'asks:agent:main:main:ask:1';
+    const later = new Map([[other, { key: other, wake: 'change' as const, stamp: 1, parkedAt: on(27, 9) }]]);
+    expect(askChatKeys([chat], askedAt + ASK_WINDOW_MS + 1, later)).toEqual([]);
+  });
+});
+
+describe('buildBoard: a question the operator is answering', () => {
+  const summaries = { [TUNA.key]: asked('Should I label it?', at(12, 40)) };
+  const before = buildBoard(input({ sessions: [TUNA], summaries }));
+  const question = before.lanes.waiting[0];
+  const answering = answeringAsks(new Map(), [[TUNA.key, 'send-1']], before.brief.decide);
+
+  it('is held from the board when a reply goes into its chat from an item, until that reply goes', () => {
+    expect([...answering]).toEqual([[TUNA.key, { item: question, send: 'send-1' }]]);
+    // Nothing new: the same map, so the board does not rebuild.
+    expect(answeringAsks(answering, [[TUNA.key, 'send-1']], [])).toBe(answering);
+    expect(answeringAsks(answering, [[TUNA.key, 'send-1']], [question])).toBe(answering);
+    expect(answeringAsks(answering, [], before.brief.decide)).toEqual(new Map());
+    // A chat with no question on the board holds nothing.
+    expect(answeringAsks(new Map(), [[LINUS.key, 'send-2']], before.brief.decide)).toEqual(new Map());
+  });
+
+  it('is let go for good once the agent asks something new, and the next send holds the new question', () => {
+    const next = buildBoard(input({ sessions: [TUNA], summaries: { [TUNA.key]: asked('Which label, gym or park?', at(14, 50)) }, answering }));
+    const newer = next.brief.decide[0];
+    const released = answeringAsks(answering, [[TUNA.key, 'send-1']], next.brief.decide);
+    expect([...released]).toEqual([[TUNA.key, { item: null, send: 'send-1' }]]);
+    // Answered in the chat: the new question goes, and the old one does not come back.
+    const answered = buildBoard(input({ sessions: [TUNA], summaries: { [TUNA.key]: { status: 'ready', text: 'Labelled it.', lastSpeaker: 'operator', lastAt: at(14, 55), judged: true } }, answering: released }));
+    expect(answered.brief.decide).toEqual([]);
+    expect(answeringAsks(released, [[TUNA.key, 'send-1']], answered.brief.decide)).toBe(released);
+    // A second send, whatever its words, holds the question on the board now.
+    expect([...answeringAsks(released, [[TUNA.key, 'send-2']], next.brief.decide)]).toEqual([[TUNA.key, { item: newer, send: 'send-2' }]]);
+  });
+
+  it('stays where it was while its chat works and its summary moves on, but does not wait', () => {
+    const working = buildBoard(input({ sessions: [TUNA], summaries, busyState: { [TUNA.key]: true }, answering }));
+    const done = buildBoard(input({ sessions: [TUNA], summaries: { [TUNA.key]: { status: 'ready', text: 'Labelled it.', lastSpeaker: 'agent', lastAt: at(14, 50), judged: true } }, answering }));
+    for (const board of [working, done]) {
+      expect(board.brief.decide).toEqual([question]);
+      expect(board.lanes.waiting).toEqual([]);
+      expect(board.counts.waiting).toBe(0);
+      expect(board.entries.filter((entry) => entry.lane === 'waiting')).toEqual([]);
+      expect(board.chats.get(TUNA.key)?.lane).not.toBe('waiting');
+      expect(buildFacade({ now: NOW, dayStart: at(4), lastLook: null, activity: null, entries: board.entries, agents: board.agents, counts: board.counts, span: 'desk' }).lightsOut).toBe(true);
+    }
+    expect(working.chats.get(TUNA.key)?.lane).toBe('working');
+    // Once the answer is in, nothing needs the operator.
+    expect(done.brief.allClear).toBe(true);
+    expect(headlineFor({ ...done.counts, later: 0 }, done.brief.allClear).text).toBe('Nothing needs you');
+  });
+
+  it('gives way to a new question from the agent, which waits', () => {
+    const next = { [TUNA.key]: asked('Which label, gym or park?', at(14, 50)) };
+    const board = buildBoard(input({ sessions: [TUNA], summaries: next, answering }));
+    expect(board.lanes.waiting.map((item) => item.detail.ask)).toEqual(['Which label, gym or park?']);
+    expect(board.brief.decide).toHaveLength(1);
+    expect(board.counts.waiting).toBe(1);
   });
 });
 

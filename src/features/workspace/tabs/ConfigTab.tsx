@@ -10,6 +10,7 @@ import { useWorkspaceFile } from '../hooks/useWorkspaceFile';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { createChatPathLinksTemplate, type ChatPathLinksSeedContext } from '@/features/chat/chatPathLinks';
 import { Pane } from '@/components/ui/Pane';
+import type { FileTreeChangeEvent } from '@/features/file-browser';
 import type { InlineSelectOption } from '@/components/ui/InlineSelect';
 import { clearPersistedDraft, readPersistedDraft, writePersistedDraft } from '../persistedDrafts';
 import {
@@ -63,6 +64,8 @@ async function createSeededChatPathLinksTemplate(agentId: string): Promise<strin
 
 interface ConfigTabProps {
   agentId: string;
+  /** The latest file.changed event (SSE). The shown file reloads when the agent changes it, unless an edit is open. */
+  lastChangedEvent?: FileTreeChangeEvent | null;
   /** Extra entries at the end of the file picker that switch the panel to another view. */
   viewOptions?: InlineSelectOption[];
   /** Called with the chosen view option's value; unsaved edits are guarded first. */
@@ -70,7 +73,7 @@ interface ConfigTabProps {
 }
 
 /** Workspace tab displaying an editable agent config file (YAML/TOML). */
-export function ConfigTab({ agentId, viewOptions = NO_VIEW_OPTIONS, onViewChange }: ConfigTabProps) {
+export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPTIONS, onViewChange }: ConfigTabProps) {
   const [selectedKey, setSelectedKey] = useState(() => getInitialSelectedKey(agentId));
   const { content, isLoading, error, exists, load, save } = useWorkspaceFile(agentId);
   const initialDraft = readPersistedDraft<string>(getConfigDraftKind(getInitialSelectedKey(agentId)), agentId);
@@ -80,6 +83,10 @@ export function ConfigTab({ agentId, viewOptions = NO_VIEW_OPTIONS, onViewChange
   const [pendingSwitchKey, setPendingSwitchKey] = useState<string | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // A mount loads the file anyway, so an event already in hand is not replayed
+  const lastHandledChangeRef = useRef<number | null>(lastChangedEvent?.sequence ?? null);
+  // The shown file changed on disk while an edit or a request kept the reload back
+  const pendingReloadRef = useRef(false);
 
   const draftKind = getConfigDraftKind(selectedKey);
   const clearDraft = useCallback((fileKey = selectedKey) => {
@@ -111,6 +118,7 @@ export function ConfigTab({ agentId, viewOptions = NO_VIEW_OPTIONS, onViewChange
 
   // Load file when key changes. Reset editing by keying on selectedKey.
   const loadFile = useCallback(() => {
+    pendingReloadRef.current = false;
     load(selectedKey);
   }, [selectedKey, load]);
 
@@ -210,6 +218,19 @@ export function ConfigTab({ agentId, viewOptions = NO_VIEW_OPTIONS, onViewChange
   const selectedLabel = FILE_OPTIONS.find(file => file.key === selectedKey)?.label || selectedKey;
   const dirty = editing && editContent !== (content ?? '');
 
+  // The agent rewrote the file on disk: show it. A change to the shown file is remembered, and the
+  // file reloads once no edit is open and no request is running, so Edit never seeds from an old copy.
+  // Each event is handled once; a later event for another file cannot cancel the remembered reload.
+  useEffect(() => {
+    if (lastChangedEvent && lastChangedEvent.agentId === agentId
+      && lastHandledChangeRef.current !== lastChangedEvent.sequence) {
+      lastHandledChangeRef.current = lastChangedEvent.sequence;
+      if (lastChangedEvent.path === selectedLabel) pendingReloadRef.current = true;
+    }
+    if (!pendingReloadRef.current || editing || isLoading) return;
+    loadFile();
+  }, [agentId, editing, isLoading, lastChangedEvent, loadFile, selectedLabel]);
+
   return (
     <div className="h-full flex flex-col min-h-0">
       <div className="flex shrink-0 items-center gap-1 border-b border-border py-1 pl-2 pr-1">
@@ -231,10 +252,12 @@ export function ConfigTab({ agentId, viewOptions = NO_VIEW_OPTIONS, onViewChange
             menuClassName={CONFIG_SELECT_MENU_CLASS}
           />
         </div>
+        {/* Off while a load runs, and while a failed load stands: the text shown may be an old copy */}
         {exists && !editing && content !== null && (
           <button
             onClick={handleEdit}
-            className="shell-icon-button shrink-0"
+            disabled={isLoading || error !== null}
+            className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
             title="Edit"
             aria-label="Edit file"
           >
@@ -242,7 +265,7 @@ export function ConfigTab({ agentId, viewOptions = NO_VIEW_OPTIONS, onViewChange
           </button>
         )}
         <button
-          onClick={() => load(selectedKey)}
+          onClick={loadFile}
           disabled={isLoading}
           className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
           title="Refresh"

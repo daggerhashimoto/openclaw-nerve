@@ -337,6 +337,19 @@ describe('gateway config step', () => {
       });
     });
 
+    it('names the installer token as given by --gateway-token, without printing it or warning about a remote gateway', async () => {
+      const { mod } = await importStep();
+
+      expect(mod.detectedTokenPrompt({ source: 'installer', token: 'abc', location: REMOTE })).toEqual({
+        message: 'Use the token from --gateway-token?',
+        default: true,
+      });
+      expect(mod.detectedTokenNotice('installer', REMOTE)).toEqual({
+        level: 'success',
+        message: 'Using the gateway token from --gateway-token',
+      });
+    });
+
     it('points manual token lookup at the gateway host when it is remote', async () => {
       const { mod } = await importStep();
 

@@ -35,6 +35,8 @@ interface GatewaySessionSummary {
   agentState?: string;
   busy?: boolean;
   processing?: boolean;
+  hasActiveRun?: boolean;
+  endedAt?: number;
   runId?: string;
   currentRunId?: string;
   latestRunId?: string;
@@ -104,22 +106,42 @@ function getSessionKey(session: GatewaySessionSummary): string | null {
 }
 
 function isBusySession(session: GatewaySessionSummary): boolean {
-  if (session.busy || session.processing) return true;
+  if (session.busy || session.processing || session.hasActiveRun) return true;
   const status = String(session.status ?? '').toLowerCase();
   const agentState = String(session.agentState ?? '').toLowerCase();
   return ['running', 'thinking', 'tool_use', 'streaming', 'started', 'busy', 'working'].includes(status)
     || ['running', 'thinking', 'tool_use', 'streaming', 'busy', 'working'].includes(agentState);
 }
 
+function sessionStatus(session: GatewaySessionSummary): string {
+  return String(session.status ?? '').toLowerCase();
+}
+
+/** The run ended in an error, timed out or was interrupted (a gateway restart). */
 function isTerminalFailure(session: GatewaySessionSummary): boolean {
-  const status = String(session.status ?? '').toLowerCase();
-  return status === 'error' || status === 'failed';
+  return ['error', 'failed', 'timeout', 'interrupted'].includes(sessionStatus(session));
+}
+
+/** The operator pressed Stop on the child. */
+function isOperatorStop(session: GatewaySessionSummary): boolean {
+  return sessionStatus(session) === 'killed';
 }
 
 function isTerminalSuccess(session: GatewaySessionSummary): boolean {
-  const status = String(session.status ?? '').toLowerCase();
   const agentState = String(session.agentState ?? '').toLowerCase();
-  return status === 'done' || (agentState === 'idle' && !session.busy && !session.processing);
+  if (
+    sessionStatus(session) === 'done'
+    || (agentState === 'idle' && !session.busy && !session.processing && !session.hasActiveRun)
+  ) return true;
+  return typeof session.endedAt === 'number' && !isBusySession(session);
+}
+
+function terminalFailureMessage(session: GatewaySessionSummary): string {
+  if (session.error) return session.error;
+  const status = sessionStatus(session);
+  if (status === 'timeout') return 'Subagent run timed out';
+  if (status === 'interrupted') return 'Subagent run was interrupted';
+  return 'Child session failed';
 }
 
 function sessionMentionsRunId(session: GatewaySessionSummary, runId?: string): boolean {
@@ -313,24 +335,31 @@ function startCompletionMonitor(params: {
   let attempts = 0;
   let observedRunStart = false;
 
-  const finish = async (outcome: 'completed' | 'failed', details: { result?: string; error?: string }) => {
+  // An operator Stop ('stopped') sends no report: the operator already knows, and a report would
+  // wake the parent for nothing. The child is still cleaned up.
+  const finish = async (
+    outcome: 'completed' | 'failed' | 'stopped',
+    details: { result?: string; error?: string },
+  ) => {
     activeMonitors.delete(params.childSessionKey);
 
-    let reportSent = false;
-    try {
-      await reportSubagentResultToParent({
-        parentSessionKey: params.parentSessionKey,
-        childSessionKey: params.childSessionKey,
-        label: params.label,
-        outcome,
-        ...details,
-      });
-      reportSent = true;
-    } catch (error) {
-      console.warn(`[subagent-spawn] Failed to report ${outcome} for ${params.childSessionKey}:`, error);
+    let readyToClean = outcome === 'stopped';
+    if (outcome !== 'stopped') {
+      try {
+        await reportSubagentResultToParent({
+          parentSessionKey: params.parentSessionKey,
+          childSessionKey: params.childSessionKey,
+          label: params.label,
+          outcome,
+          ...details,
+        });
+        readyToClean = true;
+      } catch (error) {
+        console.warn(`[subagent-spawn] Failed to report ${outcome} for ${params.childSessionKey}:`, error);
+      }
     }
 
-    if (reportSent && params.cleanup === 'delete') {
+    if (readyToClean && params.cleanup === 'delete') {
       try {
         await gatewayRpcCall('sessions.delete', {
           key: params.childSessionKey,
@@ -366,8 +395,13 @@ function startCompletionMonitor(params: {
         observedRunStart = true;
       }
 
+      if (isOperatorStop(session)) {
+        await finish('stopped', {});
+        return;
+      }
+
       if (isTerminalFailure(session)) {
-        await finish('failed', { error: session.error || 'Child session failed' });
+        await finish('failed', { error: terminalFailureMessage(session) });
         return;
       }
 

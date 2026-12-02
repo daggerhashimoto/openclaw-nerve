@@ -52,7 +52,18 @@ describe('PdfViewer', () => {
     const iframe = screen.getByTitle('spec.pdf');
     expect(iframe).toHaveAttribute(
       'src',
-      '/api/files/raw?path=docs%2Fspec.pdf&agentId=agent-1',
+      '/api/files/raw?path=docs%2Fspec.pdf&agentId=agent-1&v=0',
+    );
+  });
+
+  it('asks for the file again when the file changes on disk, so the iframe does not reuse its old copy', () => {
+    const { rerender } = render(<PdfViewer file={baseFile} agentId="agent-1" />);
+
+    rerender(<PdfViewer file={{ ...baseFile, viewerVersion: 1 }} agentId="agent-1" />);
+
+    expect(screen.getByTitle('spec.pdf')).toHaveAttribute(
+      'src',
+      '/api/files/raw?path=docs%2Fspec.pdf&agentId=agent-1&v=1',
     );
   });
 
@@ -71,7 +82,7 @@ describe('PdfViewer', () => {
     const openLink = screen.getByRole('link', { name: /open pdf/i });
     expect(openLink).toHaveAttribute(
       'href',
-      '/api/files/raw?path=docs%2Fspec.pdf&agentId=agent-1',
+      '/api/files/raw?path=docs%2Fspec.pdf&agentId=agent-1&v=0',
     );
     expect(openLink).toHaveAttribute('target', '_blank');
     expect(openLink).toHaveAttribute('rel', 'noopener noreferrer');
@@ -92,7 +103,7 @@ describe('PdfViewer', () => {
     const openLink = screen.getByRole('link', { name: /open pdf/i });
     expect(openLink).toHaveAttribute(
       'href',
-      '/api/files/raw?path=docs%2Fspec.pdf&agentId=agent-1',
+      '/api/files/raw?path=docs%2Fspec.pdf&agentId=agent-1&v=0',
     );
     expect(openLink).toHaveAttribute('target', '_blank');
     expect(openLink).toHaveAttribute('rel', 'noopener noreferrer');

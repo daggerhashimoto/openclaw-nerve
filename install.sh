@@ -43,6 +43,7 @@ GATEWAY_TOKEN=""
 GATEWAY_URL_OVERRIDE=""
 ACCESS_MODE=""
 ENV_MISSING=false
+ENV_UNVERIFIED=false      # .env came from the gateway fallback after the setup wizard failed, so its token was never checked
 SYSTEMD_UNIT_FILE="/etc/systemd/system/nerve.service"
 SYSTEMD_RUN_DIR="/run/systemd/system"  # exists only while systemd is the running init system
 SERVICE_STARTED=false     # a service manager (re)started Nerve during this run
@@ -133,8 +134,12 @@ check_port() {
 }
 
 repo_has_local_changes() {
-  local repo_dir="$1"
-  git -C "$repo_dir" status --porcelain --untracked-files=normal 2>/dev/null | grep -q .
+  local repo_dir="$1" changes
+  changes=$(git -C "$repo_dir" status --porcelain --untracked-files=normal 2>/dev/null) || return 1
+  # An install from before .gitignore listed start.sh (the macOS launchd wrapper) still has
+  # it untracked, and this check runs before the checkout that brings the rule. Edits to a
+  # tracked start.sh and any other untracked file still count.
+  grep -qv -e '^?? start\.sh$' -e '^$' <<< "$changes"
 }
 
 # Run a command as root: directly when the installer is root, otherwise through
@@ -539,6 +544,9 @@ if [[ -n "$GATEWAY_URL_OVERRIDE" ]]; then
   fi
   GATEWAY_URL_OVERRIDE="$normalized_gateway_url"
 fi
+# The setup wizard started below reads --gateway-url from here. --gateway-token goes
+# onto the setup commands themselves, so npm ci and the dependency installs never see it.
+export NERVE_INSTALLER_GATEWAY_URL="$GATEWAY_URL_OVERRIDE"
 
 # ── Detect interactive mode ───────────────────────────────────────────
 # When piped via curl | bash, stdin is the pipe — but /dev/tty still
@@ -1164,9 +1172,14 @@ else
         if read -r answer < /dev/tty 2>/dev/null; then
           if [[ "$(echo "$answer" | tr "[:upper:]" "[:lower:]")" == "y" ]]; then
             echo ""
-            NERVE_INSTALLER=1 npm run setup < /dev/tty 2>/dev/null || {
+            # Ctrl+C at a prompt (130) is the operator's choice, not a failure.
+            setup_status=0
+            NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/tty 2>/dev/null || setup_status=$?
+            if [[ "$setup_status" -eq 130 ]]; then
+              info "Setup cancelled. Keeping the existing configuration."
+            elif [[ "$setup_status" -ne 0 ]]; then
               warn "Setup wizard failed (no TTY?) — run ${CYAN}npm run setup${NC} manually"
-            }
+            fi
           else
             ok "Keeping existing configuration"
           fi
@@ -1178,15 +1191,25 @@ else
       fi
     elif [[ -n "$ACCESS_MODE" ]]; then
       info "Explicit access mode requested — running non-interactive setup wizard..."
-      NERVE_INSTALLER=1 npm run setup -- --defaults --access-mode "$ACCESS_MODE" || {
+      NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup -- --defaults --access-mode "$ACCESS_MODE" || {
         fail "Setup failed for --access-mode ${ACCESS_MODE}"
         exit 1
       }
     elif [[ "$INTERACTIVE" == "true" ]]; then
-      NERVE_INSTALLER=1 npm run setup < /dev/tty 2>/dev/null || {
-        warn "Setup wizard failed — attempting auto-config from gateway..."
+      # The wizard's exit code tells Ctrl+C at a prompt (130) from a failure.
+      setup_status=0
+      NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/tty || setup_status=$?
+      if [[ "$setup_status" -eq 130 ]]; then
+        warn "Setup cancelled. Nerve is built but not configured, and was not started."
+        printf '  %b  %b→%b Run: %s\n' "$RAIL" "$CYAN" "$NC" "cd $(shell_quote "$INSTALL_DIR") && npm run setup"
+        exit 130
+      elif [[ "$setup_status" -ne 0 ]]; then
+        warn "Setup wizard failed. Writing .env from the gateway settings without checking the token..."
         generate_env_from_gateway
-      }
+        if [[ "$ENV_MISSING" != "true" ]]; then
+          ENV_UNVERIFIED=true
+        fi
+      fi
     else
       info "Non-interactive mode — generating .env from gateway config..."
       generate_env_from_gateway
@@ -1557,6 +1580,12 @@ if [[ "$SERVICE_STARTED" == "true" ]]; then
   fi
 fi
 
+# What to say when .env holds a gateway token that the setup wizard never checked.
+print_unverified_token_notice() {
+  echo -e "     ${YELLOW}${BOLD}Nerve is configured with a gateway token that was never verified.${NC}"
+  printf '     Run %b%s%b to check it.\n' "$CYAN" "cd $(shell_quote "$INSTALL_DIR") && npm run setup" "$NC"
+}
+
 # ── Done ──────────────────────────────────────────────────────────────
 echo -e "  ${RAIL}"
 echo -e "  ${GREEN}●${NC} ${GREEN}${BOLD}Done${NC}"
@@ -1571,13 +1600,19 @@ if [[ "$DRY_RUN" == "true" ]]; then
   echo ""
   echo -e "     ${DIM}Run without --dry-run to install for real.${NC}"
 else
-  # Use the actual IP if HOST is 0.0.0.0 (network mode)
-  host_val=$(env_file_value HOST)
-  if [[ "$host_val" == "0.0.0.0" ]]; then
-    detected_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || ipconfig getifaddr en0 2>/dev/null || echo "")
-    local_url="http://${detected_ip:-localhost}:${local_port}"
-  else
-    local_url="http://localhost:${local_port}"
+  # Setup's origin for this machine comes first: ALLOWED_ORIGINS lists the only
+  # origins besides loopback that the /ws upgrade accepts, so a URL on any other
+  # address loads the page but never connects.
+  local_url=$(env_file_value ALLOWED_ORIGINS | cut -d, -f1 | tr -d '[:space:]')
+  if [[ -z "$local_url" ]]; then
+    # Otherwise use the actual IP if HOST is 0.0.0.0 (network mode)
+    host_val=$(env_file_value HOST)
+    if [[ "$host_val" == "0.0.0.0" ]]; then
+      detected_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || ipconfig getifaddr en0 2>/dev/null || echo "")
+      local_url="http://${detected_ip:-localhost}:${local_port}"
+    else
+      local_url="http://localhost:${local_port}"
+    fi
   fi
 
   if [[ "$NERVE_RUNNING" == "true" ]]; then
@@ -1592,7 +1627,11 @@ else
     fi
 
     echo ""
-    echo -e "     ${GREEN}${BOLD}✅ Nerve installed!${NC}"
+    if [[ "$ENV_UNVERIFIED" == "true" ]]; then
+      print_unverified_token_notice
+    else
+      echo -e "     ${GREEN}${BOLD}✅ Nerve installed!${NC}"
+    fi
     echo ""
     echo -e "     ${ORANGE}╭$(printf '─%.0s' $(seq 1 $box_inner))╮${NC}"
     echo -e "     ${ORANGE}│${NC}$(printf ' %.0s' $(seq 1 $box_inner))${ORANGE}│${NC}"
@@ -1614,6 +1653,9 @@ else
   else
     echo ""
     echo -e "     ${YELLOW}${BOLD}${NOT_RUNNING_HEADLINE}${NC}"
+    if [[ "$ENV_UNVERIFIED" == "true" ]]; then
+      print_unverified_token_notice
+    fi
     if [[ -n "$LOGS_HINT" ]]; then
       echo ""
       echo "     Check the logs:"
@@ -1649,5 +1691,8 @@ if [[ "$ENV_MISSING" == "true" ]] || [[ ! -f "${INSTALL_DIR}/.env" ]]; then
 fi
 if [[ "$SERVICE_INCOMPLETE" == "true" ]]; then
   exit 2  # installed, but Nerve is not running: the steps printed above say why and what to run
+fi
+if [[ "$ENV_UNVERIFIED" == "true" ]]; then
+  exit 2  # installed with a gateway token the setup wizard never checked: the notice above says to run npm run setup
 fi
 exit 0

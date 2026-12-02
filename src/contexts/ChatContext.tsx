@@ -33,6 +33,7 @@ import {
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
+  joinStreamText,
   cleanStreamText,
   extractFinalMessage,
   extractFinalMessages,
@@ -53,6 +54,7 @@ import {
 } from '@/features/chat/operations';
 import { systemNotice } from '@/features/chat/types';
 import { chatErrorText } from '@/features/chat/operations/chatError';
+import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
 
@@ -109,6 +111,12 @@ interface ChatContextValue {
   olderHistory: OlderHistoryStatus;
   /** Read the older page again after it failed */
   retryOlderHistory: () => void;
+  /** Rows held above the visible window: a search looks in them too */
+  rowsAbove: ChatMsg[];
+  /** Read the next older page for a search; false when there is none */
+  readOlderHistory: () => boolean;
+  /** Widen the visible window so it starts at the held row `index` */
+  showRowsFrom: (index: number) => void;
   /** The reader has seen that loaded pages were dropped: stop saying so */
   dismissReloadedHistory: () => void;
   /** True once the current room's history has been fetched, so an empty room can say so */
@@ -168,6 +176,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Bumped by every run frame on the open session and by every send: a history
   // read can report the run on screen over only if nothing ran after it went out.
   const runEpochRef = useRef(0);
+  // Bumped by every reset of the open conversation: a read sent before one holds the conversation that is gone.
+  const resetsRef = useRef(0);
   const getRunEpoch = useCallback(() => runEpochRef.current, []);
   const runOverRef = useRef<() => void>(() => {});
   const onRunOver = useCallback(() => runOverRef.current(), []);
@@ -396,6 +406,38 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     runReportRef.current = restoreRun;
   }, [getGeneration, restoreRun]);
 
+  // A room opened mid-reply can get the reply's next append before any read
+  // reports the run: the gateway sends a connection only what is new since the
+  // last frame of the run it sent there, while another room was open. The text
+  // before is in the run's snapshot, so a short read goes out at once; the
+  // append shows on its own only when that read does not bring it.
+  const readRunBase = useCallback(async (room: string, runId: string, run: RunState) => {
+    const token = getGeneration();
+    const resets = resetsRef.current;
+    // The run that sent the read, while it still waits: the room may have been left and opened again since.
+    const waiting = () => room === currentSessionRef.current && runsRef.current.get(runId) === run
+      && Boolean(run.unbased) && !run.finalized;
+    try {
+      const read = await readTail(room, QUIET_RUN_READ_ROWS, { join: false });
+      restoreRun(room, read.run, token);
+      // The read went out after the first append was sent, so the snapshot holds that append.
+      const snapshot = read.run.run;
+      const joined = snapshot?.text && waiting() && resets === resetsRef.current ? joinStreamText(snapshot.text, run.bufferRaw, run.unbased!) : null;
+      if (snapshot && joined !== null) {
+        // Its frames name the run by their own id: the run ends under the snapshot's too.
+        if (runId !== snapshot.runId) restoredLiveIdRef.current = runId;
+        run.bufferRaw = joined;
+        run.bufferText = cleanStreamText(joined).cleaned;
+      }
+    } catch { /* the append shows as it is */ } finally {
+      if (waiting()) {
+        run.unbased = undefined;
+        scheduleStreamingUpdate(runId, run.bufferText);
+        setProcessingStage('streaming');
+      }
+    }
+  }, [getGeneration, readTail, restoreRun, scheduleStreamingUpdate, setProcessingStage]);
+
   // A run's start, the calls it finished and its streamed text belong to it
   // alone. The text shows only while a run is on screen; a restored run's text
   // is kept under the snapshot's id, which its end frames may not name.
@@ -583,12 +625,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [connectionState, currentSession, rpc, scheduleHistoryRefresh]);
 
   // ─── Periodic history poll for sub-agent sessions ─────────────────────────
+  // Only a sub-agent the session list reports as running is read again: the gateway's rows carry
+  // `status` and `hasActiveRun`, and no `state` at all, so one that finished long ago says nothing
+  // against polling by its state. A `final` frame the row kept since a run ended counts as done.
   const isSubagentSession = currentSession ? isSubagentSessionKey(currentSession) : false;
-  const subagentSessionState = isSubagentSession
-    ? sessions.find(s => getSessionKey(s) === currentSession)?.state?.toLowerCase()
+  const subagentRow = isSubagentSession
+    ? sessions.find(s => getSessionKey(s) === currentSession)
     : undefined;
-  const DONE_STATES = new Set(['idle', 'done', 'completed', 'error', 'aborted', 'timeout', 'stopped', 'finished', 'ended', 'cancelled']);
-  const isSubagentActive = isSubagentSession && !(subagentSessionState && DONE_STATES.has(subagentSessionState));
+  const subagentSessionState = subagentRow?.state?.toLowerCase();
+  const DONE_STATES = new Set(['idle', 'done', 'final', 'completed', 'error', 'aborted', 'timeout', 'stopped', 'finished', 'ended', 'cancelled']);
+  const isSubagentActive = Boolean(subagentRow && isSessionLive(subagentRow))
+    && !(subagentSessionState && DONE_STATES.has(subagentSessionState));
   const subagentPollInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -601,7 +648,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const sk = currentSessionRef.current;
         // A read put on screen while this one is out (a refresh) is newer than what this one answers
         const readsBefore = readsApplied();
-        const read = await readTail(sk, 500);
+        const read = await readTail(sk, 100);
         if (sk === currentSessionRef.current) recordHistoryHeartbeat(read.heartbeatAt);
         if (sk !== currentSessionRef.current) return;
         // Nothing is shown when the read says nothing new; prompts not sent yet are kept
@@ -868,6 +915,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         run.startedAt = Date.now();
         run.finalized = false;
         run.turnStarted = true;
+        run.startSeen = true;
+        run.unbased = undefined;
         run.status = 'started';
         run.stopReason = undefined;
         run.bufferRaw = '';
@@ -907,8 +956,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
         const delta = extractStreamDelta(cp, run.bufferRaw);
         if (delta) {
+          // A bare append with no text before it to go on, on a run this tab did not
+          // see start: the reply began before the room opened. The thinking indicator
+          // stays up until its snapshot comes.
+          const bare = !(cp.message && typeof cp.message !== 'string') && !cp.replace;
+          if (!bare) run.unbased = undefined;
+          else if (!run.bufferRaw && delta.text && !run.unbased && !run.startSeen) {
+            run.unbased = delta.text.length;
+            void readRunBase(currentSessionRef.current, runId, run);
+          }
           run.bufferRaw = delta.text;
           run.bufferText = delta.cleaned;
+          if (run.unbased) {
+            setProcessingStage(prev => prev ?? 'thinking');
+            return;
+          }
           scheduleStreamingUpdate(runId, run.bufferText);
           setProcessingStage('streaming');
         }
@@ -1086,6 +1148,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     rebindThinking,
     captureThinkingDuration,
     scheduleStreamingUpdate,
+    readRunBase,
     clearStreamBuffer,
     getThinkingDuration,
     resetThinking,
@@ -1191,6 +1254,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setShowResetConfirm(false);
     try {
       await rpc('sessions.reset', { key: currentSessionRef.current });
+      resetsRef.current += 1;
       const msg = systemNotice('Session reset. Starting fresh.');
       // What was loaded belongs to the conversation that is gone, and so does every read still out for it
       // (a history load, a refresh, a recovery, a poll): none may bring it back
@@ -1235,6 +1299,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     hasMore: msgHook.hasMore,
     olderHistory: msgHook.older,
     retryOlderHistory: msgHook.retryOlder,
+    rowsAbove: msgHook.rowsAbove,
+    readOlderHistory: msgHook.readOlder,
+    showRowsFrom: msgHook.showFrom,
     dismissReloadedHistory: msgHook.dismissReloaded,
     historyLoaded: msgHook.historyLoaded,
     showResetConfirm,
@@ -1259,6 +1326,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.hasMore,
     msgHook.older,
     msgHook.retryOlder,
+    msgHook.rowsAbove,
+    msgHook.readOlder,
+    msgHook.showFrom,
     msgHook.dismissReloaded,
     msgHook.historyLoaded,
     showResetConfirm,

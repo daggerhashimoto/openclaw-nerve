@@ -47,3 +47,64 @@ describe('useMessageSearch', () => {
     expect(search([msg({ role: 'tool', rawText: CALL, toolResult: 'nothing here' })], 'needle')).toEqual([]);
   });
 });
+
+describe('useMessageSearch over rows held above the screen', () => {
+  const rows = [msg({ rawText: 'needle one' }), msg({ rawText: 'hi' }), msg({ rawText: 'needle two' }), msg({ rawText: 'needle three' })];
+
+  function current(firstShown: number, query: string) {
+    const { result } = renderHook(() => useMessageSearch(rows, firstShown));
+    act(() => result.current.setQuery(query));
+    return result.current.currentMatch?.messageIndex;
+  }
+
+  it('starts on the first match on screen', () => {
+    expect(current(2, 'needle')).toBe(2);
+    expect(current(0, 'needle')).toBe(0);
+  });
+
+  it('starts on the newest match above the screen when none is on it', () => {
+    expect(current(1, 'one')).toBe(0);
+    expect(current(4, 'needle')).toBe(3);
+  });
+});
+
+describe('useMessageSearch as rows change under a query', () => {
+  it('stays on the same message when an older page brings a match above it', () => {
+    const hidden = msg({ msgId: 'h', rawText: 'needle above' });
+    const visible = msg({ msgId: 'v', rawText: 'needle on screen' });
+    const { result, rerender } = renderHook(({ rows, firstShown }) => useMessageSearch(rows, firstShown), {
+      initialProps: { rows: [hidden, visible], firstShown: 1 },
+    });
+    act(() => result.current.setQuery('needle'));
+    expect(result.current.currentMatch?.message).toBe(visible);
+
+    const paged = msg({ msgId: 'p', rawText: 'needle from a page' });
+    rerender({ rows: [paged, hidden, visible], firstShown: 2 });
+
+    expect(result.current.currentMatch?.message).toBe(visible);
+    expect(result.current.currentMatchIndex).toBe(2);
+    // Navigation goes on from there
+    act(() => result.current.prevMatch());
+    expect(result.current.currentMatch?.message).toBe(hidden);
+  });
+
+  it('stays on the match it lands on when matches arrive for a query that had none', () => {
+    const other = msg({ msgId: 'o', rawText: 'nothing here' });
+    const { result, rerender } = renderHook(({ rows, firstShown }) => useMessageSearch(rows, firstShown), {
+      initialProps: { rows: [other], firstShown: 0 },
+    });
+    act(() => result.current.setQuery('needle'));
+    expect(result.current.currentMatch).toBeNull();
+
+    const hidden = msg({ msgId: 'h', rawText: 'needle one' });
+    const visible = msg({ msgId: 'v', rawText: 'needle two' });
+    rerender({ rows: [hidden, visible, other], firstShown: 2 });
+    const landed = result.current.currentMatch?.message;
+    expect(landed).toBe(hidden);
+
+    const paged = msg({ msgId: 'p', rawText: 'needle from a page' });
+    rerender({ rows: [paged, hidden, visible, other], firstShown: 3 });
+
+    expect(result.current.currentMatch?.message).toBe(landed);
+  });
+});

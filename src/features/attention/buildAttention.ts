@@ -408,7 +408,7 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
   const tasksOn = contributes(input.sources.tasks);
   for (const session of input.sessions) {
     const key = getSessionKey(session);
-    if (!key || isTopLevelAgentSessionKey(key) || linkedKeys.has(key)) continue;
+    if (!key || linkedKeys.has(key)) continue;
     const granular = input.agentStatus[key];
     const base = {
       source: 'sessions' as const,
@@ -438,7 +438,8 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
         updatedAt: failure.at,
         detail: { sessionKey: key, ...(failure.error ? { error: failure.error } : {}) },
       });
-    } else if (isSessionWorking(session, input.busyState, input.agentStatus)) {
+    } else if (!isTopLevelAgentSessionKey(key) && isSessionWorking(session, input.busyState, input.agentStatus)) {
+      // An agent's main chat that works is already the agent's line; only its failure is listed.
       items.push({
         ...base,
         key: `sessions:${key}:session-running`,

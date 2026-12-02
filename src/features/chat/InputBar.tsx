@@ -48,7 +48,7 @@ import {
 } from '@/components/ui/dialog';
 
 interface InputBarProps {
-  /** Sends the message. A result that says it was not sent keeps a message with files in the composer. */
+  /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
   isGenerating: boolean;
   onWakeWordState?: (enabled: boolean, toggle: () => void) => void;
@@ -363,6 +363,11 @@ async function importBrowserUploadsToCanonicalReferences(files: File[]): Promise
     body: formData,
   });
 
+  // The server's body limit answers 413 with plain text, so there is no JSON to read an error from
+  if (response.status === 413) {
+    throw new Error(`"${files[0].name}" is too large to upload (about 13 MB per file).`);
+  }
+
   const payload = await response.json().catch(() => null) as UploadReferenceResolveResponse | null;
   if (!response.ok || payload?.ok !== true || !Array.isArray(payload.items)) {
     throw new Error(payload?.error || 'Failed to import browser uploads.');
@@ -448,7 +453,12 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const inputHistory = useInputHistory();
 
   // Tab completion for session names
-  const { sessions, agentName: ctxAgentName } = useSessionContext();
+  const { sessions, agentName: ctxAgentName, currentSession } = useSessionContext();
+  // The room the operator is in now, read after a send answers: the composer is not keyed by room
+  const currentSessionRef = useRef(currentSession);
+  useEffect(() => {
+    currentSessionRef.current = currentSession;
+  }, [currentSession]);
   const { liveTranscriptionPreview, sttInputMode, sttProvider } = useSettings();
   const getSessionLabels = useMemo(() => {
     // Build a closure that returns current session labels
@@ -828,26 +838,38 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     if (accepted.length > 0) {
       setStagingUploadCount((count) => count + 1);
       try {
-        const staged = await importBrowserUploadsToCanonicalReferences(accepted);
-        staged.forEach((artifact, index) => {
+        // One request per file: together the photos of a pick can pass the server's body limit, alone each one stays under it
+        const results = await Promise.allSettled(
+          accepted.map((file) => importBrowserUploadsToCanonicalReferences([file])),
+        );
+        const failures: string[] = [];
+        results.forEach((result, index) => {
           const sourceFile = accepted[index];
-          const mimeType = artifact.mimeType || sourceFile?.type || 'application/octet-stream';
+          if (result.status === 'rejected') {
+            const reason = result.reason instanceof Error ? result.reason.message : 'Failed to stage browser uploads.';
+            // The 413 message already names its file; any other reason gets the file's name in front
+            failures.push(reason.startsWith(`"${sourceFile.name}"`) ? reason : `"${sourceFile.name}" was not uploaded: ${reason}`);
+            return;
+          }
+          const artifact = result.value[0];
+          const mimeType = artifact.mimeType || sourceFile.type || 'application/octet-stream';
           const stagedFile = createServerPathBackedFile({
-            name: sourceFile?.name || artifact.originalName,
+            name: sourceFile.name || artifact.originalName,
             absolutePath: artifact.absolutePath,
             sizeBytes: artifact.sizeBytes,
             mimeType,
           });
 
-          stagedByFile.set(sourceFile ?? stagedFile, {
+          stagedByFile.set(sourceFile, {
             id: crypto.randomUUID ? crypto.randomUUID() : `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
             file: stagedFile,
             origin: 'upload' as const,
             mode: 'file_reference' as const,
-            previewUrl: mimeType.startsWith('image/') && sourceFile ? URL.createObjectURL(sourceFile) : undefined,
+            previewUrl: mimeType.startsWith('image/') ? URL.createObjectURL(sourceFile) : undefined,
             relativePath: artifact.canonicalPath,
           });
         });
+        if (failures.length > 0) firstError = [firstError, ...failures].filter(Boolean).join(' ');
       } catch (error) {
         firstError ||= error instanceof Error ? error.message : 'Failed to stage browser uploads.';
       } finally {
@@ -897,6 +919,28 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
+      // Another field of the page (a search box, an editor) keeps its own paste
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        target !== inputRef.current &&
+        (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+      ) return;
+      // Cells from Excel or Numbers, or a slide, carry their text next to a picture of it: the text is what was copied.
+      // The exception is Finder, which puts a copied file's name as text next to the file: that is a file paste.
+      let hasText = false;
+      const fileNames: string[] = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].kind === 'string' && items[i].type === 'text/plain') hasText = true;
+        else if (items[i].kind === 'file') {
+          const name = items[i].getAsFile()?.name;
+          if (name) fileNames.push(name);
+        }
+      }
+      if (hasText) {
+        const lines = (e.clipboardData?.getData('text/plain') ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        if (!lines.every((line) => fileNames.includes(line))) return;
+      }
       const pasted: File[] = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
@@ -923,10 +967,13 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     setAttachmentError(null);
   }, []);
 
-  const clearStagedAttachments = useCallback(() => {
+  // Only what a send carried leaves the composer; a file staged while it was going out stays.
+  const clearSentAttachments = useCallback((sentIds: ReadonlySet<string>) => {
     setStagedAttachments((prev) => {
-      prev.forEach((item) => revokeAttachmentPreview(item.previewUrl));
-      return [];
+      prev.forEach((item) => {
+        if (sentIds.has(item.id)) revokeAttachmentPreview(item.previewUrl);
+      });
+      return prev.filter((item) => !sentIds.has(item.id));
     });
   }, []);
 
@@ -1101,6 +1148,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
     sendInFlightRef.current = true;
     setIsPreparingInline(true);
+    const sentIds = new Set(stagedAttachments.map((item) => item.id));
     try {
       const descriptors: UploadAttachmentDescriptor[] = [];
       const gatewayFiles: GatewayUploadFile[] = [];
@@ -1163,18 +1211,23 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       setDismissedSlashQuery(null);
       setSelectedSlashIndex(0);
 
+      const sendRoom = currentSessionRef.current;
       const sent = await onSend(text || '', undefined, uploadPayload);
-      if (gatewayFiles.length > 0 && sent && sent.ok === false) {
-        // The Gateway refused the message: bring the draft back with its files, and say why
+      // The Gateway refused the message: bring the draft back with its files, and say why. A
+      // composer the operator has taken to another room is not given the first room's draft.
+      if (sent && sent.ok === false && currentSessionRef.current === sendRoom) {
         if (input) {
-          input.value = text ?? '';
+          // What the operator typed while the send was out stays, after the message that came back
+          const typed = input.value.trim() ? input.value : '';
+          input.value = [text, typed].filter(Boolean).join('\n\n');
+          input.setSelectionRange(input.value.length, input.value.length);
           setDraftText(input.value);
           resizeInput();
         }
         setAttachmentError(`The Gateway did not take this message: ${sent.error}`);
         return;
       }
-      clearStagedAttachments();
+      clearSentAttachments(sentIds);
       setAttachmentError(null);
       clearVoiceError();
     } catch (err) {
@@ -1197,7 +1250,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     online,
     buildFileReferenceDescriptor,
     onSend,
-    clearStagedAttachments,
+    clearSentAttachments,
     clearVoiceError,
     resizeInput,
   ]);

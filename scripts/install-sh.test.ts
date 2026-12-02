@@ -85,6 +85,11 @@ interface Scenario {
   nodeDir?: string;
   /** false: OpenClaw has no gateway token, so the installer cannot write .env. */
   gatewayToken?: boolean;
+  /**
+   * Runs the interactive setup wizard, which the stub `npm run setup` ends with this exit code:
+   * 0 writes an .env, 130 is Ctrl+C at a prompt, anything else is a failure with a reason on stderr.
+   */
+  setupExit?: number;
 }
 
 interface InstallRun {
@@ -113,12 +118,23 @@ case "$1" in
   clone) for last in "$@"; do :; done; mkdir -p "$last" ;;
 esac`,
   npm: `echo "npm $*" >> "$STUB_CALLS"
+# Logs every npm call that can see the installer's gateway token.
+if [ -n "$NERVE_INSTALLER_GATEWAY_TOKEN" ]; then echo "token-env npm $*" >> "$STUB_CALLS"; fi
 case "$1" in
   -v) echo "10.9.0" ;;
   ci) if [ "$STUB_NPM_CI" = fail ]; then echo "npm ERR! code E404"; exit 1; fi ;;
   run)
+    if [ "$2" = setup ]; then echo "setup NERVE_INSTALLER_GATEWAY_URL=$NERVE_INSTALLER_GATEWAY_URL NERVE_INSTALLER_GATEWAY_TOKEN=$NERVE_INSTALLER_GATEWAY_TOKEN" >> "$STUB_CALLS"; fi
     if [ "$2" = build ] && [ "$STUB_BUILD" = fail ]; then echo "error TS2304: Cannot find name 'x'."; exit 2; fi
-    if [ "$3" = skills:install ] && [ "$STUB_SKILLS" = fail ]; then echo "tsx: command not found"; exit 1; fi ;;
+    if [ "$3" = skills:install ] && [ "$STUB_SKILLS" = fail ]; then echo "tsx: command not found"; exit 1; fi
+    if [ "$2" = setup ] && [ -n "$STUB_SETUP_EXIT" ]; then
+      case "$STUB_SETUP_EXIT" in
+        0) printf 'GATEWAY_TOKEN=wizard-token\nPORT=3080\n' > .env ;;
+        130) echo "  Setup cancelled." ;;
+        *) echo "  Setup failed: gateway token rejected" >&2 ;;
+      esac
+      exit "$STUB_SETUP_EXIT"
+    fi ;;
 esac`,
   curl: `out=""; url=""; max_time=""
 while [ $# -gt 0 ]; do
@@ -226,8 +242,12 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** install.sh with its systemd host paths pointed into the test's own directory. */
-function installerScript(unitFile: string, systemdRunDir: string): string {
+/**
+ * install.sh with its systemd host paths pointed into the test's own directory.
+ * With `interactive`, it also takes the interactive branch of the setup stage:
+ * the test session has no terminal, so the wizard (a stub) reads /dev/null.
+ */
+function installerScript(unitFile: string, systemdRunDir: string, interactive = false): string {
   const source = readFileSync(INSTALLER, 'utf8');
   for (const line of [UNIT_FILE_LINE, RUN_DIR_LINE]) {
     if (source.split(line).length !== 2) {
@@ -245,7 +265,14 @@ function installerScript(unitFile: string, systemdRunDir: string): string {
       throw new Error(`install.sh uses ${hostPath} outside its constant`);
     }
   }
-  return script;
+  if (!interactive) return script;
+  const wizardOnTty = 'NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/tty';
+  if (source.split('\nINTERACTIVE=false\n').length !== 2 || !script.includes(wizardOnTty)) {
+    throw new Error('install.sh no longer sets INTERACTIVE=false or runs the wizard on /dev/tty');
+  }
+  return script
+    .replace('\nINTERACTIVE=false\n', '\nINTERACTIVE=true\n')
+    .replaceAll(wizardOnTty, 'NERVE_INSTALLER=1 NERVE_INSTALLER_GATEWAY_TOKEN="$GATEWAY_TOKEN" npm run setup < /dev/null');
 }
 
 async function install(scenario: Scenario = {}): Promise<InstallRun> {
@@ -271,6 +298,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     pathChars: '',
     nodeDir: undefined,
     gatewayToken: true,
+    setupExit: undefined,
     ...scenario,
   } satisfies Scenario;
 
@@ -342,9 +370,10 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     STUB_LAUNCHD: s.launchd,
     STUB_NERVE_HEALTH: s.nerveHealth,
     STUB_HEALTH_DELAY: String(s.healthDelaySeconds),
+    STUB_SETUP_EXIT: s.setupExit === undefined ? '' : String(s.setupExit),
   };
 
-  const script = installerScript(unitFile, systemdRunDir);
+  const script = installerScript(unitFile, systemdRunDir, s.setupExit !== undefined);
   const { code, output } = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     // detached: true starts a new session, so the installer has no controlling
     // terminal and runs non-interactively even when the tests run in one. It
@@ -819,6 +848,38 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toContain(SUCCESS_BANNER);
     }, TEST_TIMEOUT_MS);
 
+    it('prints the first ALLOWED_ORIGINS entry as the URL to open, since /ws accepts no other origin', async ({ expect }) => {
+      const gateway = ['GATEWAY_URL=http://127.0.0.1:18789', 'GATEWAY_TOKEN=test-token'];
+      const urlOf = async (lines: string[]) => {
+        const run = await install({ env: [...gateway, ...lines, ''].join('\n') });
+        expect(run.code).toBe(0);
+        return printedLine(run, '→ http').replace(/\s*│$/, '');
+      };
+
+      // Tailscale tailnet IP: binds every interface, but only the tailnet origin is allowed.
+      expect(await urlOf(['HOST=0.0.0.0', 'PORT=3080', 'ALLOWED_ORIGINS=http://100.101.102.103:3080,https://100.101.102.103:3443'])).toBe(
+        '→ http://100.101.102.103:3080',
+      );
+      // Tailscale Serve: loopback bind, the browser uses the *.ts.net origin.
+      expect(await urlOf(['HOST=127.0.0.1', 'ALLOWED_ORIGINS=https://box.tail1234.ts.net'])).toBe('→ https://box.tail1234.ts.net');
+      // A hand-edited list may have spaces after the commas.
+      expect(await urlOf(['HOST=0.0.0.0', 'ALLOWED_ORIGINS= http://100.101.102.103:3080 , https://example.com'])).toBe(
+        '→ http://100.101.102.103:3080',
+      );
+      // Without ALLOWED_ORIGINS the bind address decides, as before.
+      expect(await urlOf(['HOST=127.0.0.1', 'PORT=4123'])).toBe('→ http://localhost:4123');
+    }, TEST_TIMEOUT_MS);
+
+    it('prints the first ALLOWED_ORIGINS entry in the not-running message too', async ({ expect }) => {
+      const run = await install({
+        nerveHealth: 'down',
+        env: 'GATEWAY_URL=http://127.0.0.1:18789\nGATEWAY_TOKEN=test-token\nHOST=0.0.0.0\nALLOWED_ORIGINS=http://100.101.102.103:3080\n',
+      });
+
+      expect(run.code).toBe(2);
+      expect(printedLine(run, 'Once it is running, open ')).toBe('Once it is running, open http://100.101.102.103:3080');
+    }, TEST_TIMEOUT_MS);
+
     it('reads .env values exactly like dotenv, which the server and updater use', ({ expect }) => {
       const cases: Array<{ name: string; content: string | null; key: string }> = [
         { name: 'plain value', content: 'PORT=4123\n', key: 'PORT' },
@@ -1181,6 +1242,167 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
 
       for (const { actual, expected } of [node, dir, home]) expect(actual).toEqual(expected);
     }, TEST_TIMEOUT_MS);
+  });
+
+  describe('the interactive setup wizard', () => {
+    it('stops the install when the user cancels it with Ctrl+C', async ({ expect }) => {
+      const run = await install({ setupExit: 130 });
+
+      expect(run.code).toBe(130);
+      expect(run.output).toContain('Setup cancelled');
+      expect(run.output).not.toContain('Nerve installed!');
+      expect(existsSync(path.join(run.installDir, '.env'))).toBe(false);
+      expect(systemctlCalls(run)).toEqual([]);
+      expect(healthChecks(run)).toHaveLength(0);
+      const finalHint = printedLine(run, '→ Run: cd ').replace(/^→ Run:\s+/, '');
+      expect(runPrinted(finalHint, 'npm() { pwd; echo "npm $*"; }')).toBe(`${run.installDir}\nnpm run setup\n`);
+    }, TEST_TIMEOUT_MS);
+
+    it('shows why the wizard failed, falls back to the gateway token and does not call it a clean install', async ({ expect }) => {
+      const run = await install({ setupExit: 1 });
+
+      expect(run.code).toBe(2);
+      expect(run.output).toContain('Setup failed: gateway token rejected');
+      expect(readFileSync(path.join(run.installDir, '.env'), 'utf8')).toContain('GATEWAY_TOKEN=test-token');
+      expect(systemctlCalls(run)).toContain('systemctl restart nerve.service');
+      expect(run.output).toContain(SUCCESS_BANNER);
+      expect(run.output).not.toContain('Nerve installed!');
+      expect(run.output).toContain('configured with a gateway token that was never verified');
+      expect(printedLine(run, 'Run cd ')).toMatch(/&& npm run setup to check it\.$/);
+    }, TEST_TIMEOUT_MS);
+
+    it('says so, and exits 2, also when no service was set up', async ({ expect }) => {
+      const run = await install({ setupExit: 1, systemd: 'absent' });
+
+      expect(run.code).toBe(2);
+      expect(run.output).toContain('configured with a gateway token that was never verified');
+      expect(run.output).not.toContain('Nerve installed!');
+    }, TEST_TIMEOUT_MS);
+
+    it('leaves the missing-token result alone when the fallback finds no token either', async ({ expect }) => {
+      const run = await install({ setupExit: 1, gatewayToken: false });
+
+      expect(run.code).toBe(2);
+      expect(existsSync(path.join(run.installDir, '.env'))).toBe(false);
+      expect(run.output).not.toContain('never verified');
+    }, TEST_TIMEOUT_MS);
+
+    it('reports a clean install when the wizard succeeds', async ({ expect }) => {
+      const run = await install({ setupExit: 0 });
+
+      expect(run.code).toBe(0);
+      expect(readFileSync(path.join(run.installDir, '.env'), 'utf8')).toContain('GATEWAY_TOKEN=wizard-token');
+      expect(run.output).toContain('Nerve installed!');
+      expect(run.output).not.toContain('never verified');
+    }, TEST_TIMEOUT_MS);
+  });
+
+  describe('--gateway-url and --gateway-token reach the setup wizard', () => {
+    // Only the --access-mode run starts setup without a terminal; the two
+    // interactive runs start it the same way, with the same variables.
+    // The setup stub writes no .env, so the install itself ends unfinished.
+    it('hands the normalized URL and the token to the setup that --access-mode starts', async ({ expect }) => {
+      const run = await install({
+        args: ['--gateway-url', 'https://gw.example.com/', '--gateway-token', 'tok-123', '--access-mode', 'local'],
+      });
+
+      expect(run.calls).toContain('npm run setup -- --defaults --access-mode local');
+      expect(run.calls).toContain('setup NERVE_INSTALLER_GATEWAY_URL=https://gw.example.com NERVE_INSTALLER_GATEWAY_TOKEN=tok-123');
+    }, TEST_TIMEOUT_MS);
+
+    it('keeps the token out of every npm call except the setup command', async ({ expect }) => {
+      const run = await install({
+        args: ['--gateway-url', 'https://gw.example.com', '--gateway-token', 'tok-123', '--access-mode', 'local'],
+      });
+
+      // The install and build steps ran, and none of them saw the token.
+      expect(run.calls).toContainEqual(expect.stringMatching(/^npm ci/));
+      expect(run.calls).toContain('npm run build');
+      expect(run.calls.filter((call) => call.startsWith('token-env '))).toEqual([
+        'token-env npm run setup -- --defaults --access-mode local',
+      ]);
+      expect(run.output).not.toContain('tok-123');
+    }, TEST_TIMEOUT_MS);
+
+    it('hands setup no URL and no token when the flags are not given', async ({ expect }) => {
+      const run = await install({ args: ['--access-mode', 'local'] });
+
+      expect(run.calls).toContain('setup NERVE_INSTALLER_GATEWAY_URL= NERVE_INSTALLER_GATEWAY_TOKEN=');
+      expect(run.calls.filter((call) => call.startsWith('token-env '))).toEqual([]);
+    }, TEST_TIMEOUT_MS);
+  });
+
+  describe('the local changes check before an update', () => {
+    const GIT_ENV = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+
+    /** An install directory at the old state: a clean checkout whose .gitignore has no start.sh rule. */
+    function oldInstall(committed: Record<string, string> = {}): string {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'nerve-install-sh-repo-'));
+      tempRoots.push(dir);
+      const files: Record<string, string> = { 'README.md': '# nerve\n', '.gitignore': 'node_modules\n*.log\n', ...committed };
+      for (const [name, content] of Object.entries(files)) {
+        mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+        writeFileSync(path.join(dir, name), content);
+      }
+      for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'old release']]) {
+        const git = spawnSync('git', args, { cwd: dir, env: GIT_ENV, encoding: 'utf8' });
+        if (git.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${git.stderr}`);
+      }
+      return dir;
+    }
+
+    /** What install.sh's repo_has_local_changes says about a directory, run with the real git. */
+    function hasLocalChanges(dir: string): boolean {
+      const fn = readFileSync(INSTALLER, 'utf8').match(/^repo_has_local_changes\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
+      if (!fn) throw new Error('install.sh must define repo_has_local_changes');
+      const script = `set -euo pipefail\n${fn}\nif repo_has_local_changes "$1"; then echo dirty; else echo clean; fi`;
+      const run = spawnSync(findTool('bash'), ['-c', script, 'check', dir], { env: GIT_ENV, encoding: 'utf8' });
+      if (run.status !== 0) throw new Error(`check failed: ${run.stderr}`);
+      return run.stdout.trim() === 'dirty';
+    }
+
+    it('reports a clean checkout as unchanged', ({ expect }) => {
+      expect(hasLocalChanges(oldInstall())).toBe(false);
+    });
+
+    it('does not count the untracked start.sh an older install left at the root', ({ expect }) => {
+      const dir = oldInstall();
+      writeFileSync(path.join(dir, 'start.sh'), '#!/bin/bash\n');
+      expect(hasLocalChanges(dir)).toBe(false);
+    });
+
+    it('still counts another untracked file next to that start.sh', ({ expect }) => {
+      const dir = oldInstall();
+      writeFileSync(path.join(dir, 'start.sh'), '#!/bin/bash\n');
+      writeFileSync(path.join(dir, 'notes.txt'), 'mine\n');
+      expect(hasLocalChanges(dir)).toBe(true);
+    });
+
+    it('still counts an untracked file that is not start.sh', ({ expect }) => {
+      const dir = oldInstall();
+      writeFileSync(path.join(dir, 'notes.txt'), 'mine\n');
+      expect(hasLocalChanges(dir)).toBe(true);
+    });
+
+    it('still counts an untracked start.sh in a subdirectory', ({ expect }) => {
+      const dir = oldInstall({ 'docs/guide.md': 'guide\n' });
+      writeFileSync(path.join(dir, 'docs', 'start.sh'), '#!/bin/bash\n');
+      expect(hasLocalChanges(dir)).toBe(true);
+    });
+
+    it('still counts an edit to a tracked start.sh', ({ expect }) => {
+      const dir = oldInstall({ 'start.sh': '#!/bin/bash\n' });
+      writeFileSync(path.join(dir, 'start.sh'), '#!/bin/bash\necho edited\n');
+      expect(hasLocalChanges(dir)).toBe(true);
+    });
   });
 
   describe('failing steps are reported instead of silently ending the install', () => {

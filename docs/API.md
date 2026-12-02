@@ -370,7 +370,7 @@ Each client has a bounded send queue (64 messages or 256 KiB) and a 5-second wri
 
 | Event | Trigger | Payload `data` fields |
 |-------|---------|-----------------------|
-| `connected` | On initial connection | none (only `ts`) |
+| `connected` | Each time a client connects, including when it comes back after a drop | none (only `ts`) |
 | `ping` | Every 30 seconds (keep-alive) | none (only `ts`) |
 | `memory.changed` | Memory changed through the API or seen by the file watcher | `source` (`"api"` or `"file"`), `action?` (`"create"`, `"update"` or `"delete"`, API only), `section?`, `file?`, `agentId?` |
 | `file.changed` | Workspace file changed (file watcher) | `path`, `agentId` |
@@ -1601,7 +1601,7 @@ Starts a subagent under a root session and monitors it. The server owns the life
 | `runId` | `string` | Run id of the first turn. Only present in `direct` mode |
 | `mode` | `"direct" \| "marker"` | `direct`: Nerve created the child with the gateway's `sessions.create` and sent the task with `sessions.send`. `marker`: the gateway does not support those methods, so Nerve sent a `[spawn-subagent]` message to the parent session and waited (up to 60 seconds) for the new child to appear |
 
-After the spawn the server polls the child session every 5 seconds (for about an hour). When the child finishes or fails, the server sends a completion report to the parent session. With `cleanup: "delete"` the child session and its transcript are deleted once that report was sent.
+After the spawn the server polls the child session every 5 seconds (for about an hour). When the child finishes, fails, times out or is interrupted, the server sends a completion report to the parent session straight away; a timeout or an interruption is reported as a failed run with its real reason. When the operator stops the child, no report is sent. With `cleanup: "delete"` the child session and its transcript are deleted once the report was sent, or right away after a stop.
 
 **Errors:** all bodies have the shape `{ "ok": false, "error": "..." }`.
 
@@ -2100,7 +2100,7 @@ Browse, read and edit workspace files. Every path is relative to the selected wo
 **Path rules.**
 
 - A path must stay inside the workspace root. Absolute paths and `..` traversal are rejected, and after symlinks are resolved the real location must still be inside the real workspace root.
-- Every path segment is checked against the exclusion list. A path that does not exist is rejected like an excluded one. Only `GET /api/files/resolve` and `PUT /api/files/write` accept a path that does not exist yet, provided its nearest existing parent is inside the root.
+- Every path segment is checked against the exclusion list. A path that does not exist is rejected like an excluded one, except that `GET /api/files/read` and `GET /api/files/resolve` answer 404 for a missing path the rules otherwise allow. Only `PUT /api/files/write` accepts a path that does not exist yet and creates it, provided its nearest existing parent is inside the root.
 - A rejected path returns 403 `Invalid or excluded path` (400 `Invalid path` for `GET /api/files/tree`).
 
 **Default exclusions** (default workspace only; hidden from listings and rejected in paths, and rejected as new names):
@@ -2119,7 +2119,7 @@ Browse, read and edit workspace files. Every path is relative to the selected wo
 
 **Remote workspaces.** Remote workspaces (see [Workspace files](#workspace-files)) only expose top-level files through the gateway. `tree`, `read` and `write` work on the gateway's top-level files only (the per-route notes below give the details), `raw` returns 404, and `resolve`, `rename`, `move`, `trash` and `restore` return 501. Responses that came from the gateway carry `"remoteWorkspace": true`.
 
-**Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), ignores binary files, excluded names and any path with a segment that starts with `.`, debounces per path (500 ms), and is off when the main workspace is remote. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify.
+**Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), reports every file type (images, PDFs, video and audio included, so new ones show in the tree and open viewers reload), ignores excluded names and any path with a segment that starts with `.`, debounces per path (500 ms), and is off when the main workspace is remote. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify. Events sent while the stream is down are not replayed. When the browser's stream comes back after a drop (a sleeping laptop, a Nerve restart), it reads its open text tabs and the open folders of the file tree again: a tab whose file changed takes the new version, and a tab with unsaved edits keeps them and is marked as changed on disk. Image, PDF, video and audio viewers are not read again on a reconnect; they refresh from live `file.changed` events.
 
 ### `GET /api/files/tree`
 
@@ -2309,15 +2309,15 @@ Reads a text file with its modification time, for conflict detection on save.
 | 400 | `{ "ok": false, "error": "Missing path parameter" }` | `path` is missing or empty |
 | 400 | `{ "ok": false, "error": "Invalid agent id: <id>" }` | `agentId` fails the id rule |
 | 400 | `{ "ok": false, "error": "Not a file" }` | `path` is a directory whose name has no binary extension (the binary check runs first, so a directory named like `dir.png` gets 415) |
-| 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, symlink leaving the workspace, or the path does not exist |
-| 404 | `{ "ok": false, "error": "File not found" }` | The file disappeared after validation. For remote workspaces: not found, or `path` is not a top-level file name (response also has `"remoteWorkspace": true`) |
+| 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, or a symlink leaving the workspace |
+| 404 | `{ "ok": false, "error": "File not found" }` | The path is allowed but nothing is there, for example a file that was deleted or moved away while it was open. For remote workspaces: not found, or `path` is not a top-level file name (response also has `"remoteWorkspace": true`) |
 | 413 | `{ "ok": false, "error": "File too large (<n>KB, max 1MB)" }` | File is larger than 1 MB |
 | 415 | `{ "ok": false, "error": "Binary file", "binary": true }` | Extension is in the binary list |
 | 500 | `{ "ok": false, "error": "Failed to read file" }` | Read failed |
 
 ### `PUT /api/files/write`
 
-Writes a text file with optimistic concurrency. If `expectedMtime` is sent and the file's current modification time differs, the write is refused with 409. Missing parent directories are created. A file that does not exist yet cannot conflict.
+Writes a text file with optimistic concurrency. If `expectedMtime` is sent and the file's current modification time differs, the write is refused with 409, and so is a write with `expectedMtime` to a file that no longer exists (it was deleted or moved away since it was read), so a save does not quietly bring it back. Without `expectedMtime` the file is created or overwritten. Missing parent directories are created.
 
 Unlike `read`, this route does not check that the workspace directory exists (only `NERVE_WORKSPACE_REMOTE=true` forces remote mode), so the first write can bootstrap a fresh agent workspace.
 
@@ -2362,6 +2362,7 @@ For a remote workspace the response is `{ "ok": true, "remoteWorkspace": true, "
 | 400 | `{ "ok": false, "error": "Invalid agent id: <id>" }` | `agentId` fails the id rule |
 | 403 | `{ "ok": false, "error": "Invalid or excluded path" }` | Traversal, excluded name, or a symlink leaving the workspace |
 | 409 | `{ "ok": false, "error": "File was modified since you loaded it", "currentMtime": <number> }` | `expectedMtime` differs from the file's current modification time |
+| 409 | `{ "ok": false, "error": "File was deleted since you loaded it" }` | `expectedMtime` was sent and the file no longer exists |
 | 413 | `{ "ok": false, "error": "Content too large (max 1MB)" }` | `content` is longer than 1,048,576 characters |
 | 415 | `{ "ok": false, "error": "Cannot write binary files" }` | Extension is in the binary list |
 | 501 | `{ "ok": false, "error": "Not supported for remote workspaces", "code": "REMOTE_WORKSPACE" }` | Remote workspace and `path` is not a top-level file name |
@@ -2550,6 +2551,7 @@ Serves an image, PDF, video or audio file from the selected workspace for previe
 |-------|------|----------|-------------|
 | `path` | `string` | Yes | Relative path of the file |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
+| `v` | `number` | No | Ignored. The file browser's viewers send the tab's reload count so a file that changed on disk is fetched again, not reused from the browser's memory |
 
 **Supported types and size limits:**
 
@@ -3250,6 +3252,7 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 
 **Notes:**
 - Pollers check 3 seconds after launch, then every 5 seconds, for up to 720 checks (about 60 minutes). After that the run fails with `Run timed out (polling limit reached)`.
+- Pollers live in the server process. When Nerve restarts, it picks up every task that is still `in-progress` with a running run, 3 seconds after start-up, from the identifiers stored on the run. A resumed poller reads the child session before the limit counts the run's age, so a run that finished while Nerve was down completes as below, and a run that is still going has its 720 checks counted from `run.startedAt`. A child that has left the session list is read from its history, and the run completes only when the history ends with the agent's final reply (`__openclaw.runTerminal`, or `stopReason: "stop"`). Otherwise it keeps being polled until the limit.
 - On success the task moves to `review` with the agent's last message as `result` (`Completed (no result text)` when there is none). Kanban markers in it become proposals and are stripped from `result`.
 - On failure the task moves back to `todo` with `run.status: "error"` and `run.error` set. A launch failure shows as `Spawn failed: <message>`.
 
@@ -3345,7 +3348,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 
 ### `POST /api/kanban/tasks/:id/abort`
 
-Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run but sends nothing to the gateway, so the agent session itself is not stopped.
+Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet, and a failed or slow gateway does not change the response.
 
 **Rate limit:** General (60/min)
 
@@ -3803,7 +3806,7 @@ Browsers do not talk to the gateway directly. They connect to Nerve at `/ws?targ
 | `Origin` must be a loopback host or listed in `ALLOWED_ORIGINS` (a request with no `Origin` is accepted only when Nerve binds to a loopback host) | HTTP 403 `Origin not allowed` on the upgrade |
 | With `NERVE_AUTH=true`, a valid session cookie | HTTP 401 `Authentication required` on the upgrade |
 | `target` must be present and a valid URL | Close code 1008, `Missing ?target= param` or `Invalid target URL` |
-| `target` must use `ws:` or `wss:` and a host in the allowlist (`localhost`, `127.0.0.1`, `::1`, plus `WS_ALLOWED_HOSTS`) | Close code 1008, `Target not allowed` |
+| `target` must use `ws:` or `wss:` and be the gateway in `GATEWAY_URL` or a host in the allowlist (`localhost`, `127.0.0.1`, `::1`, plus `WS_ALLOWED_HOSTS`) | Close code 1008, `Target not allowed` |
 | `target` port must be 1 to 65535 | Close code 1008, `Invalid target port` |
 
 Nerve pings both sides every 30 seconds and closes a connection whose peer stops answering.

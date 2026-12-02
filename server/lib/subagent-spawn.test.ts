@@ -304,6 +304,116 @@ describe('subagent-spawn helper', () => {
     expect(rpcMock).not.toHaveBeenCalledWith('sessions.delete', expect.anything());
   });
 
+  describe('terminal outcomes the gateway reports besides done and failed', () => {
+    const childKey = 'agent:reviewer:subagent:child-end';
+
+    function mockChildRow(row: Record<string, unknown>) {
+      const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+      vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+        calls.push({ method, params });
+        if (method === 'sessions.create') return { key: childKey };
+        if (method === 'sessions.send' && params.key === childKey) return { runId: 'run-end' };
+        if (method === 'sessions.list') return { sessions: [{ sessionKey: childKey, runId: 'run-end', ...row }] };
+        if (method === 'sessions.get') {
+          return { messages: [{ role: 'assistant', content: 'partial work', runId: 'run-end', timestamp: 101 }] };
+        }
+        if (method === 'sessions.send' && params.key === 'agent:reviewer:main') return { ok: true };
+        if (method === 'sessions.delete') return { ok: true };
+        throw new Error(`unexpected ${method}`);
+      });
+      return calls;
+    }
+
+    const parentReports = (calls: Array<{ method: string; params: Record<string, unknown> }>) =>
+      calls.filter((call) => call.method === 'sessions.send' && call.params.key === 'agent:reviewer:main');
+
+    it.each([
+      ['timeout', 'Subagent run timed out'],
+      ['interrupted', 'Subagent run was interrupted'],
+    ])('reports a %s run at once with its real outcome, then deletes the child', async (status, text) => {
+      const calls = mockChildRow({ status });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'delete' });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      const reports = parentReports(calls);
+      expect(reports).toHaveLength(1);
+      expect(String(reports[0].params.message)).toContain('Outcome: failed');
+      expect(String(reports[0].params.message)).toContain(text);
+      expect(String(reports[0].params.message)).not.toContain('polling limit');
+      expect(calls.filter((call) => call.method === 'sessions.delete').map((call) => call.params.key)).toEqual([childKey]);
+    });
+
+    it('sends no report for an operator Stop, but still deletes the child with cleanup=delete', async () => {
+      const calls = mockChildRow({ status: 'killed' });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'delete' });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(parentReports(calls)).toHaveLength(0);
+      expect(calls.filter((call) => call.method === 'sessions.delete').map((call) => call.params.key)).toEqual([childKey]);
+
+      // The monitor is over: nothing reports an hour later.
+      await vi.advanceTimersByTimeAsync(3_700_000);
+      expect(parentReports(calls)).toHaveLength(0);
+      expect(calls.filter((call) => call.method === 'sessions.list')).toHaveLength(1);
+    });
+
+    it('keeps a stopped child and sends no report with cleanup=keep', async () => {
+      const calls = mockChildRow({ status: 'killed' });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'keep' });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(parentReports(calls)).toHaveLength(0);
+      expect(calls.some((call) => call.method === 'sessions.delete')).toBe(false);
+    });
+
+    it('counts an idle session with endedAt as ended even when the status is not one of the known words', async () => {
+      const calls = mockChildRow({ status: 'idle', endedAt: 1_700_000_000_000 });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'keep' });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      const reports = parentReports(calls);
+      expect(reports).toHaveLength(1);
+      expect(String(reports[0].params.message)).toContain('Outcome: completed');
+      expect(String(reports[0].params.message)).toContain('Result:\npartial work');
+    });
+
+    it('does not report an idle row that still has an active run as complete, and does not delete the child', async () => {
+      const calls = mockChildRow({ status: 'running', agentState: 'idle', hasActiveRun: true });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'delete' });
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(parentReports(calls)).toHaveLength(0);
+      expect(calls.some((call) => call.method === 'sessions.delete')).toBe(false);
+    });
+
+    it('still reports an idle row with no active run as complete, then deletes the child', async () => {
+      const calls = mockChildRow({ status: 'running', agentState: 'idle', hasActiveRun: false });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'delete' });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      const reports = parentReports(calls);
+      expect(reports).toHaveLength(1);
+      expect(String(reports[0].params.message)).toContain('Outcome: completed');
+      expect(calls.filter((call) => call.method === 'sessions.delete').map((call) => call.params.key)).toEqual([childKey]);
+    });
+
+    it('does not count a session with an active run as ended just because endedAt is set', async () => {
+      const calls = mockChildRow({ status: 'queued', hasActiveRun: true, endedAt: 1_700_000_000_000 });
+
+      await spawnSubagent({ parentSessionKey: 'agent:reviewer:main', task: 'Do something', cleanup: 'delete' });
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(parentReports(calls)).toHaveLength(0);
+      expect(calls.some((call) => call.method === 'sessions.delete')).toBe(false);
+    });
+  });
+
   it('falls back to marker mode only for narrow unsupported direct-RPC errors', async () => {
     let listCallCount = 0;
     const rpcMock = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method) => {

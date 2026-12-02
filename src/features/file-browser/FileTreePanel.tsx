@@ -35,6 +35,8 @@ const MENU_ROW_TOP_OFFSET = 2;
 const TOUCH_MENU_OFFSET_X = 0;
 const TOUCH_MENU_OFFSET_Y = 0;
 const UNDO_TOAST_TTL_MS = 10_000;
+/** Requests that change a path the watcher then reports under both names. */
+const PATH_CHANGE_ENDPOINTS = new Set(['/api/files/rename', '/api/files/move', '/api/files/restore']);
 
 /** Load persisted file tree width from localStorage. */
 function loadWidth(): number {
@@ -68,9 +70,13 @@ interface FileTreePanelProps {
   onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void> | void;
   addToChatEnabled?: boolean;
   onRemapOpenPaths?: (fromPath: string, toPath: string, targetAgentId?: string) => void;
+  /** Called before a rename, move or restore request is sent, so its own file.changed events can be told from an agent's edits. */
+  onPathChangeStart?: (path: string, targetAgentId?: string) => void;
   onCloseOpenPaths?: (pathPrefix: string, targetAgentId?: string) => void;
   /** Called externally when a file changes (SSE); refreshes affected directory. */
   lastChangedEvent?: FileTreeChangeEvent | null;
+  /** Changes when the server-events stream is back after a drop: the tree lists what it shows again. */
+  resyncRequest?: number;
   /** Ask the tree to reveal and select a workspace path. */
   revealRequest?: { id: number; path: string; kind: 'file' | 'directory'; agentId: string } | null;
   /** Layout hint retained for compatibility with existing callers. */
@@ -120,8 +126,10 @@ export function FileTreePanel({
   onAddToChat,
   addToChatEnabled = false,
   onRemapOpenPaths,
+  onPathChangeStart,
   onCloseOpenPaths,
   lastChangedEvent,
+  resyncRequest = 0,
   revealRequest,
   isCompactLayout = false,
   onCollapseChange,
@@ -131,7 +139,7 @@ export function FileTreePanel({
   const { showHiddenWorkspaceEntries } = useSettings();
   const {
     entries, loading, error, expandedPaths, selectedPath,
-    loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, handleFileChange, revealPath,
+    loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, handleFileChange, refreshOpenDirectories, revealPath,
   } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries);
 
   // React to external file changes. Sequence keeps repeated same-path events distinct,
@@ -151,6 +159,15 @@ export function FileTreePanel({
     if (agentRunning) setLivePath(lastChangedEvent.path);
     else pendingChangeRef.current = { path: lastChangedEvent.path, at: Date.now() };
   }, [agentRunning, handleFileChange, lastChangedEvent, workspaceAgentId]);
+
+  // The stream dropped and came back: what changed meanwhile never sent an event, so list the open folders again.
+  // The value at mount is already handled, so a panel that opens later does not read twice.
+  const lastHandledResyncRef = useRef(resyncRequest);
+  useEffect(() => {
+    if (lastHandledResyncRef.current === resyncRequest) return;
+    lastHandledResyncRef.current = resyncRequest;
+    void refreshOpenDirectories();
+  }, [refreshOpenDirectories, resyncRequest]);
 
   // The pane goes dark when the run ends or the workspace changes. Mounting the panel
   // (the compact drawer opens) is not a workspace change, so a live file stays lit.
@@ -479,6 +496,12 @@ export function FileTreePanel({
     body: Record<string, unknown>,
     targetAgentId = workspaceAgentId,
   ): Promise<T> => {
+    // The watcher can report a rename before the response arrives.
+    if (PATH_CHANGE_ENDPOINTS.has(endpoint)) {
+      const sourcePath = body.sourcePath ?? body.path;
+      if (typeof sourcePath === 'string') onPathChangeStart?.(sourcePath, targetAgentId);
+    }
+
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -497,7 +520,7 @@ export function FileTreePanel({
     }
 
     return data;
-  }, [workspaceAgentId]);
+  }, [onPathChangeStart, workspaceAgentId]);
 
   const runMove = useCallback(async (sourcePath: string, targetDirPath: string) => {
     try {

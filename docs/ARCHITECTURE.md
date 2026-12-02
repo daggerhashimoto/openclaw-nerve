@@ -61,7 +61,7 @@ Chat only needs the first two. Full workspace behaviour also needs the third: Ne
 | Boundary | Local case | Remote case |
 |----------|------------|-------------|
 | Browser ↔ Nerve | Loopback browsers are trusted for gateway token injection when auth is off | Use `NERVE_AUTH=true`. Authenticated sessions still get server-side token injection for the configured gateway |
-| Nerve ↔ gateway | Default. Minimal config, loopback origin | Needs `WS_ALLOWED_HOSTS`, the gateway's `controlUi.allowedOrigins`, and sometimes `NERVE_PUBLIC_ORIGIN` so server-side RPC presents the real browser-facing origin |
+| Nerve ↔ gateway | Default. Minimal config, loopback origin | Needs the gateway's `controlUi.allowedOrigins`, and sometimes `NERVE_PUBLIC_ORIGIN` so server-side RPC presents the real browser-facing origin |
 | Nerve ↔ workspace | Full file browser, file mutations, raw previews, file watchers | Gateway RPC fallback (`agents.files.*`) on specific routes only. Partial, not full parity |
 
 ### Remote workspace fallback
@@ -144,6 +144,7 @@ The workspace scope follows the owning top-level agent:
 - Subagent and cron-run sessions inherit the owning top-level agent's workspace.
 - A child session never creates its own workspace scope.
 - The dirty-file prompt fires only when the owning top-level agent changes.
+- Closing an editor tab with unsaved edits asks Save, Discard or Cancel, and Save closes the tab only once the save has gone through. A reload or closing the browser tab asks first while any open file has unsaved edits.
 - Memory, Config, Skills, file-browser state and persisted drafts switch per agent. Crons and Kanban stay global.
 
 ### Shared code
@@ -158,8 +159,8 @@ The workspace scope follows the owning top-level agent:
 
 | Hook | Purpose |
 |------|---------|
-| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter |
-| `useConnectionManager` | Auto-connect, official gateway URL resolution from `/api/connect-defaults`, `serverSideAuth` gating, saved credentials |
+| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter; a first connect that closes without completing sets the close reason, or `Gateway unreachable at <url>`, as the connect error |
+| `useConnectionManager` | Auto-connect (retried on the reconnect backoff while the connect form is up, until the operator connects, edits the form or leaves), official gateway URL resolution from `/api/connect-defaults`, `serverSideAuth` gating, saved credentials |
 | `useChatMessages`, `useChatStreaming`, `useChatRecovery`, `useChatTTS` | The four parts of `ChatContext` |
 | `useDashboardData` | Memories and token usage over REST, refreshed by SSE events |
 | `useServerEvents` | SSE client for `/api/events` |
@@ -280,7 +281,7 @@ Browser WS → /ws?target=<gateway ws url> → server/lib/ws-proxy.ts → OpenCl
 
 1. The browser opens `/ws` on the Nerve server (HTTP or HTTPS).
 2. The upgrade is refused with `403` if the `Origin` is not allowed, and with `401` if auth is on and the session cookie is invalid.
-3. The `target` must be a `ws:` or `wss:` URL whose host is in `WS_ALLOWED_HOSTS`, or the socket closes with `1008`.
+3. The `target` must be a `ws:` or `wss:` URL for the gateway in `GATEWAY_URL` or a host in `WS_ALLOWED_HOSTS`, or the socket closes with `1008`.
 4. The proxy opens the upstream socket. It holds the client's `connect` request until the gateway's `connect.challenge` arrives, then signs the nonce with Nerve's Ed25519 device identity and, for trusted clients that sent no token and only toward the gateway in `GATEWAY_URL`, injects the gateway token. If no challenge arrives within 5 seconds, it sends the request without device identity.
 5. If the gateway closes with `1008` for a device problem (unknown device, pairing required, token or signature mismatch), the proxy retries once without device identity, with reduced scopes.
 6. After the handshake, frames pass through in both directions. Frames sent before the gateway is ready are buffered (up to 100 frames or 1 MB).
@@ -324,7 +325,7 @@ A room opens on its newest entries and reads further back as the reader scrolls,
 | Event | Purpose |
 |-------|---------|
 | `connect.challenge` | Starts the handshake (`{ nonce }`) |
-| `chat` | Run state for a session: `started` (protocol v4 gateways send repeated `status` frames instead), `delta` (`deltaText`, with a `message` snapshot on the first frame), `final`, `aborted`, `error` |
+| `chat` | Run state for a session: `started` (protocol v4 gateways send repeated `status` frames instead), `delta` (`deltaText`, with a `message` snapshot on the first frame; a room opened mid-reply can get bare appends first, and takes the text before them from the run's `inFlightRun` snapshot in history), `final`, `aborted`, `error` |
 | `agent` | Agent streams: `lifecycle`, `tool` (start and result), `assistant` |
 | `session.message` | A row committed to a subscribed session's transcript |
 | `sessions.changed` | With `phase: "message"`, reports a committed row the gateway could not send as `session.message` |
@@ -338,7 +339,7 @@ A room opens on its newest entries and reads further back as the reader scrolls,
 Browser → GET /api/events → text/event-stream
 ```
 
-The server emits `memory.changed` and `file.changed` (from the file watcher and the memories API, tagged with `agentId`) and a `ping` every 30 seconds. The client subscribes to those events plus `connected`; nothing else is emitted. SSE is excluded from compression, and slow clients are handled by `sse-backpressure.ts`.
+The server emits `memory.changed` and `file.changed` (from the file watcher and the memories API, tagged with `agentId`) and a `ping` every 30 seconds. The client subscribes to those events plus `connected`; nothing else is emitted. Events are not replayed, so when the stream comes back after a drop the client reads its open text tabs and the open folders of the file tree again. Image, PDF, video and audio viewers are not read again on a reconnect; they refresh from live `file.changed` events. SSE is excluded from compression, and slow clients are handled by `sse-backpressure.ts`.
 
 ### REST
 
@@ -399,6 +400,10 @@ Workflow actions (execute, complete, approve, reject, abort) do not take a versi
 - **Unassigned, operator or `agent:main`**: the server spawns a run with the `sessions_spawn` HTTP tool (`mode: "run"`). The poller reads the `subagents` tool every 5 seconds and fetches the reply with `sessions_history`. This path is refused with `409 invalid_execution_target` in fallback mode, which is the default on macOS; `NERVE_KANBAN_EXECUTION_MODE=primary` or `fallback` overrides the platform default.
 
 Both pollers stop after 720 attempts (60 minutes) and fail the run with "Run timed out (polling limit reached)". They also stop when the task no longer matches the run. A successful run moves the task to `review` with the reply as its result; a failed one returns it to `todo`.
+
+The pollers live in the server's memory, so at start-up `resumeKanbanRuns()` (`server/routes/kanban.ts`, called from `server/index.ts`) picks up every task that is `in-progress` with a `running` run. It starts the same poller the execute route would have started, the assigned-root one when the assignee resolves to a worker agent and the `subagents` one otherwise, from the `sessionKey`, `childSessionKey` and `runId` stored on the run. It runs in the background and does not hold up start-up, and a second call does not poll a run twice.
+
+A resumed poller reads the run's child session before the 60-minute limit counts the run's age. The first poll that has seen the child counts the age from `run.startedAt`, so a run that is already past 60 minutes and still going fails with the timeout on the next check. A poll that could not see the child, for instance because the gateway is not answering yet, counts as one attempt like any other. The child is looked for in `sessions.list` (the assigned-root poller reads the next pages while the gateway reports `hasMore` and the child is not on the page) or in the `subagents` result. A child that is in neither has left the window of those lists, and the poller reads its history. Only a history whose last message is the agent's final reply, marked `__openclaw.runTerminal` or with `stopReason: "stop"`, completes the run, with that reply as the result and the markers in it. Assistant text that is not the final reply, an empty history and a read that fails leave the run going, and the next poll reads the history again, until the run completes or the 720 attempts are used. A resumed run with no stored child key takes a child under the root only when its label is the one the run was launched with.
 
 Model and thinking resolve as: execute request, then task, then the board's `defaultModel` and `defaultThinking`, then OpenClaw's default model. Thinking falls back to `low` when unset or `off`.
 

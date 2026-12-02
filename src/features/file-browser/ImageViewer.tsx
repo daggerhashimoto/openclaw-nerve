@@ -34,7 +34,7 @@ export function ImageViewer({ file, agentId }: ImageViewerProps) {
     <div className="h-full flex items-center justify-center p-6 overflow-auto bg-background">
       <img
         key={`image-${file.path}-v${file.viewerVersion ?? 0}`}
-        src={`/api/files/raw?path=${encodeURIComponent(file.path)}&agentId=${encodeURIComponent(agentId)}`}
+        src={`/api/files/raw?path=${encodeURIComponent(file.path)}&agentId=${encodeURIComponent(agentId)}&v=${file.viewerVersion ?? 0}`}
         alt={file.name}
         className="max-w-full max-h-full object-contain rounded-[3px]"
         draggable={false}

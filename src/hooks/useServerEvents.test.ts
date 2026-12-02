@@ -193,6 +193,89 @@ describe('useServerEvents', () => {
     expect(MockEventSource.instances.length).toBe(1);
   });
   
+  describe('onReconnect', () => {
+    const connectedEvent: ServerEvent = { event: 'connected', data: {}, ts: 1 };
+
+    it('does not fire on the first connect', async () => {
+      const onReconnect = vi.fn();
+      renderHook(() => useServerEvents(vi.fn(), { onReconnect }));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      act(() => {
+        MockEventSource.getLatest()!.dispatchEvent('connected', connectedEvent);
+      });
+
+      expect(onReconnect).not.toHaveBeenCalled();
+    });
+
+    it('fires once when the stream is back after a drop, and again after the next drop', async () => {
+      const onReconnect = vi.fn();
+      const onEvent = vi.fn();
+      renderHook(() => useServerEvents(onEvent, { onReconnect, reconnectBaseDelay: 100 }));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      act(() => {
+        MockEventSource.getLatest()!.dispatchEvent('connected', connectedEvent);
+      });
+
+      act(() => {
+        MockEventSource.getLatest()!.simulateError();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      // Reconnecting is not being back: nothing until the server answers.
+      expect(onReconnect).not.toHaveBeenCalled();
+
+      act(() => {
+        MockEventSource.getLatest()!.dispatchEvent('connected', connectedEvent);
+      });
+      expect(onReconnect).toHaveBeenCalledTimes(1);
+      expect(onEvent).toHaveBeenCalledWith(connectedEvent);
+
+      // Another `connected` without a drop in between is not a reconnect.
+      act(() => {
+        MockEventSource.getLatest()!.dispatchEvent('connected', connectedEvent);
+      });
+      expect(onReconnect).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        MockEventSource.getLatest()!.simulateError();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      act(() => {
+        MockEventSource.getLatest()!.dispatchEvent('connected', connectedEvent);
+      });
+      expect(onReconnect).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not fire for other events that follow a drop', async () => {
+      const onReconnect = vi.fn();
+      renderHook(() => useServerEvents(vi.fn(), { onReconnect, reconnectBaseDelay: 100 }));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      act(() => {
+        MockEventSource.getLatest()!.simulateError();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      act(() => {
+        MockEventSource.getLatest()!.dispatchEvent('memory.changed', { event: 'memory.changed', data: {}, ts: 2 });
+      });
+
+      expect(onReconnect).not.toHaveBeenCalled();
+    });
+  });
+
   it('should cleanup on unmount', async () => {
     const onEvent = vi.fn();
     

@@ -1972,6 +1972,204 @@ describe('agent questions and evidence', () => {
     expect(screen.getAllByRole('button').filter((button) => button.className.includes('bg-primary'))).toEqual([warm]);
   });
 
+  describe('a reply to the question', () => {
+    const handlers = new Set<(event: { type: 'event'; event: string; payload: unknown }) => void>();
+    const started = async (method: string, params: Record<string, unknown>) => (
+      method === 'chat.send' ? { runId: params.idempotencyKey, status: 'started' } : {}
+    );
+    const rpc = vi.fn(started);
+    const subscribe = (handler: (event: { type: 'event'; event: string; payload: unknown }) => void) => {
+      handlers.add(handler);
+      return () => { handlers.delete(handler); };
+    };
+    const emit = (payload: Record<string, unknown>) => act(() => {
+      for (const handler of [...handlers]) handler({ type: 'event', event: 'chat', payload });
+    });
+    const QUESTION = 'Should I post the release notes?';
+
+    beforeEach(() => {
+      handlers.clear();
+      rpc.mockReset();
+      rpc.mockImplementation(started);
+      gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe } as never);
+    });
+
+    /** Sends a reply from the Start here plate; returns the run id and a way to move the chat on. */
+    async function replyFromPlate(compact: boolean) {
+      const chats = (busy: boolean, at = NOW - 20 * MINUTE) => sessionMock.mockReturnValue({
+        sessions: [...FLEET, { ...KIM_TELEGRAM, updatedAt: at }],
+        sessionsLoading: false,
+        agentStatus: {},
+        busyState: busy ? { [KIM_TELEGRAM.key]: true } : {},
+      } as never);
+      chats(false);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(QUESTION) }));
+      setSources();
+      const view = renderView({ compact });
+      const start = screen.getByRole('region', { name: 'Start here' });
+      fireEvent.click(within(start).getByRole('button', { name: 'Reply' }));
+      const field = within(start).getByRole('textbox', { name: /Reply to Kim/ });
+      fireEvent.change(field, { target: { value: 'Yes, post them.' } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      await waitFor(() => expect(rpc.mock.calls.some(([method]) => method === 'chat.send')).toBe(true));
+      const runId = rpc.mock.calls.find(([method]) => method === 'chat.send')![1].idempotencyKey as string;
+      return { ...view, runId, chats };
+    }
+
+    /** The answered question's row: the agent's ordinary pane and an outline Reply, never the warm look of what waits. */
+    function expectAnsweredRow() {
+      const row = itemOf('Kim');
+      expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(QUESTION);
+      expect(row.querySelector('.pane')).toHaveAttribute('data-state', 'off');
+      expect(row.querySelector('.pane[data-state="operator"]')).toBeNull();
+      const replyButton = within(row).getByRole('button', { name: 'Reply' });
+      expect(replyButton.className).toContain('border-input');
+      expect(replyButton.className).not.toContain('bg-primary');
+      return row;
+    }
+
+    for (const compact of [false, true]) {
+      it(`keeps the answered question in sight with its reply, as a row that no longer waits (${compact ? 'phone' : 'desk'})`, async () => {
+        const { runId, chats, rerenderWith } = await replyFromPlate(compact);
+        // Answered, it gives up the plate at once: nothing else waits, so the plate is gone.
+        expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+        expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
+
+        // The chat works on the answer, and its summary now ends on the operator's words.
+        chats(true, NOW);
+        summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Asked about the notes.', lastSpeaker: 'operator', lastAt: NOW, judged: true } }));
+        rerenderWith({});
+        expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 1 }).textContent).not.toMatch(/waiting on you/);
+        expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+
+        emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'delta', seq: 1, deltaText: 'Posting them now.' });
+        emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'final', seq: 2, message: 'Posted them to the channel.' });
+        // Done: the agent spoke last and asks nothing more. The board is all clear, Send takes the
+        // warm fill back, and the answer stays readable under its question.
+        chats(false, NOW);
+        summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Posted the notes.', lastSpeaker: 'agent', lastAt: NOW, judged: true } }));
+        rerenderWith({});
+        const clear = screen.getByRole('region', { name: 'Nothing needs you' });
+        const row = expectAnsweredRow();
+        expect(clear).toContainElement(row);
+        expect(within(within(row).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+        expect(screen.getByTestId('attention-facade')).toHaveAttribute('data-lights-out', 'true');
+        expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');
+        expect(screen.getAllByRole('button').filter((button) => button.className.includes('bg-primary'))).toEqual([screen.getByRole('button', { name: 'Send' })]);
+
+        // Reply stays usable for a follow-up.
+        fireEvent.click(within(row).getByRole('button', { name: 'Reply' }));
+        expect(within(itemOf('Kim')).getByRole('textbox', { name: /Reply to Kim/ })).toBeInTheDocument();
+
+        // Dismissed, the question has had its answer and leaves.
+        fireEvent.click(within(itemOf('Kim')).getByRole('button', { name: 'Dismiss' }));
+        expect(screen.queryByText(QUESTION)).toBeNull();
+      });
+    }
+
+    it('a reply that could not be sent leaves the question waiting on the plate, with the error under it', async () => {
+      rpc.mockImplementation(async (method, params) => {
+        if (method === 'chat.send') throw new Error('gateway closed');
+        return started(method, params);
+      });
+      sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(QUESTION) }));
+      setSources();
+      renderView();
+      let start = screen.getByRole('region', { name: 'Start here' });
+      fireEvent.click(within(start).getByRole('button', { name: 'Reply' }));
+      const field = within(start).getByRole('textbox', { name: /Reply to Kim/ });
+      fireEvent.change(field, { target: { value: 'Yes, post them.' } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      await waitFor(() => expect(screen.getByText(/gateway closed/)).toBeInTheDocument());
+      start = screen.getByRole('region', { name: 'Start here' });
+      expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent(QUESTION);
+      expect(within(start).getByRole('button', { name: 'Reply' }).className).toContain('bg-primary');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+    });
+
+    it('gives way to the agent\'s next question, which waits on the operator with the reply under it', async () => {
+      const { runId, chats, rerenderWith } = await replyFromPlate(false);
+      emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'final', seq: 1, message: 'Which channel, #news or #releases?' });
+      chats(false, NOW);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked('Which channel, #news or #releases?', NOW) }));
+      rerenderWith({});
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+      const start = screen.getByRole('region', { name: 'Start here' });
+      expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent('Which channel, #news or #releases?');
+      expect(within(start).getByTestId('inline-reply')).toBeInTheDocument();
+      expect(screen.queryByText(QUESTION)).toBeNull();
+    });
+
+    it('as a row among other decisions: counted out of Waiting, the next question shows at once, and an answered one never comes back', async () => {
+      const NEXT = 'Which channel, #news or #releases?';
+      const chats = (busy: boolean, at = NOW - 20 * MINUTE) => sessionMock.mockReturnValue({
+        sessions: [...FLEET, { ...KIM_TELEGRAM, updatedAt: at }],
+        sessionsLoading: false,
+        agentStatus: {},
+        busyState: busy ? { [KIM_TELEGRAM.key]: true } : {},
+      } as never);
+      const answer = (text: string) => {
+        const row = itemOf('Kim');
+        if (!within(row).queryByRole('textbox')) fireEvent.click(within(row).getByRole('button', { name: 'Reply' }));
+        const field = within(row).getByRole('textbox', { name: /Reply to Kim/ });
+        fireEvent.change(field, { target: { value: text } });
+        fireEvent.keyDown(field, { key: 'Enter' });
+      };
+      const runIds = () => rpc.mock.calls.filter(([method]) => method === 'chat.send').map(([, params]) => params.idempotencyKey as string);
+      chats(false);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(QUESTION) }));
+      setSources({ tasks: [task()] });
+      const { rerenderWith } = renderView();
+      expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
+
+      answer('Yes, post them.');
+      await waitFor(() => expect(runIds()).toHaveLength(1));
+      chats(true, NOW);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Asked about the notes.', lastSpeaker: 'operator', lastAt: NOW, judged: true } }));
+      rerenderWith({});
+      expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
+      expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
+      // The review keeps the plate, the one warm control.
+      expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('Fix the flaky retry test');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
+      expect(screen.getByTestId('attention-decide-count')).toHaveTextContent('1');
+
+      // The answer asks again: the new question waits, in sight with the reply under it.
+      emit({ sessionKey: KIM_TELEGRAM.key, runId: runIds()[0], state: 'final', seq: 1, message: NEXT });
+      chats(false, NOW);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(NEXT, NOW) }));
+      rerenderWith({});
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
+      expect(within(itemOf('Kim')).getByTestId('attention-row-text')).toHaveTextContent(NEXT);
+      expect(within(itemOf('Kim')).getByTestId('inline-reply')).toBeInTheDocument();
+      // The new question waits, so it looks it.
+      expect(itemOf('Kim').querySelector('.pane')).toHaveAttribute('data-state', 'operator');
+      expect(screen.queryByText(QUESTION)).toBeNull();
+
+      // Answered in the chat itself: neither question is left, and the first does not come back.
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Asked which channel.', lastSpeaker: 'operator', lastAt: NOW + MINUTE, judged: true } }));
+      rerenderWith({});
+      expect(decideTitles()).toEqual(['Fix the flaky retry test']);
+      expect(screen.queryByText(QUESTION)).toBeNull();
+
+      // Asked again and answered from the board in the same words: the newest question is the one held.
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(NEXT, NOW + 2 * MINUTE) }));
+      rerenderWith({});
+      // The first reply still shows, so the question is in sight at once, not behind the new-items pill.
+      expect(within(itemOf('Kim')).getByTestId('attention-row-text')).toHaveTextContent(NEXT);
+      answer('Yes, post them.');
+      await waitFor(() => expect(runIds()).toHaveLength(2));
+      chats(true, NOW + 2 * MINUTE);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Asked which channel.', lastSpeaker: 'operator', lastAt: NOW + 2 * MINUTE, judged: true } }));
+      rerenderWith({});
+      expect(within(itemOf('Kim')).getByTestId('attention-row-text')).toHaveTextContent(NEXT);
+      expect(screen.queryByText(QUESTION)).toBeNull();
+    });
+  });
+
   it('never lists a chat whose subagent still works, nor a subagent\'s own question', () => {
     sessionMock.mockReturnValue({
       sessions: [

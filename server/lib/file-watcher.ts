@@ -15,7 +15,7 @@ import { existsSync, readdirSync, watch, type FSWatcher } from 'node:fs';
 import { broadcast } from '../routes/events.js';
 import { config } from './config.js';
 import { resolveAgentWorkspace, type AgentWorkspace } from './agent-workspace.js';
-import { isBinary, isExcluded } from './file-utils.js';
+import { isExcluded } from './file-utils.js';
 import { listConfiguredAgentWorkspaces, resolveOpenClawConfigPath } from './openclaw-config.js';
 import { isWorkspaceLocal } from './workspace-detect.js';
 
@@ -167,7 +167,6 @@ function watchWorkspaceTree(workspace: AgentWorkspace): void {
       const normalized = file.replace(/\\/g, '/');
       const segments = normalized.split('/');
       if (segments.some(seg => seg && (isExcluded(seg) || seg.startsWith('.')))) return;
-      if (isBinary(normalized)) return;
 
       if (normalized === 'MEMORY.md' || normalized.startsWith('memory/')) return;
       if (!shouldBroadcast(getScopedSourceKey(workspace.agentId, `workspace:${normalized}`))) return;

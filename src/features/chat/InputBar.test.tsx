@@ -753,6 +753,72 @@ describe('InputBar', () => {
     expect(screen.queryByText('too-big.zip')).not.toBeInTheDocument();
   });
 
+  it('posts each picked photo in its own request so the group is not bound by one request body limit', async () => {
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await waitFor(() => {
+      expect(fileInput.accept).toBe('*/*');
+    });
+
+    const photos = ['one.jpg', 'two.jpg', 'three.jpg'].map(
+      (name) => new File([new Uint8Array(100_000)], name, { type: 'image/jpeg' }),
+    );
+    fireEvent.change(fileInput, { target: { files: photos } });
+
+    await waitFor(() => {
+      expect(screen.getByText('one.jpg')).toBeInTheDocument();
+      expect(screen.getByText('two.jpg')).toBeInTheDocument();
+      expect(screen.getByText('three.jpg')).toBeInTheDocument();
+    });
+
+    const uploadCalls = vi.mocked(global.fetch).mock.calls.filter(
+      ([input, init]) => String(input).includes('/api/upload-reference/resolve') && init?.body instanceof FormData,
+    );
+    expect(uploadCalls).toHaveLength(3);
+    for (const [, init] of uploadCalls) {
+      expect((init!.body as FormData).getAll('files')).toHaveLength(1);
+    }
+  });
+
+  it('keeps the photos that uploaded and names the one the server refused as too large', async () => {
+    const defaultFetch = global.fetch;
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const files = init?.body instanceof FormData ? init.body.getAll('files') : [];
+      if (String(input).includes('/api/upload-reference/resolve') && files.some((file) => file instanceof File && file.name === 'huge.jpg')) {
+        // The body limit answers with plain text, which is not JSON
+        return {
+          ok: false,
+          status: 413,
+          json: async () => { throw new SyntaxError('Unexpected token R'); },
+        } as unknown as Response;
+      }
+      return defaultFetch(input, init);
+    }) as typeof fetch;
+
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await waitFor(() => {
+      expect(fileInput.accept).toBe('*/*');
+    });
+
+    const photos = [
+      new File([new Uint8Array(100_000)], 'first.jpg', { type: 'image/jpeg' }),
+      new File([new Uint8Array(100_000)], 'huge.jpg', { type: 'image/jpeg' }),
+      new File([new Uint8Array(100_000)], 'last.jpg', { type: 'image/jpeg' }),
+    ];
+    fireEvent.change(fileInput, { target: { files: photos } });
+
+    await waitFor(() => {
+      expect(screen.getByText('first.jpg')).toBeInTheDocument();
+      expect(screen.getByText('last.jpg')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('huge.jpg')).not.toBeInTheDocument();
+    expect(screen.getByText('"huge.jpg" is too large to upload (about 13 MB per file).')).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to import browser uploads/)).not.toBeInTheDocument();
+  });
+
   it('stages browser uploads into file-reference descriptors before send', async () => {
     const onSend = vi.fn();
     render(<InputBar onSend={onSend} isGenerating={false} />);

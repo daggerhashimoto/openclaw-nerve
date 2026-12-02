@@ -20,6 +20,7 @@ import { useCrons } from './hooks/useCrons';
 import { getWorkspaceStorageKey } from './workspaceScope';
 import { useSettings } from '@/contexts/SettingsContext';
 import type { Memory } from '@/types';
+import type { FileTreeChangeEvent } from '@/features/file-browser';
 
 const MemoryList = lazy(() => import('@/features/dashboard/MemoryList').then(m => ({ default: m.MemoryList })));
 const KanbanQuickView = lazy(() =>
@@ -67,6 +68,7 @@ function persistConfigView(view: ConfigView, agentId: string) {
 
 interface ConfigWithSkillsProps {
   agentId: string;
+  lastChangedEvent?: FileTreeChangeEvent | null;
 }
 
 /**
@@ -74,7 +76,7 @@ interface ConfigWithSkillsProps {
  * workspace files, or the installed skills. ConfigTab owns the picker while a file is open
  * (it guards unsaved edits); the Skills view carries the same picker so the control never moves.
  */
-function ConfigWithSkills({ agentId }: ConfigWithSkillsProps) {
+function ConfigWithSkills({ agentId, lastChangedEvent }: ConfigWithSkillsProps) {
   const [view, setView] = useState<ConfigView>(() => getInitialConfigView(agentId));
 
   const switchView = useCallback((nextView: ConfigView) => {
@@ -97,6 +99,7 @@ function ConfigWithSkills({ agentId }: ConfigWithSkillsProps) {
       <ConfigTab
         key={agentId}
         agentId={agentId}
+        lastChangedEvent={lastChangedEvent}
         viewOptions={[SKILLS_VIEW_OPTION]}
         onViewChange={handleFileViewChange}
       />
@@ -156,6 +159,8 @@ interface WorkspacePanelProps {
   onOpenTask?: (taskId: string) => void;
   /** Switch to a tab from outside (and, for crons, focus one row). Each new `nonce` is applied once. */
   focusRequest?: { tab: TabId; cronId?: string; nonce: number } | null;
+  /** The latest file.changed event (SSE); the Config tab reloads its file when that file changes. */
+  lastChangedEvent?: FileTreeChangeEvent | null;
 }
 
 export function WorkspacePanel({
@@ -168,10 +173,12 @@ export function WorkspacePanel({
   onOpenBoard,
   onOpenTask,
   focusRequest,
+  lastChangedEvent,
 }: WorkspacePanelProps) {
   const { kanbanVisible } = useSettings();
   const [activeTab, setActiveTab] = useState<TabId>(() => getInitialTab(kanbanVisible));
-  const { activeCount } = useCrons();
+  // One instance for the tab badge and the Crons tab, polling while the tab is in view
+  const crons = useCrons({ active: activeTab === 'crons' });
 
   const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(() => new Set([activeTab]));
 
@@ -224,7 +231,7 @@ export function WorkspacePanel({
       <WorkspaceTabs
         activeTab={activeTab}
         onTabChange={handleTabChange}
-        cronCount={activeCount || undefined}
+        cronCount={crons.activeCount || undefined}
         kanbanCount={undefined}
         showKanban={kanbanVisible}
       />
@@ -247,11 +254,11 @@ export function WorkspacePanel({
         </div>
         <div className={activeTab === 'crons' ? 'h-full' : 'hidden'} hidden={activeTab !== 'crons'} role="tabpanel" id="workspace-tabpanel-crons" aria-labelledby="workspace-tab-crons">
           {visitedTabs.has('crons') && (
-            <CronsTab focusCronId={focusCronId} focusNonce={focusNonce} />
+            <CronsTab crons={crons} focusCronId={focusCronId} focusNonce={focusNonce} />
           )}
         </div>
         <div className={activeTab === 'config' ? 'h-full' : 'hidden'} hidden={activeTab !== 'config'} role="tabpanel" id="workspace-tabpanel-config" aria-labelledby="workspace-tab-config">
-          {visitedTabs.has('config') && <ConfigWithSkills key={workspaceAgentId} agentId={workspaceAgentId} />}
+          {visitedTabs.has('config') && <ConfigWithSkills key={workspaceAgentId} agentId={workspaceAgentId} lastChangedEvent={lastChangedEvent} />}
         </div>
         {kanbanVisible && (
           <div className={activeTab === 'kanban' ? 'h-full' : 'hidden'} hidden={activeTab !== 'kanban'} role="tabpanel" id="workspace-tabpanel-kanban" aria-labelledby="workspace-tab-kanban">

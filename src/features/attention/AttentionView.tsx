@@ -42,7 +42,7 @@ import { useAgentHues } from '@/lib/agentColors';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
 import { getSessionKey } from '@/types';
-import { addSeen, readLastLook, readSeen, writeLastLook } from './attentionStorage';
+import { readLastLook, writeLastLook } from './attentionStorage';
 import { FIRST_RUN_WINDOW_MS } from './buildAttention';
 import { answeringAsks, askChatKeys, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
 import { publishBoardFleet } from './boardFleet';
@@ -54,6 +54,7 @@ import { placeArrivals } from './arrivals';
 import { batchReceiptText, receiptText, useDeferredActions, type ActionSender, type PendingAction } from './deferredActions';
 import { laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } from './later';
 import { useLater } from './useLater';
+import { useSeen } from './useSeen';
 import { LaterGroup, type LaterControl } from './LaterMenu';
 import { FoldRow } from './FoldRow';
 import { commandInSight } from './approvalCommand';
@@ -247,7 +248,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const awayAtOpen = lastLook !== null && lookStart - lastLook > AWAY_MS;
   // The window cron run history is read for; fixed for the page session so a tick does not re-read it.
   const [runWindow] = useState(() => lastLook ?? Date.now() - FIRST_RUN_WINDOW_MS);
-  const [seen, setSeen] = useState<ReadonlySet<string>>(() => readSeen());
   const [tick, setTick] = useState(() => Date.now());
   const [link, setLink] = useState<Link>(() => ({ seen: connected ? 'connected' : 'none', lostAt: null }));
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -329,8 +329,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
   // The facade's hours, asked every two minutes while the board is on screen.
   const activity = useAgentActivity({ active, dayStart });
-  // Later lives on the server, so a Later set on the phone also holds at the desk.
+  // Later lives on the server, so a Later set on the phone also holds at the desk; so do the
+  // items marked seen.
   const laterList = useLater({ active, signal: refreshSignal });
+  const { seen, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
 
   // While waiting, a source that has not answered since the gate was armed reads as loading,
   // so its old data is shown as stale and the brief can never read as clear.
@@ -786,8 +788,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [replyStore, announce]);
 
   const markSeen = useCallback((items: AttentionItem[]) => {
-    setSeen(addSeen(items.map((item) => item.key)));
-  }, []);
+    markSeenKeys(items.map((item) => item.key));
+  }, [markSeenKeys]);
 
   const toggleKey = useCallback((key: string) => {
     setExpanded((prev) => {

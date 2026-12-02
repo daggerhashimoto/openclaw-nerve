@@ -1,15 +1,17 @@
 /**
- * Browser-only state for the Attention view: when the operator last looked,
- * which items they marked seen, and a one-time intro flag. Every accessor is
- * wrapped so a blocked or full storage behaves as empty and never throws.
+ * Browser-held state for the Attention view: when the operator last looked,
+ * which items they marked seen, and a one-time intro flag. The seen keys are
+ * this browser's copy of the list the server keeps (see useSeen), the stand-in
+ * until it answers. Every accessor is wrapped so a blocked or full storage
+ * behaves as empty and never throws.
  */
 
 const LAST_LOOK_KEY = 'nerve:attention:lastLook';
 const SEEN_KEY = 'nerve:attention:seen';
 const INTRO_KEY = 'nerve:attention:introduced';
 
-/** Most seen keys kept; the newest win when the cap is hit. */
-const SEEN_CAP = 500;
+/** Most seen keys kept; the newest win when the cap is hit. The server keeps the same number. */
+export const SEEN_CAP = 500;
 
 export function readLastLook(): number | null {
   try {

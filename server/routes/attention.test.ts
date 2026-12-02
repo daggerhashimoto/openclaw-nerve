@@ -1,4 +1,4 @@
-/** Tests for POST /api/attention/summaries, POST /api/attention/day-summary, GET /api/attention/activity and /api/attention/later. */
+/** Tests for POST /api/attention/summaries, POST /api/attention/day-summary, GET /api/attention/activity, /api/attention/later and /api/attention/seen. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
 import fs from 'node:fs/promises';
@@ -245,6 +245,43 @@ describe('attention routes', () => {
       expect((await postLater(app, { key: 'a', wake: 'tomorrow' })).status).toBe(400);
       expect((await postLater(app, { wake: 'change' })).status).toBe(400);
       expect((await app.request('/api/attention/later', { method: 'DELETE' })).status).toBe(400);
+    });
+  });
+
+  describe('seen', () => {
+    function postSeen(app: Hono, body: unknown) {
+      return app.request('/api/attention/seen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
+    const listSeen = async (app: Hono) => (await (await app.request('/api/attention/seen')).json() as { seen: string[] }).seen;
+
+    it('keeps the keys marked seen, lists them oldest first, and writes them to the data dir', async () => {
+      const app = await buildApp();
+      expect(await listSeen(app)).toEqual([]);
+      const first = await postSeen(app, { keys: ['tasks:t1:task-failed:5', 'crons:c1:cron-failed:6'] });
+      expect(first.status).toBe(200);
+      expect(await first.json()).toEqual({ ok: true });
+      // Marked again from another device: it becomes the newest, and nothing is listed twice.
+      await postSeen(app, { keys: ['tasks:t1:task-failed:5', 'tasks:t2:task-failed:7'] });
+      expect(await listSeen(app)).toEqual(['crons:c1:cron-failed:6', 'tasks:t1:task-failed:5', 'tasks:t2:task-failed:7']);
+
+      // Kept in the Nerve data dir, beside the other attention files.
+      await idle?.();
+      const file = JSON.parse(await fs.readFile(path.join(tmpDir, 'attention', 'seen.json'), 'utf-8')) as { keys: string[] };
+      expect(file.keys).toEqual(['crons:c1:cron-failed:6', 'tasks:t1:task-failed:5', 'tasks:t2:task-failed:7']);
+    });
+
+    it('rejects a body without keys, an empty list, an empty key, and more keys than are kept', async () => {
+      const app = await buildApp();
+      expect((await postSeen(app, {})).status).toBe(400);
+      expect((await postSeen(app, { keys: [] })).status).toBe(400);
+      expect((await postSeen(app, { keys: [''] })).status).toBe(400);
+      expect((await postSeen(app, { keys: [1] })).status).toBe(400);
+      expect((await postSeen(app, { keys: Array.from({ length: 501 }, (_, index) => `k${index}`) })).status).toBe(400);
+      expect(await listSeen(app)).toEqual([]);
     });
   });
 });

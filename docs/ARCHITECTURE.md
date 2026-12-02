@@ -144,6 +144,7 @@ The workspace scope follows the owning top-level agent:
 - Subagent and cron-run sessions inherit the owning top-level agent's workspace.
 - A child session never creates its own workspace scope.
 - The dirty-file prompt fires only when the owning top-level agent changes.
+- Closing an editor tab with unsaved edits asks Save, Discard or Cancel, and Save closes the tab only once the save has gone through. A reload or closing the browser tab asks first while any open file has unsaved edits.
 - Memory, Config, Skills, file-browser state and persisted drafts switch per agent. Crons and Kanban stay global.
 
 ### Shared code

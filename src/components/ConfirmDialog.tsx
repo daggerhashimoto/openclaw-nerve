@@ -18,6 +18,12 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
   /** Called when the user cancels (button click, Escape, or backdrop click). */
   onCancel: () => void;
+  /** Label for a third button between Cancel and the confirm button, such as Discard beside Save. */
+  alternateLabel?: string;
+  /** Called when the user picks the third button. */
+  onAlternate?: () => void;
+  /** Disables the buttons while the action runs. */
+  busy?: boolean;
   /** Visual style: `danger` shows a red confirm button. @default "default" */
   variant?: 'danger' | 'warning' | 'default';
 }
@@ -34,6 +40,9 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   onConfirm,
   onCancel,
+  alternateLabel,
+  onAlternate,
+  busy = false,
   variant = 'default',
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -107,13 +116,25 @@ export function ConfirmDialog({
             ref={cancelButtonRef}
             type="button"
             onClick={onCancel}
+            disabled={busy}
             className={buttonVariants({ variant: 'outline', size: 'sm' })}
           >
             {cancelLabel}
           </button>
+          {alternateLabel && onAlternate && (
+            <button
+              type="button"
+              onClick={onAlternate}
+              disabled={busy}
+              className={buttonVariants({ variant: 'secondary', size: 'sm' })}
+            >
+              {alternateLabel}
+            </button>
+          )}
           <button
             type="button"
             onClick={onConfirm}
+            disabled={busy}
             className={buttonVariants({ variant: variant === 'danger' ? 'destructive' : 'default', size: 'sm' })}
           >
             {confirmLabel}

@@ -1980,9 +1980,9 @@ Manual-run entries have the shape `{ "ts", "jobId", "action": "spawned", "status
 
 ### `GET /api/skills`
 
-Lists all OpenClaw skills via `openclaw skills list --json` for the selected workspace agent (15-second timeout).
+Lists the OpenClaw skills of the selected agent via `openclaw skills list --json --agent <agentId>` (15-second timeout), so the CLI picks the agent by id.
 
-Nerve scopes this by creating a temporary OpenClaw config whose `agents.defaults.workspace` points at the selected agent workspace, then runs the CLI against that workspace.
+An older OpenClaw CLI that rejects `--agent` is handled by a fallback: Nerve creates a temporary OpenClaw config whose `agents.defaults.workspace` points at the selected agent workspace, then runs `openclaw skills list --json` from that workspace.
 
 **Rate limit:** General (60/min)
 

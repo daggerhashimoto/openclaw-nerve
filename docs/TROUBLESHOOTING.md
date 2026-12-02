@@ -587,10 +587,11 @@ Runs that never finish end with `Run timed out (polling limit reached)`. A run t
 
 **Symptom:** The model selector is empty or lists only the current model.
 
-**Cause:** `GET /api/gateway/models` reads the models from the OpenClaw config: `agents.defaults.model.primary`, `agents.defaults.model.fallbacks` and the `agents.defaults.models` allowlist. It reports `Could not read OpenClaw config.` or `No models configured in OpenClaw config.` when it finds none.
+**Cause:** `GET /api/gateway/models` asks the gateway's `models.list` first. When the gateway cannot answer (unreachable, too old for the method, or no usable models listed), it falls back to the OpenClaw config: `agents.defaults.model.primary`, `agents.defaults.model.fallbacks` and the `agents.defaults.models` allowlist. It reports `Could not read OpenClaw config.` or `No models configured in OpenClaw config.` when it finds none there.
 
 **Fix:**
 
+- Make sure the gateway is connected and lists models. The server log says `[gateway/models] models.list unavailable, falling back to config` when it could not answer.
 - Configure the models in OpenClaw.
 - Make sure Nerve can read the config file (`~/.openclaw/openclaw.json`, or `OPENCLAW_CONFIG_PATH`).
 - Check the server log for `[gateway/models]` errors.

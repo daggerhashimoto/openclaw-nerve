@@ -67,6 +67,11 @@ function findMatches(messages: ChatMsg[], query: string): MessageMatch[] {
   return results;
 }
 
+/** Whether two rows are the same message (a row read again is a new object with the same id). */
+function sameMessage(a: ChatMsg, b: ChatMsg): boolean {
+  return a === b || Boolean(a.msgId && a.msgId === b.msgId) || Boolean(a.tempId && a.tempId === b.tempId);
+}
+
 /**
  * Hook providing full-text search across chat messages with match navigation.
  * `messages` can hold rows above the ones on screen, which start at `firstShown`:
@@ -76,7 +81,9 @@ function findMatches(messages: ChatMsg[], query: string): MessageMatch[] {
 export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessageSearchReturn {
   const [query, setQueryState] = useState('');
   const [isActive, setIsActive] = useState(false);
-  const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
+  // The current match: its place among the matches, and its message, so rows coming in
+  // (an older page with matches of its own) do not move the search off it
+  const [current, setCurrent] = useState<{ index: number; message: ChatMsg | null }>({ index: 0, message: null });
 
   // Find all matching messages
   const matches = useMemo<MessageMatch[]>(() => findMatches(messages, query), [messages, query]);
@@ -84,9 +91,9 @@ export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessag
   const matchCount = matches.length;
 
   // Derive a safe index without useEffect: avoids setState-in-effect for bounds checking.
-  // The raw state may temporarily exceed matchCount after matches shrink,
-  // but safeMatchIndex always stays within bounds for display and navigation.
-  const safeMatchIndex = matchCount > 0 ? Math.min(currentMatchIndex, matchCount - 1) : 0;
+  // The current message wherever it now is; once it is gone, its old place kept within bounds.
+  const held = current.message ? matches.findIndex((match) => sameMessage(match.message, current.message!)) : -1;
+  const safeMatchIndex = matchCount > 0 ? (held >= 0 ? held : Math.min(current.index, matchCount - 1)) : 0;
 
   // Current match (null if no matches)
   const currentMatch = matchCount > 0 ? matches[safeMatchIndex] : null;
@@ -95,24 +102,25 @@ export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessag
     setQueryState(q);
     const found = findMatches(messages, q);
     const onScreen = found.findIndex((match) => match.messageIndex >= firstShown);
-    setCurrentMatchIndex(onScreen >= 0 ? onScreen : Math.max(0, found.length - 1));
+    const index = onScreen >= 0 ? onScreen : Math.max(0, found.length - 1);
+    setCurrent({ index, message: found[index]?.message ?? null });
   }, [messages, firstShown]);
-
-  const nextMatch = useCallback(() => {
-    if (matchCount === 0) return;
-    setCurrentMatchIndex(prev => (prev + 1) % matchCount);
-  }, [matchCount]);
-
-  const prevMatch = useCallback(() => {
-    if (matchCount === 0) return;
-    setCurrentMatchIndex(prev => (prev - 1 + matchCount) % matchCount);
-  }, [matchCount]);
 
   const goToMatch = useCallback((index: number) => {
     if (index >= 0 && index < matchCount) {
-      setCurrentMatchIndex(index);
+      setCurrent({ index, message: matches[index].message });
     }
-  }, [matchCount]);
+  }, [matches, matchCount]);
+
+  const nextMatch = useCallback(() => {
+    if (matchCount === 0) return;
+    goToMatch((safeMatchIndex + 1) % matchCount);
+  }, [goToMatch, safeMatchIndex, matchCount]);
+
+  const prevMatch = useCallback(() => {
+    if (matchCount === 0) return;
+    goToMatch((safeMatchIndex - 1 + matchCount) % matchCount);
+  }, [goToMatch, safeMatchIndex, matchCount]);
 
   const open = useCallback(() => {
     setIsActive(true);
@@ -121,12 +129,12 @@ export function useMessageSearch(messages: ChatMsg[], firstShown = 0): UseMessag
   const close = useCallback(() => {
     setIsActive(false);
     setQueryState('');
-    setCurrentMatchIndex(0);
+    setCurrent({ index: 0, message: null });
   }, []);
 
   const clear = useCallback(() => {
     setQueryState('');
-    setCurrentMatchIndex(0);
+    setCurrent({ index: 0, message: null });
   }, []);
 
   return {

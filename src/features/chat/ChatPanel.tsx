@@ -374,6 +374,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   // Search older: pages are read for the query until it is found, the conversation's start
   // is reached or a read fails. Typing, closing the search or opening another room stops it.
   const [olderQuery, setOlderQuery] = useState<{ query: string; room: string | undefined } | null>(null);
+  // Another room opened: coming back to this one does not take the reading up again
+  const [olderRoom, setOlderRoom] = useState(roomKey);
+  if (olderRoom !== roomKey) {
+    setOlderRoom(roomKey);
+    setOlderQuery(null);
+  }
   const olderUnsearched = hasMore && !olderHistory.start;
   const searchingOlder = search.isActive && olderQuery !== null && olderQuery.query === search.query && olderQuery.room === roomKey
     && search.matchCount === 0 && olderUnsearched && olderHistory.state !== 'error';

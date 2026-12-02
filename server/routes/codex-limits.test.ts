@@ -60,7 +60,8 @@ describe('GET /api/codex-limits', () => {
     const { status, body } = await get();
 
     expect(status).toBe(200);
-    expect(body).toMatchObject({ available: true, source: 'gateway', plan_type: 'plus' });
+    // `plan` is the field the panel reads, as the Claude route names it; `plan_type` is the documented older one.
+    expect(body).toMatchObject({ available: true, source: 'gateway', plan: 'plus', plan_type: 'plus' });
     expect(body.windows).toEqual([
       { label: '5h', used_percent: 20, left_percent: 80, resets_at_epoch: 1796068478000 },
       { label: 'Week', used_percent: 3, left_percent: 97, resets_at_epoch: 1796593022000 },
@@ -87,7 +88,7 @@ describe('GET /api/codex-limits', () => {
     );
 
     const { body } = await get();
-    expect(body).toMatchObject({ available: true, source: 'local', plan_type: 'pro' });
+    expect(body).toMatchObject({ available: true, source: 'local', plan: 'pro', plan_type: 'pro' });
     expect(body.windows.map((w: { label: string; used_percent: number }) => [w.label, w.used_percent])).toEqual([
       ['5h', 55],
       ['Week', 9],

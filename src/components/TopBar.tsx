@@ -276,7 +276,8 @@ export function TopBar({
   }, [visiblePanel]);
 
   const totalCost = useMemo(() => {
-    if (!tokenData) return null;
+    // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
+    if (!tokenData || (tokenData.error && !tokenData.stale)) return null;
     const cost = tokenData.totalCost ?? 0;
     return "$" + cost.toLocaleString("en-US", {
       minimumFractionDigits: 2,

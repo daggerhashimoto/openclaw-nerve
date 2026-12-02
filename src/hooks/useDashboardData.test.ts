@@ -28,14 +28,19 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const subscribeMock = vi.fn(() => () => {});
+let gatewayHandler: ((msg: { event: string; payload?: unknown }) => void) | undefined;
+let gatewayState = 'disconnected';
+const subscribeMock = vi.fn((handler: (msg: { event: string; payload?: unknown }) => void) => {
+  gatewayHandler = handler;
+  return () => {};
+});
 let sseHandler: ((event: ServerEvent) => void) | undefined;
 let sseOptions: { onReconnect?: () => void } | undefined;
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => ({
     subscribe: subscribeMock,
-    connectionState: 'disconnected',
+    connectionState: gatewayState,
   }),
 }));
 
@@ -71,6 +76,8 @@ describe('useDashboardData', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch;
     subscribeMock.mockClear();
+    gatewayHandler = undefined;
+    gatewayState = 'disconnected';
     sseHandler = undefined;
     sseOptions = undefined;
   });
@@ -229,6 +236,39 @@ describe('useDashboardData', () => {
       expect(fetchMock).toHaveBeenCalledWith('/api/memories?agentId=alpha', expect.any(Object));
     });
     expect(onFileChanged).toHaveBeenCalledWith('memory/2026-03-19.md', 'alpha');
+  });
+
+  it('leaves spend to its own poll: a finished reply or a usage event does not fetch it again', async () => {
+    gatewayState = 'connected';
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('/api/memories')) return jsonResponse([]);
+      return jsonResponse({ ok: true, files: [], remoteWorkspace: false, totalCost: 1 });
+    }) as typeof globalThis.fetch;
+
+    renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/tokens\?/), expect.any(Object));
+      expect(gatewayHandler).toBeDefined();
+    });
+
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockClear();
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        gatewayHandler?.({ event: 'chat', payload: { state: 'final' } });
+        gatewayHandler?.({ event: 'tokens.update' });
+        gatewayHandler?.({ event: 'cost.update' });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringMatching(/^\/api\/tokens/), expect.anything());
   });
 
   it('tells the caller when the SSE stream is back after a drop, with the latest callback', async () => {

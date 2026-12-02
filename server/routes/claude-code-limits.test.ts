@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 
 const rpc = vi.hoisted(() => ({ call: vi.fn() }));
@@ -55,6 +55,10 @@ beforeEach(() => {
   cli.getClaudeUsage.mockReset();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('GET /api/claude-code-limits', () => {
   it('reads the Claude windows from the Gateway and never starts the CLI', async () => {
     rpc.call.mockResolvedValue(WITH_CLAUDE);
@@ -84,6 +88,32 @@ describe('GET /api/claude-code-limits', () => {
       ['Week', 8],
     ]);
     expect(body.session_limit.resets_at_raw).toBe('7:59pm (UTC)');
+  });
+
+  it('reads the weekly reset the CLI prints with "at" or a comma between the date and the time', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 20, 12, 0) });
+    rpc.call.mockResolvedValue(OPENAI_ONLY);
+    cli.getClaudeUsage.mockResolvedValue({
+      available: true,
+      session_limit: { used_percent: 30, left_percent: 70, resets_at: '7:59pm (UTC)' },
+      weekly_limit: { used_percent: 18, left_percent: 82, resets_at: 'Nov 24 at 6:59pm (UTC)' },
+    });
+    const first = await get(await buildApp());
+    expect(first.body.weekly_limit.resets_at_epoch).toBe(Date.UTC(2026, 10, 24, 18, 59));
+    expect(first.body.windows[1]).toMatchObject({ label: 'Week', resets_at_epoch: Date.UTC(2026, 10, 24, 18, 59) });
+
+    for (const [raw, expected] of [
+      ['Nov 24 at 11pm (UTC)', Date.UTC(2026, 10, 24, 23, 0)],
+      ['Nov 24, 6:59pm (UTC)', Date.UTC(2026, 10, 24, 18, 59)],
+      ['Nov 24, 11pm (UTC)', Date.UTC(2026, 10, 24, 23, 0)],
+    ] as const) {
+      cli.getClaudeUsage.mockResolvedValue({
+        available: true,
+        weekly_limit: { used_percent: 18, left_percent: 82, resets_at: raw },
+      });
+      const { body } = await get(await buildApp());
+      expect(body.weekly_limit.resets_at_epoch, raw).toBe(expected);
+    }
   });
 
   it('also falls back without error when the Gateway lacks usage.status', async () => {

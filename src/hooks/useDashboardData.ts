@@ -64,7 +64,6 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   
   // Refs for callbacks (to avoid stale closures in subscriptions)
   const refreshMemoriesRef = useRef<((signal?: AbortSignal) => Promise<void>) | undefined>(undefined);
-  const refreshTokensRef = useRef<((signal?: AbortSignal) => Promise<void>) | undefined>(undefined);
   const onFileChangedRef = useRef(options.onFileChanged);
   const onServerEventRef = useRef(options.onServerEvent);
   const onReconnectRef = useRef(options.onReconnect);
@@ -116,7 +115,6 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   // Waiting for a passive effect leaves a switch-gap where an old agent event can
   // be accepted under stale refs after the UI already rerendered.
   refreshMemoriesRef.current = refreshMemories;
-  refreshTokensRef.current = refreshTokens;
   onFileChangedRef.current = options.onFileChanged;
   onServerEventRef.current = options.onServerEvent;
   onReconnectRef.current = options.onReconnect;
@@ -162,7 +160,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const handleSSEReconnect = useCallback(() => onReconnectRef.current?.(), []);
   useServerEvents(handleSSEEvent, { onReconnect: handleSSEReconnect });
 
-  // Subscribe to WebSocket events for real-time memory and token updates
+  // Subscribe to WebSocket events for real-time memory updates
   useEffect(() => {
     if (connectionState !== 'connected') return;
     
@@ -173,20 +171,6 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       // Gateway may emit: memory.stored, memory.deleted, memory.changed
       if (evt === 'memory.stored' || evt === 'memory.deleted' || evt === 'memory.changed') {
         refreshMemoriesRef.current?.();
-      }
-      
-      // Token/cost events - refresh when token usage changes
-      // Gateway may emit: tokens.update, cost.update
-      if (evt === 'tokens.update' || evt === 'cost.update') {
-        refreshTokensRef.current?.();
-      }
-      
-      // Also trigger token refresh on chat.final events (response completed = tokens used)
-      // This ensures token counts update after each agent response
-      const payload = msg.payload as Record<string, unknown> | undefined;
-      if (evt === 'chat' && payload?.state === 'final') {
-        // Small delay to allow gateway to update token counts
-        setTimeout(() => refreshTokensRef.current?.(), 500);
       }
     });
   }, [subscribe, connectionState]);

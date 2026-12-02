@@ -61,7 +61,7 @@ interface ClaudeCodeLimitsResponse {
 }
 
 // ── Reset-time parser ────────────────────────────────────────────────
-// Claude CLI outputs times like "7:59pm", "1am", "Feb 13, 6:59pm" — all UTC.
+// Claude CLI outputs times like "7:59pm", "1am", "Feb 13, 6:59pm", "Nov 24 at 11pm", all UTC.
 
 const MONTHS: Record<string, number> = {
   Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
@@ -92,8 +92,8 @@ function parseClaudeResetToEpochMs(raw: string): number | null {
     return ts;
   }
 
-  // "Feb 13, 6:59pm"
-  const dt = s.match(/^([A-Za-z]{3})\s+(\d{1,2}),\s*(\d{1,2}):(\d{2})\s*(am|pm)$/i);
+  // "Feb 13, 6:59pm", "Feb 13 at 6:59pm"
+  const dt = s.match(/^([A-Za-z]{3})\s+(\d{1,2})(?:,\s*|,?\s+at\s+)(\d{1,2}):(\d{2})\s*(am|pm)$/i);
   if (dt) {
     const mon = MONTHS[dt[1]];
     if (mon == null) return null;
@@ -104,8 +104,8 @@ function parseClaudeResetToEpochMs(raw: string): number | null {
     return ts;
   }
 
-  // "Feb 13, 7pm"
-  const dh = s.match(/^([A-Za-z]{3})\s+(\d{1,2}),\s*(\d{1,2})\s*(am|pm)$/i);
+  // "Feb 13, 7pm", "Feb 13 at 7pm"
+  const dh = s.match(/^([A-Za-z]{3})\s+(\d{1,2})(?:,\s*|,?\s+at\s+)(\d{1,2})\s*(am|pm)$/i);
   if (dh) {
     const mon = MONTHS[dh[1]];
     if (mon == null) return null;

@@ -72,6 +72,7 @@ function makeServiceManager(overrides: Partial<ServiceManager> = {}): ServiceMan
     restart: vi.fn(async () => {}),
     isActive: vi.fn(async () => true),
     getLogs: vi.fn(async () => ''),
+    logsCommand: (lines: number) => `journalctl -u nerve.service -n ${lines} --no-pager`,
     manualRestartCommand: () => null,
     ...overrides,
   };
@@ -108,6 +109,29 @@ describe('orchestrate', () => {
 
     expect(mocks.rollback).toHaveBeenCalledTimes(1);
     expect(code).toBe(EXIT_CODES.RESTART);
+  });
+
+  it('hints at the log command of the service manager that failed to restart', async () => {
+    const serviceManager = makeServiceManager({
+      name: 'launchd',
+      restart: vi.fn(async () => {
+        throw new Error('launchctl failed');
+      }),
+      logsCommand: (lines: number) => `tail -n ${lines} '/tmp/nerve-test/nerve.log'`,
+    });
+    mocks.detectServiceManager.mockReturnValue(serviceManager);
+    const reporter = makeReporter();
+
+    await orchestrate(options, reporter);
+
+    expect(reporter.hint).toHaveBeenCalledWith('Check service logs:');
+    expect(reporter.cmd).toHaveBeenCalledWith("tail -n 50 '/tmp/nerve-test/nerve.log'");
+  });
+
+  it('looks for the service manager from the install directory', async () => {
+    await orchestrate(options, makeReporter());
+
+    expect(mocks.detectServiceManager).toHaveBeenCalledWith(options.cwd);
   });
 
   it('rolls back when the service is not active after a restart', async () => {

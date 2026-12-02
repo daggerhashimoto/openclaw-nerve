@@ -2931,7 +2931,7 @@ An unexpected failure returns 500 with `{ "available": false, "error": "Failed t
 
 Task board with configurable columns, agent execution, and a proposal workflow. Tasks, proposals and the board config are stored in `${NERVE_DATA_DIR:-~/.nerve}/kanban/tasks.json`, with an append-only `audit.log` next to it. See [Architecture](./ARCHITECTURE.md#kanban-subsystem) for design details.
 
-Every Kanban route uses the General rate limiter (60/min). The workflow endpoints (execute, approve, reject, abort) record the actor as `operator`; there is no per-actor permission check.
+Every Kanban route uses the General rate limiter (60/min), except the two lists the app polls, `GET /api/kanban/tasks` and `GET /api/kanban/proposals`, which use the Polling limiter (150/min). The workflow endpoints (execute, approve, reject, abort) record the actor as `operator`; there is no per-actor permission check.
 
 ### Task object
 
@@ -3002,7 +3002,7 @@ No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every 
 
 List tasks with optional filters and pagination.
 
-**Rate limit:** General (60/min)
+**Rate limit:** Polling (150/min), because the board, the Tasks quick view and Attention read this list every few seconds. Creating and changing tasks keeps its own General count.
 
 **Query parameters:**
 
@@ -3377,7 +3377,7 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 List Kanban proposals (suggested task creations and updates).
 
-**Rate limit:** General (60/min)
+**Rate limit:** Polling (150/min), because the board and Attention read this list every few seconds. Creating a proposal keeps its own General count.
 
 **Query parameters:**
 
@@ -3838,7 +3838,7 @@ Other errors you may see on any route:
 
 ## Rate limiting
 
-Rate limiting is applied per route, not globally: each endpoint above states its limit, and endpoints marked "Rate limit: None" have no limiter. Limits are per client IP and per request path (so `/api/crons/a/run` and `/api/crons/b/run` count separately, while `GET` and `PUT` on one path share a counter), using an in-memory sliding window.
+Rate limiting is applied per route, not globally: each endpoint above states its limit, and endpoints marked "Rate limit: None" have no limiter. Limits are per client IP, request method and request path (so `/api/crons/a/run` and `/api/crons/b/run` count separately, and so do `GET` and `POST` on one path, which keeps a poll from using up a write's allowance), using an in-memory sliding window.
 
 | Preset | Routes | Limit |
 |--------|--------|-------|
@@ -3846,6 +3846,7 @@ Rate limiting is applied per route, not globally: each endpoint above states its
 | **TTS** | `POST /api/tts` | 10 requests / 60 seconds |
 | **Transcribe** | `POST /api/transcribe` | 30 requests / 60 seconds |
 | **General** | Most other `/api/*` routes | 60 requests / 60 seconds |
+| **Polling** | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals` | 150 requests / 60 seconds |
 | **Restart** | `POST /api/gateway/restart` | 3 requests / 60 seconds |
 
 **Rate limit headers** are included on every response from a limited route:

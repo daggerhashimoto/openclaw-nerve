@@ -193,11 +193,12 @@ In order, from `server/app.ts`:
 | Compression | `hono/compress` | Skipped for `/api/events` (SSE) and `/api/files/raw` |
 | Cache headers | `middleware/cache-headers.ts` | API and `/health`: `no-cache`. Hashed assets: immutable for a year. Other static files: `must-revalidate` |
 
-Rate limiting is not global. Routes opt in with presets from `middleware/rate-limit.ts` (sliding window per client IP and path; `X-Forwarded-For` trusted only from loopback or `TRUSTED_PROXIES`):
+Rate limiting is not global. Routes opt in with presets from `middleware/rate-limit.ts` (sliding window per client IP, method and path; `X-Forwarded-For` trusted only from loopback or `TRUSTED_PROXIES`):
 
 | Preset | Limit per minute | Used by |
 |--------|------------------|---------|
 | `rateLimitGeneral` | 60 | Most API routes |
+| `rateLimitPolling` | 150 | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals` (lists several open tabs poll every few seconds) |
 | `rateLimitTTS` | 10 | `POST /api/tts` |
 | `rateLimitTranscribe` | 30 | `POST /api/transcribe` |
 | `rateLimitAuth` | 5 | `POST /api/auth/login` |
@@ -422,7 +423,7 @@ Each valid marker becomes a proposal, and the markers are stripped from the save
 
 | What | Who | Interval |
 |------|-----|----------|
-| Task list | Frontend (`useKanban`) | 5 s |
+| Task list | Frontend (`useKanban`) | 5 s while the board or the Tasks tab is in view and the page is visible; nothing while the Tasks tab is hidden |
 | Proposals | Frontend (`useProposals`) | 5 s |
 | Running tasks | Backend, one loop per run | 5 s, up to 60 minutes |
 

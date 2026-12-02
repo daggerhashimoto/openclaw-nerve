@@ -135,6 +135,24 @@ describe('rate-limit middleware', () => {
     expect(resB.status).toBe(200);
   });
 
+  it('should count a read and a write on one path apart', async () => {
+    const app = new Hono();
+    app.use('/board', clientIdOverride());
+    app.get('/board', rateLimit({ maxRequests: 10, windowMs: 60_000 }), (c) => c.text('read'));
+    app.post('/board', rateLimit({ maxRequests: 2, windowMs: 60_000 }), (c) => c.text('written'));
+
+    const ip = uniqueIp();
+    for (let i = 0; i < 5; i++) {
+      expect((await app.request('/board', req(ip))).status).toBe(200);
+    }
+
+    // Five polls must not use up the write's budget of two
+    const write = { method: 'POST', headers: { 'x-test-client-id': ip } };
+    expect((await app.request('/board', write)).status).toBe(200);
+    expect((await app.request('/board', write)).status).toBe(200);
+    expect((await app.request('/board', write)).status).toBe(429);
+  });
+
   it('should isolate rate limits between different clients', async () => {
     const app = createApp(1, 60_000);
     const ip1 = uniqueIp();

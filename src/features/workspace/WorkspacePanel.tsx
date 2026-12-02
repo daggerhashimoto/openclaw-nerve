@@ -265,6 +265,7 @@ export function WorkspacePanel({
             {visitedTabs.has('kanban') && (
               <Suspense fallback={<div className="flex items-center justify-center text-muted-foreground text-[0.8rem] p-4">Loading...</div>}>
                 <KanbanQuickView
+                  active={activeTab === 'kanban'}
                   onOpenBoard={onOpenBoard ?? (() => {})}
                   onOpenTask={(task) => onOpenTask ? onOpenTask(task.id) : onOpenBoard?.()}
                 />

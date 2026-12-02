@@ -14,7 +14,7 @@
 
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { rateLimitGeneral } from '../middleware/rate-limit.js';
+import { rateLimitGeneral, rateLimitPolling } from '../middleware/rate-limit.js';
 import {
   getKanbanStore,
   VersionConflictError,
@@ -927,7 +927,7 @@ function parseArray(value: string | string[] | undefined): string[] {
 // ── Routes ───────────────────────────────────────────────────────────
 
 // GET /api/kanban/tasks
-app.get('/api/kanban/tasks', rateLimitGeneral, async (c) => {
+app.get('/api/kanban/tasks', rateLimitPolling, async (c) => {
   const store = getKanbanStore();
   const url = new URL(c.req.url);
 
@@ -1168,7 +1168,7 @@ app.put('/api/kanban/config', rateLimitGeneral, async (c) => {
 // ── Proposal routes ──────────────────────────────────────────────────
 
 // GET /api/kanban/proposals
-app.get('/api/kanban/proposals', rateLimitGeneral, async (c) => {
+app.get('/api/kanban/proposals', rateLimitPolling, async (c) => {
   const store = getKanbanStore();
   const url = new URL(c.req.url);
   const statusParam = url.searchParams.get('status') as ProposalStatus | null;

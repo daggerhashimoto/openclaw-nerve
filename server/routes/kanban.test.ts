@@ -2776,6 +2776,140 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
       expect(res.status).toBe(200);
       expect(gatewayRpcMock.mock.calls.some((call) => call[0] === 'chat.abort')).toBe(false);
     });
+
+    describe('when a running card is moved out of In Progress instead', () => {
+      async function latestOf(app: Awaited<ReturnType<typeof buildApp>>, id: string) {
+        return await (await app.request(`/api/kanban/tasks/${id}`)).json() as KanbanTask;
+      }
+
+      function chatAbortCalls(gatewayRpcMock: { mock: { calls: unknown[][] } }) {
+        return gatewayRpcMock.mock.calls.filter((call) => call[0] === 'chat.abort');
+      }
+
+      it('a PATCH of the status ends the run and sends chat.abort for the child session', async () => {
+        const { app, task, gatewayRpcMock } = await buildAppWithChild();
+        const running = await latestOf(app, task.id);
+
+        const res = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+          version: running.version,
+          status: 'review',
+        }));
+        expect(res.status).toBe(200);
+        const body = await res.json() as KanbanTask;
+        expect(body.status).toBe('review');
+        expect(body.run!.status).toBe('aborted');
+        expect(body.run!.endedAt).toBeGreaterThan(0);
+
+        const abortCalls = chatAbortCalls(gatewayRpcMock);
+        expect(abortCalls).toHaveLength(1);
+        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+      });
+
+      it('a drag to another column ends the run and sends chat.abort for the child session', async () => {
+        const { app, task, gatewayRpcMock } = await buildAppWithChild();
+        const running = await latestOf(app, task.id);
+
+        const res = await app.request(`/api/kanban/tasks/${task.id}/reorder`, json({
+          version: running.version,
+          targetStatus: 'done',
+          targetIndex: 0,
+        }));
+        expect(res.status).toBe(200);
+        const body = await res.json() as KanbanTask;
+        expect(body.status).toBe('done');
+        expect(body.run!.status).toBe('aborted');
+
+        const abortCalls = chatAbortCalls(gatewayRpcMock);
+        expect(abortCalls).toHaveLength(1);
+        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+      });
+
+      it('still succeeds when the gateway call fails', async () => {
+        const { app, task, gatewayRpcMock } = await buildAppWithChild(async () => {
+          throw new Error('gateway down');
+        });
+        const running = await latestOf(app, task.id);
+
+        const res = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+          version: running.version,
+          status: 'todo',
+        }));
+        expect(res.status).toBe(200);
+        const body = await res.json() as KanbanTask;
+        expect(body.run!.status).toBe('aborted');
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
+      });
+
+      it('sends nothing for an edit that leaves the card in In Progress', async () => {
+        const { app, task, gatewayRpcMock } = await buildAppWithChild();
+        const running = await latestOf(app, task.id);
+
+        const edited = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+          version: running.version,
+          title: 'Renamed while running',
+        }));
+        expect(edited.status).toBe(200);
+        const afterEdit = await edited.json() as KanbanTask;
+        expect(afterEdit.run!.status).toBe('running');
+
+        const reordered = await app.request(`/api/kanban/tasks/${task.id}/reorder`, json({
+          version: afterEdit.version,
+          targetStatus: 'in-progress',
+          targetIndex: 0,
+        }));
+        expect(reordered.status).toBe(200);
+        const afterReorder = await reordered.json() as KanbanTask;
+        expect(afterReorder.status).toBe('in-progress');
+        expect(afterReorder.run!.status).toBe('running');
+
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+      });
+
+      it('sends nothing when the card of an already aborted run is moved again', async () => {
+        const { app, task, gatewayRpcMock } = await buildAppWithChild();
+        const abortRes = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
+        const aborted = await abortRes.json() as KanbanTask;
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
+
+        const res = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+          version: aborted.version,
+          status: 'review',
+        }));
+        expect(res.status).toBe(200);
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
+      });
+
+      it('ends the run but sends nothing when the run has no child session key yet', async () => {
+        const gatewayRpcMock = vi.fn(async (method: string) => {
+          if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+          return {};
+        });
+        const app = await buildApp({ executionMode: 'fallback', gatewayRpcMock });
+        const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+        const executed = await (await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).json() as KanbanTask;
+
+        const res = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+          version: executed.version,
+          status: 'review',
+        }));
+        expect(res.status).toBe(200);
+        const body = await res.json() as KanbanTask;
+        expect(body.run!.status).toBe('aborted');
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+      });
+
+      it('still answers 404 for a missing task', async () => {
+        const app = await buildApp();
+        const res = await app.request('/api/kanban/tasks/missing', jsonPatch({ version: 1, status: 'review' }));
+        expect(res.status).toBe(404);
+        const reorder = await app.request('/api/kanban/tasks/missing/reorder', json({
+          version: 1,
+          targetStatus: 'review',
+          targetIndex: 0,
+        }));
+        expect(reorder.status).toBe(404);
+      });
+    });
   });
 
   it('returns 409 for non-in-progress task', async () => {

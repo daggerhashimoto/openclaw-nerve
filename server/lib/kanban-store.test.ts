@@ -388,6 +388,62 @@ describe('updateTask', () => {
     expect(persisted.assignee).toBe('agent:reviewer:main');
     expect(persisted.title).toBe('Retitled');
   });
+
+  describe('a running card that leaves In Progress', () => {
+    async function runningTask() {
+      const task = await createSampleTask({ status: 'todo' });
+      return store.executeTask(task.id);
+    }
+
+    for (const target of ['todo', 'review', 'done'] as const) {
+      it(`ends its run as aborted when moved to ${target}`, async () => {
+        const running = await runningTask();
+        expect(running.run!.status).toBe('running');
+
+        const moved = await store.updateTask(running.id, running.version, { status: target });
+        expect(moved.status).toBe(target);
+        expect(moved.run!.status).toBe('aborted');
+        expect(moved.run!.endedAt).toBe(moved.updatedAt);
+
+        const persisted = await store.getTask(running.id);
+        expect(persisted.run!.status).toBe('aborted');
+      });
+    }
+
+    it('drops the agent\'s late result, as after an Abort', async () => {
+      const running = await runningTask();
+      await store.updateTask(running.id, running.version, { status: 'review' });
+
+      await expect(store.completeRun(running.id, running.run!.sessionKey, 'late result'))
+        .rejects.toThrow(InvalidTransitionError);
+      expect((await store.getTask(running.id)).status).toBe('review');
+    });
+
+    it('keeps the run running on an edit that does not change the status', async () => {
+      const running = await runningTask();
+      const edited = await store.updateTask(running.id, running.version, { title: 'Retitled' });
+      expect(edited.status).toBe('in-progress');
+      expect(edited.run!.status).toBe('running');
+      expect(edited.run!.endedAt).toBeUndefined();
+    });
+
+    it('keeps the run running when the patch sets in-progress again', async () => {
+      const running = await runningTask();
+      const same = await store.updateTask(running.id, running.version, { status: 'in-progress', title: 'Same column' });
+      expect(same.status).toBe('in-progress');
+      expect(same.run!.status).toBe('running');
+      expect(same.run!.endedAt).toBeUndefined();
+    });
+
+    it('leaves a finished run alone when its card moves', async () => {
+      const running = await runningTask();
+      const completed = await store.completeRun(running.id, running.run!.sessionKey, 'done');
+      expect(completed.run!.status).toBe('done');
+
+      const moved = await store.updateTask(completed.id, completed.version, { status: 'done' });
+      expect(moved.run!.status).toBe('done');
+    });
+  });
 });
 
 // ── Delete ───────────────────────────────────────────────────────────
@@ -473,6 +529,37 @@ describe('reorderTask', () => {
     const task = await createSampleTask();
     const reordered = await store.reorderTask(task.id, task.version, 'todo', 0);
     expect(reordered.version).toBe(2);
+  });
+
+  describe('a running card', () => {
+    async function runningTask() {
+      const task = await createSampleTask({ status: 'todo' });
+      return store.executeTask(task.id);
+    }
+
+    for (const target of ['todo', 'review', 'done'] as const) {
+      it(`ends its run as aborted when dragged to ${target}`, async () => {
+        const running = await runningTask();
+
+        const moved = await store.reorderTask(running.id, running.version, target, 0);
+        expect(moved.status).toBe(target);
+        expect(moved.run!.status).toBe('aborted');
+        expect(moved.run!.endedAt).toBe(moved.updatedAt);
+
+        const persisted = await store.getTask(running.id);
+        expect(persisted.run!.status).toBe('aborted');
+      });
+    }
+
+    it('keeps its run running when it is reordered within In Progress', async () => {
+      await createSampleTask({ title: 'Other', status: 'in-progress' });
+      const running = await runningTask();
+
+      const moved = await store.reorderTask(running.id, running.version, 'in-progress', 0);
+      expect(moved.status).toBe('in-progress');
+      expect(moved.run!.status).toBe('running');
+      expect(moved.run!.endedAt).toBeUndefined();
+    });
   });
 });
 

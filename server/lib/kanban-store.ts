@@ -104,6 +104,18 @@ export function stampCompletion(task: { status: TaskStatus; completedAt?: number
   else if (previous !== 'done') task.completedAt = now;
 }
 
+/**
+ * A card that lands outside in-progress with its run still running would sit in its new column as
+ * live work for good, because nothing polls it there. That includes a card already stuck that way,
+ * which clears on its next move. End the run as aborted, the way abortTask does. The route stops
+ * the agent session; the store only records the end of the run.
+ */
+function abortRunOnLeave(task: KanbanTask, previous: TaskStatus, now: number): void {
+  if (task.status === previous || task.status === 'in-progress') return;
+  if (task.run?.status !== 'running') return;
+  task.run = { ...task.run, status: 'aborted', endedAt: now };
+}
+
 export interface KanbanTask {
   id: string;
   title: string;
@@ -736,6 +748,7 @@ export class KanbanStore {
         updated.columnOrder = maxOrder + 1;
       }
       stampCompletion(updated, task.status, now);
+      abortRunOnLeave(updated, task.status, now);
 
       data.tasks[idx] = updated;
       await this.writeRaw(data);
@@ -811,6 +824,7 @@ export class KanbanStore {
       const previousStatus = task.status;
       task.status = targetStatus;
       stampCompletion(task, previousStatus, now);
+      abortRunOnLeave(task, previousStatus, now);
       task.columnOrder = clampedIndex;
       task.updatedAt = now;
       task.version += 1;

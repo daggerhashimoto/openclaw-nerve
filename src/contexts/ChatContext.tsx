@@ -176,6 +176,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Bumped by every run frame on the open session and by every send: a history
   // read can report the run on screen over only if nothing ran after it went out.
   const runEpochRef = useRef(0);
+  // Bumped by every reset of the open conversation: a read sent before one holds the conversation that is gone.
+  const resetsRef = useRef(0);
   const getRunEpoch = useCallback(() => runEpochRef.current, []);
   const runOverRef = useRef<() => void>(() => {});
   const onRunOver = useCallback(() => runOverRef.current(), []);
@@ -411,6 +413,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // append shows on its own only when that read does not bring it.
   const readRunBase = useCallback(async (room: string, runId: string, run: RunState) => {
     const token = getGeneration();
+    const resets = resetsRef.current;
     // The run that sent the read, while it still waits: the room may have been left and opened again since.
     const waiting = () => room === currentSessionRef.current && runsRef.current.get(runId) === run
       && Boolean(run.unbased) && !run.finalized;
@@ -419,7 +422,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       restoreRun(room, read.run, token);
       // The read went out after the first append was sent, so the snapshot holds that append.
       const snapshot = read.run.run;
-      const joined = snapshot?.text && waiting() ? joinStreamText(snapshot.text, run.bufferRaw, run.unbased!) : null;
+      const joined = snapshot?.text && waiting() && resets === resetsRef.current ? joinStreamText(snapshot.text, run.bufferRaw, run.unbased!) : null;
       if (snapshot && joined !== null) {
         // Its frames name the run by their own id: the run ends under the snapshot's too.
         if (runId !== snapshot.runId) restoredLiveIdRef.current = runId;
@@ -912,6 +915,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         run.startedAt = Date.now();
         run.finalized = false;
         run.turnStarted = true;
+        run.startSeen = true;
+        run.unbased = undefined;
         run.status = 'started';
         run.stopReason = undefined;
         run.bufferRaw = '';
@@ -951,11 +956,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
         const delta = extractStreamDelta(cp, run.bufferRaw);
         if (delta) {
-          // A bare append with no text before it to go on: the reply began before
-          // the room opened. The thinking indicator stays up until its snapshot comes.
+          // A bare append with no text before it to go on, on a run this tab did not
+          // see start: the reply began before the room opened. The thinking indicator
+          // stays up until its snapshot comes.
           const bare = !(cp.message && typeof cp.message !== 'string') && !cp.replace;
           if (!bare) run.unbased = undefined;
-          else if (!run.bufferRaw && delta.text && !run.unbased) {
+          else if (!run.bufferRaw && delta.text && !run.unbased && !run.startSeen) {
             run.unbased = delta.text.length;
             void readRunBase(currentSessionRef.current, runId, run);
           }
@@ -1248,6 +1254,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setShowResetConfirm(false);
     try {
       await rpc('sessions.reset', { key: currentSessionRef.current });
+      resetsRef.current += 1;
       const msg = systemNotice('Session reset. Starting fresh.');
       // What was loaded belongs to the conversation that is gone, and so does every read still out for it
       // (a history load, a refresh, a recovery, a poll): none may bring it back

@@ -879,6 +879,54 @@ describe('ChatContext when coming back to a room mid-run', () => {
       },
     );
 
+    it.each([['started'], ['status']])('a run seen to start (%s) streams a first bare append at once, without a read', async (state) => {
+      const t = await setup(MAIN);
+      t.emit('chat', t.chatFrame({ state, seq: 1, ...(state === 'status' ? { phase: 'preparing_workspace' } : {}) }));
+      await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+      const reads = t.calls('chat.history').length;
+
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 2, deltaText: 'Looking' }));
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 3, deltaText: ' through' }));
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through'));
+      expect(t.calls('chat.history')).toHaveLength(reads);
+    });
+
+    it('a base read sent before a reset does not bring the old text back', async () => {
+      const t = await setup(LINUS);
+      t.runGoing();
+      t.hold.reads = true;
+      t.hold.late = true;
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await t.settle();
+      // The base read is out with the conversation as it stood before the reset.
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: 'Looking through the logs and the disk' };
+
+      await act(async () => { await t.getChat().confirmReset(); });
+      await t.releaseReads();
+
+      await waitFor(() => expect(t.getChat().stream.html).toContain('and the disk'));
+      expect(t.getChat().stream.html).not.toContain('Looking');
+    });
+
+    it('a base read still joins when a prompt is sent while it is out', async () => {
+      const t = await setup(LINUS);
+      t.runGoing();
+      t.hold.reads = true;
+      t.hold.late = true;
+      await t.goTo(MAIN);
+      await waitFor(() => expect(t.held.length).toBeGreaterThan(0));
+      t.emit('chat', t.chatFrame({ state: 'delta', seq: 9, deltaText: ' and the disk' }));
+      await t.settle();
+      t.rooms[MAIN].inFlightRun = { ...IN_FLIGHT, text: 'Looking through the logs and the disk' };
+
+      await act(async () => { await t.getChat().handleSend('Also check the cache'); });
+      await t.releaseReads();
+
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through the logs and the disk'));
+    });
+
     it('a run followed from its start streams its appends without a read', async () => {
       const t = await setup(MAIN);
       t.emit('chat', t.chatFrame({ state: 'status', seq: 1, phase: 'preparing_workspace' }));

@@ -238,10 +238,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [prevActive, setPrevActive] = useState(active);
   const [gate, setGate] = useState<Gate>(() => ({ armed: active, baseline: null, awaitSessions: false }));
   const [epoch, setEpoch] = useState(0);
-  // Read once per page session: hopping to a source and back must not reset "since you looked".
-  const [lastLook] = useState(() => readLastLook());
+  // Read when a look begins (the page load, or the tab coming back from a long absence): hopping to
+  // a source and back must not reset "since you looked".
+  const [lastLook, setLastLook] = useState(() => readLastLook());
   // When this look began, for Since you looked: being away is judged once, not as the clock runs.
-  const [lookStart] = useState(() => Date.now());
+  const [lookStart, setLookStart] = useState(() => Date.now());
   // Back from being away: the since-you-looked line will take the day slot once the board answers.
   const awayAtOpen = lastLook !== null && lookStart - lastLook > AWAY_MS;
   // The window cron run history is read for; fixed for the page session so a tick does not re-read it.
@@ -278,11 +279,21 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const hideNew = waiting || currentGate.awaitSessions;
   const baseline = currentGate.baseline;
 
-  // Last look: written when the view goes away or the page is hidden while it is open.
+  // Last look: written when the view goes away or the page is hidden while it is open. A tab kept
+  // open that comes back after more than AWAY_MS hidden starts a new look, as a page load would.
+  const newLook = useRef<() => void>(() => {});
+  const hiddenAt = useRef<number | null>(null);
   useEffect(() => {
     if (!active) return;
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') writeLastLook(Date.now());
+      if (document.visibilityState === 'hidden') {
+        hiddenAt.current = Date.now();
+        writeLastLook(hiddenAt.current);
+        return;
+      }
+      const away = hiddenAt.current === null ? 0 : Date.now() - hiddenAt.current;
+      hiddenAt.current = null;
+      if (away > AWAY_MS) newLook.current();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
@@ -776,6 +787,17 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     setRefreshSignal((n) => n + 1);
     refresh();
   };
+
+  // A new look: the last look written when the page was hidden becomes the one Since you looked
+  // reads from, away is judged afresh, and the board waits for new answers as it does on Refresh.
+  useEffect(() => {
+    newLook.current = () => {
+      setLastLook(readLastLook());
+      setLookStart(Date.now());
+      setSinceDone(false);
+      onRefresh();
+    };
+  });
 
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);

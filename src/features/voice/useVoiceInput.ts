@@ -47,6 +47,9 @@ export function invalidatePhrasesCache(): void {
 
 const WAKE_WORD_KEY = 'nerve:wakeWordEnabled';
 
+/** How long hybrid dictation waits for the server before it sends the browser's text instead. */
+const HYBRID_BACKEND_TIMEOUT_MS = 15_000;
+
 /** Get SpeechRecognition constructor with webkit prefix fallback. */
 function getSpeechRecognition(): SpeechRecognitionConstructor | undefined {
   const w = window as WindowWithSpeechRecognition;
@@ -637,10 +640,10 @@ export function useVoiceInput(
     }
   }, [resetBrowserTranscript, stopStream, setVoiceState]);
 
-  const transcribeWithBackend = useCallback(async (blob: Blob, filename = 'audio.webm') => {
+  const transcribeWithBackend = useCallback(async (blob: Blob, filename = 'audio.webm', signal?: AbortSignal) => {
     const fd = new FormData();
     fd.append('file', blob, filename);
-    const resp = await fetch('/api/transcribe', { method: 'POST', body: fd, credentials: 'include' });
+    const resp = await fetch('/api/transcribe', { method: 'POST', body: fd, credentials: 'include', signal });
     if (!resp.ok) {
       const detail = (await resp.text().catch(() => '')).trim().slice(0, 300);
       if (/empty result/i.test(detail)) {
@@ -690,14 +693,24 @@ export function useVoiceInput(
           cleaned = await transcribeWithBackend(blob, `audio.${extension}`);
         } else if (sttInputModeRef.current === 'hybrid' && browserSessionEnded) {
           // The browser missed what was said while its recognition restarted, but the
-          // recording holds every word. Keep the browser text in case the backend fails.
+          // recording holds every word. Keep the browser text in case the backend fails
+          // or does not answer in time. A closing recognition result can still arrive
+          // during the wait, so the fallback reads the browser text again afterwards.
+          // A request that is still open when the time is up is aborted, so its late
+          // answer is never used. With no browser text there is nothing to fall back to.
+          const backendRequest = new AbortController();
+          const backendTimer = setTimeout(() => {
+            if (browserTranscriptRef.current.trim()) backendRequest.abort();
+          }, HYBRID_BACKEND_TIMEOUT_MS);
           try {
-            cleaned = await transcribeWithBackend(blob, `audio.${extension}`);
+            cleaned = await transcribeWithBackend(blob, `audio.${extension}`, backendRequest.signal);
           } catch (backendErr) {
-            if (!browserTranscript) throw backendErr;
+            if (!browserTranscriptRef.current.trim()) throw backendErr;
             console.warn('[VOICE] server transcription failed, sending the browser transcript:', backendErr);
+          } finally {
+            clearTimeout(backendTimer);
           }
-          if (!cleaned) cleaned = browserTranscript;
+          if (!cleaned) cleaned = browserTranscriptRef.current.trim();
         } else {
           if (!browserTranscript) {
             browserTranscript = await waitForBrowserTranscript();

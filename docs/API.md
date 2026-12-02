@@ -1601,7 +1601,7 @@ Starts a subagent under a root session and monitors it. The server owns the life
 | `runId` | `string` | Run id of the first turn. Only present in `direct` mode |
 | `mode` | `"direct" \| "marker"` | `direct`: Nerve created the child with the gateway's `sessions.create` and sent the task with `sessions.send`. `marker`: the gateway does not support those methods, so Nerve sent a `[spawn-subagent]` message to the parent session and waited (up to 60 seconds) for the new child to appear |
 
-After the spawn the server polls the child session every 5 seconds (for about an hour). When the child finishes or fails, the server sends a completion report to the parent session. With `cleanup: "delete"` the child session and its transcript are deleted once that report was sent.
+After the spawn the server polls the child session every 5 seconds (for about an hour). When the child finishes, fails, times out or is interrupted, the server sends a completion report to the parent session straight away; a timeout or an interruption is reported as a failed run with its real reason. When the operator stops the child, no report is sent. With `cleanup: "delete"` the child session and its transcript are deleted once the report was sent, or right away after a stop.
 
 **Errors:** all bodies have the shape `{ "ok": false, "error": "..." }`.
 

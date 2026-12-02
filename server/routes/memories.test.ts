@@ -521,6 +521,116 @@ describe('memories routes', () => {
     });
   });
 
+  describe('a daily file with no ## heading', () => {
+    type Row = { type: string; text: string; date?: string };
+
+    async function dailyRows(app: Awaited<ReturnType<typeof buildApp>>): Promise<Row[]> {
+      const res = await app.request('/api/memories');
+      return ((await res.json()) as Row[]).filter((m) => m.type === 'daily');
+    }
+
+    it('lists one row for the day, titled by its # heading or else its file name', async () => {
+      await fs.writeFile(path.join(memoryDir, '2026-05-10.md'), '# Friday notes\n- Agreed the launch date\n- Moved the call\n');
+      await fs.writeFile(path.join(memoryDir, '2026-05-22-wake-word-pr.md'), '- Opened the wake word PR\n');
+      await fs.writeFile(path.join(memoryDir, '2026-05-12.md'), '# 2026-05-12\n\n## Morning\n- Standup\n');
+      const app = await buildApp();
+
+      await expect(dailyRows(app)).resolves.toEqual([
+        { type: 'daily', date: '2026-05-22-wake-word-pr', text: '2026-05-22-wake-word-pr' },
+        { type: 'daily', date: '2026-05-12', text: 'Morning' },
+        { type: 'daily', date: '2026-05-10', text: 'Friday notes' },
+      ]);
+    });
+
+    it('picks the seven days from files that have rows, not the seven newest names', async () => {
+      await fs.writeFile(path.join(memoryDir, '2026-05-31.md'), '');
+      await fs.writeFile(path.join(memoryDir, '2026-05-30.md'), '# 2026-05-30\n');
+      for (let day = 1; day <= 8; day++) {
+        const name = `2026-05-0${day}`;
+        await fs.writeFile(path.join(memoryDir, `${name}.md`), `# ${name}\n- Note ${day}\n`);
+      }
+      const app = await buildApp();
+
+      const rows = await dailyRows(app);
+
+      expect(rows.map((r) => r.date)).toEqual([
+        '2026-05-08', '2026-05-07', '2026-05-06', '2026-05-05', '2026-05-04', '2026-05-03', '2026-05-02',
+      ]);
+    });
+
+    it('opens the day, saves its body under the same heading, and refuses a stale save', async () => {
+      const dailyPath = path.join(memoryDir, '2026-05-10.md');
+      await fs.writeFile(dailyPath, '# 2026-05-10\n- Agreed the launch date\n- Moved the call\n');
+      const app = await buildApp();
+      const query = 'title=2026-05-10&date=2026-05-10';
+
+      const loaded = (await (await app.request(`/api/memories/section?${query}`)).json()) as { ok: boolean; content: string };
+      expect(loaded).toEqual({ ok: true, content: '- Agreed the launch date\n- Moved the call' });
+
+      const put = (body: Record<string, unknown>) => app.request('/api/memories/section', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: '2026-05-10', date: '2026-05-10', ...body }),
+      });
+
+      const stale = await put({ content: '- Rewritten', baseContent: '- Agreed the launch date' });
+      expect(stale.status).toBe(409);
+      await expect(fs.readFile(dailyPath, 'utf-8')).resolves.toBe('# 2026-05-10\n- Agreed the launch date\n- Moved the call\n');
+
+      const saved = await put({ content: '- Agreed the launch date\n- Moved the call to Monday', baseContent: loaded.content });
+      expect(saved.status).toBe(200);
+      await expect(fs.readFile(dailyPath, 'utf-8')).resolves.toBe('# 2026-05-10\n- Agreed the launch date\n- Moved the call to Monday\n');
+    });
+
+    it('opens and saves a day that has no heading at all', async () => {
+      const dailyPath = path.join(memoryDir, '2026-05-22-wake-word-pr.md');
+      await fs.writeFile(dailyPath, '- Opened the wake word PR\n');
+      const app = await buildApp();
+
+      const loaded = await app.request('/api/memories/section?title=2026-05-22-wake-word-pr&date=2026-05-22-wake-word-pr');
+      await expect(loaded.json()).resolves.toEqual({ ok: true, content: '- Opened the wake word PR' });
+
+      const saved = await app.request('/api/memories/section', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: '2026-05-22-wake-word-pr', date: '2026-05-22-wake-word-pr', content: '- Merged it' }),
+      });
+      expect(saved.status).toBe(200);
+      await expect(fs.readFile(dailyPath, 'utf-8')).resolves.toBe('- Merged it\n');
+    });
+
+    it('deletes the day and leaves the other days alone', async () => {
+      const dailyPath = path.join(memoryDir, '2026-05-10.md');
+      await fs.writeFile(dailyPath, '# 2026-05-10\n- Agreed the launch date\n');
+      await fs.writeFile(path.join(memoryDir, '2026-05-09.md'), '# 2026-05-09\n- Older day\n');
+      const app = await buildApp();
+
+      const res = await app.request('/api/memories', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: '2026-05-10', type: 'daily', date: '2026-05-10' }),
+      });
+
+      expect(res.status).toBe(200);
+      await expect(fs.access(dailyPath)).rejects.toThrow();
+      expect((await dailyRows(app)).map((r) => r.date)).toEqual(['2026-05-09']);
+    });
+
+    it('stops listing a day once its last ## section is deleted', async () => {
+      await fs.writeFile(path.join(memoryDir, '2026-05-12.md'), '# 2026-05-12\n\n## Morning\n- Standup\n');
+      const app = await buildApp();
+
+      const res = await app.request('/api/memories', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'Morning', type: 'daily', date: '2026-05-12' }),
+      });
+
+      expect(res.status).toBe(200);
+      await expect(dailyRows(app)).resolves.toEqual([]);
+    });
+  });
+
   describe('file watcher broadcasts', () => {
     it('includes agentId when MEMORY.md changes on disk', async () => {
       await fs.writeFile(memoryPath, '# MEMORY.md\n');

@@ -1053,7 +1053,7 @@ Error bodies on these routes are JSON `{ "ok": false, "error": "..." }`.
 
 ### `GET /api/memories`
 
-Returns parsed memory data from `MEMORY.md` (sections + bullet and numbered items) and the 7 most recent daily files (section headers only) for the selected workspace agent.
+Returns parsed memory data from `MEMORY.md` (sections + bullet and numbered items) and the 7 most recent daily files that show an entry (section headers only, or one entry for a whole day) for the selected workspace agent.
 
 **Rate limit:** General (60/min)
 
@@ -1073,7 +1073,7 @@ Returns parsed memory data from `MEMORY.md` (sections + bullet and numbered item
 ]
 ```
 
-`section` entries come from `## ` headings in `MEMORY.md`, and `item` entries from the bullet or numbered lines under them, with bold markers and backticks removed. `daily` entries are the `## ` headings of the 7 newest `*.md` files in the memory directory (newest first), with `date` taken from the file name. A missing file or directory just yields fewer entries.
+`section` entries come from `## ` headings in `MEMORY.md`, and `item` entries from the bullet or numbered lines under them, with bold markers and backticks removed. `daily` entries are the `## ` headings of the newest `*.md` files in the memory directory (newest first), with `date` taken from the file name. A file with no `## ` heading, such as notes written as bullets under a `# 2026-05-10` heading, gives one `daily` entry for the whole file, titled by its `# ` heading when that opens the file and by the file name otherwise. Files that give no entry (empty, or a `# ` heading alone) are skipped, so the entries cover up to 7 days. A missing file or directory just yields fewer entries.
 
 ### `GET /api/memories/section`
 
@@ -1085,7 +1085,7 @@ Returns the raw markdown content of a specific section.
 
 | Param | Type | Required | Description |
 |-------|------|----------|-------------|
-| `title` | `string` | Yes | Section title (exact match) |
+| `title` | `string` | Yes | Section title (exact match). For a daily file with no `## ` heading, the `text` of its `daily` entry: the notes below the file's `# ` heading are the section |
 | `date` | `string` | No | `YYYY-MM-DD` for daily files; omit for MEMORY.md. Only letters, digits, `.`, `_` and `-` are accepted |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
 
@@ -1174,7 +1174,7 @@ Send `baseContent`, the section text you loaded, to avoid overwriting lines some
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `title` | `string` | Yes | Section title (1 to 200 chars, exact match) |
+| `title` | `string` | Yes | Section title (1 to 200 chars, exact match). For a daily file with no `## ` heading, the `text` of its `daily` entry: the notes below the file's `# ` heading are replaced and the heading stays |
 | `content` | `string` | Yes | New markdown content (max 50000 chars) |
 | `baseContent` | `string` | No | The section text the caller started from, as `GET /api/memories/section` returned it (max 50000 chars). An empty string means the section was empty. When it differs from the section now, the save is refused with 409 |
 | `date` | `string` | No | `YYYY-MM-DD` for daily files; omit for MEMORY.md. Only letters, digits, `.`, `_` and `-` are accepted |
@@ -1226,8 +1226,8 @@ Deletes a memory entry from the file.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `query` | `string` | Yes | Text to find (1 to 1000 chars). For items, matched exactly against the bullet text with bold markers and backticks removed. For sections, the section title |
-| `type` | `"section" \| "item" \| "daily"` | No | What to delete. `section` and `daily` remove the heading and all its content. Default: `item` |
+| `query` | `string` | Yes | Text to find (1 to 1000 chars). For items, matched exactly against the bullet text with bold markers and backticks removed. For sections, the section title. For a daily file with no `## ` heading, the `text` of its `daily` entry |
+| `type` | `"section" \| "item" \| "daily"` | No | What to delete. `section` and `daily` remove the heading and all its content; for a daily file with no `## ` heading, `daily` removes the whole file. Default: `item` |
 | `date` | `string` | No | `YYYY-MM-DD`. Selects the daily file for `type: "daily"` and is ignored for other types. Without it, a `daily` request searches `MEMORY.md` |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
 

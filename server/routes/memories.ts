@@ -123,6 +123,23 @@ function deleteItemFromLines(lines: string[], itemText: string): string[] | null
   return filtered;
 }
 
+/**
+ * A daily file the agent wrote as notes with no `## ` heading is one entry, the whole file. Its title
+ * is the `# ` heading that opens the file, else the file name; `head` is that heading line and `body`
+ * the notes below it. Returns null for a file that has `## ` sections, or whose body is empty.
+ */
+function wholeDayEntry(lines: string[], name: string): { title: string; head: string[]; body: string[] } | null {
+  if (lines.some((line) => line.trim().startsWith('## '))) return null;
+
+  const first = lines.findIndex((line) => line.trim() !== '');
+  const hasHeading = first !== -1 && lines[first].trim().startsWith('# ');
+  const head = hasHeading ? lines.slice(0, first + 1) : [];
+  const body = lines.slice(head.length);
+  if (!body.some((line) => line.trim() !== '')) return null;
+
+  return { title: hasHeading ? lines[first].trim().slice(2).trim() : name, head, body };
+}
+
 interface DeleteOptions {
   text: string;
   type?: 'section' | 'item' | 'daily';
@@ -174,6 +191,13 @@ async function deleteMemory(
 
     const lines = content.split('\n');
     let result: string[] | null = null;
+
+    const wholeDay = type === 'daily' && date ? wholeDayEntry(lines, date) : null;
+    if (wholeDay && wholeDay.title === text) {
+      // A day with no ## sections is its file: delete the file
+      await fs.unlink(filePath);
+      return { deleted: true, file: path.basename(filePath) };
+    }
 
     if (type === 'section' || type === 'daily') {
       // Delete entire section (header + content until next section)
@@ -315,21 +339,21 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
     const files = (await fs.readdir(workspace.memoryDir))
       .filter((f) => f.endsWith('.md'))
       .sort()
-      .reverse()
-      .slice(0, 7);
+      .reverse();
+    let days = 0;
 
     for (const f of files) {
-      const dailyContent = await readText(path.join(workspace.memoryDir, f));
-      for (const line of dailyContent.split('\n')) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('## ')) {
-          memories.push({
-            type: 'daily',
-            date: f.replace('.md', ''),
-            text: trimmed.slice(3).trim(),
-          });
-        }
+      const date = f.replace('.md', '');
+      const lines = (await readText(path.join(workspace.memoryDir, f))).split('\n');
+      const wholeDay = wholeDayEntry(lines, date);
+      const titles = wholeDay
+        ? [wholeDay.title]
+        : lines.map((line) => line.trim()).filter((line) => line.startsWith('## ')).map((line) => line.slice(3).trim());
+      for (const text of titles) {
+        memories.push({ type: 'daily', date, text });
       }
+      // The seven days are the newest seven files that show a row
+      if (titles.length > 0 && ++days === 7) break;
     }
   } catch {
     // Memory dir may not exist — that's fine
@@ -373,6 +397,12 @@ app.get('/api/memories/section', rateLimitGeneral, async (c) => {
     const lines = content.split('\n');
     let sectionStart = -1;
     let sectionEnd = lines.length;
+
+    // A day with no ## sections is one entry: its body is the section
+    const wholeDay = date ? wholeDayEntry(lines, date) : null;
+    if (wholeDay && wholeDay.title === title) {
+      return c.json({ ok: true, content: wholeDay.body.join('\n').trim() });
+    }
 
     // Find the section
     for (let i = 0; i < lines.length; i++) {
@@ -543,6 +573,15 @@ app.put(
         const lines = fileContent.split('\n');
         let sectionStart = -1;
         let sectionEnd = lines.length;
+
+        // A day with no ## sections is one entry: its body is the section, under the heading that opens the file
+        const wholeDay = date ? wholeDayEntry(lines, date) : null;
+        if (wholeDay && wholeDay.title === title) {
+          if (baseContent !== undefined && baseContent !== wholeDay.body.join('\n').trim()) {
+            return { ok: false, error: 'Section changed since you opened it', status: 409 };
+          }
+          return { ok: true, newContent: cleanBlankLines([...wholeDay.head, content, '']).join('\n') };
+        }
 
         for (let i = 0; i < lines.length; i++) {
           const trimmed = lines[i].trim();

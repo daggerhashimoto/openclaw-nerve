@@ -16,6 +16,7 @@ import { applyTheme, loadStoredTheme } from '@/lib/themes'
 import { initInstallPrompt } from '@/pwa/install'
 import { registerServiceWorker } from '@/pwa/register'
 import { declareAndroidCallLifecycle } from '@/features/voice-call/androidAudioRoute'
+import { watchNativeRinging } from '@/features/calls/nativeRing'
 
 // Apply the stored theme before anything renders: the login page sits outside
 // SettingsProvider, and the first frame should already be in the operator's theme.
@@ -29,6 +30,8 @@ registerServiceWorker()
 // Inside the Android app: tell it this page reports its calls itself, so dictating
 // with the microphone doesn't start an in-call notification. See docs/ANDROID-APP.md.
 declareAndroidCallLifecycle()
+// And ask whether the app rings for calls itself, so an incoming call doesn't ring twice.
+watchNativeRinging()
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

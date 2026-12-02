@@ -103,7 +103,8 @@ A small Kotlin app with one `WebView` that loads the configured Nerve origin.
 - **Bridge.** Native code can inject a listener for the Nerve origin only
   (`WebViewCompat.addWebMessageListener`), unlike `addJavascriptInterface`,
   which is exposed to every frame. The call screen uses it to say when a call
-  is up and to switch the loudspeaker; see
+  is up and to switch the loudspeaker, and the incoming call sheet to learn
+  whether the phone rings for calls itself; see
   [Call lifecycle](#call-lifecycle-inside-the-app).
 - **Background microphone.** Android silences microphone capture for apps in
   the background (Android 9+). During a call the app runs a foreground service
@@ -209,6 +210,30 @@ buttons and cellular-call interplay. Details:
 - **Duplicates and ordering**: FCM can deliver twice or out of order. The app
   remembers recent call ids and ended ids, so a late `call` after its
   `call-ended` never rings, and a duplicate doesn't restart the ring.
+
+### Ringing while Nerve is open
+
+The app rings for a call whether or not Nerve is in front, and the page's
+incoming call sheet has its own ringtone and vibration for browsers. Inside the
+app they would play over each other, so the sheet leaves the ringing to the
+app when the phone rings for calls itself:
+
+- At boot the page posts `{ type: "native-ring-query" }` to
+  `window.NerveAndroid`. The app answers with a `nerve-android:native-ring`
+  DOM event, `{ on }`, and sends it again after each registration attempt and
+  when the app comes back to the front (the setup screen may have changed it).
+- `on` is true only while the last registration attempt ended registered and
+  the phone isn't unregistered. Native push off on the server, an older Nerve
+  without it, not signed in, Nerve unreachable at the last attempt, never
+  registered or Unregister on the setup screen all give `false`, and the sheet
+  rings with its own ringtone, as in a browser.
+- With `on` true the sheet still shows Answer and Decline. Its Silence (and
+  Escape), and a pending Answer or Decline, post
+  `{ type: "ring-silence", id }`, which stops the app's ringtone for that call;
+  the call notification stays until the call ends.
+- An older app never answers the query, so the page keeps ringing (with the
+  app's ringtone too, as before). An older page never asks and rings as
+  before; nothing else changes for it.
 
 ### Call lifecycle inside the app
 
@@ -509,7 +534,7 @@ than two minutes from arrival. Worst cases, with the default 45-second ring:
 | Unregister on the setup screen | Remembered across restarts: page loads and token rotation don't register again, and the phone ignores call pushes. If Nerve couldn't be told, the app tells it again on the next page load. Only **Register** undoes it. |
 | Nerve URL changed | The app removes its device from the old server (best effort), makes a new payload key so the old server's pushes no longer open, and registers with the new one only when the phone is not opted out; an Unregister opt-out carries over to the new server, which then gets no registration. A registration answer that arrives after the key changed (even after switching away and back) is ignored, and the stored fingerprint covers a digest of the key, so the next refresh registers the current key. |
 | Call ends while unlocking to answer | The answer link doesn't open; a short message says the call ended. |
-| Ringer silent or vibrate | Respected. |
+| Ringer silent or vibrate | Respected, also with Nerve open: the page plays no ringtone of its own while the phone rings for calls. |
 | Do Not Disturb | Silenced unless the channel may override DND. |
 | Full-screen intent denied | Heads-up call notification with Answer and Decline. |
 | Foreground service refused | Insistent notification on the fallback channel. |
@@ -530,6 +555,10 @@ real phone, check:
   earpiece versus speaker routing, the call continuing with the screen off;
 - Decline, cancel by the agent, server-side timeout, and a call answered on
   another device each stopping the ring;
+- a call while Nerve is open and in front ringing once (the phone's ringtone,
+  no web ringtone on top), Silence in the page's call sheet stopping the
+  phone's ringtone, and the sheet ringing by itself after Unregister on the
+  setup screen or on a server without native push;
 - Back at Chat with nothing open leaving the app straight away after a call
   answered while Nerve was open, after Hang up in the in-call notification,
   and after Retry on the error panel (no Nerve reload, one press); Back still

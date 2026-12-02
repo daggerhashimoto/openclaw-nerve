@@ -996,6 +996,24 @@ app.post('/api/kanban/tasks', rateLimitGeneral, async (c) => {
   }
 });
 
+/**
+ * Stop the agent behind a run the store has just ended, the same chat.abort the app's Stop sends.
+ * Best effort and not awaited: the board has already changed, and a slow or down gateway must not
+ * hold up the answer. `task` is the stored result, whose run carries the latest child session key.
+ */
+function stopAgentOfRun(task: KanbanTask): void {
+  const childSessionKey = task.run?.childSessionKey;
+  if (!childSessionKey) return;
+  void gatewayRpcCall('chat.abort', { sessionKey: childSessionKey }, 5_000).catch((err) => {
+    console.warn(`[kanban] Could not stop agent session ${childSessionKey} for task ${task.id}:`, err);
+  });
+}
+
+/** A PATCH or reorder that ended a running run by moving its card out of In Progress stops the agent too. */
+function stopAgentIfRunEnded(before: KanbanTask, after: KanbanTask): void {
+  if (before.run?.status === 'running' && after.run?.status === 'aborted') stopAgentOfRun(after);
+}
+
 // PATCH /api/kanban/tasks/:id
 app.patch('/api/kanban/tasks/:id', rateLimitGeneral, async (c) => {
   const store = getKanbanStore();
@@ -1026,7 +1044,9 @@ app.patch('/api/kanban/tasks/:id', rateLimitGeneral, async (c) => {
   ) as Record<string, unknown>;
 
   try {
+    const before = await store.getTask(id);
     const updated = await store.updateTask(id, version, cleanPatch);
+    stopAgentIfRunEnded(before, updated);
     return c.json(updated);
   } catch (err) {
     const invalidStatusResponse = handleInvalidTaskStatusError(c, err);
@@ -1082,6 +1102,7 @@ app.post('/api/kanban/tasks/:id/reorder', rateLimitGeneral, async (c) => {
   }
 
   try {
+    const before = await store.getTask(id);
     const task = await store.reorderTask(
       id,
       parsed.data.version,
@@ -1089,6 +1110,7 @@ app.post('/api/kanban/tasks/:id/reorder', rateLimitGeneral, async (c) => {
       parsed.data.targetIndex,
       'operator',
     );
+    stopAgentIfRunEnded(before, task);
     return c.json(task);
   } catch (err) {
     const invalidStatusResponse = handleInvalidTaskStatusError(c, err);
@@ -1579,16 +1601,7 @@ app.post('/api/kanban/tasks/:id/abort', rateLimitGeneral, async (c) => {
 
   try {
     const task = await store.abortTask(id, parsed.data.note, 'operator');
-
-    // Stop the agent too, the same chat.abort the app's Stop sends. Best effort and not awaited:
-    // the abort has already happened here, and a slow or down gateway must not hold up the answer.
-    const childSessionKey = task.run?.childSessionKey;
-    if (childSessionKey) {
-      void gatewayRpcCall('chat.abort', { sessionKey: childSessionKey }, 5_000).catch((err) => {
-        console.warn(`[kanban] Could not stop agent session ${childSessionKey} for aborted task ${id}:`, err);
-      });
-    }
-
+    stopAgentOfRun(task);
     return c.json(task);
   } catch (err) {
     return handleWorkflowError(c, err);

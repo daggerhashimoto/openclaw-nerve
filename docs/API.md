@@ -2993,7 +2993,8 @@ A status key is lowercase kebab-case, 1 to 64 characters (`^[a-z0-9]+(?:-[a-z0-9
 | `in-progress` (run `running`) | `todo` | The run fails, times out or cannot be launched (run `error`), or `POST .../abort` (run `aborted`) |
 | `review` | `done` | `POST /api/kanban/tasks/:id/approve` |
 | `review` | `todo` | `POST /api/kanban/tasks/:id/reject` (clears `run`, `result`, `resultAt`) |
-| any | any allowed status | `PATCH` with `status`, reorder, or an applied update proposal. No workflow checks, and the run is not touched |
+| `in-progress` (run `running`) | any other allowed status | `PATCH` with `status`, or reorder. The run ends as `aborted` (with `endedAt`) and the agent session gets a best-effort `chat.abort`, as with `POST .../abort`; the task stays in the column it was moved to |
+| any | any allowed status | `PATCH` with `status`, reorder, or an applied update proposal. No workflow checks, and apart from the row above the run is not touched: an applied update proposal leaves a running run as it was |
 
 No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every status change through these paths places the task at the end of its new column, except reorder, which places it at `targetIndex`.
 
@@ -3129,7 +3130,7 @@ Update a task. Requires the current `version` for optimistic concurrency (CAS). 
 | `version` | `number` | Yes | Current task version (integer, 1 or more) |
 | `title` | `string` | No | New title (1 to 500 chars) |
 | `description` | `string \| null` | No | New description (max 10000 chars). `null` clears |
-| `status` | `string` | No | New status. No workflow checks; the task moves to the end of the new column |
+| `status` | `string` | No | New status. No workflow checks; the task moves to the end of the new column. Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` and stops the agent session, as `POST .../abort` does (best effort, see there) |
 | `priority` | `string` | No | New priority |
 | `assignee` | `string \| null` | No | New assignee (canonicalized). `null` clears |
 | `labels` | `string[]` | No | Replaces all labels (max 50, each max 100 chars) |
@@ -3174,7 +3175,7 @@ Delete a task permanently. Works in any status and needs no `version`. It does n
 
 ### `POST /api/kanban/tasks/:id/reorder`
 
-Move a task to a position in its own column or in another column. CAS-versioned. This is a plain move: no workflow checks, and the run is not touched (moving a task to `in-progress` does not start a run).
+Move a task to a position in its own column or in another column. CAS-versioned. This is a plain move with no workflow checks (moving a task to `in-progress` does not start a run). Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` (with `endedAt`) and asks the gateway to stop the run's agent session, as `POST .../abort` does; that request is best effort and skipped when the run has no child session yet. The task stays in the column it was moved to.
 
 **Rate limit:** General (60/min)
 

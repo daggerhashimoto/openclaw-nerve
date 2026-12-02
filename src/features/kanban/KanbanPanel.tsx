@@ -108,6 +108,9 @@ export function KanbanPanel({
     onInitialProposalConsumed?.();
   }, [initialProposalId, proposals, proposalsLoading, onInitialProposalConsumed]);
 
+  /* An update proposal names its task by the title the board holds */
+  const taskTitles = useMemo(() => Object.fromEntries(tasks.map((t) => [t.id, t.title])), [tasks]);
+
   /* ── Card click → open drawer ── */
   const handleCardClick = useCallback((task: KanbanTask) => {
     setSelectedTask(task);
@@ -180,6 +183,7 @@ export function KanbanPanel({
         pendingProposalCount={pendingProposalCount}
         onApproveProposal={async (id) => { await approveProposal(id); await fetchTasks(); }}
         onRejectProposal={async (id) => { await rejectProposal(id); }}
+        taskTitles={taskTitles}
         highlightProposalId={initialProposalId}
       />
 

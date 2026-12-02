@@ -3542,7 +3542,8 @@ describe('useOpenFiles', () => {
     it('does not bring the flag back after a Keep mine that resolved while another agent was shown', async () => {
       seedTwoAgents();
       const write = createDeferred<Response>();
-      mockTwoAgentFiles(() => write.promise);
+      const disk = { content: 'main original', mtime: 11 };
+      mockTwoAgentFiles(() => write.promise, disk);
       const hook = await renderEditedDraft();
 
       act(() => {
@@ -3561,6 +3562,9 @@ describe('useOpenFiles', () => {
       await showResearch(hook);
 
       await act(async () => {
+        // The save reached the disk, so the file is read back as the save left it.
+        disk.content = 'mine';
+        disk.mtime = 99;
         write.resolve(createJsonResponse({ ok: true, mtime: 99 }));
         await Promise.resolve();
       });
@@ -3608,6 +3612,45 @@ describe('useOpenFiles', () => {
         mtime: 11,
         changedOnDisk: true,
       });
+    });
+
+    it('raises the notice when a draft is restored and its file moved on while the agent was away', async () => {
+      seedTwoAgents();
+      const disk = { content: 'main original', mtime: 11 };
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }), disk);
+      const hook = await renderEditedDraft();
+
+      await showResearch(hook);
+      disk.content = 'changed by an agent';
+      disk.mtime = 12;
+      await showMainAgain(hook);
+
+      // The draft keeps the mtime it was made from, so a save still meets the conflict.
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        path: 'draft.md',
+        content: 'mine',
+        savedContent: 'main original',
+        dirty: true,
+        mtime: 11,
+        changedOnDisk: true,
+      });
+
+      // The notice is part of the draft now: it survives another switch away and back.
+      await showResearch(hook);
+      await showMainAgain(hook);
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'mine', mtime: 11, changedOnDisk: true });
+    });
+
+    it('does not raise the notice for a restored draft whose file did not change while the agent was away', async () => {
+      seedTwoAgents();
+      mockTwoAgentFiles(() => createJsonResponse({ ok: true, mtime: 99 }));
+      const hook = await renderEditedDraft();
+
+      await showResearch(hook);
+      await showMainAgain(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'mine', dirty: true, mtime: 11 });
+      expect(hook.result.current.openFiles[0]?.changedOnDisk).toBeFalsy();
     });
 
     it('recreates a file that was deleted under unsaved edits when the operator keeps their version', async () => {

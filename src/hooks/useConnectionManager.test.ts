@@ -1,4 +1,5 @@
 /** Tests for useConnectionManager hook. */
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 
@@ -197,6 +198,18 @@ describe('useConnectionManager', () => {
       });
     }
 
+    /** The defaults answer arrives only when the returned function is called. */
+    function serveDefaultsLater() {
+      let answer: () => void = () => {};
+      globalThis.fetch = vi.fn().mockReturnValue(new Promise((resolve) => {
+        answer = () => resolve({
+          ok: true,
+          json: async () => ({ wsUrl: OFFICIAL, token: null, serverSideAuth: true }),
+        });
+      }));
+      return () => answer();
+    }
+
     /** Let the defaults fetch and the attempt it starts settle, then move the clock. */
     async function advance(ms: number) {
       await act(async () => {
@@ -319,6 +332,70 @@ describe('useConnectionManager', () => {
 
       await advance(300_000);
       expect(connectMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not start the automatic connect when the operator edits the form before the defaults arrive', async () => {
+      const answerDefaults = serveDefaultsLater();
+      connectMock.mockRejectedValue(new Error('down'));
+
+      const mod = await import('./useConnectionManager');
+      const { result } = renderHook(() => mod.useConnectionManager());
+      await advance(0);
+
+      act(() => {
+        result.current.cancelAutoConnect();
+      });
+      answerDefaults();
+      await advance(300_000);
+
+      expect(result.current.serverSideAuth).toBe(true);
+      expect(connectMock).not.toHaveBeenCalled();
+    });
+
+    it('does not start the automatic connect when the page goes away before the defaults arrive', async () => {
+      const answerDefaults = serveDefaultsLater();
+      connectMock.mockRejectedValue(new Error('down'));
+
+      const mod = await import('./useConnectionManager');
+      const { unmount } = renderHook(() => mod.useConnectionManager());
+      await advance(0);
+
+      unmount();
+      answerDefaults();
+      await advance(300_000);
+
+      expect(connectMock).not.toHaveBeenCalled();
+    });
+
+    it('does not retry an attempt that fails after the page has gone away', async () => {
+      serveDefaults();
+      let failAttempt: (e: Error) => void = () => {};
+      connectMock.mockImplementationOnce(() => new Promise<void>((_, reject) => { failAttempt = reject; }));
+
+      const mod = await import('./useConnectionManager');
+      const { unmount } = renderHook(() => mod.useConnectionManager());
+      await advance(0);
+      expect(connectMock).toHaveBeenCalledTimes(1);
+
+      unmount();
+      failAttempt(new Error('down'));
+      await advance(300_000);
+
+      expect(connectMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('still starts under StrictMode, whose effect replay is not the page going away', async () => {
+      const answerDefaults = serveDefaultsLater();
+
+      const mod = await import('./useConnectionManager');
+      renderHook(() => mod.useConnectionManager(), { wrapper: StrictMode });
+      await advance(0);
+
+      answerDefaults();
+      await advance(0);
+
+      expect(connectMock).toHaveBeenCalledTimes(1);
+      expect(connectMock).toHaveBeenCalledWith(OFFICIAL, '');
     });
 
     it('stops retrying once the operator reconnects from the status bar', async () => {

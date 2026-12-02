@@ -20,8 +20,8 @@ export interface LaterList {
   status: SourceStatus;
   /** Adds an entry the server has just accepted. */
   put: (entry: LaterEntry) => void;
-  /** Brings an item back now. */
-  bringBack: (key: string) => void;
+  /** Brings an item back now; returns when its entry woke, for the board's clock. */
+  bringBack: (key: string) => number;
   reload: () => void;
 }
 
@@ -96,13 +96,15 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
   const reload = useCallback(() => setNonce((n) => n + 1), []);
 
   const bringBack = useCallback((key: string) => {
+    const woke = Date.now();
     setEntries((prev) => {
       const entry = prev.get(key);
       if (!entry) return prev;
       // It wakes now, as the server keeps it: a woken entry still lets an old question come back.
-      return new Map(prev).set(key, { key, wake: 'time', until: Date.now(), parkedAt: entry.parkedAt });
+      return new Map(prev).set(key, { key, wake: 'time', until: woke, parkedAt: entry.parkedAt });
     });
     deleteLater(key).catch(() => reload());
+    return woke;
   }, [reload]);
 
   return { entries, status, put, bringBack, reload };

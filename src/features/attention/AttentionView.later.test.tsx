@@ -303,6 +303,18 @@ describe('Later', () => {
     expect(posts()).toEqual([{ url: '/api/attention/later?key=tasks%3At1%3Areview', method: 'DELETE', body: undefined }]);
   });
 
+  it('Bring back returns an item parked until a time at once, though the board\'s clock last ticked before the click', async () => {
+    parked = [{ key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE }];
+    setSources({ tasks: [task()] });
+    await renderView();
+    fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
+    // Twenty seconds on, the 30 s tick has not come yet.
+    vi.setSystemTime(NOW + 20_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Bring back Rotate the API keys' }));
+    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
+    expect(screen.queryByRole('button', { name: /^Later \(/ })).toBeNull();
+  });
+
   it('a parked item comes back by itself once it changes', async () => {
     parked = [{ key: 'tasks:t1:review', wake: 'change', stamp: NOW - 90 * MINUTE, parkedAt: NOW - MINUTE }];
     settledChats();

@@ -1974,9 +1974,10 @@ describe('agent questions and evidence', () => {
 
   describe('a reply to the question', () => {
     const handlers = new Set<(event: { type: 'event'; event: string; payload: unknown }) => void>();
-    const rpc = vi.fn(async (method: string, params: Record<string, unknown>) => (
+    const started = async (method: string, params: Record<string, unknown>) => (
       method === 'chat.send' ? { runId: params.idempotencyKey, status: 'started' } : {}
-    ));
+    );
+    const rpc = vi.fn(started);
     const subscribe = (handler: (event: { type: 'event'; event: string; payload: unknown }) => void) => {
       handlers.add(handler);
       return () => { handlers.delete(handler); };
@@ -1988,7 +1989,8 @@ describe('agent questions and evidence', () => {
 
     beforeEach(() => {
       handlers.clear();
-      rpc.mockClear();
+      rpc.mockReset();
+      rpc.mockImplementation(started);
       gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe } as never);
     });
 
@@ -2066,6 +2068,27 @@ describe('agent questions and evidence', () => {
         expect(screen.queryByText(QUESTION)).toBeNull();
       });
     }
+
+    it('a reply that could not be sent leaves the question waiting on the plate, with the error under it', async () => {
+      rpc.mockImplementation(async (method, params) => {
+        if (method === 'chat.send') throw new Error('gateway closed');
+        return started(method, params);
+      });
+      sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+      summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked(QUESTION) }));
+      setSources();
+      renderView();
+      let start = screen.getByRole('region', { name: 'Start here' });
+      fireEvent.click(within(start).getByRole('button', { name: 'Reply' }));
+      const field = within(start).getByRole('textbox', { name: /Reply to Kim/ });
+      fireEvent.change(field, { target: { value: 'Yes, post them.' } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      await waitFor(() => expect(screen.getByText(/gateway closed/)).toBeInTheDocument());
+      start = screen.getByRole('region', { name: 'Start here' });
+      expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent(QUESTION);
+      expect(within(start).getByRole('button', { name: 'Reply' }).className).toContain('bg-primary');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+    });
 
     it('gives way to the agent\'s next question, which waits on the operator with the reply under it', async () => {
       const { runId, chats, rerenderWith } = await replyFromPlate(false);

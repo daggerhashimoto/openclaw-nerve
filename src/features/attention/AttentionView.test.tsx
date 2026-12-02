@@ -2014,33 +2014,55 @@ describe('agent questions and evidence', () => {
       return { ...view, runId, chats };
     }
 
+    /** The answered question's row: the agent's ordinary pane and an outline Reply, never the warm look of what waits. */
+    function expectAnsweredRow() {
+      const row = itemOf('Kim');
+      expect(within(row).getByTestId('attention-row-text')).toHaveTextContent(QUESTION);
+      expect(row.querySelector('.pane')).toHaveAttribute('data-state', 'off');
+      expect(row.querySelector('.pane[data-state="operator"]')).toBeNull();
+      const replyButton = within(row).getByRole('button', { name: 'Reply' });
+      expect(replyButton.className).toContain('border-input');
+      expect(replyButton.className).not.toContain('bg-primary');
+      return row;
+    }
+
     for (const compact of [false, true]) {
-      it(`keeps the question in place with its reply while the agent answers, not counted as waiting (${compact ? 'phone' : 'desk'})`, async () => {
+      it(`keeps the answered question in sight with its reply, as a row that no longer waits (${compact ? 'phone' : 'desk'})`, async () => {
         const { runId, chats, rerenderWith } = await replyFromPlate(compact);
+        // Answered, it gives up the plate at once: nothing else waits, so the plate is gone.
+        expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+        expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
 
         // The chat works on the answer, and its summary now ends on the operator's words.
         chats(true, NOW);
         summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Asked about the notes.', lastSpeaker: 'operator', lastAt: NOW, judged: true } }));
         rerenderWith({});
-        let start = screen.getByRole('region', { name: 'Start here' });
-        expect(within(start).getByRole('heading', { level: 3 })).toHaveTextContent(QUESTION);
-        expect(within(start).getByTestId('inline-reply')).toBeInTheDocument();
+        expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
         expect(screen.getByRole('heading', { level: 1 }).textContent).not.toMatch(/waiting on you/);
+        expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
 
         emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'delta', seq: 1, deltaText: 'Posting them now.' });
         emit({ sessionKey: KIM_TELEGRAM.key, runId, state: 'final', seq: 2, message: 'Posted them to the channel.' });
-        // Done: the agent spoke last and asks nothing more. The answer stays readable on the board.
+        // Done: the agent spoke last and asks nothing more. The board is all clear, Send takes the
+        // warm fill back, and the answer stays readable under its question.
         chats(false, NOW);
         summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Posted the notes.', lastSpeaker: 'agent', lastAt: NOW, judged: true } }));
         rerenderWith({});
-        start = screen.getByRole('region', { name: 'Start here' });
-        expect(within(within(start).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
+        const clear = screen.getByRole('region', { name: 'Nothing needs you' });
+        const row = expectAnsweredRow();
+        expect(clear).toContainElement(row);
+        expect(within(within(row).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
         expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
         expect(screen.getByTestId('attention-facade')).toHaveAttribute('data-lights-out', 'true');
+        expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');
+        expect(screen.getAllByRole('button').filter((button) => button.className.includes('bg-primary'))).toEqual([screen.getByRole('button', { name: 'Send' })]);
+
+        // Reply stays usable for a follow-up.
+        fireEvent.click(within(row).getByRole('button', { name: 'Reply' }));
+        expect(within(itemOf('Kim')).getByRole('textbox', { name: /Reply to Kim/ })).toBeInTheDocument();
 
         // Dismissed, the question has had its answer and leaves.
-        fireEvent.click(within(start).getByRole('button', { name: 'Dismiss' }));
-        expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+        fireEvent.click(within(itemOf('Kim')).getByRole('button', { name: 'Dismiss' }));
         expect(screen.queryByText(QUESTION)).toBeNull();
       });
     }
@@ -2086,7 +2108,9 @@ describe('agent questions and evidence', () => {
       summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Asked about the notes.', lastSpeaker: 'operator', lastAt: NOW, judged: true } }));
       rerenderWith({});
       expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
-      expect(within(itemOf('Kim')).getByTestId('inline-reply')).toBeInTheDocument();
+      expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
+      // The review keeps the plate, the one warm control.
+      expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('Fix the flaky retry test');
       expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
       expect(screen.getByTestId('attention-decide-count')).toHaveTextContent('1');
 
@@ -2098,6 +2122,8 @@ describe('agent questions and evidence', () => {
       expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
       expect(within(itemOf('Kim')).getByTestId('attention-row-text')).toHaveTextContent(NEXT);
       expect(within(itemOf('Kim')).getByTestId('inline-reply')).toBeInTheDocument();
+      // The new question waits, so it looks it.
+      expect(itemOf('Kim').querySelector('.pane')).toHaveAttribute('data-state', 'operator');
       expect(screen.queryByText(QUESTION)).toBeNull();
 
       // Answered in the chat itself: neither question is left, and the first does not come back.

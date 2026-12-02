@@ -542,7 +542,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const finishedItems = visible(finished.items);
   const actionable = (items: AttentionItem[]) => items.filter((item) => !pendingOf(item));
   const [preferPlate, setPreferPlate] = useState<string | null>(null);
-  const plateKey = usePlateKey(actionable(decide).map((item) => item.key), decideEpoch, preferPlate);
+  // A question the operator has answered no longer waits, so it never takes the plate.
+  const plateKey = usePlateKey(actionable(decide).filter((item) => !board.answered.has(item.key)).map((item) => item.key), decideEpoch, preferPlate);
 
   const agents = board.agents;
   const working = board.counts.working;
@@ -819,12 +820,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
-  // A question being answered is not waiting, but it stays in sight with its reply.
-  const allClear = brief.allClear && decide.length === 0 && !waiting && connected;
+  const allClear = brief.allClear && !waiting && connected;
   const disconnectedSince = connected ? null : link.lostAt;
 
-  const plate = allClear ? undefined : decide.find((item) => item.key === plateKey);
+  const plate = allClear ? undefined : decide.find((item) => item.key === plateKey && !board.answered.has(item.key));
   const rows = decide.filter((item) => item !== plate);
+  const answeredRows = decide.filter((item) => board.answered.has(item.key));
   const seenFailing = failingItems(brief.seen.blocked);
 
   // Mark seen is immediate; focus goes on to the next item as with an action.
@@ -1096,9 +1097,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         summary={expanded.has(item.key) ? summaryOf(item) : undefined}
         summaryAwaited={expanded.has(item.key) && summaryAwaitedOf(item)}
         history={options.history}
+        answered={board.answered.has(item.key)}
         nav={options.nav}
-        later={options.later ? laterFor(item) : undefined}
-        swipe={options.swipe ? swipeFor(item) : undefined}
+        later={options.later && !board.answered.has(item.key) ? laterFor(item) : undefined}
+        swipe={options.swipe && !board.answered.has(item.key) ? swipeFor(item) : undefined}
       />
     );
   };
@@ -1257,6 +1259,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       </p>
       {/* Failures marked seen stay visible as a collapsed count; they are not gone. */}
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
+      {/* A question the operator answered stays in sight with the agent's reply until it is dismissed. */}
+      {answeredRows.length > 0 && renderRows(answeredRows, undefined, { nav: true })}
       {/* Parked items are not gone either: they wait in Later. */}
       {laterGroup}
     </section>

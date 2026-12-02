@@ -123,6 +123,11 @@ export interface AttentionRowProps {
   summaryAwaited?: boolean;
   /** Finished history: the pane stays dark and the hue sits on the name. */
   history?: boolean;
+  /**
+   * An agent's question the operator has answered from the board: it no longer waits, so its pane
+   * is the agent's ordinary one, while Reply stays its outline main action for a follow-up.
+   */
+  answered?: boolean;
   /** The row takes part in the board's keyboard triage (Failing and Waiting on you). */
   nav?: boolean;
   /** Later, on Waiting and Failing rows: muted text after the main action (in the open row on phones). */
@@ -154,11 +159,12 @@ export function AttentionRow({
   summary,
   summaryAwaited = false,
   history = false,
+  answered = false,
   nav = false,
   later,
   swipe,
 }: AttentionRowProps) {
-  const pane = paneFor(item.kind);
+  const pane = answered ? { state: 'off' as const, label: 'Answered' } : paneFor(item.kind);
   const state = useItemActions(item, actions);
   const primary = state.actions.primary;
   const confirmingStop = primary === 'stop' && state.confirming;

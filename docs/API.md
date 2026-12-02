@@ -3347,7 +3347,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 
 ### `POST /api/kanban/tasks/:id/abort`
 
-Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run but sends nothing to the gateway, so the agent session itself is not stopped.
+Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet, and a failed or slow gateway does not change the response.
 
 **Rate limit:** General (60/min)
 

@@ -438,7 +438,7 @@ curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/reject" \
 
 ### POST /api/kanban/tasks/:id/abort
 
-Abort a running task: `in-progress` to `todo`, run marked `aborted`. Nerve stops tracking the run but sends nothing to the gateway, so the agent session itself is not stopped.
+Abort a running task: `in-progress` to `todo`, run marked `aborted`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet, and a failed or slow gateway does not change the response.
 
 **Path params:** `id`: task ID
 
@@ -688,7 +688,7 @@ curl -X PUT "$NERVE_URL/api/kanban/config" \
 | `todo`, `backlog` | `in-progress` | `/execute` | Launches the agent |
 | `in-progress` | `review` | Run finishes (automatic, or `/complete` without `error`) | `result` stored |
 | `in-progress` | `todo` | Run fails, times out or cannot launch | `run.status: "error"` |
-| `in-progress` | `todo` | `/abort` | `run.status: "aborted"`; the gateway session is not stopped |
+| `in-progress` | `todo` | `/abort` | `run.status: "aborted"`; the agent session gets a best-effort `chat.abort` |
 | `review` | `done` | `/approve` | |
 | `review` | `todo` | `/reject` | Clears run and result |
 | any | any allowed status | PATCH `status`, `/reorder`, applied update proposal | No workflow checks; the run is not touched |

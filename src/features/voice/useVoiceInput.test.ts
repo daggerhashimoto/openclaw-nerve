@@ -944,6 +944,179 @@ describe('useVoiceInput', () => {
       expect(result.current.error).toBeNull();
       warnSpy.mockRestore();
     });
+
+    // Holds /api/transcribe open until the test settles it. Like a real fetch, the
+    // request rejects when its signal is aborted.
+    function holdTranscribeRequest() {
+      const original = (globalThis.fetch as Mock).getMockImplementation();
+      const held: {
+        signal?: AbortSignal;
+        respond: (response: unknown) => void;
+        fail: (error: Error) => void;
+      } = { respond: () => {}, fail: () => {} };
+      (globalThis.fetch as Mock).mockImplementation((input: string, init?: RequestInit) => {
+        if (input !== '/api/transcribe') return original?.(input, init);
+        held.signal = init?.signal ?? undefined;
+        return new Promise((resolve, reject) => {
+          held.respond = resolve;
+          held.fail = reject;
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+        });
+      });
+      return held;
+    }
+
+    async function recordWithRestartedRecognition(
+      result: { current: ReturnType<typeof useVoiceInput> },
+      firstPart: string | null,
+    ) {
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      if (firstPart) {
+        act(() => {
+          mockRecognition?.simulateResult(firstPart);
+        });
+      }
+      await endRecognitionUnexpectedly();
+    }
+
+    it('sends the browser transcript when the server does not answer in time, and can record again', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const held = holdTranscribeRequest();
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await recordWithRestartedRecognition(result, 'first part');
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(14_000);
+      });
+
+      // Still waiting for the server, nothing sent yet.
+      expect(result.current.voiceState).toBe('transcribing');
+      expect(held.signal?.aborted).toBe(false);
+      expect(onTranscription).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_500);
+      });
+
+      expect(held.signal?.aborted).toBe(true);
+      expect(onTranscription).toHaveBeenCalledTimes(1);
+      expect(onTranscription).toHaveBeenCalledWith('first part second part');
+      expect(result.current.error).toBeNull();
+      expect(result.current.voiceState).toBe('idle');
+
+      // The hook accepts another recording.
+      await act(async () => {
+        result.current.startRecording();
+        await vi.runAllTimersAsync();
+      });
+      expect(result.current.voiceState).toBe('recording');
+      warnSpy.mockRestore();
+    });
+
+    it('keeps the server answer when it arrives before the time limit', async () => {
+      const held = holdTranscribeRequest();
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await recordWithRestartedRecognition(result, 'first part');
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      await act(async () => {
+        held.respond({ ok: true, json: () => Promise.resolve({ text: 'full server text' }) });
+        await vi.runAllTimersAsync();
+      });
+
+      expect(onTranscription).toHaveBeenCalledTimes(1);
+      expect(onTranscription).toHaveBeenCalledWith('full server text');
+      expect(held.signal?.aborted).toBe(false);
+    });
+
+    it('sends text the browser delivers while the server request is running when the server fails', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const held = holdTranscribeRequest();
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      // The recognizer heard nothing before it restarted.
+      await recordWithRestartedRecognition(result, null);
+      act(() => {
+        result.current.stopAndTranscribe();
+      });
+      // The closing result arrives while the request is out.
+      act(() => {
+        mockRecognition?.simulateResult('closing words');
+      });
+      await act(async () => {
+        held.respond({
+          ok: false,
+          status: 500,
+          text: () => Promise.resolve('Server error'),
+        });
+        await vi.runAllTimersAsync();
+      });
+
+      expect(onTranscription).toHaveBeenCalledWith('closing words');
+      expect(result.current.error).toBeNull();
+      warnSpy.mockRestore();
+    });
+
+    it('bounds the wait when the first browser text arrives while the server request is running', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const held = holdTranscribeRequest();
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await recordWithRestartedRecognition(result, null);
+      act(() => {
+        result.current.stopAndTranscribe();
+      });
+      act(() => {
+        mockRecognition?.simulateResult('closing words');
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_500);
+      });
+
+      expect(held.signal?.aborted).toBe(true);
+      expect(onTranscription).toHaveBeenCalledWith('closing words');
+      expect(result.current.voiceState).toBe('idle');
+      warnSpy.mockRestore();
+    });
+
+    it('sends the latest browser text when the server returns nothing', async () => {
+      const held = holdTranscribeRequest();
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await recordWithRestartedRecognition(result, 'first part');
+      act(() => {
+        mockRecognition?.simulateResult('second part');
+        result.current.stopAndTranscribe();
+      });
+      act(() => {
+        mockRecognition?.simulateResult('second part and the closing words');
+      });
+      await act(async () => {
+        held.respond({ ok: true, json: () => Promise.resolve({ text: '' }) });
+        await vi.runAllTimersAsync();
+      });
+
+      expect(onTranscription).toHaveBeenCalledTimes(1);
+      expect(onTranscription).toHaveBeenCalledWith('first part second part and the closing words');
+    });
   });
 
   describe('Mobile error handling', () => {

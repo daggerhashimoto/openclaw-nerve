@@ -96,7 +96,7 @@ Nerve speaks: "The weather in Istanbul is 22 degrees and sunny."
 - Only the first `[tts:...]` marker is spoken. All markers are stripped from the display.
 - Long spoken text is supported; Nerve chunks it before making TTS requests.
 - Never send only a TTS marker. The response must be readable as text too.
-- Nerve asks for a marker only after a voice message, but a marker in any live reply is spoken. Playback needs the "Sound effects" setting turned on (Settings, Audio). Loading history strips markers and never plays them.
+- Nerve asks for a marker only after a voice message, but a marker in any live reply is spoken. Playback needs the "Sounds and spoken replies" setting turned on (Settings, Audio). Loading history strips markers and never plays them.
 
 ### Implementation
 

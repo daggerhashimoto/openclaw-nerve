@@ -381,6 +381,23 @@ describe('InputBar with a Gateway that takes files', () => {
       await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
       expect(input.value).toBe('');
     });
+
+    it('clears only the files the message carried, not one attached while it was going out', async () => {
+      let accept: (result: SendResult) => void = () => {};
+      const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { accept = resolve; }));
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      pick(fileOf('notes.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('notes.pdf')).toBeInTheDocument());
+      await act(async () => { accept({ ok: true }); });
+
+      await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
+      expect(screen.getByText('notes.pdf')).toBeInTheDocument();
+    });
   });
 
   describe('the Gateway\'s limits', () => {
@@ -544,6 +561,42 @@ describe('InputBar with a Gateway that takes files', () => {
       await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
       expect(input.value).toBe('');
       expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument();
+    });
+
+    it('leaves a file attached in the other room alone when the first room\'s refusal arrives', async () => {
+      let refuse: (result: SendResult) => void = () => {};
+      const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
+      const { rerender } = render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('report.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      roomMock.value = 'agent:other:main';
+      rerender(<InputBar onSend={onSend} isGenerating />);
+      pick(fileOf('notes.pdf', 'application/pdf', 100));
+      await waitFor(() => expect(screen.getByText('notes.pdf')).toBeInTheDocument());
+      await act(async () => { refuse({ ok: false, error: 'Not connected' }); });
+
+      await waitFor(() => expect(screen.queryByText('report.pdf')).not.toBeInTheDocument());
+      expect(screen.getByText('notes.pdf')).toBeInTheDocument();
+    });
+
+    it('keeps what the operator typed while the send was out, after the message that came back', async () => {
+      let refuse: (result: SendResult) => void = () => {};
+      const onSend = vi.fn().mockReturnValue(new Promise<SendResult>((resolve) => { refuse = resolve; }));
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'the first message' } });
+      fireEvent.click(screen.getByLabelText('Send message'));
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+
+      fireEvent.input(input, { target: { value: 'a second thought' } });
+      await act(async () => { refuse({ ok: false, error: 'Not connected' }); });
+
+      await waitFor(() => expect(input.value).toBe('the first message\n\na second thought'));
+      expect(input.selectionStart).toBe(input.value.length);
+      expect(input.selectionEnd).toBe(input.value.length);
     });
   });
 

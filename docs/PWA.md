@@ -170,9 +170,11 @@ refuses to send without clearing the draft or its attachments. There is no offli
 queue: a message is either accepted by the Gateway or marked **Not sent** (with a
 `Send error:` line giving the reason). A send the Gateway refuses, for example while its
 socket is reconnecting although the browser is online, puts the text back in the composer
-and keeps the attached files and screenshots, and says why, so the message can
-be sent again as it was. If the operator has opened another room by then, the composer is
-not given the first room's text. Once the browser is online again the gateway's
+(above anything typed since) and keeps the attached files and screenshots, and says why,
+so the message can be sent again as it was. If the operator has opened another room by
+then, the composer is not given the first room's text. A send, whether accepted or
+refused, only ever removes the files it carried, never one attached after it started.
+Once the browser is online again the gateway's
 existing reconnecting banner carries the reconnect state.
 
 ### Entry links

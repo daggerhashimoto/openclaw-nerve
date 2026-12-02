@@ -427,7 +427,9 @@ app.post(
       const workspace = resolveWorkspaceOrResponse(c, body.agentId ?? c.req.query('agentId'));
       if (workspace instanceof Response) return workspace;
 
-      const trimmedText = body.text.trim();
+      // A memory is one bullet. Line breaks would leave the lines after the first outside it: the list
+      // would not show them and Delete would not remove them, so fold the text onto one line.
+      const trimmedText = body.text.split(/[\r\n]+/).map((line) => line.trim()).filter(Boolean).join(' ');
       const safeSection = (body.section ?? '').replace(/[\r\n]/g, ' ').trim();
       const section = safeSection || 'General';
 
@@ -501,11 +503,15 @@ app.post(
 /**
  * PUT /api/memories/section — Update a section's content
  *
- * Body: { title: string, content: string, date?: string }
+ * Body: { title: string, content: string, baseContent?: string, date?: string }
+ *
+ * `baseContent` is the section text the editor was opened on (what GET returned). When it is
+ * sent and the section no longer reads that way, nothing is written and the answer is 409.
  */
 const updateSectionSchema = z.object({
   title: z.string().min(1, 'Title is required').max(200, 'Title too long'),
   content: z.string().max(50000, 'Content too long'),
+  baseContent: z.string().max(50000, 'Content too long').optional(),
   date: z.string().max(100).optional(),
   agentId: z.string().max(200).optional(),
 });
@@ -521,7 +527,7 @@ app.put(
   }),
   async (c) => {
     try {
-      const { title, content, date, agentId } = c.req.valid('json');
+      const { title, content, baseContent, date, agentId } = c.req.valid('json');
 
       // Validate filename to prevent path traversal
       if (date && (!SAFE_FILENAME.test(date) || date.includes('..'))) {
@@ -533,7 +539,7 @@ app.put(
       const filePath = getMemoryFilePath(workspace, date);
 
       /** Replace a section's content in a markdown string. */
-      function replaceSectionContent(fileContent: string): { ok: true; newContent: string } | { ok: false; error: string; status: 404 } {
+      function replaceSectionContent(fileContent: string): { ok: true; newContent: string } | { ok: false; error: string; status: 404 | 409 } {
         const lines = fileContent.split('\n');
         let sectionStart = -1;
         let sectionEnd = lines.length;
@@ -556,6 +562,13 @@ app.put(
           return { ok: false, error: 'Section not found', status: 404 };
         }
 
+        // The section may have changed since the editor loaded it (an agent appended bullets, or a
+        // draft saved days ago came back). Compare as GET reads it, and leave the file alone on a mismatch.
+        const currentContent = lines.slice(sectionStart + 1, sectionEnd).join('\n').trim();
+        if (baseContent !== undefined && baseContent !== currentContent) {
+          return { ok: false, error: 'Section changed since you opened it', status: 409 };
+        }
+
         const newLines = [
           ...lines.slice(0, sectionStart + 1),
           content,
@@ -568,7 +581,7 @@ app.put(
 
       // Try local first
       const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
-      let result: { ok: true } | { ok: false; error: string; status: 404 };
+      let result: { ok: true } | { ok: false; error: string; status: 404 | 409 };
 
       if (isLocal || date) {
         // Daily files are always local-only; MEMORY.md tries local first

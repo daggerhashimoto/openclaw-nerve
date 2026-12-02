@@ -249,6 +249,48 @@ describe('memories routes', () => {
       expect(content).toContain('- Existing fact');
       expect(content).toContain('- Another fact');
     });
+
+    it('folds a memory typed on several lines into one bullet the list shows and delete removes', async () => {
+      await fs.writeFile(memoryPath, `# MEMORY.md
+
+## Facts
+- Existing fact
+`);
+      const app = await buildApp();
+      const res = await app.request('/api/memories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: 'Deploys go out on Friday\r\n  after the freeze  \n\n- never before noon',
+          section: 'Facts',
+        }),
+      });
+      expect(res.status).toBe(200);
+
+      const folded = 'Deploys go out on Friday after the freeze - never before noon';
+      await expect(fs.readFile(memoryPath, 'utf-8')).resolves.toBe(`# MEMORY.md
+
+## Facts
+- Existing fact
+- ${folded}
+`);
+
+      const listRes = await app.request('/api/memories');
+      const list = (await listRes.json()) as Array<{ type: string; text: string }>;
+      expect(list.filter((m) => m.type === 'item').map((m) => m.text)).toEqual(['Existing fact', folded]);
+
+      const delRes = await app.request('/api/memories', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: folded, type: 'item' }),
+      });
+      expect(delRes.status).toBe(200);
+      await expect(fs.readFile(memoryPath, 'utf-8')).resolves.toBe(`# MEMORY.md
+
+## Facts
+- Existing fact
+`);
+    });
   });
 
   describe('DELETE /api/memories', () => {
@@ -385,6 +427,97 @@ describe('memories routes', () => {
         body: JSON.stringify({ title: 'Missing', content: 'stuff' }),
       });
       expect(res.status).toBe(404);
+    });
+
+    async function putSection(app: Awaited<ReturnType<typeof buildApp>>, body: Record<string, unknown>) {
+      return app.request('/api/memories/section', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
+
+    it('saves when baseContent is the section as the editor loaded it', async () => {
+      await fs.writeFile(memoryPath, `# MEMORY.md
+
+## Editable
+- Old content
+
+## Other
+- Keep me
+`);
+      const app = await buildApp();
+      const loaded = (await (await app.request('/api/memories/section?title=Editable')).json()) as { content: string };
+
+      const res = await putSection(app, { title: 'Editable', content: '- New content', baseContent: loaded.content });
+
+      expect(res.status).toBe(200);
+      const content = await fs.readFile(memoryPath, 'utf-8');
+      expect(content).toContain('- New content');
+      expect(content).not.toContain('Old content');
+      expect(content).toContain('- Keep me');
+    });
+
+    it('answers 409 and keeps the file when the section changed since the editor opened', async () => {
+      const onDisk = `# MEMORY.md
+
+## Editable
+- Old content
+- Added by the agent
+`;
+      await fs.writeFile(memoryPath, onDisk);
+      const app = await buildApp();
+
+      const res = await putSection(app, {
+        title: 'Editable',
+        content: '- Old content, fixed',
+        baseContent: '- Old content',
+      });
+
+      expect(res.status).toBe(409);
+      await expect(res.json()).resolves.toEqual({ ok: false, error: 'Section changed since you opened it' });
+      await expect(fs.readFile(memoryPath, 'utf-8')).resolves.toBe(onDisk);
+      expect(broadcastMock).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when an empty section gained bullets since the editor opened', async () => {
+      const onDisk = `# MEMORY.md
+
+## Editable
+- First bullet from the agent
+`;
+      await fs.writeFile(memoryPath, onDisk);
+      const app = await buildApp();
+
+      const res = await putSection(app, { title: 'Editable', content: '- Typed by the operator', baseContent: '' });
+
+      expect(res.status).toBe(409);
+      await expect(fs.readFile(memoryPath, 'utf-8')).resolves.toBe(onDisk);
+    });
+
+    it('checks a daily section against its own file', async () => {
+      const dailyPath = path.join(memoryDir, '2026-02-26.md');
+      const onDisk = '## Morning\n- Standup\n- Added by the agent\n';
+      await fs.writeFile(dailyPath, onDisk);
+      const app = await buildApp();
+
+      const stale = await putSection(app, {
+        title: 'Morning',
+        content: '- Standup moved',
+        baseContent: '- Standup',
+        date: '2026-02-26',
+      });
+      expect(stale.status).toBe(409);
+      await expect(fs.readFile(dailyPath, 'utf-8')).resolves.toBe(onDisk);
+
+      const current = await putSection(app, {
+        title: 'Morning',
+        content: '- Standup moved\n- Added by the agent',
+        baseContent: '- Standup\n- Added by the agent',
+        date: '2026-02-26',
+      });
+      expect(current.status).toBe(200);
+      await expect(fs.readFile(dailyPath, 'utf-8')).resolves.toContain('- Standup moved');
     });
   });
 

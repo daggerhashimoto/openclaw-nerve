@@ -1130,7 +1130,7 @@ Creates a new memory entry. Writes a bullet point to `MEMORY.md` under the speci
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `text` | `string` | Yes | Memory text (1 to 10000 chars, non-blank). Stored trimmed |
+| `text` | `string` | Yes | Memory text (1 to 10000 chars, non-blank). Stored trimmed, on one line: each line break (with the spaces around it) becomes a single space, so one memory is always one bullet |
 | `section` | `string` | No | Section heading (max 200 chars). Line breaks become spaces. Defaults to "General" when omitted or blank. Matched case-insensitively against existing headings |
 | `category` | `"preference" \| "fact" \| "decision" \| "entity" \| "other"` | No | Category for the vector store (default: `other`) |
 | `importance` | `number` | No | 0 to 1 importance score for the vector store (default: 0.7) |
@@ -1157,6 +1157,8 @@ The file write is what counts: if the gateway `memory_store` call fails, the err
 
 Replaces the content of an existing section. The `## <title>` heading is kept and everything up to the next `## ` heading is replaced.
 
+Send `baseContent`, the section text you loaded, to avoid overwriting lines someone else added in the meantime: the section is compared with it just before the write, and when it no longer matches, nothing is written and the answer is 409. Without `baseContent` the section is replaced unconditionally.
+
 **Rate limit:** General (60/min)
 
 **Request body:**
@@ -1165,6 +1167,7 @@ Replaces the content of an existing section. The `## <title>` heading is kept an
 {
   "title": "Preferences",
   "content": "- Prefers dark mode\n- Likes TypeScript",
+  "baseContent": "- Prefers dark mode",
   "date": "2025-02-15"
 }
 ```
@@ -1173,6 +1176,7 @@ Replaces the content of an existing section. The `## <title>` heading is kept an
 |-------|------|----------|-------------|
 | `title` | `string` | Yes | Section title (1 to 200 chars, exact match) |
 | `content` | `string` | Yes | New markdown content (max 50000 chars) |
+| `baseContent` | `string` | No | The section text the caller started from, as `GET /api/memories/section` returned it (max 50000 chars). An empty string means the section was empty. When it differs from the section now, the save is refused with 409 |
 | `date` | `string` | No | `YYYY-MM-DD` for daily files; omit for MEMORY.md. Only letters, digits, `.`, `_` and `-` are accepted |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
 
@@ -1192,6 +1196,7 @@ Replaces the content of an existing section. The `## <title>` heading is kept an
 | 400 | `Invalid filename` | Invalid `date` |
 | 400 | `Invalid agentId` | Invalid `agentId` |
 | 404 | `File not found` or `Section not found` | Missing file or section |
+| 409 | `Section changed since you opened it` | `baseContent` no longer matches the section. The file is left as it is |
 | 500 | `Failed to update memory section` | Write failed |
 
 A request body that is not valid JSON returns 500 with `{ "error": "Internal server error" }`.

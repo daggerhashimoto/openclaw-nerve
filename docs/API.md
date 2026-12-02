@@ -1292,6 +1292,7 @@ Appends an entry to the agent log.
 | `ts` | `number` | Epoch ms timestamp. Defaults to the server time when omitted |
 | `type`, `message`, `level`, `icon`, `text` | `string` | Free-form entry fields |
 | `data` | `object` | Free-form payload |
+| `key` | `string` | Names the event behind the entry (kind, session, and run, approval or tool call id). Nerve sends it from every open tab, so a POST whose `key` is already in the log is accepted but not stored again. Entries without a `key` are always stored |
 
 All fields are optional. Unknown fields are dropped. The log is capped at 200 entries (oldest trimmed on write).
 

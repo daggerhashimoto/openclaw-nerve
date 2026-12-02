@@ -384,7 +384,7 @@ The browser reads these flags from `GET /api/upload-config`. Boolean flags accep
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `NERVE_UPLOAD_INLINE_ENABLED` | `true` | Allow attaching files from the browser (paperclip, drag and drop, pasted files). `false` turns browser uploads off entirely, whatever the Gateway allows. |
-| `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | `false` | Allow attaching existing workspace files by path, and the file browser's add-to-chat action. Also widens the picker to all file types on a Gateway without attachment limits. |
+| `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | `false` | Allow attaching existing workspace files with the file browser's "Add to chat" action. With browser uploads off, that is the only way to attach a file. Also widens the picker to all file types on a Gateway without attachment limits. |
 | `NERVE_UPLOAD_TWO_MODE_ENABLED` | `false` | Only for a Gateway without attachment limits: widens the file picker from images to all file types. A current Gateway needs no flag, since its picker always offers every type. |
 | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | `4` | Only for a Gateway without attachment limits: size cap for non-image browser uploads, in MB. A current Gateway's limits replace it. Images are not capped by this. |
 | `NERVE_UPLOAD_STAGING_TEMP_DIR` | `<workspace>/.temp/nerve-uploads` | Where browser uploads that go as file references (images, and every file with an older Gateway) are saved, in dated subfolders. Must be inside the main workspace root, or uploads fail. `~` is expanded. |

@@ -2710,7 +2710,7 @@ Returns the attachment policy: which upload modes are on and the limits for inli
 |-------|------|---------|----------------------|---------|
 | `twoModeEnabled` | `boolean` | `false` | `NERVE_UPLOAD_TWO_MODE_ENABLED` | Lets the file picker accept any file type instead of images only |
 | `inlineEnabled` | `boolean` | `true` | `NERVE_UPLOAD_INLINE_ENABLED` | Browser file uploads are enabled |
-| `fileReferenceEnabled` | `boolean` | `false` | `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | Attachments can be sent as workspace file references. Also enables attaching by path and "Add to chat" in the file browser, and lets the file picker accept any file type |
+| `fileReferenceEnabled` | `boolean` | `false` | `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | Attachments can be sent as workspace file references. Also enables "Add to chat" in the file browser, which attaches a workspace file by its path, and lets the file picker accept any file type |
 | `inlineAttachmentMaxMb` | `number` | `4` | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | Size cap in MB for browser upload attachments that are not images. Used only with a Gateway that advertises no attachment limits; otherwise the Gateway's limits apply |
 
 Boolean variables accept `1`, `true`, `yes`, `on`, `0`, `false`, `no` and `off` (case-insensitive, trimmed). Any other value, or an unset variable, gives the default. Number variables must be finite and greater than 0 (fractions are allowed); otherwise the default is used.

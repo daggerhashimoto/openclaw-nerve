@@ -1,8 +1,6 @@
 import { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react';
-import { Mic, Paperclip, Camera, X, Loader2, ArrowUp, FileText, FolderOpen, Command, Square } from 'lucide-react';
+import { Mic, Paperclip, Camera, X, Loader2, ArrowUp, FileText, Command, Square } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
-import type { TreeEntry } from '@/features/file-browser';
-import { fetchTreeListing } from '@/features/file-browser/utils/fetchTreeListing';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
 import { useCoarsePointer } from '@/features/voice/useCoarsePointer';
 import { useTabCompletion } from '@/hooks/useTabCompletion';
@@ -38,18 +36,11 @@ import {
   isUploadsEnabled,
   type UploadFeatureConfig,
 } from './uploadPolicy';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 
 interface InputBarProps {
   /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
+  /** Whether the agent is answering. The composer sends either way: a message sent mid-run goes into the run or after it. */
   isGenerating: boolean;
   onWakeWordState?: (enabled: boolean, toggle: () => void) => void;
   /** Agent name for dynamic wake phrase (e.g., "Hey Helena") */
@@ -207,27 +198,10 @@ interface StagedAttachment {
   error?: string;
 }
 
-interface FileTreeResponse {
-  ok: boolean;
-  root?: string;
-  entries?: TreeEntry[];
-  workspaceInfo?: {
-    isCustomWorkspace: boolean;
-    rootPath: string;
-  };
-  error?: string;
-}
-
 interface ComposerSnapshot {
   text: string;
   stagedAttachments: StagedAttachment[];
   attachmentError: string | null;
-  showAttachByPathDialog: boolean;
-  pathPickerCurrentDir: string;
-  pathPickerEntries: TreeEntry[];
-  pathPickerSelected: TreeEntry | null;
-  pathPickerError: string | null;
-  pathPickerCustomRoot: boolean;
 }
 
 function createEmptyComposerSnapshot(): ComposerSnapshot {
@@ -235,12 +209,6 @@ function createEmptyComposerSnapshot(): ComposerSnapshot {
     text: '',
     stagedAttachments: [],
     attachmentError: null,
-    showAttachByPathDialog: false,
-    pathPickerCurrentDir: '',
-    pathPickerEntries: [],
-    pathPickerSelected: null,
-    pathPickerError: null,
-    pathPickerCustomRoot: false,
   };
 }
 
@@ -398,7 +366,6 @@ async function resolveWorkspacePathToCanonicalReference(
 /** Chat input bar with file attachments, voice input, and model effort selector. */
 export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function InputBar({
   onSend,
-  isGenerating,
   onWakeWordState,
   agentName = 'Agent',
   showCommandPaletteButton = false,
@@ -427,13 +394,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const online = useOnlineStatus();
   const [isDragging, setIsDragging] = useState(false);
   const [isPreparingInline, setIsPreparingInline] = useState(false);
-  const [showAttachByPathDialog, setShowAttachByPathDialog] = useState(() => persistedComposerSnapshot.showAttachByPathDialog);
-  const [pathPickerCurrentDir, setPathPickerCurrentDir] = useState(() => persistedComposerSnapshot.pathPickerCurrentDir);
-  const [pathPickerEntries, setPathPickerEntries] = useState<TreeEntry[]>(() => persistedComposerSnapshot.pathPickerEntries);
-  const [pathPickerSelected, setPathPickerSelected] = useState<TreeEntry | null>(() => persistedComposerSnapshot.pathPickerSelected);
-  const [pathPickerLoading, setPathPickerLoading] = useState(false);
-  const [pathPickerError, setPathPickerError] = useState<string | null>(() => persistedComposerSnapshot.pathPickerError);
-  const [pathPickerCustomRoot, setPathPickerCustomRoot] = useState(() => persistedComposerSnapshot.pathPickerCustomRoot);
   const [sendPulse, setSendPulse] = useState(false);
   const [sendError, setSendError] = useState(false);
   const [slashCommandQuery, setSlashCommandQuery] = useState<string | null>(null);
@@ -558,22 +518,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       text: draftText,
       stagedAttachments,
       attachmentError,
-      showAttachByPathDialog,
-      pathPickerCurrentDir,
-      pathPickerEntries,
-      pathPickerSelected,
-      pathPickerError,
-      pathPickerCustomRoot,
     };
   }, [
     attachmentError,
     draftText,
-    pathPickerCurrentDir,
-    pathPickerCustomRoot,
-    pathPickerEntries,
-    pathPickerError,
-    pathPickerSelected,
-    showAttachByPathDialog,
     stagedAttachments,
   ]);
 
@@ -788,7 +736,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       }
 
       if (!uploadConfig.inlineEnabled) {
-        firstError ||= 'Browser uploads are disabled by configuration. Enable uploads or browse by path.';
+        firstError ||= 'Browser uploads are disabled by configuration. Attach a workspace file with "Add to chat" in the file browser.';
         continue;
       }
 
@@ -803,7 +751,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         const maxMb = Number.isInteger(uploadConfig.inlineAttachmentMaxMb)
           ? String(uploadConfig.inlineAttachmentMaxMb)
           : uploadConfig.inlineAttachmentMaxMb.toFixed(1);
-        firstError ||= `"${file.name}" is too large to send as a browser upload (${maxMb}MB max inline). Choose a smaller file or browse by path.`;
+        const elsewhere = uploadConfig.fileReferenceEnabled ? ', or attach it with "Add to chat" in the file browser' : '';
+        firstError ||= `"${file.name}" is too large to send as a browser upload (${maxMb}MB max inline). Choose a smaller file${elsewhere}.`;
         continue;
       }
 
@@ -962,10 +911,23 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     setStagedAttachments((prev) => {
       const target = prev.find((item) => item.id === id);
       revokeAttachmentPreview(target?.previewUrl);
-      return prev.filter((item) => item.id !== id);
+      const rest = prev.filter((item) => item.id !== id);
+      if (!attachmentPolicy) return rest;
+      // A file marked too large for one message with the removed one may fit now: check the
+      // files left again as staging does, each alone and then with the ones before it.
+      const textBytes = new TextEncoder().encode(inputRef.current?.value ?? '').length;
+      const okSizes: number[] = [];
+      return rest.map((item) => {
+        if (item.mode !== 'gateway_attachment') return item;
+        const error = checkFileAgainstPolicy(item.file, attachmentPolicy)
+          ?? checkRequestAgainstPolicy([...okSizes, item.file.size], textBytes, attachmentPolicy);
+        if (!error) okSizes.push(item.file.size);
+        if ((error ?? undefined) === item.error) return item;
+        return { ...item, error: error ?? undefined };
+      });
     });
     setAttachmentError(null);
-  }, []);
+  }, [attachmentPolicy]);
 
   // Only what a send carried leaves the composer; a file staged while it was going out stays.
   const clearSentAttachments = useCallback((sentIds: ReadonlySet<string>) => {
@@ -1030,45 +992,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       await stageWorkspaceFileReference(path, agentId);
     },
   }), [focusInput, injectComposerText, stageWorkspaceFileReference]);
-
-  const loadPathPickerDirectory = useCallback(async (dirPath: string) => {
-    setPathPickerLoading(true);
-    setPathPickerError(null);
-    try {
-      const query = dirPath ? `?path=${encodeURIComponent(dirPath)}&depth=1` : '?depth=1';
-      const { response, payload } = await fetchTreeListing<FileTreeResponse>(`/api/files/tree${query}`);
-      if (!response.ok || !payload?.ok || !Array.isArray(payload.entries) || !payload.workspaceInfo?.rootPath) {
-        throw new Error(payload?.error || 'Failed to load workspace files.');
-      }
-
-      setPathPickerEntries(payload.entries);
-      setPathPickerCurrentDir(payload.root === '.' ? '' : (payload.root || dirPath));
-      setPathPickerSelected(null);
-      setPathPickerCustomRoot(Boolean(payload.workspaceInfo.isCustomWorkspace));
-    } catch (error) {
-      setPathPickerError(error instanceof Error ? error.message : 'Failed to load workspace files.');
-      setPathPickerEntries([]);
-      setPathPickerSelected(null);
-    } finally {
-      setPathPickerLoading(false);
-    }
-  }, []);
-
-  const attachSelectedServerPath = useCallback(async () => {
-    if (!pathPickerSelected || pathPickerSelected.type !== 'file') return;
-
-    try {
-      await stageWorkspaceFileReference(pathPickerSelected.path);
-      setShowAttachByPathDialog(false);
-    } catch (error) {
-      setPathPickerError(error instanceof Error ? error.message : 'Failed to resolve selected workspace path.');
-    }
-  }, [pathPickerSelected, stageWorkspaceFileReference]);
-
-  useEffect(() => {
-    if (!showAttachByPathDialog) return;
-    void loadPathPickerDirectory(pathPickerCurrentDir);
-  }, [loadPathPickerDirectory, pathPickerCurrentDir, showAttachByPathDialog]);
 
   // Report wake word state to parent
   useEffect(() => {
@@ -1413,9 +1336,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     fileInputRef.current?.click();
   }, [uploadsEnabled]);
 
-  const pathPickerBreadcrumbs = pathPickerCurrentDir
-    ? pathPickerCurrentDir.split('/').filter(Boolean)
-    : [];
   // The Gateway takes any file; without its limits the older rules decide what the picker offers
   const fileAccept = gatewayFilesEnabled || uploadConfig.fileReferenceEnabled || uploadConfig.twoModeEnabled ? '*/*' : 'image/*';
 
@@ -1629,7 +1549,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 <Paperclip size={16} />
               </button>
               {/* A photo is a browser upload, so the camera needs inline uploads; reference-only
-                  mode keeps the paperclip's workspace browsing and shows no camera. */}
+                  mode shows no camera. */}
               {showVoiceControls && uploadsEnabled && uploadConfig.inlineEnabled && (
                 <button
                   type="button"
@@ -1691,10 +1611,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               <button
                 type="button"
                 onClick={() => { void handleSend(); }}
-                disabled={isGenerating || isPreparingInline || isStagingAttachments || isRecording}
-                aria-label={isGenerating ? 'Generating response...' : (isPreparingInline || isStagingAttachments ? 'Preparing attachments...' : 'Send message')}
-                aria-busy={isGenerating || isPreparingInline || isStagingAttachments}
-                className={`send-btn ml-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isGenerating || isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
+                disabled={isPreparingInline || isStagingAttachments || isRecording}
+                aria-label={isPreparingInline || isStagingAttachments ? 'Preparing attachments...' : 'Send message'}
+                aria-busy={isPreparingInline || isStagingAttachments}
+                className={`send-btn ml-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
               >
                 Send
                 {isPreparingInline || isStagingAttachments ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}
@@ -1708,124 +1628,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
           )}
         </div>
       </div>
-      <Dialog open={showAttachByPathDialog} onOpenChange={setShowAttachByPathDialog}>
-        <DialogContent className="flex max-h-[calc(100dvh-2rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] flex-col overflow-hidden p-0 sm:max-w-2xl">
-          <DialogHeader className="shrink-0 px-6 pt-6">
-            <DialogTitle>Browse workspace files</DialogTitle>
-            <DialogDescription>
-              Pick a validated workspace file. The selected path will be attached directly as a file reference.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex-1 space-y-3 overflow-y-auto px-6 pb-4">
-            <div className="flex flex-wrap items-center gap-1 rounded-[3px] border border-border bg-background px-2 py-1 font-mono text-[0.8rem] text-muted-foreground">
-              <button
-                type="button"
-                onClick={() => setPathPickerCurrentDir('')}
-                className="rounded-sm px-1.5 py-0.5 transition-colors duration-[120ms] hover:bg-raised hover:text-foreground"
-              >
-                {pathPickerCustomRoot ? 'Server root' : 'Workspace'}
-              </button>
-              {pathPickerBreadcrumbs.map((segment, index) => {
-                const nextPath = pathPickerBreadcrumbs.slice(0, index + 1).join('/');
-                return (
-                  <span key={nextPath} className="flex items-center gap-1">
-                    <span>/</span>
-                    <button
-                      type="button"
-                      onClick={() => setPathPickerCurrentDir(nextPath)}
-                      className="rounded-sm px-1.5 py-0.5 transition-colors duration-[120ms] hover:bg-raised hover:text-foreground"
-                    >
-                      {segment}
-                    </button>
-                  </span>
-                );
-              })}
-            </div>
-
-            <div className="rounded-[3px] border border-border">
-              <div className="max-h-[320px] overflow-y-auto">
-                {pathPickerLoading ? (
-                  <div className="flex items-center justify-center gap-2 px-3 py-8 text-[0.8rem] text-muted-foreground">
-                    <Loader2 size={14} className="animate-spin" />
-                    Loading files…
-                  </div>
-                ) : pathPickerError ? (
-                  <div className="px-3 py-8 text-center text-[0.8rem] text-destructive">{pathPickerError}</div>
-                ) : pathPickerEntries.length === 0 ? (
-                  <div className="px-3 py-8 text-center text-[0.8rem] text-muted-foreground">No files in this directory.</div>
-                ) : (
-                  <div className="divide-y divide-border">
-                    {pathPickerEntries.map((entry) => {
-                      const isSelected = pathPickerSelected?.path === entry.path;
-                      const isFile = entry.type === 'file';
-                      return (
-                        <button
-                          key={entry.path}
-                          type="button"
-                          onClick={() => {
-                            if (entry.type === 'directory') {
-                              setPathPickerCurrentDir(entry.path);
-                              return;
-                            }
-                            setPathPickerSelected(entry);
-                          }}
-                          className={`flex min-h-[var(--row-unit)] w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-[0.8rem] transition-colors duration-[120ms] hover:bg-raised ${isSelected ? 'bg-raised font-medium text-foreground' : ''}`}
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            {entry.type === 'directory' ? <FolderOpen size={14} className="shrink-0 text-muted-foreground" /> : <FileText size={14} className="shrink-0 text-muted-foreground" />}
-                            <span className="min-w-0">
-                              <span className="block truncate font-medium">{entry.name}</span>
-                              <span className="block truncate font-mono text-[0.733rem] text-muted-foreground">{entry.path}</span>
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-[0.733rem] tabular text-muted-foreground">{isFile ? formatFileSize(entry.size ?? 0) : 'Folder'}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-[3px] border border-border bg-background px-3 py-2 text-[0.8rem] text-muted-foreground">
-              {pathPickerSelected
-                ? <>Selected: <span className="font-mono text-foreground">{pathPickerSelected.path}</span></>
-                : 'Select a file to attach it as a server path reference.'}
-            </div>
-          </div>
-          <DialogFooter showCloseButton className="shrink-0 border-t border-border px-6 py-4">
-            <button
-              type="button"
-              onClick={() => {
-                const current = pathPickerCurrentDir;
-                if (!current) return;
-                const parent = current.includes('/') ? current.slice(0, current.lastIndexOf('/')) : '';
-                setPathPickerCurrentDir(parent);
-              }}
-              disabled={!pathPickerCurrentDir || pathPickerLoading}
-              className="inline-flex min-h-8 items-center rounded-[3px] border border-border px-3 text-[0.8rem] text-foreground transition-colors duration-[120ms] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Up
-            </button>
-            <button
-              type="button"
-              onClick={() => { void loadPathPickerDirectory(pathPickerCurrentDir); }}
-              disabled={pathPickerLoading}
-              className="inline-flex min-h-8 items-center rounded-[3px] border border-border px-3 text-[0.8rem] text-foreground transition-colors duration-[120ms] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Refresh
-            </button>
-            <button
-              type="button"
-              onClick={() => { void attachSelectedServerPath(); }}
-              disabled={!pathPickerSelected || pathPickerLoading}
-              className="inline-flex min-h-8 items-center rounded-[3px] bg-primary px-3 text-[0.8rem] font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Attach selected path
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 });

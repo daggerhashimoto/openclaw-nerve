@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import type { GranularAgentState, Session } from '@/types';
 import { SessionList } from './SessionList';
 
@@ -90,6 +90,25 @@ describe('SessionList live rows', () => {
     expect(container.querySelector('.pane-fill')).not.toBe(firstFill);
     expect(container.querySelector('.pane-pop')).toHaveAttribute('data-pop', 'a');
     expect(screen.getByRole('img', { name: 'Running read' })).toBeInTheDocument();
+  });
+
+  it('adds what a writing agent has streamed this run to the count on the right of its row', async () => {
+    const { container, update } = renderList({
+      sessions: [{ ...MAIN, totalTokens: 12_000 }],
+      busyState: { [MAIN.sessionKey!]: true },
+      agentStatus: { [MAIN.sessionKey!]: at({ status: 'STREAMING' }) },
+    });
+    const count = () => container.querySelector('.tabular.text-live-text')?.textContent;
+    expect(count()).toBe('12k');
+
+    update({
+      sessions: [{ ...MAIN, totalTokens: 12_000 }],
+      busyState: { [MAIN.sessionKey!]: true },
+      agentStatus: { [MAIN.sessionKey!]: at({ status: 'STREAMING' }) },
+      streamedTokens: { [MAIN.sessionKey!]: 6_000 },
+    });
+    // The count eases to its new value
+    await waitFor(() => expect(count()).toBe('18k'));
   });
 
   it('keeps waiting on you, failed and idle rows as the plain pane, with their words and labels', () => {

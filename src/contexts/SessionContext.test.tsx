@@ -2279,6 +2279,68 @@ describe('SessionContext', () => {
     expect(state()).toBe('THINKING|read|1|reading src/c.ts');
   });
 
+  it('adds up the text an agent writes as tokens, reported about twice a second, and starts over with each run', async () => {
+    const KEY = 'agent:main:main';
+    function StreamProbe() {
+      const { streamedTokens, sessions } = useSessionContext();
+      const total = sessions.find((session) => getSessionKey(session) === KEY)?.totalTokens;
+      return <div data-testid="streamed">{`${streamedTokens[KEY] ?? 0}|${total ?? '-'}`}</div>;
+    }
+    render(
+      <SessionProvider>
+        <StreamProbe />
+      </SessionProvider>,
+    );
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 });
+    });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    const emit = (payload: Record<string, unknown>) => {
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: KEY, runId: 'run-1', ...payload } });
+      });
+    };
+    const streamed = () => screen.getByTestId('streamed').textContent;
+    // A real stream: a bare delta of 40 characters every 150 ms
+    const write = (frames: number) => {
+      for (let i = 0; i < frames; i += 1) {
+        vi.setSystemTime(Date.now() + 150);
+        emit({ state: 'delta', deltaText: 'x'.repeat(40) });
+      }
+    };
+
+    emit({ state: 'started' });
+    expect(streamed()).toBe('0|-');
+    // 160 characters in, the half second is not yet over
+    write(4);
+    expect(streamed()).toBe('0|-');
+    // The fifth frame is the first past it: 200 characters, 50 tokens
+    write(1);
+    expect(streamed()).toBe('50|-');
+    // Four frames later the next report: 160 characters, 40 tokens. The gateway's total is not touched.
+    write(4);
+    expect(streamed()).toBe('90|-');
+
+    // A snapshot of the reply so far adds only what it holds beyond what was counted (360 characters
+    // so far), whether it comes as a replacing delta or as a message
+    vi.setSystemTime(Date.now() + 600);
+    emit({ state: 'delta', replace: true, deltaText: 'x'.repeat(360 + 80) });
+    expect(streamed()).toBe('110|-');
+    vi.setSystemTime(Date.now() + 600);
+    emit({ state: 'delta', message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(360 + 80 + 120) }] } });
+    expect(streamed()).toBe('140|-');
+
+    // The turn ends: the estimate goes with the run, and the next run counts from nothing
+    emit({ state: 'final' });
+    expect(streamed()).toBe('0|-');
+    emit({ state: 'started', runId: 'run-2' });
+    write(4);
+    expect(streamed()).toBe('0|-');
+    write(1);
+    expect(streamed()).toBe('50|-');
+  });
+
   it('drops the granular statuses held across a reconnect so the refreshed snapshot decides', async () => {
     const view = render(
       <SessionProvider>

@@ -149,7 +149,7 @@ export default function App({ onLogout }: AppProps) {
   // Session state
   const {
     sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
-    busyState, agentStatus, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
+    busyState, agentStatus, streamedTokens, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
     agentLogEntries, eventEntries,
     agentName,
   } = useSessionContext();
@@ -1328,6 +1328,7 @@ export default function App({ onLogout }: AppProps) {
               busyState={busyState}
               awaitingSessions={awaitingSessions}
               agentStatus={agentStatus}
+              streamedTokens={streamedTokens}
               unreadSessions={unreadSessions}
               onSelect={onSelect}
               onPrefetch={prefetchHistory}
@@ -1372,6 +1373,7 @@ export default function App({ onLogout }: AppProps) {
           busyState={busyState}
           awaitingSessions={awaitingSessions}
           agentStatus={agentStatus}
+          streamedTokens={streamedTokens}
           unreadSessions={unreadSessions}
           onSelect={(key) => {
             closePanel();

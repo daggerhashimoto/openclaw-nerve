@@ -225,7 +225,7 @@ export interface AttentionViewProps {
 
 export function AttentionView({ active, compact, kanbanEnabled, onOpen }: AttentionViewProps) {
   const { tasks, proposals, crons, sources: polled, refresh } = useAttentionSources({ active, kanbanEnabled });
-  const { sessions, sessionsLoading, agentStatus, busyState } = useSessionContext();
+  const { sessions, sessionsLoading, agentStatus, streamedTokens, busyState } = useSessionContext();
   const gateway = useGateway();
   const { connectionState } = gateway;
   const connected = connectionState === 'connected';
@@ -1377,7 +1377,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // What a working agent's lead session is doing now, for the facade's current hour and words: only
   // a session whose own status is live (a busy flag alone says nothing of thinking or a tool), and
   // never a cron session, which has no granular status (as in the agents column).
-  const sessionTokens = useMemo(() => new Map(sessions.map((session) => [getSessionKey(session), session.totalTokens ?? 0] as const)), [sessions]);
+  const sessionTokens = useMemo(() => new Map(sessions.map((session) => {
+    const key = getSessionKey(session);
+    return [key, (session.totalTokens ?? 0) + (streamedTokens?.[key] ?? 0)] as const;
+  })), [sessions, streamedTokens]);
   const liveOf = useCallback((sessionKey: string): LiveWork | null => {
     if (isCronSessionKey(sessionKey) || isCronRunSessionKey(sessionKey)) return null;
     const status = agentStatus[sessionKey];

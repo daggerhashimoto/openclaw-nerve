@@ -4,7 +4,7 @@ import { useGateway } from './GatewayContext';
 import { useSettings } from './SettingsContext';
 import { getSessionKey, type Session, type AgentLogEntry, type EventEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
 import { playPing } from '@/features/voice/audio-feedback';
-import { describeToolUse } from '@/utils/helpers';
+import { describeToolUse, extractText } from '@/utils/helpers';
 import { describeLoggedToolCalls } from '@/lib/toolLog';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
@@ -14,7 +14,8 @@ import { setAgentRoster } from '@/lib/agentColors';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
-import { isSessionLive } from '@/lib/paneState';
+import { isGranularLive, isSessionLive } from '@/lib/paneState';
+import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -172,6 +173,12 @@ interface SessionContextValue {
   setCurrentSession: (key: string) => void;
   busyState: Record<string, boolean>;
   agentStatus: Record<string, GranularAgentState>;
+  /**
+   * Tokens a session has written in its current run, estimated from the text of its chat frames and
+   * reported about twice a second. The gateway's own total moves only when a turn ends, so the row's
+   * count and the writing pill's stretch add this to it while the agent writes.
+   */
+  streamedTokens: Record<string, number>;
   unreadSessions: Record<string, boolean>;
   markSessionRead: (key: string) => void;
   abortSession: (sessionKey: string) => Promise<void>;
@@ -201,6 +208,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [agentLogEntries, setAgentLogEntries] = useState<AgentLogEntry[]>([]);
   const [eventEntries, setEventEntries] = useState<EventEntry[]>([]);
   const [agentStatus, setAgentStatus] = useState<Record<string, GranularAgentState>>({});
+  const [streamedTokens, setStreamedTokens] = useState<Record<string, number>>({});
+  // Per session, from its chat frames: the reply's length so far, and the characters not yet reported.
+  const streamedTextRef = useRef<Record<string, { chars: number; pending: number; reportedAt: number }>>({});
   const [agentName, setAgentName] = useState('Agent');
   const [defaultAgentWorkspaceRoot, setDefaultAgentWorkspaceRoot] = useState<string | null>(null);
   const [rootIdentityNames, setRootIdentityNames] = useState<Record<string, string>>({});
@@ -602,6 +612,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!sessionKey) return;
     // A frame outranks the snapshot a status was seeded from.
     seededKeysRef.current.delete(sessionKey);
+    // What a run streamed counts for that run only: a run start or the end of the work starts it over.
+    if (runStart || !isGranularLive(state)) {
+      delete streamedTextRef.current[sessionKey];
+      setStreamedTokens(prev => {
+        if (!(sessionKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[sessionKey];
+        return next;
+      });
+    }
     // Cancel any pending DONE→IDLE timeout for this session
     if (doneTimeoutsRef.current[sessionKey]) {
       clearTimeout(doneTimeoutsRef.current[sessionKey]);
@@ -630,6 +650,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return next ? { ...prev, [sessionKey]: next } : prev;
     });
   }, [markSessionUnread]);
+
+  // The gateway moves a session's token total only when a turn ends, so a writing agent's count would
+  // stand still. Its text is the other measure: each chat delta's growth in characters, at about four to
+  // a token, is added up and reported at most every STREAM_REPORT_MS (the pill reads a rate off reports
+  // that far apart, and one state change per frame would re-render the app that often).
+  const countStreamedText = useCallback((sessionKey: string, payload: ChatEventPayload) => {
+    const now = Date.now();
+    const seen = streamedTextRef.current[sessionKey] ?? { chars: 0, pending: 0, reportedAt: now };
+    const chars = replyLength(payload, seen.chars);
+    if (chars === null) return;
+    seen.pending += Math.max(0, chars - seen.chars);
+    seen.chars = chars;
+    streamedTextRef.current[sessionKey] = seen;
+    const tokens = Math.floor(seen.pending / CHARS_PER_TOKEN);
+    if (tokens === 0 || now - seen.reportedAt < STREAM_REPORT_MS) return;
+    seen.pending -= tokens * CHARS_PER_TOKEN;
+    seen.reportedAt = now;
+    setStreamedTokens(prev => ({ ...prev, [sessionKey]: (prev[sessionKey] ?? 0) + tokens }));
+  }, []);
 
   const shouldLogTool = useCallback((toolId: string) => {
     if (!toolId) return false;
@@ -996,6 +1035,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             }
           } else if (state === 'delta') {
             setGranularStatus(sk, { status: 'STREAMING', since: Date.now() });
+            countStreamedText(sk, cp);
           } else if (state === 'final') {
             setGranularStatus(sk, { status: 'DONE', since: Date.now() });
             if (isTopLevelAgentSessionKey(sk)) {
@@ -1051,7 +1091,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [subscribe, addEvent, setGranularStatus, markSessionUnread, pingSession, feedAgentLog, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleDelayedRefresh, heartbeatRuns]);
+  }, [subscribe, addEvent, setGranularStatus, countStreamedText, markSessionUnread, pingSession, feedAgentLog, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleDelayedRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1385,6 +1425,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setCurrentSession,
     busyState,
     agentStatus,
+    streamedTokens,
     unreadSessions,
     markSessionRead,
     abortSession,
@@ -1399,7 +1440,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     eventEntries,
     agentName,
   }), [
-    displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus,
+    displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
     updateSessionFromEvent, agentLogEntries, eventEntries, agentName,
@@ -1412,6 +1453,20 @@ export function useSessionContext() {
   const ctx = useContext(SessionContext);
   if (!ctx) throw new Error('useSessionContext must be used within SessionProvider');
   return ctx;
+}
+
+/** How often a streaming session's text is reported as tokens. */
+const STREAM_REPORT_MS = 500;
+
+/**
+ * The length of a run's reply once this chat delta has landed, read as the chat view reads it: a
+ * message carries the whole text, a `replace` frame carries it as `deltaText`, any other `deltaText`
+ * is appended to `before`. Null when the frame carries no text.
+ */
+function replyLength(payload: ChatEventPayload, before: number): number | null {
+  if (payload.message && typeof payload.message !== 'string') return extractText(payload.message).length;
+  if (typeof payload.deltaText !== 'string') return null;
+  return payload.replace ? payload.deltaText.length : before + payload.deltaText.length;
 }
 
 function eventRunId(payload: unknown): string | undefined {

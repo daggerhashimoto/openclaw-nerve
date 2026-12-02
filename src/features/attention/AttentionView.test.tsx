@@ -487,6 +487,27 @@ describe('AttentionView', () => {
     expect(linus.querySelector('.facade-tool')).toBeNull();
   });
 
+  it("the pill in a writing agent's current hour stretches with the text it streams, which the session total does not report yet", () => {
+    const context = (streamedTokens: Record<string, number>) => ({
+      sessions: [{ key: 'agent:kim:main', identityName: 'Kim', totalTokens: 5_000 }],
+      sessionsLoading: false,
+      agentStatus: { 'agent:kim:main': { status: 'STREAMING', since: NOW - MINUTE } },
+      streamedTokens,
+      busyState: {},
+    } as never);
+    sessionMock.mockReturnValue(context({}));
+    setSources();
+    const view = renderView();
+    const pill = () => screen.getByTestId('agent-line').querySelector<HTMLElement>('.facade-cell[data-state="live"] .pane-morph')!;
+    expect(pill()).toHaveAttribute('data-activity', 'streaming');
+    expect(pill().style.getPropertyValue('--pane-rate')).toBe('');
+
+    sessionMock.mockReturnValue(context({ 'agent:kim:main': 40 }));
+    view.rerenderWith({});
+
+    expect(Number(pill().style.getPropertyValue('--pane-rate'))).toBeGreaterThan(0.5);
+  });
+
   it('a running channel chat counts from its list status too', () => {
     sessionMock.mockReturnValue({
       sessions: [

@@ -42,6 +42,10 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
   const [isLoading, setIsLoading] = useState(() => initialDraft === null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The section changed since this editor loaded it: the error bar then offers Reload
+  const [sectionChanged, setSectionChanged] = useState(false);
+  // Reload bumps this to run the load effect again
+  const [reloadCount, setReloadCount] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const requestVersionRef = useRef(0);
   const activeEditorKeyRef = useRef('');
@@ -63,6 +67,7 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
   useEffect(() => {
     const storedDraft = readPersistedDraft<MemoryEditorDraft>(draftKind, agentId);
     setIsSaving(false);
+    setSectionChanged(false);
 
     if (storedDraft) {
       setContent(storedDraft.content);
@@ -118,7 +123,7 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
     void fetchContent();
 
     return () => controller.abort();
-  }, [agentId, title, date, draftKind, editorKey]);
+  }, [agentId, title, date, draftKind, editorKey, reloadCount]);
 
   // Focus textarea after loading
   useEffect(() => {
@@ -148,12 +153,15 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
 
     setIsSaving(true);
     setError(null);
+    setSectionChanged(false);
 
     try {
+      // originalContent is the section as this editor loaded it (or as the restored draft was started on);
+      // the server refuses the save with 409 when the section no longer reads that way.
       const res = await fetch('/api/memories/section', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, content, date, agentId }),
+        body: JSON.stringify({ title, content, baseContent: originalContent, date, agentId }),
       });
 
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
@@ -164,6 +172,7 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
 
       if (!res.ok || !data?.ok) {
         setError(data?.error || 'Failed to save');
+        setSectionChanged(res.status === 409);
         return;
       }
 
@@ -188,6 +197,12 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
       clearDraft();
     }
     onCancel();
+  };
+
+  // Drop the edits and the stored draft, then load the section as it is now
+  const handleReload = () => {
+    clearDraft();
+    setReloadCount((count) => count + 1);
   };
 
   // Handle keyboard shortcuts
@@ -224,6 +239,16 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
       {error && (
         <div className="flex min-h-[var(--row-unit)] items-center gap-1.5 border-b border-border bg-destructive/10 pl-3 pr-1 text-[0.8rem] text-destructive">
           <span className="min-w-0 flex-1 truncate" title={error}>{error}</span>
+          {sectionChanged && (
+            <button
+              type="button"
+              onClick={handleReload}
+              title="Replace your edits with the section as it is now"
+              className="inline-flex h-6 shrink-0 items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
+            >
+              Reload
+            </button>
+          )}
           <button
             onClick={() => setError(null)}
             className="grid size-6 shrink-0 place-items-center rounded-[3px] text-destructive transition-colors duration-[120ms] hover:bg-raised"

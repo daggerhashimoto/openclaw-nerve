@@ -263,14 +263,13 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     const requestGeneration = generationRef.current;
     setError(null);
     
-    // Use functional setState to read current memories; avoids stale closure
-    let found = false;
+    // Dim the matching rows while the request runs. The request goes out whether or not a row matches:
+    // the server answers for the file, and its 404 is the error shown.
     setMemories(prev => {
       const removedIndex = prev.findIndex(m => 
         m.text === query || m.text.includes(query)
       );
       if (removedIndex === -1) return prev;
-      found = true;
 
       let indicesToDelete: number[] = [removedIndex];
       if (type === 'section' || type === 'daily') {
@@ -289,11 +288,6 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       );
     });
 
-    if (!found) {
-      setError('Memory not found');
-      return false;
-    }
-    
     // Remove after brief animation delay
     const removeDeleting = () => {
       setMemories(prev => prev.filter(m => !m.deleting));

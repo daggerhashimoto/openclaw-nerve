@@ -1096,6 +1096,38 @@ describe('useVoiceInput', () => {
       warnSpy.mockRestore();
     });
 
+    it('releases a stalled server request when browser text first arrives after the time limit', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const held = holdTranscribeRequest();
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Agent', 'en', 0, 'hybrid'));
+
+      await recordWithRestartedRecognition(result, null);
+      act(() => {
+        result.current.stopAndTranscribe();
+      });
+      // No browser text and no answer: the wait goes on past the time limit.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(result.current.voiceState).toBe('transcribing');
+      expect(held.signal?.aborted).toBe(false);
+      expect(onTranscription).not.toHaveBeenCalled();
+
+      act(() => {
+        mockRecognition?.simulateResult('late words');
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+
+      expect(held.signal?.aborted).toBe(true);
+      expect(onTranscription).toHaveBeenCalledTimes(1);
+      expect(onTranscription).toHaveBeenCalledWith('late words');
+      expect(result.current.voiceState).toBe('idle');
+      warnSpy.mockRestore();
+    });
+
     it('sends the latest browser text when the server returns nothing', async () => {
       const held = holdTranscribeRequest();
       const onTranscription = vi.fn();

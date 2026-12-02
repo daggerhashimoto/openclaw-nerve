@@ -50,6 +50,9 @@ const WAKE_WORD_KEY = 'nerve:wakeWordEnabled';
 /** How long hybrid dictation waits for the server before it sends the browser's text instead. */
 const HYBRID_BACKEND_TIMEOUT_MS = 15_000;
 
+/** After that, how often a still-open server request checks whether browser text has arrived. */
+const HYBRID_BROWSER_TEXT_WATCH_MS = 250;
+
 /** Get SpeechRecognition constructor with webkit prefix fallback. */
 function getSpeechRecognition(): SpeechRecognitionConstructor | undefined {
   const w = window as WindowWithSpeechRecognition;
@@ -696,11 +699,17 @@ export function useVoiceInput(
           // recording holds every word. Keep the browser text in case the backend fails
           // or does not answer in time. A closing recognition result can still arrive
           // during the wait, so the fallback reads the browser text again afterwards.
-          // A request that is still open when the time is up is aborted, so its late
-          // answer is never used. With no browser text there is nothing to fall back to.
+          // A request that is still open once the time is up and browser text exists is
+          // aborted, so its late answer is never used. With no browser text there is
+          // nothing to fall back to, so the wait goes on until some arrives.
           const backendRequest = new AbortController();
-          const backendTimer = setTimeout(() => {
+          const abortForBrowserText = () => {
             if (browserTranscriptRef.current.trim()) backendRequest.abort();
+          };
+          let browserTextWatch: ReturnType<typeof setInterval> | undefined;
+          const backendTimer = setTimeout(() => {
+            abortForBrowserText();
+            browserTextWatch = setInterval(abortForBrowserText, HYBRID_BROWSER_TEXT_WATCH_MS);
           }, HYBRID_BACKEND_TIMEOUT_MS);
           try {
             cleaned = await transcribeWithBackend(blob, `audio.${extension}`, backendRequest.signal);
@@ -709,6 +718,7 @@ export function useVoiceInput(
             console.warn('[VOICE] server transcription failed, sending the browser transcript:', backendErr);
           } finally {
             clearTimeout(backendTimer);
+            clearInterval(browserTextWatch);
           }
           if (!cleaned) cleaned = browserTranscriptRef.current.trim();
         } else {

@@ -1345,6 +1345,7 @@ export default function App({ onLogout }: AppProps) {
               onOpenBoard={() => setViewMode('kanban')}
               onOpenTask={openTaskInBoard}
               focusRequest={workspaceFocusRequest}
+              lastChangedEvent={lastChangedEvent}
             />
           </PanelErrorBoundary>
         </div>
@@ -1392,6 +1393,7 @@ export default function App({ onLogout }: AppProps) {
           onOpenBoard={() => setViewMode('kanban')}
           onOpenTask={openTaskInBoard}
           focusRequest={workspaceFocusRequest}
+          lastChangedEvent={lastChangedEvent}
         />
       </PanelErrorBoundary>
     </Suspense>

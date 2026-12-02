@@ -24,9 +24,9 @@ vi.mock('./tabs', () => ({
   CronsTab: ({ focusCronId, focusNonce }: { focusCronId?: string | null; focusNonce?: number }) => (
     <div data-testid="crons-tab" data-focus-cron={focusCronId ?? ''} data-focus-nonce={focusNonce ?? ''} />
   ),
-  ConfigTab: ({ agentId }: { agentId: string }) => {
+  ConfigTab: ({ agentId, lastChangedEvent }: { agentId: string; lastChangedEvent?: { path: string } | null }) => {
     configTabRenderLog.push({ agentId });
-    return <div data-testid="config-tab">config:{agentId}</div>;
+    return <div data-testid="config-tab" data-changed-path={lastChangedEvent?.path ?? ''}>config:{agentId}</div>;
   },
   SkillsTab: ({ agentId }: { agentId: string }) => {
     skillsTabRenderLog.push(agentId);
@@ -81,6 +81,17 @@ describe('WorkspacePanel', () => {
     expect(await screen.findByTestId('config-tab')).toHaveTextContent('config:bravo');
     expect(configTabRenderLog).toEqual([{ agentId: 'bravo' }]);
     expect(skillsTabRenderLog).toEqual(['alpha']);
+  });
+
+  it('hands the latest file.changed event to the Config tab', () => {
+    localStorage.setItem('nerve-workspace-tab', 'config');
+    const props = { workspaceAgentId: 'alpha', memories: [], onRefreshMemories: vi.fn() };
+
+    const { rerender } = render(<WorkspacePanel {...props} />);
+    expect(screen.getByTestId('config-tab')).toHaveAttribute('data-changed-path', '');
+
+    rerender(<WorkspacePanel {...props} lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+    expect(screen.getByTestId('config-tab')).toHaveAttribute('data-changed-path', 'SOUL.md');
   });
 
   it('falls back to memory when kanban is hidden but persisted as active', () => {

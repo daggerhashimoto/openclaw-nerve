@@ -370,7 +370,7 @@ Each client has a bounded send queue (64 messages or 256 KiB) and a 5-second wri
 
 | Event | Trigger | Payload `data` fields |
 |-------|---------|-----------------------|
-| `connected` | On initial connection | none (only `ts`) |
+| `connected` | Each time a client connects, including when it comes back after a drop | none (only `ts`) |
 | `ping` | Every 30 seconds (keep-alive) | none (only `ts`) |
 | `memory.changed` | Memory changed through the API or seen by the file watcher | `source` (`"api"` or `"file"`), `action?` (`"create"`, `"update"` or `"delete"`, API only), `section?`, `file?`, `agentId?` |
 | `file.changed` | Workspace file changed (file watcher) | `path`, `agentId` |
@@ -2119,7 +2119,7 @@ Browse, read and edit workspace files. Every path is relative to the selected wo
 
 **Remote workspaces.** Remote workspaces (see [Workspace files](#workspace-files)) only expose top-level files through the gateway. `tree`, `read` and `write` work on the gateway's top-level files only (the per-route notes below give the details), `raw` returns 404, and `resolve`, `rename`, `move`, `trash` and `restore` return 501. Responses that came from the gateway carry `"remoteWorkspace": true`.
 
-**Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), ignores binary files, excluded names and any path with a segment that starts with `.`, debounces per path (500 ms), and is off when the main workspace is remote. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify.
+**Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), ignores binary files, excluded names and any path with a segment that starts with `.`, debounces per path (500 ms), and is off when the main workspace is remote. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify. Events sent while the stream is down are not replayed. When the browser's stream comes back after a drop (a sleeping laptop, a Nerve restart), it reads its open file tabs and the open folders of the file tree again: a tab whose file changed takes the new version, and a tab with unsaved edits keeps them and is marked as changed on disk.
 
 ### `GET /api/files/tree`
 

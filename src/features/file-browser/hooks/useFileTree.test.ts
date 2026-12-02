@@ -634,6 +634,7 @@ describe('useFileTree', () => {
         'selectFile',
         'refresh',
         'handleFileChange',
+        'refreshOpenDirectories',
         'revealPath',
       ];
 
@@ -971,6 +972,54 @@ describe('useFileTree', () => {
         expect(result.current.entries.find((entry) => entry.path === 'src')?.children).toHaveLength(1);
         expect(result.current.entries.find((entry) => entry.path === 'src')?.children?.[0]?.path).toBe('src/main.ts');
       });
+    });
+  });
+
+  describe('refreshing the open folders after missed events', () => {
+    it('lists the root and every open folder again in place, outer folders first', async () => {
+      const mockLocalStorage = vi.mocked(localStorage);
+      mockLocalStorage.getItem.mockImplementation((key: string) => (
+        key === getWorkspaceStorageKey('file-tree-expanded', 'main') ? JSON.stringify(['src/lib', 'src']) : null
+      ));
+
+      const disk: Record<string, string[]> = {
+        '': ['src'],
+        src: ['lib'],
+        'src/lib': ['a.ts'],
+      };
+      const listed: string[] = [];
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = new URL(String(input), 'http://localhost');
+        const dir = url.searchParams.get('path') ?? '';
+        listed.push(dir);
+        const entries: TreeEntry[] = (disk[dir] ?? []).map((name) => {
+          const path = dir ? `${dir}/${name}` : name;
+          return { name, path, type: name.includes('.') ? 'file' : 'directory', children: null };
+        });
+        return { ok: true, json: async () => ({ ok: true, entries }) } as Response;
+      });
+
+      const { result } = renderHook(() => useFileTree('main'));
+      await waitFor(() => {
+        expect(result.current.entries[0]?.children?.[0]?.children?.map((entry) => entry.path)).toEqual(['src/lib/a.ts']);
+      });
+
+      // What changed while the stream was down, with no event sent for it.
+      disk[''] = ['src', 'new.md'];
+      disk.src = ['lib', 'b.ts'];
+      disk['src/lib'] = ['a.ts', 'c.ts'];
+      listed.length = 0;
+
+      await act(async () => {
+        await result.current.refreshOpenDirectories();
+      });
+
+      expect(listed).toEqual(['', 'src', 'src/lib']);
+      expect(result.current.entries.map((entry) => entry.path)).toEqual(['src', 'new.md']);
+      const src = result.current.entries[0];
+      expect(src.children?.map((entry) => entry.path)).toEqual(['src/lib', 'src/b.ts']);
+      expect(src.children?.[0]?.children?.map((entry) => entry.path)).toEqual(['src/lib/a.ts', 'src/lib/c.ts']);
+      expect(result.current.loading).toBe(false);
     });
   });
 

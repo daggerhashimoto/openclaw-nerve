@@ -75,6 +75,8 @@ interface FileTreePanelProps {
   onCloseOpenPaths?: (pathPrefix: string, targetAgentId?: string) => void;
   /** Called externally when a file changes (SSE); refreshes affected directory. */
   lastChangedEvent?: FileTreeChangeEvent | null;
+  /** Changes when the server-events stream is back after a drop: the tree lists what it shows again. */
+  resyncRequest?: number;
   /** Ask the tree to reveal and select a workspace path. */
   revealRequest?: { id: number; path: string; kind: 'file' | 'directory'; agentId: string } | null;
   /** Layout hint retained for compatibility with existing callers. */
@@ -127,6 +129,7 @@ export function FileTreePanel({
   onPathChangeStart,
   onCloseOpenPaths,
   lastChangedEvent,
+  resyncRequest = 0,
   revealRequest,
   isCompactLayout = false,
   onCollapseChange,
@@ -136,7 +139,7 @@ export function FileTreePanel({
   const { showHiddenWorkspaceEntries } = useSettings();
   const {
     entries, loading, error, expandedPaths, selectedPath,
-    loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, handleFileChange, revealPath,
+    loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, handleFileChange, refreshOpenDirectories, revealPath,
   } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries);
 
   // React to external file changes. Sequence keeps repeated same-path events distinct,
@@ -156,6 +159,15 @@ export function FileTreePanel({
     if (agentRunning) setLivePath(lastChangedEvent.path);
     else pendingChangeRef.current = { path: lastChangedEvent.path, at: Date.now() };
   }, [agentRunning, handleFileChange, lastChangedEvent, workspaceAgentId]);
+
+  // The stream dropped and came back: what changed meanwhile never sent an event, so list the open folders again.
+  // The value at mount is already handled, so a panel that opens later does not read twice.
+  const lastHandledResyncRef = useRef(resyncRequest);
+  useEffect(() => {
+    if (lastHandledResyncRef.current === resyncRequest) return;
+    lastHandledResyncRef.current = resyncRequest;
+    void refreshOpenDirectories();
+  }, [refreshOpenDirectories, resyncRequest]);
 
   // The pane goes dark when the run ends or the workspace changes. Mounting the panel
   // (the compact drawer opens) is not a workspace change, so a live file stays lit.

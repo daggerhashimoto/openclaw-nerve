@@ -2835,6 +2835,237 @@ describe('useOpenFiles', () => {
     });
   });
 
+  describe('resyncing after the event stream reconnects', () => {
+    type Disk = Record<string, { content: string; mtime: number } | null>;
+
+    /** Serves reads from `disk` (null is a deleted file) and counts them per path. */
+    function mockDisk(disk: Disk) {
+      const reads: string[] = [];
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = getRequestUrl(input);
+        const path = url.searchParams.get('path') ?? '';
+        if (url.pathname === '/api/files/read') {
+          reads.push(path);
+          const file = disk[path];
+          return file
+            ? createJsonResponse({ ok: true, ...file })
+            : createJsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 });
+        }
+
+        return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+      });
+      return reads;
+    }
+
+    async function openNotes() {
+      const { mock } = createLocalStorageMock();
+      vi.stubGlobal('localStorage', mock);
+      const hook = renderHook(() => useOpenFiles('main'));
+      await act(async () => {
+        await hook.result.current.openFile('notes.md');
+      });
+      return hook;
+    }
+
+    async function resync(hook: Awaited<ReturnType<typeof openNotes>>) {
+      await act(async () => {
+        hook.result.current.resyncOpenFiles();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+
+    it('takes the new version of an open tab whose file changed while the stream was down', async () => {
+      const disk: Disk = { 'notes.md': { content: 'original', mtime: 1 } };
+      mockDisk(disk);
+      const hook = await openNotes();
+
+      disk['notes.md'] = { content: 'changed while the stream was down', mtime: 2 };
+      await resync(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        content: 'changed while the stream was down',
+        savedContent: 'changed while the stream was down',
+        mtime: 2,
+        dirty: false,
+        locked: false,
+        changedOnDisk: false,
+      });
+    });
+
+    it('leaves a tab alone when its file did not change', async () => {
+      mockDisk({ 'notes.md': { content: 'original', mtime: 1 } });
+      const hook = await openNotes();
+      const before = hook.result.current.openFiles[0];
+
+      await resync(hook);
+
+      expect(hook.result.current.openFiles[0]).toBe(before);
+    });
+
+    it('keeps unsaved edits and flags the tab when its file changed while the stream was down', async () => {
+      const disk: Disk = { 'notes.md': { content: 'original', mtime: 1 } };
+      mockDisk(disk);
+      const hook = await openNotes();
+      act(() => {
+        hook.result.current.updateContent('notes.md', 'my unsaved notes');
+      });
+
+      disk['notes.md'] = { content: 'changed while the stream was down', mtime: 2 };
+      await resync(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({
+        content: 'my unsaved notes',
+        savedContent: 'original',
+        mtime: 1,
+        dirty: true,
+        changedOnDisk: true,
+      });
+      expect(hook.result.current.getDirtyFilePaths()).toEqual(['notes.md']);
+    });
+
+    it('does not flag a tab with unsaved edits when its file did not change', async () => {
+      mockDisk({ 'notes.md': { content: 'original', mtime: 1 } });
+      const hook = await openNotes();
+      act(() => {
+        hook.result.current.updateContent('notes.md', 'my unsaved notes');
+      });
+
+      await resync(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'my unsaved notes', dirty: true });
+      expect(hook.result.current.openFiles[0].changedOnDisk).toBeFalsy();
+    });
+
+    it('shows a deleted file as deleted, and flags unsaved edits instead', async () => {
+      const disk: Disk = {
+        'notes.md': { content: 'original', mtime: 1 },
+        'draft.md': { content: 'draft', mtime: 1 },
+      };
+      mockDisk(disk);
+      const hook = await openNotes();
+      await act(async () => {
+        await hook.result.current.openFile('draft.md');
+      });
+      act(() => {
+        hook.result.current.updateContent('draft.md', 'my draft');
+      });
+
+      disk['notes.md'] = null;
+      disk['draft.md'] = null;
+      await resync(hook);
+
+      const [notes, draft] = hook.result.current.openFiles;
+      expect(notes).toMatchObject({ path: 'notes.md', error: 'File was deleted' });
+      expect(draft).toMatchObject({ path: 'draft.md', content: 'my draft', dirty: true, changedOnDisk: true });
+      expect(draft.error).toBeUndefined();
+    });
+
+    it('loads a tab whose read failed while the server was away', async () => {
+      const { mock } = createLocalStorageMock();
+      vi.stubGlobal('localStorage', mock);
+      vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+      const hook = renderHook(() => useOpenFiles('main'));
+      await act(async () => {
+        await hook.result.current.openFile('notes.md');
+      });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ error: 'Network error', loading: false });
+
+      mockDisk({ 'notes.md': { content: 'original', mtime: 1 } });
+      await resync(hook);
+
+      expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'original', mtime: 1, error: undefined });
+    });
+
+    it('leaves an image tab alone: it is not read as text and its viewer is not reloaded', async () => {
+      const reads = mockDisk({});
+      const { mock } = createLocalStorageMock();
+      vi.stubGlobal('localStorage', mock);
+      const hook = renderHook(() => useOpenFiles('main'));
+      await act(async () => {
+        await hook.result.current.openFile('diagram.png');
+      });
+      const before = hook.result.current.openFiles[0];
+
+      await resync(hook);
+
+      expect(hook.result.current.openFiles[0]).toBe(before);
+      expect(reads).toEqual([]);
+    });
+
+    it('does not lock a tab, so no agent-editing overlay appears', async () => {
+      const disk: Disk = { 'notes.md': { content: 'original', mtime: 1 } };
+      mockDisk(disk);
+      const hook = await openNotes();
+      disk['notes.md'] = { content: 'newer', mtime: 2 };
+
+      await act(async () => {
+        hook.result.current.resyncOpenFiles();
+        await Promise.resolve();
+        expect(hook.result.current.openFiles[0].locked).toBe(false);
+      });
+      await waitFor(() => expect(hook.result.current.openFiles[0].content).toBe('newer'));
+      expect(hook.result.current.openFiles[0].locked).toBe(false);
+    });
+
+    it('leaves a tab that is still opening to its own read', async () => {
+      const first = createDeferred<Response>();
+      const reads: string[] = [];
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = getRequestUrl(input);
+        reads.push(url.searchParams.get('path') ?? '');
+        return await first.promise;
+      });
+      const { mock } = createLocalStorageMock();
+      vi.stubGlobal('localStorage', mock);
+      const hook = renderHook(() => useOpenFiles('main'));
+      act(() => {
+        void hook.result.current.openFile('notes.md');
+      });
+      expect(hook.result.current.openFiles[0]).toMatchObject({ loading: true });
+
+      act(() => {
+        hook.result.current.resyncOpenFiles();
+      });
+      expect(reads).toEqual(['notes.md']);
+
+      await act(async () => {
+        first.resolve(createJsonResponse({ ok: true, content: 'original', mtime: 1 }));
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(hook.result.current.openFiles[0]).toMatchObject({ content: 'original', loading: false });
+      });
+    });
+
+    it('lets a save after the resync use the version it caught up to', async () => {
+      const disk: Disk = { 'notes.md': { content: 'original', mtime: 1 } };
+      mockDisk(disk);
+      const hook = await openNotes();
+      disk['notes.md'] = { content: 'newer', mtime: 2 };
+      await resync(hook);
+
+      const writes: Array<number | undefined> = [];
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = getRequestUrl(input);
+        if (url.pathname === '/api/files/write') {
+          writes.push((JSON.parse(String(init?.body ?? '{}')) as { expectedMtime?: number }).expectedMtime);
+          return createJsonResponse({ ok: true, mtime: 3 });
+        }
+        return createJsonResponse({ ok: false }, { ok: false, status: 404 });
+      });
+      act(() => {
+        hook.result.current.updateContent('notes.md', 'newer plus mine');
+      });
+      let saved: { ok: boolean } | undefined;
+      await act(async () => {
+        saved = await hook.result.current.saveFile('notes.md');
+      });
+
+      expect(saved).toEqual({ ok: true });
+      expect(writes).toEqual([2]);
+    });
+  });
+
   describe('renaming or moving an open file', () => {
     function mockRenamableFile() {
       const reads: string[] = [];

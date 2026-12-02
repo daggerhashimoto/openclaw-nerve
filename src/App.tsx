@@ -389,7 +389,7 @@ export default function App({ onLogout }: AppProps) {
   // File browser state
   const {
     openFiles, activeTab, setActiveTab,
-    openFile, closeFile, updateContent, saveFile, reloadFile,
+    openFile, closeFile, updateContent, saveFile, reloadFile, resyncOpenFiles,
     handleFileChanged, ignorePathChange, dismissDiskChange, remapOpenPaths, closeOpenPathsByPrefix,
     hasDirtyFiles, saveAllDirtyFiles, discardAllDirtyFiles, discardDirtyFilesFor,
   } = useOpenFiles(workspaceAgentId);
@@ -418,11 +418,19 @@ export default function App({ onLogout }: AppProps) {
     });
   }, [handleFileChanged]);
 
+  // The event stream is back after a drop: file changes sent meanwhile are lost, so read the open tabs and the tree again.
+  const [fileTreeResyncRequest, setFileTreeResyncRequest] = useState(0);
+  const onServerReconnect = useCallback(() => {
+    resyncOpenFiles();
+    setFileTreeResyncRequest((request) => request + 1);
+  }, [resyncOpenFiles]);
+
   // Dashboard data (extracted hook) — single SSE connection handles all events
   const { memories, memoriesLoading, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: incomingCalls.handleServerEvent,
+    onReconnect: onServerReconnect,
   });
 
   // UI state
@@ -1522,6 +1530,7 @@ export default function App({ onLogout }: AppProps) {
                 onAddToChat={(path, kind, agentId) => chatPanelRef.current?.addWorkspacePath(path, kind, agentId ?? workspaceAgentId)}
                 addToChatEnabled={addToChatEnabled}
                 lastChangedEvent={lastChangedEvent}
+                resyncRequest={fileTreeResyncRequest}
                 revealRequest={revealRequest}
                 onRemapOpenPaths={remapOpenPaths}
                 onPathChangeStart={ignorePathChange}
@@ -1552,6 +1561,7 @@ export default function App({ onLogout }: AppProps) {
                     onAddToChat={(path, kind, agentId) => chatPanelRef.current?.addWorkspacePath(path, kind, agentId ?? workspaceAgentId)}
                     addToChatEnabled={addToChatEnabled}
                     lastChangedEvent={lastChangedEvent}
+                    resyncRequest={fileTreeResyncRequest}
                     revealRequest={revealRequest}
                     onRemapOpenPaths={remapOpenPaths}
                     onPathChangeStart={ignorePathChange}

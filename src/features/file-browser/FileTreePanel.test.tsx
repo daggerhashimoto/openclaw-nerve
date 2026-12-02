@@ -73,6 +73,7 @@ const defaultMockHook = {
   selectFile: vi.fn(),
   refresh: vi.fn(),
   handleFileChange: vi.fn(),
+  refreshOpenDirectories: vi.fn(),
   revealPath: vi.fn(),
 };
 
@@ -1315,6 +1316,41 @@ describe('FileTreePanel', () => {
       );
 
       expect(defaultMockHook.handleFileChange).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('resync after the event stream reconnects', () => {
+    function renderPanel(resyncRequest?: number) {
+      return (
+        <FileTreePanel
+          workspaceAgentId="agent-a"
+          onOpenFile={mockOnOpenFile}
+          onRemapOpenPaths={mockOnRemapOpenPaths}
+          onCloseOpenPaths={mockOnCloseOpenPaths}
+          collapsed={false}
+          onCollapseChange={vi.fn()}
+          resyncRequest={resyncRequest}
+        />
+      );
+    }
+
+    it('lists the open folders again each time the request changes, and not when the panel mounts', () => {
+      const { rerender } = render(renderPanel(0));
+      expect(defaultMockHook.refreshOpenDirectories).not.toHaveBeenCalled();
+
+      rerender(renderPanel(1));
+      expect(defaultMockHook.refreshOpenDirectories).toHaveBeenCalledTimes(1);
+
+      rerender(renderPanel(1));
+      expect(defaultMockHook.refreshOpenDirectories).toHaveBeenCalledTimes(1);
+
+      rerender(renderPanel(2));
+      expect(defaultMockHook.refreshOpenDirectories).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not list the folders again for a panel that opens after the reconnect', () => {
+      render(renderPanel(3));
+      expect(defaultMockHook.refreshOpenDirectories).not.toHaveBeenCalled();
     });
   });
 

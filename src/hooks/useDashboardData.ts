@@ -28,6 +28,8 @@ export interface DashboardDataOptions {
   onFileChanged?: FileChangedHandler;
   /** Called for every SSE event, so other features share this one connection. */
   onServerEvent?: (event: ServerEvent) => void;
+  /** Called when the SSE stream is back after a drop, to read again what its missed events would have said. */
+  onReconnect?: () => void;
 }
 
 export interface DashboardDataState {
@@ -65,6 +67,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const refreshTokensRef = useRef<((signal?: AbortSignal) => Promise<void>) | undefined>(undefined);
   const onFileChangedRef = useRef(options.onFileChanged);
   const onServerEventRef = useRef(options.onServerEvent);
+  const onReconnectRef = useRef(options.onReconnect);
   const agentIdRef = useRef(activeAgentId);
   const tokenRangeRef = useRef(tokenRange);
 
@@ -116,6 +119,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   refreshTokensRef.current = refreshTokens;
   onFileChangedRef.current = options.onFileChanged;
   onServerEventRef.current = options.onServerEvent;
+  onReconnectRef.current = options.onReconnect;
   agentIdRef.current = activeAgentId;
   tokenRangeRef.current = tokenRange;
 
@@ -155,7 +159,8 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
   // Subscribe to SSE events from the backend
   // This catches local file changes and API-triggered updates
-  useServerEvents(handleSSEEvent);
+  const handleSSEReconnect = useCallback(() => onReconnectRef.current?.(), []);
+  useServerEvents(handleSSEEvent, { onReconnect: handleSSEReconnect });
 
   // Subscribe to WebSocket events for real-time memory and token updates
   useEffect(() => {

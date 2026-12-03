@@ -77,4 +77,48 @@ describe('KanbanBoard', () => {
     expect(screen.getByText('Blocked on legal')).toBeInTheDocument();
     expect(screen.getByText('Chase the contract')).toBeInTheDocument();
   });
+
+  it('shows a configured column title exactly as typed, not in sentence case', () => {
+    renderBoard({
+      hasAnyTasks: true,
+      boardColumns: ['todo', 'waiting-for-github', 'qa'],
+      columns: [
+        { key: 'todo', title: 'To-do for Q3', visible: true },
+        { key: 'waiting-for-github', title: 'Waiting for GitHub', visible: true },
+        { key: 'qa', title: 'QA Sign Off', visible: true },
+      ],
+      tasksByStatus: () => [],
+    });
+
+    expect(screen.getByText('To-do for Q3')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for GitHub')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for github')).not.toBeInTheDocument();
+    expect(screen.getByText('QA Sign Off')).toBeInTheDocument();
+  });
+
+  it('sets the stock titles of the built-in columns in sentence case', () => {
+    renderBoard({
+      hasAnyTasks: true,
+      boardColumns: ['todo', 'in-progress'],
+      columns: [
+        { key: 'todo', title: 'To Do', visible: true },
+        { key: 'in-progress', title: 'In Progress', visible: true },
+      ],
+      tasksByStatus: () => [],
+    });
+
+    expect(screen.getByText('To do')).toBeInTheDocument();
+    expect(screen.getByText('In progress')).toBeInTheDocument();
+  });
+
+  it('names a column with no configured title from its key, in sentence case', () => {
+    renderBoard({
+      hasAnyTasks: true,
+      boardColumns: ['todo', 'needs-review'],
+      tasksByStatus: () => [],
+    });
+
+    expect(screen.getByText('To do')).toBeInTheDocument();
+    expect(screen.getByText('Needs review')).toBeInTheDocument();
+  });
 });

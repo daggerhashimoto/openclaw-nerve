@@ -997,16 +997,24 @@ app.post('/api/kanban/tasks', rateLimitGeneral, async (c) => {
 });
 
 /**
+ * Ask the gateway to stop one child session, the same chat.abort the app's Stop sends. A request
+ * only: it is not awaited and a failure is logged, so the caller never learns whether the agent
+ * stopped. Does nothing without a session key.
+ */
+function requestChildStop(childSessionKey: string | undefined, taskId: string): void {
+  if (!childSessionKey) return;
+  void gatewayRpcCall('chat.abort', { sessionKey: childSessionKey }, 5_000).catch((err) => {
+    console.warn(`[kanban] Could not stop agent session ${childSessionKey} for task ${taskId}:`, err);
+  });
+}
+
+/**
  * Stop the agent behind a run the store has just ended, the same chat.abort the app's Stop sends.
  * Best effort and not awaited: the board has already changed, and a slow or down gateway must not
  * hold up the answer. `task` is the stored result, whose run carries the latest child session key.
  */
 function stopAgentOfRun(task: KanbanTask): void {
-  const childSessionKey = task.run?.childSessionKey;
-  if (!childSessionKey) return;
-  void gatewayRpcCall('chat.abort', { sessionKey: childSessionKey }, 5_000).catch((err) => {
-    console.warn(`[kanban] Could not stop agent session ${childSessionKey} for task ${task.id}:`, err);
-  });
+  requestChildStop(task.run?.childSessionKey, task.id);
 }
 
 /** A PATCH or reorder that ended a running run by moving its card out of In Progress stops the agent too. */
@@ -1491,15 +1499,27 @@ Deliver your result as a clear summary of what was done.`;
         return;
       }
 
+      let runEnded = false;
       try {
         if (launchResult.runId || launchResult.childSessionKey) {
-          await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
+          // null: the run is no longer the task's running run
+          const attached = await store.attachRunIdentifiers(id, fallbackLaunch.sessionKey, {
             childSessionKey: launchResult.childSessionKey,
             runId: launchResult.runId,
           });
+          runEnded = attached === null;
         }
       } catch (err) {
         console.error(`[kanban] Failed to attach run metadata for task ${id}:`, err);
+      }
+
+      if (runEnded) {
+        // The run was aborted, or its card moved out of In Progress, while the launch was in
+        // flight. The stored run had no child session key then, so that stop sent nothing, and the
+        // child the launch started is still working: ask the gateway to stop it, and watch nothing.
+        console.warn(`[kanban] Run for task ${id} ended before its agent session was linked; stopping ${launchResult.childSessionKey ?? 'no known session'}`);
+        requestChildStop(launchResult.childSessionKey, id);
+        return;
       }
 
       pollFallbackSessionCompletion(store, id, {

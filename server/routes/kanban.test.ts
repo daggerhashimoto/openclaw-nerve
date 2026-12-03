@@ -2808,6 +2808,115 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
       expect(gatewayRpcMock.mock.calls.some((call) => call[0] === 'chat.abort')).toBe(false);
     });
 
+    describe('when the run ends while the launch is still in flight', () => {
+      /** An app whose launch waits until the test releases it, then links a child session. */
+      async function buildAppWithSlowLaunch() {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+          buildKanbanFallbackRunKey: buildMockRootSessionKey,
+          resolveKanbanFallbackParentSessionKey: vi.fn(() => 'agent:reviewer:main'),
+          launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => {
+            await gate;
+            return {
+              sessionKey: buildMockRootSessionKey(label),
+              parentSessionKey,
+              childSessionKey,
+              knownSessionKeysBefore: [parentSessionKey],
+              runId: 'run-late',
+            };
+          }),
+        }));
+        const gatewayRpcMock = vi.fn(async (method: string) => {
+          if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };
+          return {};
+        });
+        const app = await buildApp({ executionMode: 'fallback', gatewayRpcMock });
+        const task = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+        const executed = await (await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).json() as KanbanTask;
+        expect(executed.run?.status).toBe('running');
+        expect(executed.run?.childSessionKey).toBeUndefined();
+        return { app, task, executed, gatewayRpcMock, release };
+      }
+
+      function chatAbortCalls(gatewayRpcMock: { mock: { calls: unknown[][] } }) {
+        return gatewayRpcMock.mock.calls.filter((call) => call[0] === 'chat.abort');
+      }
+
+      it('an abort sends nothing at first, then stops the child the launch started', async () => {
+        const { app, task, gatewayRpcMock, release } = await buildAppWithSlowLaunch();
+
+        const res = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
+        expect(res.status).toBe(200);
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+
+        release();
+        await waitInRealTime(() => {
+          expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
+        });
+        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+
+        const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+        expect(latest.status).toBe('todo');
+        expect(latest.run?.status).toBe('aborted');
+        expect(latest.run?.childSessionKey).toBeUndefined();
+      });
+
+      it('a move out of In Progress sends nothing at first, then stops the child the launch started', async () => {
+        const { app, task, executed, gatewayRpcMock, release } = await buildAppWithSlowLaunch();
+
+        const res = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+          version: executed.version,
+          status: 'review',
+        }));
+        expect(res.status).toBe(200);
+        expect(((await res.json()) as KanbanTask).run?.status).toBe('aborted');
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+
+        release();
+        await waitInRealTime(() => {
+          expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
+        });
+        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+
+        const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+        expect(latest.status).toBe('review');
+        expect(latest.run?.status).toBe('aborted');
+      });
+
+      it('a drag to another column behaves the same', async () => {
+        const { app, task, executed, gatewayRpcMock, release } = await buildAppWithSlowLaunch();
+
+        const res = await app.request(`/api/kanban/tasks/${task.id}/reorder`, json({
+          version: executed.version,
+          targetStatus: 'done',
+          targetIndex: 0,
+        }));
+        expect(res.status).toBe(200);
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+
+        release();
+        await waitInRealTime(() => {
+          expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(1);
+        });
+        expect(chatAbortCalls(gatewayRpcMock)[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+      });
+
+      it('leaves the child alone when the run is still going once the launch finishes', async () => {
+        const { app, task, gatewayRpcMock, release } = await buildAppWithSlowLaunch();
+
+        release();
+        await waitInRealTime(async () => {
+          const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+          expect(latest.run?.childSessionKey).toBe(childSessionKey);
+        });
+
+        const latest = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+        expect(latest.run?.status).toBe('running');
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+      });
+    });
+
     describe('when a running card is moved out of In Progress instead', () => {
       async function latestOf(app: Awaited<ReturnType<typeof buildApp>>, id: string) {
         return await (await app.request(`/api/kanban/tasks/${id}`)).json() as KanbanTask;

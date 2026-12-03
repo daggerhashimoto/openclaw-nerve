@@ -1,6 +1,6 @@
 /** Words and numbers for the usage panel, kept out of the component file so fast refresh stays whole. */
 
-import type { TokenRange } from '@/types';
+import type { TokenData, TokenRange } from '@/types';
 
 /** Provider ids as the gateway reports them, in the product's own words. */
 const PROVIDER_NAMES: Record<string, string> = {
@@ -21,6 +21,14 @@ export function providerName(source: string): string {
 /** Dollars with thousands separators and two decimals, the same shape the top bar prints. */
 export function fmtDollars(n: number, digits = 2): string {
   return '$' + n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/**
+ * Whether a usage read failed with no earlier reading to fall back on. Its totals are an empty report, so a
+ * spend figure printed from it ($0.00) would read as nothing spent. A stale reading keeps its figure.
+ */
+export function totalUnreadable(data: Pick<TokenData, 'error' | 'stale'> | null | undefined): boolean {
+  return Boolean(data?.error && !data.stale);
 }
 
 /** A rate limit the operator should start watching, and one that is about to bite. */

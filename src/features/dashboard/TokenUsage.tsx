@@ -13,6 +13,7 @@ import {
   planName,
   providerName,
   rangePhrase,
+  totalUnreadable,
   windowLabel,
 } from './usageWords';
 
@@ -301,13 +302,15 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
   const totalErrors = data?.totalErrors ?? 0;
   const planEstimate = data?.subscriptionEstimate ?? 0;
   const note = data ? incompleteNote(data) : null;
+  // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
+  const showTotal = !totalUnreadable(data);
   const showRanges = Boolean(onRangeChange) && data?.source !== 'files';
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="panel-header pr-3">
         <span className="panel-label">Usage</span>
-        {data && (
+        {data && showTotal && (
           <span className="ml-auto text-[0.867rem]">
             <span className="font-mono tabular text-foreground">{fmtDollars(totalCost)}</span>
             <span className="text-muted-foreground"> est. spend, {rangePhrase(data.range)}</span>

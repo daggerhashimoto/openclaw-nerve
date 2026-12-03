@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { ViewMode } from "@/features/command-palette/commands";
 import type { AgentLogEntry, EventEntry, TokenData, TokenRange } from "@/types";
-import { rangePhrase } from "@/features/dashboard/usageWords";
+import { rangePhrase, totalUnreadable } from "@/features/dashboard/usageWords";
 import { Pane } from "@/components/ui/Pane";
 import NerveLogo from "./NerveLogo";
 import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
@@ -277,7 +277,7 @@ export function TopBar({
 
   const totalCost = useMemo(() => {
     // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
-    if (!tokenData || (tokenData.error && !tokenData.stale)) return null;
+    if (!tokenData || totalUnreadable(tokenData)) return null;
     const cost = tokenData.totalCost ?? 0;
     return "$" + cost.toLocaleString("en-US", {
       minimumFractionDigits: 2,

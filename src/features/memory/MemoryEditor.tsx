@@ -30,6 +30,20 @@ function getMemoryDraftKind(title: string, date?: string): string {
   return `memory-editor:${draftDate}:${draftTitle}`;
 }
 
+/** Read a section from the server; throws with the server's message when it cannot be loaded. */
+async function fetchSectionContent(title: string, agentId: string, date: string | undefined, signal: AbortSignal): Promise<string> {
+  const params = new URLSearchParams({ title, agentId });
+  if (date) params.set('date', date);
+
+  const res = await fetch(`/api/memories/section?${params.toString()}`, { signal });
+  const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string } | null;
+
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || 'Failed to load section');
+  }
+  return data.content || '';
+}
+
 /** Inline editor for modifying a memory entry's content. */
 export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryEditorProps) {
   const draftKind = useMemo(() => getMemoryDraftKind(title, date), [title, date]);
@@ -44,11 +58,12 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
   const [error, setError] = useState<string | null>(null);
   // The section changed since this editor loaded it: the error bar then offers Reload
   const [sectionChanged, setSectionChanged] = useState(false);
-  // Reload bumps this to run the load effect again
-  const [reloadCount, setReloadCount] = useState(0);
+  // Reload is fetching the section; the operator's text and the stored draft stay in place until it succeeds
+  const [isReloading, setIsReloading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const requestVersionRef = useRef(0);
   const activeEditorKeyRef = useRef('');
+  const reloadControllerRef = useRef<AbortController | null>(null);
 
   const editorKey = useMemo(
     () => `${agentId}:${date ?? 'root'}:${title}`,
@@ -66,6 +81,10 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
   // Load persisted draft immediately, otherwise fetch the latest section content.
   useEffect(() => {
     const storedDraft = readPersistedDraft<MemoryEditorDraft>(draftKind, agentId);
+    // A reload of the previous section must not land on this one
+    reloadControllerRef.current?.abort();
+    reloadControllerRef.current = null;
+    setIsReloading(false);
     setIsSaving(false);
     setSectionChanged(false);
 
@@ -87,29 +106,17 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
 
     const fetchContent = async () => {
       try {
-        const params = new URLSearchParams({ title, agentId });
-        if (date) params.set('date', date);
-
-        const res = await fetch(`/api/memories/section?${params.toString()}`, {
-          signal: controller.signal,
-        });
-        const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string } | null;
+        const nextContent = await fetchSectionContent(title, agentId, date, controller.signal);
 
         if (controller.signal.aborted || requestVersionRef.current !== requestVersion || activeEditorKeyRef.current !== editorKey) {
           return;
         }
 
-        if (!res.ok || !data?.ok) {
-          setError(data?.error || 'Failed to load section');
-          return;
-        }
-
-        const nextContent = data.content || '';
         setContent(nextContent);
         setOriginalContent(nextContent);
       } catch (err) {
         if ((err as Error).name === 'AbortError') return;
-        if (requestVersionRef.current !== requestVersion || activeEditorKeyRef.current !== editorKey) {
+        if (controller.signal.aborted || requestVersionRef.current !== requestVersion || activeEditorKeyRef.current !== editorKey) {
           return;
         }
         setError((err as Error).message);
@@ -123,14 +130,17 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
     void fetchContent();
 
     return () => controller.abort();
-  }, [agentId, title, date, draftKind, editorKey, reloadCount]);
+  }, [agentId, title, date, draftKind, editorKey]);
 
-  // Focus textarea after loading
+  // Leaving the editor drops a reload that is still on its way
+  useEffect(() => () => reloadControllerRef.current?.abort(), []);
+
+  // Focus textarea after loading or reloading
   useEffect(() => {
-    if (!isLoading && textareaRef.current) {
+    if (!isLoading && !isReloading && textareaRef.current) {
       textareaRef.current.focus();
     }
-  }, [isLoading]);
+  }, [isLoading, isReloading]);
 
   const hasChanges = content !== originalContent;
 
@@ -146,7 +156,7 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
   }, [agentId, clearDraft, content, draftKind, hasChanges, isLoading, originalContent]);
 
   const handleSave = async () => {
-    if (!hasChanges || isSaving) return;
+    if (!hasChanges || isSaving || isReloading) return;
 
     const requestVersion = ++requestVersionRef.current;
     const requestEditorKey = editorKey;
@@ -199,10 +209,44 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
     onCancel();
   };
 
-  // Drop the edits and the stored draft, then load the section as it is now
-  const handleReload = () => {
-    clearDraft();
-    setReloadCount((count) => count + 1);
+  // Replace the edits with the section as it is now. The text and the stored draft stay
+  // until the section has loaded, so a failed load (network error, section deleted) loses nothing.
+  const handleReload = async () => {
+    if (isReloading || isSaving) return;
+
+    const requestVersion = ++requestVersionRef.current;
+    const requestEditorKey = editorKey;
+    const controller = new AbortController();
+    reloadControllerRef.current?.abort();
+    reloadControllerRef.current = controller;
+
+    setIsReloading(true);
+    setError(null);
+
+    const isStale = () => (
+      controller.signal.aborted
+      || requestVersionRef.current !== requestVersion
+      || activeEditorKeyRef.current !== requestEditorKey
+    );
+
+    try {
+      const nextContent = await fetchSectionContent(title, agentId, date, controller.signal);
+      if (isStale()) return;
+
+      clearDraft();
+      setContent(nextContent);
+      setOriginalContent(nextContent);
+      setSectionChanged(false);
+    } catch (err) {
+      if ((err as Error).name === 'AbortError' || isStale()) return;
+      // The edits are still here; the Reload button stays so the operator can try again
+      setError((err as Error).message);
+    } finally {
+      if (!isStale()) {
+        setIsReloading(false);
+        reloadControllerRef.current = null;
+      }
+    }
   };
 
   // Handle keyboard shortcuts
@@ -273,7 +317,7 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
             onKeyDown={handleKeyDown}
             className="flex-1 w-full bg-transparent text-[0.867rem] leading-relaxed font-mono text-foreground px-3 py-2 resize-none focus:outline-none border-none placeholder:text-muted-foreground"
             placeholder="Enter section content"
-            disabled={isSaving}
+            disabled={isSaving || isReloading}
             spellCheck={false}
             aria-label={`Edit ${date ? `${date} / ${title}` : title}`}
           />
@@ -301,7 +345,7 @@ export function MemoryEditor({ agentId, title, date, onSave, onCancel }: MemoryE
           <Button
             size="sm"
             onClick={handleSave}
-            disabled={!hasChanges || isSaving || isLoading}
+            disabled={!hasChanges || isSaving || isReloading || isLoading}
             title="Ctrl+S"
             className="text-[0.8rem] sm:h-6 sm:px-2"
           >

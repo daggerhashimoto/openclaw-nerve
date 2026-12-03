@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { writePersistedDraft } from '@/features/workspace/persistedDrafts';
+import { readPersistedDraft, writePersistedDraft } from '@/features/workspace/persistedDrafts';
 import { MemoryEditor } from './MemoryEditor';
 
 type FetchResponse = {
@@ -29,6 +29,7 @@ function deferred<T>() {
 }
 
 const CHANGED = 'Section changed since you opened it';
+const DRAFT_KIND = 'memory-editor:root:Project';
 
 describe('MemoryEditor', () => {
   let originalFetch: typeof globalThis.fetch;
@@ -158,6 +159,7 @@ describe('MemoryEditor', () => {
     });
     expect(screen.queryByText(CHANGED)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(readPersistedDraft(DRAFT_KIND, 'alpha')).toBeNull();
 
     // The next save builds on the reloaded text
     await user.type(screen.getByLabelText('Edit Project'), ' (checked)');
@@ -167,6 +169,99 @@ describe('MemoryEditor', () => {
     expect(putBodies[1]).toMatchObject({
       content: '- First\n- Added by the agent (checked)',
       baseContent: '- First\n- Added by the agent',
+    });
+  });
+
+  it('keeps the edits and the stored draft while Reload fetches, and when the fetch fails', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    const reloadLoad = deferred<FetchResponse>();
+    let loads = 0;
+
+    globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return Promise.resolve(jsonResponse({ ok: false, error: CHANGED }, 409));
+      }
+      if (String(input) === '/api/memories/section?title=Project&agentId=alpha') {
+        loads += 1;
+        if (loads === 1) return Promise.resolve(jsonResponse({ ok: true, content: '- First' }));
+        if (loads === 2) return reloadLoad.promise;
+        return Promise.resolve(jsonResponse({ ok: true, content: '- First\n- Added by the agent' }));
+      }
+      throw new Error(`Unexpected fetch: ${String(input)}`);
+    }) as typeof globalThis.fetch;
+
+    render(<MemoryEditor agentId="alpha" title="Project" onSave={onSave} onCancel={vi.fn()} />);
+
+    await user.type(await screen.findByLabelText('Edit Project'), ' edited');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    expect(readPersistedDraft(DRAFT_KIND, 'alpha')).toEqual({
+      content: '- First edited',
+      originalContent: '- First',
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+
+    // While the section is on its way the operator's text and the draft are untouched
+    await waitFor(() => expect(loads).toBe(2));
+    expect(screen.getByLabelText('Edit Project')).toHaveValue('- First edited');
+    expect(readPersistedDraft(DRAFT_KIND, 'alpha')).toEqual({
+      content: '- First edited',
+      originalContent: '- First',
+    });
+
+    // The section is gone: the editor shows the error, the text and the draft survive
+    await act(async () => {
+      reloadLoad.resolve(jsonResponse({ ok: false, error: 'Section not found' }, 404));
+    });
+
+    expect(await screen.findByText('Section not found')).toBeInTheDocument();
+    expect(screen.getByLabelText('Edit Project')).toHaveValue('- First edited');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(readPersistedDraft(DRAFT_KIND, 'alpha')).toEqual({
+      content: '- First edited',
+      originalContent: '- First',
+    });
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Reload is still offered; once it succeeds the text is replaced and the draft is dropped
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('Edit Project')).toHaveValue('- First\n- Added by the agent');
+    });
+    expect(screen.queryByText('Section not found')).not.toBeInTheDocument();
+    expect(readPersistedDraft(DRAFT_KIND, 'alpha')).toBeNull();
+  });
+
+  it('keeps the edits and the stored draft when the Reload request itself fails', async () => {
+    const user = userEvent.setup();
+    let loads = 0;
+
+    globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return Promise.resolve(jsonResponse({ ok: false, error: CHANGED }, 409));
+      }
+      if (String(input) === '/api/memories/section?title=Project&agentId=alpha') {
+        loads += 1;
+        return loads === 1
+          ? Promise.resolve(jsonResponse({ ok: true, content: '- First' }))
+          : Promise.reject(new Error('Network down'));
+      }
+      throw new Error(`Unexpected fetch: ${String(input)}`);
+    }) as typeof globalThis.fetch;
+
+    render(<MemoryEditor agentId="alpha" title="Project" onSave={vi.fn()} onCancel={vi.fn()} />);
+
+    await user.type(await screen.findByLabelText('Edit Project'), ' edited');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(await screen.findByRole('button', { name: 'Reload' }));
+
+    expect(await screen.findByText('Network down')).toBeInTheDocument();
+    expect(screen.getByLabelText('Edit Project')).toHaveValue('- First edited');
+    expect(readPersistedDraft(DRAFT_KIND, 'alpha')).toEqual({
+      content: '- First edited',
+      originalContent: '- First',
     });
   });
 

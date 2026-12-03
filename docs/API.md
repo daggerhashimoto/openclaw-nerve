@@ -3130,7 +3130,7 @@ Update a task. Requires the current `version` for optimistic concurrency (CAS). 
 | `version` | `number` | Yes | Current task version (integer, 1 or more) |
 | `title` | `string` | No | New title (1 to 500 chars) |
 | `description` | `string \| null` | No | New description (max 10000 chars). `null` clears |
-| `status` | `string` | No | New status. No workflow checks; the task moves to the end of the new column. Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` and stops the agent session, as `POST .../abort` does (best effort, see there) |
+| `status` | `string` | No | New status. No workflow checks; the task moves to the end of the new column. Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` and asks the gateway to stop the agent session, as `POST .../abort` does (best effort, see there) |
 | `priority` | `string` | No | New priority |
 | `assignee` | `string \| null` | No | New assignee (canonicalized). `null` clears |
 | `labels` | `string[]` | No | Replaces all labels (max 50, each max 100 chars) |
@@ -3175,7 +3175,7 @@ Delete a task permanently. Works in any status and needs no `version`. It does n
 
 ### `POST /api/kanban/tasks/:id/reorder`
 
-Move a task to a position in its own column or in another column. CAS-versioned. This is a plain move with no workflow checks (moving a task to `in-progress` does not start a run). Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` (with `endedAt`) and asks the gateway to stop the run's agent session, as `POST .../abort` does; that request is best effort and skipped when the run has no child session yet. The task stays in the column it was moved to.
+Move a task to a position in its own column or in another column. CAS-versioned. This is a plain move with no workflow checks (moving a task to `in-progress` does not start a run). Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` (with `endedAt`) and asks the gateway to stop the run's agent session, as `POST .../abort` does; that request is best effort and skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child). The task stays in the column it was moved to.
 
 **Rate limit:** General (60/min)
 
@@ -3347,7 +3347,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 
 ### `POST /api/kanban/tasks/:id/abort`
 
-Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet, and a failed or slow gateway does not change the response.
+Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child), and a failed or slow gateway does not change the response.
 
 **Rate limit:** General (60/min)
 

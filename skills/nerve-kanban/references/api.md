@@ -275,7 +275,7 @@ Update a task. Requires the CAS version. Omitted fields are left alone; `null` c
 | `version` | number (integer, 1 or more) | **yes** | Must match the current version |
 | `title` | string (1 to 500) | no | |
 | `description` | string (max 10000) \| null | no | null clears |
-| `status` | TaskStatus | no | No workflow check; moves to the end of the new column. Moving out of `in-progress` while the run is `running` ends the run as `aborted` and stops the agent session, as `/abort` does |
+| `status` | TaskStatus | no | No workflow check; moves to the end of the new column. Moving out of `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the agent session (best effort, as `/abort` does) |
 | `priority` | TaskPriority | no | |
 | `assignee` | TaskActor \| null | no | Canonicalized; null clears |
 | `labels` | string[] (max 50, 100 chars each) | no | Replaces all labels |
@@ -437,7 +437,7 @@ curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/reject" \
 
 ### POST /api/kanban/tasks/:id/abort
 
-Abort a running task: `in-progress` to `todo`, run marked `aborted`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet, and a failed or slow gateway does not change the response.
+Abort a running task: `in-progress` to `todo`, run marked `aborted`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child), and a failed or slow gateway does not change the response.
 
 **Path params:** `id`: task ID
 

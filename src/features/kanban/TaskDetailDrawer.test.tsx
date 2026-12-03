@@ -376,6 +376,34 @@ describe('TaskDetailDrawer', () => {
       });
     });
 
+    it('shows a configured column title exactly as typed in the header and the status choices', () => {
+      render(
+        <TaskDetailDrawer
+          task={makeTask({ status: 'waiting-for-github' })}
+          columns={[
+            { key: 'todo', title: 'To Do', visible: true },
+            { key: 'waiting-for-github', title: 'Waiting for GitHub', visible: true },
+          ]}
+          onClose={vi.fn()}
+          onUpdate={vi.fn(async () => makeTask())}
+          onDelete={vi.fn(async () => {})}
+        />,
+      );
+
+      expect(screen.getByText('Waiting for GitHub', { selector: 'span' })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Waiting for GitHub' })).toBeInTheDocument();
+      expect(screen.queryByText('Waiting for github', { selector: 'span' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: 'Waiting for github' })).not.toBeInTheDocument();
+      // The stock title of a built-in column still reads in sentence case
+      expect(screen.getByRole('option', { name: 'To do' })).toBeInTheDocument();
+    });
+
+    it('names a task in a column the config does not list from its key, in sentence case', () => {
+      renderWithColumns(makeTask({ status: 'archived-q3' }));
+
+      expect(screen.getByRole('option', { name: 'Archived q3' })).toBeInTheDocument();
+    });
+
     it('keeps the task in its own column when the board config does not list it', () => {
       renderWithColumns(makeTask({ status: 'archived-q3' }));
 

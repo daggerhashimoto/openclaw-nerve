@@ -460,6 +460,40 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(sentPayload(onSend).gatewayFiles?.map((f) => f.file.name)).toEqual(['two.pdf']);
     });
 
+    it('sends a file once the text that pushed it over the request limit is gone, though it was marked beside that text', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('big.bin', 'application/octet-stream', 18 * MB), fileOf('note.txt', 'text/plain', 10));
+      await waitFor(() => expect(screen.getByText('note.txt')).toBeInTheDocument());
+      expect(document.querySelectorAll('[data-attachment-state="error"]')).toHaveLength(0);
+
+      // 2 MB of text no longer leaves the 18 MB file room in the request, so removing the other file marks it
+      fireEvent.input(screen.getByLabelText('Message input'), { target: { value: 'x'.repeat(2 * MB) } });
+      fireEvent.click(screen.getByLabelText('Remove note.txt'));
+      await waitFor(() => expect(document.querySelectorAll('[data-attachment-state="error"]')).toHaveLength(1));
+
+      fireEvent.input(screen.getByLabelText('Message input'), { target: { value: '' } });
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText(/Remove the attachments marked in red/)).not.toBeInTheDocument();
+      expect(sentPayload(onSend).gatewayFiles?.map((f) => f.file.name)).toEqual(['big.bin']);
+    });
+
+    it('marks the file that no longer fits beside text typed after it was staged, and sends nothing', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      pick(fileOf('big.bin', 'application/octet-stream', 18 * MB));
+      await waitFor(() => expect(screen.getByText('big.bin')).toBeInTheDocument());
+
+      fireEvent.input(screen.getByLabelText('Message input'), { target: { value: 'x'.repeat(2 * MB) } });
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(screen.getByText(/Remove the attachments marked in red/)).toBeInTheDocument());
+      expect(onSend).not.toHaveBeenCalled();
+      expect(document.querySelectorAll('[data-attachment-state="error"]')).toHaveLength(1);
+    });
+
     it('keeps a file marked when it still does not fit beside the files left', async () => {
       render(<InputBar onSend={vi.fn()} isGenerating={false} />);
 

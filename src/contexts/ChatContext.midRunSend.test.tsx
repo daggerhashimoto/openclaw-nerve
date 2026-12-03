@@ -31,14 +31,21 @@ describe('ChatContext send while a run is going', () => {
     vi.useRealTimers();
   });
 
-  async function setup({ refuseSecondSend = false } = {}) {
+  async function setup({ refuseSecondSend = false, holdSecondAck = false } = {}) {
     let handler: ((msg: GatewayEvent) => void) | null = null;
     let sends = 0;
+    let acknowledgeSecondSend: (() => void) | null = null;
     const rpcMock = vi.fn(async (method: string) => {
       if (method === 'chat.send') {
         sends += 1;
         if (refuseSecondSend && sends === 2) throw new Error('Not connected');
-        return { runId: `run-${sends}`, status: 'started' };
+        const ack = { runId: `run-${sends}`, status: 'started' };
+        if (holdSecondAck && sends === 2) {
+          return new Promise((resolve) => {
+            acknowledgeSecondSend = () => resolve(ack);
+          });
+        }
+        return ack;
       }
       if (method === 'chat.history') return { messages: [] };
       return {};
@@ -72,9 +79,9 @@ describe('ChatContext send while a run is going', () => {
     render(<ChatProvider><Consumer /></ChatProvider>);
     await waitFor(() => expect(handler).not.toBeNull());
 
-    const emit = (event: string, payload: Record<string, unknown>) => {
+    const emit = (event: string, payload: Record<string, unknown>, seq?: number) => {
       act(() => {
-        handler!({ type: 'event', event, payload });
+        handler!({ type: 'event', event, payload, ...(seq === undefined ? {} : { seq }) });
       });
     };
     const getChat = () => chat!;
@@ -83,7 +90,21 @@ describe('ChatContext send while a run is going', () => {
         await getChat().handleSend(text);
       });
     };
-    return { emit, getChat, send };
+    const historyCalls = () => rpcMock.mock.calls.filter(([method]) => method === 'chat.history').length;
+    /** Starts a send the Gateway has not acknowledged yet; the returned function delivers the ack. */
+    const sendHeld = (text: string) => {
+      let done: Promise<unknown> = Promise.resolve();
+      act(() => {
+        done = getChat().handleSend(text);
+      });
+      return async () => {
+        await act(async () => {
+          acknowledgeSecondSend!();
+          await done;
+        });
+      };
+    };
+    return { emit, getChat, send, sendHeld, historyCalls };
   }
 
   const frame = (runId: string, payload: Record<string, unknown>) => ({ sessionKey: SESSION, runId, ...payload });
@@ -152,5 +173,28 @@ describe('ChatContext send while a run is going', () => {
     await waitFor(() => expect(getChat().messages.find((m) => m.rawText === 'Keep it short')?.failed).toBe(true));
     expect(getChat().isGenerating).toBe(true);
     expect(getChat().stream.html).toContain('Forests absorb');
+  });
+
+  it('puts the acknowledged run on screen when the run before it ended while the ack was on its way', async () => {
+    const { emit, getChat, send, sendHeld, historyCalls } = await setup({ holdSecondAck: true });
+    await send('Write about forests');
+    emit('chat', frame('run-1', { state: 'status', seq: 1, phase: 'preparing_workspace' }), 1);
+    emit('chat', frame('run-1', { state: 'delta', seq: 2, deltaText: 'Forests absorb', message: textMessage('Forests absorb', NOW) }), 2);
+    await waitFor(() => expect(getChat().stream.html).toContain('Forests absorb'));
+
+    // The second message goes out mid-run; the run it was sent into ends before its ack arrives.
+    const acknowledge = sendHeld('Keep it short');
+    emit('chat', frame('run-1', { state: 'final', seq: 3, stopReason: 'stop', message: textMessage('Forests absorb carbon.', NOW + 2000) }), 3);
+    await waitFor(() => expect(getChat().isGenerating).toBe(false));
+    await acknowledge();
+
+    // Nothing else holds the screen, so the run the ack names does.
+    expect(getChat().isGenerating).toBe(true);
+    expect(getChat().processingStage).toBe('thinking');
+
+    // Its first frame (4) is lost; the frame after it shows the gap and reads history.
+    const before = historyCalls();
+    emit('chat', frame('run-2', { state: 'delta', seq: 2, deltaText: 'Trees store carbon.', message: textMessage('Trees store carbon.', NOW + 3000) }), 5);
+    await waitFor(() => expect(historyCalls()).toBeGreaterThan(before));
   });
 });

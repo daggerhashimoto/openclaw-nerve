@@ -171,6 +171,9 @@ export function useModelEffort(): UseModelEffortReturn {
   // we don't re-fetch when switching back to a previously visited session.
   const [resolvedSessionModels, setResolvedSessionModels] = useState<Record<string, string>>({});
   const [resolvedSessionThinking, setResolvedSessionThinking] = useState<Record<string, EffortLevel>>({});
+  // The model the operator last picked in each room. What a room's transcript or cron payload says
+  // is the model it opened with, so a fetch that lands after a pick must not replace the pick.
+  const pickedSessionModelsRef = useRef<Record<string, string>>({});
 
   // The gateway row first: it follows a switch made here. The cache reads the transcript's first
   // model_change or the cron payload, which says nothing about a switch since, so it only fills in
@@ -405,7 +408,7 @@ export function useModelEffort(): UseModelEffortReturn {
         }
       }
 
-      if (resolvedModel && !signal.cancelled) {
+      if (resolvedModel && !signal.cancelled && !pickedSessionModelsRef.current[currentSession]) {
         // Cache the resolved model: this feeds into currentSessionModel which
         // drives the render-time sync. No optimistic lock needed because the
         // cache makes currentSessionModel return the correct value directly.
@@ -514,6 +517,7 @@ export function useModelEffort(): UseModelEffortReturn {
         updateSession(currentSession, { model: optimisticModel });
         // A row without a model falls back to the cache, so the cache learns the switch too.
         if (optimisticModel) {
+          pickedSessionModelsRef.current[currentSession] = optimisticModel;
           setResolvedSessionModels(cached => ({ ...cached, [currentSession]: optimisticModel }));
         }
       }

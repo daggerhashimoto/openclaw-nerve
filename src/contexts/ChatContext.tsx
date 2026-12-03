@@ -1214,9 +1214,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const run = getOrCreateRunState(runsRef.current, ack.runId, currentSessionRef.current);
         run.status = ack.status;
         run.finalized = false;
-        if (!runOnScreen) {
+        // The run that was on screen when this went out may have ended while the ack was on its
+        // way. Then the acknowledged run is the one that follows and nothing else holds the
+        // screen, so it takes it: a frame of it that is lost is then caught as a gap.
+        const screenFree = !isGeneratingRef.current && activeRunIdRef.current === null;
+        if (!runOnScreen || screenFree) {
           activeRunIdRef.current = ack.runId;
           endedRunIdRef.current = null;
+          if (runOnScreen) {
+            streamHook.setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
+            setIsGenerating(true);
+            setProcessingStage('thinking');
+          }
           startThinking(ack.runId);
         }
         if (isVoice && voiceSendSeqRef.current === sendSeq) {

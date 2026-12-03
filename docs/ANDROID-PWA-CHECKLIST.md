@@ -110,9 +110,11 @@ Run these with the app standalone, not in a Chrome tab.
 
 Rows 43–45 need browser uploads on: `NERVE_UPLOAD_INLINE_ENABLED` must be `true`
 (the default). With it `false` the camera button is hidden on purpose, because a photo
-is a browser upload, and rows 43–45 cannot stage their selected files; a workspace file
-is attached with "Add to chat" in the file browser instead. Check that the camera button is absent in that setup, then
-restore the setting before running rows 43–45.
+is a browser upload, and rows 43–45 cannot stage their selected files. A workspace file
+can still be attached with "Add to chat" in the file browser, but only with
+`NERVE_UPLOAD_FILE_REFERENCE_ENABLED=true` (it defaults to `false`); setting only
+`NERVE_UPLOAD_INLINE_ENABLED=false` leaves "Add to chat" refusing the file. Check that the camera button is absent in
+that setup, then restore the setting before running rows 43–45.
 
 | # | Step | Expected |
 |---|------|----------|

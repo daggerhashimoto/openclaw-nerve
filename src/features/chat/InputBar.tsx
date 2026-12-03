@@ -12,6 +12,7 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
+import type { GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import type {
   FileUploadReference,
   ImageAttachment,
@@ -210,6 +211,23 @@ function createEmptyComposerSnapshot(): ComposerSnapshot {
     stagedAttachments: [],
     attachmentError: null,
   };
+}
+
+/**
+ * The staged files marked again for the message they would go in now, as staging marks them:
+ * each alone, then with the files before it that fit, beside the text. A mark says what a file
+ * costs next to the text of the moment, so it is only good for that text.
+ */
+function markGatewayFiles(items: StagedAttachment[], textBytes: number, policy: GatewayAttachmentPolicy): StagedAttachment[] {
+  const okSizes: number[] = [];
+  return items.map((item) => {
+    if (item.mode !== 'gateway_attachment') return item;
+    const error = checkFileAgainstPolicy(item.file, policy)
+      ?? checkRequestAgainstPolicy([...okSizes, item.file.size], textBytes, policy);
+    if (!error) okSizes.push(item.file.size);
+    if ((error ?? undefined) === item.error) return item;
+    return { ...item, error: error ?? undefined };
+  });
 }
 
 let persistedComposerSnapshot: ComposerSnapshot = createEmptyComposerSnapshot();
@@ -916,15 +934,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       // A file marked too large for one message with the removed one may fit now: check the
       // files left again as staging does, each alone and then with the ones before it.
       const textBytes = new TextEncoder().encode(inputRef.current?.value ?? '').length;
-      const okSizes: number[] = [];
-      return rest.map((item) => {
-        if (item.mode !== 'gateway_attachment') return item;
-        const error = checkFileAgainstPolicy(item.file, attachmentPolicy)
-          ?? checkRequestAgainstPolicy([...okSizes, item.file.size], textBytes, attachmentPolicy);
-        if (!error) okSizes.push(item.file.size);
-        if ((error ?? undefined) === item.error) return item;
-        return { ...item, error: error ?? undefined };
-      });
+      return markGatewayFiles(rest, textBytes, attachmentPolicy);
     });
     setAttachmentError(null);
   }, [attachmentPolicy]);
@@ -1048,22 +1058,22 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
     setOfflineSendBlocked(false);
 
-    // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed
-    const gatewayItems = stagedAttachments.filter((item) => item.mode === 'gateway_attachment');
-    if (gatewayItems.some((item) => item.error)) {
+    // A file the Gateway would refuse stays marked in the composer; nothing is sent until it is removed.
+    // A mark that says the message is too large was made beside the text of that moment, so each file
+    // is marked again for the message that is about to go out: text deleted since leaves it unmarked.
+    let marked = stagedAttachments;
+    if (attachmentPolicy && stagedAttachments.some((item) => item.mode === 'gateway_attachment')) {
+      marked = markGatewayFiles(stagedAttachments, new TextEncoder().encode(text ?? '').length, attachmentPolicy);
+      const errors = new Map(marked.map((item) => [item.id, item.error]));
+      setStagedAttachments((prev) => prev.map((item) => (
+        item.mode === 'gateway_attachment' && errors.has(item.id) && errors.get(item.id) !== item.error
+          ? { ...item, error: errors.get(item.id) }
+          : item
+      )));
+    }
+    if (marked.some((item) => item.mode === 'gateway_attachment' && item.error)) {
       setAttachmentError('Remove the attachments marked in red, then send again.');
       return;
-    }
-    if (gatewayItems.length > 0 && attachmentPolicy) {
-      const requestError = checkRequestAgainstPolicy(
-        gatewayItems.map((item) => item.file.size),
-        new TextEncoder().encode(text ?? '').length,
-        attachmentPolicy,
-      );
-      if (requestError) {
-        setAttachmentError(requestError);
-        return;
-      }
     }
 
     // Add to persistent command history (deduplication handled by hook)

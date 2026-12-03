@@ -844,6 +844,40 @@ describe('useModelEffort', () => {
 
       expect(result.current.selectedModel).toBe(QWEN.id);
     });
+
+    it('keeps the picked model when the room is reopened and its transcript still opens with the old one', async () => {
+      // The transcript's first model_change is the model from before the switch.
+      const runtimeCalls = stubRuntime({ [SUBAGENT]: GLM.id });
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([{ key: SUBAGENT }, { key: OTHER, model: GLM.id }], rpc, false);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+        expect(result.current.modelOptions.map((option) => option.value)).toContain(QWEN.id);
+      });
+      await runtimeAskedAgain(runtimeCalls, SUBAGENT, 0);
+
+      await act(async () => {
+        await result.current.handleModelChange(QWEN.id);
+      });
+      expect(result.current.selectedModel).toBe(QWEN.id);
+
+      afterPickLockExpired();
+      rooms.currentSession = OTHER;
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+      });
+
+      const askedBefore = runtimeCalls.filter((asked) => asked === SUBAGENT).length;
+      rooms.currentSession = SUBAGENT;
+      rerender();
+      await runtimeAskedAgain(runtimeCalls, SUBAGENT, askedBefore);
+
+      expect(result.current.selectedModel).toBe(QWEN.id);
+    });
   });
 });
 

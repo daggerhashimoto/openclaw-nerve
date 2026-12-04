@@ -33,7 +33,7 @@ Prefer consistency with the surrounding subsystem over introducing a brand-new p
 
 - Backend routes live in `server/routes/` and are mounted from `server/app.ts`.
 - Shared behavior lives in `server/lib/`, `server/services/`, and `server/middleware/`.
-- Many write endpoints validate with Zod, either through `zValidator` (agent log, memories, TTS) or `schema.safeParse` (crons, gateway, kanban, sessions). Others still parse by hand. New write endpoints should validate input. When you touch an older route, tightening validation is a good upgrade if it stays low-risk.
+- Many write endpoints validate with Zod, either through `zValidator` (memories, TTS) or `schema.safeParse` (crons, gateway, kanban, sessions). Others still parse by hand. New write endpoints should validate input. When you touch an older route, tightening validation is a good upgrade if it stays low-risk.
 - Rate limiting is per route, not global. Most API routes opt in with a preset from `server/middleware/rate-limit.ts`; the file browser, SSE, voice-phrase and usage-limit routes do not.
 - File and state mutations that can race are usually protected with a mutex (`server/lib/mutex.ts`).
 - `/api/events` is an SSE endpoint and must not be buffered or compressed. `/api/files/raw` is also excluded from compression.

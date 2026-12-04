@@ -18,8 +18,6 @@ function noopActions() {
     onSetFont: vi.fn(),
     onTtsProviderChange: vi.fn(),
     onToggleWakeWord: vi.fn(),
-    onToggleEvents: vi.fn(),
-    onToggleLog: vi.fn(),
     onToggleTelemetry: vi.fn(),
     onOpenSettings: vi.fn(),
     onRefreshSessions: vi.fn(),

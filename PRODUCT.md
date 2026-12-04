@@ -34,7 +34,7 @@ Capabilities (shipped, preserve through the overhaul):
 - Interaction: streaming chat, markdown, syntax highlighting, diff views, image paste, file previews, voice input (push-to-talk, wake word, local Whisper, multilingual stop and cancel phrases), multiple TTS providers, live transcription preview.
 - Workspace: per-agent file browser, tabbed editor, memory editing, config editing, skills browser.
 - Operations: session tree, subagents, cron scheduling, kanban task board, review flow, proposal inbox, model overrides.
-- Observability: token usage, cost tracking, context meter, agent logs, event logs.
+- Observability: token usage, cost tracking, context meter.
 - Rich agent output via agent markers: real charts, TTS, kanban markers, structured tool rendering.
 - Command palette with jump to agents and sessions by name.
 - Font family choice and a 10px to 24px font size control; mobile-safe input sizing; hot-reloadable settings; updater with rollback.

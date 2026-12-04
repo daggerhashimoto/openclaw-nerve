@@ -87,7 +87,6 @@ export const config = {
 
   // Paths (configurable via env, with OpenClaw defaults)
   dist: path.join(PROJECT_ROOT, 'dist'),
-  agentLogPath: path.join(PROJECT_ROOT, 'agent-log.json'),
   fileBrowserRoot: process.env.FILE_BROWSER_ROOT || '',
   // Invalid / non-integer / non-positive values fall back to the default so a
   // typo like FILE_BROWSER_MAX_TREE_ENTRIES=abc cannot silently clamp every
@@ -107,9 +106,6 @@ export const config = {
     /** Global max request body size (transcribe + 1 MB overhead) */
     maxBodyBytes: 12 * 1024 * 1024 + 1024 * 1024,  // ~13 MB
   },
-
-  // Agent log
-  agentLogMax: 200,
 
   // TTS cache
   ttsCacheTtlMs: Number(process.env.TTS_CACHE_TTL_MS || 3_600_000), // 1 hour

@@ -25,7 +25,6 @@ import healthRoutes from './routes/health.js';
 import authRoutes from './routes/auth.js';
 import ttsRoutes from './routes/tts.js';
 import transcribeRoutes from './routes/transcribe.js';
-import agentLogRoutes from './routes/agent-log.js';
 import tokensRoutes from './routes/tokens.js';
 import memoriesRoutes from './routes/memories.js';
 import eventsRoutes from './routes/events.js';
@@ -94,7 +93,7 @@ app.use('*', cacheHeaders);
 // ── API routes ───────────────────────────────────────────────────────
 
 const routes = [
-  healthRoutes, authRoutes, ttsRoutes, transcribeRoutes, agentLogRoutes,
+  healthRoutes, authRoutes, ttsRoutes, transcribeRoutes,
   tokensRoutes, memoriesRoutes, eventsRoutes, serverInfoRoutes, systemResourcesRoutes,
   codexLimitsRoutes, claudeCodeLimitsRoutes, versionRoutes, versionCheckRoutes,
   gatewayRoutes, connectDefaultsRoutes,

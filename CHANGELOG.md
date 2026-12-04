@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The diff and file views show a file's text exactly as written: a literal `&lt;` or `&amp;` in a file no longer turns into `<` or `&`
 - Opening another chat within seconds of picking a model or effort shows that chat's own model and effort in the header
 - An agent whose id has an underscore (such as `code_reviewer`) opens its workspace, memory and files instead of getting 400
-- A new agent's workspace folder is named after the id the gateway gives it, so `code_reviewer` gets `workspace-code_reviewer`
+- A new agent's workspace folder is named with the rule the gateway uses for agent ids (underscores kept), so `code_reviewer` gets `workspace-code_reviewer` instead of `workspace-code-reviewer`
 - Approving a Kanban update proposal that moves a running card out of In Progress ends its run and stops the agent, as a manual move does
 - The installer's closing box shows the address the browser must use, the first `ALLOWED_ORIGINS` entry, so a Tailscale IP install connects instead of loading a page that never reaches the gateway
 - Rerunning `install.sh` on a Mac no longer reports local changes because of the installer's own `start.sh`, so non-interactive reruns no longer abort

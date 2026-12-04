@@ -21,4 +21,20 @@ describe('DiffView', () => {
       expect(codes[4].querySelector('.hljs-comment')).toBeNull();
     }
   });
+
+  it('shows entity text in both sides of a diff literally', () => {
+    const { container } = render(
+      <DiffView oldText={'const s = "&lt;div&gt;";'} newText={'const s = "&lt;p&gt; & more";'} filePath="src/s.ts" />,
+    );
+    const old = [...container.querySelectorAll('.diff-panel-old .diff-line code')].map((c) => c.textContent);
+    const next = [...container.querySelectorAll('.diff-panel-new .diff-line code')].map((c) => c.textContent);
+    expect(old).toContain('const s = "&lt;div&gt;";');
+    expect(next).toContain('const s = "&lt;p&gt; & more";');
+  });
+
+  it('shows entity text literally in a file with no known language', () => {
+    const { container } = render(<DiffView oldText={'a &lt; b'} newText={'a &gt; b & c'} filePath="notes.unknownext" />);
+    const old = [...container.querySelectorAll('.diff-panel-old .diff-line code')].map((c) => c.textContent);
+    expect(old).toContain('a &lt; b');
+  });
 });

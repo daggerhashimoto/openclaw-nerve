@@ -115,18 +115,15 @@ export function detectLanguage(filePath?: string): string {
 
 // ─── Highlighting ────────────────────────────────────────────────────────────
 
-/** Highlight code with optional language hint. Returns HTML string. */
+/**
+ * Highlight code with optional language hint. Returns HTML string. The code is raw file text
+ * and comes out exactly as written: an entity in a file (`&lt;`) stays `&lt;` on screen.
+ */
 export function highlightCode(code: string, lang: string): string {
   if (!lang || !code) return escapeHtml(code);
-  const unescaped = code
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
   try {
     if (hljs.getLanguage(lang)) {
-      return hljs.highlight(unescaped, { language: lang }).value;
+      return hljs.highlight(code, { language: lang }).value;
     }
     // Language specified but not registered — return escaped, don't auto-detect
     return escapeHtml(code);
@@ -171,5 +168,5 @@ export function splitHighlightedLines(html: string): string[] {
 }
 
 function escapeHtml(s: string): string {
-  return s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

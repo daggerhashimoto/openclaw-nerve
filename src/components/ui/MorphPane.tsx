@@ -22,7 +22,7 @@ interface MorphPaneProps {
   activity: PaneActivity | null;
   /** Tool calls started in this run, carried through the results and text between calls; each new call restarts the gauge, and every call after the first pops the bar. */
   toolSeq?: number;
-  /** The session's token total, from which the pill's stretch is read while it writes. */
+  /** The session's token count, from whose growth the pill's stretch is read while it writes: its total plus what the run has streamed so far. */
   tokens: number;
   /** Accessible name for the state when no visible text says it. */
   label?: string;

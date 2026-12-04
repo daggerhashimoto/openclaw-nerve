@@ -2,7 +2,9 @@
  * GET/POST /api/agentlog — Agent log persistence.
  *
  * GET:  Returns the full agent log as JSON array.
- * POST: Appends an entry (validated with Zod).
+ * POST: Appends an entry (validated with Zod). Every open tab posts the gateway events it sees,
+ *       so an entry may carry a `key` naming its event; one whose key is already in the log is
+ *       skipped.
  */
 
 import { Hono } from 'hono';
@@ -27,6 +29,8 @@ const agentLogSchema = z.object({
   icon: z.string().optional(),
   text: z.string().optional(),
   data: z.record(z.string(), z.unknown()).optional(),
+  /** Names the event behind the entry (session, run or tool call, kind), the same in every tab. */
+  key: z.string().optional(),
 });
 
 async function readAgentLog(): Promise<AgentLogEntry[]> {
@@ -62,6 +66,7 @@ app.post(
       const entry = c.req.valid('json') as AgentLogEntry;
       await withLock(async () => {
         const log = await readAgentLog();
+        if (entry.key && log.some((logged) => logged.key === entry.key)) return;
         log.push({ ...entry, ts: entry.ts || Date.now() });
         await writeAgentLog(log);
       });

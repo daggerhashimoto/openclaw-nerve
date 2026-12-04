@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SUMMARIES_URL, useAttentionSummaries } from './useAttentionSummaries';
+import { SUMMARIES_URL, SUMMARY_REASK_MS, useAttentionSummaries } from './useAttentionSummaries';
 
 const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 
@@ -72,7 +72,7 @@ describe('useAttentionSummaries', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('marks every key not read when the endpoint fails, with no retry loop', async () => {
+  it('marks every key not read when the endpoint fails, with no retry before the long wait', async () => {
     fetchMock.mockResolvedValue(respond(404, { error: 'Not found' }));
     const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -84,11 +84,68 @@ describe('useAttentionSummaries', () => {
   it('marks a key still pending when its polls run out as not read, keeping its text', async () => {
     fetchMock.mockImplementation(async () => respond(200, { summaries: { a: { status: 'pending', text: 'Old.' } } }));
     const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60_000); });
+    // The twentieth poll gives up at 509 s.
+    await act(async () => { await vi.advanceTimersByTimeAsync(510_000); });
     expect(result.current.a).toEqual({ status: 'error', text: 'Old.' });
+  });
+
+  it('asks again after a while for a key left unread, so a failed run on a quiet board heals', async () => {
+    // The server holds a failed run back for five minutes and answers ready without a judgment
+    // meanwhile; nothing on the board moves, so only the hook can ask again.
+    fetchMock
+      .mockResolvedValueOnce(respond(200, { summaries: { a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5 } } }))
+      .mockResolvedValue(respond(200, { summaries: { a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Ship it?' } } }));
+    const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.a).not.toHaveProperty('judged');
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(SUMMARY_REASK_MS - 1_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.a).toMatchObject({ status: 'ready', judged: true, ask: 'Ship it?' });
+
+    // Judged: nothing is left to ask for.
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * SUMMARY_REASK_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again after a while when the request itself failed', async () => {
+    fetchMock
+      .mockResolvedValueOnce(respond(503, {}))
+      .mockResolvedValue(respond(200, { summaries: { a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', judged: true } } }));
+    const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toEqual({ status: 'error' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SUMMARY_REASK_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.a).toMatchObject({ status: 'ready', judged: true });
+  });
+
+  it('asks again after a while when its polls ran out, and stops once the board is told', async () => {
+    fetchMock.mockImplementation(async () => respond(200, { summaries: { a: { status: 'pending', text: 'Old.' } } }));
+    renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
+    // The twentieth poll gives up at 509 s; the next ask follows five minutes later.
+    await act(async () => { await vi.advanceTimersByTimeAsync(510_000); });
     const calls = fetchMock.mock.calls.length;
-    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SUMMARY_REASK_MS - 2_000); });
     expect(fetchMock.mock.calls.length).toBe(calls);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(fetchMock.mock.calls.length).toBe(calls + 1);
+  });
+
+  it('stops asking again when the board closes or the keys change', async () => {
+    fetchMock.mockImplementation(async () => respond(200, { summaries: { a: { status: 'error' } } }));
+    const { rerender } = renderHook(
+      ({ active }) => useAttentionSummaries({ active, sessionKeys: ['a'], signal: '1' }),
+      { initialProps: { active: true } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    rerender({ active: false });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * SUMMARY_REASK_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('ignores malformed entries, and a key the final answer leaves out ends as not read', async () => {

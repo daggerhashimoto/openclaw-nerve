@@ -8,7 +8,7 @@ The tool tells the model to call only when talking is genuinely better than a me
 
 1. The tool reads the calling agent's `agentId` and `sessionKey` from OpenClaw's trusted tool context. The model cannot choose another session. Subagent sessions do not get the tool.
 2. It sends `POST /api/calls` to Nerve with `Authorization: Bearer <token>`. Nerve applies its safety policy: one ringing call at a time, a per-agent hourly limit and quiet hours (`critical` rings anyway).
-3. It long-polls `GET /api/calls/:id?waitMs=…` until the call is answered, declined or missed (45 s by default), then returns. It does not wait for the voice call itself. If the agent run is cancelled while the phone rings, the tool hangs up (`POST /api/calls/:id/cancel`).
+3. It long-polls `GET /api/calls/:id?waitMs=…` until the call is answered, declined or missed (45 s by default), then returns. It does not wait for the voice call itself. If the voice line then fails to open (microphone denied, realtime Talk not ready on the Gateway, the Gateway's concurrent-call limit) and the operator closes the call screen, Nerve sends a note into the agent's session saying so and asking for the details as a message. If the agent run is cancelled while the phone rings, the tool hangs up (`POST /api/calls/:id/cancel`).
 
 The result's `details` are `{ ok: true, outcome, callId?, code?, retryAfterSeconds?, message }`:
 
@@ -25,7 +25,7 @@ Configuration, network and auth failures throw, so they show up as a failed tool
 
 ## Install
 
-You need Nerve with this feature, OpenClaw `2026.5.17` or newer, and Node 24.16+ on the Gateway host.
+You need Nerve with this feature, OpenClaw `2026.5.17` or newer, and Node 24.16+ on the Gateway host. Answering a call opens Nerve's realtime voice call, so the Gateway also needs realtime Talk enabled with the OpenAI provider, the same setup as the Call button in Nerve's chat header. Without it the operator can answer, but the voice line fails to open.
 
 1. **Give Nerve a calls token.** Add a random token to Nerve's `.env` and restart Nerve:
 

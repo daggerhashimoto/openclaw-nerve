@@ -16,17 +16,19 @@ import {
   useMemo,
   lazy,
   Suspense,
+  type ComponentPropsWithRef,
   type UIEvent as ReactUIEvent,
 } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext, type RemoveAgentOpts, type SpawnSessionOpts } from '@/contexts/SessionContext';
-import { useChat } from '@/contexts/ChatContext';
+import { useChatState, useChatStream, type ChatStreamValue } from '@/contexts/ChatContext';
 import { useSettings, type STTInputMode } from '@/contexts/SettingsContext';
 import { getSessionKey } from '@/types';
 import { useConnectionManager } from '@/hooks/useConnectionManager';
 import { useDashboardData } from '@/hooks/useDashboardData';
 import { useGatewayRestart } from '@/hooks/useGatewayRestart';
 import { ConnectDialog } from '@/features/connect/ConnectDialog';
+import { BootMark } from '@/components/BootMark';
 import { TopBar } from '@/components/TopBar';
 import { StatusBar } from '@/components/StatusBar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -136,10 +138,16 @@ function nextOpenRequestNonce(): number {
 
 const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
 
+/** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
+function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue>) {
+  const stream = useChatStream();
+  return <ChatPanel {...props} {...stream} />;
+}
+
 export default function App({ onLogout }: AppProps) {
   // Gateway state
   const {
-    connectionState, connectError, reconnectAttempt, model,
+    connectionState, connectError, reconnectAttempt, retryNow, model,
   } = useGateway();
 
   // Browser connectivity, so the installed app can say plainly when nothing can be sent.
@@ -148,20 +156,18 @@ export default function App({ onLogout }: AppProps) {
   // Session state
   const {
     sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
-    busyState, agentStatus, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
-    agentLogEntries, eventEntries,
+    busyState, agentStatus, streamedTokens, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
+    agentLogEntries,
     agentName,
   } = useSessionContext();
 
   // Chat state
   const {
-    messages, isGenerating, stream, processingStage,
-    lastEventTimestamp, runStartedAt, activityLog, currentToolDescription,
-    lastHeartbeatAt,
+    messages, isGenerating, runStartedAt, lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
     loadMore, hasMore, olderHistory, retryOlderHistory, rowsAbove, readOlderHistory, showRowsFrom, dismissReloadedHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
-  } = useChat();
+  } = useChatState();
 
   // OpenClaw ask_user questions: the dock above the composer, summaries in the transcript,
   // and the agents column lit for every session whose agent waits on an answer.
@@ -466,7 +472,7 @@ export default function App({ onLogout }: AppProps) {
     cancelGatewayRestart,
     confirmGatewayRestart,
     dismissNotice,
-  } = useGatewayRestart();
+  } = useGatewayRestart({ onRestarted: retryNow });
 
   // Command palette state
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -841,7 +847,8 @@ export default function App({ onLogout }: AppProps) {
   useKeyboardShortcuts([
     { key: 'k', meta: true, handler: handleOpenPalette },
     { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
-    { key: 'f', meta: true, handler: toggleSearch, skipInEditor: true },  // Cmd+F → chat search (yields to CodeMirror search in editor)
+    // Cmd+F → chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
+    ...(viewMode === 'chat' ? [{ key: 'f', meta: true, handler: toggleSearch, skipInEditor: true }] : []),
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
     // While a voice call is open, a call is ringing or the missed-calls panel
     // is open, Escape belongs to that surface. Escape otherwise waits for the
@@ -1246,19 +1253,14 @@ export default function App({ onLogout }: AppProps) {
       visible={viewMode !== 'kanban'}
       chatPanel={
         <PanelErrorBoundary name="Chat">
-          <ChatPanel
+          <LiveChatPanel
             ref={chatPanelRef}
             id="main-chat"
             messages={chatMessages}
             onSend={handleChatSend}
             onAbort={handleAbort}
             isGenerating={isGenerating}
-            stream={stream}
-            processingStage={processingStage}
-            lastEventTimestamp={lastEventTimestamp}
             runStartedAt={runStartedAt}
-            currentToolDescription={currentToolDescription}
-            activityLog={activityLog}
             onWakeWordState={handleWakeWordState}
             onReset={handleReset}
             searchOpen={searchOpen}
@@ -1326,6 +1328,7 @@ export default function App({ onLogout }: AppProps) {
               busyState={busyState}
               awaitingSessions={awaitingSessions}
               agentStatus={agentStatus}
+              streamedTokens={streamedTokens}
               unreadSessions={unreadSessions}
               onSelect={onSelect}
               onPrefetch={prefetchHistory}
@@ -1370,6 +1373,7 @@ export default function App({ onLogout }: AppProps) {
           busyState={busyState}
           awaitingSessions={awaitingSessions}
           agentStatus={agentStatus}
+          streamedTokens={streamedTokens}
           unreadSessions={unreadSessions}
           onSelect={(key) => {
             closePanel();
@@ -1426,6 +1430,9 @@ export default function App({ onLogout }: AppProps) {
     onOpen: handleOpenCompactFileBrowserFromSwipe,
   });
 
+  // The form shows only while it has something to ask: the connect failed, or there is nothing to connect to by itself.
+  const connectDialogOpen = dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting';
+
   return (
     <div
       className="nerve-shell relative h-dvh flex flex-col overflow-hidden bg-background"
@@ -1447,7 +1454,7 @@ export default function App({ onLogout }: AppProps) {
       <UpdateNotice />
       <PushSubscriptionSync />
       <ConnectDialog
-        open={dialogOpen && connectionState !== 'connected' && connectionState !== 'reconnecting'}
+        open={connectDialogOpen}
         onConnect={handleConnect}
         error={connectError}
         defaultUrl={editableUrl}
@@ -1456,6 +1463,13 @@ export default function App({ onLogout }: AppProps) {
         serverSideAuth={serverSideAuth}
         onEdit={cancelAutoConnect}
       />
+
+      {/* Until the first connect lands or the form opens, the boot mark covers the shell, as the loading screen before it does. */}
+      {!booted && !connectDialogOpen && (
+        <div className="absolute inset-0 z-50">
+          <BootMark />
+        </div>
+      )}
 
       {/*
        * Connectivity banners. The browser's offline state is the plainest truth: no
@@ -1475,7 +1489,7 @@ export default function App({ onLogout }: AppProps) {
         </div>
       )}
 
-      {isOnline && connectionState === 'reconnecting' && !gatewayRestarting && (
+      {isOnline && connectionState === 'reconnecting' && !gatewayRestarting && !gatewayRestartNotice && (
         <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
           <Pane state="error" />
           <span className="min-w-0 text-left leading-5">
@@ -1511,7 +1525,6 @@ export default function App({ onLogout }: AppProps) {
           tokenRange={tokenRange}
           onTokenRangeChange={setTokenRange}
           logGlow={logGlow}
-          eventEntries={eventEntries}
           eventsVisible={eventsVisible}
           logVisible={logVisible}
           mobilePanelButtonsVisible={isCompactLayout}

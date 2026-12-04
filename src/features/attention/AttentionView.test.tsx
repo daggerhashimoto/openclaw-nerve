@@ -487,6 +487,27 @@ describe('AttentionView', () => {
     expect(linus.querySelector('.facade-tool')).toBeNull();
   });
 
+  it("the pill in a writing agent's current hour stretches with the text it streams, which the session total does not report yet", () => {
+    const context = (streamedTokens: Record<string, number>) => ({
+      sessions: [{ key: 'agent:kim:main', identityName: 'Kim', totalTokens: 5_000 }],
+      sessionsLoading: false,
+      agentStatus: { 'agent:kim:main': { status: 'STREAMING', since: NOW - MINUTE } },
+      streamedTokens,
+      busyState: {},
+    } as never);
+    sessionMock.mockReturnValue(context({}));
+    setSources();
+    const view = renderView();
+    const pill = () => screen.getByTestId('agent-line').querySelector<HTMLElement>('.facade-cell[data-state="live"] .pane-morph')!;
+    expect(pill()).toHaveAttribute('data-activity', 'streaming');
+    expect(pill().style.getPropertyValue('--pane-rate')).toBe('');
+
+    sessionMock.mockReturnValue(context({ 'agent:kim:main': 40 }));
+    view.rerenderWith({});
+
+    expect(Number(pill().style.getPropertyValue('--pane-rate'))).toBeGreaterThan(0.5);
+  });
+
   it('a running channel chat counts from its list status too', () => {
     sessionMock.mockReturnValue({
       sessions: [
@@ -559,15 +580,17 @@ describe('AttentionView', () => {
     // Gone quiet is not a failure.
     expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull();
 
+    // The board reads the seen list on its own; only the abort is the Stop.
+    const urls = () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
     fireEvent.click(within(line).getByRole('button', { name: 'Stop' }));
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(urls()).not.toContain('/api/kanban/tasks/r1/abort');
     fireEvent.click(within(line).getByRole('button', { name: 'Confirm' }));
     // The line says what will happen and offers Undo until the window closes.
     expect(within(line).getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(urls()).not.toContain('/api/kanban/tasks/r1/abort');
     await pass();
     expect(value.refresh).toHaveBeenCalledTimes(1);
-    expect((fetchMock.mock.calls as unknown as [string][]).map(([url]) => url)).toContain('/api/kanban/tasks/r1/abort');
+    expect(urls()).toContain('/api/kanban/tasks/r1/abort');
     expect(onOpen).not.toHaveBeenCalled();
   });
 
@@ -1069,8 +1092,8 @@ describe('AttentionView', () => {
 
     function calls() {
       return fetchMock.mock.calls
-        // The Later list is read on its own; only a write to it is an action.
-        .filter(([url, init]) => !/\/api\/crons\/[^/]+\/runs$/.test(url) && url !== '/api/attention/summaries' && !(url === '/api/attention/later' && !init?.method))
+        // The Later and seen lists are read on their own; only a write to them is an action.
+        .filter(([url, init]) => !/\/api\/crons\/[^/]+\/runs$/.test(url) && url !== '/api/attention/summaries' && !(['/api/attention/later', '/api/attention/seen'].includes(url) && !init?.method))
         .map(([url, init]) => ({
           url,
           method: init?.method,
@@ -1148,7 +1171,9 @@ describe('AttentionView', () => {
     });
 
     it('a failed send brings the item back with the server error and the buttons enabled', async () => {
-      fetchMock.mockImplementationOnce(async () => respond(400, { error: 'invalid_transition', details: 'Task is not in review' }));
+      fetchMock.mockImplementation(async (url: string) => (
+        url.endsWith('/approve') ? respond(400, { error: 'invalid_transition', details: 'Task is not in review' }) : respond(200, { ok: true })
+      ));
       const value = setSources({ tasks: [task()] });
       renderView();
 
@@ -1914,6 +1939,179 @@ describe('agent questions and evidence', () => {
     expect(start).toHaveClass('facade-hit');
     expect(screen.getByTestId('attention-announcer')).toHaveTextContent(`Nothing from Kim at ${early} is on the board`);
     activityMock.mockReturnValue(null);
+  });
+
+  describe('on a phone the jumps look only in the half that is shown', () => {
+    const scrolled = vi.fn();
+    const scrolledTo = () => scrolled.mock.contexts as HTMLElement[];
+    const announcement = () => screen.getByTestId('attention-announcer');
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'requestAnimationFrame'] });
+      vi.setSystemTime(NOW);
+      scrolled.mockClear();
+      Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      activityMock.mockReturnValue(null);
+    });
+
+    it('a live cell goes to Today and lights the working chats it stands for', () => {
+      const sessions = [
+        ...FLEET,
+        { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - 30 * MINUTE },
+        { key: 'agent:linus:subagent:w', label: 'Draft the release', spawnedBy: 'agent:linus:main', updatedAt: NOW - MINUTE },
+      ];
+      sessionMock.mockReturnValue({ sessions, sessionsLoading: false, agentStatus: {}, busyState: { 'agent:linus:subagent:w': true } } as never);
+      summariesMock.mockImplementation(reply({}));
+      setSources();
+      renderView({ compact: true });
+
+      const cell = within(screen.getByRole('region', { name: 'Agents today' })).getByRole('button', { name: /^Linus, \d\d:00, working now/ });
+      fireEvent.click(cell);
+      act(() => { vi.advanceTimersByTime(20); });
+
+      expect(screen.getByTestId('attention-today-pane')).not.toHaveClass('hidden');
+      expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
+      const lit = [...document.querySelectorAll<HTMLElement>('.facade-hit')];
+      expect(lit.length).toBeGreaterThan(0);
+      for (const el of lit) {
+        expect(screen.getByTestId('attention-today-pane')).toContainElement(el);
+        expect(el.dataset.agent).toBe('linus');
+        expect(el.dataset.lane).toBe('working');
+      }
+      expect(scrolledTo()[0]).toBe(lit[0]);
+      expect(announcement()).toHaveTextContent(/^\d rows? from Linus at \d\d:00\.$/);
+    });
+
+    it('a live cell opens Chats today when the operator closed it, so the working chats are there to light', () => {
+      localStorage.setItem('nerve:attention:today:sections', JSON.stringify({ phone: { chats: false } }));
+      const sessions = [
+        ...FLEET,
+        { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - 30 * MINUTE },
+        { key: 'agent:linus:subagent:w', label: 'Draft the release', spawnedBy: 'agent:linus:main', updatedAt: NOW - MINUTE },
+      ];
+      sessionMock.mockReturnValue({ sessions, sessionsLoading: false, agentStatus: {}, busyState: { 'agent:linus:subagent:w': true } } as never);
+      summariesMock.mockImplementation(reply({}));
+      setSources();
+      renderView({ compact: true });
+
+      const cell = within(screen.getByRole('region', { name: 'Agents today' })).getByRole('button', { name: /^Linus, \d\d:00, working now/ });
+      fireEvent.click(cell);
+      // Once for Today to show and find no rows, and again after Chats today has opened.
+      act(() => { vi.advanceTimersByTime(20); });
+      act(() => { vi.advanceTimersByTime(20); });
+
+      const today = screen.getByTestId('attention-today-pane');
+      expect(today).not.toHaveClass('hidden');
+      expect(within(today).getByRole('button', { name: /Chats today/ })).toHaveAttribute('aria-expanded', 'true');
+      const lit = [...document.querySelectorAll<HTMLElement>('.facade-hit')];
+      expect(lit.length).toBeGreaterThan(0);
+      for (const el of lit) {
+        expect(today).toContainElement(el);
+        expect(el.dataset.lane).toBe('working');
+      }
+      expect(screen.getByTestId('attention-announcer')).toHaveTextContent(/^\d rows? from Linus at \d\d:00\.$/);
+    });
+
+    it('a cell lights and scrolls to the row on Now, not the same agent\'s row in the hidden Today', () => {
+      // Forge has a review waiting on Now and a task finished in the same hour, listed on Today.
+      const sent = NOW - 90 * MINUTE;
+      const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: sent + MINUTE, resultAt: sent + MINUTE, run: undefined });
+      const dayStart = startOfWorkingDay(NOW);
+      const hour = Math.floor((sent - dayStart) / HOUR);
+      activityMock.mockReturnValue([{ agentId: 'forge', hours: Array.from({ length: 24 }, (_, index) => (index === hour ? 2 : 0)), coveredFrom: null }]);
+      sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+      summariesMock.mockImplementation(reply({}));
+      setSources({ tasks: [task(), shipped] });
+      renderView({ compact: true });
+
+      // Today has been opened once, so it stays mounted and hidden behind Now.
+      fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+      const today = screen.getByTestId('attention-today-pane');
+      fireEvent.click(within(today).getByRole('button', { name: /Done today/ }));
+      expect(today.querySelector('[data-agent="forge"]')).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Now' }));
+      expect(today).toHaveClass('hidden');
+
+      const clock = `${String(new Date(sent).getHours()).padStart(2, '0')}:00`;
+      fireEvent.click(within(screen.getByRole('region', { name: 'Agents today' })).getByRole('button', { name: `Forge, ${clock}, worked, 1 waiting` }));
+      act(() => { vi.advanceTimersByTime(20); });
+
+      const start = screen.getByRole('region', { name: 'Start here' });
+      expect(start).toHaveClass('facade-hit');
+      expect(today.querySelector('.facade-hit')).toBeNull();
+      expect(scrolledTo()).toEqual([start]);
+      expect(announcement()).toHaveTextContent(`1 row from Forge at ${clock}.`);
+    });
+
+    it('a tasks clause goes to Today and lights the task\'s row in Done, which the count was of', () => {
+      localStorage.setItem('nerve:attention:lastLook', String(NOW - 90 * MINUTE));
+      const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: NOW - 30 * MINUTE, resultAt: NOW - 30 * MINUTE, run: undefined });
+      setSources({ tasks: [shipped] });
+      renderView({ compact: true });
+
+      fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: '1 task done' }));
+      act(() => { vi.advanceTimersByTime(20); });
+
+      const today = screen.getByTestId('attention-today-pane');
+      expect(today).not.toHaveClass('hidden');
+      expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
+      const row = today.querySelector<HTMLElement>('[data-jump="tasks:d9"]');
+      expect(row).toHaveClass('facade-hit');
+      expect(scrolledTo()).toEqual([row]);
+      expect(announcement()).toHaveTextContent('1 task done: 1 row.');
+    });
+
+    it('a review clause stays on Now, though its row is a task\'s too', () => {
+      localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
+      sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+      summariesMock.mockImplementation(reply({}));
+      setSources({ tasks: [task()] });
+      renderView({ compact: true });
+
+      fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Forge sent a review' }));
+      act(() => { vi.advanceTimersByTime(20); });
+
+      expect(screen.getByTestId('attention-now-pane')).not.toHaveClass('hidden');
+      expect(screen.queryByTestId('attention-today-pane')).toBeNull();
+      const start = screen.getByRole('region', { name: 'Start here' });
+      expect(start).toHaveClass('facade-hit');
+      expect(scrolledTo()).toEqual([start]);
+      expect(announcement()).toHaveTextContent('Forge sent a review: 1 row.');
+    });
+
+    it('a recovered clause lights the row in Since you looked on Now, not the one in the hidden Today', async () => {
+      // The job failed after the last look and ran fine again since.
+      localStorage.setItem('nerve:attention:lastLook', String(NOW - 6 * HOUR));
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify({
+        ok: true,
+        result: { entries: url === '/api/crons/c2/runs' ? [{ ts: NOW - 5 * HOUR, status: 'error', error: 'AccessDenied' }, { ts: NOW - 2 * HOUR, status: 'ok' }] : [] },
+      }), { status: 200 })));
+      setSources({ crons: [cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error', lastError: 'AccessDenied', lastRun: new Date(NOW - 5 * HOUR).toISOString() })] });
+      renderView({ compact: true });
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull());
+
+      // Done today on the hidden Today lists the same recovery.
+      fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+      const today = screen.getByTestId('attention-today-pane');
+      fireEvent.click(within(today).getByRole('button', { name: /Done today/ }));
+      expect(today.querySelector('[data-jump="crons:c2"]')).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Now' }));
+
+      fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Nightly backup recovered' }));
+      act(() => { vi.advanceTimersByTime(20); });
+
+      const since = screen.getByRole('region', { name: 'Since you looked' });
+      const row = since.querySelector<HTMLElement>('[data-jump="crons:c2"]');
+      expect(row).toHaveClass('facade-hit');
+      expect(today.querySelector('.facade-hit')).toBeNull();
+      expect(scrolledTo()).toEqual([row]);
+      expect(announcement()).toHaveTextContent('Nightly backup recovered: 1 row.');
+      vi.unstubAllGlobals();
+    });
   });
 
   it('goes dark when nothing fails or waits, and Send takes the warm fill back', () => {

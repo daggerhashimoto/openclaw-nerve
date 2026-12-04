@@ -5,6 +5,8 @@ import type { KanbanTask } from './types';
 
 const board = vi.hoisted(() => ({
   tasks: [] as KanbanTask[],
+  filters: { q: '', priority: [] as string[], assignee: '', labels: [] as string[] },
+  setFilters: vi.fn(),
   updateTask: vi.fn(),
   executeTask: vi.fn(),
   approveTask: vi.fn(),
@@ -17,8 +19,8 @@ vi.mock('./hooks/useKanban', () => ({
     tasks: board.tasks,
     loading: false,
     error: null,
-    filters: { q: '', priority: [], assignee: '', labels: [] },
-    setFilters: vi.fn(),
+    filters: board.filters,
+    setFilters: board.setFilters,
     fetchTasks: vi.fn(),
     createTask: vi.fn(),
     updateTask: board.updateTask,
@@ -46,11 +48,16 @@ vi.mock('./hooks/useProposals', () => ({
 
 vi.mock('./KanbanHeader', () => ({ KanbanHeader: () => null }));
 vi.mock('./KanbanBoard', () => ({
-  KanbanBoard: ({ onCardClick }: { onCardClick: (task: KanbanTask) => void }) => (
+  KanbanBoard: ({ onCardClick, filtersActive, onClearFilters }: {
+    onCardClick: (task: KanbanTask) => void;
+    filtersActive: boolean;
+    onClearFilters: () => void;
+  }) => (
     <>
       {board.tasks.map((t) => (
         <button key={t.id} onClick={() => onCardClick(t)}>open {t.id}</button>
       ))}
+      {filtersActive && <button onClick={onClearFilters}>Clear filters</button>}
     </>
   ),
 }));
@@ -96,7 +103,25 @@ const farTask = makeTask({ id: 'task-301', title: 'Task beyond the first page', 
 
 beforeEach(() => {
   board.tasks = [];
+  board.filters = { q: '', priority: [], assignee: '', labels: [] };
   vi.clearAllMocks();
+});
+
+describe('KanbanPanel filters', () => {
+  it('tells the board no filter is active until a search or priority is set', () => {
+    render(<KanbanPanel />);
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+  });
+
+  it('lets the board clear the search and the priority filter', async () => {
+    const user = userEvent.setup();
+    board.filters = { q: 'invoice', priority: ['high'], assignee: '', labels: [] };
+    render(<KanbanPanel />);
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+    expect(board.setFilters).toHaveBeenCalledWith({ q: '', priority: [], assignee: '', labels: [] });
+  });
 });
 
 describe('KanbanPanel initial task', () => {

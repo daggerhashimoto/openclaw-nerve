@@ -517,6 +517,26 @@ describe('reading a page', () => {
     expect(historyRows(history).some((row) => row.rawText.includes('the whole of old-1'))).toBe(true);
   });
 
+  it('reports the newest heartbeat among the entries it read, or none', async () => {
+    const newer = Date.parse('2026-11-24T19:35:00Z');
+    const heartbeat = (timestamp: number, id: string) => ({
+      role: 'assistant' as const,
+      timestamp,
+      content: [{ type: 'toolCall' as const, id, name: 'heartbeat_respond', arguments: {} }],
+    });
+    const answer = (messages: ChatMessage[]) => async () => ({ messages });
+
+    const withHeartbeats = await readChatHistory({
+      rpc: answer([heartbeat(Date.parse('2026-11-24T19:05:00Z'), 'hb-old'), heartbeat(newer, 'hb-new')]),
+      sessionKey: 'k',
+      limit: 100,
+    });
+    const without = await readChatHistory({ rpc: answer(entries), sessionKey: 'k', limit: 100 });
+
+    expect(withHeartbeats.heartbeatAt).toBe(newer);
+    expect(without.heartbeatAt).toBeNull();
+  });
+
   it('knows a tail read holds the whole transcript by hasMore, or by fewer entries than asked for', async () => {
     const answer = (res: object) => async () => res;
     expect((await readChatHistory({ rpc: answer({ messages: entries, hasMore: false }), sessionKey: 'k', limit: 2 })).complete).toBe(true);

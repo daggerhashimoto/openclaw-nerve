@@ -6,7 +6,7 @@
  */
 import { generateMsgId } from '@/features/chat/types';
 import type { ChatMsg, ChatMsgRole, ToolGroupEntry, UploadAttachmentDescriptor } from '@/features/chat/types';
-import type { ChatMessage, ContentBlock, ChatHistoryResponse, SubagentCompletion } from '@/types';
+import type { ChatMessage, ContentBlock, SubagentCompletion } from '@/types';
 import {
   extractText,
   describeToolUse,
@@ -24,11 +24,8 @@ import { extractTTSMarkers } from '@/features/tts/useTTS';
 import { extractChartMarkers } from '@/features/charts/extractCharts';
 import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-blocks';
 import { extractImages } from '@/features/chat/extractImages';
-import { readRunReport } from './inFlightRun';
-import { withWholeRows } from './oversizedRows';
 import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
 import { mediaAttachmentChips } from './inboundMedia';
-import type { RunReport } from './inFlightRun';
 import type { MessageImage } from '@/features/chat/types';
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -189,9 +186,6 @@ function extractImageBlocks(content: ContentBlock[]): MessageImage[] {
     .map(imageBlockToMessageImage)
     .filter((img): img is MessageImage => img !== null);
 }
-
-// ─── RPC type alias ────────────────────────────────────────────────────────────
-type RpcFn = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
 // ─── Filtering ─────────────────────────────────────────────────────────────────
 
@@ -1417,48 +1411,4 @@ function withDelivered(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
  */
 export function transcriptRowId(msg: ChatMsg): string | null {
   return msg.msgId?.startsWith(TRANSCRIPT_ID_PREFIX) ? msg.msgId : null;
-}
-
-/**
- * Load chat history from the gateway, returning fully processed ChatMsg[].
- *
- * Pipeline: fetch → turns → filter → split → group → tag
- *
- * `onLatestHeartbeat` is called on every successful read with the newest
- * heartbeat time in this fetched window, or null when it has none.
- *
- * `onRunActive` is called with whether the session had a run going when the
- * gateway read the transcript, or null when the gateway does not say.
- * `onRunReport` gets that word with the run's snapshot, when the gateway sends one.
- *
- * `onComplete` is called with whether the read holds the whole transcript: what
- * the gateway says, or, from a gateway that does not say, whether it sent fewer
- * messages than asked for.
- *
- * The caller is responsible for calling `setMessages(result)`.
- */
-export async function loadChatHistory(params: {
-  rpc: RpcFn;
-  sessionKey: string;
-  limit?: number;
-  onLatestHeartbeat?: (at: number | null) => void;
-  onRunActive?: (active: boolean | null) => void;
-  onRunReport?: (report: RunReport) => void;
-  onComplete?: (complete: boolean) => void;
-}): Promise<ChatMsg[]> {
-  const { rpc, sessionKey, limit = 100, onLatestHeartbeat, onRunActive, onRunReport, onComplete } = params;
-
-  const res = await rpc('chat.history', { sessionKey, limit }) as ChatHistoryResponse;
-  // A row the gateway cut short is read whole, so its text and images show
-  const msgs = await withWholeRows(rpc, sessionKey, res?.sessionId, res?.messages || []);
-  // A reply can be cut short by the gateway's size budget, so its own word comes first
-  onComplete?.(typeof res?.hasMore === 'boolean' ? !res.hasMore : msgs.length < limit);
-  onLatestHeartbeat?.(latestHeartbeatAt(msgs));
-  if (onRunActive || onRunReport) {
-    const report = readRunReport(res);
-    onRunActive?.(report.active);
-    onRunReport?.(report);
-  }
-
-  return processChatMessages(msgs, { sessionKey });
 }

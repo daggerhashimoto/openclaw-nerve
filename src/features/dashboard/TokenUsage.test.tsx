@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TokenUsage } from './TokenUsage';
-import { fmtDollars, planName, providerName, rangePhrase, windowLabel } from './usageWords';
+import { fmtDollars, planName, providerName, rangePhrase, totalUnreadable, windowLabel } from './usageWords';
 import type { ProviderLimits } from './useLimits';
 import type { TokenData } from '@/types';
 
@@ -60,6 +60,13 @@ describe('words and numbers', () => {
   it('prints dollars with separators, matching the top bar', () => {
     expect(fmtDollars(2615.8084)).toBe('$2,615.81');
     expect(fmtDollars(0.00491, 4)).toBe('$0.0049');
+  });
+
+  it('treats a failed read as an unreadable total unless an earlier reading stands in for it', () => {
+    expect(totalUnreadable(null)).toBe(false);
+    expect(totalUnreadable({})).toBe(false);
+    expect(totalUnreadable({ error: 'Gateway connection not ready' })).toBe(true);
+    expect(totalUnreadable({ error: 'Gateway connection not ready', stale: true })).toBe(false);
   });
 
   it('names ranges, plan windows and plans', () => {
@@ -280,10 +287,16 @@ describe('TokenUsage', () => {
     const { rerender } = render(<TokenUsage data={{ source: 'gateway', range: '30d', entries: [], totalCost: 0, error: 'Gateway connection not ready' }} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Usage could not be read: Gateway connection not ready');
     expect(screen.queryByText('No usage recorded in this range.')).toBeNull();
+    // The failed read has no earlier one to show, so its empty total must not print as $0.00 spent.
+    expect(screen.queryByText('$0.00')).toBeNull();
+    expect(screen.queryByText(/est\. spend/)).toBeNull();
 
     rerender(<TokenUsage data={{ ...data, stale: true, error: 'Gateway RPC timeout' }} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Showing the last reading. Usage could not be read: Gateway RPC timeout');
     expect(screen.getByRole('button', { name: 'OpenRouter, $2.50' })).toBeInTheDocument();
+    // A stale reading keeps its total, marked by the alert above it.
+    expect(screen.getByText('$3.50')).toBeInTheDocument();
+    expect(screen.getByText(/est\. spend, last 30 days/)).toBeInTheDocument();
   });
 
   it('offers Today, 7 days and 30 days, with the current one pressed', () => {

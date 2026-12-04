@@ -7,9 +7,14 @@ import type { UseVoiceCallResult, VoiceCallTarget } from './useVoiceCall';
 const hookState = vi.hoisted(() => ({ current: null as unknown as UseVoiceCallResult }));
 const ringback = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), playing: false }));
 const playToneOnce = vi.hoisted(() => vi.fn());
+const rpc = vi.hoisted(() => vi.fn());
 
 vi.mock('./useVoiceCall', () => ({
   useVoiceCall: () => hookState.current,
+}));
+
+vi.mock('@/contexts/GatewayContext', () => ({
+  useGateway: () => ({ rpc }),
 }));
 
 vi.mock('@/features/calls/tones', async (importOriginal) => ({
@@ -149,6 +154,91 @@ describe('VoiceCallOverlay call feel', () => {
     expect(playToneOnce).not.toHaveBeenCalled();
     expect(screen.queryByTestId('voice-call-picked-up')).not.toBeInTheDocument();
     expect(screen.getByText('Linus is on the line…')).toBeInTheDocument();
+  });
+});
+
+describe('VoiceCallOverlay answered agent call that never connects', () => {
+  const ANSWERED: VoiceCallTarget = { ...TARGET, direction: 'incoming', openingContext: 'why', callRequestId: 'call_x12345678' };
+  const NOT_READY = "OpenAI realtime Talk isn't ready on the Gateway. Enable Talk realtime with the OpenAI provider.";
+  const sends = () => rpc.mock.calls.filter(([method]) => method === 'chat.send');
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    rpc.mockReset();
+    rpc.mockResolvedValue({ runId: 'run-1', status: 'started' });
+  });
+
+  it('tells the agent, in its own session, when the call screen closes after the line failed to open', () => {
+    const onClose = vi.fn();
+    setState({ phase: 'error', error: { code: 'provider_not_ready', message: NOT_READY } });
+    render(<VoiceCallOverlay target={ANSWERED} onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(sends()).toHaveLength(1);
+    const [, params] = sends()[0];
+    expect(params).toMatchObject({ sessionKey: 'agent:linus:main', deliver: false });
+    expect(params.message).toContain(NOT_READY);
+    expect(params.message).toMatch(/picked up/);
+    expect(params.message).toMatch(/message/);
+  });
+
+  it('tells the agent when the operator ends the call before the line connects', () => {
+    const onClose = vi.fn();
+    setState({ phase: 'ended', endedAt: Date.now() });
+    render(<VoiceCallOverlay target={ANSWERED} onClose={onClose} />);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0][1].message).toMatch(/ended before the voice line connected/);
+  });
+
+  it('stays quiet when the call connected, even if a retry after a drop then fails', () => {
+    const onClose = vi.fn();
+    setState({ phase: 'connecting' });
+    const { rerender } = render(<VoiceCallOverlay target={ANSWERED} onClose={onClose} />);
+    setState({ phase: 'connected', startedAt: Date.now() });
+    rerender(<VoiceCallOverlay target={ANSWERED} onClose={onClose} />);
+    // Try again starts over with a clean state, then fails.
+    setState({ phase: 'requesting-mic' });
+    rerender(<VoiceCallOverlay target={ANSWERED} onClose={onClose} />);
+    setState({ phase: 'error', error: { code: 'connection_failed', message: 'The voice provider closed the call.' } });
+    rerender(<VoiceCallOverlay target={ANSWERED} onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('stays quiet for a call back and for a call the operator dialled', () => {
+    const callBack: VoiceCallTarget = { ...TARGET, direction: 'outgoing', openingContext: 'why', callRequestId: 'call_x12345678' };
+    setState({ phase: 'error', error: { code: 'provider_not_ready', message: NOT_READY } });
+    for (const target of [callBack, TARGET]) {
+      const onClose = vi.fn();
+      const { unmount } = render(<VoiceCallOverlay target={target} onClose={onClose} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      unmount();
+    }
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('still closes when the note cannot be sent', async () => {
+    const onClose = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    rpc.mockRejectedValue(new Error('Not connected'));
+    setState({ phase: 'error', error: { code: 'gateway_unavailable', message: 'Could not reach the OpenClaw Gateway.' } });
+    render(<VoiceCallOverlay target={ANSWERED} onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    warn.mockRestore();
   });
 });
 

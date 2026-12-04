@@ -78,7 +78,7 @@ interface KanbanTask {
 ### TaskRunLink
 ```typescript
 interface TaskRunLink {
-  sessionKey: string;        // run correlation key: "kb-<id>-<ms>" (sessions_spawn) or "kanban-root:kb-..." (assigned)
+  sessionKey: string;        // run correlation key: "kanban-root:kb-..." ("kb-<id>-<ms>" on runs an earlier Nerve spawned)
   childSessionKey?: string;  // real worker session key, attached after launch
   sessionId?: string;        // same value as childSessionKey
   runId?: string;            // gateway run ID when returned
@@ -166,7 +166,7 @@ Handler errors are JSON:
 | `version_conflict` | 409 | `{ error, serverVersion, latest }` | PATCH or reorder with a stale `version`. `latest` is the current task |
 | `invalid_transition` | 409 | `{ error, from, to, message }` | Workflow action not allowed from the task's current state |
 | `duplicate_execution` | 409 | `{ error, details }` | Execute on a task that is already `in-progress`. `details: "Task is already being executed"` |
-| `invalid_execution_target` | 409 | `{ error, details }` | Execute: the assignee's root session is missing, or macOS and the task is unassigned |
+| `invalid_execution_target` | 409 | `{ error, details }` | Execute: the parent root session is missing (the assignee's, or `agent:main:main` for an unassigned task) |
 | `already_resolved` | 409 | `{ error, proposal }` | Approve or reject on a proposal that is not `pending` |
 
 Outside the handlers: `401` JSON from the auth middleware, `429` plain text from the rate limiter, `500 { "error": "Internal server error" }` for unexpected failures (for example a failed gateway session lookup during execute).
@@ -275,7 +275,7 @@ Update a task. Requires the CAS version. Omitted fields are left alone; `null` c
 | `version` | number (integer, 1 or more) | **yes** | Must match the current version |
 | `title` | string (1 to 500) | no | |
 | `description` | string (max 10000) \| null | no | null clears |
-| `status` | TaskStatus | no | No workflow check; moves to the end of the new column |
+| `status` | TaskStatus | no | No workflow check; moves to the end of the new column. Moving out of `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the agent session (best effort, as `/abort` does) |
 | `priority` | TaskPriority | no | |
 | `assignee` | TaskActor \| null | no | Canonicalized; null clears |
 | `labels` | string[] (max 50, 100 chars each) | no | Replaces all labels |
@@ -323,7 +323,7 @@ curl -X DELETE "$NERVE_URL/api/kanban/tasks/fix-login-bug"
 
 ### POST /api/kanban/tasks/:id/reorder
 
-Move a task to a position in its own column or another column. A plain move: no workflow check, and the run is not touched (moving to `in-progress` does not start a run).
+Move a task to a position in its own column or another column. A plain move with no workflow check (moving to `in-progress` does not start a run). Moving out of `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the run's agent session (best effort, as for `/abort`); the task stays in the column it was moved to.
 
 **Path params:** `id`: task ID
 
@@ -365,8 +365,7 @@ Start an agent run. Moves the task from `todo` or `backlog` to `in-progress` and
 **Launch settings:** model is request, then task `model`, then config `defaultModel` (no model is sent if all are unset). Thinking is request, then task `thinking`, then config `defaultThinking`; empty or `off` launches as `low`. The prompt contains the task title and description.
 
 **How the worker is launched:**
-- Assigned to `agent:<id>`: Nerve checks that `agent:<id>:main` exists, creates a child session `agent:<id>:subagent:<uuid>` under it (`sessions.create`), sends the prompt (`sessions.send`), polls until the child is done, and posts a completion report back into `agent:<id>:main`. Works on every platform.
-- Unassigned or `operator`: launched with the gateway `sessions_spawn` tool and tracked through the `subagents` and `sessions_history` tools. On macOS this is rejected with `409 invalid_execution_target`; assign the task to a live worker agent first.
+- Every task runs under an agent root: `agent:<id>:main` when assigned to `agent:<id>`, `agent:main:main` when unassigned or assigned to `operator`. Nerve checks that the root exists, creates a child session `agent:<id>:subagent:<uuid>` under it (`sessions.create`), sends the prompt (`sessions.send`), polls until the child is done, and posts a completion report back into the root. Works on every platform, and the child has the root agent's tools, `exec` included.
 
 **Response:** `200` with the updated `KanbanTask` (`status: "in-progress"`, `run.status: "running"`, `result` and `resultAt` cleared). `run.childSessionKey` and `run.runId` are attached later.
 
@@ -376,9 +375,9 @@ Start an agent run. Moves the task from `todo` or `backlog` to `in-progress` and
 - `400 validation_error`: invalid JSON or fields.
 - `404 not_found`.
 - `409 duplicate_execution`: task is already `in-progress`, with or without an active run (`details: "Task is already being executed"`).
-- `409 invalid_execution_target`: `Parent agent session not found: agent:<id>:main`, or on macOS `Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).`
+- `409 invalid_execution_target`: `Parent agent session not found: agent:<id>:main` (`agent:main:main` for an unassigned task).
 - `409 invalid_transition`: task not in `todo` or `backlog` (`message: Cannot execute task in "<status>" status; must be "todo" or "backlog"`).
-- `500`: the gateway session lookup for an assigned task failed.
+- `500`: the gateway session lookup for the parent root failed.
 
 ```bash
 curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/execute" \
@@ -438,7 +437,7 @@ curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/reject" \
 
 ### POST /api/kanban/tasks/:id/abort
 
-Abort a running task: `in-progress` to `todo`, run marked `aborted`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet, and a failed or slow gateway does not change the response.
+Abort a running task: `in-progress` to `todo`, run marked `aborted`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child), and a failed or slow gateway does not change the response.
 
 **Path params:** `id`: task ID
 
@@ -691,7 +690,8 @@ curl -X PUT "$NERVE_URL/api/kanban/config" \
 | `in-progress` | `todo` | `/abort` | `run.status: "aborted"`; the agent session gets a best-effort `chat.abort` |
 | `review` | `done` | `/approve` | |
 | `review` | `todo` | `/reject` | Clears run and result |
-| any | any allowed status | PATCH `status`, `/reorder`, applied update proposal | No workflow checks; the run is not touched |
+| `in-progress` | any other allowed status | PATCH `status`, `/reorder` | `run.status: "aborted"`; the agent session gets a best-effort `chat.abort`; the task stays in the column it was moved to |
+| any | any allowed status | PATCH `status`, `/reorder`, applied update proposal | No workflow checks; apart from the row above the run is not touched, so an applied update proposal leaves a running run as it was |
 
 No workflow endpoint moves a task to `cancelled`; use PATCH or reorder.
 

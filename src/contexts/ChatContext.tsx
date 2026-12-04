@@ -127,7 +127,13 @@ interface ChatContextValue {
   cancelReset: () => void;
 }
 
-const ChatContext = createContext<ChatContextValue | null>(null);
+/** The fields that change with each frame of the run on screen, held apart so the shell does not render with them. */
+type ChatStreamFields = 'stream' | 'processingStage' | 'lastEventTimestamp' | 'activityLog' | 'currentToolDescription';
+export type ChatStreamValue = Pick<ChatContextValue, ChatStreamFields>;
+type ChatStateValue = Omit<ChatContextValue, ChatStreamFields>;
+
+const ChatContext = createContext<ChatStateValue | null>(null);
+const ChatStreamContext = createContext<ChatStreamValue | null>(null);
 
 const TERMINAL_STREAM_EVENTS = new Set(['ignore', 'lifecycle_end', 'chat_final', 'chat_aborted', 'chat_error']);
 
@@ -278,6 +284,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   } = recoveryHook;
   const {
     lastEventTimestamp,
+    setStream,
     setProcessingStage,
     setLastEventTimestamp,
     setActivityLog,
@@ -492,6 +499,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         triggerRecovery('reconnect');
       }
       clearDisconnectState();
+      // The gateway numbers frames per connection, so the new socket counts from 1 again.
+      // What was lost while away is covered by the reconnect read above.
+      lastGatewaySeqRef.current = null;
       // A heartbeat's end may have been missed while away; history is read again on connect.
       heartbeatRuns.settle();
       heartbeatRowsPendingRef.current = false;
@@ -1175,6 +1185,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     ttsHook.trackVoiceMessage(text);
 
     const { msg: userMsg, tempId } = buildUserMessage({ text, images, uploadPayload });
+    // A message sent while a run is on screen goes into that run or after it (OpenClaw
+    // steers it in, or queues it), and the ack cannot say which. The reply streaming
+    // stays, and that run ends with its own frames; a run that follows starts with its own.
+    const runOnScreen = isGeneratingRef.current || activeRunIdRef.current !== null;
 
     incrementGeneration();
     runEpochRef.current += 1;
@@ -1183,8 +1197,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.setAllMessages(prev => [...prev, userMsg]);
     msgHook.setMessages((prev: ChatMsg[]) => [...prev, userMsg]);
     setIsGenerating(true);
-    streamHook.setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
-    setProcessingStage('thinking');
+    if (!runOnScreen) {
+      setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
+      setProcessingStage('thinking');
+    }
 
     // The bubble's tempId is the send key: the gateway records the prompt under it, so a
     // history read can tell its recorded copy apart from another prompt with the same text.
@@ -1205,12 +1221,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const run = getOrCreateRunState(runsRef.current, ack.runId, currentSessionRef.current);
         run.status = ack.status;
         run.finalized = false;
-        activeRunIdRef.current = ack.runId;
-        endedRunIdRef.current = null;
+        // The run that was on screen when this went out may have ended while the ack was on its
+        // way. Then the acknowledged run is the one that follows and nothing else holds the
+        // screen, so it takes it: a frame of it that is lost is then caught as a gap.
+        const screenFree = !isGeneratingRef.current && activeRunIdRef.current === null;
+        if (!runOnScreen || screenFree) {
+          activeRunIdRef.current = ack.runId;
+          endedRunIdRef.current = null;
+          if (runOnScreen) {
+            setStream((prev: ChatStreamState) => ({ ...prev, html: '', runId: undefined }));
+            setIsGenerating(true);
+            setProcessingStage('thinking');
+          }
+          startThinking(ack.runId);
+        }
         if (isVoice && voiceSendSeqRef.current === sendSeq) {
           voiceRunRef.current = { runId: ack.runId };
         }
-        startThinking(ack.runId);
       }
 
       // Confirm the message (functional updater to avoid race after await)
@@ -1232,10 +1259,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const errMsgBubble = systemNotice(`Send error: ${errMsg}`);
       msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
-      setIsGenerating(false);
+      // A run that was on screen before this send is still going
+      if (!runOnScreen) setIsGenerating(false);
       return { ok: false, error: errMsg };
     }
-  }, [rpc, msgHook, streamHook, ttsHook, clearVoiceMessage, incrementGeneration, setProcessingStage, startThinking]);
+  }, [rpc, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking]);
 
   // ─── Abort / Reset ────────────────────────────────────────────────────────
   const handleAbort = useCallback(async () => {
@@ -1280,16 +1308,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ─── Context value ────────────────────────────────────────────────────────
-  const value = useMemo<ChatContextValue>(() => ({
-    messages: msgHook.messages,
-    isGenerating,
+  const streamValue = useMemo<ChatStreamValue>(() => ({
     stream: streamHook.stream,
     processingStage: streamHook.processingStage,
-    lastEventTimestamp: lastEventTimestamp,
-    runStartedAt,
-    lastHeartbeatAt,
+    lastEventTimestamp,
     activityLog: streamHook.activityLog,
     currentToolDescription: streamHook.currentToolDescription,
+  }), [streamHook.stream, streamHook.processingStage, lastEventTimestamp, streamHook.activityLog, streamHook.currentToolDescription]);
+
+  const value = useMemo<ChatStateValue>(() => ({
+    messages: msgHook.messages,
+    isGenerating,
+    runStartedAt,
+    lastHeartbeatAt,
     handleSend,
     handleAbort,
     handleReset,
@@ -1310,13 +1341,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }), [
     msgHook.messages,
     isGenerating,
-    streamHook.stream,
-    streamHook.processingStage,
-    lastEventTimestamp,
     runStartedAt,
     lastHeartbeatAt,
-    streamHook.activityLog,
-    streamHook.currentToolDescription,
     handleSend,
     handleAbort,
     handleReset,
@@ -1338,14 +1364,33 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   return (
     <ChatContext.Provider value={value}>
-      {children}
+      <ChatStreamContext.Provider value={streamValue}>
+        {children}
+      </ChatStreamContext.Provider>
     </ChatContext.Provider>
   );
 }
 
+/** The room's chat without the fields that change on every streamed frame: what the shell reads. */
 // eslint-disable-next-line react-refresh/only-export-components -- hook export is intentional
-export function useChat() {
+export function useChatState() {
   const ctx = useContext(ChatContext);
-  if (!ctx) throw new Error('useChat must be used within ChatProvider');
+  if (!ctx) throw new Error('useChatState must be used within ChatProvider');
   return ctx;
+}
+
+/** The streamed text, stage and tool lines of the run on screen; its readers render with every frame. */
+// eslint-disable-next-line react-refresh/only-export-components -- hook export is intentional
+export function useChatStream() {
+  const ctx = useContext(ChatStreamContext);
+  if (!ctx) throw new Error('useChatStream must be used within ChatProvider');
+  return ctx;
+}
+
+/** All of the room's chat, the streamed fields included. */
+// eslint-disable-next-line react-refresh/only-export-components -- hook export is intentional
+export function useChat(): ChatContextValue {
+  const state = useChatState();
+  const stream = useChatStream();
+  return useMemo(() => ({ ...state, ...stream }), [state, stream]);
 }

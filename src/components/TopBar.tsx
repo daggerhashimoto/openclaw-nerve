@@ -17,8 +17,9 @@ import {
   Brain,
 } from "lucide-react";
 import type { ViewMode } from "@/features/command-palette/commands";
-import type { AgentLogEntry, EventEntry, TokenData, TokenRange } from "@/types";
-import { rangePhrase } from "@/features/dashboard/usageWords";
+import type { AgentLogEntry, TokenData, TokenRange } from "@/types";
+import { useEventCount } from "@/features/activity/eventLogStore";
+import { rangePhrase, totalUnreadable } from "@/features/dashboard/usageWords";
 import { Pane } from "@/components/ui/Pane";
 import NerveLogo from "./NerveLogo";
 import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
@@ -28,7 +29,7 @@ const AgentLog = lazy(() =>
   import("@/features/activity/AgentLog").then((m) => ({ default: m.AgentLog })),
 );
 const EventLog = lazy(() =>
-  import("@/features/activity/EventLog").then((m) => ({ default: m.EventLog })),
+  import("@/features/activity/EventLog").then((m) => ({ default: m.GatewayEventLog })),
 );
 const TokenUsage = lazy(() =>
   import("@/features/dashboard/TokenUsage").then((m) => ({
@@ -102,8 +103,6 @@ interface TopBarProps {
   onTokenRangeChange?: (range: TokenRange) => void;
   /** Whether the agent-log icon should pulse green to indicate recent activity. */
   logGlow: boolean;
-  /** Event log entries for the events panel. */
-  eventEntries: EventEntry[];
   /** Whether the Events button/panel should be shown (feature flag). */
   eventsVisible: boolean;
   /** Whether the Log button/panel should be shown (feature flag). */
@@ -165,7 +164,6 @@ export function TopBar({
   tokenRange,
   onTokenRangeChange,
   logGlow,
-  eventEntries,
   eventsVisible,
   logVisible,
   mobilePanelButtonsVisible = false,
@@ -180,6 +178,8 @@ export function TopBar({
   extraActions,
 }: TopBarProps) {
   const [activePanel, setActivePanel] = useState<PanelId>(null);
+  // The count alone: the entries are read by the Events panel while it is open.
+  const eventCount = useEventCount();
   const panelRef = useRef<HTMLDivElement>(null);
   const buttonsRef = useRef<HTMLDivElement>(null);
 
@@ -276,7 +276,8 @@ export function TopBar({
   }, [visiblePanel]);
 
   const totalCost = useMemo(() => {
-    if (!tokenData) return null;
+    // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
+    if (!tokenData || totalUnreadable(tokenData)) return null;
     const cost = tokenData.totalCost ?? 0;
     return "$" + cost.toLocaleString("en-US", {
       minimumFractionDigits: 2,
@@ -435,9 +436,9 @@ export function TopBar({
             >
               <Radio size={14} aria-hidden="true" />
               <span className="hidden sm:inline">Events</span>
-              {eventEntries.length > 0 && (
+              {eventCount > 0 && (
                 <span className={countClass}>
-                  {eventEntries.length}
+                  {eventCount}
                 </span>
               )}
             </button>
@@ -496,7 +497,7 @@ export function TopBar({
             {visiblePanel === "agent-log" && (
               <AgentLog entries={agentLogEntries} glow={logGlow} />
             )}
-            {visiblePanel === "events" && <EventLog entries={eventEntries} />}
+            {visiblePanel === "events" && <EventLog />}
             {visiblePanel === "usage" && (
               <TokenUsage data={tokenData} range={tokenRange} onRangeChange={onTokenRangeChange} />
             )}

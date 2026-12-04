@@ -4,6 +4,7 @@
  */
 
 import { execSync } from 'node:child_process';
+import { join } from 'node:path';
 import type { ServiceManager } from './types.js';
 
 // ── Systemd adapter ──────────────────────────────────────────────────
@@ -75,13 +76,14 @@ class SystemdManager implements ServiceManager {
     }
   }
 
+  logsCommand(lines: number): string {
+    const flag = this.isUserUnit ? '--user ' : '';
+    return `journalctl ${flag}-u ${this.unit} -n ${lines} --no-pager`;
+  }
+
   async getLogs(lines: number): Promise<string> {
     try {
-      const flag = this.isUserUnit ? '--user ' : '';
-      return execSync(
-        `journalctl ${flag}-u ${this.unit} -n ${lines} --no-pager`.trim(),
-        { stdio: 'pipe' },
-      ).toString();
+      return execSync(this.logsCommand(lines), { stdio: 'pipe' }).toString();
     } catch {
       return '';
     }
@@ -113,6 +115,12 @@ class SystemdManager implements ServiceManager {
 class LaunchdManager implements ServiceManager {
   readonly name = 'launchd';
   private label = '';
+  private readonly cwd: string;
+
+  /** `cwd` is the install directory, where the installer's plist sends stdout and stderr. */
+  constructor(cwd: string) {
+    this.cwd = cwd;
+  }
 
   detect(): boolean {
     if (process.platform !== 'darwin') return false;
@@ -170,29 +178,38 @@ class LaunchdManager implements ServiceManager {
     return false;
   }
 
+  /**
+   * Under launchd the process image is node, so a `log show` for "nerve" finds
+   * nothing. The installer's plist writes Nerve's output to `<install dir>/nerve.log`.
+   */
+  logsCommand(lines: number): string {
+    return `tail -n ${lines} ${shellQuote(join(this.cwd, 'nerve.log'))}`;
+  }
+
   async getLogs(lines: number): Promise<string> {
     try {
-      return execSync(
-        `log show --predicate 'processImagePath contains "nerve"' --last 5m --info | tail -${lines}`,
-        { stdio: 'pipe' },
-      ).toString();
+      return execSync(this.logsCommand(lines), { stdio: 'pipe' }).toString();
     } catch {
       return '';
     }
   }
 }
 
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 // ── Factory ──────────────────────────────────────────────────────────
 
 /**
  * Detect the active service manager, or null if neither is found.
- * Tries systemd first, then launchd.
+ * Tries systemd first, then launchd. `cwd` is the install directory.
  */
-export function detectServiceManager(): ServiceManager | null {
+export function detectServiceManager(cwd: string): ServiceManager | null {
   const systemd = new SystemdManager();
   if (systemd.detect()) return systemd;
 
-  const launchd = new LaunchdManager();
+  const launchd = new LaunchdManager(cwd);
   if (launchd.detect()) return launchd;
 
   return null;

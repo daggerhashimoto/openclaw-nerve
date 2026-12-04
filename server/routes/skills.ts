@@ -1,7 +1,7 @@
 /**
  * Skills API Routes
  *
- * GET /api/skills — List all skills via `openclaw skills list --json`
+ * GET /api/skills - List an agent's skills via `openclaw skills list --json --agent <id>`
  */
 
 import { Hono } from 'hono';
@@ -11,7 +11,7 @@ import { execFile, type ExecFileException } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { resolveOpenclawBin } from '../lib/openclaw-bin.js';
-import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
+import { InvalidAgentIdError, normalizeAgentId, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { config } from '../lib/config.js';
 
 const app = new Hono();
@@ -51,9 +51,13 @@ interface SkillsOutput {
 }
 
 class SkillsRouteError extends Error {
-  constructor(message: string) {
+  /** The CLI's full stderr, kept for failures that need more than the first line. */
+  readonly stderr: string;
+
+  constructor(message: string, stderr = '') {
     super(message);
     this.name = 'SkillsRouteError';
+    this.stderr = stderr;
   }
 }
 
@@ -137,7 +141,7 @@ function execOpenclawCommand(
     }, (err, stdout, stderr) => {
       if (err) {
         const label = `openclaw ${args.join(' ')}`;
-        return reject(new SkillsRouteError(formatExecError(err, stderr, label)));
+        return reject(new SkillsRouteError(formatExecError(err, stderr, label), stderr));
       }
       return resolve({ stdout, stderr });
     });
@@ -201,7 +205,12 @@ async function resolveWorkspaceCwd(workspaceRoot: string): Promise<string | unde
   }
 }
 
-async function execOpenclawSkills(agentId?: string): Promise<RawSkill[]> {
+/**
+ * Older OpenClaw CLIs pick the agent from the working directory and the config's
+ * default workspace. Point a temporary config at the agent's workspace and run
+ * from there. Only used when the CLI rejects `--agent`.
+ */
+async function execOpenclawSkillsByWorkspace(agentId: string): Promise<RawSkill[]> {
   const workspace = resolveAgentWorkspace(agentId);
   const scoped = await createScopedOpenclawEnv(workspace.workspaceRoot);
 
@@ -214,6 +223,24 @@ async function execOpenclawSkills(agentId?: string): Promise<RawSkill[]> {
     return parseSkillsOutput(payload);
   } finally {
     await scoped.cleanup();
+  }
+}
+
+/** True when the CLI is too old to know `skills list --agent`. */
+function isUnknownAgentOption(err: unknown): boolean {
+  return err instanceof SkillsRouteError && /unknown option/i.test(err.stderr);
+}
+
+async function execOpenclawSkills(agentId?: string): Promise<RawSkill[]> {
+  const id = normalizeAgentId(agentId);
+
+  try {
+    const { stdout, stderr } = await execOpenclawCommand(['skills', 'list', '--json', '--agent', id]);
+    const payload = stdout.trim() ? stdout : stderr;
+    return parseSkillsOutput(payload);
+  } catch (err) {
+    if (!isUnknownAgentOption(err)) throw err;
+    return execOpenclawSkillsByWorkspace(id);
   }
 }
 

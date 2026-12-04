@@ -211,7 +211,7 @@ The browser sends its selected provider (Edge for new browsers), so this order a
 | `WHISPER_MODEL` | `base` | Local model: `tiny` (75 MB), `base` (142 MB) or `small` (466 MB), all multilingual, or the English-only `tiny.en`, `base.en`, `small.en` |
 | `WHISPER_MODEL_DIR` | `~/.nerve/models` | Directory for downloaded model files |
 | `NERVE_LANGUAGE` | `en` | Voice language (ISO 639-1). Unsupported values fall back to `en`. Legacy `LANGUAGE` is still read but deprecated. |
-| `EDGE_VOICE_GENDER` | `female` | Edge TTS voice gender: `female` or `male` |
+| `EDGE_VOICE_GENDER` | `female` | Edge TTS voice gender, `female` or `male`. It picks the language's default voice only when no Edge voice saved in Settings applies (see below); there is no Settings control for it |
 
 ```bash
 STT_PROVIDER=local
@@ -219,7 +219,9 @@ WHISPER_MODEL=base
 NERVE_LANGUAGE=en
 ```
 
-Language is always chosen explicitly; there is no auto-detect mode. Changing the language, Edge voice gender, STT provider or STT model in Settings writes `NERVE_LANGUAGE`, `EDGE_VOICE_GENDER`, `STT_PROVIDER` or `WHISPER_MODEL` to `.env`, so the change survives a restart. A model that has to download first is written once the download finishes and the server switches to it.
+Language is always chosen explicitly; there is no auto-detect mode. Changing the language, STT provider or STT model in Settings writes `NERVE_LANGUAGE`, `STT_PROVIDER` or `WHISPER_MODEL` to `.env`, so the change survives a restart. A model that has to download first is written once the download finishes and the server switches to it.
+
+The Edge voice gender is set in `.env` (`EDGE_VOICE_GENDER`), or with `PUT /api/language`, which writes it there. Settings, Audio, Voice (shown while the TTS provider is Edge) picks a specific Edge voice instead and saves it to `tts-config.json`, and that voice takes priority: in English any picked voice other than the gender's default (`en-US-AriaNeural` for female, `en-US-GuyNeural` for male) wins, and in another language the picked voice wins when it belongs to that language. The gender only chooses the language's default voice when no picked voice applies. The saved voice starts as `en-US-AriaNeural`, so for a male English voice pick Guy or Ryan in Settings; `EDGE_VOICE_GENDER=male` alone leaves Aria speaking.
 
 Local STT needs `ffmpeg` to convert recordings to 16 kHz mono WAV; the installer installs it. The installer also downloads the configured model from Hugging Face. Picking a model in Settings, Audio downloads it in the background if it is missing. If the model file is missing when you dictate, transcription fails with "Speech model not found at ...".
 
@@ -256,7 +258,7 @@ Nerve has an optional password login. When enabled, every `/api/*` route except 
 | `NERVE_AUTH` | `false` | Set to `true` to require a password |
 | `NERVE_PASSWORD_HASH` | *(empty)* | scrypt hash of the password, written by the setup wizard |
 | `NERVE_SESSION_SECRET` | *(empty)* | Secret for HMAC-SHA256 cookie signing (32 random bytes as hex from setup). If unset while auth is on, the server generates an ephemeral secret at startup and sessions do not survive a restart. |
-| `NERVE_SESSION_TTL` | `2592000000` (30 days) | Session lifetime in milliseconds |
+| `NERVE_SESSION_TTL` | `2592000000` (30 days) | Session lifetime in milliseconds. A session in use renews itself: once more than half of it has passed, the next API request gets a fresh cookie, so a session ends only when no signed-in API request reaches Nerve in its second half. |
 
 ```bash
 NERVE_AUTH=true
@@ -347,7 +349,7 @@ REPLICATE_BASE_URL=https://api.replicate.com/v1
 | `CODEX_DIR` | `.codex` | Codex CLI directory, relative to your home directory. Nerve reads `auth.json` and `sessions/` from it for the OpenAI plan limits, only when the Gateway reports none. |
 | `CLAUDE_BIN` | auto-detected | Path to the `claude` CLI, used only for the Claude plan limits when the Gateway reports none. Without it, Nerve checks `~/.local/bin`, `~/.claude/local`, `/usr/local/bin`, `/opt/homebrew/bin`, the `PATH` of the server, the global folders of npm, pnpm, Volta, Bun and Yarn, nvm, fnm, asdf and mise, and finally asks your login shell (`command -v claude`). A `CLAUDE_BIN` that points nowhere is reported, not searched past. |
 | `BD_BIN` | auto-detected | Path to the Beads `bd` binary used to show bead details. Without it, Nerve checks `~/.local/bin`, `~/.npm-global/bin`, `~/.volta/bin` and `~/.bun/bin`, then falls back to `bd` on `PATH`. |
-| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`), the working folder of the Claude plan-limits fallback (`claude-usage/`), web push state (`push/`: the generated VAPID keypair and device subscriptions), and the Attention board's thread summaries (`attention/summaries.json`) and Today paragraphs (`attention/day-summary.json`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
+| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`), the working folder of the Claude plan-limits fallback (`claude-usage/`), web push state (`push/`: the generated VAPID keypair and device subscriptions), and the Attention board's thread summaries (`attention/summaries.json`), Today paragraphs (`attention/day-summary.json`), Later list (`attention/later.json`) and seen marks (`attention/seen.json`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
 | `NERVE_WORKSPACE_REMOTE` | `false` | Set to `true` to treat agent workspaces as remote: the file and config panels go through gateway RPC instead of the local disk, the Memory panel shows a "Sandboxed workspace" notice instead of its list (manage memories on the gateway host), file watching is off, and binary previews and file mutations (rename, move, trash) are unavailable. Without it, Nerve treats a workspace as remote when its directory does not exist locally. |
 
 ### File paths
@@ -384,7 +386,7 @@ The browser reads these flags from `GET /api/upload-config`. Boolean flags accep
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `NERVE_UPLOAD_INLINE_ENABLED` | `true` | Allow attaching files from the browser (paperclip, drag and drop, pasted files). `false` turns browser uploads off entirely, whatever the Gateway allows. |
-| `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | `false` | Allow attaching existing workspace files by path, and the file browser's add-to-chat action. Also widens the picker to all file types on a Gateway without attachment limits. |
+| `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | `false` | Allow attaching existing workspace files with the file browser's "Add to chat" action. With browser uploads off, that is the only way to attach a file. Also widens the picker to all file types on a Gateway without attachment limits. |
 | `NERVE_UPLOAD_TWO_MODE_ENABLED` | `false` | Only for a Gateway without attachment limits: widens the file picker from images to all file types. A current Gateway needs no flag, since its picker always offers every type. |
 | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | `4` | Only for a Gateway without attachment limits: size cap for non-image browser uploads, in MB. A current Gateway's limits replace it. Images are not capped by this. |
 | `NERVE_UPLOAD_STAGING_TEMP_DIR` | `<workspace>/.temp/nerve-uploads` | Where browser uploads that go as file references (images, and every file with an older Gateway) are saved, in dated subfolders. Must be inside the main workspace root, or uploads fail. `~` is expanded. |

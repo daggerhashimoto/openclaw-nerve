@@ -116,11 +116,15 @@ export function VoicePhrasesModal({
   const [cancelPhrases, setCancelPhrases] = useState<PhraseItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Save waits for the stored phrases: after a failed read the fields are blank, and saving them
+  // would clear the phrases nobody saw.
+  const [loaded, setLoaded] = useState(false);
 
   // Load defaults/existing phrases when modal opens
   useEffect(() => {
     if (!open || !languageCode) return;
     setSaveError(null);
+    setLoaded(false);
 
     const controller = new AbortController();
     fetch(`/api/voice-phrases/${languageCode}`, { signal: controller.signal })
@@ -132,6 +136,7 @@ export function VoicePhrasesModal({
         setWakePhrase(data.wakePhrases?.find((phrase) => phrase.trim().length > 0) || '');
         setStopPhrases(toPhraseItems(data.stopPhrases.length > 0 ? data.stopPhrases : ['']));
         setCancelPhrases(toPhraseItems(data.cancelPhrases.length > 0 ? data.cancelPhrases : ['']));
+        setLoaded(true);
       })
       .catch((err) => {
         if ((err as DOMException)?.name === 'AbortError' || controller.signal.aborted) return;
@@ -170,14 +175,13 @@ export function VoicePhrasesModal({
     setSaveError(null);
 
     try {
+      // An empty wake list is sent on purpose: it clears a saved custom phrase.
+      const wake = wakePhrase.trim();
       const body: Record<string, string[]> = {
         stopPhrases: stopPhrases.map(p => p.value).filter(v => v.trim()),
         cancelPhrases: cancelPhrases.map(p => p.value).filter(v => v.trim()),
+        wakePhrases: wake ? [wake] : [],
       };
-      const wake = wakePhrase.trim();
-      if (wake.length > 0) {
-        body.wakePhrases = [wake];
-      }
       const resp = await fetch(`/api/voice-phrases/${languageCode}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -207,7 +211,6 @@ export function VoicePhrasesModal({
           </DialogTitle>
           <DialogDescription className="text-[0.867rem] text-muted-foreground">
             Set the phrases you'll say in {languageNativeName} to control voice input.
-            {languageCode !== 'en' && ' English phrases always work as a fallback for send and cancel.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -281,7 +284,7 @@ export function VoicePhrasesModal({
           <Button
             type="button"
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || !loaded}
             size="sm"
             className="min-w-[132px]"
           >

@@ -1,6 +1,8 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
 import { readGatewayAttachmentPolicy, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
+import { subscribeToOnlineStatus } from '@/pwa/online';
+import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -13,6 +15,8 @@ interface UseWebSocketReturn {
   connectionState: ConnectionState;
   connect: (url: string, token: string) => Promise<void>;
   disconnect: () => void;
+  /** Reconnect now instead of when the backoff ends. Does nothing unless the socket is reconnecting. */
+  retryNow: () => void;
   rpc: (method: string, params?: Record<string, unknown>, options?: RpcOptions) => Promise<unknown>;
   onEvent: React.MutableRefObject<((msg: GatewayEvent) => void) | null>;
   connectError: string;
@@ -139,6 +143,16 @@ export function useWebSocket(): UseWebSocketReturn {
     connectRejectRef.current = null;
     resolve?.();
   }, [clearConnectTimeout]);
+
+  /** One reconnect attempt with the stored credentials: the backoff timer and retryNow both start it here. */
+  const reconnectNow = useCallback(() => {
+    const creds = credentialsRef.current;
+    if (creds && !intentionalDisconnectRef.current && doConnectRef.current) {
+      doConnectRef.current(creds.url, creds.token, true).catch(() => {
+        // Error handling is done in onclose/onerror
+      });
+    }
+  }, []);
 
   const rpc = useCallback((method: string, params: Record<string, unknown> = {}, options: RpcOptions = {}): Promise<unknown> => {
     return new Promise((resolve, reject) => {
@@ -330,22 +344,20 @@ export function useWebSocket(): UseWebSocketReturn {
         const attempt = ++reconnectAttemptRef.current;
         setReconnectAttempt(attempt);
 
+        // The first close is the drop itself, so the third is the second failed reconnect. By then
+        // the session may be gone (signed out elsewhere, expired): the proxy refuses the socket with
+        // a 401 the browser does not show, so ask the server and let the login page take over.
+        if (attempt >= 3) void showLoginIfSessionEnded();
+
         const delay = reconnectDelayMs(attempt);
 
         console.debug(`[WS] Reconnecting in ${Math.round(delay)}ms (attempt ${attempt})`);
         setConnectionState('reconnecting');
 
-        reconnectTimeoutRef.current = setTimeout(() => {
-          const creds = credentialsRef.current;
-          if (creds && !intentionalDisconnectRef.current && doConnectRef.current) {
-            doConnectRef.current(creds.url, creds.token, true).catch(() => {
-              // Error handling is done in onclose/onerror
-            });
-          }
-        }, delay);
+        reconnectTimeoutRef.current = setTimeout(reconnectNow, delay);
       };
     });
-  }, [clearConnectTimeout, rejectPending, settleConnectFailure, settleConnectSuccess]);
+  }, [clearConnectTimeout, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
   
   // Store doConnect in ref so it can reference itself for reconnection
   useEffect(() => {
@@ -393,5 +405,30 @@ export function useWebSocket(): UseWebSocketReturn {
     return doConnect(url, token, false);
   }, [doConnect, clearReconnectTimeout]);
 
-  return { connectionState, connect, disconnect, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy };
+  // The attempt counter is above zero for as long as a reconnect is under way, and only then.
+  const retryNow = useCallback(() => {
+    if (reconnectAttemptRef.current === 0) return;
+    clearReconnectTimeout();
+    // The backoff starts over: if this attempt fails too, the next waits one second again.
+    reconnectAttemptRef.current = 0;
+    setReconnectAttempt(0);
+    reconnectNow();
+  }, [clearReconnectTimeout, reconnectNow]);
+
+  // A reconnect that is waiting out its backoff goes at once when the network returns or the page is shown again.
+  useEffect(() => {
+    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
+      if (online) retryNow();
+    });
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') retryNow();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      unsubscribeOnline();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [retryNow]);
+
+  return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy };
 }

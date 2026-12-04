@@ -42,7 +42,7 @@ import { useAgentHues } from '@/lib/agentColors';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
 import { getSessionKey } from '@/types';
-import { addSeen, readLastLook, readSeen, writeLastLook } from './attentionStorage';
+import { readLastLook, writeLastLook } from './attentionStorage';
 import { FIRST_RUN_WINDOW_MS } from './buildAttention';
 import { answeringAsks, askChatKeys, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
 import { publishBoardFleet } from './boardFleet';
@@ -54,6 +54,7 @@ import { placeArrivals } from './arrivals';
 import { batchReceiptText, receiptText, useDeferredActions, type ActionSender, type PendingAction } from './deferredActions';
 import { laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } from './later';
 import { useLater } from './useLater';
+import { useSeen } from './useSeen';
 import { LaterGroup, type LaterControl } from './LaterMenu';
 import { FoldRow } from './FoldRow';
 import { commandInSight } from './approvalCommand';
@@ -224,7 +225,7 @@ export interface AttentionViewProps {
 
 export function AttentionView({ active, compact, kanbanEnabled, onOpen }: AttentionViewProps) {
   const { tasks, proposals, crons, sources: polled, refresh } = useAttentionSources({ active, kanbanEnabled });
-  const { sessions, sessionsLoading, agentStatus, busyState } = useSessionContext();
+  const { sessions, sessionsLoading, agentStatus, streamedTokens, busyState } = useSessionContext();
   const gateway = useGateway();
   const { connectionState } = gateway;
   const connected = connectionState === 'connected';
@@ -247,7 +248,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const awayAtOpen = lastLook !== null && lookStart - lastLook > AWAY_MS;
   // The window cron run history is read for; fixed for the page session so a tick does not re-read it.
   const [runWindow] = useState(() => lastLook ?? Date.now() - FIRST_RUN_WINDOW_MS);
-  const [seen, setSeen] = useState<ReadonlySet<string>>(() => readSeen());
   const [tick, setTick] = useState(() => Date.now());
   const [link, setLink] = useState<Link>(() => ({ seen: connected ? 'connected' : 'none', lostAt: null }));
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -329,8 +329,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
   // The facade's hours, asked every two minutes while the board is on screen.
   const activity = useAgentActivity({ active, dayStart });
-  // Later lives on the server, so a Later set on the phone also holds at the desk.
+  // Later lives on the server, so a Later set on the phone also holds at the desk; so do the
+  // items marked seen.
   const laterList = useLater({ active, signal: refreshSignal });
+  const { seen, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
 
   // While waiting, a source that has not answered since the gate was armed reads as loading,
   // so its old data is shown as stale and the brief can never read as clear.
@@ -692,6 +694,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     // Its entry wakes at the click; the board's clock moves there too, or it would hold the item
     // in Later until the next tick.
     setTick(laterList.bringBack(parked?.entry.key ?? key));
+    // An item parked before this look is not in its baseline, so it would arrive as new and wait
+    // behind the pill; the operator asked for it, so it shows at once.
+    setRevealed((prev) => new Set([...prev, key]));
     focusRequest.current = { key, fallback: ['attention-decide', 'attention-headline'] };
     if (parked) announce(`‘${parked.item.title}’ is back.`);
   };
@@ -786,8 +791,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [replyStore, announce]);
 
   const markSeen = useCallback((items: AttentionItem[]) => {
-    setSeen(addSeen(items.map((item) => item.key)));
-  }, []);
+    markSeenKeys(items.map((item) => item.key));
+  }, [markSeenKeys]);
 
   const toggleKey = useCallback((key: string) => {
     setExpanded((prev) => {
@@ -885,6 +890,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // Jumps at the desk: Now is the top of the board, Today is Earlier today (opened) or Done.
   const [todayOpen, setTodayOpen] = useState<{ section: TodaySection; n: number } | undefined>(undefined);
   const openToday = (section: TodaySection) => setTodayOpen((prev) => ({ section, n: (prev?.n ?? 0) + 1 }));
+  // Where a jump looks for rows: at the desk the whole board, on a phone only the half it is in,
+  // since the other half stays mounted but hidden.
+  const jumpScope = (half: AttentionSegment): HTMLElement | null => (
+    desk ? rootRef.current : rootRef.current?.querySelector<HTMLElement>(`[data-testid="attention-${half}-pane"]`) ?? null
+  );
   const jumpTo = (next: AttentionSegment) => {
     const root = rootRef.current;
     if (!root) return;
@@ -916,13 +926,19 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // moved, so when nothing on the board dates from that hour the cell shows all of the agent's
   // rows instead. The Unassigned row's cells go to the items with no agent.
   const onCell = (row: FacadeRow, cell: FacadeCell) => {
-    const root = rootRef.current;
-    if (!root) return;
+    if (!rootRef.current) return;
     const lit = cell.failing + cell.waiting > 0;
     const first = facade.hours[0] === cell.hour;
-    const mine = () => (row.agentId
-      ? [...root.querySelectorAll<HTMLElement>('[data-agent]')].filter((el) => el.dataset.agent === row.agentId)
-      : [...root.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')].filter((el) => !el.dataset.agent));
+    // A live cell stands for the agent's working chats, which only Today lists, so on a phone the
+    // jump goes to Today first.
+    const toToday = !desk && cell.state === 'live';
+    const mine = () => {
+      const scope = jumpScope(toToday ? 'today' : 'now');
+      if (!scope) return [];
+      return row.agentId
+        ? [...scope.querySelectorAll<HTMLElement>('[data-agent]')].filter((el) => el.dataset.agent === row.agentId)
+        : [...scope.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')].filter((el) => !el.dataset.agent);
+    };
     const inHour = (els: HTMLElement[]) => els.filter((el) => {
       if (cell.state === 'live') return el.dataset.lane === 'working';
       const at = Number(el.dataset.at);
@@ -947,9 +963,20 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       else if (last) announce(`Nothing from ${row.name} is on the board.`);
       return hits.length > 0;
     };
-    if (settle(false)) return;
-    openToday('earlier');
-    requestAnimationFrame(() => { settle(true); });
+    const find = () => {
+      if (settle(false)) return;
+      // On a phone the working chats are listed in Chats today, so a closed section opens; at the
+      // desk they are in Working, and an agent's other rows fold into Earlier today.
+      openToday(toToday ? 'chats' : 'earlier');
+      requestAnimationFrame(() => { settle(true); });
+    };
+    // Rows in the half that is hidden cannot be scrolled to: look once Today shows.
+    if (toToday) {
+      setSegment('today');
+      requestAnimationFrame(find);
+    } else {
+      find();
+    }
   };
 
   useBoardKeys({
@@ -1350,7 +1377,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // What a working agent's lead session is doing now, for the facade's current hour and words: only
   // a session whose own status is live (a busy flag alone says nothing of thinking or a tool), and
   // never a cron session, which has no granular status (as in the agents column).
-  const sessionTokens = useMemo(() => new Map(sessions.map((session) => [getSessionKey(session), session.totalTokens ?? 0] as const)), [sessions]);
+  const sessionTokens = useMemo(() => new Map(sessions.map((session) => {
+    const key = getSessionKey(session);
+    return [key, (session.totalTokens ?? 0) + (streamedTokens?.[key] ?? 0)] as const;
+  })), [sessions, streamedTokens]);
   const liveOf = useCallback((sessionKey: string): LiveWork | null => {
     if (isCronSessionKey(sessionKey) || isCronRunSessionKey(sessionKey)) return null;
     const status = agentStatus[sessionKey];
@@ -1388,13 +1418,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     waiting: board.lanes.waiting,
     failing: board.lanes.failing,
     done: brief.finished,
+    tasks,
     nameOf: agentName,
   }) : null;
   const jumpToClause = (clause: SinceClause) => {
+    // The tasks that finished are rows of Done today; the rest, such as a recovered cron, are also
+    // in Since you looked on Now, and a review or a failed task is on Now. On a phone the finished
+    // tasks' half is Today.
+    const toToday = !desk && clause.lane === 'done' && clause.ids.length > 0 && clause.ids.every((id) => id.startsWith('tasks:'));
     const find = () => {
-      const root = rootRef.current;
-      if (!root) return;
-      const hits = [...root.querySelectorAll<HTMLElement>('[data-jump]')]
+      const scope = jumpScope(toToday ? 'today' : 'now');
+      if (!scope) return;
+      const hits = [...scope.querySelectorAll<HTMLElement>('[data-jump]')]
         .filter((el) => (el.dataset.jump ?? '').split(' ').some((id) => clause.ids.includes(id)));
       if (hits.length === 0) {
         announce('Those rows are no longer on the board.');
@@ -1411,9 +1446,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       find();
       return;
     }
-    // What finished sits in Done (the desk) and Since you looked; open them first.
+    // What finished sits in Done and Since you looked; open them first, and show Today when that
+    // is where the rows are.
     setSinceOpen(true);
     openToday('done');
+    if (toToday) setSegment('today');
     requestAnimationFrame(find);
   };
   const sinceEl = sinceLine && (

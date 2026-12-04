@@ -44,12 +44,12 @@ One visual per idea. Say the point in a sentence first; the visual backs it up. 
 | Field | Meaning |
 |---|---|
 | `items` | 1 to 30 entries of `{ "label": "...", "value": 3.8 }`, plus an optional `"color"`. Labels up to 80 characters; values are numbers of at least 0, not strings. |
-| `title` | Caption above the list. |
-| `unit` | Suffix after every value (`g`, `ms`, `%`). Always give it when the number has one. |
+| `title` | Caption above the list, up to 140 characters (longer is cut). |
+| `unit` | Suffix after every value (`g`, `ms`, `%`), up to 16 characters (longer is cut). Always give it when the number has one. |
 | `sort` | `desc`, `asc` or `none` (the default keeps your order). Use `desc` for a ranking. |
 | `max` | What a full bar stands for; defaults to the largest value. Set it when bars should be read against a fixed scale (100 for percentages). |
 | `decimals` | Decimals shown for every value, 0 to 4; defaults to the most precision you wrote, so `3.8` beside `3.65` shows `3.80`. |
-| `note` | A muted line under the list. |
+| `note` | A muted line under the list, up to 400 characters (longer is cut). |
 | `sources` | `[{ "title": "...", "url": "https://..." }]`, shown as a chip that opens the links. |
 
 **Rules:**

@@ -196,6 +196,80 @@ describe('useAuth', () => {
     expect(result.current.state).toBe('login');
   });
 
+  describe('a session that ended while the app was open', () => {
+    /** Load the module signed in, then let `statusNow` answer the check made later. */
+    async function signedInThen(statusNow: () => Response | Promise<Response>) {
+      const useAuth = await importUseAuth({ authEnabled: true, authenticated: true });
+      const mod = await import('./useAuth.js');
+      const { result } = renderHook(() => useAuth());
+      await waitFor(() => {
+        expect(result.current.state).toBe('authenticated');
+      });
+      const fetchLater = vi.fn(async () => statusNow());
+      globalThis.fetch = fetchLater as unknown as typeof fetch;
+      return { result, fetchLater, showLoginIfSessionEnded: mod.showLoginIfSessionEnded };
+    }
+
+    const status = (body: unknown) => () =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+    it('shows the login page when the server says the session is gone', async () => {
+      const { result, fetchLater, showLoginIfSessionEnded } = await signedInThen(
+        status({ authEnabled: true, authenticated: false }),
+      );
+
+      await act(async () => {
+        await showLoginIfSessionEnded();
+      });
+
+      expect(fetchLater).toHaveBeenCalledWith('/api/auth/status', expect.objectContaining({ credentials: 'include' }));
+      expect(result.current.state).toBe('login');
+    });
+
+    it('keeps the app when the session is still good', async () => {
+      const { result, showLoginIfSessionEnded } = await signedInThen(
+        status({ authEnabled: true, authenticated: true }),
+      );
+
+      await act(async () => {
+        await showLoginIfSessionEnded();
+      });
+
+      expect(result.current.state).toBe('authenticated');
+    });
+
+    it('keeps the app when the check itself fails, since that says nothing about the session', async () => {
+      const failures: Array<() => Response | Promise<Response>> = [
+        () => Promise.reject(new Error('Network error')),
+        () => new Response('<html>Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } }),
+        () => new Response(JSON.stringify({ error: 'down' }), { status: 500 }),
+        () => new Response('not json', { status: 200 }),
+      ];
+      for (const failure of failures) {
+        vi.resetModules();
+        const { result, showLoginIfSessionEnded } = await signedInThen(failure);
+
+        await act(async () => {
+          await showLoginIfSessionEnded();
+        });
+
+        expect(result.current.state).toBe('authenticated');
+      }
+    });
+
+    it('keeps the app when the server has auth off', async () => {
+      const { result, showLoginIfSessionEnded } = await signedInThen(
+        status({ authEnabled: false, authenticated: true }),
+      );
+
+      await act(async () => {
+        await showLoginIfSessionEnded();
+      });
+
+      expect(result.current.state).toBe('authenticated');
+    });
+  });
+
   it('resolves to login when initial status fetch fails', async () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
     vi.resetModules();

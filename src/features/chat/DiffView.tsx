@@ -6,7 +6,7 @@
 import { useMemo } from 'react';
 import diff from 'diff-sequences';
 import { sanitizeHtml } from '@/lib/sanitize';
-import { detectLanguage, highlightCode } from '@/lib/highlight';
+import { detectLanguage, highlightCodeLines } from '@/lib/highlight';
 
 interface DiffViewProps {
   oldText: string;
@@ -103,10 +103,8 @@ export function DiffView({ oldText, newText, filePath, language }: DiffViewProps
     const oldLines = oldText.split('\n');
     const newLines = newText.split('\n');
     
-    const oldHighlighted = highlightCode(oldText, lang);
-    const newHighlighted = highlightCode(newText, lang);
-    const oldHtmlLines = oldHighlighted.split('\n');
-    const newHtmlLines = newHighlighted.split('\n');
+    const oldHtmlLines = highlightCodeLines(oldText, lang);
+    const newHtmlLines = highlightCodeLines(newText, lang);
     
     const diffLines = computeLineDiff(oldLines, newLines, oldHtmlLines, newHtmlLines);
     

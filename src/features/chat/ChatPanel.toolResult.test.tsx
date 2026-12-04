@@ -283,7 +283,7 @@ describe('searching tool results', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Search messages' }), { target: { value: query } });
   }
 
-  it('finds a nested tool row by its result, marks the row and opens it on the highlighted match', () => {
+  it('finds a nested tool row by its result, marks the row and opens it on the highlighted match', async () => {
     const { container } = render(panel(processChatMessages([prompt, notFound]), { searchOpen: true }));
 
     searchFor('not found');
@@ -293,10 +293,11 @@ describe('searching tool results', () => {
     expect(row?.className).toContain('ring-operator/60');
     // The current match opens its row (#412)
     expect(toolRow(/reading\s*memory\/2026-11-15\.md/)).toHaveAttribute('aria-expanded', 'true');
-    expect(shownResult(container).querySelector('mark.search-highlight')?.textContent).toBe('not found');
+    // The marks come once typing pauses
+    await waitFor(() => expect(shownResult(container).querySelector('mark.search-highlight')?.textContent).toBe('not found'));
   });
 
-  it('finds a tool group by the result of one of its entries', () => {
+  it('finds a tool group by the result of one of its entries', async () => {
     const exec = entry('a-1', 1, {
       role: 'assistant',
       content: [{ type: 'toolCall', id: 'exec-1', name: 'exec', arguments: { command: 'cat a' } }],
@@ -308,9 +309,9 @@ describe('searching tool results', () => {
 
     expect(screen.getByText('1 / 1')).toBeInTheDocument();
     expect(container.querySelector('.msg-tool')?.className).toContain('ring-operator/60');
-    // The current match opens the group and the entry whose result holds it (#412)
+    // The current match opens the group and, once typing pauses, the entry whose result holds it (#412)
     expect(screen.getByRole('button', { name: /Used 3 tools/ })).toHaveAttribute('aria-expanded', 'true');
-    expect(toolRow(/reading\s*notes\.md/)).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(toolRow(/reading\s*notes\.md/)).toHaveAttribute('aria-expanded', 'true'));
     expect(shownResult(container).querySelector('mark.search-highlight')?.textContent).toBe('needle');
   });
 });

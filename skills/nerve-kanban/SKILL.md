@@ -37,7 +37,8 @@ Default board: `backlog` (Backlog), `todo` (To Do), `in-progress` (In Progress),
 | `in-progress` | `todo` | The run fails or times out, `POST /api/kanban/tasks/:id/complete` with `error`, or `POST /api/kanban/tasks/:id/abort` |
 | `review` | `done` | `POST /api/kanban/tasks/:id/approve` |
 | `review` | `todo` | `POST /api/kanban/tasks/:id/reject` (note required, clears run and result) |
-| any | any allowed status | PATCH `status` or reorder: no workflow checks, run untouched |
+| `in-progress` | any other allowed status | PATCH `status` or reorder: a running run ends as `aborted` and Nerve asks the gateway to stop the agent session, as with `/abort`; the task stays where you moved it |
+| any | any allowed status | PATCH `status` or reorder: no workflow checks. Apart from the row above the run is untouched |
 
 A wrong-state workflow call returns `409 { "error": "invalid_transition", "from", "to", "message" }`.
 
@@ -45,7 +46,7 @@ A wrong-state workflow call returns `409 { "error": "invalid_transition", "from"
 
 - The API has no per-actor permissions. Any caller that passes Nerve auth can call every endpoint. `createdBy` and `proposedBy` are whatever the caller sends, and approve, reject and abort always record `operator`.
 - By convention an agent proposes changes (`POST /api/kanban/proposals`, or `[kanban:create]` and `[kanban:update]` markers in its run result) and the operator approves or rejects them.
-- Execute needs a valid launch target. A task assigned to `agent:<id>` runs as a child session under `agent:<id>:main`, which must exist (otherwise `409 invalid_execution_target`). On macOS, unassigned or `operator` tasks cannot be executed; assign them to a live worker agent first.
+- Execute needs a valid launch target. A task assigned to `agent:<id>` runs as a child session under `agent:<id>:main`, which must exist (otherwise `409 invalid_execution_target`). An unassigned or `operator` task runs the same way under the main agent's root, `agent:main:main`.
 
 ## Quick reference
 

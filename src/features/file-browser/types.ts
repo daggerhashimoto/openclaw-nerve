@@ -33,6 +33,8 @@ export interface OpenFile {
   loading: boolean;
   /** Error message if fetch failed. */
   error?: string;
+  /** HTTP status of the failed read, when the server answered. A 413 means the file is over the size limit, so a retry cannot work. */
+  errorStatus?: number;
   /** The file changed on disk while this tab had unsaved edits, which were kept, or a save of them met a newer version. */
   changedOnDisk?: boolean;
   /** Version counter for raw asset viewers (images, PDFs, video, audio) to trigger remount. */

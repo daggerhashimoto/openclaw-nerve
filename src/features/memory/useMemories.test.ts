@@ -182,4 +182,66 @@ describe('useMemories', () => {
     expect(result.current.memories).toEqual(researchInitial);
     expect(result.current.error).toBeNull();
   });
+
+  it('sends the delete even while an earlier memory error is still showing', async () => {
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return createJsonResponse({ ok: true });
+      }
+
+      return createJsonResponse({ ok: false }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [{ type: 'item', text: 'main memory' }];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    // A failed background refresh leaves its message in state until it is dismissed
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.error).toBe('Failed to fetch memories: 500');
+
+    let deleted = false;
+    await act(async () => {
+      deleted = await result.current.deleteMemory('main memory', 'item');
+    });
+
+    expect(deleted).toBe(true);
+    expect(fetch).toHaveBeenCalledWith('/api/memories', expect.objectContaining({ method: 'DELETE' }));
+    expect(result.current.error).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(result.current.memories).toEqual([]);
+  });
+
+  it('shows the server answer when the memory to delete is not there', async () => {
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return createJsonResponse({ ok: false, error: 'Memory not found in MEMORY.md' }, { ok: false, status: 404 });
+      }
+
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [{ type: 'item', text: 'main memory' }];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let deleted = true;
+    await act(async () => {
+      deleted = await result.current.deleteMemory('a memory the file no longer has', 'item');
+    });
+
+    expect(deleted).toBe(false);
+    expect(fetch).toHaveBeenCalledWith('/api/memories', expect.objectContaining({ method: 'DELETE' }));
+    expect(result.current.error).toBe('Memory not found in MEMORY.md');
+    expect(result.current.memories).toEqual(initialMemories);
+
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+  });
 });

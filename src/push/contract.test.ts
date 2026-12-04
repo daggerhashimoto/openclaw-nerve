@@ -15,9 +15,8 @@ import {
   CALL_ACTION_DECLINE,
   PUSH_KINDS,
   PUSH_PAYLOAD_VERSION,
-  isPushActionMessage,
-  parseCallIntent,
 } from './contract';
+import { parseCallDeepLink } from '../features/calls/deepLink';
 import { buildNotification, parsePushMessage, resolveClickUrl } from '../sw/push';
 import { uint8ArrayToUrlBase64, urlBase64ToUint8Array } from './encoding';
 
@@ -33,9 +32,9 @@ describe('server / worker contract', () => {
       kind: 'call',
       title: 'Linus wants to talk',
       body: 'Review the build',
-      tag: 'call:c-42',
+      tag: 'call:call_c42abcdef',
       url: '/',
-      data: { callId: 'c-42', agentId: 'linus' },
+      data: { callId: 'call_c42abcdef', agentId: 'linus' },
     });
 
     const received = parsePushMessage({ json: () => JSON.parse(body), text: () => body });
@@ -43,12 +42,13 @@ describe('server / worker contract', () => {
 
     const { title, options } = buildNotification(received);
     expect(title).toBe('Linus wants to talk');
-    expect(options).toMatchObject({ tag: 'call:c-42', requireInteraction: true });
+    expect(options).toMatchObject({ tag: 'call:call_c42abcdef', requireInteraction: true });
     expect(options.actions?.map((action) => action.action)).toEqual(['answer', 'decline']);
 
     const stored = options.data as Parameters<typeof resolveClickUrl>[0];
     const url = resolveClickUrl(stored, 'answer', 'https://nerve.test');
-    expect(parseCallIntent(new URL(url).search)).toEqual({ callId: 'c-42', action: 'answer' });
+    // The click URL is one the app's own deep-link reader takes as an Answer
+    expect(parseCallDeepLink(new URL(url).search)).toEqual({ callId: 'call_c42abcdef', action: 'answer' });
   });
 
   it('renders what the server builds: a cancel keeps the tag the worker closes by', () => {
@@ -65,35 +65,6 @@ describe('server / worker contract', () => {
       kind: 'call-cancel',
       tag: ring.message.tag,
     });
-  });
-});
-
-describe('parseCallIntent', () => {
-  it('reads call and action', () => {
-    expect(parseCallIntent('?call=abc&action=answer')).toEqual({ callId: 'abc', action: 'answer' });
-    expect(parseCallIntent('?call=abc&action=decline')).toEqual({ callId: 'abc', action: 'decline' });
-  });
-
-  it('treats a missing or unknown action as a plain open, never an Answer', () => {
-    expect(parseCallIntent('?call=abc')).toEqual({ callId: 'abc', action: null });
-    expect(parseCallIntent('?call=abc&action=rm-rf')).toEqual({ callId: 'abc', action: null });
-  });
-
-  it('returns null without a call id', () => {
-    expect(parseCallIntent('')).toBeNull();
-    expect(parseCallIntent('?action=answer')).toBeNull();
-    expect(parseCallIntent('?call=')).toBeNull();
-  });
-});
-
-describe('isPushActionMessage', () => {
-  it('accepts a worker message and rejects everything else', () => {
-    expect(
-      isPushActionMessage({ type: 'nerve:push-action', action: 'answer', kind: 'call', tag: 't', url: '/' }),
-    ).toBe(true);
-    expect(isPushActionMessage({ type: 'SKIP_WAITING' })).toBe(false);
-    expect(isPushActionMessage(null)).toBe(false);
-    expect(isPushActionMessage('nerve:push-action')).toBe(false);
   });
 });
 

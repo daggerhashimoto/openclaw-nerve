@@ -23,8 +23,10 @@ interface KanbanHeaderProps {
   onCreateTask: () => void;
   proposals?: KanbanProposal[];
   pendingProposalCount?: number;
-  onApproveProposal?: (id: string) => void;
-  onRejectProposal?: (id: string) => void;
+  onApproveProposal?: (id: string) => void | Promise<void>;
+  onRejectProposal?: (id: string) => void | Promise<void>;
+  /** Task titles by id, so an update proposal can name the task it changes. */
+  taskTitles?: Record<string, string>;
   /** Open the proposal inbox with this proposal marked (set from outside the Tasks view). */
   highlightProposalId?: string | null;
 }
@@ -43,12 +45,19 @@ export const KanbanHeader = memo(function KanbanHeader({
   pendingProposalCount = 0,
   onApproveProposal,
   onRejectProposal,
+  taskTitles,
   highlightProposalId,
 }: KanbanHeaderProps) {
   const [showFilters, setShowFilters] = useState(false);
   const [showInbox, setShowInbox] = useState(false);
   const [markedProposalId, setMarkedProposalId] = useState<string | null>(null);
   const [searchValue, setSearchValue] = useState(filters.q);
+  // The board's "Clear filters" empties filters.q from outside; the box follows it.
+  const [shownQ, setShownQ] = useState(filters.q);
+  if (filters.q !== shownQ) {
+    setShownQ(filters.q);
+    setSearchValue(filters.q);
+  }
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const filtersRef = useRef(filters);
   const inboxRef = useRef<HTMLDivElement>(null);
@@ -198,6 +207,7 @@ export const KanbanHeader = memo(function KanbanHeader({
                 <ProposalInbox
                   proposals={proposals}
                   highlightId={markedProposalId}
+                  taskTitles={taskTitles}
                   onApprove={(id) => onApproveProposal?.(id)}
                   onReject={(id) => onRejectProposal?.(id)}
                 />

@@ -7,7 +7,7 @@
  * while an agent consult runs.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Loader2,
@@ -20,6 +20,9 @@ import {
 } from 'lucide-react';
 import { useAgentHues, shadeFor } from '@/lib/agentColors';
 import { useBackHandler } from '@/hooks/useBackHandler';
+import { useGateway } from '@/contexts/GatewayContext';
+import { sendChatMessage } from '@/features/chat/operations/sendMessage';
+import { buildFailedAnswerNote } from '@/features/calls/opening';
 import { CONNECT_BLIP, createTonePlayer, playToneOnce, RINGBACK } from '@/features/calls/tones';
 import { useVoiceCall, type VoiceCallTarget } from './useVoiceCall';
 import { useAndroidAudioRoute, useAndroidCallActive } from './androidAudioRoute';
@@ -37,11 +40,34 @@ function formatDuration(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
 }
 
+/**
+ * The operator answered an agent's call that then never connected. The agent ended its turn on
+ * "Calling you now." and will not send what it called about, so it is told in the session it
+ * called from (the open chat may be another one), through the same chat.send the composer uses.
+ */
+async function tellAgentCallFailed(
+  rpc: ReturnType<typeof useGateway>['rpc'],
+  sessionKey: string,
+  error: string | null,
+): Promise<void> {
+  try {
+    await sendChatMessage({
+      rpc,
+      sessionKey,
+      text: buildFailedAnswerNote(error),
+      idempotencyKey: crypto.randomUUID ? crypto.randomUUID() : `call-note-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    });
+  } catch (sendError) {
+    console.warn('[voice-call] could not tell the agent the call failed:', sendError);
+  }
+}
+
 const controlButtonClass =
   'inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-border bg-card px-5 text-sm font-medium text-foreground transition-colors hover:bg-raised disabled:pointer-events-none disabled:opacity-40';
 
 export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
   const { state, audioBlocked, end, retry, toggleMute, resumeAudio } = useVoiceCall(target);
+  const { rpc } = useGateway();
   const [now, setNow] = useState(() => Date.now());
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const rootIds = useMemo(() => [target.agentId], [target.agentId]);
@@ -49,6 +75,19 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
   const hue = target.agentHue ?? shadeFor(hueFor(target.agentId), 0);
   const initial = target.agentName.trim().charAt(0).toUpperCase() || 'A';
   const incoming = target.direction === 'incoming';
+
+  // Closing an answered call that never connected tells the agent, which is waiting for it.
+  // A call that connected once did take place, even if a retry after a drop then failed.
+  const connectedOnce = useRef(false);
+  useEffect(() => {
+    if (state.phase === 'connected') connectedOnce.current = true;
+  }, [state.phase]);
+  const close = useCallback(() => {
+    if (incoming && !connectedOnce.current) {
+      void tellAgentCallFailed(rpc, target.sessionKey, state.error?.message ?? null);
+    }
+    onClose();
+  }, [incoming, onClose, rpc, state.error, target.sessionKey]);
 
   // Outgoing calls ring back while the line is really being set up (no added
   // delay), then mark the connect with a blip and a short "picked up" moment.
@@ -82,7 +121,7 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
   // with a live microphone behind it.
   useBackHandler(true, () => {
     if (active) void end();
-    else onClose();
+    else close();
   });
   // Inside the Android app: tell the app while the call holds the microphone (it then runs
   // its in-call notification and the earpiece), and switch earpiece or loudspeaker once connected.
@@ -114,12 +153,12 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
       if (active) {
         void end();
       } else {
-        onClose();
+        close();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, end, onClose]);
+  }, [active, close, end]);
 
   const elapsedSeconds = state.startedAt
     ? ((state.endedAt ?? now) - state.startedAt) / 1_000
@@ -169,7 +208,7 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
               if (active) {
                 void end();
               } else {
-                onClose();
+                close();
               }
             }}
             className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-raised hover:text-foreground"
@@ -297,12 +336,12 @@ export function VoiceCallOverlay({ target, onClose }: VoiceCallOverlayProps) {
                 <Phone size={16} />
                 Try again
               </button>
-              <button type="button" className={`${controlButtonClass} w-full`} onClick={onClose}>
+              <button type="button" className={`${controlButtonClass} w-full`} onClick={close}>
                 Close
               </button>
             </div>
           ) : state.phase === 'ended' ? (
-            <button type="button" className={`${controlButtonClass} w-full`} onClick={onClose}>
+            <button type="button" className={`${controlButtonClass} w-full`} onClick={close}>
               Close
             </button>
           ) : (

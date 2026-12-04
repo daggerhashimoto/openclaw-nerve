@@ -93,7 +93,9 @@ PORT=3090 npm start
 
 **Symptom:** You were signed in, then got the login page again.
 
-**Cause:** The session cookie expired (30 days by default, `NERVE_SESSION_TTL`), or `NERVE_SESSION_SECRET` changed. Without a secret in `.env`, the server generates a new one at every start, which signs everyone out.
+**Cause:** The session cookie expired (30 days by default, `NERVE_SESSION_TTL`; a session in use renews once half of that has passed, so it ends only when no signed-in API request reaches Nerve in its second half), you signed out in another tab, or `NERVE_SESSION_SECRET` changed. Without a secret in `.env`, the server generates a new one at every start, which signs everyone out.
+
+A tab that is open when this happens shows "Signal lost. Reconnecting." for a few seconds, then the login page: after the second failed reconnect it asks `/api/auth/status` whether the session is still good.
 
 **Fix:**
 
@@ -158,7 +160,7 @@ unset NERVE_AUTH
 
 **Symptom:** A small notice under the top bar reads "Signal lost. Reconnecting." (later "Signal lost. Reconnecting, attempt N.").
 
-**Cause:** The WebSocket to the gateway dropped. Nerve reconnects automatically, waiting 1 second at first and up to 30 seconds between attempts.
+**Cause:** The WebSocket to the gateway dropped. Nerve reconnects automatically, waiting 1 second at first and up to 30 seconds between attempts. It also tries at once when the browser comes back online, when you return to the page and when a gateway restart from Settings succeeds. If the gateway moved or its token changed, correct the URL or token in Settings > Connection and press **Reconnect**, which works while Nerve is still retrying.
 
 **Diagnosis:**
 
@@ -193,7 +195,7 @@ curl http://127.0.0.1:3080/health
 
 - `serverSideAuth` is `true` (the client is trusted and a gateway token is configured)
 - the saved gateway URL is empty or matches the server's gateway URL
-- that first connection succeeds (if it fails, the dialog shows the error and Nerve retries, see above)
+- that first connection succeeds (until then Nerve shows its loading mark, not the form; if the connection fails, the dialog opens with the error and Nerve retries, see above)
 
 **Fix:**
 
@@ -557,18 +559,13 @@ A file that fails for another reason is named in the message too, as `"<name>" w
 
 **Symptom:** Running a Kanban task fails, or the task enters `in-progress` but no worker session links up, the task never reaches `review`, or the parent root never gets the completion update.
 
-**Cause:** Kanban has two execution paths:
-
-- **Assigned tasks** create a child session under the assignee's root through gateway RPC (`sessions.create`, then `sessions.send`). If that root does not exist, the run fails with `Parent agent session not found: <session key>`.
-- **Unassigned or `operator` tasks** use the gateway's `sessions_spawn` HTTP tool, which must be in `gateway.tools.allow`. On macOS this path is disabled and the run fails with `Kanban automation on macOS requires assigning the task to a live worker agent root (not @main).`
+**Cause:** Every task creates a child session under an agent root through gateway RPC (`sessions.create`, then `sessions.send`): the assignee's root, or the main agent's root `agent:main:main` for an unassigned or `operator` task. If that root does not exist, the run fails with `Parent agent session not found: <session key>`.
 
 Runs that never finish end with `Run timed out (polling limit reached)`. A run that was still going when Nerve restarted is picked up again at start-up, so a restart does not leave the task in `in-progress`. If the agent finished while Nerve was down, the task moves to `review` with its final reply, also when the session has since left the session list. If the history does not end with a final reply, the run keeps being polled until it is 60 minutes old, counted from when the run started. If the gateway cannot give the history at all, the run is polled for 60 minutes after Nerve started. It then fails with the timeout above.
 
 **Fix:**
 
-- For assigned tasks, make sure the assignee's root session exists and is healthy.
-- For unassigned tasks, check that `sessions_spawn` is allowed on the gateway.
-- On macOS, assign the task to a live worker root before running it.
+- Make sure the root session exists and is healthy: the assignee's, or for an unassigned task the main agent's (send it a message once if it has none).
 - If the worker never appears, check the gateway connection, the `origin not allowed` entry above, and recent session events.
 
 ### Session stays busy
@@ -590,10 +587,11 @@ Runs that never finish end with `Run timed out (polling limit reached)`. A run t
 
 **Symptom:** The model selector is empty or lists only the current model.
 
-**Cause:** `GET /api/gateway/models` reads the models from the OpenClaw config: `agents.defaults.model.primary`, `agents.defaults.model.fallbacks` and the `agents.defaults.models` allowlist. It reports `Could not read OpenClaw config.` or `No models configured in OpenClaw config.` when it finds none.
+**Cause:** `GET /api/gateway/models` asks the gateway's `models.list` first. When the gateway cannot answer (unreachable, too old for the method, or no usable models listed), it falls back to the OpenClaw config: `agents.defaults.model.primary`, `agents.defaults.model.fallbacks` and the `agents.defaults.models` allowlist. It reports `Could not read OpenClaw config.` or `No models configured in OpenClaw config.` when it finds none there.
 
 **Fix:**
 
+- Make sure the gateway is connected and lists models. The server log says `[gateway/models] models.list unavailable, falling back to config` when it could not answer.
 - Configure the models in OpenClaw.
 - Make sure Nerve can read the config file (`~/.openclaw/openclaw.json`, or `OPENCLAW_CONFIG_PATH`).
 - Check the server log for `[gateway/models]` errors.
@@ -658,7 +656,7 @@ Runs that never finish end with `Run timed out (polling limit reached)`. A run t
 
 **Symptom:** The API returns 429 with `Too many requests. Please try again later.`
 
-**Cause:** Per-client, per-path limits per minute: 5 for login, 3 for gateway restart, 10 for TTS, 30 for transcription, and 60 for most other API routes.
+**Cause:** Per-client, per-method, per-path limits per minute: 5 for login, 3 for gateway restart, 10 for TTS, 30 for transcription, 150 for the lists the app polls (Host readout, task list, proposal list), and 60 for most other API routes.
 
 **Fix:**
 

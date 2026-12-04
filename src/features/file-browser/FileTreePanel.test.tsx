@@ -72,6 +72,7 @@ const defaultMockHook = {
   toggleDirectory: vi.fn(),
   selectFile: vi.fn(),
   refresh: vi.fn(),
+  applyPathChange: vi.fn(),
   handleFileChange: vi.fn(),
   refreshOpenDirectories: vi.fn(),
   revealPath: vi.fn(),
@@ -1668,6 +1669,77 @@ describe('FileTreePanel', () => {
   });
 
   describe('own path changes', () => {
+    it('updates only the folders a rename touched, and does not load the whole tree again', async () => {
+      const applyPathChange = vi.fn();
+      const refresh = vi.fn();
+      mockUseFileTree.mockReturnValue({
+        ...defaultMockHook,
+        applyPathChange,
+        refresh,
+        entries: [{ name: 'README.md', path: 'README.md', type: 'file', children: null }],
+      });
+
+      vi.mocked(global.fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ ok: true, from: 'README.md', to: 'notes.md' }),
+      } as Response);
+
+      render(
+        <FileTreePanel
+          workspaceAgentId="main"
+          onOpenFile={mockOnOpenFile}
+          onRemapOpenPaths={mockOnRemapOpenPaths}
+          onCloseOpenPaths={mockOnCloseOpenPaths}
+          collapsed={false}
+          onCollapseChange={vi.fn()}
+        />
+      );
+
+      fireEvent.contextMenu(screen.getByText('README.md'), new MouseEvent('contextmenu', { bubbles: true }));
+      fireEvent.click(await screen.findByText('Rename'));
+      const renameInput = screen.getByDisplayValue('README.md');
+      fireEvent.change(renameInput, { target: { value: 'notes.md' } });
+      fireEvent.keyDown(renameInput, { key: 'Enter' });
+
+      await waitFor(() => expect(applyPathChange).toHaveBeenCalledWith('README.md', 'notes.md', 'main'));
+      expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('updates only the folder a permanent delete left, with no destination', async () => {
+      const applyPathChange = vi.fn();
+      const refresh = vi.fn();
+      mockUseFileTree.mockReturnValue({
+        ...defaultMockHook,
+        applyPathChange,
+        refresh,
+        workspaceInfo: { isCustomWorkspace: true, rootPath: '/custom/workspace' },
+        entries: [{ name: 'test.txt', path: 'test.txt', type: 'file', children: null }],
+      });
+
+      vi.mocked(global.fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ ok: true, from: 'test.txt', to: '' }),
+      } as Response);
+
+      render(
+        <FileTreePanel
+          workspaceAgentId="main"
+          onOpenFile={mockOnOpenFile}
+          onRemapOpenPaths={mockOnRemapOpenPaths}
+          onCloseOpenPaths={mockOnCloseOpenPaths}
+          collapsed={false}
+          onCollapseChange={vi.fn()}
+        />
+      );
+
+      fireEvent.contextMenu(screen.getByText('test.txt'), new MouseEvent('contextmenu', { bubbles: true }));
+      fireEvent.click(await screen.findByText('Permanently delete'));
+      fireEvent.click(await screen.findByTestId('confirm-button'));
+
+      await waitFor(() => expect(applyPathChange).toHaveBeenCalledWith('test.txt', '', 'main'));
+      expect(refresh).not.toHaveBeenCalled();
+    });
+
     it('tells the open-files state about a rename before the request is answered, and remaps after', async () => {
       mockUseFileTree.mockReturnValue({
         ...defaultMockHook,

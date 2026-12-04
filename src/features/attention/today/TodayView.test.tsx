@@ -187,10 +187,13 @@ function blockOf(row: HTMLElement) {
 const NAMES = new Map([['main', 'Kim'], ['forge', 'Forge'], ['linus', 'Linus']]);
 const LIVE_SOURCES = { tasks: live(), crons: live(), sessions: live() };
 
-type HarnessProps = Partial<Omit<TodayViewProps, 'board' | 'counts' | 'summaries' | 'cronRuns'>>;
+type HarnessProps = Partial<Omit<TodayViewProps, 'board' | 'counts' | 'summaries' | 'cronRuns'>> & {
+  /** Titles of failing items the operator marked seen on Now. */
+  seenFailing?: string[];
+};
 
 /** Today on its own, as the Attention view hands it its data: the board, its summaries and runs. */
-function Harness(props: HarnessProps) {
+function Harness({ seenFailing = [], ...props }: HarnessProps) {
   const [store] = useState(() => createInlineReplies({ rpc, subscribe } as unknown as Parameters<typeof createInlineReplies>[0]));
   const replies = {
     store,
@@ -208,10 +211,9 @@ function Harness(props: HarnessProps) {
   const now = props.now ?? NOW;
   const cronRuns = useCronRuns({ active: true, crons, cronsStatus: sources.crons, dayStart: startOfLocalDay(now) });
   const summaries = useAttentionSummaries({ active: true, sessionKeys: chatKeysToday(sessions, now), signal: '0' });
-  const board = buildBoard({
+  const boardInput = {
     now,
     lastLook: null,
-    seen: new Set(),
     tasks,
     proposals: [],
     crons,
@@ -222,7 +224,10 @@ function Harness(props: HarnessProps) {
     sources: { tasks: sources.tasks, proposals: sources.tasks, crons: sources.crons, sessions: sources.sessions },
     summaries,
     agentNames: NAMES,
-  });
+  };
+  const unseen = buildBoard({ ...boardInput, seen: new Set() });
+  const seen = new Set(unseen.lanes.failing.filter((item) => seenFailing.includes(item.title)).map((item) => item.key));
+  const board = seen.size > 0 ? buildBoard({ ...boardInput, seen }) : unseen;
   return (
     <TodayView
       active
@@ -375,6 +380,86 @@ describe('Today: facts and paragraph', () => {
     expect(body.facts.waiting).toEqual([]);
     expect(body.facts.done).toContain('14:20 PR #458 merged (Ship notes)');
     expect(body.facts.done.join('\n')).not.toContain('Morning brief');
+  });
+
+  it('counts only unseen failures once some are marked seen, and folds the seen ones under Seen (n)', async () => {
+    const fetchMock = stubFetch({
+      runs: {
+        c2: [{ ts: at(13), status: 'error', error: 'Timeout' }],
+        c3: [{ ts: at(13, 30), status: 'error', error: 'AccessDenied' }],
+        c4: [{ ts: at(14), status: 'error', error: 'Quota' }],
+      },
+      day: { status: 'ready', text: 'The backup is failing.' },
+    });
+    renderToday({
+      seenFailing: ['Nightly backup', 'Mail sync'],
+      crons: [
+        cron({ id: 'c2', name: 'Nightly backup', lastRun: new Date(at(13)).toISOString(), lastStatus: 'error' }),
+        cron({ id: 'c3', name: 'Mail sync', lastRun: new Date(at(13, 30)).toISOString(), lastStatus: 'error' }),
+        cron({ id: 'c4', name: 'Photo upload', lastRun: new Date(at(14)).toISOString(), lastStatus: 'error' }),
+      ],
+    });
+    const failing = await screen.findByTestId('today-fact-failing');
+    // The facts line and the Failing section say the same number: Now's, the unseen ones.
+    expect(failing).toHaveTextContent('1 failing');
+    expect(screen.getByTestId('today-failing-count')).toHaveTextContent('1');
+    expect(within(section('Failing')).getAllByTestId('today-row').map((row) => row.textContent)).toEqual([expect.stringContaining('Photo upload')]);
+
+    // The seen ones are folded, still failing and red when opened.
+    const fold = within(section('Failing')).getByRole('button', { name: 'Seen (2)' });
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(fold);
+    expect(within(section('Failing')).getAllByTestId('today-row').map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Photo upload'),
+      expect.stringContaining('Mail sync'),
+      expect.stringContaining('Nightly backup'),
+    ]);
+    expect(within(section('Failing')).getAllByTestId('today-row')[1].querySelector('[data-state]')).toHaveAttribute('data-state', 'error');
+
+    // The day paragraph's facts name only what the board still counts as failing.
+    const dayCall = await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => url === '/api/attention/day-summary');
+      expect(call).toBeDefined();
+      return call as unknown as [string, RequestInit];
+    });
+    const body = JSON.parse(String(dayCall[1].body)) as { facts: { failing: string[] } };
+    expect(body.facts.failing).toEqual(['Cron Photo upload is failing: Quota']);
+  });
+
+  it('does not call a chat failing in the day paragraph once its failure is marked seen, and still does for one not seen', async () => {
+    const fetchMock = stubFetch({ day: { status: 'ready', text: 'Forge had a rough day.' } });
+    const failedRun = (key: string, label: string): Session => ({
+      ...SUBAGENT, key: `agent:forge:subagent:${key}`, label, status: 'failed', startedAt: at(13), lastRunError: 'Rate limited',
+    });
+    renderToday({
+      seenFailing: ['Wire web push'],
+      sessions: [FORGE_MAIN, failedRun('push', 'Wire web push'), failedRun('docs', 'Index the docs')],
+    });
+    const dayCall = await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => url === '/api/attention/day-summary');
+      expect(call).toBeDefined();
+      return call as unknown as [string, RequestInit];
+    });
+    const body = JSON.parse(String(dayCall[1].body)) as { facts: { failing: string[]; chats: string[] } };
+    expect(body.facts.failing).toEqual(['Index the docs failed: Rate limited']);
+    const chatLine = (title: string) => body.facts.chats.find((line) => line.startsWith(title));
+    expect(chatLine('Index the docs')).toContain('failing');
+    expect(chatLine('Wire web push')).toBeDefined();
+    expect(chatLine('Wire web push')).not.toContain('failing');
+  });
+
+  it('keeps the Failing section, with its Seen fold, when every failure is marked seen', async () => {
+    stubFetch({ runs: { c2: [{ ts: at(13), status: 'error', error: 'Timeout' }] } });
+    renderToday({
+      seenFailing: ['Nightly backup'],
+      crons: [cron({ id: 'c2', name: 'Nightly backup', lastRun: new Date(at(13)).toISOString(), lastStatus: 'error' })],
+    });
+    await screen.findByTestId('today-failing-count');
+    expect(screen.queryByTestId('today-fact-failing')).toBeNull();
+    expect(screen.getByTestId('today-failing-count')).toHaveTextContent('0');
+    expect(within(section('Failing')).queryAllByTestId('today-row')).toHaveLength(0);
+    fireEvent.click(within(section('Failing')).getByRole('button', { name: 'Seen (1)' }));
+    expect(within(section('Failing')).getAllByTestId('today-row')).toEqual([expect.objectContaining({ textContent: expect.stringContaining('Nightly backup') })]);
   });
 
   it('shows the facts alone when the paragraph cannot be written', async () => {

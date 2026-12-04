@@ -64,6 +64,9 @@ interface CodexLimitsResponse {
   five_hour_limit?: LimitWindow;
   weekly_limit?: LimitWindow;
   credits?: Credits;
+  /** The plan name, as `plan` has it on the Claude route and as the panel reads it. */
+  plan?: string | null;
+  /** The same plan name, in the field older clients read. */
   plan_type?: string | null;
 }
 
@@ -252,11 +255,11 @@ async function getLocalCodexLimits(): Promise<CodexLimitsResponse> {
   const token = await getAccessToken();
   if (token) {
     const apiLimits = await fetchFromAPI(token);
-    if (apiLimits) return { available: true, source: 'api', windows: toWindows(apiLimits), ...apiLimits };
+    if (apiLimits) return { available: true, source: 'api', windows: toWindows(apiLimits), plan: apiLimits.plan_type, ...apiLimits };
   }
 
   const localLimits = await parseLocalSessions();
-  if (localLimits) return { available: true, source: 'local', windows: toWindows(localLimits), ...localLimits };
+  if (localLimits) return { available: true, source: 'local', windows: toWindows(localLimits), plan: localLimits.plan_type, ...localLimits };
 
   return { available: false, reason: 'no-source', error: 'No Codex data found' };
 }
@@ -276,6 +279,7 @@ async function getCodexLimits(): Promise<CodexLimitsResponse> {
       windows: openai.windows,
       five_hour_limit: legacyWindow(short),
       weekly_limit: legacyWindow(week, true),
+      plan: openai.plan,
       plan_type: openai.plan,
     };
   }

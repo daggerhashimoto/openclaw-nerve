@@ -556,9 +556,11 @@ export function MarkdownRenderer({
 
         if (!inline && lang) {
           try {
+            // Only the languages Nerve registers get colour. Anything else (text, console,
+            // output, log, java) stays plain: guessing paints command output as code.
             const highlighted = hljs.getLanguage(lang)
               ? hljs.highlight(codeString, { language: lang }).value
-              : hljs.highlightAuto(codeString).value;
+              : '';
 
             return (
               <CodeBlock

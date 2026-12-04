@@ -62,13 +62,26 @@ export function assigneeName(assignee: string | null | undefined): string | null
   return assigneeAgentId(assignee) ?? assignee;
 }
 
-/** Sentence-case column title: "In Progress" reads "In progress"; acronyms keep their case. */
-export function columnTitle(status: TaskStatus, label?: string): string {
-  const raw = label ?? COLUMN_LABELS[status] ?? status.replace(/-/g, ' ');
+/** Sentence case: the first word capitalised, the rest lowercase; an all-caps word (an acronym) keeps its case. */
+function sentenceCase(raw: string): string {
   return raw
     .split(' ')
     .map((word, i) => (i === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word === word.toUpperCase() && word.length > 1 ? word : word.toLowerCase()))
     .join(' ');
+}
+
+/**
+ * The title a column carries on the board.
+ *
+ * A title the operator configured is shown exactly as typed: "Waiting for GitHub" stays
+ * "Waiting for GitHub". Sentence case is for the names the board makes itself: the stock title
+ * of a built-in column ("In Progress" reads "In progress", also when the config still holds the
+ * stock title it shipped with) and a name made from the column key when no title is configured.
+ */
+export function columnTitle(status: TaskStatus, label?: string): string {
+  const stock = COLUMN_LABELS[status];
+  if (label && label.trim() && label !== stock) return label;
+  return sentenceCase(stock ?? status.replace(/-/g, ' '));
 }
 
 /** The board in words for the header: "12 tasks, 1 in progress, 2 waiting on you". */

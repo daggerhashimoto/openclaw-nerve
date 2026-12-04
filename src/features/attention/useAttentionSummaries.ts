@@ -6,7 +6,9 @@
  *
  * The board holds its all-clear until every chat's ask is known, so the hook never leaves a key
  * looking pending forever: a failed request, or polls run out while a key is still pending,
- * marks that key `error` (keeping any text it had).
+ * marks that key `error` (keeping any text it had). A key left unread, or read without its ask
+ * judged (the server holds a failed run back for five minutes), is asked for again after
+ * {@link SUMMARY_REASK_MS}, so a quiet board heals without a Refresh.
  */
 
 import { useEffect, useState } from 'react';
@@ -29,6 +31,8 @@ export const SUMMARIES_URL = '/api/attention/summaries';
 export const SUMMARY_POLL_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
 /** Polls per request before giving up until the next signal. */
 export const SUMMARY_MAX_POLLS = 20;
+/** A key left unread is asked for again this often: the server's back-off after a failed run. */
+export const SUMMARY_REASK_MS = 5 * 60_000;
 
 const STATUSES = new Set<ThreadSummary['status']>(['ready', 'pending', 'error', 'empty']);
 
@@ -100,6 +104,14 @@ export function useAttentionSummaries({ active, sessionKeys, signal }: Options):
       return next;
     });
 
+    // Nothing else on a quiet board asks again, so a key left unread would stay so until Refresh.
+    const reask = () => {
+      timer = setTimeout(() => {
+        polls = 0;
+        void run();
+      }, SUMMARY_REASK_MS);
+    };
+
     const run = async () => {
       try {
         const next = await fetchSummaries(keys, controller.signal);
@@ -109,6 +121,8 @@ export function useAttentionSummaries({ active, sessionKeys, signal }: Options):
         // shimmer stops.
         if (!pending || polls >= SUMMARY_MAX_POLLS) {
           giveUp(next);
+          // Left unread: out of the answer, still pending, failed, or read without its ask judged.
+          if (keys.some((key) => !next[key] || next[key].status === 'pending' || next[key].status === 'error' || (next[key].status === 'ready' && !next[key].judged))) reask();
           return;
         }
         setSummaries((prev) => ({ ...prev, ...next }));
@@ -117,7 +131,9 @@ export function useAttentionSummaries({ active, sessionKeys, signal }: Options):
         timer = setTimeout(() => { void run(); }, delay);
       } catch {
         // The rows simply show no summary; the board says the chats could not be read.
-        if (!controller.signal.aborted) giveUp({}, true);
+        if (controller.signal.aborted) return;
+        giveUp({}, true);
+        reask();
       }
     };
     void run();

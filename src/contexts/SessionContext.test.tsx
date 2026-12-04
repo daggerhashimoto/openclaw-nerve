@@ -4,6 +4,7 @@ import { SessionProvider, useSessionContext } from './SessionContext';
 import { getSessionKey, type GatewayEvent } from '@/types';
 import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
 import { EventLog } from '@/features/activity/EventLog';
+import { useEventEntries } from '@/features/activity/eventLogStore';
 import { sessionPaneState } from '@/lib/paneState';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
@@ -87,8 +88,7 @@ function SessionUnreadProbe() {
 }
 
 function SessionEventLog() {
-  const { eventEntries } = useSessionContext();
-  return <EventLog entries={eventEntries} />;
+  return <EventLog entries={useEventEntries()} />;
 }
 
 function SessionStatusProbe() {
@@ -514,6 +514,96 @@ describe('SessionContext', () => {
         workspace: '/managed/workspaces/managed',
       }));
     });
+  });
+
+  it('sends a new agent its opening task under the agent id agents.create returns', async () => {
+    // The gateway keeps the underscore in the id; Nerve's own slug would make it `code-reviewer`.
+    let created = false;
+    rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'agents.create') {
+        created = true;
+        return { ok: true, agentId: 'code_reviewer', name: params?.name, workspace: params?.workspace };
+      }
+      if (method === 'sessions.list') {
+        return {
+          sessions: [
+            { sessionKey: 'agent:main:main', label: 'Main' },
+            ...(created ? [{ sessionKey: 'agent:code_reviewer:main', label: 'code_reviewer' }] : []),
+          ],
+        };
+      }
+      return {};
+    });
+
+    function Spawn() {
+      const { spawnSession, currentSession } = useSessionContext();
+      return (
+        <>
+          <div data-testid="current-session">{currentSession}</div>
+          <button data-testid="spawn-underscore" onClick={() => spawnSession({
+            kind: 'root', agentName: 'code_reviewer', task: 'review the diff', model: 'anthropic/claude-sonnet-4-5',
+          })} />
+        </>
+      );
+    }
+
+    render(<SessionProvider><Spawn /></SessionProvider>);
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+    await act(async () => {
+      screen.getByTestId('spawn-underscore').click();
+    });
+
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('sessions.patch', expect.objectContaining({
+        key: 'agent:code_reviewer:main',
+        label: 'code_reviewer',
+      }));
+      expect(rpcMock).toHaveBeenCalledWith('chat.send', expect.objectContaining({
+        sessionKey: 'agent:code_reviewer:main',
+        message: 'review the diff',
+      }));
+      expect(screen.getByTestId('current-session')).toHaveTextContent('agent:code_reviewer:main');
+    });
+    const usedSlugKey = rpcMock.mock.calls.some(([, params]) => (
+      params?.key === 'agent:code-reviewer:main' || params?.sessionKey === 'agent:code-reviewer:main'
+    ));
+    expect(usedSlugKey).toBe(false);
+  });
+
+  it('refuses a new agent whose name is already an agent, instead of sending its task to that agent', async () => {
+    rpcMock.mockImplementation(async (method: string) => {
+      if (method === 'agents.create') throw new Error('agent "writer" already exists');
+      if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:main:main', label: 'Main' }] };
+      return {};
+    });
+
+    let caughtError: Error | null = null;
+    function Spawn() {
+      const { spawnSession } = useSessionContext();
+      return (
+        <button
+          data-testid="spawn-existing"
+          onClick={async () => {
+            try {
+              await spawnSession({ kind: 'root', agentName: 'Writer', task: 'draft the post' });
+            } catch (err) {
+              caughtError = err as Error;
+            }
+          }}
+        />
+      );
+    }
+
+    render(<SessionProvider><Spawn /></SessionProvider>);
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+    await act(async () => {
+      screen.getByTestId('spawn-existing').click();
+    });
+
+    await waitFor(() => expect(caughtError).not.toBeNull());
+    expect(caughtError!.message).toContain('already exists');
+    expect(rpcMock).not.toHaveBeenCalledWith('sessions.patch', expect.anything());
+    expect(rpcMock).not.toHaveBeenCalledWith('chat.send', expect.anything());
   });
 
   describe('deleteSession', () => {
@@ -2011,6 +2101,28 @@ describe('SessionContext', () => {
     expect(rpcAfterReconnect).not.toHaveBeenCalledWith('sessions.list', expect.anything());
   });
 
+  it('reads the session list once for a turn end, whose lifecycle end and chat final land together, and once more later', async () => {
+    render(
+      <SessionProvider>
+        <SessionStatusProbe />
+      </SessionProvider>,
+    );
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 });
+    });
+    vi.useFakeTimers();
+    const listReads = () => rpcMock.mock.calls.filter(([method, params]) => method === 'sessions.list' && params?.limit === 1000).length;
+    const before = listReads();
+
+    await act(async () => {
+      subscribedHandler?.({ type: 'event', event: 'agent', payload: { sessionKey: 'agent:designer:main', runId: 'run-1', stream: 'lifecycle', data: { phase: 'end' } } });
+      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:designer:main', runId: 'run-1', state: 'final' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+
+    expect(listReads() - before).toBe(2);
+  });
+
   it('uses the latest refresh callback for missing-session fallback refreshes after gateway changes', async () => {
     const rpcBeforeReconnect = vi.fn(async (method: string) => {
       if (method === 'sessions.list') {
@@ -2187,6 +2299,202 @@ describe('SessionContext', () => {
     expect(state()).toBe('THINKING|-|0|-');
     toolStart('src/c.ts');
     expect(state()).toBe('THINKING|read|1|reading src/c.ts');
+  });
+
+  it('adds up the text an agent writes as tokens, reported about twice a second, and starts over with each run', async () => {
+    const KEY = 'agent:main:main';
+    function StreamProbe() {
+      const { streamedTokens, sessions } = useSessionContext();
+      const total = sessions.find((session) => getSessionKey(session) === KEY)?.totalTokens;
+      return <div data-testid="streamed">{`${streamedTokens[KEY] ?? 0}|${total ?? '-'}`}</div>;
+    }
+    render(
+      <SessionProvider>
+        <StreamProbe />
+      </SessionProvider>,
+    );
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 });
+    });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    const emit = (payload: Record<string, unknown>) => {
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: KEY, runId: 'run-1', ...payload } });
+      });
+    };
+    const streamed = () => screen.getByTestId('streamed').textContent;
+    // A real stream: a bare delta of 40 characters every 150 ms
+    const write = (frames: number) => {
+      for (let i = 0; i < frames; i += 1) {
+        vi.setSystemTime(Date.now() + 150);
+        emit({ state: 'delta', deltaText: 'x'.repeat(40) });
+      }
+    };
+
+    emit({ state: 'started' });
+    expect(streamed()).toBe('0|-');
+    // 160 characters in, the half second is not yet over
+    write(4);
+    expect(streamed()).toBe('0|-');
+    // The fifth frame is the first past it: 200 characters, 50 tokens
+    write(1);
+    expect(streamed()).toBe('50|-');
+    // Four frames later the next report: 160 characters, 40 tokens. The gateway's total is not touched.
+    write(4);
+    expect(streamed()).toBe('90|-');
+
+    // A snapshot of the reply so far adds only what it holds beyond what was counted (360 characters
+    // so far), whether it comes as a replacing delta or as a message
+    vi.setSystemTime(Date.now() + 600);
+    emit({ state: 'delta', replace: true, deltaText: 'x'.repeat(360 + 80) });
+    expect(streamed()).toBe('110|-');
+    vi.setSystemTime(Date.now() + 600);
+    emit({ state: 'delta', message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(360 + 80 + 120) }] } });
+    expect(streamed()).toBe('140|-');
+
+    // The turn ends: the estimate stays until a list read lands, and the next run counts from nothing
+    emit({ state: 'final' });
+    expect(streamed()).toBe('140|-');
+    emit({ state: 'started', runId: 'run-2' });
+    expect(streamed()).toBe('0|-');
+    write(4);
+    expect(streamed()).toBe('0|-');
+    write(1);
+    expect(streamed()).toBe('50|-');
+  });
+
+  describe('the streamed estimate and the list reads that bring the real total', () => {
+    const MAIN = 'agent:main:main';
+    const DESIGNER = 'agent:designer:main';
+
+    // Per session, what its row would show: the gateway's total plus the estimate. Every render is kept,
+    // so a dip between two reads cannot pass unseen.
+    function RowCounts({ keys, shown }: { keys: string[]; shown: Record<string, number[]> }) {
+      const { streamedTokens, sessions } = useSessionContext();
+      const counts = keys.map((key) => {
+        const total = sessions.find((session) => getSessionKey(session) === key)?.totalTokens ?? 0;
+        const count = total + (streamedTokens[key] ?? 0);
+        (shown[key] ??= []).push(count);
+        return `${streamedTokens[key] ?? 0}|${total}`;
+      });
+      return <div data-testid="rows">{counts.join(' ')}</div>;
+    }
+    const rows = () => screen.getByTestId('rows').textContent;
+    const emit = (key: string, payload: Record<string, unknown>) => {
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: key, runId: `run-${key}`, ...payload } });
+      });
+    };
+    // A first frame, then a long one past the half second: the whole text is counted and reported.
+    const write = (key: string, tokens: number) => {
+      emit(key, { state: 'delta', deltaText: 'x'.repeat(40) });
+      vi.setSystemTime(Date.now() + 600);
+      emit(key, { state: 'delta', deltaText: 'x'.repeat(tokens * 4 - 40) });
+    };
+    const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    it('keeps the estimate on the row through a turn end until the list read that brings the new total lands', async () => {
+      let total = 12_000;
+      let listFails = false;
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method !== 'sessions.list') return {};
+        if (listFails && params?.limit === 1000) throw new Error('gateway busy');
+        return { sessions: [{ sessionKey: MAIN, totalTokens: total }] };
+      });
+      const shown: Record<string, number[]> = {};
+      render(<SessionProvider><RowCounts keys={[MAIN]} shown={shown} /></SessionProvider>);
+      await waitFor(() => expect(rows()).toBe('0|12000'));
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+
+      emit(MAIN, { state: 'started' });
+      write(MAIN, 6_000);
+      expect(rows()).toBe('6000|12000');
+
+      // The turn ends and the gateway moves on, but the read that brings the new total fails
+      total = 18_000;
+      listFails = true;
+      const shownBefore = shown[MAIN].length;
+      emit(MAIN, { state: 'final' });
+      expect(rows()).toBe('6000|12000');
+      await settle(300);
+      expect(rows()).toBe('6000|12000');
+
+      // The next read that succeeds brings the total, and the estimate goes with it
+      listFails = false;
+      await settle(1_500);
+      expect(rows()).toBe('0|18000');
+      expect(Math.min(...shown[MAIN].slice(shownBefore))).toBe(18_000);
+    });
+
+    it('clears the estimate when the turn-end read lands, and a run that started meanwhile keeps its own', async () => {
+      let total = 12_000;
+      rpcMock.mockImplementation(async (method: string) => (
+        method === 'sessions.list' ? { sessions: [{ sessionKey: MAIN, totalTokens: total }] } : {}
+      ));
+      const shown: Record<string, number[]> = {};
+      render(<SessionProvider><RowCounts keys={[MAIN]} shown={shown} /></SessionProvider>);
+      await waitFor(() => expect(rows()).toBe('0|12000'));
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+
+      emit(MAIN, { state: 'started' });
+      write(MAIN, 6_000);
+      total = 18_000;
+      const shownBefore = shown[MAIN].length;
+      emit(MAIN, { state: 'final' });
+      expect(rows()).toBe('6000|12000');
+      await settle(300);
+      expect(rows()).toBe('0|18000');
+      expect(Math.min(...shown[MAIN].slice(shownBefore))).toBe(18_000);
+
+      // The next run's estimate is its own: the 1.5 second read after the last turn's end leaves it alone
+      emit(MAIN, { state: 'started', runId: 'run-2' });
+      write(MAIN, 100);
+      await settle(1_500);
+      expect(rows()).toBe('100|18000');
+    });
+
+    it('clears the estimate of a session that stopped across a reconnect, and keeps one that still writes', async () => {
+      let reconnected = false;
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method !== 'sessions.list' || params?.limit !== 1000) return method === 'sessions.list' ? { sessions: [] } : {};
+        return reconnected
+          // While we were away the main run ended and the designer's went on
+          ? { sessions: [{ sessionKey: MAIN, totalTokens: 9_000, status: 'done' }, { sessionKey: DESIGNER, totalTokens: 3_000, status: 'running' }] }
+          : { sessions: [{ sessionKey: MAIN, totalTokens: 5_000 }, { sessionKey: DESIGNER, totalTokens: 3_000 }] };
+      });
+      const shown: Record<string, number[]> = {};
+      // A new element each time, so React does not skip the render the mocked gateway context needs
+      const tree = () => <SessionProvider><RowCounts keys={[MAIN, DESIGNER]} shown={shown} /></SessionProvider>;
+      const view = render(tree());
+      await waitFor(() => expect(rows()).toBe('0|5000 0|3000'));
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+
+      emit(MAIN, { state: 'started' });
+      write(MAIN, 4_000);
+      emit(DESIGNER, { state: 'started' });
+      write(DESIGNER, 1_000);
+      expect(rows()).toBe('4000|5000 1000|3000');
+
+      // The connection drops before either run's last frame: nothing changes while we are away
+      connectionStateValue = 'reconnecting';
+      await act(async () => { view.rerender(tree()); });
+      expect(rows()).toBe('4000|5000 1000|3000');
+
+      // Back online, the list read clears the one that is not writing and leaves the one that is
+      reconnected = true;
+      connectionStateValue = 'connected';
+      await act(async () => { view.rerender(tree()); });
+      expect(rows()).toBe('0|9000 1000|3000');
+
+      // The designer's text so far is not counted again: a snapshot of 200 more characters adds 50 tokens
+      vi.setSystemTime(Date.now() + 600);
+      emit(DESIGNER, { state: 'delta', replace: true, deltaText: 'x'.repeat(1_000 * 4 + 200) });
+      expect(rows()).toBe('0|9000 1050|3000');
+    });
   });
 
   it('drops the granular statuses held across a reconnect so the refreshed snapshot decides', async () => {
@@ -2610,6 +2918,95 @@ describe('SessionContext', () => {
 
       await waitFor(() => expect(hiddenCalls()).toBe(before + 1));
       expect(screen.getByText('Cron: Nightly')).toBeInTheDocument();
+    });
+  });
+  describe('the agent log with Nerve open in more than one tab', () => {
+    const main = 'agent:main:main';
+    let posted: Array<Record<string, unknown>>;
+    let handlers: Array<(msg: GatewayEvent) => void>;
+
+    function AgentLogLines({ id }: { id: string }) {
+      const { agentLogEntries } = useSessionContext();
+      return <div data-testid={id}>{agentLogEntries.map((entry) => entry.text).join(' | ')}</div>;
+    }
+
+    beforeEach(() => {
+      posted = [];
+      handlers = [];
+      subscribeMock.mockImplementation((handler: (msg: GatewayEvent) => void) => {
+        handlers.push(handler);
+        return () => { handlers.splice(handlers.indexOf(handler), 1); };
+      });
+      const answer = globalThis.fetch;
+      globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/api/agentlog') && init?.method === 'POST') {
+          posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return Promise.resolve(jsonResponse({ ok: true }));
+        }
+        return (answer as typeof fetch)(input, init);
+      }) as typeof fetch;
+    });
+
+    function deliver(event: GatewayEvent) {
+      act(() => { for (const handler of handlers) handler(event); });
+    }
+
+    it('gives every tab the same key for a run\'s lines, so the server keeps each once', async () => {
+      render(
+        <>
+          <SessionProvider><AgentLogLines id="tab-a" /></SessionProvider>
+          <SessionProvider><AgentLogLines id="tab-b" /></SessionProvider>
+        </>,
+      );
+      await waitFor(() => expect(handlers).toHaveLength(2));
+
+      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'delta', runId: 'run-1' } });
+      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'final', runId: 'run-1' } });
+
+      await waitFor(() => expect(screen.getByTestId('tab-a').textContent).toBe('finished response | thinking…'));
+      expect(screen.getByTestId('tab-b').textContent).toBe('finished response | thinking…');
+      expect(posted.map((entry) => entry.key)).toEqual([
+        `start|${main}|run-1`, `start|${main}|run-1`,
+        `end|${main}|run-1`, `end|${main}|run-1`,
+      ]);
+    });
+
+    it('logs a finished run once when both its lifecycle end and its chat final arrive', async () => {
+      render(<SessionProvider><AgentLogLines id="tab" /></SessionProvider>);
+      await waitFor(() => expect(handlers).toHaveLength(1));
+
+      deliver({ type: 'event', event: 'agent', payload: { sessionKey: main, runId: 'run-1', stream: 'lifecycle', data: { phase: 'start' } } });
+      deliver({ type: 'event', event: 'agent', payload: { sessionKey: main, runId: 'run-1', stream: 'lifecycle', data: { phase: 'end' } } });
+      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'final', runId: 'run-1' } });
+
+      await waitFor(() => expect(screen.getByTestId('tab').textContent).toBe('finished response | thinking…'));
+    });
+
+    it('logs the next run again, and a tool call once under its call id', async () => {
+      render(<SessionProvider><AgentLogLines id="tab" /></SessionProvider>);
+      await waitFor(() => expect(handlers).toHaveLength(1));
+
+      const call = { type: 'toolCall', id: 'call_1', name: 'exec', arguments: { command: 'ls' } };
+      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'delta', runId: 'run-1', content: [call] } });
+      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'final', runId: 'run-1' } });
+      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'delta', runId: 'run-2' } });
+
+      await waitFor(() => expect(screen.getByTestId('tab').textContent?.split(' | ')).toHaveLength(4));
+      expect(posted.find((entry) => entry.icon === '🔧')?.key).toBe(`tool|${main}|call_1`);
+      expect(posted.filter((entry) => entry.text === 'thinking…').map((entry) => entry.key))
+        .toEqual([`start|${main}|run-1`, `start|${main}|run-2`]);
+    });
+
+    it('sends no key for an event that carries no id', async () => {
+      render(<SessionProvider><AgentLogLines id="tab" /></SessionProvider>);
+      await waitFor(() => expect(handlers).toHaveLength(1));
+
+      deliver({ type: 'event', event: 'connect.challenge', payload: {} });
+      deliver({ type: 'event', event: 'connect.challenge', payload: {} });
+
+      await waitFor(() => expect(screen.getByTestId('tab').textContent).toBe('connected to gateway | connected to gateway'));
+      expect(posted.every((entry) => entry.key === undefined)).toBe(true);
     });
   });
 });

@@ -140,6 +140,8 @@ The updater picks the first service manager that finds a match, checking systemd
 
 After the restart the updater waits 2 seconds and checks again once before it gives up. Restart commands run as the user who started the updater. A user other than root restarts a system unit with `sudo -n`, which the updater checks before the snapshot with `sudo -n -l systemctl restart <unit>`.
 
+When a restart or health check fails, the updater prints the command that shows the service log: `journalctl [--user] -u <unit> -n 50 --no-pager` for systemd, and `tail -n 50 <install dir>/nerve.log` for launchd, because the installer's launchd service writes Nerve's output there. A failed rollback restart adds the same log lines to its error.
+
 If no service manager is found, the updater skips the restart and the health check, prints `npm start` as the manual start command, and still exits 0. The new version is not running until you start it.
 
 ## State files

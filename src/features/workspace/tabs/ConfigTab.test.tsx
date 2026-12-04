@@ -139,6 +139,99 @@ describe('ConfigTab', () => {
       agentId: 'alpha',
     }));
   });
+
+  describe('the unsaved changes guard', () => {
+    function mockTwoFiles() {
+      globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (!init?.method && url === '/api/workspace/soul?agentId=alpha') {
+          return Promise.resolve(jsonResponse({ ok: true, content: 'old soul' }));
+        }
+        if (!init?.method && url === '/api/workspace/identity?agentId=alpha') {
+          return Promise.resolve(jsonResponse({ ok: true, content: 'identity text' }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof globalThis.fetch;
+    }
+
+    async function pickIdentity(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole('button', { name: /select config file/i }));
+      await user.click(await screen.findByRole('option', { name: 'IDENTITY.md' }));
+    }
+
+    function fireBeforeUnload() {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    it('switches files without asking when the open editor holds no change', async () => {
+      const user = userEvent.setup();
+      mockTwoFiles();
+      render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      await user.click(screen.getByTitle('Edit'));
+      expect(await screen.findByRole('textbox')).toHaveValue('old soul');
+
+      await pickIdentity(user);
+
+      expect(await screen.findByText('identity text')).toBeInTheDocument();
+      expect(screen.queryByText(/discard and switch files/i)).not.toBeInTheDocument();
+    });
+
+    it('treats typing that was undone as no change', async () => {
+      const user = userEvent.setup();
+      mockTwoFiles();
+      render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      await user.click(screen.getByTitle('Edit'));
+      const editor = await screen.findByRole('textbox');
+      await user.type(editor, 'x');
+      await user.type(editor, '{Backspace}');
+      expect(editor).toHaveValue('old soul');
+
+      await pickIdentity(user);
+
+      expect(await screen.findByText('identity text')).toBeInTheDocument();
+      expect(screen.queryByText(/discard and switch files/i)).not.toBeInTheDocument();
+    });
+
+    it('still asks before a switch drops an edit that changed the text', async () => {
+      const user = userEvent.setup();
+      mockTwoFiles();
+      render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      await user.click(screen.getByTitle('Edit'));
+      await user.type(await screen.findByRole('textbox'), ' mine');
+
+      await pickIdentity(user);
+
+      expect(await screen.findByText(/discard and switch files/i)).toBeInTheDocument();
+      expect(screen.queryByText('identity text')).not.toBeInTheDocument();
+    });
+
+    it('blocks leaving the page only while the text differs from the file', async () => {
+      const user = userEvent.setup();
+      mockTwoFiles();
+      render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+      expect(fireBeforeUnload()).toBe(false);
+
+      await user.click(screen.getByTitle('Edit'));
+      const editor = await screen.findByRole('textbox');
+      expect(fireBeforeUnload()).toBe(false);
+
+      await user.type(editor, ' mine');
+      expect(fireBeforeUnload()).toBe(true);
+
+      await user.click(screen.getByRole('button', { name: /cancel/i }));
+      expect(fireBeforeUnload()).toBe(false);
+    });
+  });
+
   describe('when the agent changes the file on disk', () => {
     function mockSoulDisk(initial: string) {
       const disk = { soul: initial };
@@ -271,7 +364,7 @@ describe('ConfigTab', () => {
       expect(await screen.findByText('old soul')).toBeInTheDocument();
 
       await user.click(screen.getByTitle('Edit'));
-      await screen.findByRole('textbox');
+      await user.type(await screen.findByRole('textbox'), ' mine');
       rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
 
       await user.click(screen.getByRole('button', { name: /select config file/i }));

@@ -175,6 +175,29 @@ function limitRestoredExpandedPaths(paths: Set<string>): Set<string> {
   return new Set(orderedExpansionPaths(paths).slice(0, MAX_RESTORED_EXPANDED_PATHS));
 }
 
+function parentPath(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash === -1 ? '' : path.slice(0, slash);
+}
+
+/**
+ * Moves the open state of `from` and of every folder under it to `to`, so a renamed or moved folder stays open.
+ * An empty `to` (a permanent delete) drops it instead. Returns the same set when nothing was under `from`.
+ */
+function remapExpandedPaths(paths: Set<string>, from: string, to: string): Set<string> {
+  let changed = false;
+  const next = new Set<string>();
+  for (const path of paths) {
+    if (path === from || path.startsWith(`${from}/`)) {
+      changed = true;
+      if (to) next.add(`${to}${path.slice(from.length)}`);
+    } else {
+      next.add(path);
+    }
+  }
+  return changed ? next : paths;
+}
+
 function indexEntries(entries: TreeEntry[]): Map<string, TreeEntry> {
   const index = new Map<string, TreeEntry>();
   const stack = [...entries];
@@ -520,6 +543,41 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     }
   }, [expandedPaths, refreshDirectory]);
 
+  /**
+   * Brings the tree up to date after the panel renamed, moved, trashed or restored `from` (now at `to`, or nothing
+   * for a permanent delete), in place and without loading the whole tree again: the folders that held it are
+   * listed again, and the open state of a folder that moved goes with it.
+   */
+  const applyPathChange = useCallback(async (from: string, to: string, targetAgentId = scopedAgentId) => {
+    const requestAgentId = normalizeAgentId(targetAgentId);
+    if (agentIdRef.current !== requestAgentId) return;
+    const reloadVersion = requestVersionRef.current;
+
+    // The ref is read by the listings below, and only catches up with the state on the next render.
+    expandedPathsRef.current = remapExpandedPaths(expandedPathsRef.current, from, to);
+    setExpandedPaths((prev) => remapExpandedPaths(prev, from, to));
+
+    const parents = new Set<string>();
+    for (const path of [from, to]) {
+      if (!path) continue;
+      // A folder the tree does not hold yet (the first .trash, one a restore made again) comes with the
+      // listing of the nearest folder above it that the tree does hold.
+      let dirPath = parentPath(path);
+      while (dirPath && !entryIndexRef.current.has(dirPath)) dirPath = parentPath(dirPath);
+      parents.add(dirPath);
+    }
+    await Promise.all([...parents].map((dirPath) => refreshDirectory(dirPath)));
+    if (!mountedRef.current || agentIdRef.current !== requestAgentId || requestVersionRef.current !== reloadVersion) return;
+
+    // The listing of the folder that held `to` has it unloaded, so a folder that was open comes back empty
+    // unless it is listed too, with the open ones inside it.
+    const expanded = expandedPathsRef.current;
+    const parent = parentPath(to);
+    if (to && expanded.has(to) && (!parent || expanded.has(parent))) {
+      await loadDirectory(to, requestAgentId);
+    }
+  }, [loadDirectory, refreshDirectory, scopedAgentId]);
+
   const ensureDirectoryLoaded = useCallback(async (dirPath: string, requestAgentId = agentIdRef.current) => {
     const entry = entryIndexRef.current.get(dirPath);
     if (entry?.type !== 'directory') return;
@@ -575,6 +633,7 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
     toggleDirectory,
     selectFile,
     refresh,
+    applyPathChange,
     handleFileChange,
     refreshOpenDirectories,
     revealPath,

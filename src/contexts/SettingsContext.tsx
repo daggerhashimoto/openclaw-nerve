@@ -20,7 +20,6 @@ interface SettingsContextValue {
   ttsModel: string;
   setTtsProvider: (provider: TTSProvider) => void;
   setTtsModel: (model: string) => void;
-  toggleTtsProvider: () => void;
   sttProvider: STTProvider;
   setSttProvider: (provider: STTProvider) => void;
   sttInputMode: STTInputMode;
@@ -336,15 +335,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     }).catch(() => {}); // Best-effort — server will use new model on next request
   }, []);
 
-  const toggleTtsProvider = useCallback(() => {
-    setTtsProvider(prev => {
-      const order: TTSProvider[] = ['openai', 'replicate', 'xiaomi', 'edge'];
-      const next = order[(order.indexOf(prev) + 1) % order.length]!;
-      localStorage.setItem('oc-tts-provider', next);
-      return next;
-    });
-  }, []);
-
   const handleWakeWordState = useCallback((enabled: boolean, toggle: () => void) => {
     setWakeWordEnabled(enabled);
     wakeWordToggleRef.current = toggle;
@@ -460,7 +450,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     ttsModel,
     setTtsProvider: changeTtsProvider,
     setTtsModel: changeTtsModel,
-    toggleTtsProvider,
     sttProvider,
     setSttProvider: changeSttProvider,
     sttInputMode,
@@ -502,7 +491,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     toggleShowSystemResources,
   }), [
     soundEnabled, toggleSound, uiSoundVolume, setUiSoundVolume,
-    ttsProvider, ttsModel, changeTtsProvider, changeTtsModel, toggleTtsProvider,
+    ttsProvider, ttsModel, changeTtsProvider, changeTtsModel,
     sttProvider, changeSttProvider, sttInputMode, changeSttInputMode, sttModel, changeSttModel,
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,

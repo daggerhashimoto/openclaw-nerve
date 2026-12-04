@@ -243,6 +243,15 @@ export function TodayView({
   // still keeps a section from claiming it is empty.
   const hiddenNote = (source: DaySource) => !sourceNotes || gateHidden(source);
 
+  // Failures marked seen on Now stay in the day, red, so Today never shows less than the board
+  // holds; but Now counts only the unseen, so the facts and the Failing count do too, and the
+  // seen ones fold under "Seen (n)" as on Now.
+  const seenFailingKeys = useMemo(() => new Set(board.brief.seen.blocked.map((item) => item.key)), [board.brief.seen.blocked]);
+  const { unseenFailing, seenFailing } = useMemo(() => {
+    const isSeen = (row: DayRow) => Boolean(row.item && seenFailingKeys.has(row.item.key));
+    return { unseenFailing: day.failing.filter((row) => !isSeen(row)), seenFailing: day.failing.filter(isSeen) };
+  }, [day.failing, seenFailingKeys]);
+
   const allChats = useMemo(() => flattenChats(day.chats), [day.chats]);
   const agentIdsKey = useMemo(() => {
     const ids = new Set<string>();
@@ -259,7 +268,18 @@ export function TodayView({
   const missing = (Object.keys(daySources) as DaySource[])
     .filter((source) => daySources[source].state === 'error')
     .map((source) => SOURCE_NAMES[source].toLowerCase());
-  const facts = allAnswered ? dayFacts(day, missing, board.lanes.waiting, agentNames) : null;
+  // A chat whose failure is marked seen stays red in the list but is not failing in the facts.
+  const factChats = useMemo(() => {
+    const unseenSessions = new Set(board.failingNow.filter((item) => !seenFailingKeys.has(item.key)).map((item) => item.detail.sessionKey));
+    const settle = (rows: ChatRow[]): ChatRow[] => rows.map((row) => ({
+      ...row,
+      failing: row.failing && unseenSessions.has(row.key),
+      children: settle(row.children),
+      finished: settle(row.finished),
+    }));
+    return settle(day.chats);
+  }, [day.chats, board.failingNow, seenFailingKeys]);
+  const facts = allAnswered ? dayFacts({ ...day, failing: unseenFailing, chats: factChats }, missing, board.lanes.waiting, agentNames) : null;
   const summary = useDaySummary({
     active,
     facts,
@@ -461,28 +481,36 @@ export function TodayView({
     </DaySection>
   );
 
-  // What is failing now, by the board: never under Done.
+  // What is failing now, by the board: never under Done. Seen ones fold, as on Now.
+  const failingRow = (row: DayRow) => (
+    <FailingRow
+      key={row.key}
+      row={row}
+      item={row.item!}
+      open={expanded.has(`done:${row.key}`)}
+      onToggle={() => toggle(`done:${row.key}`)}
+      {...rowProps}
+    />
+  );
   const failingSection = day.failing.length > 0 && (
     <DaySection
       id="today-failing"
       title="Failing"
-      count={day.failing.length}
+      count={unseenFailing.length}
       open={sections.open.failing}
       onToggle={() => sections.toggle('failing')}
       compact={compact}
     >
-      <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
-        {day.failing.map((row) => (
-          <FailingRow
-            key={row.key}
-            row={row}
-            item={row.item!}
-            open={expanded.has(`done:${row.key}`)}
-            onToggle={() => toggle(`done:${row.key}`)}
-            {...rowProps}
-          />
-        ))}
-      </div>
+      {unseenFailing.length > 0 && (
+        <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+          {unseenFailing.map(failingRow)}
+        </div>
+      )}
+      <SeenFold count={seenFailing.length} compact={compact}>
+        <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+          {seenFailing.map(failingRow)}
+        </div>
+      </SeenFold>
     </DaySection>
   );
 
@@ -684,6 +712,28 @@ function DaySection({
       </div>
       {open && <div id={`${id}-body`} className="flex min-w-0 flex-col gap-3">{children}</div>}
     </section>
+  );
+}
+
+/** Failures marked seen: a collapsed count, as on Now; they are not gone. */
+function SeenFold({ count, compact, children }: { count: number; compact: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  if (count === 0) return null;
+  return (
+    <div className="flex flex-col">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          'flex cursor-pointer items-center self-start text-[0.8rem] text-muted-foreground hover:text-foreground',
+          compact ? 'min-h-11 px-4' : 'min-h-7',
+        )}
+      >
+        {`Seen (${count})`}
+      </button>
+      {open && children}
+    </div>
   );
 }
 

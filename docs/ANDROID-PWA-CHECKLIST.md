@@ -90,7 +90,7 @@ Run these with the app standalone, not in a Chrome tab.
 |---|------|----------|
 | 31 | Turn on airplane mode while chat is idle. | **Offline. The gateway is unreachable and messages will not send.** banner appears below the compact top bar; the Attention/Chat/Tasks chips stay tappable. |
 | 32 | Type a message and tap Send while offline. | Draft and attachments stay; **You are offline. This message was not sent.** appears; no bubble is added. |
-| 33 | Turn airplane mode off. | Offline banner disappears; if the socket is re-establishing, the reconnecting banner shows with its attempt count, then clears at Connected. |
+| 33 | Turn airplane mode off. | Offline banner disappears and the socket reconnects at once; while it is re-establishing, the reconnecting banner shows, then clears at Connected. |
 | 34 | Send the draft. | It sends normally. |
 | 35 | Lock the phone for a minute, unlock, foreground Nerve. | The app is still logged in; the connection recovers or the reconnecting banner is shown; no blank screen. |
 | 36 | Keep the phone online (no airplane mode, no offline banner) and stop the gateway, or block it at the reverse proxy, then send a message. Restore the gateway afterwards. | The browser stays online, so the composer accepts the send and adds a bubble; the gateway refusal or timeout marks that bubble **Not sent** and a `Send error:` line gives the reason; the app does not claim delivery. (Row 32 covers the offline case, where no bubble is added.) |
@@ -110,9 +110,11 @@ Run these with the app standalone, not in a Chrome tab.
 
 Rows 43–45 need browser uploads on: `NERVE_UPLOAD_INLINE_ENABLED` must be `true`
 (the default). With it `false` the camera button is hidden on purpose, because a photo
-is a browser upload, and rows 43–45 cannot stage their selected files; the paperclip
-still browses the workspace. Check that the camera button is absent in that setup, then
-restore the setting before running rows 43–45.
+is a browser upload, and rows 43–45 cannot stage their selected files. A workspace file
+can still be attached with "Add to chat" in the file browser, but only with
+`NERVE_UPLOAD_FILE_REFERENCE_ENABLED=true` (it defaults to `false`); setting only
+`NERVE_UPLOAD_INLINE_ENABLED=false` leaves "Add to chat" refusing the file. Check that the camera button is absent in
+that setup, then restore the setting before running rows 43–45.
 
 | # | Step | Expected |
 |---|------|----------|

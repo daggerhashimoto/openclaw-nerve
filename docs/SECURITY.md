@@ -227,9 +227,9 @@ Most mutating endpoints validate bodies with [Zod](https://zod.dev/) schemas; a 
 | `POST /api/tts` | `text` 1 to 5000 chars and not blank, `provider` one of `openai`, `replicate`, `qwen`, `edge`, `xiaomi`, optional `voice` and `model` (Zod) |
 | `PUT /api/tts/config` | Known sections and keys only, string values, each at most 2000 chars (hand-written) |
 | `POST /api/transcribe` | File present, at most 12 MB, MIME type on the audio allowlist when the browser sends one |
-| `POST /api/agentlog` | Optional typed fields `ts`, `type`, `message`, `level`, `icon`, `text`, `data` (Zod) |
+| `POST /api/agentlog` | Optional typed fields `ts`, `type`, `message`, `level`, `icon`, `text`, `data`, `key` (Zod) |
 | `POST /api/memories` | `text` 1 to 10000 chars, `section` at most 200, `category` enum, `importance` 0 to 1 (Zod) |
-| `PUT /api/memories/section` | `title` 1 to 200, `content` at most 50000, `date` at most 100 (Zod) |
+| `PUT /api/memories/section` | `title` 1 to 200, `content` at most 50000, optional `baseContent` at most 50000, `date` at most 100 (Zod) |
 | `DELETE /api/memories` | `query` 1 to 1000, `type` one of `section`, `item`, `daily`, `date` at most 100 (Zod) |
 | Memory `date` values | Must match `^[a-zA-Z0-9._-]+$` and contain no `..`, since they become file names |
 | `PUT /api/workspace/:key` | `key` on a fixed allowlist, `content` a string of at most 100,000 chars (hand-written) |

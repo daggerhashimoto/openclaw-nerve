@@ -39,6 +39,17 @@
  * newest activity when it was parked. DELETE brings an item back: its entry wakes now. A woken
  * entry is still listed for three days, then entries expire on their own.
  * See {@link createAttentionLater}.
+ *
+ * GET /api/attention/seen
+ *   -> { seen: string[] }
+ * POST /api/attention/seen  { keys: string[] }
+ *   -> { ok: true }
+ *
+ * The board items the operator marked seen, kept here beside Later so a failure marked seen on the
+ * phone also leaves Failing at the desk. `seen` lists the keys oldest first; POST adds up to 500
+ * keys at once (a key marked again becomes the newest), and the newest 500 are kept. Nothing
+ * un-sees a key.
+ * See {@link createAttentionSeen}.
  * @module
  */
 
@@ -63,6 +74,12 @@ import {
   LATER_MAX_AHEAD_MS,
   type AttentionLater,
 } from '../lib/attention-later.js';
+import {
+  createAttentionSeen,
+  defaultSeenPath,
+  SEEN_MAX_KEYS,
+  type AttentionSeen,
+} from '../lib/attention-seen.js';
 
 /** Keys answered per request: every chat Today lists, plus the open rows. */
 export const MAX_SUMMARY_KEYS = 50;
@@ -97,10 +114,13 @@ const laterSchema = z.discriminatedUnion('wake', [
   z.object({ key: laterKey, wake: z.literal('change'), stamp: z.number().int().nonnegative().optional() }),
 ]);
 
+const seenSchema = z.object({ keys: z.array(z.string().min(1).max(1024)).min(1).max(SEEN_MAX_KEYS) });
+
 let service: AttentionSummaries | null = null;
 let daySummary: DaySummary | null = null;
 let activity: AttentionActivity | null = null;
 let later: AttentionLater | null = null;
+let seen: AttentionSeen | null = null;
 
 function getService(): AttentionSummaries {
   service ??= createAttentionSummaries({
@@ -125,6 +145,11 @@ function getLater(): AttentionLater {
   return later;
 }
 
+function getSeen(): AttentionSeen {
+  seen ??= createAttentionSeen({ filePath: defaultSeenPath() });
+  return seen;
+}
+
 function getActivity(): AttentionActivity {
   activity ??= createAttentionActivity({ rpc: gatewayRpcCall });
   return activity;
@@ -132,7 +157,7 @@ function getActivity(): AttentionActivity {
 
 /** Resolves once background summaries and their writes have finished (tests). */
 export async function whenSummariesIdle(): Promise<void> {
-  await Promise.all([service?.whenIdle(), daySummary?.whenIdle(), later?.whenIdle()]);
+  await Promise.all([service?.whenIdle(), daySummary?.whenIdle(), later?.whenIdle(), seen?.whenIdle()]);
 }
 
 const app = new Hono();
@@ -187,6 +212,18 @@ app.delete('/api/attention/later', rateLimitGeneral, async (c) => {
   const key = laterKey.safeParse(c.req.query('key'));
   if (!key.success) return c.json({ error: 'Expected ?key=<item key>' }, 400);
   return c.json({ ok: true, removed: await getLater().remove(key.data) });
+});
+
+app.get('/api/attention/seen', rateLimitGeneral, async (c) => {
+  return c.json({ seen: await getSeen().list() });
+});
+
+app.post('/api/attention/seen', rateLimitGeneral, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = seenSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: `Expected { keys: string[] } with 1 to ${SEEN_MAX_KEYS} keys` }, 400);
+  await getSeen().add(parsed.data.keys);
+  return c.json({ ok: true });
 });
 
 export default app;

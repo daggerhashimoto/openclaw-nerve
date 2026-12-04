@@ -1053,7 +1053,7 @@ Error bodies on these routes are JSON `{ "ok": false, "error": "..." }`.
 
 ### `GET /api/memories`
 
-Returns parsed memory data from `MEMORY.md` (sections + bullet and numbered items) and the 7 most recent daily files (section headers only) for the selected workspace agent.
+Returns parsed memory data from `MEMORY.md` (sections + bullet and numbered items) and the 7 most recent daily files that show an entry (section headers only, or one entry for a whole day) for the selected workspace agent.
 
 **Rate limit:** General (60/min)
 
@@ -1073,7 +1073,7 @@ Returns parsed memory data from `MEMORY.md` (sections + bullet and numbered item
 ]
 ```
 
-`section` entries come from `## ` headings in `MEMORY.md`, and `item` entries from the bullet or numbered lines under them, with bold markers and backticks removed. `daily` entries are the `## ` headings of the 7 newest `*.md` files in the memory directory (newest first), with `date` taken from the file name. A missing file or directory just yields fewer entries.
+`section` entries come from `## ` headings in `MEMORY.md`, and `item` entries from the bullet or numbered lines under them, with bold markers and backticks removed. `daily` entries are the `## ` headings of the newest `*.md` files in the memory directory (newest first), with `date` taken from the file name. A file with no `## ` heading, such as notes written as bullets under a `# 2026-05-10` heading, gives one `daily` entry for the whole file, titled by its `# ` heading when that opens the file and by the file name otherwise. Files that give no entry (empty, or a `# ` heading alone) are skipped, so the entries cover up to 7 days. A missing file or directory just yields fewer entries.
 
 ### `GET /api/memories/section`
 
@@ -1085,7 +1085,7 @@ Returns the raw markdown content of a specific section.
 
 | Param | Type | Required | Description |
 |-------|------|----------|-------------|
-| `title` | `string` | Yes | Section title (exact match) |
+| `title` | `string` | Yes | Section title (exact match). For a daily file with no `## ` heading, the `text` of its `daily` entry: the notes below the file's `# ` heading are the section |
 | `date` | `string` | No | `YYYY-MM-DD` for daily files; omit for MEMORY.md. Only letters, digits, `.`, `_` and `-` are accepted |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
 
@@ -1130,7 +1130,7 @@ Creates a new memory entry. Writes a bullet point to `MEMORY.md` under the speci
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `text` | `string` | Yes | Memory text (1 to 10000 chars, non-blank). Stored trimmed |
+| `text` | `string` | Yes | Memory text (1 to 10000 chars, non-blank). Stored trimmed, on one line: each line break (with the spaces around it) becomes a single space, so one memory is always one bullet |
 | `section` | `string` | No | Section heading (max 200 chars). Line breaks become spaces. Defaults to "General" when omitted or blank. Matched case-insensitively against existing headings |
 | `category` | `"preference" \| "fact" \| "decision" \| "entity" \| "other"` | No | Category for the vector store (default: `other`) |
 | `importance` | `number` | No | 0 to 1 importance score for the vector store (default: 0.7) |
@@ -1157,6 +1157,8 @@ The file write is what counts: if the gateway `memory_store` call fails, the err
 
 Replaces the content of an existing section. The `## <title>` heading is kept and everything up to the next `## ` heading is replaced.
 
+Send `baseContent`, the section text you loaded, to avoid overwriting lines someone else added in the meantime: the section is compared with it just before the write, and when it no longer matches, nothing is written and the answer is 409. Without `baseContent` the section is replaced unconditionally.
+
 **Rate limit:** General (60/min)
 
 **Request body:**
@@ -1165,14 +1167,16 @@ Replaces the content of an existing section. The `## <title>` heading is kept an
 {
   "title": "Preferences",
   "content": "- Prefers dark mode\n- Likes TypeScript",
+  "baseContent": "- Prefers dark mode",
   "date": "2025-02-15"
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `title` | `string` | Yes | Section title (1 to 200 chars, exact match) |
+| `title` | `string` | Yes | Section title (1 to 200 chars, exact match). For a daily file with no `## ` heading, the `text` of its `daily` entry: the notes below the file's `# ` heading are replaced and the heading stays |
 | `content` | `string` | Yes | New markdown content (max 50000 chars) |
+| `baseContent` | `string` | No | The section text the caller started from, as `GET /api/memories/section` returned it (max 50000 chars). An empty string means the section was empty. When it differs from the section now, the save is refused with 409 |
 | `date` | `string` | No | `YYYY-MM-DD` for daily files; omit for MEMORY.md. Only letters, digits, `.`, `_` and `-` are accepted |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
 
@@ -1192,6 +1196,7 @@ Replaces the content of an existing section. The `## <title>` heading is kept an
 | 400 | `Invalid filename` | Invalid `date` |
 | 400 | `Invalid agentId` | Invalid `agentId` |
 | 404 | `File not found` or `Section not found` | Missing file or section |
+| 409 | `Section changed since you opened it` | `baseContent` no longer matches the section. The file is left as it is |
 | 500 | `Failed to update memory section` | Write failed |
 
 A request body that is not valid JSON returns 500 with `{ "error": "Internal server error" }`.
@@ -1221,8 +1226,8 @@ Deletes a memory entry from the file.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `query` | `string` | Yes | Text to find (1 to 1000 chars). For items, matched exactly against the bullet text with bold markers and backticks removed. For sections, the section title |
-| `type` | `"section" \| "item" \| "daily"` | No | What to delete. `section` and `daily` remove the heading and all its content. Default: `item` |
+| `query` | `string` | Yes | Text to find (1 to 1000 chars). For items, matched exactly against the bullet text with bold markers and backticks removed. For sections, the section title. For a daily file with no `## ` heading, the `text` of its `daily` entry |
+| `type` | `"section" \| "item" \| "daily"` | No | What to delete. `section` and `daily` remove the heading and all its content; for a daily file with no `## ` heading, `daily` removes the whole file. Default: `item` |
 | `date` | `string` | No | `YYYY-MM-DD`. Selects the daily file for `type: "daily"` and is ignored for other types. Without it, a `daily` request searches `MEMORY.md` |
 | `agentId` | `string` | No | Workspace agent id. Defaults to `main` |
 
@@ -1287,6 +1292,7 @@ Appends an entry to the agent log.
 | `ts` | `number` | Epoch ms timestamp. Defaults to the server time when omitted |
 | `type`, `message`, `level`, `icon`, `text` | `string` | Free-form entry fields |
 | `data` | `object` | Free-form payload |
+| `key` | `string` | Names the event behind the entry (kind, session, and run, approval or tool call id). Nerve sends it from every open tab, so a POST whose `key` is already in the log is accepted but not stored again. Entries without a `key` are always stored |
 
 All fields are optional. Unknown fields are dropped. The log is capped at 200 entries (oldest trimmed on write).
 
@@ -1310,7 +1316,7 @@ All fields are optional. Unknown fields are dropped. The log is capped at 200 en
 
 ### `GET /api/gateway/models`
 
-Returns the models defined in the active OpenClaw config. This endpoint is config-backed, not CLI-discovered or cache-backed. The config file is `OPENCLAW_CONFIG_PATH` if set, otherwise `~/.openclaw/openclaw.json`.
+Returns the models the model picker offers. Nerve asks the gateway's `models.list` RPC first (`includeDetails: true`, 15 second timeout), so the list covers every model enabled on the gateway, not only those named in the OpenClaw config. The config only enriches those rows (aliases and roles), and a missing or unreadable config does not hide models the gateway reports. The endpoint falls back to the config alone when the gateway is unreachable or predates `models.list`, when it answers with no models, or when every row it sends has `available: false`. The config file is `OPENCLAW_CONFIG_PATH` if set, otherwise `~/.openclaw/openclaw.json`.
 
 **Rate limit:** General (60/min)
 
@@ -1324,27 +1330,35 @@ Returns the models defined in the active OpenClaw config. This endpoint is confi
       "label": "claude-sonnet-4-20250514",
       "provider": "anthropic",
       "configured": true,
-      "role": "primary"
+      "role": "primary",
+      "available": true,
+      "tags": ["default", "configured"],
+      "thinkingLevels": [{ "id": "off" }, { "id": "low" }, { "id": "high", "label": "High" }],
+      "thinkingDefault": "low"
     }
   ],
   "error": null,
-  "source": "config"
+  "source": "gateway"
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `models` | `array` | Models from `agents.defaults.model` (primary and fallbacks) and the `agents.defaults.models` allowlist |
-| `models[].id` | `string` | Full model id, `provider/model` |
-| `models[].label` | `string` | The entry's `alias` if one is set, otherwise the model id without the provider prefix |
-| `models[].provider` | `string` | Part of the id before the first `/` |
-| `models[].alias` | `string` | Only present when the allowlist entry sets an `alias` |
-| `models[].configured` | `true` | Always `true` |
-| `models[].role` | `"primary" \| "fallback" \| "allowed"` | Order of the list is primary, fallbacks, then the remaining allowlist entries sorted by id |
-| `error` | `string \| null` | `"Could not read OpenClaw config."` or `"No models configured in OpenClaw config."`, otherwise `null` |
-| `source` | `"config"` | Identifies the backing source |
+| `models` | `array` | With `source: "gateway"`, the gateway's rows in the order it sent them, without duplicate ids and without rows marked `available: false`. With `source: "config"`, the primary and fallbacks from `agents.defaults.model`, then the remaining `agents.defaults.models` allowlist entries sorted by id |
+| `models[].id` | `string` | Full model id, `provider/model`. The gateway's bare id is prefixed with its provider |
+| `models[].label` | `string` | The alias if one is set, otherwise (gateway source) the row's `name`, otherwise the model id without the provider prefix |
+| `models[].provider` | `string` | The row's provider. For config entries, the part of the id before the first `/` |
+| `models[].alias` | `string` | Only present when an alias is set: the config's `alias` for the model, else the gateway row's |
+| `models[].configured` | `boolean` | Gateway source: `true` when the gateway tags the model `configured`, when it is the primary or a fallback, or when the config's allowlist names it; `false` for a model the gateway offers that none of these covers. Config source: always `true` |
+| `models[].role` | `"primary" \| "fallback" \| "allowed"` | Gateway source: from the config's primary and fallbacks and the gateway's `default` and `fallback` tags, otherwise `allowed`. Config source: primary, fallbacks, then the allowlist |
+| `models[].available` | `boolean` | Gateway source only, when the row carries it. Rows with `false` are left out, so it is `true` when present |
+| `models[].tags` | `string[]` | Gateway source only: the row's tags (such as `default`, `configured`), when it has any |
+| `models[].thinkingLevels` | `array` | Gateway source only: the thinking levels this model supports, as `{ id, label? }` with lower-cased, de-duplicated ids. Entries that are not valid level ids are dropped, and the field is absent when none is left |
+| `models[].thinkingDefault` | `string` | Gateway source only: the level an unset thinking level resolves to for this model, lower-cased |
+| `error` | `string \| null` | `null` for the gateway source. For the config source `"Could not read OpenClaw config."` or `"No models configured in OpenClaw config."`, otherwise `null` |
+| `source` | `"gateway" \| "config"` | Which of the two answered |
 
-If the config cannot be read, or no models are configured, the endpoint still returns 200 with an empty `models` array and the matching `error` string.
+When the config fallback is used and the config cannot be read, or no models are configured, the endpoint still returns 200 with an empty `models` array and the matching `error` string.
 
 ### `GET /api/gateway/session-info`
 
@@ -1616,7 +1630,7 @@ After the spawn the server polls the child session every 5 seconds (for about an
 
 ### `POST /api/attention/summaries`
 
-"What happened" summaries of agent threads for the Attention board's cards and Start here. For each session key Nerve reads the thread with `chat.history` (last 40 messages) and returns a cached summary when the newest user or assistant text message is unchanged. Otherwise it starts a one-shot model run in the background (gateway `agent` with `modelRun: true` and `promptMode: "none"` in a throwaway explicit session, so the summarized thread gets nothing) and answers `pending`; poll again. At most two summaries run at once, each is cut off after 90 seconds, and a failed one is retried after 5 minutes. A thread that keeps changing is summarized again at most once a minute; until then it answers `pending` with the previous text. The model is `NERVE_ATTENTION_SUMMARY_MODEL`, or the thread agent's default model when it is unset. Ready summaries are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
+"What happened" summaries of agent threads for the Attention board's cards, Start here and Today's chats, with the question each thread puts to the operator. For each session key Nerve reads the thread with `chat.history` (last 40 messages) and returns a cached summary when the newest user or assistant text message is unchanged. Otherwise it starts a one-shot model run in the background (gateway `agent` with `modelRun: true` and `promptMode: "none"` in a throwaway explicit session, so the summarized thread gets nothing) and answers `pending`; poll again. The same run writes the summary and judges the `ask`: the question the agent's newest message puts to the operator, in one sentence, or none. At most two summaries run at once, each is cut off after 90 seconds, and a failed one is retried after 5 minutes. A thread that keeps changing is summarized again at most once a minute; until then it answers `pending` with the previous text. The model is `NERVE_ATTENTION_SUMMARY_MODEL`, or the thread agent's default model when it is unset. Ready summaries are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
 
 **Request body:**
 
@@ -1624,19 +1638,34 @@ After the spawn the server polls the child session every 5 seconds (for about an
 { "sessionKeys": ["agent:main:subagent:abc"] }
 ```
 
-At most 50 keys are accepted and the first 12 distinct keys are answered.
+Each key is 1 to 512 characters and at most 80 keys are accepted; more, or any other body shape, is `400` with `{ "error": "Expected { sessionKeys: string[] }" }`. Duplicates are dropped and the first 50 distinct keys are answered; later keys are missing from the response.
 
 **Response:**
 
 ```json
 {
   "summaries": {
-    "agent:main:subagent:abc": { "status": "ready", "text": "You asked for a retry fix. The agent patched it and it waits for your review.", "updatedAt": 1795856335163 }
+    "agent:main:subagent:abc": {
+      "status": "ready",
+      "text": "You asked for a retry fix. The agent patched it and it waits for your review.",
+      "updatedAt": 1795856335163,
+      "lastSpeaker": "agent",
+      "lastAt": 1795856330000,
+      "judged": true,
+      "ask": "Should the retry fix be merged?"
+    }
   }
 }
 ```
 
-`status` is `ready`, `pending` (being summarized; `text` holds the previous summary, if any), `error` (the thread could not be read or the last run failed) or `empty` (no user or assistant text yet).
+| Field | Description |
+|-------|-------------|
+| `status` | `ready`; `pending` (being summarized, or summarized again too soon after the last text; `text` holds the previous summary, if any); `error` (the thread could not be read, or the last run failed, and there is no earlier summary: with one, the answer is `ready` with that text); `empty` (no user or assistant text yet) |
+| `text`, `updatedAt` | The summary and when it was written (ms). Absent until the first one exists |
+| `lastSpeaker` | `"operator"` or `"agent"`: who wrote the thread's newest user or assistant text message. Read from the history on every request, never cached, so it is present on every answer built from a read thread, `pending` ones included |
+| `lastAt` | When that message was written (ms), when the history carries a time |
+| `judged` | `true` when `text` and `ask` were written for the thread's newest message. Without it the text may be older than the thread, and no ask can be read from it |
+| `ask` | Only with `judged: true` and `lastSpeaker: "agent"`: the question the agent's newest message puts to the operator, in one sentence. Absent when it asks nothing. The board treats a chat as waiting on the operator when the agent spoke last and `ask` is set |
 
 **Rate limit:** General (60/min)
 
@@ -1644,7 +1673,7 @@ At most 50 keys are accepted and the first 12 distinct keys are answered.
 
 ### `POST /api/attention/day-summary`
 
-The paragraph at the top of the Attention view's Today digest: two or three plain sentences about the day so far, from the day's compact facts the client sends. The facts are fingerprinted; the same facts return the cached text. New facts start one background one-shot model run (the same `agent` call and `NERVE_ATTENTION_SUMMARY_MODEL` as the thread summaries, run as the main agent in a throwaway explicit session) and answer `pending`; poll again. Within 10 minutes of the last text, new facts answer `ready` with that text, and the next request after the interval writes a new one. A failed run is retried after 5 minutes; until then the answer is `error` (or `ready` with the last text). Texts are kept per day in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`, the newest 14 days.
+The paragraph at the top of the Attention view's Today digest: at most two plain sentences about the day so far, from the day's compact facts the client sends. The facts are fingerprinted; the same facts return the cached text. New facts start a background one-shot model run (the same `agent` call and `NERVE_ATTENTION_SUMMARY_MODEL` as the thread summaries, run as the main agent in a throwaway explicit session) and answer `pending`; poll again. The prompt asks for 45 words at most, and the text is cut after its second sentence (and at 360 characters) whatever the model wrote. Within 10 minutes of the last text, changed facts still answer `ready` with that text, and the next request after the interval writes a new one. A change in what waits on the operator, what is failing, how many tasks were done or merged, how many cron jobs fail or which sources could not be read writes a new text at once. A failed run is retried after 5 minutes; until then the answer is `error` when no text exists, otherwise `ready` with the last text. Texts are kept per day in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`, the newest 14 days.
 
 **Request body:**
 
@@ -1652,7 +1681,9 @@ The paragraph at the top of the Attention view's Today digest: two or three plai
 {
   "facts": {
     "day": "2026-11-28",
-    "counts": { "sessions": 9, "done": 7, "merged": 6, "cronOk": 12, "cronFailed": 1 },
+    "counts": { "sessions": 9, "done": 7, "merged": 6, "cronFailed": 1 },
+    "waiting": ["Kim asks whether to merge the retry fix"],
+    "failing": ["Nightly backup: exit code 1"],
     "done": ["18:36 PR #458 merged (Render flow visualizations in chat)", "16:33 Task done: Address PR 452 findings"],
     "chats": ["Linus, cli", "Kim, telegram, needs reply (Review)"],
     "missing": []
@@ -1660,15 +1691,149 @@ The paragraph at the top of the Attention view's Today digest: two or three plai
 }
 ```
 
-`day` is the viewer's local day (`YYYY-MM-DD`). `done` and `chats` hold at most 60 lines of at most 300 characters; `missing` names sources the client could not read, and the model is told not to guess about them.
+| Field | Description |
+|-------|-------------|
+| `day` | The viewer's day key, `YYYY-MM-DD`. The page keeps the previous day's until 04:00 local |
+| `counts` | `sessions`, `done`, `merged` and `cronFailed` (cron jobs whose latest run failed), each an integer from 0 to 1,000,000. `cronOk` is accepted for older pages and ignored |
+| `waiting`, `failing` | Optional, at most 40 lines each: what waits on the operator, and what is failing now with its error. Older pages leave them out |
+| `done`, `chats` | At most 60 lines each: what got done (newest first), and one line per session active today |
+| `missing` | At most 8 names (40 characters each) of sources the client could not read; the model is told not to guess about them |
+
+Every line is at most 300 characters. A body outside these limits is `400` with `{ "error": "Expected { facts }" }`.
 
 **Response:**
 
 ```json
-{ "summary": { "status": "ready", "text": "Six pull requests merged today and the merge watch is closing their cards. Kim is waiting on your review.", "updatedAt": 1795856335163 } }
+{ "summary": { "status": "ready", "text": "Kim is waiting on your review of the retry fix. The nightly backup is failing.", "updatedAt": 1795856335163 } }
 ```
 
-`status` is `ready`, `pending` (being written; `text` holds the previous text for the day, if any) or `error` (the last run failed and no text exists yet).
+`status` is `ready`, `pending` (being written; `text` holds the previous text for the day, if any) or `error` (the last run failed and no text exists yet). `stale: true` accompanies a `ready` text that was written for older facts that matter (what waits, fails or got done) and cannot be rewritten yet because a failed run is backing off; the page shows it as the previous reading, as it does for `pending`.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `GET /api/attention/activity`
+
+The facade's data: per agent, how many assistant and tool entries its transcripts hold in each hour of the working day. Counts only, never message content.
+
+**Query:** `start`, the start of the working day in milliseconds. The page sends 04:00 local (04:00 yesterday before 04:00 today), which only the browser knows. It must be a positive number, otherwise `400` with `{ "error": "Expected ?start=<the working day start in ms>" }`.
+
+Nerve lists the sessions (`sessions.list`, up to 1000) and keeps those active since `start`, leaving out cron runs and its own one-shot model runs (keys containing `:cron:` or `:explicit:`). It reads the newest 1000 entries of each with `sessions.usage.logs` (three at a time) and counts the ones whose role is `assistant`, `tool` or `toolResult` in the 24 hours from `start`. A session whose last activity is unchanged is not read again.
+
+**Response:**
+
+```json
+{
+  "agents": [
+    { "agentId": "linus", "hours": [0, 0, 0, 0, 0, 0, 3, 12, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "coveredFrom": null }
+  ]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `agents` | One row per agent with activity, sorted by `agentId`. An agent's sessions are added together |
+| `agents[].hours` | 24 counts; index 0 is the hour that starts at `start` |
+| `agents[].coveredFrom` | `null` when the whole day is known. Otherwise a time (ms): a transcript was cut off at its newest 1000 entries, or a session could not be read, and the hours before it are unknown, not quiet. With several such sessions the latest time stands |
+
+`502` with `{ "error": "..." }` when the session list cannot be read.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `GET /api/attention/later`
+
+The items the operator parked with Later on the Attention board. Nerve keeps them so a Later set on the phone also holds at the desk, in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`. An entry names the board item by its `key` and says when it comes back: `wake: "time"` at `until` (ms), or `wake: "change"` when the item shows anything newer than `stamp`, its newest activity when it was parked. The server stores the entry; the board does the comparing.
+
+**Response:**
+
+```json
+{
+  "later": [
+    { "key": "<item key>", "wake": "time", "until": 1795860000000, "parkedAt": 1795856400000 },
+    { "key": "<item key>", "wake": "change", "stamp": 1795856335163, "parkedAt": 1795856400000 }
+  ]
+}
+```
+
+Oldest parked first. A time entry stays listed for three days after its `until`, and a change entry for a week after it was parked; then it expires. At most 500 entries are kept, the oldest going first.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `POST /api/attention/later`
+
+Parks an item, replacing any entry its key had.
+
+**Request body:** `{ "key": "<item key>", "wake": "time", "until": 1795860000000 }` or `{ "key": "<item key>", "wake": "change", "stamp": 1795856335163 }`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `key` | `string` | The board item's key, 1 to 1,024 characters |
+| `wake` | `"time" \| "change"` | When it comes back |
+| `until` | `number` | Required for `time`: when, in ms. It must be in the future and within a week |
+| `stamp` | `number` | Optional for `change`: the item's newest activity (ms) when it was parked |
+
+**Response:** `{ "entry": { "key": "...", "wake": "time", "until": 1795860000000, "parkedAt": 1795856400000 } }`.
+
+| Status | Body | Condition |
+|--------|------|-----------|
+| 400 | `{ "error": "Expected { key, wake: 'time', until } or { key, wake: 'change', stamp? }" }` | Invalid body |
+| 400 | `{ "error": "until must be in the future" }` | A `time` entry whose `until` has passed |
+| 400 | `{ "error": "until must be within a week" }` | `until` is more than a week ahead |
+
+**Rate limit:** General (60/min)
+
+---
+
+### `DELETE /api/attention/later`
+
+Brings an item back: `?key=<item key>`. The entry does not go; it wakes now, as a time entry whose time has come, and stays listed until it expires.
+
+**Response:** `{ "ok": true, "removed": true }`. `removed` is `false` when the key was not parked, or its time had already come.
+
+`400` with `{ "error": "Expected ?key=<item key>" }` when `key` is missing or empty.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `GET /api/attention/seen`
+
+The Attention board items the operator marked seen, kept by Nerve beside the Later list so a failure marked seen on the phone also leaves Failing at the desk. The board reads the list when it opens, every two minutes while it is on screen and the page is visible, when the page or window comes back, and on Refresh, and joins it to the keys its own browser holds. Keys are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/seen.json`, the newest 500.
+
+**Response:**
+
+```json
+{ "seen": ["tasks:f1:task-failed:1795856335163", "crons:c1:cron-failed:2026-11-28T09:00:00.000Z"] }
+```
+
+`seen` lists board item keys, oldest first. A failure's key names its run, so a job failing again is a new item and does not arrive already seen.
+
+**Rate limit:** General (60/min)
+
+---
+
+### `POST /api/attention/seen`
+
+Marks board items seen. A key marked again becomes the newest, so nothing is listed twice, and once more than 500 are kept the oldest go first. Nothing un-sees a key.
+
+**Request body:**
+
+```json
+{ "keys": ["tasks:f1:task-failed:1795856335163"] }
+```
+
+One to 500 keys of at most 1024 characters each; anything else answers 400.
+
+**Response:**
+
+```json
+{ "ok": true }
+```
 
 **Rate limit:** General (60/min)
 
@@ -1678,7 +1843,7 @@ The paragraph at the top of the Attention view's Today digest: two or three plai
 
 ### `GET /api/channels`
 
-Lists the messaging channels configured in OpenClaw (for example `whatsapp` or `discord`); the cron dialog uses it to offer delivery channels. Reads the keys of `channels` in `~/.openclaw/openclaw.json` and leaves out `webchat`. The result is cached for 5 minutes.
+Lists the messaging channels configured in OpenClaw (for example `whatsapp` or `discord`); the cron dialog uses it to offer delivery channels. Reads the keys of `channels` in the OpenClaw config and leaves out `webchat`. The config is parsed as JSON5, like OpenClaw does (comments and trailing commas are fine), and found at `OPENCLAW_CONFIG_PATH` when that is set, else at `~/.openclaw/openclaw.json`. A good answer is cached for 5 minutes.
 
 **Rate limit:** General (60/min)
 
@@ -1688,7 +1853,7 @@ Lists the messaging channels configured in OpenClaw (for example `whatsapp` or `
 { "channels": ["whatsapp", "discord"] }
 ```
 
-If the config file cannot be read or has no `channels` object, the response is `{ "channels": [] }`.
+If the config file has no `channels` object, the response is `{ "channels": [] }` and is cached like any other answer. If the config file cannot be read or parsed (for example when the gateway runs on another machine and has no config here), the response is `{ "channels": [] }` for that request only and is not cached, so the next request reads the file again.
 
 ---
 
@@ -1975,9 +2140,9 @@ Manual-run entries have the shape `{ "ts", "jobId", "action": "spawned", "status
 
 ### `GET /api/skills`
 
-Lists all OpenClaw skills via `openclaw skills list --json` for the selected workspace agent (15-second timeout).
+Lists the OpenClaw skills of the selected agent via `openclaw skills list --json --agent <agentId>` (15-second timeout), so the CLI picks the agent by id.
 
-Nerve scopes this by creating a temporary OpenClaw config whose `agents.defaults.workspace` points at the selected agent workspace, then runs the CLI against that workspace.
+An older OpenClaw CLI that rejects `--agent` is handled by a fallback: Nerve creates a temporary OpenClaw config whose `agents.defaults.workspace` points at the selected agent workspace, then runs `openclaw skills list --json` from that workspace.
 
 **Rate limit:** General (60/min)
 
@@ -2119,7 +2284,7 @@ Browse, read and edit workspace files. Every path is relative to the selected wo
 
 **Remote workspaces.** Remote workspaces (see [Workspace files](#workspace-files)) only expose top-level files through the gateway. `tree`, `read` and `write` work on the gateway's top-level files only (the per-route notes below give the details), `raw` returns 404, and `resolve`, `rename`, `move`, `trash` and `restore` return 501. Responses that came from the gateway carry `"remoteWorkspace": true`.
 
-**Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), reports every file type (images, PDFs, video and audio included, so new ones show in the tree and open viewers reload), ignores excluded names and any path with a segment that starts with `.`, debounces per path (500 ms), and is off when the main workspace is remote. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify. Events sent while the stream is down are not replayed. When the browser's stream comes back after a drop (a sleeping laptop, a Nerve restart), it reads its open text tabs and the open folders of the file tree again: a tab whose file changed takes the new version, and a tab with unsaved edits keeps them and is marked as changed on disk. Image, PDF, video and audio viewers are not read again on a reconnect; they refresh from live `file.changed` events.
+**Change notifications.** File changes on disk are announced on the SSE stream as `file.changed` events with `{ path, agentId }` (see [Events (SSE)](#events-sse)). The watcher covers each agent workspace (not `FILE_BROWSER_ROOT`), reports every file type (images, PDFs, video and audio included, so new ones show in the tree and open viewers reload), ignores excluded names and any path with a segment that starts with `.`, sends one event per path for a burst of writes, 500 ms after the first one (so the last write is always announced, and a file written to all the time still updates twice a second), and is off when the main workspace is remote. `NERVE_WATCH_WORKSPACE_RECURSIVE=false` turns off the recursive workspace watch; `MEMORY.md` and `memory/*.md` still notify. Events sent while the stream is down are not replayed. When the browser's stream comes back after a drop (a sleeping laptop, a Nerve restart), it reads its open text tabs and the open folders of the file tree again: a tab whose file changed takes the new version, and a tab with unsaved edits keeps them and is marked as changed on disk. Image, PDF, video and audio viewers are not read again on a reconnect; they refresh from live `file.changed` events.
 
 ### `GET /api/files/tree`
 
@@ -2710,7 +2875,7 @@ Returns the attachment policy: which upload modes are on and the limits for inli
 |-------|------|---------|----------------------|---------|
 | `twoModeEnabled` | `boolean` | `false` | `NERVE_UPLOAD_TWO_MODE_ENABLED` | Lets the file picker accept any file type instead of images only |
 | `inlineEnabled` | `boolean` | `true` | `NERVE_UPLOAD_INLINE_ENABLED` | Browser file uploads are enabled |
-| `fileReferenceEnabled` | `boolean` | `false` | `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | Attachments can be sent as workspace file references. Also enables attaching by path and "Add to chat" in the file browser, and lets the file picker accept any file type |
+| `fileReferenceEnabled` | `boolean` | `false` | `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | Attachments can be sent as workspace file references. Also enables "Add to chat" in the file browser, which attaches a workspace file by its path, and lets the file picker accept any file type |
 | `inlineAttachmentMaxMb` | `number` | `4` | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | Size cap in MB for browser upload attachments that are not images. Used only with a Gateway that advertises no attachment limits; otherwise the Gateway's limits apply |
 
 Boolean variables accept `1`, `true`, `yes`, `on`, `0`, `false`, `no` and `off` (case-insensitive, trimmed). Any other value, or an unset variable, gives the default. Number variables must be finite and greater than 0 (fractions are allowed); otherwise the default is used.
@@ -2837,6 +3002,7 @@ Returns the OpenAI plan limits (the ChatGPT or Codex windows). It reads the Gate
 {
   "available": true,
   "source": "gateway",
+  "plan": "plus",
   "plan_type": "plus",
   "windows": [
     { "label": "5h", "used_percent": 20, "left_percent": 80, "resets_at_epoch": 1796068478000 },
@@ -2864,7 +3030,8 @@ Returns the OpenAI plan limits (the ChatGPT or Codex windows). It reads the Gate
 | `windows` | `object[]` | Every window in one shape for all sources: the source's `label` (`5h`, `Week`, or a model name), `used_percent`, `left_percent` and `resets_at_epoch` (epoch **milliseconds**, or `null`) |
 | `five_hour_limit`, `weekly_limit` | `object` | The two main windows in the older shape. `resets_at` is epoch **seconds** and `resets_at_formatted` a 24-hour time on the server, with day and month for the weekly window |
 | `credits.balance` | `number \| null` | Credit balance, when reported (the `api` source) |
-| `plan_type` | `string \| null` | Plan name, when reported |
+| `plan` | `string \| null` | Plan name, when reported. The panel shows it beside the heading, as it does for Claude |
+| `plan_type` | `string \| null` | The same plan name, in the field older clients read |
 | `reason` | `"no-source" \| "error"` | When `available` is `false`: `no-source` means nothing on this host could report plan limits (the panel hides the section); `error` means a source failed and `error` says why |
 
 When nothing is found the response is `{ "available": false, "reason": "no-source", "error": "No Codex data found" }` with status 200. When the Gateway itself failed, `reason` is `error` and `error` carries its message. An unexpected failure returns 500 with `{ "available": false, "error": "Failed to fetch Codex limits" }`. The Gateway's account email is never forwarded.
@@ -2931,7 +3098,7 @@ An unexpected failure returns 500 with `{ "available": false, "error": "Failed t
 
 Task board with configurable columns, agent execution, and a proposal workflow. Tasks, proposals and the board config are stored in `${NERVE_DATA_DIR:-~/.nerve}/kanban/tasks.json`, with an append-only `audit.log` next to it. See [Architecture](./ARCHITECTURE.md#kanban-subsystem) for design details.
 
-Every Kanban route uses the General rate limiter (60/min). The workflow endpoints (execute, approve, reject, abort) record the actor as `operator`; there is no per-actor permission check.
+Every Kanban route uses the General rate limiter (60/min), except the two lists the app polls, `GET /api/kanban/tasks` and `GET /api/kanban/proposals`, which use the Polling limiter (150/min). The workflow endpoints (execute, approve, reject, abort) record the actor as `operator`; there is no per-actor permission check.
 
 ### Task object
 
@@ -2966,7 +3133,7 @@ All task endpoints return a `KanbanTask` object. Optional fields are left out of
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `sessionKey` | `string` | Run correlation key generated by Nerve at execute time: `kb-<id>-<epoch ms>` for `sessions_spawn` runs, `kanban-root:kb-<title-slug>-<id>-v<version>-<epoch ms>` for assigned runs. It is not necessarily a gateway session key |
+| `sessionKey` | `string` | Run correlation key generated by Nerve at execute time: `kanban-root:kb-<title-slug>-<id>-v<version>-<epoch ms>` (a run an earlier Nerve launched with `sessions_spawn` has `kb-<id>-<epoch ms>`). It is not necessarily a gateway session key |
 | `childSessionKey` | `string` | The worker session's real key, attached once the launch reports it |
 | `sessionId` | `string` | Same value as `childSessionKey` |
 | `runId` | `string` | Gateway run ID, when the launch returned one |
@@ -2993,7 +3160,8 @@ A status key is lowercase kebab-case, 1 to 64 characters (`^[a-z0-9]+(?:-[a-z0-9
 | `in-progress` (run `running`) | `todo` | The run fails, times out or cannot be launched (run `error`), or `POST .../abort` (run `aborted`) |
 | `review` | `done` | `POST /api/kanban/tasks/:id/approve` |
 | `review` | `todo` | `POST /api/kanban/tasks/:id/reject` (clears `run`, `result`, `resultAt`) |
-| any | any allowed status | `PATCH` with `status`, reorder, or an applied update proposal. No workflow checks, and the run is not touched |
+| `in-progress` (run `running`) | any other allowed status | `PATCH` with `status`, or reorder. The run ends as `aborted` (with `endedAt`) and the agent session gets a best-effort `chat.abort`, as with `POST .../abort`; the task stays in the column it was moved to |
+| any | any allowed status | `PATCH` with `status`, reorder, or an applied update proposal. No workflow checks, and apart from the row above the run is not touched: an applied update proposal leaves a running run as it was |
 
 No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every status change through these paths places the task at the end of its new column, except reorder, which places it at `targetIndex`.
 
@@ -3001,7 +3169,7 @@ No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every 
 
 List tasks with optional filters and pagination.
 
-**Rate limit:** General (60/min)
+**Rate limit:** Polling (150/min), because the board, the Tasks quick view and Attention read this list every few seconds. Creating and changing tasks keeps its own General count.
 
 **Query parameters:**
 
@@ -3129,7 +3297,7 @@ Update a task. Requires the current `version` for optimistic concurrency (CAS). 
 | `version` | `number` | Yes | Current task version (integer, 1 or more) |
 | `title` | `string` | No | New title (1 to 500 chars) |
 | `description` | `string \| null` | No | New description (max 10000 chars). `null` clears |
-| `status` | `string` | No | New status. No workflow checks; the task moves to the end of the new column |
+| `status` | `string` | No | New status. No workflow checks; the task moves to the end of the new column. Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` and asks the gateway to stop the agent session, as `POST .../abort` does (best effort, see there) |
 | `priority` | `string` | No | New priority |
 | `assignee` | `string \| null` | No | New assignee (canonicalized). `null` clears |
 | `labels` | `string[]` | No | Replaces all labels (max 50, each max 100 chars) |
@@ -3174,7 +3342,7 @@ Delete a task permanently. Works in any status and needs no `version`. It does n
 
 ### `POST /api/kanban/tasks/:id/reorder`
 
-Move a task to a position in its own column or in another column. CAS-versioned. This is a plain move: no workflow checks, and the run is not touched (moving a task to `in-progress` does not start a run).
+Move a task to a position in its own column or in another column. CAS-versioned. This is a plain move with no workflow checks (moving a task to `in-progress` does not start a run). Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` (with `endedAt`) and asks the gateway to stop the run's agent session, as `POST .../abort` does; that request is best effort and skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child). The task stays in the column it was moved to.
 
 **Rate limit:** General (60/min)
 
@@ -3232,9 +3400,8 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 - The worker's prompt contains the task title and description (the title again when there is no description) and asks for a clear summary of what was done.
 
 **Execution paths:**
-- **Assigned tasks** (`assignee` is `agent:<id>`): the parent is the agent's root session `agent:<id>:main`. Nerve checks that it exists with `sessions.list` (sessions active in the last 7 days, then the full list, limit 1000 each). It then creates a child session `agent:<id>:subagent:<uuid>` with `sessions.create` (`parentSessionKey`, `label`, `model`) and sends the prompt with `sessions.send` (`thinking`). If the send fails, the child session is deleted. Nerve polls `sessions.list` until the child reports `status: "done"` or is idle and no longer busy, reads the last assistant message with `sessions.get`, and sends a completion report (result or error) into the parent root session. This path is used on every platform.
-- **Unassigned or `operator` tasks**: Nerve launches the run with the gateway `sessions_spawn` tool (`mode: "run"`, `label` set to the run key) through `/tools/invoke`, polls the `subagents` tool for the run's status, and reads the result with `sessions_history`.
-- **macOS:** unassigned and `operator` tasks are rejected with `invalid_execution_target`. Assign the task to a live worker agent first.
+- Every task runs as a child session under an agent root. The parent is the assignee's root session `agent:<id>:main`, or the main agent's root `agent:main:main` when the task is unassigned or assigned to `operator`. Nerve checks that it exists with `sessions.list` (sessions active in the last 7 days, then the full list, limit 1000 each). It then creates a child session `agent:<id>:subagent:<uuid>` with `sessions.create` (`parentSessionKey`, `label`, `model`) and sends the prompt with `sessions.send` (`thinking`). If the send fails, the child session is deleted. Nerve polls `sessions.list` until the child reports `status: "done"` or is idle and no longer busy, reads the last assistant message with `sessions.get`, and sends a completion report (result or error) into the parent root session. This path is used on every platform.
+- The child has the parent agent's tools, `exec` included. Nerve no longer uses the `sessions_spawn` tool on `/tools/invoke` for Kanban: a child spawned that way inherits that endpoint's tool deny list and has no shell.
 
 **Response:** The updated `KanbanTask` object with `status: "in-progress"`, a new `run` (`sessionKey`, `startedAt`, `status: "running"`), and `result`/`resultAt` cleared. `run.childSessionKey` and `run.runId` are attached later.
 
@@ -3245,10 +3412,9 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 | 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON or body fields |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
 | 409 | `{ "error": "duplicate_execution", "details": "Task is already being executed" }` | The task is already `in-progress` (with or without an active run) |
-| 409 | `{ "error": "invalid_execution_target", "details": "Parent agent session not found: agent:<id>:main" }` | The assignee's root session does not exist |
-| 409 | `{ "error": "invalid_execution_target", "details": "Kanban automation on macOS requires assigning the task to a live worker agent root (not @main)." }` | macOS and the task is unassigned or assigned to `operator` |
+| 409 | `{ "error": "invalid_execution_target", "details": "Parent agent session not found: agent:<id>:main" }` | The parent root session does not exist (the assignee's, or `agent:main:main` for an unassigned or `operator` task) |
 | 409 | `{ "error": "invalid_transition", "from": "done", "to": "in-progress", "message": "Cannot execute task in \"done\" status; must be \"todo\" or \"backlog\"" }` | Task is not in `todo` or `backlog` |
-| 500 | `{ "error": "Internal server error" }` | The gateway session lookup for an assigned task failed |
+| 500 | `{ "error": "Internal server error" }` | The gateway session lookup for the parent root failed |
 
 **Notes:**
 - Pollers check 3 seconds after launch, then every 5 seconds, for up to 720 checks (about 60 minutes). After that the run fails with `Run timed out (polling limit reached)`.
@@ -3348,7 +3514,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 
 ### `POST /api/kanban/tasks/:id/abort`
 
-Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet, and a failed or slow gateway does not change the response.
+Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the task back to `todo`. Nerve stops tracking the run and asks the gateway to stop the run's agent session (`chat.abort` on `run.childSessionKey`). That request is best effort: it is skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child), and a failed or slow gateway does not change the response.
 
 **Rate limit:** General (60/min)
 
@@ -3378,7 +3544,7 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 List Kanban proposals (suggested task creations and updates).
 
-**Rate limit:** General (60/min)
+**Rate limit:** Polling (150/min), because the board and Attention read this list every few seconds. Creating a proposal keeps its own General count.
 
 **Query parameters:**
 
@@ -3471,7 +3637,7 @@ Create a proposal. Agents usually create them through Kanban markers in their ru
 **Notes:**
 - With `proposalPolicy: "confirm"` (default) the proposal stays `pending` until it is approved or rejected.
 - With `proposalPolicy: "auto"` it is applied immediately and returned as `approved`, with `resolvedBy` set to the proposer and `resultTaskId` set.
-- Kanban markers (`[kanban:create]{...}[/kanban:create]`, `[kanban:update]{...}[/kanban:update]`) in a run's result text are turned into proposals when the run completes: at most 5 per result, each JSON payload at most 2048 bytes and a JSON object with a non-empty `title` (create) or `id` (update). These skip the payload schemas above; only `status` and `assignee` are checked, and a marker that fails is skipped. `proposedBy` is `agent:<run key>` for `sessions_spawn` runs and `POST .../complete`, and the task's assignee (or `operator`) for assigned runs. See [Agent markers](./AGENT-MARKERS.md).
+- Kanban markers (`[kanban:create]{...}[/kanban:create]`, `[kanban:update]{...}[/kanban:update]`) in a run's result text are turned into proposals when the run completes: at most 5 per result, each JSON payload at most 2048 bytes and a JSON object with a non-empty `title` (create) or `id` (update). These skip the payload schemas above; only `status` and `assignee` are checked, and a marker that fails is skipped. `proposedBy` is `agent:<run key>` for `POST .../complete` (and for runs an earlier Nerve launched with `sessions_spawn`), and the task's assignee (or `operator` when it has none) for runs the poller completes. See [Agent markers](./AGENT-MARKERS.md).
 
 ### `POST /api/kanban/proposals/:id/approve`
 
@@ -3839,7 +4005,7 @@ Other errors you may see on any route:
 
 ## Rate limiting
 
-Rate limiting is applied per route, not globally: each endpoint above states its limit, and endpoints marked "Rate limit: None" have no limiter. Limits are per client IP and per request path (so `/api/crons/a/run` and `/api/crons/b/run` count separately, while `GET` and `PUT` on one path share a counter), using an in-memory sliding window.
+Rate limiting is applied per route, not globally: each endpoint above states its limit, and endpoints marked "Rate limit: None" have no limiter. Limits are per client IP, request method and request path (so `/api/crons/a/run` and `/api/crons/b/run` count separately, and so do `GET` and `POST` on one path, which keeps a poll from using up a write's allowance), using an in-memory sliding window.
 
 | Preset | Routes | Limit |
 |--------|--------|-------|
@@ -3847,6 +4013,7 @@ Rate limiting is applied per route, not globally: each endpoint above states its
 | **TTS** | `POST /api/tts` | 10 requests / 60 seconds |
 | **Transcribe** | `POST /api/transcribe` | 30 requests / 60 seconds |
 | **General** | Most other `/api/*` routes | 60 requests / 60 seconds |
+| **Polling** | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals` | 150 requests / 60 seconds |
 | **Restart** | `POST /api/gateway/restart` | 3 requests / 60 seconds |
 
 **Rate limit headers** are included on every response from a limited route:

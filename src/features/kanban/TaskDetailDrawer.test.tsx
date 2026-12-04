@@ -320,6 +320,97 @@ describe('TaskDetailDrawer', () => {
     });
   });
 
+  describe('board columns', () => {
+    const columns = [
+      { key: 'backlog', title: 'Backlog', visible: true },
+      { key: 'todo', title: 'To Do', visible: true },
+      { key: 'blocked', title: 'Blocked on legal', visible: true },
+      { key: 'done', title: 'Done', visible: true },
+      { key: 'cancelled', title: 'Cancelled', visible: false },
+    ];
+
+    function renderWithColumns(task: KanbanTask) {
+      const onUpdate = vi.fn(async () => task);
+      render(
+        <TaskDetailDrawer
+          task={task}
+          columns={columns}
+          onClose={vi.fn()}
+          onUpdate={onUpdate}
+          onDelete={vi.fn(async () => {})}
+        />,
+      );
+      return { onUpdate };
+    }
+
+    it('shows a task in a custom column under that column, named by its title', () => {
+      renderWithColumns(makeTask({ status: 'blocked' }));
+
+      expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('blocked');
+      expect(screen.getByRole('option', { name: 'Blocked on legal' })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Cancelled' })).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: 'Review' })).not.toBeInTheDocument();
+      expect(screen.getByText('Blocked on legal', { selector: 'span' })).toBeInTheDocument();
+    });
+
+    it('saves an edit to a task in a custom column without moving it', async () => {
+      const user = userEvent.setup();
+      const { onUpdate } = renderWithColumns(makeTask({ status: 'blocked' }));
+
+      await user.type(screen.getByRole('textbox', { name: 'Title' }), '!');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1));
+      expect(onUpdate.mock.calls[0][1]).not.toHaveProperty('status');
+    });
+
+    it('sends the status when the operator moves the task to another column', async () => {
+      const user = userEvent.setup();
+      const { onUpdate } = renderWithColumns(makeTask({ status: 'blocked' }));
+
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Status' }), 'done');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => {
+        expect(onUpdate).toHaveBeenCalledWith('task-1', expect.objectContaining({ status: 'done' }));
+      });
+    });
+
+    it('shows a configured column title exactly as typed in the header and the status choices', () => {
+      render(
+        <TaskDetailDrawer
+          task={makeTask({ status: 'waiting-for-github' })}
+          columns={[
+            { key: 'todo', title: 'To Do', visible: true },
+            { key: 'waiting-for-github', title: 'Waiting for GitHub', visible: true },
+          ]}
+          onClose={vi.fn()}
+          onUpdate={vi.fn(async () => makeTask())}
+          onDelete={vi.fn(async () => {})}
+        />,
+      );
+
+      expect(screen.getByText('Waiting for GitHub', { selector: 'span' })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Waiting for GitHub' })).toBeInTheDocument();
+      expect(screen.queryByText('Waiting for github', { selector: 'span' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: 'Waiting for github' })).not.toBeInTheDocument();
+      // The stock title of a built-in column still reads in sentence case
+      expect(screen.getByRole('option', { name: 'To do' })).toBeInTheDocument();
+    });
+
+    it('names a task in a column the config does not list from its key, in sentence case', () => {
+      renderWithColumns(makeTask({ status: 'archived-q3' }));
+
+      expect(screen.getByRole('option', { name: 'Archived q3' })).toBeInTheDocument();
+    });
+
+    it('keeps the task in its own column when the board config does not list it', () => {
+      renderWithColumns(makeTask({ status: 'archived-q3' }));
+
+      expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('archived-q3');
+    });
+  });
+
   describe('when the open task changes underneath', () => {
     function renderLive(task: KanbanTask, onUpdate = vi.fn(async () => task)) {
       const props = { onClose: vi.fn(), onUpdate, onDelete: vi.fn(async () => {}), onExecute: vi.fn(async () => task) };
@@ -351,7 +442,7 @@ describe('TaskDetailDrawer', () => {
       await user.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() => {
-        expect(onUpdate).toHaveBeenCalledWith('task-1', expect.objectContaining({ status: 'in-progress', version: 4 }));
+        expect(onUpdate).toHaveBeenCalledWith('task-1', expect.objectContaining({ version: 4 }));
       });
     });
 

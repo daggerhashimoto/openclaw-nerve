@@ -174,8 +174,8 @@ socket is reconnecting although the browser is online, puts the text back in the
 so the message can be sent again as it was. If the operator has opened another room by
 then, the composer is not given the first room's text. A send, whether accepted or
 refused, only ever removes the files it carried, never one attached after it started.
-Once the browser is online again the gateway's
-existing reconnecting banner carries the reconnect state.
+Once the browser is online again the socket reconnects at once, without waiting out its
+backoff, and the gateway's existing reconnecting banner carries the reconnect state.
 
 ### Entry links
 
@@ -246,7 +246,7 @@ the worker is built with `injectManifest`.
 | `server/lib/push/call-notifier.ts` | Rings subscribed PWAs for agent calls and closes the notification when the call ends |
 | `server/routes/push.ts` | `/api/push/*` routes, behind the normal `/api` auth |
 | `src/sw/push.ts` | Worker: show, click, re-subscribe |
-| `src/push/` | Client: Settings row, subscribe flow, `subscribeToPushActions`, shared contract |
+| `src/push/` | Client: Settings row, subscribe flow, shared contract |
 
 Routes (all require a session when `NERVE_AUTH=true`; see [API](./API.md#web-push)):
 `GET /api/push/public-key`, `POST /api/push/subscribe`,
@@ -353,16 +353,7 @@ carries the clicked action id (`default` for the body).
 }
 ```
 
-The generic app seam is in `src/push/actions.ts`:
-
-- `subscribeToPushActions(handler)` receives the message for an open window.
-- `readCallIntentFromLocation()` / `parseCallIntent(search)` reads `?call=&action=`
-  on a cold start; an unknown or missing `action` means "just open", never an
-  implicit Answer.
-- `clearCallIntentFromLocation()` removes the parameters once the app has
-  taken the intent, so a reload cannot answer twice.
-
-The incoming-call UI wires the same two routes in
+The incoming-call UI wires both routes in
 `src/features/calls/useIncomingCalls.ts`: `takeCallDeepLink()` on load and
 `subscribeToCallActionMessages()` for the worker message. Its parser accepts
 both `nerve:push-action` (what `src/sw/push.ts` posts) and the older
@@ -409,7 +400,9 @@ need operator verification.
 phone yet. Web push currently fans out to every subscription, so an Android
 PWA with notifications on can ring twice — once from web push and once from
 the native app's FCM. Filtering phones that run the native app out of the web
-push call ring is a follow-up.
+push call ring is a follow-up. Inside the app itself, Settings → App →
+Notifications has no switch: it says calls ring through the Nerve app and
+points to Call setup in the app icon's long-press menu.
 
 ### Subscriptions and rotation
 

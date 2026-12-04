@@ -20,7 +20,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import crypto from 'node:crypto';
 import { config } from '../lib/config.js';
-import { getTTSConfig, updateTTSConfig } from '../lib/tts-config.js';
+import { getTTSConfig, resolveEdgeTTSVoice, resolveQwen3Language, updateTTSConfig } from '../lib/tts-config.js';
 import { getTtsCache, setTtsCache } from '../services/tts-cache.js';
 import { synthesizeOpenAI } from '../services/openai-tts.js';
 import { OPENAI_REALTIME_TTS_MODEL } from '../services/openai-realtime-tts.js';
@@ -90,16 +90,29 @@ app.post(
             : 'openai';
       console.log(`[tts] provider=${effectiveProvider} voice=${voice} text="${text.slice(0, 50)}..."`);
 
-      const xiaomiStyle = effectiveProvider === 'xiaomi' ? getTTSConfig().xiaomi.style : '';
+      const xiaomiConfig = effectiveProvider === 'xiaomi' ? getTTSConfig().xiaomi : null;
+      const xiaomiStyle = xiaomiConfig?.style || '';
 
-      // Resolve OpenAI defaults before caching so model, voice, or style changes never reuse stale audio.
+      // Resolve each provider's configured model and voice before caching, so a change in Settings never replays stale audio.
       const openaiConfig = effectiveProvider === 'openai' ? getTTSConfig().openai : null;
       const effectiveOpenAIModel = model || openaiConfig?.model || '';
       const effectiveOpenAIVoice = voice || (effectiveOpenAIModel === OPENAI_REALTIME_TTS_MODEL
         ? openaiConfig?.realtimeVoice
         : openaiConfig?.voice) || '';
-      const cacheModel = openaiConfig ? effectiveOpenAIModel : model || '';
-      const cacheVoice = openaiConfig ? effectiveOpenAIVoice : voice || '';
+      let cacheModel = model || '';
+      let cacheVoice = voice || '';
+      if (openaiConfig) {
+        cacheModel = effectiveOpenAIModel;
+        cacheVoice = effectiveOpenAIVoice;
+      } else if (effectiveProvider === 'edge') {
+        cacheVoice = voice || resolveEdgeTTSVoice().voice;
+      } else if (xiaomiConfig) {
+        cacheModel = model || xiaomiConfig.model;
+        cacheVoice = voice || xiaomiConfig.voice;
+      } else if (effectiveProvider === 'replicate') {
+        // Qwen takes its voice from the whole qwen section and the resolved language, not from a voice id.
+        cacheVoice = `${voice || ''}:${JSON.stringify([getTTSConfig().qwen, resolveQwen3Language().voice])}`;
+      }
       const cacheStyle = openaiConfig?.instructions || xiaomiStyle;
       const hash = crypto
         .createHash('md5')

@@ -2,9 +2,9 @@
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useGateway } from './GatewayContext';
 import { useSettings } from './SettingsContext';
-import { getSessionKey, type Session, type AgentLogEntry, type EventEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
+import { getSessionKey, type Session, type AgentLogEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
 import { playPing } from '@/features/voice/audio-feedback';
-import { describeToolUse } from '@/utils/helpers';
+import { describeToolUse, extractText, toolBlockId } from '@/utils/helpers';
 import { describeLoggedToolCalls } from '@/lib/toolLog';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
@@ -14,7 +14,9 @@ import { setAgentRoster } from '@/lib/agentColors';
 import { nextGranularState } from '@/features/sessions/statusUtils';
 import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
-import { isSessionLive } from '@/lib/paneState';
+import { isGranularLive, isSessionLive } from '@/lib/paneState';
+import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
+import { EventLogContext, EventLogStore } from '@/features/activity/eventLogStore';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -172,6 +174,12 @@ interface SessionContextValue {
   setCurrentSession: (key: string) => void;
   busyState: Record<string, boolean>;
   agentStatus: Record<string, GranularAgentState>;
+  /**
+   * Tokens a session has written in its current run, estimated from the text of its chat frames and
+   * reported about twice a second. The gateway's own total moves only when a turn ends, so the row's
+   * count and the writing pill's stretch add this to it while the agent writes.
+   */
+  streamedTokens: Record<string, number>;
   unreadSessions: Record<string, boolean>;
   markSessionRead: (key: string) => void;
   abortSession: (sessionKey: string) => Promise<void>;
@@ -185,7 +193,6 @@ interface SessionContextValue {
   renameSession: (sessionKey: string, label: string) => Promise<void>;
   updateSession: (sessionKey: string, updates: Partial<Session>) => void;
   agentLogEntries: AgentLogEntry[];
-  eventEntries: EventEntry[];
   agentName: string;
 }
 
@@ -199,8 +206,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [sessionsReady, setSessionsReady] = useState(false);
   const [currentSession, setCurrentSessionRaw] = useState('');
   const [agentLogEntries, setAgentLogEntries] = useState<AgentLogEntry[]>([]);
-  const [eventEntries, setEventEntries] = useState<EventEntry[]>([]);
+  const [eventLog] = useState(() => new EventLogStore());
   const [agentStatus, setAgentStatus] = useState<Record<string, GranularAgentState>>({});
+  const agentStatusRef = useRef(agentStatus);
+  const [streamedTokens, setStreamedTokens] = useState<Record<string, number>>({});
+  // Per session, from its chat frames: the reply's length so far, and the characters not yet reported.
+  const streamedTextRef = useRef<Record<string, { chars: number; pending: number; reportedAt: number }>>({});
   const [agentName, setAgentName] = useState('Agent');
   const [defaultAgentWorkspaceRoot, setDefaultAgentWorkspaceRoot] = useState<string | null>(null);
   const [rootIdentityNames, setRootIdentityNames] = useState<Record<string, string>>({});
@@ -218,6 +229,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const terminalPingSeenRef = useRef<Map<string, number>>(new Map());
   const doneTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const delayedRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const turnEndRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const missingSessionRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   // Refreshes overlap (events, the poll, spawn and delete all start one). Each takes a number when it
@@ -256,6 +268,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     return result;
   }, [unreadSessionKeys]);
+
+  useEffect(() => {
+    agentStatusRef.current = agentStatus;
+  }, [agentStatus]);
 
   useEffect(() => {
     unreadSessionKeysRef.current = unreadSessionKeys;
@@ -602,6 +618,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!sessionKey) return;
     // A frame outranks the snapshot a status was seeded from.
     seededKeysRef.current.delete(sessionKey);
+    // What a run streamed counts for that run only: a run start or the end of the work starts the count
+    // of its text over. The estimate itself outlives a run's end: it stands in for the total the gateway
+    // has not reported yet, so it goes when a list read lands (refreshSessions), not before.
+    if (runStart || !isGranularLive(state)) delete streamedTextRef.current[sessionKey];
+    if (runStart) {
+      setStreamedTokens(prev => {
+        if (!(sessionKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[sessionKey];
+        return next;
+      });
+    }
     // Cancel any pending DONE→IDLE timeout for this session
     if (doneTimeoutsRef.current[sessionKey]) {
       clearTimeout(doneTimeoutsRef.current[sessionKey]);
@@ -631,6 +659,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
   }, [markSessionUnread]);
 
+  // The gateway moves a session's token total only when a turn ends, so a writing agent's count would
+  // stand still. Its text is the other measure: each chat delta's growth in characters, at about four to
+  // a token, is added up and reported at most every STREAM_REPORT_MS (the pill reads a rate off reports
+  // that far apart, and one state change per frame would re-render the app that often).
+  const countStreamedText = useCallback((sessionKey: string, payload: ChatEventPayload) => {
+    const now = Date.now();
+    const seen = streamedTextRef.current[sessionKey] ?? { chars: 0, pending: 0, reportedAt: now };
+    const chars = replyLength(payload, seen.chars);
+    if (chars === null) return;
+    seen.pending += Math.max(0, chars - seen.chars);
+    seen.chars = chars;
+    streamedTextRef.current[sessionKey] = seen;
+    const tokens = Math.floor(seen.pending / CHARS_PER_TOKEN);
+    if (tokens === 0 || now - seen.reportedAt < STREAM_REPORT_MS) return;
+    seen.pending -= tokens * CHARS_PER_TOKEN;
+    seen.reportedAt = now;
+    setStreamedTokens(prev => ({ ...prev, [sessionKey]: (prev[sessionKey] ?? 0) + tokens }));
+  }, []);
+
   const shouldLogTool = useCallback((toolId: string) => {
     if (!toolId) return false;
     const now = Date.now();
@@ -648,9 +695,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
-  const addAgentLogEntry = useCallback((icon: string, text: string) => {
-    const entry: AgentLogEntry = { icon, text, ts: Date.now() };
-    setAgentLogEntries(prev => [entry, ...prev].slice(0, 100));
+  // Every open tab sees the same gateway events, so a line may carry a key naming its event: the
+  // list skips a key it already shows, and the server skips one already in the file.
+  const addAgentLogEntry = useCallback((icon: string, text: string, key?: string) => {
+    const entry: AgentLogEntry = { icon, text, ts: Date.now(), key };
+    setAgentLogEntries(prev => key && prev.some(logged => logged.key === key) ? prev : [entry, ...prev].slice(0, 100));
     fetch('/api/agentlog', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -712,17 +761,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       desc = (typeof p.message === 'string' ? p.message : p.error) || 'Error occurred';
     }
 
-    setEventEntries(prev => [{ badge, badgeCls, desc, ts: new Date() }, ...prev].slice(0, 50));
-  }, []);
+    eventLog.add({ badge, badgeCls, desc, ts: new Date() });
+  }, [eventLog]);
 
   const feedAgentLog = useCallback((evt: string, p: EventPayload) => {
     const sk = p.sessionKey || '';
     const name = friendlyName(sk);
     const isSubagent = isSubagentSessionKey(sk);
     const isMain = isTopLevelAgentSessionKey(sk);
+    const runId = eventRunId(p);
 
     const processToolBlocks = (blocks: ContentBlock[]) => {
-      for (const desc of describeLoggedToolCalls(blocks, shouldLogTool)) addAgentLogEntry('🔧', desc);
+      for (const block of blocks) {
+        const key = agentLogKey('tool', sk, toolBlockId(block));
+        for (const desc of describeLoggedToolCalls([block], shouldLogTool)) addAgentLogEntry('🔧', desc, key);
+      }
     };
 
     const processMessages = (msgs: ChatMessage[]) => {
@@ -740,12 +793,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const phase = (ap.data as Record<string, unknown> | undefined)?.phase;
         if (phase === 'start') {
           logStateRef.current['_conv_' + sk] = true;
-          addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started');
+          addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started', agentLogKey('start', sk, runId));
         } else if (phase === 'end') {
-          addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed');
+          addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed', agentLogKey('end', sk, runId));
           delete logStateRef.current['_conv_' + sk];
         } else if (phase === 'error') {
-          addAgentLogEntry('❌', isMain ? 'generation failed' : name + ' failed');
+          addAgentLogEntry('❌', isMain ? 'generation failed' : name + ' failed', agentLogKey('error', sk, runId));
           delete logStateRef.current['_conv_' + sk];
         }
         return;
@@ -755,7 +808,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (evt === 'chat') {
       if ((p.state === 'delta' || p.state === 'started') && !logStateRef.current['_conv_' + sk]) {
         logStateRef.current['_conv_' + sk] = true;
-        addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started');
+        addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started', agentLogKey('start', sk, runId));
       }
       if (Array.isArray(p.content)) processToolBlocks(p.content as ContentBlock[]);
       if (Array.isArray(p.messages)) processMessages(p.messages as ChatMessage[]);
@@ -765,12 +818,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             .then((res: unknown) => processMessages((res as ChatHistoryResponse)?.messages || []))
             .catch(() => {});
         }
-        addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed');
+        addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed', agentLogKey('end', sk, runId));
         delete logStateRef.current['_conv_' + sk];
       } else if (p.state === 'error' || p.state === 'aborted') {
         const icon = p.state === 'error' ? '❌' : '⛔';
         const verb = p.state === 'error' ? 'failed' : 'aborted';
-        addAgentLogEntry(icon, isMain ? (p.state === 'error' ? 'generation failed' : 'response aborted') : name + ' ' + verb);
+        addAgentLogEntry(icon, isMain ? (p.state === 'error' ? 'generation failed' : 'response aborted') : name + ' ' + verb, agentLogKey(p.state, sk, runId));
         delete logStateRef.current['_conv_' + sk];
       }
     } else if (evt === 'cron') {
@@ -778,11 +831,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } else if (evt === 'connect.challenge') {
       addAgentLogEntry('🔗', 'connected to gateway');
     } else if (evt.includes('error')) {
-      addAgentLogEntry('❌', (typeof p.message === 'string' ? p.message : p.error) || 'something went wrong');
+      // Two different errors in one run are two lines, so the key holds the text too.
+      const text = (typeof p.message === 'string' ? p.message : p.error) || 'something went wrong';
+      addAgentLogEntry('❌', text, agentLogKey(evt, sk, runId && `${runId}|${text}`));
     } else if (evt === 'exec.approval.requested') {
-      addAgentLogEntry('🔐', 'requesting exec approval');
+      addAgentLogEntry('🔐', 'requesting exec approval', agentLogKey(evt, sk, runId));
     } else if (evt === 'exec.approval.resolved') {
-      addAgentLogEntry('🔓', 'exec approved');
+      addAgentLogEntry('🔓', 'exec approved', agentLogKey(evt, sk, runId));
     }
   }, [addAgentLogEntry, friendlyName, shouldLogTool]);
 
@@ -809,7 +864,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (startedBy <= refreshId) removedAgentsBefore.delete(agentId);
       }
       const nextCurrentSession = pickDefaultSessionKey(newSessions, currentSessionRef.current);
-      
+
+      // This answer carries the totals an estimate stood in for, so a session that is not writing drops
+      // its estimate (after a reconnect too, where no last frame came). One still writing keeps it.
+      setStreamedTokens(prev => {
+        let next = prev;
+        for (const key of Object.keys(prev)) {
+          const row = newSessions.find((session) => getSessionKey(session) === key);
+          if (row && isSessionLive(row, undefined, agentStatusRef.current)) continue;
+          if (next === prev) next = { ...prev };
+          delete next[key];
+        }
+        return next;
+      });
+
       // Smart diffing: preserve object references for unchanged sessions.
       // This prevents unnecessary re-renders in child components.
       setSessions(prev => {
@@ -911,6 +979,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }, 1500);
   }, []);
 
+  // A turn's lifecycle end and its chat final land together, and agents often finish close together:
+  // one read for all of them a moment later, then the delayed one for token totals that come late.
+  const scheduleTurnEndRefresh = useCallback(() => {
+    if (turnEndRefreshTimeoutRef.current === null) {
+      turnEndRefreshTimeoutRef.current = setTimeout(() => {
+        turnEndRefreshTimeoutRef.current = null;
+        void refreshSessionsRef.current();
+      }, TURN_END_REFRESH_MS);
+    }
+    scheduleDelayedRefresh();
+  }, [scheduleDelayedRefresh]);
+
   // Subscribe to gateway events for granular status tracking + session state sync + agent log + event log
   useEffect(() => {
     const unsub = subscribe((msg: GatewayEvent) => {
@@ -957,8 +1037,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
                 markSessionUnread(sk);
                 pingSession(sk, eventRunId(ap));
               }
-              refreshSessions();
-              scheduleDelayedRefresh();
+              scheduleTurnEndRefresh();
             } else if (phase === 'error') {
               setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
               if (isTopLevelAgentSessionKey(sk)) {
@@ -996,15 +1075,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             }
           } else if (state === 'delta') {
             setGranularStatus(sk, { status: 'STREAMING', since: Date.now() });
+            countStreamedText(sk, cp);
           } else if (state === 'final') {
             setGranularStatus(sk, { status: 'DONE', since: Date.now() });
             if (isTopLevelAgentSessionKey(sk)) {
               markSessionUnread(sk);
               pingSession(sk, eventRunId(cp));
             }
-            refreshSessions();
-            // Delayed refresh to catch token counts that may not be available immediately.
-            scheduleDelayedRefresh();
+            scheduleTurnEndRefresh();
           } else if (state === 'error') {
             setGranularStatus(sk, { status: 'ERROR', since: Date.now() });
             if (isTopLevelAgentSessionKey(sk)) {
@@ -1051,7 +1129,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       unsub();
     };
-  }, [subscribe, addEvent, setGranularStatus, markSessionUnread, pingSession, feedAgentLog, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleDelayedRefresh, heartbeatRuns]);
+  }, [subscribe, addEvent, setGranularStatus, countStreamedText, markSessionUnread, pingSession, feedAgentLog, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1068,6 +1146,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (missingSessionRefreshTimeoutRef.current) {
         clearTimeout(missingSessionRefreshTimeoutRef.current);
         missingSessionRefreshTimeoutRef.current = null;
+      }
+      if (turnEndRefreshTimeoutRef.current) {
+        clearTimeout(turnEndRefreshTimeoutRef.current);
+        turnEndRefreshTimeoutRef.current = null;
       }
     };
   }, []);
@@ -1295,22 +1377,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const rootName = opts.agentName?.trim();
       if (!rootName) throw new Error('Agent name is required');
 
-      const sessionKey = buildAgentRootSessionKey(
+      // Nerve's own slug of the name is only a preview: it picks the registration name and the
+      // workspace folder. The gateway derives the real agent id (it keeps `_`, for one), so the
+      // session key comes from the id agents.create answers with. A name that is already an agent
+      // is refused, so the new agent's label and task never land on the one that exists.
+      const previewKey = buildAgentRootSessionKey(
         rootName,
         authoritativeSessions.map(getSessionKey),
       );
-      // Register agent in config (ignore if already registered)
-      const agentId = getRootAgentId(sessionKey);
-      const registrationName = getAgentRegistrationName(rootName, sessionKey);
+      const previewId = getRootAgentId(previewKey);
+      const registrationName = getAgentRegistrationName(rootName, previewKey);
       const workspacePath = defaultAgentWorkspaceRoot
-        ? `${defaultAgentWorkspaceRoot.replace(/\/+$/, '')}/${agentId}`
-        : `~/.openclaw/workspace-${agentId}`;
-      try {
-        await rpc('agents.create', { name: registrationName, workspace: workspacePath });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.includes('already exists')) throw err;
-      }
+        ? `${defaultAgentWorkspaceRoot.replace(/\/+$/, '')}/${previewId}`
+        : `~/.openclaw/workspace-${previewId}`;
+      const created = await rpc('agents.create', { name: registrationName, workspace: workspacePath }) as { agentId?: unknown } | null;
+      const sessionKey = typeof created?.agentId === 'string' && created.agentId
+        ? `agent:${created.agentId}:main`
+        : previewKey;
       const thinkingLevel = opts.thinking ?? null;
 
       await rpc('sessions.patch', {
@@ -1384,6 +1467,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setCurrentSession,
     busyState,
     agentStatus,
+    streamedTokens,
     unreadSessions,
     markSessionRead,
     abortSession,
@@ -1395,22 +1479,50 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     renameSession,
     updateSession: updateSessionFromEvent,
     agentLogEntries,
-    eventEntries,
     agentName,
   }), [
-    displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus,
+    displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
-    updateSessionFromEvent, agentLogEntries, eventEntries, agentName,
+    updateSessionFromEvent, agentLogEntries, agentName,
   ]);
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <EventLogContext.Provider value={eventLog}>
+      <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+    </EventLogContext.Provider>
+  );
 }
 
 export function useSessionContext() {
   const ctx = useContext(SessionContext);
   if (!ctx) throw new Error('useSessionContext must be used within SessionProvider');
   return ctx;
+}
+
+/** How long a turn end waits for its other end frame, and for other agents ending, before the list is read. */
+const TURN_END_REFRESH_MS = 250;
+
+/** How often a streaming session's text is reported as tokens. */
+const STREAM_REPORT_MS = 500;
+
+/**
+ * The length of a run's reply once this chat delta has landed, read as the chat view reads it: a
+ * message carries the whole text, a `replace` frame carries it as `deltaText`, any other `deltaText`
+ * is appended to `before`. Null when the frame carries no text.
+ */
+function replyLength(payload: ChatEventPayload, before: number): number | null {
+  if (payload.message && typeof payload.message !== 'string') return extractText(payload.message).length;
+  if (typeof payload.deltaText !== 'string') return null;
+  return payload.replace ? payload.deltaText.length : before + payload.deltaText.length;
+}
+
+/**
+ * What names an agent log line's event the same way in every tab that sees it: the kind, the session and the
+ * run, approval or tool call. None when the event carries no id, so such a line is never taken for another's.
+ */
+function agentLogKey(kind: string, sessionKey: string, id: string | undefined): string | undefined {
+  return id ? `${kind}|${sessionKey}|${id}` : undefined;
 }
 
 function eventRunId(payload: unknown): string | undefined {

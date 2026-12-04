@@ -72,3 +72,54 @@ describe('testGatewayConnection', () => {
     expect(result.message.toLowerCase()).toContain('confirm');
   });
 });
+
+describe('chooseFreePort', () => {
+  const taken = new Set([3080]);
+  const isAvailable = async (port: number) => !taken.has(port);
+
+  it('keeps the port when nothing listens on it, without asking', async () => {
+    const ask = vi.fn();
+    const { chooseFreePort } = await import('./validators.js');
+
+    await expect(chooseFreePort({ port: '3090', ask, isAvailable })).resolves.toBe('3090');
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('asks again until the port is free when the one chosen is taken', async () => {
+    const ask = vi.fn().mockResolvedValueOnce('3080').mockResolvedValueOnce('3091');
+    const { chooseFreePort } = await import('./validators.js');
+
+    await expect(chooseFreePort({ port: '3080', ask, isAvailable })).resolves.toBe('3091');
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask).toHaveBeenNthCalledWith(1, '3080');
+    expect(ask).toHaveBeenNthCalledWith(2, '3080');
+  });
+
+  it('writes an answer with spaces around it as a plain port number', async () => {
+    const ask = vi.fn().mockResolvedValueOnce(' 3090 ');
+    const { chooseFreePort } = await import('./validators.js');
+
+    await expect(chooseFreePort({ port: '3080', ask, isAvailable })).resolves.toBe('3090');
+  });
+
+  it('leaves the port already in .env alone, since a running Nerve holds it', async () => {
+    const ask = vi.fn();
+    const { chooseFreePort } = await import('./validators.js');
+
+    await expect(chooseFreePort({ port: '3080', existingPort: '3080', ask, isAvailable })).resolves.toBe('3080');
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('sees a port something listens on as taken, by default', async () => {
+    const net = await import('node:net');
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const busy = (server.address() as import('node:net').AddressInfo).port;
+    const { isPortAvailable } = await import('./validators.js');
+    try {
+      await expect(isPortAvailable(busy)).resolves.toBe(false);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});

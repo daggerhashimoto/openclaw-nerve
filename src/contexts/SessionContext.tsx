@@ -208,6 +208,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [agentLogEntries, setAgentLogEntries] = useState<AgentLogEntry[]>([]);
   const [eventLog] = useState(() => new EventLogStore());
   const [agentStatus, setAgentStatus] = useState<Record<string, GranularAgentState>>({});
+  const agentStatusRef = useRef(agentStatus);
   const [streamedTokens, setStreamedTokens] = useState<Record<string, number>>({});
   // Per session, from its chat frames: the reply's length so far, and the characters not yet reported.
   const streamedTextRef = useRef<Record<string, { chars: number; pending: number; reportedAt: number }>>({});
@@ -267,6 +268,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     return result;
   }, [unreadSessionKeys]);
+
+  useEffect(() => {
+    agentStatusRef.current = agentStatus;
+  }, [agentStatus]);
 
   useEffect(() => {
     unreadSessionKeysRef.current = unreadSessionKeys;
@@ -613,9 +618,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!sessionKey) return;
     // A frame outranks the snapshot a status was seeded from.
     seededKeysRef.current.delete(sessionKey);
-    // What a run streamed counts for that run only: a run start or the end of the work starts it over.
-    if (runStart || !isGranularLive(state)) {
-      delete streamedTextRef.current[sessionKey];
+    // What a run streamed counts for that run only: a run start or the end of the work starts the count
+    // of its text over. The estimate itself outlives a run's end: it stands in for the total the gateway
+    // has not reported yet, so it goes when a list read lands (refreshSessions), not before.
+    if (runStart || !isGranularLive(state)) delete streamedTextRef.current[sessionKey];
+    if (runStart) {
       setStreamedTokens(prev => {
         if (!(sessionKey in prev)) return prev;
         const next = { ...prev };
@@ -857,7 +864,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (startedBy <= refreshId) removedAgentsBefore.delete(agentId);
       }
       const nextCurrentSession = pickDefaultSessionKey(newSessions, currentSessionRef.current);
-      
+
+      // This answer carries the totals an estimate stood in for, so a session that is not writing drops
+      // its estimate (after a reconnect too, where no last frame came). One still writing keeps it.
+      setStreamedTokens(prev => {
+        let next = prev;
+        for (const key of Object.keys(prev)) {
+          const row = newSessions.find((session) => getSessionKey(session) === key);
+          if (row && isSessionLive(row, undefined, agentStatusRef.current)) continue;
+          if (next === prev) next = { ...prev };
+          delete next[key];
+        }
+        return next;
+      });
+
       // Smart diffing: preserve object references for unchanged sessions.
       // This prevents unnecessary re-renders in child components.
       setSessions(prev => {

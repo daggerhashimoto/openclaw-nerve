@@ -2353,14 +2353,148 @@ describe('SessionContext', () => {
     emit({ state: 'delta', message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(360 + 80 + 120) }] } });
     expect(streamed()).toBe('140|-');
 
-    // The turn ends: the estimate goes with the run, and the next run counts from nothing
+    // The turn ends: the estimate stays until a list read lands, and the next run counts from nothing
     emit({ state: 'final' });
-    expect(streamed()).toBe('0|-');
+    expect(streamed()).toBe('140|-');
     emit({ state: 'started', runId: 'run-2' });
+    expect(streamed()).toBe('0|-');
     write(4);
     expect(streamed()).toBe('0|-');
     write(1);
     expect(streamed()).toBe('50|-');
+  });
+
+  describe('the streamed estimate and the list reads that bring the real total', () => {
+    const MAIN = 'agent:main:main';
+    const DESIGNER = 'agent:designer:main';
+
+    // Per session, what its row would show: the gateway's total plus the estimate. Every render is kept,
+    // so a dip between two reads cannot pass unseen.
+    function RowCounts({ keys, shown }: { keys: string[]; shown: Record<string, number[]> }) {
+      const { streamedTokens, sessions } = useSessionContext();
+      const counts = keys.map((key) => {
+        const total = sessions.find((session) => getSessionKey(session) === key)?.totalTokens ?? 0;
+        const count = total + (streamedTokens[key] ?? 0);
+        (shown[key] ??= []).push(count);
+        return `${streamedTokens[key] ?? 0}|${total}`;
+      });
+      return <div data-testid="rows">{counts.join(' ')}</div>;
+    }
+    const rows = () => screen.getByTestId('rows').textContent;
+    const emit = (key: string, payload: Record<string, unknown>) => {
+      act(() => {
+        subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: key, runId: `run-${key}`, ...payload } });
+      });
+    };
+    // A first frame, then a long one past the half second: the whole text is counted and reported.
+    const write = (key: string, tokens: number) => {
+      emit(key, { state: 'delta', deltaText: 'x'.repeat(40) });
+      vi.setSystemTime(Date.now() + 600);
+      emit(key, { state: 'delta', deltaText: 'x'.repeat(tokens * 4 - 40) });
+    };
+    const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    it('keeps the estimate on the row through a turn end until the list read that brings the new total lands', async () => {
+      let total = 12_000;
+      let listFails = false;
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method !== 'sessions.list') return {};
+        if (listFails && params?.limit === 1000) throw new Error('gateway busy');
+        return { sessions: [{ sessionKey: MAIN, totalTokens: total }] };
+      });
+      const shown: Record<string, number[]> = {};
+      render(<SessionProvider><RowCounts keys={[MAIN]} shown={shown} /></SessionProvider>);
+      await waitFor(() => expect(rows()).toBe('0|12000'));
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+
+      emit(MAIN, { state: 'started' });
+      write(MAIN, 6_000);
+      expect(rows()).toBe('6000|12000');
+
+      // The turn ends and the gateway moves on, but the read that brings the new total fails
+      total = 18_000;
+      listFails = true;
+      const shownBefore = shown[MAIN].length;
+      emit(MAIN, { state: 'final' });
+      expect(rows()).toBe('6000|12000');
+      await settle(300);
+      expect(rows()).toBe('6000|12000');
+
+      // The next read that succeeds brings the total, and the estimate goes with it
+      listFails = false;
+      await settle(1_500);
+      expect(rows()).toBe('0|18000');
+      expect(Math.min(...shown[MAIN].slice(shownBefore))).toBe(18_000);
+    });
+
+    it('clears the estimate when the turn-end read lands, and a run that started meanwhile keeps its own', async () => {
+      let total = 12_000;
+      rpcMock.mockImplementation(async (method: string) => (
+        method === 'sessions.list' ? { sessions: [{ sessionKey: MAIN, totalTokens: total }] } : {}
+      ));
+      const shown: Record<string, number[]> = {};
+      render(<SessionProvider><RowCounts keys={[MAIN]} shown={shown} /></SessionProvider>);
+      await waitFor(() => expect(rows()).toBe('0|12000'));
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+
+      emit(MAIN, { state: 'started' });
+      write(MAIN, 6_000);
+      total = 18_000;
+      const shownBefore = shown[MAIN].length;
+      emit(MAIN, { state: 'final' });
+      expect(rows()).toBe('6000|12000');
+      await settle(300);
+      expect(rows()).toBe('0|18000');
+      expect(Math.min(...shown[MAIN].slice(shownBefore))).toBe(18_000);
+
+      // The next run's estimate is its own: the 1.5 second read after the last turn's end leaves it alone
+      emit(MAIN, { state: 'started', runId: 'run-2' });
+      write(MAIN, 100);
+      await settle(1_500);
+      expect(rows()).toBe('100|18000');
+    });
+
+    it('clears the estimate of a session that stopped across a reconnect, and keeps one that still writes', async () => {
+      let reconnected = false;
+      rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+        if (method !== 'sessions.list' || params?.limit !== 1000) return method === 'sessions.list' ? { sessions: [] } : {};
+        return reconnected
+          // While we were away the main run ended and the designer's went on
+          ? { sessions: [{ sessionKey: MAIN, totalTokens: 9_000, status: 'done' }, { sessionKey: DESIGNER, totalTokens: 3_000, status: 'running' }] }
+          : { sessions: [{ sessionKey: MAIN, totalTokens: 5_000 }, { sessionKey: DESIGNER, totalTokens: 3_000 }] };
+      });
+      const shown: Record<string, number[]> = {};
+      // A new element each time, so React does not skip the render the mocked gateway context needs
+      const tree = () => <SessionProvider><RowCounts keys={[MAIN, DESIGNER]} shown={shown} /></SessionProvider>;
+      const view = render(tree());
+      await waitFor(() => expect(rows()).toBe('0|5000 0|3000'));
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+
+      emit(MAIN, { state: 'started' });
+      write(MAIN, 4_000);
+      emit(DESIGNER, { state: 'started' });
+      write(DESIGNER, 1_000);
+      expect(rows()).toBe('4000|5000 1000|3000');
+
+      // The connection drops before either run's last frame: nothing changes while we are away
+      connectionStateValue = 'reconnecting';
+      await act(async () => { view.rerender(tree()); });
+      expect(rows()).toBe('4000|5000 1000|3000');
+
+      // Back online, the list read clears the one that is not writing and leaves the one that is
+      reconnected = true;
+      connectionStateValue = 'connected';
+      await act(async () => { view.rerender(tree()); });
+      expect(rows()).toBe('0|9000 1000|3000');
+
+      // The designer's text so far is not counted again: a snapshot of 200 more characters adds 50 tokens
+      vi.setSystemTime(Date.now() + 600);
+      emit(DESIGNER, { state: 'delta', replace: true, deltaText: 'x'.repeat(1_000 * 4 + 200) });
+      expect(rows()).toBe('0|9000 1050|3000');
+    });
   });
 
   it('drops the granular statuses held across a reconnect so the refreshed snapshot decides', async () => {

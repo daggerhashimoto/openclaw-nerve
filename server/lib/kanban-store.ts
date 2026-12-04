@@ -177,6 +177,13 @@ export interface KanbanProposal {
   resultTaskId?: string;
 }
 
+export interface CreateProposalInput {
+  type: 'create' | 'update';
+  payload: Record<string, unknown>;
+  sourceSessionKey?: string;
+  proposedBy: TaskActor;
+}
+
 export class ProposalNotFoundError extends Error {
   constructor(id: string) {
     super(`Proposal not found: ${id}`);
@@ -1215,12 +1222,18 @@ export class KanbanStore {
 
   // ── Proposals ─────────────────────────────────────────────────────
 
-  async createProposal(input: {
-    type: 'create' | 'update';
-    payload: Record<string, unknown>;
-    sourceSessionKey?: string;
-    proposedBy: TaskActor;
-  }): Promise<KanbanProposal> {
+  async createProposal(input: CreateProposalInput): Promise<KanbanProposal> {
+    return (await this.createProposalWithTask(input)).proposal;
+  }
+
+  /**
+   * Like `createProposal`, and for a proposal the board applies at once (auto policy) it also
+   * returns the changed `task`. For an update, `previous` is that task as it was before, taken
+   * inside the same locked section, so the route can tell that a run just ended.
+   */
+  async createProposalWithTask(
+    input: CreateProposalInput,
+  ): Promise<{ proposal: KanbanProposal; task?: KanbanTask; previous?: KanbanTask }> {
     return this.withStore(async () => {
       const data = await this.readRaw();
       const now = Date.now();
@@ -1242,16 +1255,20 @@ export class KanbanStore {
         version: 1,
       };
 
+      let task: KanbanTask | undefined;
+      let previous: KanbanTask | undefined;
+
       // In auto mode, immediately execute the proposal
       if (data.config.proposalPolicy === 'auto') {
         if (input.type === 'create') {
-          const task = await this._createTaskUnlocked(data, payload, input.proposedBy);
+          task = await this._createTaskUnlocked(data, payload, input.proposedBy);
           proposal.status = 'approved';
           proposal.resolvedAt = now;
           proposal.resolvedBy = input.proposedBy;
           proposal.resultTaskId = task.id;
         } else {
-          await this._applyUpdateUnlocked(data, payload);
+          previous = data.tasks.find((t) => t.id === payload.id);
+          task = await this._applyUpdateUnlocked(data, payload);
           proposal.status = 'approved';
           proposal.resolvedAt = now;
           proposal.resolvedBy = input.proposedBy;
@@ -1262,7 +1279,7 @@ export class KanbanStore {
       data.proposals.push(proposal);
       await this.writeRaw(data);
       await this.audit({ ts: now, action: 'proposal_create', detail: `type=${input.type}` });
-      return proposal;
+      return { proposal, task, previous };
     });
   }
 

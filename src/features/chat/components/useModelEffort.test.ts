@@ -1025,6 +1025,38 @@ describe('useModelEffort', () => {
       expect(result.current.selectedModel).toBe('primary');
     });
 
+    it('does not roll back the header of a room opened before a failed pick answers', async () => {
+      stubRuntime({ [MAIN]: GLM.id, [OTHER]: QWEN.id });
+      let failPatch: () => void = () => {};
+      const rpc = vi.fn(() => new Promise((_resolve, reject) => { failPatch = () => reject(new Error('gateway down')); }));
+      const rooms = useRooms([{ key: MAIN, model: GLM.id }, { key: OTHER, model: QWEN.id }], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+        expect(result.current.modelOptions.map((option) => option.value)).toContain(QWEN.id);
+      });
+
+      let pick: Promise<void> = Promise.resolve();
+      await act(async () => {
+        pick = result.current.handleModelChange(QWEN.id);
+      });
+
+      rooms.currentSession = OTHER;
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe(QWEN.id);
+      });
+
+      // Every attempt fails (the HTTP fallback is not stubbed), after the room changed.
+      await act(async () => {
+        failPatch();
+        await pick;
+      });
+      expect(result.current.selectedModel).toBe(QWEN.id);
+    });
+
     it('still lets the confirmation poll set the model of the room the pick was made in', async () => {
       const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
       const rpc = vi.fn().mockResolvedValue({ ok: true });

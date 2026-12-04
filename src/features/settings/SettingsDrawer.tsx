@@ -5,6 +5,7 @@ import { AudioSettings } from './AudioSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { InstallAppRow } from '@/pwa/InstallAppRow';
 import { NotificationsSettings } from '@/push/NotificationsRow';
+import { HostTab } from '@/features/system/HostTab';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
@@ -12,7 +13,7 @@ import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 interface SettingsDrawerProps {
   open: boolean;
   onClose: () => void;
-  /** Open on a given spot: the Host section of Connection, from the status bar readout. The id lets a second request scroll again. */
+  /** Open on a given tab: Host, from the status bar readout. Each new id moves the tab once. */
   focus?: { id: number; section: 'host' } | null;
   // Connection settings
   gatewayUrl: string;
@@ -49,7 +50,7 @@ interface SettingsDrawerProps {
   gatewayRestarting?: boolean;
 }
 
-type SettingsCategory = 'advanced' | 'audio' | 'appearance' | 'app';
+type SettingsCategory = 'advanced' | 'audio' | 'appearance' | 'app' | 'host';
 type LegacySettingsCategory = SettingsCategory | 'audio-input' | 'voice-output';
 
 const SETTINGS_CATEGORY_KEY = 'nerve:settings-category';
@@ -58,7 +59,7 @@ function normalizeSavedCategory(value: string | null): SettingsCategory | null {
   const raw = value as LegacySettingsCategory | null;
   if (!raw) return null;
   if (raw === 'audio-input' || raw === 'voice-output') return 'audio';
-  if (raw === 'advanced' || raw === 'audio' || raw === 'appearance' || raw === 'app') return raw;
+  if (raw === 'advanced' || raw === 'audio' || raw === 'appearance' || raw === 'app' || raw === 'host') return raw;
   return null;
 }
 
@@ -67,10 +68,11 @@ const SETTINGS_CATEGORIES = [
   { key: 'audio', label: 'Audio' },
   { key: 'appearance', label: 'Appearance' },
   { key: 'app', label: 'App' },
+  { key: 'host', label: 'Host' },
 ] as const satisfies ReadonlyArray<{ key: SettingsCategory; label: string }>;
 
 /**
- * Slide-in drawer containing connection, audio, and appearance settings.
+ * Slide-in drawer containing connection, audio, appearance and app settings, and the Host readout.
  * A floating Panel plate on the right with the edge light along its inner edge; the
  * header is a nameplate row, the categories are the same underline tabs as the
  * workspace column, and the content is a list of rows separated by hairlines.
@@ -114,7 +116,7 @@ export function SettingsDrawer({
   useBackHandler(open, onClose);
   const isConnected = connectionState === 'connected' || connectionState === 'reconnecting';
   // The App tab always carries the notifications row (it explains why push is
-  // unavailable when it is), so it is never empty.
+  // unavailable when it is), so it is never empty. App and Host need no gateway: Nerve's own server answers them.
   const categories = SETTINGS_CATEGORIES;
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(() => {
     try {
@@ -126,21 +128,17 @@ export function SettingsDrawer({
   const activeCategoryAvailable = categories.some((category) => category.key === activeCategory);
   const currentCategory: SettingsCategory = !activeCategoryAvailable
     ? 'advanced'
-    : isConnected || activeCategory === 'app'
+    : isConnected || activeCategory === 'app' || activeCategory === 'host'
       ? activeCategory
       : 'advanced';
 
-  // The status bar readout opens Settings on Connection, where the Host section is. Each new request moves
-  // the tab once, so picking another tab afterwards still works.
+  // The status bar readout opens Settings on the Host tab. Each new request moves the tab once,
+  // so picking another tab afterwards still works.
   const [seenFocus, setSeenFocus] = useState<typeof focus>(null);
-  // The Host section scrolls into view for the request that opened it only, not each time Connection shows again.
-  const [hostScrollId, setHostScrollId] = useState<number | undefined>(undefined);
   if (open && focus && focus !== seenFocus) {
     setSeenFocus(focus);
-    setHostScrollId(focus.id);
-    setActiveCategory('advanced');
+    setActiveCategory('host');
   }
-  if (!open && hostScrollId !== undefined) setHostScrollId(undefined);
 
   // Persist the user's preferred category once connected.
   useEffect(() => {
@@ -233,17 +231,14 @@ export function SettingsDrawer({
         >
           {categories.map((category) => {
             const isActive = currentCategory === category.key;
-            const disabled = !isConnected && category.key !== 'advanced' && category.key !== 'app';
+            const disabled = !isConnected && category.key !== 'advanced' && category.key !== 'app' && category.key !== 'host';
             return (
               <button
                 key={category.key}
                 role="tab"
                 aria-selected={isActive}
                 disabled={disabled}
-                onClick={() => {
-                  setActiveCategory(category.key);
-                  setHostScrollId(undefined);
-                }}
+                onClick={() => setActiveCategory(category.key)}
                 data-active={isActive}
                 className={`-mb-px flex min-h-11 items-center border-b-2 px-3 text-[0.867rem] transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:min-h-[var(--row-unit)] ${
                   isActive
@@ -293,6 +288,8 @@ export function SettingsDrawer({
             </>
           )}
 
+          {currentCategory === 'host' && <HostTab />}
+
           {currentCategory === 'advanced' && (
             <ConnectionSettings
               url={gatewayUrl}
@@ -303,7 +300,6 @@ export function SettingsDrawer({
               connectionState={connectionState}
               onGatewayRestart={onGatewayRestart}
               gatewayRestarting={gatewayRestarting}
-              hostScrollRequest={hostScrollId}
             />
           )}
         </div>

@@ -39,7 +39,7 @@ interface StatusBarProps {
   currentSessionKey?: string;
   /** Show the host's CPU, memory and disk (the Appearance toggle). Nothing is requested while this is off. */
   showResources?: boolean;
-  /** Opens Settings at the Host section; the readout is a button for it. */
+  /** Opens Settings on the Host tab; the readout is a button for it. */
   onOpenResources?: () => void;
 }
 

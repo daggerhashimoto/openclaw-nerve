@@ -454,7 +454,7 @@ export default function App({ onLogout }: AppProps) {
 
   // UI state
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Set while Settings was opened to land on the Host section (the status bar readout); the id lets a second click scroll again.
+  // Set while Settings was opened on the Host tab (the status bar readout); each click sends a new id.
   const [settingsFocus, setSettingsFocus] = useState<{ id: number; section: 'host' } | null>(null);
   const [booted, setBooted] = useState(false);
   const [logGlow, setLogGlow] = useState(false);

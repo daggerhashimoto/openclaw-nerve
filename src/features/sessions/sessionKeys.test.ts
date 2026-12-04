@@ -114,6 +114,23 @@ describe('sessionKeys', () => {
     expect(getAgentRegistrationName('Reviewer', 'agent:reviewer-2:main')).toBe('Reviewer 2');
   });
 
+  it('names a new agent the way OpenClaw does: keeps underscores, turns other characters into hyphens', () => {
+    expect(buildAgentRootSessionKey('code_reviewer', [])).toBe('agent:code_reviewer:main');
+    expect(buildAgentRootSessionKey('Code_Reviewer', [])).toBe('agent:code_reviewer:main');
+    expect(buildAgentRootSessionKey('Code Reviewer', [])).toBe('agent:code-reviewer:main');
+    expect(buildAgentRootSessionKey('  Ops / QA!  ', [])).toBe('agent:ops-qa:main');
+    expect(buildAgentRootSessionKey('!!!', [])).toBe('agent:agent:main');
+    expect(buildAgentRootSessionKey('a'.repeat(80), [])).toBe(`agent:${'a'.repeat(64)}:main`);
+  });
+
+  it('numbers a second agent with an underscore name and registers it under a name that gives that id', () => {
+    const existing = ['agent:code_reviewer:main'];
+    const key = buildAgentRootSessionKey('code_reviewer', existing);
+    expect(key).toBe('agent:code_reviewer-2:main');
+    expect(getAgentRegistrationName('code_reviewer', 'agent:code_reviewer:main')).toBe('code_reviewer');
+    expect(getAgentRegistrationName('code_reviewer', key)).toBe('code_reviewer 2');
+  });
+
   it('picks top-level agent roots and prefers main', () => {
     const sessions = [
       session('agent:reviewer:main', { label: 'Reviewer' }),

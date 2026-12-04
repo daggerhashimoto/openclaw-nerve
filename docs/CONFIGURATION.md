@@ -484,17 +484,18 @@ The Settings drawer has four sections: **Connection**, **Audio**, **Appearance**
 | UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |
 | Font size, editor font size | Appearance | Browser |
 | Show events, activity log, hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
-| Show system resources in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host section) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
+| Show system resources in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host tab) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
 | Install app (where the browser offers it) | App | Browser |
 | Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |
 
 Pinned sessions are also stored per browser.
 
-### Host section
+### Host tab
 
-The end of **Connection** shows the machine Nerve runs on, not the browser's: CPU (total, per core, load average, iowait and steal where the platform has them), memory (used, available, buffers and cache, swap, RAM-backed mounts such as `/tmp`, and out-of-memory kills since boot on Linux), disks (each local filesystem with inodes, plus read and write rates; network mounts such as NFS, SMB and sshfs are left out, because reading one whose server has stopped answering would hold up Nerve), network rates per interface, Nerve's own process and the OpenClaw gateway with the busiest and largest processes (names and PIDs only), and the host's name, OS, kernel, uptime and temperatures. About 15 minutes of history draw as sparklines.
+The **Host** tab shows the machine Nerve runs on, not the browser's. It opens with the host's name, OS and uptime, then four vitals: CPU, memory, the main disk (the root, or the Data volume on a Mac) and network traffic in, each with its figure, about 15 minutes of history as a line (a meter for the disk) and one fact. The vitals are also tabs: picking one shows its detail underneath. A vital's state counts what is inside it: another mount or inodes for the disk, swap and RAM-backed mounts for memory, temperatures for CPU. A reading worse than the vital's own figure takes the cell's fact line in its colour (`/boot 96% critical`), and the tab opens on the vital in the worst state, so a full disk is what you see first. The detail covers CPU (total, per core, load average, iowait and steal where the platform has them), memory (used, available, buffers and cache, swap, RAM-backed mounts such as `/tmp`, and out-of-memory kills since boot on Linux), disks (each local filesystem with inodes, plus read and write rates; network mounts such as NFS, SMB and sshfs are left out, because reading one whose server has stopped answering would hold up Nerve), network rates per interface, Nerve's own process and the OpenClaw gateway with the busiest processes under CPU and the largest under memory (names and PIDs only), and temperatures under CPU. The kernel and Node versions close the tab.
 
-- It reads only while Settings is open on Connection and the browser tab is visible, and it keeps still under performance mode and reduced motion. With the status bar toggle off and Settings closed, nothing is requested.
+- It reads only while Settings is open on Host and the browser tab is visible, and it keeps still under performance mode and reduced motion. With the status bar toggle off and Settings not on Host, nothing is requested.
+- Nerve's own server answers it, so the tab stays open while the gateway is down.
 - Colour only: a figure turns the operator colour at 85% or more and red at 95% or more, with the state in words ("high", "critical") beside it. Nothing alerts, notifies or raises an Attention item.
 - The numbers are for the signed-in operator. No agent can read them (see [`GET /api/system/resources`](./API.md#system-resources)).
 - A field the platform cannot provide is hidden. A VPS has no temperatures; a Mac has no iowait, steal or out-of-memory count, and its swap shows as a size without a percentage because macOS grows swap on demand.

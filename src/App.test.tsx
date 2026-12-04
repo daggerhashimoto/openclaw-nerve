@@ -1482,7 +1482,7 @@ describe('App kanban visibility gating', () => {
     expect(screen.queryByRole('button', { name: 'Host readout' })).not.toBeInTheDocument();
   });
 
-  it('opens Settings at the Host section from the status bar readout, and plain Settings stays plain', async () => {
+  it('opens Settings on the Host tab from the status bar readout, and plain Settings stays plain', async () => {
     settingsContext.showSystemResources = true;
 
     render(<App />);
@@ -1492,7 +1492,7 @@ describe('App kanban visibility gating', () => {
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
     expect(screen.getByTestId('settings-focus')).toHaveTextContent('host:1');
 
-    // Another click asks again, so the drawer scrolls again.
+    // Another click asks again, so the drawer moves back to Host after the operator left it.
     fireEvent.click(screen.getByRole('button', { name: 'Host readout' }));
     expect(screen.getByTestId('settings-focus')).toHaveTextContent('host:2');
 

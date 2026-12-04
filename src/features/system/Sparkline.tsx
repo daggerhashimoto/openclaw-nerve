@@ -15,7 +15,8 @@ interface SparklineProps {
   windowMs: number;
   gapMs: number;
   label: string;
-  className?: string;
+  /** Height as a class; the line keeps a 1px stroke at any size. */
+  heightClass?: string;
 }
 
 const WIDTH = 100;
@@ -23,9 +24,9 @@ const HEIGHT = 20;
 /** Never stretch less than this much history across the box, so one new point is not a full-width line. */
 const MIN_SPAN_MS = 30_000;
 
-export function Sparkline({ series, max, windowMs, gapMs, label, className = '' }: SparklineProps) {
+export function Sparkline({ series, max, windowMs, gapMs, label, heightClass = 'h-5' }: SparklineProps) {
   const all = series.flatMap((s) => s.points).filter((p) => p.v !== null);
-  if (all.length < 2) return <span className={`block h-5 ${className}`} aria-hidden="true" />;
+  if (all.length < 2) return <span className={`block ${heightClass}`} aria-hidden="true" />;
   const end = Math.max(...all.map((p) => p.t));
   const first = Math.min(...all.map((p) => p.t));
   const start = Math.max(end - windowMs, Math.min(first, end - MIN_SPAN_MS));
@@ -36,7 +37,7 @@ export function Sparkline({ series, max, windowMs, gapMs, label, className = '' 
       preserveAspectRatio="none"
       role="img"
       aria-label={label}
-      className={`block h-5 w-full overflow-visible ${className}`}
+      className={`block w-full overflow-visible ${heightClass}`}
     >
       <line x1="0" y1={HEIGHT - 0.5} x2={WIDTH} y2={HEIGHT - 0.5} className="stroke-border" strokeWidth="1" vectorEffect="non-scaling-stroke" />
       {series.map((s, i) => (

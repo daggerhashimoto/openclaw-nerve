@@ -16,4 +16,18 @@ describe('FileContentView', () => {
     }
     expect(codes[4].querySelector('.hljs-comment')).toBeNull();
   });
+
+  it('shows entity text in a file literally', () => {
+    const { container } = render(
+      <FileContentView content={'const s = "&lt;div&gt;";\nplain &amp; text'} filePath="src/s.ts" />,
+    );
+    const codes = container.querySelectorAll('.file-content-line code');
+    expect(codes[0].textContent).toBe('const s = "&lt;div&gt;";');
+    expect(codes[1].textContent).toBe('plain &amp; text');
+  });
+
+  it('shows entity text literally in a file with no known language', () => {
+    const { container } = render(<FileContentView content={'a &lt; b & c'} filePath="notes.unknownext" />);
+    expect(container.querySelector('.file-content-line code')?.textContent).toBe('a &lt; b & c');
+  });
 });

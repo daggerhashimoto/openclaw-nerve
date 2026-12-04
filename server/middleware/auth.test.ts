@@ -8,6 +8,7 @@ vi.mock('../lib/config.js', () => {
     config: {
       auth: false,
       sessionSecret: 'test-secret-123',
+      sessionTtlMs: 10_000,
     },
     SESSION_COOKIE_NAME: 'nerve_session_3080',
   };
@@ -16,15 +17,17 @@ vi.mock('../lib/config.js', () => {
 vi.mock('../lib/session.js', () => {
   return {
     verifySession: vi.fn(),
+    createSession: vi.fn(() => 'renewed-token'),
   };
 });
 
 import { authMiddleware } from './auth.js';
 import { config } from '../lib/config.js';
-import { verifySession } from '../lib/session.js';
+import { createSession, verifySession } from '../lib/session.js';
 
-const mockedConfig = config as { auth: boolean; sessionSecret: string };
+const mockedConfig = config as { auth: boolean; sessionSecret: string; sessionTtlMs: number };
 const mockedVerifySession = verifySession as ReturnType<typeof vi.fn>;
+const mockedCreateSession = createSession as ReturnType<typeof vi.fn>;
 
 function createTestApp(): Hono {
   const app = new Hono();
@@ -44,6 +47,7 @@ describe('authMiddleware', () => {
   beforeEach(() => {
     mockedConfig.auth = false;
     mockedVerifySession.mockReset();
+    mockedCreateSession.mockClear();
   });
 
   describe('when auth is disabled', () => {
@@ -152,6 +156,52 @@ describe('authMiddleware', () => {
         headers: { Cookie: 'nerve_session_3080=my-session-token' },
       });
       expect(mockedVerifySession).toHaveBeenCalledWith('my-session-token', 'test-secret-123');
+    });
+
+    describe('sliding the session', () => {
+      const request = (app: Hono, url = '/api/test') =>
+        app.request(url, { headers: { Cookie: 'nerve_session_3080=valid-token' } });
+
+      it('hands out a fresh cookie once more than half the lifetime has passed', async () => {
+        // The session is 6 s old and lives 10 s.
+        mockedVerifySession.mockReturnValue({ exp: Date.now() + 4_000, iat: Date.now() - 6_000 });
+        const res = await request(createTestApp());
+
+        expect(res.status).toBe(200);
+        expect(mockedCreateSession).toHaveBeenCalledWith('test-secret-123', 10_000);
+        const cookie = res.headers.get('set-cookie') ?? '';
+        expect(cookie).toContain('nerve_session_3080=renewed-token');
+        expect(cookie).toContain('Max-Age=10');
+        expect(cookie).toContain('HttpOnly');
+        expect(cookie).toContain('SameSite=Strict');
+        expect(cookie).toContain('Path=/');
+        expect(cookie).not.toContain('Secure');
+      });
+
+      it('marks the fresh cookie Secure when the request came over HTTPS', async () => {
+        mockedVerifySession.mockReturnValue({ exp: Date.now() + 4_000, iat: Date.now() - 6_000 });
+        const res = await request(createTestApp(), 'https://nerve.test/api/test');
+
+        expect(res.headers.get('set-cookie')).toContain('Secure');
+      });
+
+      it('leaves a session in its first half alone', async () => {
+        mockedVerifySession.mockReturnValue({ exp: Date.now() + 8_000, iat: Date.now() - 2_000 });
+        const res = await request(createTestApp());
+
+        expect(res.status).toBe(200);
+        expect(mockedCreateSession).not.toHaveBeenCalled();
+        expect(res.headers.get('set-cookie')).toBeNull();
+      });
+
+      it('does not hand a cookie to a request that is refused', async () => {
+        mockedVerifySession.mockReturnValue(null);
+        const res = await request(createTestApp());
+
+        expect(res.status).toBe(401);
+        expect(mockedCreateSession).not.toHaveBeenCalled();
+        expect(res.headers.get('set-cookie')).toBeNull();
+      });
     });
   });
 });

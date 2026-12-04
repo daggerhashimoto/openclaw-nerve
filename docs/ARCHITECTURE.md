@@ -110,7 +110,7 @@ Each feature keeps its components, hooks, types and pure logic together. Many ex
 | Directory | What lives there |
 |-----------|------------------|
 | `activity/` | `AgentLog` (one line per thing the fleet did) and `EventLog` (raw gateway events) |
-| `auth/` | `AuthGate`, `LoginPage`, `useAuth` (reads `/api/auth/status` once, exposes `login`/`logout`) |
+| `auth/` | `AuthGate`, `LoginPage`, `useAuth` (reads `/api/auth/status` at load, exposes `login`/`logout`, and `showLoginIfSessionEnded`, which asks again and switches to the login page when the session is gone) |
 | `beads/` | Bead viewer tabs: `links.ts` parses bead links in markdown, `useBeadDetail` fetches `/api/beads/:id`, `BeadViewerTab` renders the bead |
 | `charts/` | `extractCharts` parses `[chart:{...}]` markers; `InlineChart` routes them to lazy renderers (see below) |
 | `chat/` | `ChatPanel`, `InputBar` (attachments, voice, slash commands, history), `MessageBubble`, `ToolCallBlock` with lazy `DiffView` and `FileContentView`, `SearchBar` + `useMessageSearch`, `ImageLightbox`, `LiveHorizon`. `operations/` holds pure logic with no React: `loadHistory`, `sendMessage`, `streamEventHandler` (classifies gateway frames, including protocol v4 `status` and `deltaText`), `historyPaging` (the room's transcript as raw entries read in pages, united with every read), `mergeRecoveredTail` (`keepUnsentMessages`, which keeps unsent prompts on top of the transcript), `realtimeState`, `heartbeatRuns`. `components/` holds the chat header, streaming message, tool rows and processing indicators, plus `useModelEffort` (model and effort pickers) |
@@ -159,7 +159,7 @@ The workspace scope follows the owning top-level agent:
 
 | Hook | Purpose |
 |------|---------|
-| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter, and `retryNow`, which reconnects at once instead (it runs when the browser comes back online, when the page becomes visible and after a successful gateway restart, and does nothing unless the socket is reconnecting); a first connect that closes without completing sets the close reason, or `Gateway unreachable at <url>`, as the connect error |
+| `useWebSocket` | Gateway WebSocket: connect handshake (protocol v4, keeping the `policy.attachments` limits of each connect reply), RPC with timeouts, event dispatch, reconnect with exponential backoff and jitter (from the second failed reconnect on, each failure also calls `showLoginIfSessionEnded`, since a refused upgrade shows the browser no 401, so a signed-out or expired session would otherwise retry forever), and `retryNow`, which reconnects at once instead (it runs when the browser comes back online, when the page becomes visible and after a successful gateway restart, and does nothing unless the socket is reconnecting); a first connect that closes without completing sets the close reason, or `Gateway unreachable at <url>`, as the connect error |
 | `useConnectionManager` | Auto-connect (the connect form stays closed, with the boot mark showing, until the connect fails or there is nothing to connect to by itself; the connect is then retried on the reconnect backoff while the form is up, until the operator connects, edits the form or leaves), official gateway URL resolution from `/api/connect-defaults`, `serverSideAuth` gating, saved credentials; Reconnect in Settings also runs while the socket is reconnecting, to apply a new URL or token |
 | `useChatMessages`, `useChatStreaming`, `useChatRecovery`, `useChatTTS` | The four parts of `ChatContext` |
 | `useDashboardData` | Memories and token usage over REST, refreshed by SSE events |
@@ -189,7 +189,7 @@ In order, from `server/app.ts`:
 | CORS | `hono/cors` + `lib/origin-utils.ts` | Allows loopback origins and `ALLOWED_ORIGINS`. Credentials on. Methods GET, POST, PUT, PATCH, DELETE, OPTIONS |
 | Security headers | `middleware/security-headers.ts` | CSP (a route's own policy is kept, as for raw SVG), `X-Frame-Options: SAMEORIGIN`, `nosniff`, referrer policy, HSTS when `NODE_ENV=production`, default `Cache-Control: no-store` |
 | Body limit | `hono/body-limit` | `/api/*` only, `config.limits.maxBodyBytes`, `413` when exceeded |
-| Auth | `middleware/auth.ts` | With `NERVE_AUTH=true`, requires a valid session cookie on `/api/*`, except the auth endpoints, `/api/version` and `/health`. Static files pass through; the login gate handles them |
+| Auth | `middleware/auth.ts` | With `NERVE_AUTH=true`, requires a valid session cookie on `/api/*`, except the auth endpoints, `/api/version` and `/health`, and hands out a fresh cookie once more than half the session lifetime has passed. Static files pass through; the login gate handles them |
 | Compression | `hono/compress` | Skipped for `/api/events` (SSE) and `/api/files/raw` |
 | Cache headers | `middleware/cache-headers.ts` | API and `/health`: `no-cache`. Hashed assets: immutable for a year. Other static files: `must-revalidate` |
 

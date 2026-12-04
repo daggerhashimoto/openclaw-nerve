@@ -9,9 +9,10 @@
 
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
-import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
+import { deleteCookie, getCookie } from 'hono/cookie';
 import { config, SESSION_COOKIE_NAME } from '../lib/config.js';
-import { createSession, verifySession, verifyPassword } from '../lib/session.js';
+import { verifySession, verifyPassword } from '../lib/session.js';
+import { setSessionCookie } from '../lib/session-cookie.js';
 import { rateLimitAuth } from '../middleware/rate-limit.js';
 
 const app = new Hono();
@@ -62,17 +63,8 @@ app.post('/api/auth/login', rateLimitAuth, async (c) => {
       return c.json({ error: 'Invalid password' }, 401);
     }
 
-    // Create signed session token
-    const token = createSession(config.sessionSecret, config.sessionTtlMs);
-
-    // Set HttpOnly, SameSite=Strict cookie
-    setCookie(c, SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: 'Strict',
-      secure: c.req.url.startsWith('https'),
-      path: '/',
-      maxAge: Math.floor(config.sessionTtlMs / 1000),
-    });
+    // Set the signed session cookie (HttpOnly, SameSite=Strict)
+    setSessionCookie(c);
 
     return c.json({ ok: true });
   } catch {

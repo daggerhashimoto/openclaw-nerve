@@ -3,6 +3,7 @@
  *
  * Checks `/api/auth/status` on mount and provides login/logout functions.
  * When auth is disabled server-side, immediately resolves to 'authenticated'.
+ * `showLoginIfSessionEnded` asks again while the app is open.
  */
 
 import { useState, useCallback, useSyncExternalStore } from 'react';
@@ -30,6 +31,22 @@ fetch('/api/auth/status')
     setAuthSnapshot(!data.authEnabled || data.authenticated ? 'authenticated' : 'login');
   })
   .catch(() => setAuthSnapshot('login'));
+
+/**
+ * Ask the server whether the session is still good and, when it says the session is gone
+ * (signed out in another tab, expired, secret changed), show the login page. A failed or
+ * unreadable answer says nothing about the session, so it changes nothing.
+ */
+export async function showLoginIfSessionEnded(): Promise<void> {
+  try {
+    const r = await fetch('/api/auth/status', { credentials: 'include' });
+    if (!r.ok) return;
+    const data = await r.json();
+    if (data?.authEnabled === true && data.authenticated === false) setAuthSnapshot('login');
+  } catch {
+    // Network trouble, or an answer that is not the status: leave things as they are.
+  }
+}
 
 /** Message for a 429 from the auth rate limiter, naming the wait when the server gave one. */
 function rateLimitMessage(retryAfter: string | null): string {

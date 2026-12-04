@@ -93,7 +93,9 @@ PORT=3090 npm start
 
 **Symptom:** You were signed in, then got the login page again.
 
-**Cause:** The session cookie expired (30 days by default, `NERVE_SESSION_TTL`), or `NERVE_SESSION_SECRET` changed. Without a secret in `.env`, the server generates a new one at every start, which signs everyone out.
+**Cause:** The session cookie expired (30 days by default, `NERVE_SESSION_TTL`; a session in use renews once half of that has passed, so it ends only when no signed-in API request reaches Nerve in its second half), you signed out in another tab, or `NERVE_SESSION_SECRET` changed. Without a secret in `.env`, the server generates a new one at every start, which signs everyone out.
+
+A tab that is open when this happens shows "Signal lost. Reconnecting." for a few seconds, then the login page: after the second failed reconnect it asks `/api/auth/status` whether the session is still good.
 
 **Fix:**
 

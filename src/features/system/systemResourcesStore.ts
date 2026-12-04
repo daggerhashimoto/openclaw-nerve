@@ -1,10 +1,10 @@
 /**
  * One shared poll of `GET /api/system/resources` for everything on screen that
- * shows the host: the Host section of Settings and the status bar readout. Each
+ * shows the host: the Host tab of Settings and the status bar readout. Each
  * asks for what it needs; the store makes a single request per round, at the
  * fastest pace any reader wants, and only for as long as a reader exists. It
  * pauses while the page is hidden and stops when the last reader leaves, so
- * with the toggle off and Settings closed nothing is requested.
+ * with the toggle off and Settings not on Host nothing is requested.
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
@@ -163,7 +163,7 @@ export function useSystemResources(detail: boolean, intervalMs: number): SystemR
   return useSyncExternalStore(subscribe, getState, getState);
 }
 
-/** Poll pace of the Host section and of the status bar readout, and the slower pace in performance mode. */
+/** Poll pace of the Host tab and of the status bar readout, and the slower pace in performance mode. */
 export const HOST_POLL_MS = 2000;
 export const READOUT_POLL_MS = 5000;
 export const PERFORMANCE_POLL_FACTOR = 2;

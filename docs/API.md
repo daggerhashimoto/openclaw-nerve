@@ -178,7 +178,7 @@ Returns server time, gateway process start time, timezone, agent name and the de
 
 ### `GET /api/system/resources`
 
-The host Nerve runs on: CPU, memory, disks, network, processes and temperatures, plus about 15 minutes of history for the Host section's sparklines. It serves the signed-in operator's browser (Settings > Connection > Host, and the optional status bar readout) and nothing else: it needs the session cookie when `NERVE_AUTH=true`, and a calls token for `/api/calls` does not open it. No agent tool reads it. Like every other route, it is open to any local caller when `NERVE_AUTH=false`.
+The host Nerve runs on: CPU, memory, disks, network, processes and temperatures, plus about 15 minutes of history for the Host tab's lines. It serves the signed-in operator's browser (Settings > Host, and the optional status bar readout) and nothing else: it needs the session cookie when `NERVE_AUTH=true`, and a calls token for `/api/calls` does not open it. No agent tool reads it. Like every other route, it is open to any local caller when `NERVE_AUTH=false`.
 
 One sampler serves every caller. It starts on the first request, samples every 2 seconds while somebody keeps asking, and stops 30 seconds after the last request, so Nerve does nothing for this while nobody looks. CPU and the rates come from the change between two samples over the time that really passed. The first request after a start waits up to about a second for the first change, so it already carries percentages.
 

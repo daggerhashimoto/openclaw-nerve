@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { ConnectionSettings } from './ConnectionSettings';
 
-vi.mock('@/features/system/HostSection', () => ({ HostSection: () => null }));
 
 function renderSettings(props: Partial<ComponentProps<typeof ConnectionSettings>> = {}) {
   const base: ComponentProps<typeof ConnectionSettings> = {

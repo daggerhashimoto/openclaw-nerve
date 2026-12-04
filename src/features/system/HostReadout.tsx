@@ -2,7 +2,7 @@ import { levelTextClass, levelWord, resourceLevel } from './format';
 import { PERFORMANCE_POLL_FACTOR, READOUT_POLL_MS, useSystemResources } from './systemResourcesStore';
 
 interface HostReadoutProps {
-  /** Opens Settings > Connection at the Host section. */
+  /** Opens Settings on the Host tab. */
   onOpen: () => void;
   performanceMode?: boolean;
 }

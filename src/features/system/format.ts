@@ -85,3 +85,84 @@ export function summaryFromSnapshot(snapshot: ResourcesSnapshot): ResourcesSumma
     disk: disk ? { mount: disk.mount, percent: disk.usedPercent } : null,
   };
 }
+
+/** The four vitals at the top of the Host tab; each is also the tab for its detail below. */
+export type Vital = 'cpu' | 'memory' | 'disk' | 'network';
+
+const LEVEL_RANK: Record<ResourceLevel, number> = { ok: 0, warning: 1, critical: 2 };
+
+/** A reading inside a vital's detail that is in a worse state than the vital's own figure. */
+export interface VitalFlag {
+  level: ResourceLevel;
+  /** What the reading is about: `/boot`, `/ inodes`, `swap`, `cpu-thermal`. It may truncate. */
+  label: string;
+  /** The value and its state, which always stay in sight: `96% critical`, `88 °C high`. */
+  reading: string;
+}
+
+function headlineLevel(snapshot: ResourcesSnapshot, vital: Vital): ResourceLevel {
+  if (vital === 'cpu') return resourceLevel(snapshot.cpu?.percent);
+  if (vital === 'memory') return resourceLevel(snapshot.memory?.usedPercent);
+  if (vital === 'disk') return resourceLevel(primaryMount(snapshot.disks?.mounts ?? [])?.usedPercent);
+  return 'ok';
+}
+
+/**
+ * The worst reading in a vital's detail beyond its own figure: temperatures for CPU, swap and RAM-backed
+ * mounts for memory, the other mounts and every mount's inodes for disk. Only one worse than the figure
+ * counts, so the cell can say what its figure does not.
+ */
+export function vitalFlag(snapshot: ResourcesSnapshot, vital: Vital): VitalFlag | null {
+  const readings: VitalFlag[] = [];
+  const percent = (what: string, value: number | null | undefined) => {
+    const level = resourceLevel(value);
+    if (level !== 'ok' && value != null) readings.push({ level, label: what, reading: `${formatPercent(value)} ${levelWord(level)}` });
+  };
+  if (vital === 'cpu') {
+    for (const t of snapshot.host.temperatures ?? []) {
+      const level = temperatureLevel(t.celsius);
+      if (level !== 'ok') readings.push({ level, label: t.label, reading: `${Math.round(t.celsius)} °C ${levelWord(level)}` });
+    }
+  } else if (vital === 'memory' && snapshot.memory) {
+    percent('swap', snapshot.memory.swap?.usedPercent);
+    for (const m of snapshot.memory.tmpfs ?? []) percent(m.mount, m.usedPercent);
+  } else if (vital === 'disk' && snapshot.disks) {
+    const primary = primaryMount(snapshot.disks.mounts);
+    for (const m of snapshot.disks.mounts) {
+      if (m !== primary) percent(m.mount, m.usedPercent);
+      percent(`${m.mount} inodes`, m.inodesPercent);
+    }
+  }
+  const headline = LEVEL_RANK[headlineLevel(snapshot, vital)];
+  let worst: VitalFlag | null = null;
+  for (const r of readings) if (LEVEL_RANK[r.level] > (worst ? LEVEL_RANK[worst.level] : headline)) worst = r;
+  return worst;
+}
+
+/** A vital's state: its own figure's, or a worse reading in its detail. */
+export function vitalLevel(snapshot: ResourcesSnapshot, vital: Vital): ResourceLevel {
+  return vitalFlag(snapshot, vital)?.level ?? headlineLevel(snapshot, vital);
+}
+
+/** The vitals the Host tab can show for this host, in grid order. */
+export function availableVitals(snapshot: ResourcesSnapshot): Vital[] {
+  const vitals: Vital[] = [];
+  if (snapshot.cpu) vitals.push('cpu');
+  if (snapshot.memory) vitals.push('memory');
+  if (primaryMount(snapshot.disks?.mounts ?? [])) vitals.push('disk');
+  if ((snapshot.network?.interfaces.length ?? 0) > 0) vitals.push('network');
+  return vitals;
+}
+
+/**
+ * The vital the Host tab opens on: of those it can show, the one in the worst state, so it leads with
+ * what is wrong; the first shown (CPU on most hosts) while all is well; `null` when it can show none.
+ */
+export function worstVital(snapshot: ResourcesSnapshot): Vital | null {
+  const vitals = availableVitals(snapshot);
+  let worst: Vital | null = vitals[0] ?? null;
+  for (const vital of vitals) {
+    if (worst && LEVEL_RANK[vitalLevel(snapshot, vital)] > LEVEL_RANK[vitalLevel(snapshot, worst)]) worst = vital;
+  }
+  return worst;
+}

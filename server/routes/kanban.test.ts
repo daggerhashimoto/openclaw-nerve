@@ -3038,6 +3038,60 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
         expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
       });
 
+      async function proposeUpdate(app: Awaited<ReturnType<typeof buildApp>>, payload: Record<string, unknown>) {
+        const res = await app.request('/api/kanban/proposals', json({
+          type: 'update',
+          payload,
+          proposedBy: 'agent:codex',
+        }));
+        expect(res.status).toBe(201);
+        return await res.json() as { id: string; status: string };
+      }
+
+      it('approving a proposal that moves the card ends the run and sends chat.abort for the child session', async () => {
+        const { app, task, gatewayRpcMock } = await buildAppWithChild();
+        const proposal = await proposeUpdate(app, { id: task.id, status: 'done' });
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+
+        const res = await app.request(`/api/kanban/proposals/${proposal.id}/approve`, { method: 'POST' });
+        expect(res.status).toBe(200);
+        const body = await res.json() as { task: KanbanTask };
+        expect(body.task.status).toBe('done');
+        expect(body.task.run!.status).toBe('aborted');
+        expect(body.task.run!.endedAt).toBeGreaterThan(0);
+
+        const abortCalls = chatAbortCalls(gatewayRpcMock);
+        expect(abortCalls).toHaveLength(1);
+        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+      });
+
+      it('approving a proposal that only changes the title sends nothing and the run keeps running', async () => {
+        const { app, task, gatewayRpcMock } = await buildAppWithChild();
+        const proposal = await proposeUpdate(app, { id: task.id, title: 'Retitled by agent' });
+
+        const res = await app.request(`/api/kanban/proposals/${proposal.id}/approve`, { method: 'POST' });
+        expect(res.status).toBe(200);
+        const body = await res.json() as { task: KanbanTask };
+        expect(body.task.title).toBe('Retitled by agent');
+        expect(body.task.run!.status).toBe('running');
+        expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+      });
+
+      it('a proposal the board applies at once (auto mode) stops the agent too', async () => {
+        const { app, task, gatewayRpcMock } = await buildAppWithChild();
+        await app.request('/api/kanban/config', jsonPut({ proposalPolicy: 'auto' }));
+
+        const proposal = await proposeUpdate(app, { id: task.id, status: 'todo' });
+        expect(proposal.status).toBe('approved');
+
+        const latest = await latestOf(app, task.id);
+        expect(latest.status).toBe('todo');
+        expect(latest.run!.status).toBe('aborted');
+        const abortCalls = chatAbortCalls(gatewayRpcMock);
+        expect(abortCalls).toHaveLength(1);
+        expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+      });
+
       it('still answers 404 for a missing task', async () => {
         const app = await buildApp();
         const res = await app.request('/api/kanban/tasks/missing', jsonPatch({ version: 1, status: 'review' }));

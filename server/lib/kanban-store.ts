@@ -1266,10 +1266,11 @@ export class KanbanStore {
     });
   }
 
+  /** `previous` is the task as it was before an update proposal was applied, so the route can tell that a run just ended. */
   async approveProposal(
     id: string,
     actor: TaskActor = 'operator',
-  ): Promise<{ proposal: KanbanProposal; task: KanbanTask }> {
+  ): Promise<{ proposal: KanbanProposal; task: KanbanTask; previous?: KanbanTask }> {
     return this.withStore(async () => {
       const data = await this.readRaw();
       const proposal = data.proposals.find((p) => p.id === id);
@@ -1278,11 +1279,13 @@ export class KanbanStore {
 
       const now = Date.now();
       let task: KanbanTask;
+      let previous: KanbanTask | undefined;
 
       if (proposal.type === 'create') {
         task = await this._createTaskUnlocked(data, proposal.payload, proposal.proposedBy);
         proposal.resultTaskId = task.id;
       } else {
+        previous = data.tasks.find((t) => t.id === proposal.payload.id);
         task = await this._applyUpdateUnlocked(data, proposal.payload);
         proposal.resultTaskId = proposal.payload.id as string;
       }
@@ -1294,7 +1297,7 @@ export class KanbanStore {
 
       await this.writeRaw(data);
       await this.audit({ ts: now, action: 'proposal_approve', detail: `proposal=${id}`, actor });
-      return { proposal, task };
+      return { proposal, task, previous };
     });
   }
 
@@ -1420,6 +1423,7 @@ export class KanbanStore {
 
     const updated: KanbanTask = { ...task, ...patch, updatedAt: now, version: task.version + 1 } as KanbanTask;
     stampCompletion(updated, task.status, now);
+    abortRunOnLeave(updated, task.status, now);
     data.tasks[idx] = updated;
     return updated;
   }

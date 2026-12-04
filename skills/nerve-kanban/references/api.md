@@ -559,7 +559,7 @@ The created task gets `createdBy` set to the proposal's `proposedBy`.
 | `labels` | string[] (max 50, 100 chars each) | no |
 | `result` | string (max 50000) | no |
 
-Applying an update skips the version check and workflow checks and increments the task's `version`.
+Applying an update skips the version check and workflow checks and increments the task's `version`. Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` and stops the agent session, as PATCH does.
 
 **Behavior:** with `proposalPolicy: "confirm"` (default) the proposal stays `pending`. With `"auto"` it is applied at once and returned as `approved` with `resultTaskId` set and `resolvedBy` equal to `proposedBy`.
 
@@ -690,8 +690,8 @@ curl -X PUT "$NERVE_URL/api/kanban/config" \
 | `in-progress` | `todo` | `/abort` | `run.status: "aborted"`; the agent session gets a best-effort `chat.abort` |
 | `review` | `done` | `/approve` | |
 | `review` | `todo` | `/reject` | Clears run and result |
-| `in-progress` | any other allowed status | PATCH `status`, `/reorder` | `run.status: "aborted"`; the agent session gets a best-effort `chat.abort`; the task stays in the column it was moved to |
-| any | any allowed status | PATCH `status`, `/reorder`, applied update proposal | No workflow checks; apart from the row above the run is not touched, so an applied update proposal leaves a running run as it was |
+| `in-progress` | any other allowed status | PATCH `status`, `/reorder`, applied update proposal | `run.status: "aborted"`; the agent session gets a best-effort `chat.abort`; the task stays in the column it was moved to |
+| any | any allowed status | PATCH `status`, `/reorder`, applied update proposal | No workflow checks; apart from the row above the run is not touched |
 
 No workflow endpoint moves a task to `cancelled`; use PATCH or reorder.
 

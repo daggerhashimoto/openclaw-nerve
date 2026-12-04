@@ -3160,8 +3160,8 @@ A status key is lowercase kebab-case, 1 to 64 characters (`^[a-z0-9]+(?:-[a-z0-9
 | `in-progress` (run `running`) | `todo` | The run fails, times out or cannot be launched (run `error`), or `POST .../abort` (run `aborted`) |
 | `review` | `done` | `POST /api/kanban/tasks/:id/approve` |
 | `review` | `todo` | `POST /api/kanban/tasks/:id/reject` (clears `run`, `result`, `resultAt`) |
-| `in-progress` (run `running`) | any other allowed status | `PATCH` with `status`, or reorder. The run ends as `aborted` (with `endedAt`) and the agent session gets a best-effort `chat.abort`, as with `POST .../abort`; the task stays in the column it was moved to |
-| any | any allowed status | `PATCH` with `status`, reorder, or an applied update proposal. No workflow checks, and apart from the row above the run is not touched: an applied update proposal leaves a running run as it was |
+| `in-progress` (run `running`) | any other allowed status | `PATCH` with `status`, reorder, or an applied update proposal. The run ends as `aborted` (with `endedAt`) and the agent session gets a best-effort `chat.abort`, as with `POST .../abort`; the task stays in the column it was moved to |
+| any | any allowed status | `PATCH` with `status`, reorder, or an applied update proposal. No workflow checks, and apart from the row above the run is not touched |
 
 No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every status change through these paths places the task at the end of its new column, except reorder, which places it at `targetIndex`.
 
@@ -3622,7 +3622,7 @@ Create a proposal. Agents usually create them through Kanban markers in their ru
 
 **Create payload fields:** `title` (required, 1 to 500 chars), `description` (max 10000), `status`, `priority`, `assignee`, `labels` (max 50, each max 100), `model` (max 200), `thinking`, `dueAt`, `estimateMin` (0 or more). The created task gets `createdBy` set to the proposal's `proposedBy`.
 
-**Update payload fields:** `id` (required, must reference an existing task), `title` (1 to 500), `description` (max 10000), `status`, `priority`, `assignee`, `labels` (max 50, each max 100), `result` (max 50000). Applying an update skips the version check and the workflow checks, increments the task's `version`, and moves the task to the end of its column if `status` changes.
+**Update payload fields:** `id` (required, must reference an existing task), `title` (1 to 500), `description` (max 10000), `status`, `priority`, `assignee`, `labels` (max 50, each max 100), `result` (max 50000). Applying an update skips the version check and the workflow checks, increments the task's `version`, and moves the task to the end of its column if `status` changes. Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` and stops the agent session, as `PATCH` does (best effort, see `POST .../abort`).
 
 **Response (201):** The created proposal object.
 

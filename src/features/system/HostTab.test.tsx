@@ -2,7 +2,7 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostTab } from './HostTab';
-import { vitalFlag, vitalLevel, worstVital } from './format';
+import { availableVitals, vitalFlag, vitalLevel, worstVital } from './format';
 import type { SystemResourcesState } from './systemResourcesStore';
 import type { DiskMount, ResourcesSnapshot } from './types';
 
@@ -147,28 +147,81 @@ describe('HostTab', () => {
   it('counts a worse reading inside a vital, and says it on the cell without opening it', () => {
     // The default host: /boot at 96%, its inodes at 97%, /tmp at 90%, a sensor at 88 °C, all behind calm headline figures.
     const snapshot = fullSnapshot();
-    expect(vitalFlag(snapshot, 'disk')).toEqual({ level: 'critical', text: '/boot 96% critical' });
-    expect(vitalFlag(snapshot, 'memory')).toEqual({ level: 'warning', text: '/tmp 90% high' });
-    expect(vitalFlag(snapshot, 'cpu')).toEqual({ level: 'warning', text: 'cpu-thermal 88 °C high' });
+    expect(vitalFlag(snapshot, 'disk')).toEqual({ level: 'critical', label: '/boot', reading: '96% critical' });
+    expect(vitalFlag(snapshot, 'memory')).toEqual({ level: 'warning', label: '/tmp', reading: '90% high' });
+    expect(vitalFlag(snapshot, 'cpu')).toEqual({ level: 'warning', label: 'cpu-thermal', reading: '88 °C high' });
     expect(vitalLevel(snapshot, 'disk')).toBe('critical');
     expect(worstVital(snapshot)).toBe('disk');
 
     render(<HostTab />);
     expect(vital('Disk')).toHaveAttribute('aria-selected', 'true');
-    expect(within(vital('Disk')).getByText('/boot 96% critical')).toHaveClass('text-destructive');
-    expect(within(vital('Memory')).getByText('/tmp 90% high')).toHaveClass('text-operator-text');
-    expect(within(vital('CPU')).getByText('cpu-thermal 88 °C high')).toBeInTheDocument();
+    expect(within(vital('Disk')).getByText('96% critical').parentElement).toHaveClass('text-destructive');
+    expect(within(vital('Disk')).getByText('/boot')).toHaveClass('truncate');
+    // The value and its word never truncate, however long the mount path.
+    expect(within(vital('Disk')).getByText('96% critical')).toHaveClass('shrink-0');
+    expect(within(vital('Memory')).getByText('90% high').parentElement).toHaveClass('text-operator-text');
+    expect(within(vital('CPU')).getByText('88 °C high')).toBeInTheDocument();
     expect(vital('CPU')).not.toHaveTextContent('2 cores');
   });
 
   it('flags inodes running out on the main mount too, and nothing the figure already says', () => {
     const snapshot = calm();
     snapshot.disks = { ...snapshot.disks!, mounts: [mount('/', 50, { inodesPercent: 99 })] };
-    expect(vitalFlag(snapshot, 'disk')).toEqual({ level: 'critical', text: '/ inodes 99% critical' });
+    expect(vitalFlag(snapshot, 'disk')).toEqual({ level: 'critical', label: '/ inodes', reading: '99% critical' });
     // The figure is already critical: a high /boot adds nothing.
     snapshot.disks = { ...snapshot.disks!, mounts: [mount('/', 97), mount('/boot', 90)] };
     expect(vitalFlag(snapshot, 'disk')).toBeNull();
     expect(vitalLevel(snapshot, 'disk')).toBe('critical');
+  });
+
+  it('opens only on a vital it can show', () => {
+    const noCpu = calm();
+    noCpu.cpu = null;
+    expect(availableVitals(noCpu)).toEqual(['memory', 'disk', 'network']);
+    expect(worstVital(noCpu)).toBe('memory');
+    // Mounts but no root: the full one cannot be the opening vital, since there is no Disk cell.
+    const noRoot = calm();
+    noRoot.disks = { ...noRoot.disks!, mounts: [mount('/data', 99)] };
+    expect(availableVitals(noRoot)).not.toContain('disk');
+    expect(worstVital(noRoot)).toBe('cpu');
+    expect(worstVital(bare())).toBeNull();
+  });
+
+  it('hands over to a shown vital when the selected one loses its readings', () => {
+    setState(calm());
+    const { rerender } = render(<HostTab />);
+    fireEvent.click(vital('Network'));
+    const quiet = calm();
+    quiet.network = { interfaces: [] };
+    setState(quiet);
+    rerender(<HostTab />);
+    expect(screen.queryByRole('tab', { name: /^Network/ })).not.toBeInTheDocument();
+    expect(vital('CPU')).toHaveAttribute('aria-selected', 'true');
+    expect(vital('CPU')).toHaveAttribute('tabindex', '0');
+    expect(panel()).toHaveAttribute('aria-labelledby', 'host-vital-cpu');
+  });
+
+  it('chooses its opening vital from this visit, not from the reading the last visit left', () => {
+    // The last visit left a full disk; this visit's first reading is calm with memory high.
+    const old = fullSnapshot();
+    setState(old);
+    const { rerender } = render(<HostTab />);
+    setState(null);
+    rerender(<HostTab />);
+    const fresh = calm();
+    fresh.memory = { ...fresh.memory!, usedPercent: 90 };
+    setState(fresh);
+    rerender(<HostTab />);
+    // Later readings no longer move it.
+    const later = fullSnapshot();
+    setState(later);
+    rerender(<HostTab />);
+    expect(vital('Memory')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('puts the detail in the Tab order, since nothing inside it takes focus', () => {
+    render(<HostTab />);
+    expect(panel()).toHaveAttribute('tabindex', '0');
   });
 
   it('moves between vitals with the arrow keys by cell and by row, Home and End', () => {

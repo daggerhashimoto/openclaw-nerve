@@ -465,7 +465,7 @@ PORT=3081 npm run dev          # frontend on :3080, proxies to :3081
 
 ## In-app settings
 
-The Settings drawer has four sections: **Connection**, **Audio**, **Appearance** and **App**. Most settings live in the browser's `localStorage`, so they apply per browser.
+The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**, **App** and **Host** (a readout of the machine Nerve runs on, see [Host tab](#host-tab)). Most settings live in the browser's `localStorage`, so they apply per browser.
 
 | Setting | Where | Stored |
 |---------|-------|--------|

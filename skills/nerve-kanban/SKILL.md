@@ -37,8 +37,8 @@ Default board: `backlog` (Backlog), `todo` (To Do), `in-progress` (In Progress),
 | `in-progress` | `todo` | The run fails or times out, `POST /api/kanban/tasks/:id/complete` with `error`, or `POST /api/kanban/tasks/:id/abort` |
 | `review` | `done` | `POST /api/kanban/tasks/:id/approve` |
 | `review` | `todo` | `POST /api/kanban/tasks/:id/reject` (note required, clears run and result) |
-| `in-progress` | any other allowed status | PATCH `status` or reorder: a running run ends as `aborted` and Nerve asks the gateway to stop the agent session, as with `/abort`; the task stays where you moved it |
-| any | any allowed status | PATCH `status` or reorder: no workflow checks. Apart from the row above the run is untouched |
+| any (run `running`) | any other allowed status except `in-progress` | PATCH `status`, reorder or an applied update proposal: the run ends as `aborted` and Nerve asks the gateway to stop the agent session (best effort, as with `/abort`); the task stays where you moved it. No run, or a run that is not `running`: nothing happens to the run |
+| any | any allowed status | PATCH `status`, reorder or an applied update proposal: no workflow checks. The run is untouched except as the row above says |
 
 A wrong-state workflow call returns `409 { "error": "invalid_transition", "from", "to", "message" }`.
 

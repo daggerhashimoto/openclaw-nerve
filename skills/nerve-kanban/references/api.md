@@ -275,7 +275,7 @@ Update a task. Requires the CAS version. Omitted fields are left alone; `null` c
 | `version` | number (integer, 1 or more) | **yes** | Must match the current version |
 | `title` | string (1 to 500) | no | |
 | `description` | string (max 10000) \| null | no | null clears |
-| `status` | TaskStatus | no | No workflow check; moves to the end of the new column. Moving out of `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the agent session (best effort, as `/abort` does) |
+| `status` | TaskStatus | no | No workflow check; moves to the end of the new column. A status change to any status other than `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the agent session (best effort, as `/abort` does); with no run, or a run that is not `running`, nothing happens to the run |
 | `priority` | TaskPriority | no | |
 | `assignee` | TaskActor \| null | no | Canonicalized; null clears |
 | `labels` | string[] (max 50, 100 chars each) | no | Replaces all labels |
@@ -323,7 +323,7 @@ curl -X DELETE "$NERVE_URL/api/kanban/tasks/fix-login-bug"
 
 ### POST /api/kanban/tasks/:id/reorder
 
-Move a task to a position in its own column or another column. A plain move with no workflow check (moving to `in-progress` does not start a run). Moving out of `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the run's agent session (best effort, as for `/abort`); the task stays in the column it was moved to.
+Move a task to a position in its own column or another column. A plain move with no workflow check (moving to `in-progress` does not start a run). A status change to any status other than `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the run's agent session (best effort, as for `/abort`); with no run, or a run that is not `running`, nothing happens to the run. The task stays in the column it was moved to.
 
 **Path params:** `id`: task ID
 
@@ -559,7 +559,7 @@ The created task gets `createdBy` set to the proposal's `proposedBy`.
 | `labels` | string[] (max 50, 100 chars each) | no |
 | `result` | string (max 50000) | no |
 
-Applying an update skips the version check and workflow checks and increments the task's `version`.
+Applying an update skips the version check and workflow checks and increments the task's `version`. A status change to any status other than `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the agent session (best effort, as PATCH does); with no run, or a run that is not `running`, nothing happens to the run. This also holds for an update applied at once under `proposalPolicy: "auto"`, including one from a marker in another task's result.
 
 **Behavior:** with `proposalPolicy: "confirm"` (default) the proposal stays `pending`. With `"auto"` it is applied at once and returned as `approved` with `resultTaskId` set and `resolvedBy` equal to `proposedBy`.
 
@@ -690,8 +690,8 @@ curl -X PUT "$NERVE_URL/api/kanban/config" \
 | `in-progress` | `todo` | `/abort` | `run.status: "aborted"`; the agent session gets a best-effort `chat.abort` |
 | `review` | `done` | `/approve` | |
 | `review` | `todo` | `/reject` | Clears run and result |
-| `in-progress` | any other allowed status | PATCH `status`, `/reorder` | `run.status: "aborted"`; the agent session gets a best-effort `chat.abort`; the task stays in the column it was moved to |
-| any | any allowed status | PATCH `status`, `/reorder`, applied update proposal | No workflow checks; apart from the row above the run is not touched, so an applied update proposal leaves a running run as it was |
+| any (run `running`) | any other allowed status except `in-progress` | PATCH `status`, `/reorder`, applied update proposal | `run.status: "aborted"` whatever column the task was in; the agent session gets a best-effort `chat.abort`; the task stays in the column it was moved to. No run, or a run that is not `running`: nothing happens to the run |
+| any | any allowed status | PATCH `status`, `/reorder`, applied update proposal | No workflow checks; the run is not touched except as the row above says |
 
 No workflow endpoint moves a task to `cancelled`; use PATCH or reorder.
 

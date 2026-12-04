@@ -1045,7 +1045,7 @@ Results are cached per range and time zone for 60 seconds, and for 30 seconds wh
 
 ## Memories
 
-All memory routes accept an optional `agentId` scope: a query parameter on every route, or a body field on `POST`, `PUT` and `DELETE`. If omitted, Nerve uses `main`. An id is 1 to 64 characters of lowercase letters, digits and hyphens, starting and ending with a letter or digit. Anything else returns 400 with `{ "ok": false, "error": "Invalid agentId" }`.
+All memory routes accept an optional `agentId` scope: a query parameter on every route, or a body field on `POST`, `PUT` and `DELETE`. If omitted, Nerve uses `main`. An id is 1 to 64 characters of lowercase letters, digits, hyphens and underscores, starting with a letter or digit (the ids OpenClaw gives agents). Anything else returns 400 with `{ "ok": false, "error": "Invalid agentId" }`.
 
 Files for `main` come from `MEMORY_PATH` and `MEMORY_DIR` (defaults `~/.openclaw/workspace/MEMORY.md` and `~/.openclaw/workspace/memory/`). Other agents use the workspace configured for them in the OpenClaw config. If that workspace is not on the local filesystem (or `NERVE_WORKSPACE_REMOTE=true`), `GET /api/memories`, `POST /api/memories`, `PUT /api/memories/section` and `DELETE /api/memories` read and write `MEMORY.md` through the gateway instead. `GET /api/memories/section` always reads the local file, so for a remote workspace it returns 404 `File not found`. Daily files are always local-only.
 
@@ -1511,7 +1511,7 @@ Returns the model and thinking level a session actually runs with, recovered fro
 | `thinking` | `string \| null` | The first `thinking_level_change` entry in the first 20 transcript lines, else the stored level (lower-cased) |
 | `missing` | `boolean` | `true` when the session is not in the store or its transcript file cannot be found. Stored values are still returned |
 
-**Errors:** 400 `{ "ok": false, "error": "sessionKey is required" }`. An agent id in the key that is not a valid agent id (lowercase letters, digits and hyphens) is not caught and returns 500 `{ "error": "Internal server error" }`.
+**Errors:** 400 `{ "ok": false, "error": "sessionKey is required" }`. An agent id in the key that is not a valid agent id (lowercase letters, digits, hyphens and underscores) is not caught and returns 500 `{ "error": "Internal server error" }`.
 
 ### `GET /api/sessions/:id/model`
 
@@ -1861,7 +1861,7 @@ If the config file has no `channels` object, the response is `{ "channels": [] }
 
 Workspace file routes read and write a fixed set of top-level agent files. They accept an optional `agentId` scope. If omitted, Nerve uses the `main` workspace.
 
-**Workspace selection.** `agentId` is trimmed. An empty value or `main` selects the main workspace, which is the directory that contains `MEMORY_PATH` (default `~/.openclaw/workspace`). Any other id must match `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` (lowercase letters, digits and hyphens, 1 to 64 characters, no leading or trailing hyphen). It maps to the `workspace` configured for that agent in the OpenClaw config (`agents.entries.<agentId>`, or `agents.list[]` in configs older than OpenClaw 2026.9; when `agents.entries` is present, `agents.list` is not read, as in OpenClaw), otherwise to `<agents.defaults.workspace>/<agentId>`, otherwise to `workspace-<agentId>` in OpenClaw's state directory (`~/.openclaw` unless `OPENCLAW_STATE_DIR`, `OPENCLAW_PROFILE` or `OPENCLAW_HOME` moves it). An invalid id returns 400 with `{ "ok": false, "error": "Invalid agent id: <id>" }`. The File browser routes use the same rule.
+**Workspace selection.** `agentId` is trimmed. An empty value or `main` selects the main workspace, which is the directory that contains `MEMORY_PATH` (default `~/.openclaw/workspace`). Any other id must match `^[a-z0-9][a-z0-9_-]{0,63}$` (lowercase letters, digits, hyphens and underscores, 1 to 64 characters, starting with a letter or digit; this is the id rule OpenClaw uses, so `code_reviewer` is valid). It maps to the `workspace` configured for that agent in the OpenClaw config (`agents.entries.<agentId>`, or `agents.list[]` in configs older than OpenClaw 2026.9; when `agents.entries` is present, `agents.list` is not read, as in OpenClaw), otherwise to `<agents.defaults.workspace>/<agentId>`, otherwise to `workspace-<agentId>` in OpenClaw's state directory (`~/.openclaw` unless `OPENCLAW_STATE_DIR`, `OPENCLAW_PROFILE` or `OPENCLAW_HOME` moves it). An invalid id returns 400 with `{ "ok": false, "error": "Invalid agent id: <id>" }`. The File browser routes use the same rule.
 
 **Remote workspaces.** A workspace counts as remote when `NERVE_WORKSPACE_REMOTE=true`, or when its directory does not exist on the machine running Nerve (the check is cached for 60 seconds per directory). Remote files are read and written through the gateway RPC methods `agents.files.list`, `agents.files.get` and `agents.files.set`, and responses carry `"remoteWorkspace": true`.
 
@@ -3160,8 +3160,8 @@ A status key is lowercase kebab-case, 1 to 64 characters (`^[a-z0-9]+(?:-[a-z0-9
 | `in-progress` (run `running`) | `todo` | The run fails, times out or cannot be launched (run `error`), or `POST .../abort` (run `aborted`) |
 | `review` | `done` | `POST /api/kanban/tasks/:id/approve` |
 | `review` | `todo` | `POST /api/kanban/tasks/:id/reject` (clears `run`, `result`, `resultAt`) |
-| `in-progress` (run `running`) | any other allowed status | `PATCH` with `status`, or reorder. The run ends as `aborted` (with `endedAt`) and the agent session gets a best-effort `chat.abort`, as with `POST .../abort`; the task stays in the column it was moved to |
-| any | any allowed status | `PATCH` with `status`, reorder, or an applied update proposal. No workflow checks, and apart from the row above the run is not touched: an applied update proposal leaves a running run as it was |
+| any status (run `running`) | any other allowed status except `in-progress` | `PATCH` with `status`, reorder, or an applied update proposal. The run ends as `aborted` (with `endedAt`) and the agent session gets a best-effort `chat.abort`, as with `POST .../abort`; the task stays in the column it was moved to. This holds whatever column the task was in, for example `review` to `done` with the run still `running`. A task with no run, or a run that is not `running`, keeps its run as it is |
+| any | any allowed status | `PATCH` with `status`, reorder, or an applied update proposal. No workflow checks, and the run is not touched except as the row above says |
 
 No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every status change through these paths places the task at the end of its new column, except reorder, which places it at `targetIndex`.
 
@@ -3297,7 +3297,7 @@ Update a task. Requires the current `version` for optimistic concurrency (CAS). 
 | `version` | `number` | Yes | Current task version (integer, 1 or more) |
 | `title` | `string` | No | New title (1 to 500 chars) |
 | `description` | `string \| null` | No | New description (max 10000 chars). `null` clears |
-| `status` | `string` | No | New status. No workflow checks; the task moves to the end of the new column. Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` and asks the gateway to stop the agent session, as `POST .../abort` does (best effort, see there) |
+| `status` | `string` | No | New status. No workflow checks; the task moves to the end of the new column. A status change to any status other than `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the agent session, as `POST .../abort` does (best effort, see there). With no run, or a run that is not `running`, nothing happens to the run |
 | `priority` | `string` | No | New priority |
 | `assignee` | `string \| null` | No | New assignee (canonicalized). `null` clears |
 | `labels` | `string[]` | No | Replaces all labels (max 50, each max 100 chars) |
@@ -3342,7 +3342,7 @@ Delete a task permanently. Works in any status and needs no `version`. It does n
 
 ### `POST /api/kanban/tasks/:id/reorder`
 
-Move a task to a position in its own column or in another column. CAS-versioned. This is a plain move with no workflow checks (moving a task to `in-progress` does not start a run). Moving a task out of `in-progress` while its run is `running` ends the run as `aborted` (with `endedAt`) and asks the gateway to stop the run's agent session, as `POST .../abort` does; that request is best effort and skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child). The task stays in the column it was moved to.
+Move a task to a position in its own column or in another column. CAS-versioned. This is a plain move with no workflow checks (moving a task to `in-progress` does not start a run). A status change to any status other than `in-progress` while the run is `running` ends the run as `aborted` (with `endedAt`) and asks the gateway to stop the run's agent session, as `POST .../abort` does; with no run, or a run that is not `running`, nothing happens to the run. The stop request is best effort and skipped when the run has no child session yet (the launch is still in flight; Nerve then sends it when the launch links the child). The task stays in the column it was moved to.
 
 **Rate limit:** General (60/min)
 
@@ -3622,7 +3622,7 @@ Create a proposal. Agents usually create them through Kanban markers in their ru
 
 **Create payload fields:** `title` (required, 1 to 500 chars), `description` (max 10000), `status`, `priority`, `assignee`, `labels` (max 50, each max 100), `model` (max 200), `thinking`, `dueAt`, `estimateMin` (0 or more). The created task gets `createdBy` set to the proposal's `proposedBy`.
 
-**Update payload fields:** `id` (required, must reference an existing task), `title` (1 to 500), `description` (max 10000), `status`, `priority`, `assignee`, `labels` (max 50, each max 100), `result` (max 50000). Applying an update skips the version check and the workflow checks, increments the task's `version`, and moves the task to the end of its column if `status` changes.
+**Update payload fields:** `id` (required, must reference an existing task), `title` (1 to 500), `description` (max 10000), `status`, `priority`, `assignee`, `labels` (max 50, each max 100), `result` (max 50000). Applying an update skips the version check and the workflow checks, increments the task's `version`, and moves the task to the end of its column if `status` changes. A status change to any status other than `in-progress` while the run is `running` ends the run as `aborted` and asks the gateway to stop the agent session, as `PATCH` does (best effort, see `POST .../abort`); with no run, or a run that is not `running`, nothing happens to the run. This also holds for an update the board applies at once under `proposalPolicy: "auto"`, including one from a marker in another task's result.
 
 **Response (201):** The created proposal object.
 

@@ -925,6 +925,28 @@ describe('file-browser routes', () => {
       expect(json.content).toBe('research notes');
     });
 
+    it('reads files from the workspace of an agent whose id has an underscore', async () => {
+      const underscoreWorkspace = path.join(homeDir, '.openclaw', 'workspace-code_reviewer');
+      await fs.mkdir(underscoreWorkspace, { recursive: true });
+      await fs.writeFile(path.join(underscoreWorkspace, 'notes.md'), 'reviewer notes');
+
+      const app = await buildApp();
+      const res = await app.request('/api/files/read?agentId=code_reviewer&path=notes.md');
+
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as { ok: boolean; content: string };
+      expect(json.ok).toBe(true);
+      expect(json.content).toBe('reviewer notes');
+    });
+
+    it('still refuses an agent id that could leave the workspace folder', async () => {
+      const app = await buildApp();
+      for (const agentId of ['../x', 'a/b']) {
+        const res = await app.request(`/api/files/tree?agentId=${encodeURIComponent(agentId)}`);
+        expect(res.status).toBe(400);
+      }
+    });
+
     it('serves raw assets from the requested agent workspace', async () => {
       await fs.mkdir(researchWorkspace, { recursive: true });
       const mainBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]);

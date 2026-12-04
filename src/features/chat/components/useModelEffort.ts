@@ -163,6 +163,12 @@ export function useModelEffort(): UseModelEffortReturn {
   // Track pending confirmation timers so we can clean them up
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // The room open right now, for answers that come back after the operator has moved on.
+  const currentSessionRef = useRef(currentSession);
+  useEffect(() => {
+    currentSessionRef.current = currentSession;
+  }, [currentSession]);
+
   const [selectedModel, setSelectedModel] = useState<string>(model || '--');
   const [prevModelSource, setPrevModelSource] = useState<string | null>(null);
 
@@ -269,6 +275,16 @@ export function useModelEffort(): UseModelEffortReturn {
     ? inheritedEffortLevel ?? INHERITED_EFFORT_FALLBACK_LABEL
     : sessionThinkingLevels.find((level) => level.id === selectedEffort)?.label ?? selectedEffort;
 
+  // A pick lock belongs to the room it was made in. Clear both when the room changes, ahead of
+  // the sync-back checks below, so the render that opens another room already shows its own
+  // model and effort (setState-during-render pattern).
+  const [prevSessionForLock, setPrevSessionForLock] = useState(currentSession);
+  if (currentSession !== prevSessionForLock) {
+    setPrevSessionForLock(currentSession);
+    modelLockUntilRef.current = 0;
+    effortLockUntilRef.current = 0;
+  }
+
   // Sync model dropdown when switching sessions (setState-during-render pattern)
   //
   // Resolve the gateway-reported model to a canonical ID from our options list.
@@ -317,17 +333,8 @@ export function useModelEffort(): UseModelEffortReturn {
     }
   }
 
-  // Clear optimistic locks when switching sessions so a manual model change
-  // on one session doesn't block sync-back on another. Uses setState-during-render
-  // pattern so the lock is cleared BEFORE the sync-back check runs.
-  const [prevSessionForLock, setPrevSessionForLock] = useState(currentSession);
-  if (currentSession !== prevSessionForLock) {
-    setPrevSessionForLock(currentSession);
-    modelLockUntilRef.current = 0;
-    effortLockUntilRef.current = 0;
-  }
-
-  // Cleanup confirmation timer on unmount
+  // The confirmation poll belongs to the room the pick was made in: drop it when that room is left
+  // (or the hook unmounts), so its answer never lands on another room's header.
   useEffect(() => {
     return () => {
       if (confirmTimerRef.current) {
@@ -335,7 +342,7 @@ export function useModelEffort(): UseModelEffortReturn {
         confirmTimerRef.current = null;
       }
     };
-  }, []);
+  }, [currentSession]);
 
   // Load gateway model catalog on mount
   useEffect(() => {
@@ -434,6 +441,8 @@ export function useModelEffort(): UseModelEffortReturn {
     setUiError(null);
 
     const prev = selectedModel;
+    // The pick belongs to the room it is made in; its confirmation only counts while that room is open.
+    const pickedInRoom = currentSession;
     setSelectedModel(next);
     // Lock sync-back so polling doesn't revert the optimistic update
     modelLockUntilRef.current = Date.now() + OPTIMISTIC_LOCK_MS;
@@ -477,7 +486,7 @@ export function useModelEffort(): UseModelEffortReturn {
               await rpc('sessions.patch', { key: currentSession, model: alt.id });
               next = alt.id;
               patchModel = alt.id;
-              setSelectedModel(next);
+              if (currentSessionRef.current === pickedInRoom) setSelectedModel(next);
               try { localStorage.setItem(MODEL_KEY, next); } catch { /* ignore */ }
               wsSucceeded = true;
             } catch {
@@ -526,7 +535,8 @@ export function useModelEffort(): UseModelEffortReturn {
       confirmTimerRef.current = setTimeout(async () => {
         confirmTimerRef.current = null;
         try {
-          const info = await fetchGatewaySessionInfo(currentSession || undefined);
+          const info = await fetchGatewaySessionInfo(pickedInRoom || undefined);
+          if (currentSessionRef.current !== pickedInRoom) return;
           if (info?.model) {
             if (modelRefsMatch(info.model, primaryModelId, modelOptionsList)) {
               setSelectedModel(INHERITED_MODEL_VALUE);
@@ -544,14 +554,17 @@ export function useModelEffort(): UseModelEffortReturn {
         } catch {
           // Non-critical: the optimistic value remains
         } finally {
-          modelLockUntilRef.current = 0;
+          if (currentSessionRef.current === pickedInRoom) modelLockUntilRef.current = 0;
         }
       }, CONFIRM_POLL_DELAY_MS);
     } catch (err) {
       const errMsg = (err as Error).message || 'Unknown error';
       console.warn('[useModelEffort] All model change attempts failed:', errMsg);
-      setSelectedModel(prev);
-      modelLockUntilRef.current = 0;
+      // A failure that answers after the room changed must not touch the new room's header or lock.
+      if (currentSessionRef.current === pickedInRoom) {
+        setSelectedModel(prev);
+        modelLockUntilRef.current = 0;
+      }
       try { localStorage.setItem(MODEL_KEY, prev); } catch { /* ignore */ }
       setUiError(`Model: ${errMsg}`);
     }

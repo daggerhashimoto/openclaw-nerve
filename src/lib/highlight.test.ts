@@ -94,4 +94,29 @@ describe('highlightCodeLines', () => {
     const lines = highlightCodeLines('a < b\nc', 'java');
     expect(lines).toEqual(['a &lt; b', 'c']);
   });
+
+  it('shows entity text in a file literally, with a known language', () => {
+    const lines = highlightCodeLines('const s = "&lt;div&gt;";', 'typescript');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('&amp;lt;div&amp;gt;');
+    expect(parse(lines[0]).textContent).toBe('const s = "&lt;div&gt;";');
+  });
+
+  it('shows entity text in a file literally, with no language', () => {
+    const lines = highlightCodeLines('const s = "&lt;div&gt;";', '');
+    expect(lines).toEqual(['const s = "&amp;lt;div&amp;gt;";']);
+    expect(parse(lines[0]).textContent).toBe('const s = "&lt;div&gt;";');
+  });
+
+  it('shows entity text in a file literally, with a language it does not know', () => {
+    const lines = highlightCodeLines('x = "&lt;&amp;&quot;&#39;"', 'java');
+    expect(parse(lines[0]).textContent).toBe('x = "&lt;&amp;&quot;&#39;"');
+  });
+
+  it('keeps a lone ampersand as it is', () => {
+    for (const lang of ['typescript', 'java', '']) {
+      const lines = highlightCodeLines('a & b && c', lang);
+      expect(parse(lines[0]).textContent).toBe('a & b && c');
+    }
+  });
 });

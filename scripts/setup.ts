@@ -453,7 +453,8 @@ async function collectInteractive(
         return input({
           theme: promptTheme,
           message: 'HTTP port',
-          validate: (val) => (isValidPort(parseInt(val, 10)) ? true : 'Please enter a valid port (1–65535)'),
+          // The whole answer must be a number: chooseFreePort reads it with Number(), and "3090abc" would become NaN.
+          validate: (val) => (isValidPort(Number(val)) ? true : 'Please enter a valid port (1–65535)'),
         });
       },
     });

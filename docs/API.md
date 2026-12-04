@@ -1681,7 +1681,7 @@ The paragraph at the top of the Attention view's Today digest: two or three plai
 
 ### `GET /api/attention/seen`
 
-The Attention board items the operator marked seen, kept by Nerve beside the Later list so a failure marked seen on the phone also leaves Failing at the desk. The board reads the list when it opens, every two minutes while it is on screen and the page is visible, and on Refresh, and joins it to the keys its own browser holds. Keys are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/seen.json`, the newest 500.
+The Attention board items the operator marked seen, kept by Nerve beside the Later list so a failure marked seen on the phone also leaves Failing at the desk. The board reads the list when it opens, every two minutes while it is on screen and the page is visible, when the page or window comes back, and on Refresh, and joins it to the keys its own browser holds. Keys are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/seen.json`, the newest 500.
 
 **Response:**
 

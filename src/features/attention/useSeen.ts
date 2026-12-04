@@ -1,8 +1,8 @@
 /**
  * The board's seen keys, kept on the server beside Later (`/api/attention/seen`) so a failure
  * marked seen on the phone also leaves Failing at the desk. The list is read when the view shows,
- * every two minutes while it is on screen and the page is visible, and again on Refresh. Marking
- * is immediate and tells the server.
+ * every two minutes while it is on screen and the page is visible, when the page or window comes
+ * back, and again on Refresh. Marking is immediate and tells the server.
  *
  * This browser's own copy (localStorage) stands in until the server answers, so a reload does not
  * flash seen failures back. An answer is joined to it, never swapped in, because a key is only
@@ -70,12 +70,16 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
     const onVisible = () => {
       if (document.visibilityState === 'visible') void ask();
     };
+    // Coming back to the window (a desktop window switch does not change visibility) reads too.
+    const onFocus = () => { void ask(); };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
       controller?.abort();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
     };
   }, [active, signal]);
 

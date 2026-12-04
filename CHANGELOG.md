@@ -64,6 +64,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - When Nerve cannot be reached, the Android app shows its own "Is Tailscale on?" screen with Open Tailscale and Try again, and Try again still answers the call that opened the app. App 0.1.8
 - An agent call rings once with Nerve open in the Android app: the phone's ringtone plays without the web ringtone over it, and Silence, Answer and Decline in the call sheet stop the phone's ringtone too. App 0.1.8
 - On vibrate, an agent call keeps vibrating on phones whose system haptics cut a vibration short, such as the Nothing Phone, instead of buzzing once. App 0.1.8
+- Send works on a phone while the agent answers, as Enter does at a desk, and a message sent mid-reply keeps the reply that is streaming on screen and shows it once
+- With browser uploads off, the attach refusal points at the file browser's Add to chat when workspace references are on
+- Removing an attached file clears the "too large for one message" mark it caused
+- A dropped frame after a reconnect or gateway restart still triggers a recovery read
+- The model header keeps the model picked for a room after switching rooms or reloading
+- Hovering a line, area or candle chart shows the point's label instead of "01 Jan '70"
+- A bar list with a long title, unit or note is cut to its limit instead of falling back to raw JSON
+- Diffs and file previews keep their colour through multi-line comments and strings, and text, console, output and log code blocks stay plain instead of being coloured by a guessed language
+- Typing in chat search no longer redraws every message on each key
+- Cmd/Ctrl+F in Attention and Tasks opens the browser's find instead of the hidden chat search
+- Unassigned tasks run with a shell: they launch like assigned ones, under the main agent, and report into the main chat when they finish (the HTTP spawn path they used denied shell tools)
+- Moving a running card out of In Progress ends its run and asks the agent to stop, instead of showing it Running for good
+- A large board or several open tabs polling the task list no longer block creating a task, and a hidden Tasks tab stops polling
+- Saving an edit to a task in a custom column keeps it there, and configured column titles show as typed
+- A search or filter with no matching tasks says "No tasks match" with Clear filters
+- A proposal that fails to approve or reject says why on its row, and an update proposal shows its task and the new values
+- The cron channel picker reads the OpenClaw config wherever it lives, with comments or trailing commas, and a failed read is not remembered as "no channels"
+- Clearing a custom wake phrase clears it, and Voice phrases saves only after the stored phrases were read
+- The "English-only model" warning follows the model chosen, and the Voice phrases dialog no longer promises an English fallback for send and cancel
+- A repeated spoken line uses the Edge, Xiaomi or Qwen voice just chosen, not the cached old one
+- The usage panel shows the Claude weekly reset and the OpenAI plan name, and a failed usage read shows no "$0.00"
+- Settings > Notifications in the Android app says calls ring through the app
+- A rename, move, delete or restore updates only the folders it touched, without a Loading flash, and a renamed open folder stays open
+- An open tab ends on the last write of a quick burst of writes
+- A file over 1 MB says it is too large to open, with no Retry that cannot work
+- Saving a memory section keeps the lines the agent added while it was open: the editor says the section changed and offers Reload, which keeps the edits until the section has loaded
+- A memory typed on several lines stays one memory, and Delete works after an earlier memory error
+- A daily note written without `## ` sections shows as one entry and opens in the editor
+- The Config tab asks about unsaved changes only when the text changed
+- The Skills tab lists the skills of the agent picked
+- Mark seen on one device is seen on every device
+- Today's failing count agrees with the board once failures are marked seen, and the day summary leaves seen failures out
+- "N tasks done" counts the tasks that reached done today since the last look, and on a phone jumps to them in Today
+- A chat the summaries could not read is asked for again after five minutes, with no Refresh
+- On a phone, a facade cell lights rows in the half that is shown, and a live cell opens Chats today
+- Bring back puts the item straight back in Waiting on you
+- No connect form flashes on load
+- A dropped gateway reconnects at once when the network comes back, the page is shown again or a gateway restart succeeds, and Reconnect in Settings works while it retries
+- A signed-out or expired session brings up the login page, and a session in use no longer ends 30 days after sign-in
+- A writing agent's pill stretches and its row count climbs with the text it streams, holding until the real total arrives
+- The cockpit no longer re-renders on every streamed frame, and a finished turn reads the session list twice instead of three times
+- The agent log lists each event once however many tabs are open
+- A new agent gets its opening task under the id the gateway gave it, and a name that is already an agent is refused
+- An answered agent call whose voice line fails tells the agent to send its details as a message
+- A failed update on macOS points at Nerve's own log, nerve.log
+- Standalone setup prints a start command that works and asks for another port when the chosen one is taken
 - Escape closes the dialog, drawer, menu or picker in front of it. A global shortcut caught every Escape first, so none of them closed on it, and pressing Escape while an agent replied stopped the reply instead. Escape now stops a reply only from Chat, when nothing else used the key, and Escape out of input history keeps the draft
 - On Windows and Linux, Ctrl+C copies without stopping a streaming reply. Only Apple keyboards, where copy is Cmd+C, keep Ctrl+C as a stop key
 - An agent's question from last night, or from before 04:00, still waits on Attention in the morning. Questions were read only from chats active since 04:00, so they dropped off Waiting on you, and a question parked with Later never came back. Waiting on you now looks three days back; Today stays day-bound

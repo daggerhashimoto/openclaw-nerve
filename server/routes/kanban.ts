@@ -35,6 +35,8 @@ import {
   launchKanbanFallbackSubagentViaRpc,
 } from '../lib/kanban-subagent-fallback.js';
 import type {
+  CreateProposalInput,
+  KanbanProposal,
   KanbanTask,
   TaskStatus,
   TaskPriority,
@@ -495,7 +497,7 @@ function pollSessionCompletion(
 
         for (const marker of markers) {
           try {
-            await store.createProposal({
+            await createProposalAndStopAgent(store, {
               type: marker.type,
               payload: marker.payload,
               sourceSessionKey: identity.correlationKey,
@@ -661,7 +663,7 @@ function pollFallbackSessionCompletion(
 
         for (const marker of markers) {
           try {
-            await store.createProposal({
+            await createProposalAndStopAgent(store, {
               type: marker.type,
               payload: marker.payload,
               sourceSessionKey: activeSessionKey,
@@ -1017,9 +1019,23 @@ function stopAgentOfRun(task: KanbanTask): void {
   requestChildStop(task.run?.childSessionKey, task.id);
 }
 
-/** A PATCH, reorder or applied update proposal that ended a running run by moving its card out of In Progress stops the agent too. */
+/** A PATCH, reorder or applied update proposal that ended a running run by changing its card's status stops the agent too. */
 function stopAgentIfRunEnded(before: KanbanTask, after: KanbanTask): void {
   if (before.run?.status === 'running' && after.run?.status === 'aborted') stopAgentOfRun(after);
+}
+
+/**
+ * Create a proposal. An update the board applies at once (auto policy) may end a run, as an
+ * approval does, so the agent is stopped then. Every route-side caller goes through here, the
+ * marker consumers included: a marker in one task's result can move another task.
+ */
+async function createProposalAndStopAgent(
+  store: ReturnType<typeof getKanbanStore>,
+  input: CreateProposalInput,
+): Promise<KanbanProposal> {
+  const { proposal, task, previous } = await store.createProposalWithTask(input);
+  if (previous && task) stopAgentIfRunEnded(previous, task);
+  return proposal;
 }
 
 // PATCH /api/kanban/tasks/:id
@@ -1216,7 +1232,6 @@ app.post('/api/kanban/proposals', rateLimitGeneral, async (c) => {
 
   // Validate payload against type-specific schema
   let safePayload: Record<string, unknown>;
-  let before: KanbanTask | undefined;
   if (type === 'create') {
     const payloadParsed = proposalCreatePayloadSchema.safeParse(payload);
     if (!payloadParsed.success) {
@@ -1237,7 +1252,7 @@ app.post('/api/kanban/proposals', rateLimitGeneral, async (c) => {
     safePayload = payloadParsed.data;
     // Validate that referenced task exists
     try {
-      before = await store.getTask(safePayload.id as string);
+      await store.getTask(safePayload.id as string);
     } catch (err) {
       if (err instanceof TaskNotFoundError) {
         return c.json({ error: 'not_found', details: `Referenced task not found: ${safePayload.id}` }, 404);
@@ -1247,9 +1262,7 @@ app.post('/api/kanban/proposals', rateLimitGeneral, async (c) => {
   }
 
   try {
-    const proposal = await store.createProposal({ type, payload: safePayload, sourceSessionKey, proposedBy });
-    // An update the board applied at once (auto policy) may have ended a run, as an approval does.
-    if (before && proposal.status === 'approved') stopAgentIfRunEnded(before, await store.getTask(before.id));
+    const proposal = await createProposalAndStopAgent(store, { type, payload: safePayload, sourceSessionKey, proposedBy });
     return c.json(proposal, 201);
   } catch (err) {
     const invalidStatusResponse = handleInvalidTaskStatusError(c, err);
@@ -1671,7 +1684,7 @@ app.post('/api/kanban/tasks/:id/complete', rateLimitGeneral, async (c) => {
 
     for (const marker of markers) {
       try {
-        await store.createProposal({
+        await createProposalAndStopAgent(store, {
           type: marker.type,
           payload: marker.payload,
           sourceSessionKey: sessionKey,

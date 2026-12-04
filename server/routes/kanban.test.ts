@@ -2734,13 +2734,15 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
 
     /** An app whose fallback launch links a child session, and a gateway mock that records chat.abort calls. */
     async function buildAppWithChild(chatAbort?: () => Promise<unknown>) {
+      // The first launch links childSessionKey; a card executed later gets a session of its own.
+      let launches = 0;
       vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
         buildKanbanFallbackRunKey: buildMockRootSessionKey,
         resolveKanbanFallbackParentSessionKey: vi.fn(() => 'agent:reviewer:main'),
         launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
           sessionKey: buildMockRootSessionKey(label),
           parentSessionKey,
-          childSessionKey,
+          childSessionKey: launches++ === 0 ? childSessionKey : `${childSessionKey}-later`,
           knownSessionKeysBefore: [parentSessionKey],
           runId: 'run-abort',
         })),
@@ -3090,6 +3092,51 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
         const abortCalls = chatAbortCalls(gatewayRpcMock);
         expect(abortCalls).toHaveLength(1);
         expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+      });
+
+      describe('with markers from another card\'s result (auto mode)', () => {
+        /** Card B runs; card A runs and completes through the API with `resultText` for a marker on B. */
+        async function completeOtherCardWith(markerFor: (taskId: string) => string) {
+          const { app, task, gatewayRpcMock } = await buildAppWithChild();
+          await app.request('/api/kanban/config', jsonPut({ proposalPolicy: 'auto' }));
+
+          const other = await createTask(app, { status: 'todo', assignee: 'agent:reviewer' });
+          const executed = await (await app.request(`/api/kanban/tasks/${other.id}/execute`, json({}))).json() as KanbanTask;
+          // Complete only after the launch has linked its child, so a late link cannot send its own chat.abort.
+          await waitInRealTime(async () => {
+            expect((await latestOf(app, other.id)).run?.childSessionKey).toBe(`${childSessionKey}-later`);
+          });
+          const res = await app.request(`/api/kanban/tasks/${other.id}/complete`, json({
+            sessionKey: executed.run!.sessionKey,
+            result: `Done.\n${markerFor(task.id)}`,
+          }));
+          expect(res.status).toBe(200);
+          return { app, task, gatewayRpcMock };
+        }
+
+        it('a marker that moves the running card sends one chat.abort for its child session', async () => {
+          const { app, task, gatewayRpcMock } = await completeOtherCardWith(
+            (id) => `[kanban:update]{"id":"${id}","status":"todo"}[/kanban:update]`,
+          );
+
+          const latest = await latestOf(app, task.id);
+          expect(latest.status).toBe('todo');
+          expect(latest.run!.status).toBe('aborted');
+          const abortCalls = chatAbortCalls(gatewayRpcMock);
+          expect(abortCalls).toHaveLength(1);
+          expect(abortCalls[0]).toEqual(['chat.abort', { sessionKey: childSessionKey }, expect.any(Number)]);
+        });
+
+        it('a marker that only changes the title sends none and the run keeps running', async () => {
+          const { app, task, gatewayRpcMock } = await completeOtherCardWith(
+            (id) => `[kanban:update]{"id":"${id}","title":"Retitled by marker"}[/kanban:update]`,
+          );
+
+          const latest = await latestOf(app, task.id);
+          expect(latest.title).toBe('Retitled by marker');
+          expect(latest.run!.status).toBe('running');
+          expect(chatAbortCalls(gatewayRpcMock)).toHaveLength(0);
+        });
       });
 
       it('still answers 404 for a missing task', async () => {

@@ -1333,6 +1333,45 @@ describe('approveProposal', () => {
       expect(persisted.status).toBe('todo');
       expect(persisted.run!.status).toBe('aborted');
     });
+
+    it('hands back the card as it was before an auto-applied update, taken inside the same locked section', async () => {
+      await store.updateConfig({ proposalPolicy: 'auto' });
+      const running = await runningTask();
+
+      const { proposal, task, previous } = await store.createProposalWithTask({
+        type: 'update',
+        payload: { id: running.id, status: 'todo' },
+        proposedBy: 'agent:codex',
+      });
+
+      expect(proposal.status).toBe('approved');
+      expect(previous!.status).toBe('in-progress');
+      expect(previous!.run!.status).toBe('running');
+      expect(previous!.version).toBe(running.version);
+      expect(task!.status).toBe('todo');
+      expect(task!.run!.status).toBe('aborted');
+    });
+
+    it('hands back no previous card for a create, or while the proposal waits for approval', async () => {
+      const waiting = await store.createProposalWithTask({
+        type: 'create',
+        payload: { title: 'Waits' },
+        proposedBy: 'agent:codex',
+      });
+      expect(waiting.proposal.status).toBe('pending');
+      expect(waiting.previous).toBeUndefined();
+      expect(waiting.task).toBeUndefined();
+
+      await store.updateConfig({ proposalPolicy: 'auto' });
+      const created = await store.createProposalWithTask({
+        type: 'create',
+        payload: { title: 'Applied at once' },
+        proposedBy: 'agent:codex',
+      });
+      expect(created.proposal.status).toBe('approved');
+      expect(created.task!.title).toBe('Applied at once');
+      expect(created.previous).toBeUndefined();
+    });
   });
 
   it('double approve → error', async () => {

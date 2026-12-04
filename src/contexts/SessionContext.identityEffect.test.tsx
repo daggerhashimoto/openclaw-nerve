@@ -69,7 +69,6 @@ describe('SessionContext identity source', () => {
 
     globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/agentlog') return json({ ok: true });
       if (url === '/api/server-info') {
         return json({ agentName: 'Kim', defaultAgentWorkspaceRoot: '/tmp' });
       }

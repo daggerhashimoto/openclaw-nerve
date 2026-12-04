@@ -2,7 +2,6 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TopBar } from './TopBar';
-import { EventLogContext, EventLogStore } from '@/features/activity/eventLogStore';
 
 vi.mock('./NerveLogo', () => ({
   default: ({ static: still }: { static?: boolean }) => <div data-testid="nerve-logo" data-still={String(Boolean(still))} />,
@@ -10,20 +9,13 @@ vi.mock('./NerveLogo', () => ({
 
 const baseProps: React.ComponentProps<typeof TopBar> = {
   onSettings: vi.fn(),
-  agentLogEntries: [],
   tokenData: null,
-  logGlow: false,
-  eventsVisible: false,
-  logVisible: false,
   viewMode: 'chat',
   onViewModeChange: vi.fn(),
 };
 
 function renderTopBar(props: Partial<React.ComponentProps<typeof TopBar>> = {}) {
-  const eventLog = new EventLogStore();
-  return render(<TopBar {...baseProps} {...props} />, {
-    wrapper: ({ children }) => <EventLogContext.Provider value={eventLog}>{children}</EventLogContext.Provider>,
-  });
+  return render(<TopBar {...baseProps} {...props} />);
 }
 
 describe('TopBar', () => {

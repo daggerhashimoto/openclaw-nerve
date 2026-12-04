@@ -2,10 +2,9 @@
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo, type ReactNode } from 'react';
 import { useGateway } from './GatewayContext';
 import { useSettings } from './SettingsContext';
-import { getSessionKey, type Session, type AgentLogEntry, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type ContentBlock, type SessionsListResponse, type ChatHistoryResponse, type ChatMessage, type GranularAgentState } from '@/types';
+import { getSessionKey, type Session, type GatewayEvent, type EventPayload, type AgentEventPayload, type ChatEventPayload, type SessionsListResponse, type ChatHistoryResponse, type GranularAgentState } from '@/types';
 import { playPing } from '@/features/voice/audio-feedback';
-import { describeToolUse, extractText, toolBlockId } from '@/utils/helpers';
-import { describeLoggedToolCalls } from '@/lib/toolLog';
+import { describeToolUse, extractText } from '@/utils/helpers';
 import { HeartbeatRuns } from '@/features/chat/operations/heartbeatRuns';
 import { buildSessionTree } from '@/features/sessions/sessionTree';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
@@ -16,13 +15,11 @@ import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
-import { EventLogContext, EventLogStore } from '@/features/activity/eventLogStore';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
   getAgentRegistrationName,
   getRootAgentSessionKey,
-  getSessionDisplayLabel,
   getTopLevelAgentSessions,
   isSubagentSessionKey,
   isTopLevelAgentSessionKey,
@@ -192,7 +189,6 @@ interface SessionContextValue {
   spawnSession: (opts: SpawnSessionOpts) => Promise<void>;
   renameSession: (sessionKey: string, label: string) => Promise<void>;
   updateSession: (sessionKey: string, updates: Partial<Session>) => void;
-  agentLogEntries: AgentLogEntry[];
   agentName: string;
 }
 
@@ -205,8 +201,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionsReady, setSessionsReady] = useState(false);
   const [currentSession, setCurrentSessionRaw] = useState('');
-  const [agentLogEntries, setAgentLogEntries] = useState<AgentLogEntry[]>([]);
-  const [eventLog] = useState(() => new EventLogStore());
   const [agentStatus, setAgentStatus] = useState<Record<string, GranularAgentState>>({});
   const agentStatusRef = useRef(agentStatus);
   const [streamedTokens, setStreamedTokens] = useState<Record<string, number>>({});
@@ -224,8 +218,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [unreadSessionKeys, setUnreadSessionKeys] = useState<Set<string>>(new Set());
   const unreadSessionKeysRef = useRef(unreadSessionKeys);
   const soundEnabledRef = useRef(soundEnabled);
-  const logStateRef = useRef<Record<string, boolean>>({});
-  const toolSeenRef = useRef<Map<string, number>>(new Map());
   const terminalPingSeenRef = useRef<Map<string, number>>(new Map());
   const doneTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const delayedRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -678,169 +670,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStreamedTokens(prev => ({ ...prev, [sessionKey]: (prev[sessionKey] ?? 0) + tokens }));
   }, []);
 
-  const shouldLogTool = useCallback((toolId: string) => {
-    if (!toolId) return false;
-    const now = Date.now();
-    const map = toolSeenRef.current;
-    const DEDUP_MS = 5 * 60 * 1000;
-    const last = map.get(toolId);
-    if (last && now - last < DEDUP_MS) return false;
-    map.set(toolId, now);
-    // Prune expired entries when map grows too large
-    if (map.size > 500) {
-      for (const [key, ts] of map) {
-        if (now - ts > DEDUP_MS) map.delete(key);
-      }
-    }
-    return true;
-  }, []);
-
-  // Every open tab sees the same gateway events, so a line may carry a key naming its event: the
-  // list skips a key it already shows, and the server skips one already in the file.
-  const addAgentLogEntry = useCallback((icon: string, text: string, key?: string) => {
-    const entry: AgentLogEntry = { icon, text, ts: Date.now(), key };
-    setAgentLogEntries(prev => key && prev.some(logged => logged.key === key) ? prev : [entry, ...prev].slice(0, 100));
-    fetch('/api/agentlog', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(entry)
-    }).catch(() => {});
-  }, []);
-
-  const friendlyName = useCallback((sk: string) => {
-    if (!sk) return 'unknown';
-    const sess = sessionsRef.current.find(s => getSessionKey(s) === sk);
-    if (sess) return getSessionDisplayLabel(sess, agentName);
-    if (isSubagentSessionKey(sk)) return 'sub-agent ' + sk.split(':').pop()?.slice(0, 8);
-    return sk.split(':').pop() || sk;
-  }, [agentName]);
-
-  const rpcRef = useRef(rpc);
-  
-  useEffect(() => {
-    rpcRef.current = rpc;
-  }, [rpc]);
-
-  const addEvent = useCallback((msg: GatewayEvent) => {
-    const evt = msg.event || 'response';
-    const p = (msg.payload || {}) as EventPayload;
-
-    const chatStateDescs: Record<string, string> = {
-      delta: 'Response streaming', final: 'Response complete',
-      error: 'Chat error', aborted: 'Response aborted',
-    };
-
-    let badge = 'SYSTEM', badgeCls = 'badge-system', desc = evt;
-
-    if (evt.startsWith('chat')) {
-      badge = 'CHAT'; badgeCls = p.state === 'error' ? 'badge-error' : 'badge-chat';
-      desc = chatStateDescs[p.state || ''] || (p.sessionKey ? 'Message from ' + p.sessionKey : 'Chat event');
-    } else if (evt.startsWith('agent')) {
-      badge = 'AGENT'; badgeCls = 'badge-agent';
-      const ap = p as AgentEventPayload;
-      if (ap.stream === 'lifecycle') {
-        const phase = String((ap.data as Record<string, unknown> | undefined)?.phase || '');
-        desc = 'Agent lifecycle: ' + (phase || 'unknown');
-      } else if (ap.stream === 'assistant') {
-        desc = 'Agent assistant output';
-      } else {
-        const state = p.state || p.agentState || '';
-        desc = state ? 'Agent state: ' + state : 'Agent event';
-      }
-    } else if (evt.startsWith('cron')) {
-      badge = 'CRON'; badgeCls = 'badge-cron';
-      desc = p.name ? 'Cron job: ' + p.name : 'Cron job triggered';
-    } else if (evt === 'connect.challenge') {
-      desc = 'Connection challenge received';
-    } else if (evt.startsWith('presence')) {
-      desc = 'Presence update';
-    } else if (evt.startsWith('exec.approval')) {
-      desc = 'Exec approval ' + (evt.includes('request') ? 'requested' : 'resolved');
-    } else if (evt.includes('error')) {
-      badge = 'ERROR'; badgeCls = 'badge-error';
-      desc = (typeof p.message === 'string' ? p.message : p.error) || 'Error occurred';
-    }
-
-    eventLog.add({ badge, badgeCls, desc, ts: new Date() });
-  }, [eventLog]);
-
-  const feedAgentLog = useCallback((evt: string, p: EventPayload) => {
-    const sk = p.sessionKey || '';
-    const name = friendlyName(sk);
-    const isSubagent = isSubagentSessionKey(sk);
-    const isMain = isTopLevelAgentSessionKey(sk);
-    const runId = eventRunId(p);
-
-    const processToolBlocks = (blocks: ContentBlock[]) => {
-      for (const block of blocks) {
-        const key = agentLogKey('tool', sk, toolBlockId(block));
-        for (const desc of describeLoggedToolCalls([block], shouldLogTool)) addAgentLogEntry('🔧', desc, key);
-      }
-    };
-
-    const processMessages = (msgs: ChatMessage[]) => {
-      for (const m of msgs) {
-        if (m.role === 'assistant' && Array.isArray(m.content)) {
-          processToolBlocks(m.content as ContentBlock[]);
-        }
-      }
-    };
-
-    // Handle lifecycle events from CLI agents (Codex, Claude Code CLI)
-    if (evt === 'agent') {
-      const ap = p as AgentEventPayload;
-      if (ap.stream === 'lifecycle') {
-        const phase = (ap.data as Record<string, unknown> | undefined)?.phase;
-        if (phase === 'start') {
-          logStateRef.current['_conv_' + sk] = true;
-          addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started', agentLogKey('start', sk, runId));
-        } else if (phase === 'end') {
-          addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed', agentLogKey('end', sk, runId));
-          delete logStateRef.current['_conv_' + sk];
-        } else if (phase === 'error') {
-          addAgentLogEntry('❌', isMain ? 'generation failed' : name + ' failed', agentLogKey('error', sk, runId));
-          delete logStateRef.current['_conv_' + sk];
-        }
-        return;
-      }
-    }
-
-    if (evt === 'chat') {
-      if ((p.state === 'delta' || p.state === 'started') && !logStateRef.current['_conv_' + sk]) {
-        logStateRef.current['_conv_' + sk] = true;
-        addAgentLogEntry(isMain ? '🧠' : '⚡', isMain ? 'thinking…' : isSubagent ? 'spawned ' + name : name + ' started', agentLogKey('start', sk, runId));
-      }
-      if (Array.isArray(p.content)) processToolBlocks(p.content as ContentBlock[]);
-      if (Array.isArray(p.messages)) processMessages(p.messages as ChatMessage[]);
-      if (p.state === 'final') {
-        if (sk && rpcRef.current) {
-          rpcRef.current('chat.history', { sessionKey: sk, limit: 10 })
-            .then((res: unknown) => processMessages((res as ChatHistoryResponse)?.messages || []))
-            .catch(() => {});
-        }
-        addAgentLogEntry(isMain ? '✦' : '✅', isMain ? 'finished response' : name + ' completed', agentLogKey('end', sk, runId));
-        delete logStateRef.current['_conv_' + sk];
-      } else if (p.state === 'error' || p.state === 'aborted') {
-        const icon = p.state === 'error' ? '❌' : '⛔';
-        const verb = p.state === 'error' ? 'failed' : 'aborted';
-        addAgentLogEntry(icon, isMain ? (p.state === 'error' ? 'generation failed' : 'response aborted') : name + ' ' + verb, agentLogKey(p.state, sk, runId));
-        delete logStateRef.current['_conv_' + sk];
-      }
-    } else if (evt === 'cron') {
-      addAgentLogEntry('⏰', 'cron: ' + (p.name || 'scheduled task fired'));
-    } else if (evt === 'connect.challenge') {
-      addAgentLogEntry('🔗', 'connected to gateway');
-    } else if (evt.includes('error')) {
-      // Two different errors in one run are two lines, so the key holds the text too.
-      const text = (typeof p.message === 'string' ? p.message : p.error) || 'something went wrong';
-      addAgentLogEntry('❌', text, agentLogKey(evt, sk, runId && `${runId}|${text}`));
-    } else if (evt === 'exec.approval.requested') {
-      addAgentLogEntry('🔐', 'requesting exec approval', agentLogKey(evt, sk, runId));
-    } else if (evt === 'exec.approval.resolved') {
-      addAgentLogEntry('🔓', 'exec approved', agentLogKey(evt, sk, runId));
-    }
-  }, [addAgentLogEntry, friendlyName, shouldLogTool]);
-
   const refreshSessions = useCallback(async () => {
     if (!mountedRef.current || connectionState !== 'connected') return;
     const refreshId = ++refreshStartedRef.current;
@@ -991,15 +820,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     scheduleDelayedRefresh();
   }, [scheduleDelayedRefresh]);
 
-  // Subscribe to gateway events for granular status tracking + session state sync + agent log + event log
+  // Subscribe to gateway events for granular status tracking + session state sync
   useEffect(() => {
     const unsub = subscribe((msg: GatewayEvent) => {
       const evt = msg.event;
       const p = (msg.payload || {}) as EventPayload;
 
-      addEvent(msg);
-
-      // A heartbeat is not work to show: it leaves the session dark and the agent log alone.
+      // A heartbeat is not work to show: it leaves the session dark.
       const beat = heartbeatRuns.observe(msg);
       if (beat) {
         // A page opened mid-heartbeat cannot tell it from the snapshot, so a status seeded on the
@@ -1122,14 +949,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           updateSessionFromEvent(sk, updates);
         }
       }
-
-      feedAgentLog(evt, p);
     });
 
     return () => {
       unsub();
     };
-  }, [subscribe, addEvent, setGranularStatus, countStreamedText, markSessionUnread, pingSession, feedAgentLog, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
+  }, [subscribe, setGranularStatus, countStreamedText, markSessionUnread, pingSession, updateSessionFromEvent, extractSessionUpdates, refreshSessions, scheduleTurnEndRefresh, heartbeatRuns]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1244,25 +1069,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }, 30000);
     return () => clearInterval(iv);
   }, [connectionState]);
-
-  // Load agent log on mount
-  useEffect(() => {
-    const controller = new AbortController();
-    (async () => {
-      try {
-        const res = await fetch('/api/agentlog', { signal: controller.signal });
-        const entries = await res.json().catch(() => null) as AgentLogEntry[] | null;
-        if (Array.isArray(entries)) {
-          setAgentLogEntries(entries.slice().reverse().slice(0, 100));
-        }
-      } catch (err) {
-        if (err instanceof Error && err.name !== 'AbortError') {
-          console.debug('[SessionContext] Failed to load agent log:', err.message);
-        }
-      }
-    })();
-    return () => controller.abort();
-  }, []);
 
   // Drops sessions the gateway no longer has: their rows, pins and unread marks, and the current
   // session when it was one of them.
@@ -1478,20 +1284,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     spawnSession,
     renameSession,
     updateSession: updateSessionFromEvent,
-    agentLogEntries,
     agentName,
   }), [
     displaySessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession, busyState, agentStatus, streamedTokens,
     unreadSessions, markSessionRead,
     abortSession, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, spawnSession, renameSession,
-    updateSessionFromEvent, agentLogEntries, agentName,
+    updateSessionFromEvent, agentName,
   ]);
 
-  return (
-    <EventLogContext.Provider value={eventLog}>
-      <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
-    </EventLogContext.Provider>
-  );
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
 export function useSessionContext() {
@@ -1515,14 +1316,6 @@ function replyLength(payload: ChatEventPayload, before: number): number | null {
   if (payload.message && typeof payload.message !== 'string') return extractText(payload.message).length;
   if (typeof payload.deltaText !== 'string') return null;
   return payload.replace ? payload.deltaText.length : before + payload.deltaText.length;
-}
-
-/**
- * What names an agent log line's event the same way in every tab that sees it: the kind, the session and the
- * run, approval or tool call. None when the event carries no id, so such a line is never taken for another's.
- */
-function agentLogKey(kind: string, sessionKey: string, id: string | undefined): string | undefined {
-  return id ? `${kind}|${sessionKey}|${id}` : undefined;
 }
 
 function eventRunId(payload: unknown): string | undefined {

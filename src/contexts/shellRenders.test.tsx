@@ -2,8 +2,8 @@
  * How often the app shell renders while agents write. App reads the session context and the chat
  * state; it renders whenever either value changes, and every shell panel under it renders with it.
  * A probe reading the same contexts counts those renders while a reply streams in the open room and
- * while another session streams in the background. Before the streamed fields and the event log
- * left those contexts, the shell rendered once per gateway frame: 201 times for each reply here.
+ * while another session streams in the background. Before the streamed fields left those contexts,
+ * the shell rendered once per gateway frame: 201 times for each reply here.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useEffect } from 'react';
@@ -106,7 +106,6 @@ describe('shell renders while agents write', () => {
     renders.stream = 0;
     globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes('/api/agentlog')) return jsonResponse([]);
       if (url.includes('/api/sessions/hidden')) return jsonResponse({ ok: true, sessions: [] });
       return jsonResponse({});
     }) as typeof fetch;

@@ -91,7 +91,7 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 | **Interaction** | Streaming chat, markdown, syntax highlighting, diff views, image paste, file previews, voice input, TTS, live transcription preview |
 | **Workspace** | Per-agent file browser, tabbed editor, memory editing, config editing, skills browser |
 | **Operations** | Session tree, subagents, cron scheduling, kanban task board, review flow, proposal inbox, model overrides |
-| **Observability** | Token usage, cost tracking, context meter, Claude Code and Codex plan limits, agent logs, event logs |
+| **Observability** | Token usage, cost tracking, context meter, Claude Code and Codex plan limits |
 | **Polish** | Command palette, responsive UI, four themes, font family and 10px to 24px font size controls, mobile-safe input sizing, hot-reloadable settings, updater with rollback |
 
 ## A closer look

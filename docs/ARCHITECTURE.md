@@ -100,7 +100,7 @@ Layout, left to right: the file explorer column (collapsible; on compact layouts
 |---------|------|------------------|
 | `GatewayContext` | `src/contexts/GatewayContext.tsx` | Wraps `useWebSocket`: connection state, `connect`/`disconnect`, `rpc()` (with a per-request timeout), the attachment limits the Gateway advertised at connect (`attachmentPolicy`), event fan-out through `subscribe()`, model and thinking from the `status` RPC. Saves the gateway URL and token in `localStorage` (`oc-config`) |
 | `SettingsContext` | `src/contexts/SettingsContext.tsx` | UI sounds and their volume, TTS provider and model, STT provider, input mode and model, wake word, panel ratio, theme, font, font sizes, panel visibility toggles, performance mode, and the status bar system resources toggle. Persists to `localStorage`; STT provider and model changes are also sent to the server, and on load the browser adopts the server's STT provider and model |
-| `SessionContext` | `src/contexts/SessionContext.tsx` | Session list (`sessions.list` RPC plus `/api/sessions/hidden`), per-session agent status (`IDLE`, `THINKING`, `STREAMING`, `DONE`, `ERROR`), busy and unread state, the agent log, and session actions: spawn, rename, delete, abort. It also feeds the event log, a store outside the context (`src/features/activity/eventLogStore.ts`) that only the top bar's count and the open Events panel read, so a frame does not re-render the shell |
+| `SessionContext` | `src/contexts/SessionContext.tsx` | Session list (`sessions.list` RPC plus `/api/sessions/hidden`), per-session agent status (`IDLE`, `THINKING`, `STREAMING`, `DONE`, `ERROR`), busy and unread state, and session actions: spawn, rename, delete, abort |
 | `ChatContext` | `src/contexts/ChatContext.tsx` | Run state and gateway event handling for the open session. Composes `useChatMessages` (message buffer, history read in pages, infinite scroll; see [Chat history](#chat-history)), `useChatStreaming` (stream rendering, processing stage, activity log), `useChatRecovery` (reconnect and gap recovery) and `useChatTTS` (spoken replies, completion sounds). The fields that change with every streamed frame (stream, processing stage, last event time, activity log, current tool) sit in a second context: App reads `useChatState()` without them and only the chat panel reads `useChatStream()`; `useChat()` returns both |
 
 Contexts subscribe to gateway events with `GatewayContext.subscribe()`. `SessionContext` tracks `agent` and `chat` events to drive status; `ChatContext` renders the open session's stream and subscribes to that session with `sessions.messages.subscribe` so runs started outside Nerve (a channel message, a heartbeat) appear too.
@@ -111,7 +111,6 @@ Each feature keeps its components, hooks, types and pure logic together. Many ex
 
 | Directory | What lives there |
 |-----------|------------------|
-| `activity/` | `AgentLog` (one line per thing the fleet did) and `EventLog` (raw gateway events) |
 | `attention/` | The Attention view, where the app opens: one board ordered by whose turn it is (Failing, Waiting on you, Working, Done). `AttentionView` renders what `buildBoard` and `buildAttention` derive; `facade/` draws one row of hourly cells per agent and `today/` the day digest. `useAttentionSources` polls tasks and proposals every 5 s and crons every 60 s while the view is active, and the board also reads the session context and the gateway's exec approvals (`execApprovals`). `useAttentionSummaries` and `today/useDaySummary` read `/api/attention/summaries` and `/api/attention/day-summary`, `facade/useAgentActivity` reads `/api/attention/activity`, and `useLater` keeps parked items through `/api/attention/later`. The operator's actions go through `useAttentionActions` and `deferredActions` (an undo window before the request leaves); `useInlineReplies` sends replies and Ask box prompts into sessions; `useBoardKeys` and `triage` carry keyboard triage. Design rules are in the Attention section of [DESIGN.md](../DESIGN.md) |
 | `auth/` | `AuthGate`, `LoginPage`, `useAuth` (reads `/api/auth/status` at load, exposes `login`/`logout`, and `showLoginIfSessionEnded`, which asks again and switches to the login page when the session is gone) |
 | `beads/` | Bead viewer tabs: `links.ts` parses bead links in markdown, `useBeadDetail` fetches `/api/beads/:id`, `BeadViewerTab` renders the bead |
@@ -238,7 +237,6 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | `beads.ts` | `GET /api/beads/:id` | Bead details through the `bd` CLI (`bd show <id> --json`) |
 | `kanban.ts` | `/api/kanban/tasks` (CRUD, `reorder`, `execute`, `complete`, `approve`, `reject`, `abort`), `/api/kanban/proposals` (list, create, `approve`, `reject`), `/api/kanban/config` | Task board. See [Kanban subsystem](#kanban-subsystem) |
 | `skills.ts` | `GET /api/skills` | `openclaw skills list --json --agent <id>` for the selected agent |
-| `agent-log.ts` | `GET`/`POST /api/agentlog` | Persisted agent log (Zod-validated, mutex-protected) |
 | `tokens.ts` | `GET /api/tokens` | Token and spend totals for Today, 7 days or 30 days, from the Gateway's `sessions.usage` (every agent, any host). Only a Gateway without that method falls back to scanning `.jsonl` transcripts |
 | `tts.ts` | `POST /api/tts`, `GET`/`PUT /api/tts/config` | Speech synthesis and voice config |
 | `transcribe.ts` | `POST /api/transcribe`, `GET`/`PUT /api/transcribe/config`, `GET`/`PUT /api/language`, `GET /api/language/support` | Speech-to-text, STT config, language and provider support |
@@ -338,8 +336,8 @@ A room opens on its newest entries and reads further back as the reader scrolls,
 | `session.message` | A row committed to a subscribed session's transcript |
 | `sessions.changed` | With `phase: "message"`, reports a committed row the gateway could not send as `session.message` |
 | `cron` | A cron job fired |
-| `exec.approval.requested`, `exec.approval.resolved` | Exec approval flow (shown in the agent log) |
-| `presence` | Presence updates (event log only) |
+| `exec.approval.requested`, `exec.approval.resolved` | Exec approval flow (keeps the Attention board's approvals current) |
+| `presence` | Presence updates |
 
 ### Server-sent events
 
@@ -351,7 +349,7 @@ The server emits `memory.changed` and `file.changed` (from the file watcher and 
 
 ### REST
 
-REST routes either call the gateway (crons, gateway info, Kanban, remote workspace fallback, subagent spawn) or read local state (workspace files, transcripts, tokens, agent log, server info, the Kanban store).
+REST routes either call the gateway (crons, gateway info, Kanban, remote workspace fallback, subagent spawn) or read local state (workspace files, transcripts, tokens, server info, the Kanban store).
 
 ## Kanban subsystem
 

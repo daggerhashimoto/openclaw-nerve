@@ -74,7 +74,6 @@ const {
     abortSession: vi.fn(),
     spawnSession: vi.fn(),
     renameSession: vi.fn(),
-    agentLogEntries: [],
     agentName: 'Nerve',
   };
 
@@ -199,10 +198,6 @@ vi.mock('@/contexts/SettingsContext', () => ({
     toggleLiveTranscriptionPreview: vi.fn(),
     panelRatio: 60,
     setPanelRatio: vi.fn(),
-    eventsVisible: false,
-    logVisible: false,
-    toggleEvents: vi.fn(),
-    toggleLog: vi.fn(),
     toggleTelemetry: vi.fn(),
     setTheme: vi.fn(),
     setFont: vi.fn(),

@@ -269,6 +269,16 @@ export function useModelEffort(): UseModelEffortReturn {
     ? inheritedEffortLevel ?? INHERITED_EFFORT_FALLBACK_LABEL
     : sessionThinkingLevels.find((level) => level.id === selectedEffort)?.label ?? selectedEffort;
 
+  // A pick lock belongs to the room it was made in. Clear both when the room changes, ahead of
+  // the sync-back checks below, so the render that opens another room already shows its own
+  // model and effort (setState-during-render pattern).
+  const [prevSessionForLock, setPrevSessionForLock] = useState(currentSession);
+  if (currentSession !== prevSessionForLock) {
+    setPrevSessionForLock(currentSession);
+    modelLockUntilRef.current = 0;
+    effortLockUntilRef.current = 0;
+  }
+
   // Sync model dropdown when switching sessions (setState-during-render pattern)
   //
   // Resolve the gateway-reported model to a canonical ID from our options list.
@@ -317,17 +327,8 @@ export function useModelEffort(): UseModelEffortReturn {
     }
   }
 
-  // Clear optimistic locks when switching sessions so a manual model change
-  // on one session doesn't block sync-back on another. Uses setState-during-render
-  // pattern so the lock is cleared BEFORE the sync-back check runs.
-  const [prevSessionForLock, setPrevSessionForLock] = useState(currentSession);
-  if (currentSession !== prevSessionForLock) {
-    setPrevSessionForLock(currentSession);
-    modelLockUntilRef.current = 0;
-    effortLockUntilRef.current = 0;
-  }
-
-  // Cleanup confirmation timer on unmount
+  // The confirmation poll belongs to the room the pick was made in: drop it when that room is left
+  // (or the hook unmounts), so its answer never lands on another room's header.
   useEffect(() => {
     return () => {
       if (confirmTimerRef.current) {
@@ -335,7 +336,7 @@ export function useModelEffort(): UseModelEffortReturn {
         confirmTimerRef.current = null;
       }
     };
-  }, []);
+  }, [currentSession]);
 
   // Load gateway model catalog on mount
   useEffect(() => {

@@ -163,6 +163,12 @@ export function useModelEffort(): UseModelEffortReturn {
   // Track pending confirmation timers so we can clean them up
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // The room open right now, for answers that come back after the operator has moved on.
+  const currentSessionRef = useRef(currentSession);
+  useEffect(() => {
+    currentSessionRef.current = currentSession;
+  }, [currentSession]);
+
   const [selectedModel, setSelectedModel] = useState<string>(model || '--');
   const [prevModelSource, setPrevModelSource] = useState<string | null>(null);
 
@@ -435,6 +441,8 @@ export function useModelEffort(): UseModelEffortReturn {
     setUiError(null);
 
     const prev = selectedModel;
+    // The pick belongs to the room it is made in; its confirmation only counts while that room is open.
+    const pickedInRoom = currentSession;
     setSelectedModel(next);
     // Lock sync-back so polling doesn't revert the optimistic update
     modelLockUntilRef.current = Date.now() + OPTIMISTIC_LOCK_MS;
@@ -527,7 +535,8 @@ export function useModelEffort(): UseModelEffortReturn {
       confirmTimerRef.current = setTimeout(async () => {
         confirmTimerRef.current = null;
         try {
-          const info = await fetchGatewaySessionInfo(currentSession || undefined);
+          const info = await fetchGatewaySessionInfo(pickedInRoom || undefined);
+          if (currentSessionRef.current !== pickedInRoom) return;
           if (info?.model) {
             if (modelRefsMatch(info.model, primaryModelId, modelOptionsList)) {
               setSelectedModel(INHERITED_MODEL_VALUE);
@@ -545,7 +554,7 @@ export function useModelEffort(): UseModelEffortReturn {
         } catch {
           // Non-critical: the optimistic value remains
         } finally {
-          modelLockUntilRef.current = 0;
+          if (currentSessionRef.current === pickedInRoom) modelLockUntilRef.current = 0;
         }
       }, CONFIRM_POLL_DELAY_MS);
     } catch (err) {

@@ -1279,6 +1279,62 @@ describe('approveProposal', () => {
     expect(found.status).toBe('done');
   });
 
+  describe('an update proposal on a running card', () => {
+    async function runningTask() {
+      const task = await createSampleTask({ status: 'todo' });
+      return store.executeTask(task.id);
+    }
+
+    it('ends the run as aborted when it moves the card out of In Progress', async () => {
+      const running = await runningTask();
+      const proposal = await store.createProposal({
+        type: 'update',
+        payload: { id: running.id, status: 'done' },
+        proposedBy: 'agent:codex',
+      });
+
+      const { task, previous } = await store.approveProposal(proposal.id);
+      expect(task.status).toBe('done');
+      expect(task.run!.status).toBe('aborted');
+      expect(task.run!.endedAt).toBe(task.updatedAt);
+      // The route compares this with the result to know the run just ended.
+      expect(previous!.run!.status).toBe('running');
+
+      const persisted = await store.getTask(running.id);
+      expect(persisted.run!.status).toBe('aborted');
+    });
+
+    it('keeps the run running when it only changes the title', async () => {
+      const running = await runningTask();
+      const proposal = await store.createProposal({
+        type: 'update',
+        payload: { id: running.id, title: 'Retitled by agent' },
+        proposedBy: 'agent:codex',
+      });
+
+      const { task } = await store.approveProposal(proposal.id);
+      expect(task.title).toBe('Retitled by agent');
+      expect(task.status).toBe('in-progress');
+      expect(task.run!.status).toBe('running');
+      expect(task.run!.endedAt).toBeUndefined();
+    });
+
+    it('ends the run too when the board applies the proposal at once (auto mode)', async () => {
+      await store.updateConfig({ proposalPolicy: 'auto' });
+      const running = await runningTask();
+
+      await store.createProposal({
+        type: 'update',
+        payload: { id: running.id, status: 'todo' },
+        proposedBy: 'agent:codex',
+      });
+
+      const persisted = await store.getTask(running.id);
+      expect(persisted.status).toBe('todo');
+      expect(persisted.run!.status).toBe('aborted');
+    });
+  });
+
   it('double approve → error', async () => {
     const proposal = await store.createProposal({
       type: 'create',

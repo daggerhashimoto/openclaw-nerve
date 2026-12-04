@@ -1017,7 +1017,7 @@ function stopAgentOfRun(task: KanbanTask): void {
   requestChildStop(task.run?.childSessionKey, task.id);
 }
 
-/** A PATCH or reorder that ended a running run by moving its card out of In Progress stops the agent too. */
+/** A PATCH, reorder or applied update proposal that ended a running run by moving its card out of In Progress stops the agent too. */
 function stopAgentIfRunEnded(before: KanbanTask, after: KanbanTask): void {
   if (before.run?.status === 'running' && after.run?.status === 'aborted') stopAgentOfRun(after);
 }
@@ -1216,6 +1216,7 @@ app.post('/api/kanban/proposals', rateLimitGeneral, async (c) => {
 
   // Validate payload against type-specific schema
   let safePayload: Record<string, unknown>;
+  let before: KanbanTask | undefined;
   if (type === 'create') {
     const payloadParsed = proposalCreatePayloadSchema.safeParse(payload);
     if (!payloadParsed.success) {
@@ -1236,7 +1237,7 @@ app.post('/api/kanban/proposals', rateLimitGeneral, async (c) => {
     safePayload = payloadParsed.data;
     // Validate that referenced task exists
     try {
-      await store.getTask(safePayload.id as string);
+      before = await store.getTask(safePayload.id as string);
     } catch (err) {
       if (err instanceof TaskNotFoundError) {
         return c.json({ error: 'not_found', details: `Referenced task not found: ${safePayload.id}` }, 404);
@@ -1247,6 +1248,8 @@ app.post('/api/kanban/proposals', rateLimitGeneral, async (c) => {
 
   try {
     const proposal = await store.createProposal({ type, payload: safePayload, sourceSessionKey, proposedBy });
+    // An update the board applied at once (auto policy) may have ended a run, as an approval does.
+    if (before && proposal.status === 'approved') stopAgentIfRunEnded(before, await store.getTask(before.id));
     return c.json(proposal, 201);
   } catch (err) {
     const invalidStatusResponse = handleInvalidTaskStatusError(c, err);
@@ -1264,7 +1267,8 @@ app.post('/api/kanban/proposals/:id/approve', rateLimitGeneral, async (c) => {
   const id = c.req.param('id');
 
   try {
-    const { proposal, task } = await store.approveProposal(id);
+    const { proposal, task, previous } = await store.approveProposal(id);
+    if (previous) stopAgentIfRunEnded(previous, task);
     return c.json({ proposal, task });
   } catch (err) {
     const invalidStatusResponse = handleInvalidTaskStatusError(c, err);

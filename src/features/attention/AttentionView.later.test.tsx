@@ -408,6 +408,26 @@ describe('Mark seen', () => {
     expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
   });
 
+  it('is read again when the window gets focus, but not while the page is hidden', async () => {
+    setSources({ tasks: [failedTask()] });
+    await renderView();
+    expect(seenReads()).toHaveLength(1);
+    seenOnServer = [FAILED_KEY];
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await pass(0);
+    expect(seenReads()).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    try {
+      act(() => { window.dispatchEvent(new Event('focus')); });
+      await pass(0);
+      expect(seenReads()).toHaveLength(2);
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
+  });
+
   it('Mark seen leaves Failing at once and tells the server', async () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rebuild the cache' })] });
     await renderView();

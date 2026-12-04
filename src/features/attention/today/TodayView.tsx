@@ -268,7 +268,18 @@ export function TodayView({
   const missing = (Object.keys(daySources) as DaySource[])
     .filter((source) => daySources[source].state === 'error')
     .map((source) => SOURCE_NAMES[source].toLowerCase());
-  const facts = allAnswered ? dayFacts({ ...day, failing: unseenFailing }, missing, board.lanes.waiting, agentNames) : null;
+  // A chat whose failure is marked seen stays red in the list but is not failing in the facts.
+  const factChats = useMemo(() => {
+    const unseenSessions = new Set(board.failingNow.filter((item) => !seenFailingKeys.has(item.key)).map((item) => item.detail.sessionKey));
+    const settle = (rows: ChatRow[]): ChatRow[] => rows.map((row) => ({
+      ...row,
+      failing: row.failing && unseenSessions.has(row.key),
+      children: settle(row.children),
+      finished: settle(row.finished),
+    }));
+    return settle(day.chats);
+  }, [day.chats, board.failingNow, seenFailingKeys]);
+  const facts = allAnswered ? dayFacts({ ...day, failing: unseenFailing, chats: factChats }, missing, board.lanes.waiting, agentNames) : null;
   const summary = useDaySummary({
     active,
     facts,

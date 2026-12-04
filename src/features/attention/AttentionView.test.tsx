@@ -1965,6 +1965,36 @@ describe('agent questions and evidence', () => {
       expect(announcement()).toHaveTextContent(/^\d rows? from Linus at \d\d:00\.$/);
     });
 
+    it('a live cell opens Chats today when the operator closed it, so the working chats are there to light', () => {
+      localStorage.setItem('nerve:attention:today:sections', JSON.stringify({ phone: { chats: false } }));
+      const sessions = [
+        ...FLEET,
+        { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - 30 * MINUTE },
+        { key: 'agent:linus:subagent:w', label: 'Draft the release', spawnedBy: 'agent:linus:main', updatedAt: NOW - MINUTE },
+      ];
+      sessionMock.mockReturnValue({ sessions, sessionsLoading: false, agentStatus: {}, busyState: { 'agent:linus:subagent:w': true } } as never);
+      summariesMock.mockImplementation(reply({}));
+      setSources();
+      renderView({ compact: true });
+
+      const cell = within(screen.getByRole('region', { name: 'Agents today' })).getByRole('button', { name: /^Linus, \d\d:00, working now/ });
+      fireEvent.click(cell);
+      // Once for Today to show and find no rows, and again after Chats today has opened.
+      act(() => { vi.advanceTimersByTime(20); });
+      act(() => { vi.advanceTimersByTime(20); });
+
+      const today = screen.getByTestId('attention-today-pane');
+      expect(today).not.toHaveClass('hidden');
+      expect(within(today).getByRole('button', { name: /Chats today/ })).toHaveAttribute('aria-expanded', 'true');
+      const lit = [...document.querySelectorAll<HTMLElement>('.facade-hit')];
+      expect(lit.length).toBeGreaterThan(0);
+      for (const el of lit) {
+        expect(today).toContainElement(el);
+        expect(el.dataset.lane).toBe('working');
+      }
+      expect(screen.getByTestId('attention-announcer')).toHaveTextContent(/^\d rows? from Linus at \d\d:00\.$/);
+    });
+
     it('a cell lights and scrolls to the row on Now, not the same agent\'s row in the hidden Today', () => {
       // Forge has a review waiting on Now and a task finished in the same hour, listed on Today.
       const sent = NOW - 90 * MINUTE;
@@ -1994,6 +2024,42 @@ describe('agent questions and evidence', () => {
       expect(today.querySelector('.facade-hit')).toBeNull();
       expect(scrolledTo()).toEqual([start]);
       expect(announcement()).toHaveTextContent(`1 row from Forge at ${clock}.`);
+    });
+
+    it('a tasks clause goes to Today and lights the task\'s row in Done, which the count was of', () => {
+      localStorage.setItem('nerve:attention:lastLook', String(NOW - 90 * MINUTE));
+      const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: NOW - 30 * MINUTE, resultAt: NOW - 30 * MINUTE, run: undefined });
+      setSources({ tasks: [shipped] });
+      renderView({ compact: true });
+
+      fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: '1 task done' }));
+      act(() => { vi.advanceTimersByTime(20); });
+
+      const today = screen.getByTestId('attention-today-pane');
+      expect(today).not.toHaveClass('hidden');
+      expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
+      const row = today.querySelector<HTMLElement>('[data-jump="tasks:d9"]');
+      expect(row).toHaveClass('facade-hit');
+      expect(scrolledTo()).toEqual([row]);
+      expect(announcement()).toHaveTextContent('1 task done: 1 row.');
+    });
+
+    it('a review clause stays on Now, though its row is a task\'s too', () => {
+      localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
+      sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+      summariesMock.mockImplementation(reply({}));
+      setSources({ tasks: [task()] });
+      renderView({ compact: true });
+
+      fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Forge sent a review' }));
+      act(() => { vi.advanceTimersByTime(20); });
+
+      expect(screen.getByTestId('attention-now-pane')).not.toHaveClass('hidden');
+      expect(screen.queryByTestId('attention-today-pane')).toBeNull();
+      const start = screen.getByRole('region', { name: 'Start here' });
+      expect(start).toHaveClass('facade-hit');
+      expect(scrolledTo()).toEqual([start]);
+      expect(announcement()).toHaveTextContent('Forge sent a review: 1 row.');
     });
 
     it('a recovered clause lights the row in Since you looked on Now, not the one in the hidden Today', async () => {

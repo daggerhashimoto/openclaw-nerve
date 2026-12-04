@@ -426,6 +426,28 @@ describe('Today: facts and paragraph', () => {
     expect(body.facts.failing).toEqual(['Cron Photo upload is failing: Quota']);
   });
 
+  it('does not call a chat failing in the day paragraph once its failure is marked seen, and still does for one not seen', async () => {
+    const fetchMock = stubFetch({ day: { status: 'ready', text: 'Forge had a rough day.' } });
+    const failedRun = (key: string, label: string): Session => ({
+      ...SUBAGENT, key: `agent:forge:subagent:${key}`, label, status: 'failed', startedAt: at(13), lastRunError: 'Rate limited',
+    });
+    renderToday({
+      seenFailing: ['Wire web push'],
+      sessions: [FORGE_MAIN, failedRun('push', 'Wire web push'), failedRun('docs', 'Index the docs')],
+    });
+    const dayCall = await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => url === '/api/attention/day-summary');
+      expect(call).toBeDefined();
+      return call as unknown as [string, RequestInit];
+    });
+    const body = JSON.parse(String(dayCall[1].body)) as { facts: { failing: string[]; chats: string[] } };
+    expect(body.facts.failing).toEqual(['Index the docs failed: Rate limited']);
+    const chatLine = (title: string) => body.facts.chats.find((line) => line.startsWith(title));
+    expect(chatLine('Index the docs')).toContain('failing');
+    expect(chatLine('Wire web push')).toBeDefined();
+    expect(chatLine('Wire web push')).not.toContain('failing');
+  });
+
   it('keeps the Failing section, with its Seen fold, when every failure is marked seen', async () => {
     stubFetch({ runs: { c2: [{ ts: at(13), status: 'error', error: 'Timeout' }] } });
     renderToday({

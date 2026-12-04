@@ -124,6 +124,25 @@ describe('composeSinceLine', () => {
     expect(line).toBeNull();
   });
 
+  it('counts only the tasks Done today lists: done after the last look and within the working day', () => {
+    // Away since the evening before the last: a task finished then is past, and Done today does not list it.
+    const line = compose({
+      lastLook: at(18, 40) - 24 * 3_600_000,
+      tasks: [doneTask('this-morning', at(9)), doneTask('last-evening', at(22) - 24 * 3_600_000), doneTask('before-four', at(3, 30))],
+    })!;
+    expect(sinceSentence(line)).toBe('Since Fri 18:40: 1 task done.');
+    expect(line.clauses[0].ids).toEqual(['tasks:this-morning']);
+    // Nothing else finished today: no clause, rather than a count with no row to reach.
+    expect(compose({ lastLook: at(18, 40) - 24 * 3_600_000, tasks: [doneTask('last-evening', at(22) - 24 * 3_600_000)] })).toBeNull();
+  });
+
+  it('keeps the evening before midnight in the working day until 04:00', () => {
+    const lastLook = at(18, 40);
+    const now = at(2) + 24 * 3_600_000;
+    const line = compose({ lastLook, now, tasks: [doneTask('late', at(23))] })!;
+    expect(sinceSentence(line)).toBe('Since Sat 18:40: 1 task done.');
+  });
+
   it('says one task in the singular', () => {
     expect(sinceSentence(compose({ tasks: [doneTask('t1', at(19))] })!)).toBe('Since 18:40: 1 task done.');
   });

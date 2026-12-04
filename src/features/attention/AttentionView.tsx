@@ -965,7 +965,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     };
     const find = () => {
       if (settle(false)) return;
-      openToday('earlier');
+      // On a phone the working chats are listed in Chats today, so a closed section opens; at the
+      // desk they are in Working, and an agent's other rows fold into Earlier today.
+      openToday(toToday ? 'chats' : 'earlier');
       requestAnimationFrame(() => { settle(true); });
     };
     // Rows in the half that is hidden cannot be scrolled to: look once Today shows.
@@ -1417,9 +1419,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     nameOf: agentName,
   }) : null;
   const jumpToClause = (clause: SinceClause) => {
+    // The tasks that finished are rows of Done today; the rest, such as a recovered cron, are also
+    // in Since you looked on Now, and a review or a failed task is on Now. On a phone the finished
+    // tasks' half is Today.
+    const toToday = !desk && clause.lane === 'done' && clause.ids.length > 0 && clause.ids.every((id) => id.startsWith('tasks:'));
     const find = () => {
-      // On a phone what finished is in Since you looked on Now, which opens below.
-      const scope = jumpScope('now');
+      const scope = jumpScope(toToday ? 'today' : 'now');
       if (!scope) return;
       const hits = [...scope.querySelectorAll<HTMLElement>('[data-jump]')]
         .filter((el) => (el.dataset.jump ?? '').split(' ').some((id) => clause.ids.includes(id)));
@@ -1438,9 +1443,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       find();
       return;
     }
-    // What finished sits in Done (the desk) and Since you looked; open them first.
+    // What finished sits in Done and Since you looked; open them first, and show Today when that
+    // is where the rows are.
     setSinceOpen(true);
     openToday('done');
+    if (toToday) setSegment('today');
     requestAnimationFrame(find);
   };
   const sinceEl = sinceLine && (

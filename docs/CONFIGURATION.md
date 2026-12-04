@@ -256,7 +256,7 @@ Nerve has an optional password login. When enabled, every `/api/*` route except 
 | `NERVE_AUTH` | `false` | Set to `true` to require a password |
 | `NERVE_PASSWORD_HASH` | *(empty)* | scrypt hash of the password, written by the setup wizard |
 | `NERVE_SESSION_SECRET` | *(empty)* | Secret for HMAC-SHA256 cookie signing (32 random bytes as hex from setup). If unset while auth is on, the server generates an ephemeral secret at startup and sessions do not survive a restart. |
-| `NERVE_SESSION_TTL` | `2592000000` (30 days) | Session lifetime in milliseconds |
+| `NERVE_SESSION_TTL` | `2592000000` (30 days) | Session lifetime in milliseconds. A session in use renews itself: once more than half of it has passed, the next API request gets a fresh cookie, so a session ends only when no signed-in API request reaches Nerve in its second half. |
 
 ```bash
 NERVE_AUTH=true

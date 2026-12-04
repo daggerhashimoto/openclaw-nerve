@@ -2,6 +2,7 @@ import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
 import { readGatewayAttachmentPolicy, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import { subscribeToOnlineStatus } from '@/pwa/online';
+import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -342,6 +343,11 @@ export function useWebSocket(): UseWebSocketReturn {
         // Attempt auto-reconnect
         const attempt = ++reconnectAttemptRef.current;
         setReconnectAttempt(attempt);
+
+        // The first close is the drop itself, so the third is the second failed reconnect. By then
+        // the session may be gone (signed out elsewhere, expired): the proxy refuses the socket with
+        // a 401 the browser does not show, so ask the server and let the login page take over.
+        if (attempt >= 3) void showLoginIfSessionEnded();
 
         const delay = reconnectDelayMs(attempt);
 

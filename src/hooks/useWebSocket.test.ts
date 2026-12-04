@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useWebSocket } from './useWebSocket';
+import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
+
+// The check itself is tested with useAuth; here only when the socket asks for it.
+vi.mock('@/features/auth/useAuth', () => ({ showLoginIfSessionEnded: vi.fn() }));
 
 class MockWebSocket {
   static CONNECTING = 0;
@@ -80,6 +84,7 @@ describe('useWebSocket', () => {
     originalWebSocket = (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket;
     (globalThis as unknown as { WebSocket: typeof MockWebSocket }).WebSocket = MockWebSocket;
     window.sessionStorage.clear();
+    vi.mocked(showLoginIfSessionEnded).mockClear();
     vi.useFakeTimers();
   });
 
@@ -938,6 +943,74 @@ describe('useWebSocket', () => {
       });
 
       expect(sockets).toHaveLength(2);
+    });
+
+    describe('when reconnects keep failing', () => {
+      it('asks whether the session is still good after the second failed reconnect, not before', async () => {
+        const sockets = trackSockets();
+        await connectHook(sockets);
+
+        // The drop itself, then the first failed reconnect: too soon to ask.
+        await loseSocket(sockets);
+        await settle(1000);
+        expect(sockets).toHaveLength(2);
+        await loseSocket(sockets);
+        expect(showLoginIfSessionEnded).not.toHaveBeenCalled();
+
+        // The second failed reconnect.
+        await settle(1500);
+        expect(sockets).toHaveLength(3);
+        await loseSocket(sockets);
+        expect(showLoginIfSessionEnded).toHaveBeenCalledTimes(1);
+      });
+
+      it('keeps asking on each further failed reconnect, since the session can end during a long outage', async () => {
+        const sockets = trackSockets();
+        await connectHook(sockets);
+        await loseSocket(sockets);
+        await settle(1000);
+        await loseSocket(sockets);
+        await settle(1500);
+        await loseSocket(sockets);
+        expect(showLoginIfSessionEnded).toHaveBeenCalledTimes(1);
+
+        await settle(2250);
+        await loseSocket(sockets);
+
+        expect(showLoginIfSessionEnded).toHaveBeenCalledTimes(2);
+      });
+
+      it('does not ask when a reconnect gets through', async () => {
+        const sockets = trackSockets();
+        await connectHook(sockets);
+        await loseSocket(sockets);
+        await settle(1000);
+        await loseSocket(sockets);
+        await settle(1500);
+        act(() => {
+          simulateAuthHandshake(sockets[2]);
+        });
+        await loseSocket(sockets);
+        await settle(1000);
+        act(() => {
+          simulateAuthHandshake(sockets[3]);
+        });
+
+        expect(showLoginIfSessionEnded).not.toHaveBeenCalled();
+      });
+
+      it('counts again from the start after a retry at once', async () => {
+        const sockets = trackSockets();
+        const { result } = await connectHook(sockets);
+        await loseSocket(sockets);
+        await settle(1000);
+        await loseSocket(sockets);
+        act(() => {
+          result.current.retryNow();
+        });
+        await loseSocket(sockets);
+        expect(showLoginIfSessionEnded).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -517,7 +517,8 @@ describe('SessionContext', () => {
   });
 
   it('sends a new agent its opening task under the agent id agents.create returns', async () => {
-    // The gateway keeps the underscore in the id; Nerve's own slug would make it `code-reviewer`.
+    // Nerve's preview id for this name is `code-reviewer`; the gateway answers with another id, and
+    // that answer is the one the new agent's session key must come from.
     let created = false;
     rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
       if (method === 'agents.create') {
@@ -541,7 +542,7 @@ describe('SessionContext', () => {
         <>
           <div data-testid="current-session">{currentSession}</div>
           <button data-testid="spawn-underscore" onClick={() => spawnSession({
-            kind: 'root', agentName: 'code_reviewer', task: 'review the diff', model: 'anthropic/claude-sonnet-4-5',
+            kind: 'root', agentName: 'Code Reviewer', task: 'review the diff', model: 'anthropic/claude-sonnet-4-5',
           })} />
         </>
       );
@@ -556,7 +557,7 @@ describe('SessionContext', () => {
     await waitFor(() => {
       expect(rpcMock).toHaveBeenCalledWith('sessions.patch', expect.objectContaining({
         key: 'agent:code_reviewer:main',
-        label: 'code_reviewer',
+        label: 'Code Reviewer',
       }));
       expect(rpcMock).toHaveBeenCalledWith('chat.send', expect.objectContaining({
         sessionKey: 'agent:code_reviewer:main',
@@ -568,6 +569,75 @@ describe('SessionContext', () => {
       params?.key === 'agent:code-reviewer:main' || params?.sessionKey === 'agent:code-reviewer:main'
     ));
     expect(usedSlugKey).toBe(false);
+  });
+
+  it('keeps an underscore in the default workspace folder of a new agent', async () => {
+    function Spawn() {
+      const { spawnSession } = useSessionContext();
+      return <button data-testid="spawn-code-reviewer" onClick={() => spawnSession({
+        kind: 'root', agentName: 'code_reviewer', task: 'hi', model: 'anthropic/claude-sonnet-4-5',
+      })} />;
+    }
+
+    render(<SessionProvider><Spawn /></SessionProvider>);
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+    await act(async () => {
+      screen.getByTestId('spawn-code-reviewer').click();
+    });
+
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('agents.create', {
+        name: 'code_reviewer',
+        workspace: '~/.openclaw/workspace-code_reviewer',
+      });
+    });
+  });
+
+  it('names the workspace folder of a new agent after the id OpenClaw derives from its name', async () => {
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/server-info')) {
+        return Promise.resolve(jsonResponse({ agentName: 'Jen', defaultAgentWorkspaceRoot: '/managed/workspaces/' }));
+      }
+      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
+      if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
+      return Promise.resolve(jsonResponse({}));
+    }) as typeof fetch;
+
+    function Spawn() {
+      const { spawnSession } = useSessionContext();
+      return (
+        <>
+          <button data-testid="spawn-underscore" onClick={() => spawnSession({
+            kind: 'root', agentName: 'code_reviewer', task: 'hi', model: 'anthropic/claude-sonnet-4-5',
+          })} />
+          <button data-testid="spawn-spaced" onClick={() => spawnSession({
+            kind: 'root', agentName: 'Code Reviewer', task: 'hi', model: 'anthropic/claude-sonnet-4-5',
+          })} />
+        </>
+      );
+    }
+
+    render(<SessionProvider><Spawn /></SessionProvider>);
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('sessions.list', { limit: 1000 }));
+    await act(async () => {
+      screen.getByTestId('spawn-underscore').click();
+    });
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('agents.create', {
+        name: 'code_reviewer',
+        workspace: '/managed/workspaces/code_reviewer',
+      });
+    });
+    await act(async () => {
+      screen.getByTestId('spawn-spaced').click();
+    });
+    await waitFor(() => {
+      expect(rpcMock).toHaveBeenCalledWith('agents.create', {
+        name: 'Code Reviewer',
+        workspace: '/managed/workspaces/code-reviewer',
+      });
+    });
   });
 
   it('refuses a new agent whose name is already an agent, instead of sending its task to that agent', async () => {

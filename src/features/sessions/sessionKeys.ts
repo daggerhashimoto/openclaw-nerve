@@ -10,13 +10,23 @@ const CHANNEL_RE = /^((?:agent:[^:]+))(?::[^:]+)*:channel:.+$/;
 
 export type SessionType = 'main' | 'subagent' | 'cron' | 'cron-run';
 
-function slugifyPart(value: string): string {
-  const trimmed = value.trim().toLowerCase();
-  const slug = trimmed
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-{2,}/g, '-');
-  return slug || 'agent';
+const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+/**
+ * The agent id OpenClaw gives an agent created under this name, so the preview key and the
+ * workspace folder agree with the id the gateway answers with: an id that is already valid is
+ * lower-cased, any other run of characters becomes a `-`, `_` stays, and nothing left is `agent`.
+ */
+function agentIdFromName(name: string): string {
+  const trimmed = name.trim();
+  const lower = trimmed.toLowerCase();
+  if (AGENT_ID_RE.test(trimmed)) return lower;
+  const id = lower
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+/, '')
+    .replace(/-+$/, '')
+    .slice(0, 64);
+  return id || 'agent';
 }
 
 export function getSessionType(sessionKey: string): SessionType {
@@ -366,7 +376,7 @@ export function buildAgentRootSessionKey(
   name: string,
   existingKeys: Iterable<string>,
 ): string {
-  const baseId = slugifyPart(name);
+  const baseId = agentIdFromName(name);
   const existing = new Set(existingKeys);
 
   let candidate = `agent:${baseId}:main`;
@@ -383,7 +393,7 @@ export function buildAgentRootSessionKey(
 
 export function getAgentRegistrationName(name: string, sessionKey: string): string {
   const agentId = getRootAgentId(sessionKey);
-  const baseId = slugifyPart(name);
+  const baseId = agentIdFromName(name);
 
   if (!agentId || agentId === baseId) return name;
 

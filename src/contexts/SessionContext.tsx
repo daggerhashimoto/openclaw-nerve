@@ -1377,10 +1377,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const rootName = opts.agentName?.trim();
       if (!rootName) throw new Error('Agent name is required');
 
-      // Nerve's own slug of the name is only a preview: it picks the registration name and the
-      // workspace folder. The gateway derives the real agent id (it keeps `_`, for one), so the
-      // session key comes from the id agents.create answers with. A name that is already an agent
-      // is refused, so the new agent's label and task never land on the one that exists.
+      // The id Nerve derives from the name (OpenClaw's rule) is only a preview: it picks the
+      // registration name and the workspace folder. The session key comes from the id
+      // agents.create answers with. A name that is already an agent is refused, so the new
+      // agent's label and task never land on the one that exists.
       const previewKey = buildAgentRootSessionKey(
         rootName,
         authoritativeSessions.map(getSessionKey),

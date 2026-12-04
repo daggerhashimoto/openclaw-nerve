@@ -486,7 +486,7 @@ export function useModelEffort(): UseModelEffortReturn {
               await rpc('sessions.patch', { key: currentSession, model: alt.id });
               next = alt.id;
               patchModel = alt.id;
-              setSelectedModel(next);
+              if (currentSessionRef.current === pickedInRoom) setSelectedModel(next);
               try { localStorage.setItem(MODEL_KEY, next); } catch { /* ignore */ }
               wsSucceeded = true;
             } catch {
@@ -560,8 +560,11 @@ export function useModelEffort(): UseModelEffortReturn {
     } catch (err) {
       const errMsg = (err as Error).message || 'Unknown error';
       console.warn('[useModelEffort] All model change attempts failed:', errMsg);
-      setSelectedModel(prev);
-      modelLockUntilRef.current = 0;
+      // A failure that answers after the room changed must not touch the new room's header or lock.
+      if (currentSessionRef.current === pickedInRoom) {
+        setSelectedModel(prev);
+        modelLockUntilRef.current = 0;
+      }
       try { localStorage.setItem(MODEL_KEY, prev); } catch { /* ignore */ }
       setUiError(`Model: ${errMsg}`);
     }

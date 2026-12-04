@@ -95,6 +95,13 @@ describe('chooseFreePort', () => {
     expect(ask).toHaveBeenNthCalledWith(2, '3080');
   });
 
+  it('writes an answer with spaces around it as a plain port number', async () => {
+    const ask = vi.fn().mockResolvedValueOnce(' 3090 ');
+    const { chooseFreePort } = await import('./validators.js');
+
+    await expect(chooseFreePort({ port: '3080', ask, isAvailable })).resolves.toBe('3090');
+  });
+
   it('leaves the port already in .env alone, since a running Nerve holds it', async () => {
     const ask = vi.fn();
     const { chooseFreePort } = await import('./validators.js');

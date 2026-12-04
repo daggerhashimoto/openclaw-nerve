@@ -47,7 +47,8 @@ export async function chooseFreePort(opts: {
   let port = opts.port;
   if (port === opts.existingPort) return port;
   while (!(await isAvailable(Number(port)))) {
-    port = await opts.ask(port);
+    // An answer such as " 3090 " is written as "3090": the port ends up in a URL.
+    port = String(Number(await opts.ask(port)));
   }
   return port;
 }

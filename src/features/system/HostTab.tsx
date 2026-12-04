@@ -2,14 +2,13 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useSettings } from '@/contexts/SettingsContext';
 import {
   formatBytes, formatPercent, formatRate, formatUptime, levelFillClass, levelTextClass, levelWord, primaryMount, resourceLevel,
-  temperatureLevel, vitalFlag, worstVital, type ResourceLevel, type Vital,
+  temperatureLevel, availableVitals, vitalFlag, worstVital, type ResourceLevel, type Vital,
 } from './format';
 import { HOST_POLL_MS, PERFORMANCE_POLL_FACTOR, useSystemResources } from './systemResourcesStore';
 import { Sparkline } from './Sparkline';
 import { spanLabel, type SparkPoint } from './sparklinePath';
 import type { CpuInfo, DiskMount, HistoryPoint, MemoryInfo, ProcessInfo, ResourcesSnapshot } from './types';
 
-const VITALS: Vital[] = ['cpu', 'memory', 'disk', 'network'];
 const VITAL_LABEL: Record<Vital, string> = { cpu: 'CPU', memory: 'Memory', disk: 'Disk', network: 'Network' };
 
 function diskOf(snapshot: ResourcesSnapshot): DiskMount | null {
@@ -118,7 +117,12 @@ function VitalCell({ vital, selected, figure, graph, detail, snapshot, motion, o
       <span className="flex min-h-[1.6rem] items-baseline gap-1.5 whitespace-nowrap">{figure}</span>
       <span className="flex h-8 w-full items-end">{graph}</span>
       {flag
-        ? <span className={`min-w-0 truncate text-[0.8rem] ${levelTextClass(flag.level)}`}>{flag.text}</span>
+        ? (
+          <span className={`flex min-w-0 gap-1 text-[0.8rem] ${levelTextClass(flag.level)}`}>
+            <span className="min-w-0 truncate" title={flag.label}>{flag.label}</span>
+            <span className="shrink-0 whitespace-nowrap">{flag.reading}</span>
+          </span>
+        )
         : <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">{detail}</span>}
     </button>
   );
@@ -171,7 +175,7 @@ function Vitals({ snapshot, history, selected, onSelect, motion }: VitalsProps) 
     );
   };
 
-  const available = VITALS.filter((v) => (v === 'cpu' ? cpu : v === 'memory' ? memory : v === 'disk' ? disk : network && network.interfaces.length > 0));
+  const available = availableVitals(snapshot);
 
   // Left and right step through the cells in reading order and wrap; up and down move a row in the grid; Home and End jump.
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -469,9 +473,14 @@ function HostHeader({ snapshot, stale }: { snapshot: ResourcesSnapshot; stale: b
 export function HostTab() {
   const { performanceMode } = useSettings();
   const { snapshot, history, error } = useSystemResources(true, performanceMode ? HOST_POLL_MS * PERFORMANCE_POLL_FACTOR : HOST_POLL_MS);
-  // Chosen once, from the first reading, then left to the operator: the detail never moves under them.
+  // Chosen once, from the first reading of this visit, then left to the operator: the detail never moves under them.
+  // The store may still hold the last visit's reading on the first render, so that one does not choose.
   const [selected, setSelected] = useState<Vital | null>(null);
-  if (selected === null && snapshot) setSelected(worstVital(snapshot));
+  const [leftFromLastVisit] = useState(snapshot);
+  if (selected === null && snapshot && snapshot !== leftFromLastVisit) {
+    const first = worstVital(snapshot);
+    if (first) setSelected(first);
+  }
 
   if (!snapshot) {
     return (
@@ -482,18 +491,31 @@ export function HostTab() {
   }
 
   const motion = !performanceMode;
-  const vital = selected ?? worstVital(snapshot);
+  // A vital whose readings went away (no interfaces any more) hands over to one that is shown.
+  const available = availableVitals(snapshot);
+  const vital = selected && available.includes(selected) ? selected : worstVital(snapshot);
 
   return (
     <div>
       <HostHeader snapshot={snapshot} stale={error} />
-      <Vitals snapshot={snapshot} history={history} selected={vital} onSelect={setSelected} motion={motion} />
-      <div id="host-vital-panel" role="tabpanel" aria-labelledby={`host-vital-${vital}`} className="space-y-3 pt-2">
-        {vital === 'cpu' && snapshot.cpu && <CpuDetail cpu={snapshot.cpu} snapshot={snapshot} />}
-        {vital === 'memory' && snapshot.memory && <MemoryDetail memory={snapshot.memory} snapshot={snapshot} motion={motion} />}
-        {vital === 'disk' && <DiskDetail snapshot={snapshot} motion={motion} />}
-        {vital === 'network' && <NetworkDetail snapshot={snapshot} />}
-      </div>
+      {vital && (
+        <>
+          <Vitals snapshot={snapshot} history={history} selected={vital} onSelect={setSelected} motion={motion} />
+          {/* A focus stop of its own: nothing inside it takes focus, so Tab from a vital lands on its detail. */}
+          <div
+            id="host-vital-panel"
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby={`host-vital-${vital}`}
+            className="space-y-3 rounded-[2px] pt-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            {vital === 'cpu' && snapshot.cpu && <CpuDetail cpu={snapshot.cpu} snapshot={snapshot} />}
+            {vital === 'memory' && snapshot.memory && <MemoryDetail memory={snapshot.memory} snapshot={snapshot} motion={motion} />}
+            {vital === 'disk' && <DiskDetail snapshot={snapshot} motion={motion} />}
+            {vital === 'network' && <NetworkDetail snapshot={snapshot} />}
+          </div>
+        </>
+      )}
       <p className="mt-4 border-t border-border pt-2 text-[0.8rem] text-muted-foreground">
         {[snapshot.host.kernel, `Node ${snapshot.host.nodeVersion}`].filter(Boolean).join(' · ')}. Updates while this tab is open. It only colours: nothing alerts.
       </p>

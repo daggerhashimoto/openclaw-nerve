@@ -94,8 +94,10 @@ const LEVEL_RANK: Record<ResourceLevel, number> = { ok: 0, warning: 1, critical:
 /** A reading inside a vital's detail that is in a worse state than the vital's own figure. */
 export interface VitalFlag {
   level: ResourceLevel;
-  /** `/boot 96% critical`, `swap 91% high`, `cpu-thermal 88 °C high`. */
-  text: string;
+  /** What the reading is about: `/boot`, `/ inodes`, `swap`, `cpu-thermal`. It may truncate. */
+  label: string;
+  /** The value and its state, which always stay in sight: `96% critical`, `88 °C high`. */
+  reading: string;
 }
 
 function headlineLevel(snapshot: ResourcesSnapshot, vital: Vital): ResourceLevel {
@@ -114,12 +116,12 @@ export function vitalFlag(snapshot: ResourcesSnapshot, vital: Vital): VitalFlag 
   const readings: VitalFlag[] = [];
   const percent = (what: string, value: number | null | undefined) => {
     const level = resourceLevel(value);
-    if (level !== 'ok' && value != null) readings.push({ level, text: `${what} ${formatPercent(value)} ${levelWord(level)}` });
+    if (level !== 'ok' && value != null) readings.push({ level, label: what, reading: `${formatPercent(value)} ${levelWord(level)}` });
   };
   if (vital === 'cpu') {
     for (const t of snapshot.host.temperatures ?? []) {
       const level = temperatureLevel(t.celsius);
-      if (level !== 'ok') readings.push({ level, text: `${t.label} ${Math.round(t.celsius)} °C ${levelWord(level)}` });
+      if (level !== 'ok') readings.push({ level, label: t.label, reading: `${Math.round(t.celsius)} °C ${levelWord(level)}` });
     }
   } else if (vital === 'memory' && snapshot.memory) {
     percent('swap', snapshot.memory.swap?.usedPercent);
@@ -142,11 +144,25 @@ export function vitalLevel(snapshot: ResourcesSnapshot, vital: Vital): ResourceL
   return vitalFlag(snapshot, vital)?.level ?? headlineLevel(snapshot, vital);
 }
 
-/** The vital the Host tab opens on: the one in the worst state, so it leads with what is wrong; CPU while all is well. */
-export function worstVital(snapshot: ResourcesSnapshot): Vital {
-  let worst: Vital = 'cpu';
-  for (const vital of ['memory', 'disk'] as const) {
-    if (LEVEL_RANK[vitalLevel(snapshot, vital)] > LEVEL_RANK[vitalLevel(snapshot, worst)]) worst = vital;
+/** The vitals the Host tab can show for this host, in grid order. */
+export function availableVitals(snapshot: ResourcesSnapshot): Vital[] {
+  const vitals: Vital[] = [];
+  if (snapshot.cpu) vitals.push('cpu');
+  if (snapshot.memory) vitals.push('memory');
+  if (primaryMount(snapshot.disks?.mounts ?? [])) vitals.push('disk');
+  if ((snapshot.network?.interfaces.length ?? 0) > 0) vitals.push('network');
+  return vitals;
+}
+
+/**
+ * The vital the Host tab opens on: of those it can show, the one in the worst state, so it leads with
+ * what is wrong; the first shown (CPU on most hosts) while all is well; `null` when it can show none.
+ */
+export function worstVital(snapshot: ResourcesSnapshot): Vital | null {
+  const vitals = availableVitals(snapshot);
+  let worst: Vital | null = vitals[0] ?? null;
+  for (const vital of vitals) {
+    if (worst && LEVEL_RANK[vitalLevel(snapshot, vital)] > LEVEL_RANK[vitalLevel(snapshot, worst)]) worst = vital;
   }
   return worst;
 }

@@ -191,6 +191,22 @@ describe('agent-workspace', () => {
     expect(() => resolveAgentWorkspace('../oops')).toThrow(/agent id/i);
     expect(() => resolveAgentWorkspace('bad/name')).toThrow(/agent id/i);
     expect(() => resolveAgentWorkspace('two words')).toThrow(/agent id/i);
-    expect(() => resolveAgentWorkspace('bad_agent')).toThrow(/agent id/i);
+    expect(() => resolveAgentWorkspace('a/b')).toThrow(/agent id/i);
+    expect(() => resolveAgentWorkspace('code_reviewer/../x')).toThrow(/agent id/i);
+    expect(() => resolveAgentWorkspace('_agent')).toThrow(/agent id/i);
+    expect(() => resolveAgentWorkspace('a'.repeat(65))).toThrow(/agent id/i);
+  });
+
+  it('accepts every agent id OpenClaw accepts, underscores included', async () => {
+    const { resolveAgentWorkspace } = await loadModule();
+
+    expect(resolveAgentWorkspace('code_reviewer')).toEqual({
+      agentId: 'code_reviewer',
+      workspaceRoot: path.join(homeDir, '.openclaw', 'workspace-code_reviewer'),
+      memoryPath: path.join(homeDir, '.openclaw', 'workspace-code_reviewer', 'MEMORY.md'),
+      memoryDir: path.join(homeDir, '.openclaw', 'workspace-code_reviewer', 'memory'),
+    });
+    expect(resolveAgentWorkspace('a_b-c_').agentId).toBe('a_b-c_');
+    expect(resolveAgentWorkspace('a'.repeat(64)).agentId).toBe('a'.repeat(64));
   });
 });

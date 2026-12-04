@@ -739,7 +739,7 @@ describe('useModelEffort', () => {
 
     // Session context that keeps its rows, so updateSession lands on the row as it does live.
     // With applyUpdates false the row never changes, as for a row that carries no model.
-    function useRooms(rows: Array<{ key: string; model?: string }>, rpc: ReturnType<typeof vi.fn>, applyUpdates = true) {
+    function useRooms(rows: Array<{ key: string; model?: string; thinkingLevel?: string }>, rpc: ReturnType<typeof vi.fn>, applyUpdates = true) {
       const state = { currentSession: rows[0].key, sessions: rows.map((row) => ({ ...row })) };
       const updateSession = vi.fn((key: string, updates: Record<string, unknown>) => {
         if (!applyUpdates) return;
@@ -796,6 +796,104 @@ describe('useModelEffort', () => {
       await runtimeAskedAgain(runtimeCalls, MAIN, askedBefore);
 
       expect(result.current.selectedModel).toBe(QWEN.id);
+    });
+
+    it('shows the other room\'s model on the render that opens it, even right after a pick', async () => {
+      const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([{ key: MAIN, model: GLM.id }, { key: OTHER, model: GLM.id }], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+        expect(result.current.modelOptions.map((option) => option.value)).toContain(QWEN.id);
+      });
+      await runtimeAskedAgain(runtimeCalls, MAIN, 0);
+
+      await act(async () => {
+        await result.current.handleModelChange(QWEN.id);
+      });
+      expect(result.current.selectedModel).toBe(QWEN.id);
+
+      // The pick is still held against sync-back: the other room opens inside the lock window.
+      rooms.currentSession = OTHER;
+      rerender();
+      expect(result.current.selectedModel).toBe('primary');
+
+      const askedBefore = runtimeCalls.filter((asked) => asked === MAIN).length;
+      rooms.currentSession = MAIN;
+      rerender();
+      expect(result.current.selectedModel).toBe(QWEN.id);
+      await runtimeAskedAgain(runtimeCalls, MAIN, askedBefore);
+      expect(result.current.selectedModel).toBe(QWEN.id);
+    });
+
+    it('shows the other room\'s effort on the render that opens it, even right after a pick', async () => {
+      const runtimeCalls = stubRuntime({});
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([
+        { key: MAIN, model: GLM.id, thinkingLevel: 'low' },
+        { key: OTHER, model: GLM.id, thinkingLevel: 'high' },
+      ], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.selectedEffort).toBe('low');
+      });
+      await runtimeAskedAgain(runtimeCalls, MAIN, 0);
+
+      await act(async () => {
+        await result.current.handleEffortChange('medium');
+      });
+      expect(result.current.selectedEffort).toBe('medium');
+
+      rooms.currentSession = OTHER;
+      rerender();
+      expect(result.current.selectedEffort).toBe('high');
+      expect(result.current.selectedEffortLabel).toBe('high');
+
+      rooms.currentSession = MAIN;
+      rerender();
+      expect(result.current.selectedEffort).toBe('medium');
+    });
+
+    it('does not put the picked model on the header of a room opened before the confirmation poll lands', async () => {
+      const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
+      const stubbedFetch = globalThis.fetch;
+      // The gateway confirms the pick for the room it was made in.
+      globalThis.fetch = vi.fn((input: string | URL | Request) => {
+        if (String(input) === `/api/gateway/session-info?sessionKey=${encodeURIComponent(MAIN)}`) {
+          return Promise.resolve(jsonResponse({ model: QWEN.id }));
+        }
+        return stubbedFetch(input);
+      }) as typeof globalThis.fetch;
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([{ key: MAIN, model: GLM.id }, { key: OTHER, model: GLM.id }], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe('primary');
+        expect(result.current.modelOptions.map((option) => option.value)).toContain(QWEN.id);
+      });
+      await runtimeAskedAgain(runtimeCalls, MAIN, 0);
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => {
+        await result.current.handleModelChange(QWEN.id);
+      });
+
+      rooms.currentSession = OTHER;
+      rerender();
+      expect(result.current.selectedModel).toBe('primary');
+
+      // The poll the pick scheduled would fire now.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(result.current.selectedModel).toBe('primary');
     });
 
     it('shows the transcript model for a subagent room whose row has none', async () => {

@@ -130,6 +130,20 @@ describe('workspace routes', () => {
     expect(json.files.find((file) => file.key === 'user')?.exists).toBe(false);
   });
 
+    it('serves the workspace of an agent whose id has an underscore', async () => {
+      const underscoreWorkspace = path.join(homeDir, '.openclaw', 'workspace-code_reviewer');
+      await fs.mkdir(underscoreWorkspace, { recursive: true });
+      await fs.writeFile(path.join(underscoreWorkspace, 'TOOLS.md'), 'reviewer tools');
+
+      const app = await buildApp();
+      const res = await app.request('/api/workspace?agentId=code_reviewer');
+
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as { ok: boolean; files: Array<{ key: string; exists: boolean }> };
+      expect(json.ok).toBe(true);
+      expect(json.files.find((file) => file.key === 'tools')?.exists).toBe(true);
+    });
+
     it('rejects invalid agent ids', async () => {
       const app = await buildApp();
       const res = await app.request('/api/workspace?agentId=../bad');

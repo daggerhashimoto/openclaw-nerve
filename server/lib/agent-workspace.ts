@@ -9,7 +9,12 @@ export interface AgentWorkspace {
   memoryDir: string;
 }
 
-const AGENT_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+/**
+ * An agent id as OpenClaw accepts it (`[a-z0-9][a-z0-9_-]{0,63}`). Lower case only: the gateway's
+ * ids are lower case, and a folder is named after the id as given. `.` and `/` stay out, so an id
+ * cannot leave its folder.
+ */
+const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export class InvalidAgentIdError extends Error {
   constructor(agentId: string) {

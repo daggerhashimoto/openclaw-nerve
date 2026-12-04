@@ -1045,7 +1045,7 @@ Results are cached per range and time zone for 60 seconds, and for 30 seconds wh
 
 ## Memories
 
-All memory routes accept an optional `agentId` scope: a query parameter on every route, or a body field on `POST`, `PUT` and `DELETE`. If omitted, Nerve uses `main`. An id is 1 to 64 characters of lowercase letters, digits and hyphens, starting and ending with a letter or digit. Anything else returns 400 with `{ "ok": false, "error": "Invalid agentId" }`.
+All memory routes accept an optional `agentId` scope: a query parameter on every route, or a body field on `POST`, `PUT` and `DELETE`. If omitted, Nerve uses `main`. An id is 1 to 64 characters of lowercase letters, digits, hyphens and underscores, starting with a letter or digit (the ids OpenClaw gives agents). Anything else returns 400 with `{ "ok": false, "error": "Invalid agentId" }`.
 
 Files for `main` come from `MEMORY_PATH` and `MEMORY_DIR` (defaults `~/.openclaw/workspace/MEMORY.md` and `~/.openclaw/workspace/memory/`). Other agents use the workspace configured for them in the OpenClaw config. If that workspace is not on the local filesystem (or `NERVE_WORKSPACE_REMOTE=true`), `GET /api/memories`, `POST /api/memories`, `PUT /api/memories/section` and `DELETE /api/memories` read and write `MEMORY.md` through the gateway instead. `GET /api/memories/section` always reads the local file, so for a remote workspace it returns 404 `File not found`. Daily files are always local-only.
 
@@ -1511,7 +1511,7 @@ Returns the model and thinking level a session actually runs with, recovered fro
 | `thinking` | `string \| null` | The first `thinking_level_change` entry in the first 20 transcript lines, else the stored level (lower-cased) |
 | `missing` | `boolean` | `true` when the session is not in the store or its transcript file cannot be found. Stored values are still returned |
 
-**Errors:** 400 `{ "ok": false, "error": "sessionKey is required" }`. An agent id in the key that is not a valid agent id (lowercase letters, digits and hyphens) is not caught and returns 500 `{ "error": "Internal server error" }`.
+**Errors:** 400 `{ "ok": false, "error": "sessionKey is required" }`. An agent id in the key that is not a valid agent id (lowercase letters, digits, hyphens and underscores) is not caught and returns 500 `{ "error": "Internal server error" }`.
 
 ### `GET /api/sessions/:id/model`
 
@@ -1861,7 +1861,7 @@ If the config file has no `channels` object, the response is `{ "channels": [] }
 
 Workspace file routes read and write a fixed set of top-level agent files. They accept an optional `agentId` scope. If omitted, Nerve uses the `main` workspace.
 
-**Workspace selection.** `agentId` is trimmed. An empty value or `main` selects the main workspace, which is the directory that contains `MEMORY_PATH` (default `~/.openclaw/workspace`). Any other id must match `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` (lowercase letters, digits and hyphens, 1 to 64 characters, no leading or trailing hyphen). It maps to the `workspace` configured for that agent in the OpenClaw config (`agents.entries.<agentId>`, or `agents.list[]` in configs older than OpenClaw 2026.9; when `agents.entries` is present, `agents.list` is not read, as in OpenClaw), otherwise to `<agents.defaults.workspace>/<agentId>`, otherwise to `workspace-<agentId>` in OpenClaw's state directory (`~/.openclaw` unless `OPENCLAW_STATE_DIR`, `OPENCLAW_PROFILE` or `OPENCLAW_HOME` moves it). An invalid id returns 400 with `{ "ok": false, "error": "Invalid agent id: <id>" }`. The File browser routes use the same rule.
+**Workspace selection.** `agentId` is trimmed. An empty value or `main` selects the main workspace, which is the directory that contains `MEMORY_PATH` (default `~/.openclaw/workspace`). Any other id must match `^[a-z0-9][a-z0-9_-]{0,63}$` (lowercase letters, digits, hyphens and underscores, 1 to 64 characters, starting with a letter or digit; this is the id rule OpenClaw uses, so `code_reviewer` is valid). It maps to the `workspace` configured for that agent in the OpenClaw config (`agents.entries.<agentId>`, or `agents.list[]` in configs older than OpenClaw 2026.9; when `agents.entries` is present, `agents.list` is not read, as in OpenClaw), otherwise to `<agents.defaults.workspace>/<agentId>`, otherwise to `workspace-<agentId>` in OpenClaw's state directory (`~/.openclaw` unless `OPENCLAW_STATE_DIR`, `OPENCLAW_PROFILE` or `OPENCLAW_HOME` moves it). An invalid id returns 400 with `{ "ok": false, "error": "Invalid agent id: <id>" }`. The File browser routes use the same rule.
 
 **Remote workspaces.** A workspace counts as remote when `NERVE_WORKSPACE_REMOTE=true`, or when its directory does not exist on the machine running Nerve (the check is cached for 60 seconds per directory). Remote files are read and written through the gateway RPC methods `agents.files.list`, `agents.files.get` and `agents.files.set`, and responses carry `"remoteWorkspace": true`.
 

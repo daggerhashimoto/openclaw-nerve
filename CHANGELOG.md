@@ -127,6 +127,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An answered agent call whose voice line fails tells the agent to send its details as a message
 - A failed update on macOS points at Nerve's own log, nerve.log
 - Standalone setup prints a start command that works and asks for another port when the chosen one is taken
+- Standalone setup on a Nerve the installer set up as a service ends with the command that restarts the service, instead of `npm run prod`, which failed against the running service and left the new settings unused
 - Escape closes the dialog, drawer, menu or picker in front of it. A global shortcut caught every Escape first, so none of them closed on it, and pressing Escape while an agent replied stopped the reply instead. Escape now stops a reply only from Chat, when nothing else used the key, and Escape out of input history keeps the draft
 - On Windows and Linux, Ctrl+C copies without stopping a streaming reply. Only Apple keyboards, where copy is Cmd+C, keep Ctrl+C as a stop key
 - An agent's question from last night, or from before 04:00, still waits on the Desk in the morning. Questions were read only from chats active since 04:00, so they dropped off Waiting on you, and a question parked with Later never came back. Waiting on you now looks three days back; Today stays day-bound

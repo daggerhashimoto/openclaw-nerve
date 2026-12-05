@@ -714,6 +714,20 @@ describe('AttentionView', () => {
     expect(within(start).getByRole('button', { name: 'Run session' })).toBeInTheDocument();
   });
 
+  it('with Tasks hidden the board can still be all clear, and says what it checked', () => {
+    const off = { state: 'off' } as const;
+    setSources({ tasks: [task()], sources: { ...allLive(), tasks: off, proposals: off } });
+    const { unmount } = renderView({ kanbanEnabled: false });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.getByText(hasText(`Nothing needs you. Checked crons and chats at ${formatClock(NOW)}.`))).toBeInTheDocument();
+    // A task read before Tasks was hidden does not come back as an item.
+    expect(screen.queryByText('Fix the flaky retry test')).toBeNull();
+    unmount();
+
+    renderView({ kanbanEnabled: false, compact: true });
+    expect(within(screen.getByTestId('attention-clear')).getByText(hasText(`Checked crons and chats at ${formatClock(NOW)}.`))).toBeInTheDocument();
+  });
+
   it('empty state only when every source is live', () => {
     setSources();
     const { unmount } = renderView();

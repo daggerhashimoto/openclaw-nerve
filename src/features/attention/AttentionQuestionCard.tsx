@@ -8,7 +8,7 @@
  *   1–9 keyboard shortcuts, free-text "Other", Skip, Later snoozing, and Open chat.
  */
 
-import { useCallback, useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { X } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import {
@@ -92,6 +92,14 @@ export function AttentionQuestionCard({
   const [detailsOpen, setDetailsOpen] = useState(false);
   // On phones a question that is not the lead waits as one line with Answer, like the rows around it.
   const [answering, setAnswering] = useState(false);
+  // Answer goes away as the card opens, so the focus moves on to the question it opened.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusOpened = useRef(false);
+  useEffect(() => {
+    if (!answering || !focusOpened.current) return;
+    focusOpened.current = false;
+    headingRef.current?.focus();
+  }, [answering]);
   const skip = () => {
     if (onSkip) onSkip();
     else void questionsApi.skip(prompt.id);
@@ -368,7 +376,10 @@ export function AttentionQuestionCard({
           type="button"
           data-nav-head=""
           aria-expanded={false}
-          onClick={() => setAnswering(true)}
+          onClick={() => {
+            focusOpened.current = true;
+            setAnswering(true);
+          }}
           className={cn(OUTLINE_BUTTON, 'min-h-[44px] shrink-0')}
         >
           Answer
@@ -441,6 +452,7 @@ export function AttentionQuestionCard({
         )}
 
         <h3
+          ref={headingRef}
           id={headingId}
           data-nav-head=""
           tabIndex={-1}

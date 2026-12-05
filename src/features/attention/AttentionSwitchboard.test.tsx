@@ -510,6 +510,21 @@ describe('Attention Switchboard features', () => {
     expect(document.activeElement).toBe(within(cards[1]).getByRole('button', { name: 'Answer' }));
   });
 
+  it('on a phone Answer opens a folded question and focus moves to its question', () => {
+    questionsWith([
+      makePrompt(),
+      makePrompt({ id: 'q2', agentId: 'kim', sessionKey: 'agent:kim:main', createdAtMs: NOW - 2 * MINUTE }),
+    ]);
+    renderSwitchboard(true);
+    const answer = within(screen.getAllByTestId('attention-question-card')[1]).getByRole('button', { name: 'Answer' });
+    answer.focus();
+    fireEvent.click(answer);
+
+    const opened = screen.getAllByTestId('attention-question-card')[1];
+    expect(within(opened).getAllByRole('radio')).toHaveLength(2);
+    expect(document.activeElement).toBe(within(opened).getByRole('heading', { name: 'Which attention layout should we ship?' }));
+  });
+
   describe('Skip on a question', () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });

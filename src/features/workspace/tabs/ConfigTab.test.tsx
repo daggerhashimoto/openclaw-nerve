@@ -258,7 +258,21 @@ describe('ConfigTab', () => {
       expect(await screen.findByText('old soul')).toBeInTheDocument();
 
       disk.soul = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
+
+      expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
+    });
+
+    it('shows the new SOUL.md when its change lands together with another file\'s', async () => {
+      const { disk } = mockSoulDisk('old soul');
+      const { rerender } = render(<ConfigTab agentId="alpha" />);
+      expect(await screen.findByText('old soul')).toBeInTheDocument();
+
+      disk.soul = 'agent rewrote soul';
+      rerender(<ConfigTab agentId="alpha" fileChanges={[
+        { path: 'SOUL.md', agentId: 'alpha', sequence: 1 },
+        { path: 'notes/today.md', agentId: 'alpha', sequence: 2 },
+      ]} />);
 
       expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
     });
@@ -269,9 +283,9 @@ describe('ConfigTab', () => {
       expect(await screen.findByText('old soul')).toBeInTheDocument();
       expect(soulLoads(fetchMock)).toBe(1);
 
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'IDENTITY.md', agentId: 'alpha', sequence: 1 }} />);
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'bravo', sequence: 2 }} />);
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'notes/SOUL.md', agentId: 'alpha', sequence: 3 }} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'IDENTITY.md', agentId: 'alpha', sequence: 1 }]} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'bravo', sequence: 2 }]} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'notes/SOUL.md', agentId: 'alpha', sequence: 3 }]} />);
 
       expect(soulLoads(fetchMock)).toBe(1);
     });
@@ -287,7 +301,7 @@ describe('ConfigTab', () => {
       await user.type(editor, ' mine');
 
       disk.soul = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
 
       expect(screen.getByRole('textbox')).toHaveValue('old soul mine');
 
@@ -300,7 +314,7 @@ describe('ConfigTab', () => {
 
     it('does not reload a mounted tab for an event it already holds', async () => {
       const { fetchMock } = mockSoulDisk('old soul');
-      render(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 4 }} />);
+      render(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 4 }]} />);
       expect(await screen.findByText('old soul')).toBeInTheDocument();
 
       expect(soulLoads(fetchMock)).toBe(1);
@@ -327,7 +341,7 @@ describe('ConfigTab', () => {
       await user.click(await screen.findByRole('button', { name: /create soul\.md/i }));
       await waitFor(() => expect(resolvePut).toBeDefined());
 
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
       resolvePut?.();
 
       expect(await screen.findByText('File created')).toBeInTheDocument();
@@ -343,8 +357,8 @@ describe('ConfigTab', () => {
       await screen.findByRole('textbox');
 
       disk.soul = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'IDENTITY.md', agentId: 'alpha', sequence: 2 }} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'IDENTITY.md', agentId: 'alpha', sequence: 2 }]} />);
 
       await user.click(screen.getByRole('button', { name: /cancel/i }));
       expect(await screen.findByText('agent rewrote soul')).toBeInTheDocument();
@@ -365,7 +379,7 @@ describe('ConfigTab', () => {
 
       await user.click(screen.getByTitle('Edit'));
       await user.type(await screen.findByRole('textbox'), ' mine');
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
 
       await user.click(screen.getByRole('button', { name: /select config file/i }));
       await user.click(await screen.findByRole('option', { name: 'IDENTITY.md' }));
@@ -403,7 +417,7 @@ describe('ConfigTab', () => {
       expect(screen.getByTitle('Edit')).toBeEnabled();
 
       disk = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
 
       await waitFor(() => expect(releaseReload).toBeDefined());
       expect(screen.getByText('old soul')).toBeInTheDocument();
@@ -435,7 +449,7 @@ describe('ConfigTab', () => {
       expect(await screen.findByText('old soul')).toBeInTheDocument();
 
       disk = 'agent rewrote soul';
-      rerender(<ConfigTab agentId="alpha" lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
+      rerender(<ConfigTab agentId="alpha" fileChanges={[{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }]} />);
 
       expect(await screen.findByText('Failed to load')).toBeInTheDocument();
       expect(screen.getByText('old soul')).toBeInTheDocument();

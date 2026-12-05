@@ -68,7 +68,7 @@ function persistConfigView(view: ConfigView, agentId: string) {
 
 interface ConfigWithSkillsProps {
   agentId: string;
-  lastChangedEvent?: FileTreeChangeEvent | null;
+  fileChanges?: FileTreeChangeEvent[];
 }
 
 /**
@@ -76,7 +76,7 @@ interface ConfigWithSkillsProps {
  * workspace files, or the installed skills. ConfigTab owns the picker while a file is open
  * (it guards unsaved edits); the Skills view carries the same picker so the control never moves.
  */
-function ConfigWithSkills({ agentId, lastChangedEvent }: ConfigWithSkillsProps) {
+function ConfigWithSkills({ agentId, fileChanges }: ConfigWithSkillsProps) {
   const [view, setView] = useState<ConfigView>(() => getInitialConfigView(agentId));
 
   const switchView = useCallback((nextView: ConfigView) => {
@@ -99,7 +99,7 @@ function ConfigWithSkills({ agentId, lastChangedEvent }: ConfigWithSkillsProps) 
       <ConfigTab
         key={agentId}
         agentId={agentId}
-        lastChangedEvent={lastChangedEvent}
+        fileChanges={fileChanges}
         viewOptions={[SKILLS_VIEW_OPTION]}
         onViewChange={handleFileViewChange}
       />
@@ -159,8 +159,8 @@ interface WorkspacePanelProps {
   onOpenTask?: (taskId: string) => void;
   /** Switch to a tab from outside (and, for crons, focus one row). Each new `nonce` is applied once. */
   focusRequest?: { tab: TabId; cronId?: string; nonce: number } | null;
-  /** The latest file.changed event (SSE); the Config tab reloads its file when that file changes. */
-  lastChangedEvent?: FileTreeChangeEvent | null;
+  /** Recent file.changed events (SSE), oldest first; the Config tab reloads its file when that file changes. */
+  fileChanges?: FileTreeChangeEvent[];
 }
 
 export function WorkspacePanel({
@@ -173,7 +173,7 @@ export function WorkspacePanel({
   onOpenBoard,
   onOpenTask,
   focusRequest,
-  lastChangedEvent,
+  fileChanges,
 }: WorkspacePanelProps) {
   const { kanbanVisible } = useSettings();
   const [activeTab, setActiveTab] = useState<TabId>(() => getInitialTab(kanbanVisible));
@@ -258,7 +258,7 @@ export function WorkspacePanel({
           )}
         </div>
         <div className={activeTab === 'config' ? 'h-full' : 'hidden'} hidden={activeTab !== 'config'} role="tabpanel" id="workspace-tabpanel-config" aria-labelledby="workspace-tab-config">
-          {visitedTabs.has('config') && <ConfigWithSkills key={workspaceAgentId} agentId={workspaceAgentId} lastChangedEvent={lastChangedEvent} />}
+          {visitedTabs.has('config') && <ConfigWithSkills key={workspaceAgentId} agentId={workspaceAgentId} fileChanges={fileChanges} />}
         </div>
         {kanbanVisible && (
           <div className={activeTab === 'kanban' ? 'h-full' : 'hidden'} hidden={activeTab !== 'kanban'} role="tabpanel" id="workspace-tabpanel-kanban" aria-labelledby="workspace-tab-kanban">

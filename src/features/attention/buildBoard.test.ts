@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
-import { answeringAsks, ASK_WINDOW_MS, askChatKeys, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
+import { answeringAsks, ASK_WINDOW_MS, askChatKeys, asksRead, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
 import { laterKeyOf, laterUntil } from './later';
 import { buildWorkingSlots } from './slots/buildWorkingSlots';
@@ -253,6 +253,53 @@ describe('buildBoard: a question asked before the working day', () => {
     // Left out of the request, it reads as not read, never as clear.
     const unasked = buildBoard(input({ now: MORNING, sessions: [LINUS_LATE], summariesAsked: new Set() }));
     expect(unasked.brief.sources.asks).toEqual({ state: 'error' });
+    // A pending answer left from before it fell out of the request is never written over: not read.
+    const dropped = buildBoard(input({
+      now: MORNING,
+      sessions: [LINUS_LATE],
+      summaries: { [LINUS_LATE.key]: { status: 'pending', text: 'Old.', lastSpeaker: 'agent' } },
+      summariesAsked: new Set(),
+    }));
+    expect(dropped.brief.sources.asks).toEqual({ state: 'error' });
+  });
+
+  it('a chat read before does not take the board back to loading while it is read again', () => {
+    const rereading = { [LINUS.key]: { status: 'pending' as const, text: 'Shipped it.', lastSpeaker: 'agent' as const, lastAt: at(14, 30) } };
+    // Its first read holds the all-clear.
+    const first = buildBoard(input({ sessions: [LINUS], summaries: rereading }));
+    expect(first.brief.sources.asks).toEqual({ state: 'loading' });
+    expect(first.brief.allClear).toBe(false);
+
+    // Read before: a new message being judged neither holds the board nor shows an ask yet.
+    const read = new Set([LINUS.key]);
+    const again = buildBoard(input({ sessions: [LINUS], summaries: rereading, asksRead: read }));
+    expect(again.brief.sources.asks).toMatchObject({ state: 'live' });
+    expect(again.brief.allClear).toBe(true);
+    expect(again.lanes.waiting).toEqual([]);
+
+    // Back on the Desk with the last answers: the board stands as it was until they are read again.
+    const summaries = { [LINUS.key]: asked('Merge it or wait for CI?', at(14, 30)) };
+    const back = buildBoard(input({ sessions: [LINUS], summaries, summariesStale: true, asksRead: read }));
+    expect(back.brief.sources.asks).toMatchObject({ state: 'live' });
+    expect(back.lanes.waiting.map((item) => item.detail.ask)).toEqual(['Merge it or wait for CI?']);
+    expect(buildBoard(input({ sessions: [LINUS], summaries, summariesStale: true })).brief.sources.asks).toEqual({ state: 'loading' });
+
+    // A failed read is still said, read before or not.
+    const failed = buildBoard(input({ sessions: [LINUS], summaries: { [LINUS.key]: { status: 'error', text: 'Shipped it.' } }, asksRead: read }));
+    expect(failed.brief.sources.asks).toEqual({ state: 'error' });
+  });
+
+  it('counts a chat as read once its answer settles whether it asks', () => {
+    const none: ReadonlySet<string> = new Set();
+    expect(asksRead(none, { a: { status: 'pending', lastSpeaker: 'agent' }, b: { status: 'error' } })).toBe(none);
+    const read = asksRead(none, {
+      a: { status: 'ready', lastSpeaker: 'agent', judged: true },
+      b: { status: 'pending', lastSpeaker: 'operator' },
+      c: { status: 'empty' },
+      d: { status: 'ready', lastSpeaker: 'agent' },
+    });
+    expect([...read].sort()).toEqual(['a', 'b', 'c']);
+    expect(asksRead(read, { a: { status: 'pending', lastSpeaker: 'agent' } })).toBe(read);
   });
 
   it('parked This evening the day after it was asked, it stays in Later overnight and comes back at 18:00', () => {

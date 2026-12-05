@@ -120,6 +120,12 @@ export interface BoardInput extends Omit<AttentionInput, 'asks'> {
    * request's cap) will never answer, so it reads as not read rather than loading. Absent: all.
    */
   summariesAsked?: ReadonlySet<string>;
+  /**
+   * The chats whose ask this board has read before (see {@link asksRead}). Read again (a new
+   * message, a look back at the Desk) such a chat does not take the board back to loading: its
+   * last answer stands until the new one comes, with no ask while the new one is being written.
+   */
+  asksRead?: ReadonlySet<string>;
   agentNames: ReadonlyMap<string, string>;
   /** Later's entries by their key (see laterKeyOf); without them nothing is parked. */
   later?: ReadonlyMap<string, LaterEntry>;
@@ -212,6 +218,12 @@ function askSettled(summary: ThreadSummary): boolean {
   return summary.status === 'empty' || summary.lastSpeaker === 'operator' || summary.judged === true;
 }
 
+/** `read` with every chat whose summary has settled its ask added; `read` itself when none is new. */
+export function asksRead(read: ReadonlySet<string>, summaries: Record<string, ThreadSummary>): ReadonlySet<string> {
+  const added = Object.keys(summaries).filter((key) => !read.has(key) && askSettled(summaries[key]));
+  return added.length === 0 ? read : new Set([...read, ...added]);
+}
+
 function agentName(agentId: string | null, names: ReadonlyMap<string, string>, sessions: readonly Session[]): string | undefined {
   if (!agentId) return undefined;
   const known = names.get(agentId)
@@ -254,15 +266,19 @@ export function buildBoard(input: BoardInput): Board {
     const session = byKey.get(key)!;
     if (live.has(key) || workingBelow(key)) continue;
     if (agentStatus[key]?.status === 'ERROR') continue;
-    const summary = input.summariesStale ? undefined : summaries[key];
+    // Loading is a chat's first read only; read before, its last answer stands meanwhile.
+    const read = input.asksRead?.has(key) ?? false;
+    const asked = !input.summariesAsked || input.summariesAsked.has(key);
+    const summary = input.summariesStale && !read ? undefined : summaries[key];
     if (!summary) {
-      if (input.summariesAsked && !input.summariesAsked.has(key)) unreadable = true;
-      else loading = true;
+      if (!asked) unreadable = true;
+      else if (!read) loading = true;
       continue;
     }
     if (!askSettled(summary)) {
-      if (summary.status === 'error' || summary.status === 'ready') unreadable = true;
-      else loading = true;
+      // Out of the request, a pending answer will never be written over: not read.
+      if (summary.status === 'error' || summary.status === 'ready' || !asked) unreadable = true;
+      else if (!read) loading = true;
       continue;
     }
     if (!summary.judged || summary.lastSpeaker !== 'agent' || !summary.ask) continue;

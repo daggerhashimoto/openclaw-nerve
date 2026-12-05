@@ -69,7 +69,7 @@ import {
   reasonFor,
 } from './briefCopy';
 import { FIRST_RUN_WINDOW_MS, sourcesAllLive } from './buildAttention';
-import { answeringAsks, askChatKeys, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
+import { answeringAsks, askChatKeys, asksRead, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
 import {
   batchReceiptText,
   receiptText,
@@ -458,6 +458,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     setStaleSummaries(null);
   }
   const summariesStale = stale !== null && summaries === stale;
+  // The chats whose ask the board has read: read again, they keep the board as it was meanwhile.
+  const [askRead, setAskRead] = useState<ReadonlySet<string>>(() => new Set());
+  const nextAskRead = asksRead(askRead, summaries);
+  if (nextAskRead !== askRead) setAskRead(nextAskRead);
 
   const board = useMemo(
     () =>
@@ -477,6 +481,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         summaries,
         summariesStale,
         summariesAsked: askedSummaries,
+        asksRead: nextAskRead,
         agentNames,
         later: laterList.entries,
         answering,
@@ -497,6 +502,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       summaries,
       summariesStale,
       askedSummaries,
+      nextAskRead,
       agentNames,
       laterList.entries,
       answering,

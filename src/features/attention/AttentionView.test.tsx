@@ -2332,6 +2332,32 @@ describe('agent questions and evidence', () => {
     expect(screen.queryByText('Loading chats.')).toBeNull();
   });
 
+  it('keeps the all-clear while a chat it has read is read again after a new reply', () => {
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'ready', text: 'Shipped.', lastSpeaker: 'agent', lastAt: NOW - HOUR, judged: true } }));
+    setSources();
+    const { rerenderWith } = renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+
+    // Kim's run ends with a new reply; its summary is written again, which can take minutes.
+    sessionMock.mockReturnValue({
+      sessions: FLEET.map((session) => (session.key === 'agent:kim:main' ? { ...session, updatedAt: NOW } : session)),
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: {},
+    } as never);
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'pending', text: 'Shipped.', lastSpeaker: 'agent', lastAt: NOW } }));
+    rerenderWith({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.getByRole('region', { name: 'Nothing needs you' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading chats.')).toBeNull();
+
+    // The new reply asks something: it comes in as the summary lands.
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': asked('Post them now or after review?', NOW) }));
+    rerenderWith({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+  });
+
   it('a question asked before the working day still waits, its chat asked for ahead of a long day of runs', () => {
     const lastNight = { key: 'agent:linus:main', identityName: 'Linus', updatedAt: startOfWorkingDay(NOW) - 6 * HOUR };
     // More of today's runs than one summaries request answers.
@@ -2421,7 +2447,7 @@ describe('agent questions and evidence', () => {
 });
 
 describe('asks after a reopen', () => {
-  it('does not judge the asks from the last look\'s summaries until they answer again', () => {
+  it('keeps the last look\'s board while the summaries are read again, then updates it in place', () => {
     sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     const quiet = Object.fromEntries(FLEET.map((session) => [session.key, { status: 'ready', text: 'Done.', lastSpeaker: 'agent', judged: true } as ThreadSummary]));
     summariesMock.mockImplementation(() => quiet);
@@ -2435,8 +2461,9 @@ describe('asks after a reopen', () => {
     setSources({ sources: answered() });
     rerenderWith({ active: true });
     expect(screen.queryByText(/^Loading (tasks|proposals|crons)/)).toBeNull();
-    // The same answers as before: not yet read again, so no all-clear on them.
-    expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName('Nothing needs you');
+    // The same answers as before stand until the chats are read again: no loading in between.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.queryByText('Loading chats.')).toBeNull();
 
     const fresh = { ...quiet, 'agent:kim:main': { status: 'ready', text: 'Drafted it.', lastSpeaker: 'agent', lastAt: NOW, judged: true, ask: 'Should I send it?' } as ThreadSummary };
     summariesMock.mockImplementation(() => fresh);

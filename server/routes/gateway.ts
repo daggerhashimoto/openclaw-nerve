@@ -377,14 +377,17 @@ function qualifyCatalogModel(provider: string, rawId: string): { id: string; pro
   return { id: `${trimmedProvider}/${rawId}`, provider: trimmedProvider, bareId: rawId };
 }
 
-/** Names for the agent runtimes the gateway reports. Others are named from their id. */
-const RUNTIME_LABELS: Record<string, string> = {
-  'claude-cli': 'Claude Code',
-  codex: 'Codex',
-  copilot: 'GitHub Copilot',
-  muse: 'Muse',
-  'acp-antigravity': 'Antigravity',
-};
+/**
+ * Names for the agent runtimes the gateway reports. Others are named from their id. A Map, so an
+ * id such as `constructor` is an unknown runtime, not a property every object inherits.
+ */
+const RUNTIME_LABELS = new Map<string, string>([
+  ['claude-cli', 'Claude Code'],
+  ['codex', 'Codex'],
+  ['copilot', 'GitHub Copilot'],
+  ['muse', 'Muse'],
+  ['acp-antigravity', 'Antigravity'],
+]);
 
 /** `opencode-go` -> `Opencode Go`: the plain reading of an id nobody has named. */
 function titleCaseId(id: string): string {
@@ -401,7 +404,7 @@ function titleCaseId(id: string): string {
  */
 function runtimeLabel(runtimeId: string, providerLabel: string): string {
   if (runtimeId === 'openclaw') return providerLabel;
-  const known = RUNTIME_LABELS[runtimeId];
+  const known = RUNTIME_LABELS.get(runtimeId);
   if (known) return known;
   return titleCaseId(runtimeId.startsWith('acp-') ? runtimeId.slice(4) : runtimeId) || runtimeId;
 }

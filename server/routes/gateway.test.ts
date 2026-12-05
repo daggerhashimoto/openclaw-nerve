@@ -576,6 +576,22 @@ describe('gateway routes', () => {
         expect(models.map((m) => m.runtime?.label)).toEqual(['Opencode Go', 'Gemini Cli', 'Some New Harness']);
       });
 
+      it('does not take a runtime name from what every object inherits', async () => {
+        const models = await fetchCatalog([
+          { id: 'a', name: 'A', provider: 'x', agentRuntime: runtime('constructor'), available: true },
+          { id: 'b', name: 'B', provider: 'x', agentRuntime: runtime('toString'), available: true },
+          { id: 'c', name: 'C', provider: 'x', agentRuntime: runtime('__proto__'), available: true },
+          { id: 'd', name: 'D', provider: 'x', agentRuntime: runtime('codex'), available: true },
+        ]);
+
+        expect(models.map((m) => m.runtime)).toEqual([
+          { id: 'constructor', label: 'Constructor' },
+          { id: 'toString', label: 'ToString' },
+          { id: '__proto__', label: 'Proto' },
+          { id: 'codex', label: 'Codex' },
+        ]);
+      });
+
       it('leaves the runtime out when the gateway does not report one', async () => {
         const models = await fetchCatalog([
           { id: 'solo', name: 'Solo', provider: 'openai', available: true },

@@ -9,7 +9,7 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import type { CronJob } from '../hooks/useCrons';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
-import { modelOptionLabels, modelRefDisplay, type ModelLabelSource } from '@/lib/modelLabels';
+import { modelOptionLabels, modelRefDisplay, modelRefSource, type ModelLabelSource } from '@/lib/modelLabels';
 
 interface CronDialogProps {
   open: boolean;
@@ -192,15 +192,16 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
             ...m,
             label: m.label || m.id.split('/').pop() || m.id,
           }));
-          const labels = modelOptionLabels(catalog);
-          const opts = [
+          // The job's saved model, when the catalog does not list it, is labelled with the rest so
+          // it cannot read like a different catalog row.
+          if (prefill?.model && !catalog.some(m => m.id === prefill.model)) {
+            catalog.push(modelRefSource(prefill.model));
+          }
+          const labels = modelOptionLabels(catalog, ['Default model']);
+          setModels([
             { value: '', label: 'Default model' },
             ...catalog.map(m => ({ value: m.id, label: labels.get(m.id) ?? m.label })),
-          ];
-          if (prefill?.model && !opts.some(option => option.value === prefill.model)) {
-            opts.push({ value: prefill.model, label: modelRefDisplay(prefill.model).full });
-          }
-          setModels(opts);
+          ]);
         } else {
           setModels(fallbackModels);
         }

@@ -202,6 +202,30 @@ describe('CronDialog', () => {
     expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ kind: 'agentTurn', model: 'opencode-go/claude-haiku-5-5' });
   });
 
+  it('tells a saved model that is not in the catalog apart from a catalog row that reads the same', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/gateway/models') {
+        return {
+          ok: true,
+          json: async () => ({
+            models: [{ id: 'ollama/qwen2.5:7b', label: 'qwen-local', alias: 'qwen-local', provider: 'ollama' }],
+          }),
+        };
+      }
+      if (url === '/api/channels') return { ok: true, json: async () => ({ channels: [] }) };
+      return { ok: false, json: async () => null };
+    }));
+    renderDialog({ mode: 'edit', initialData: makeJob({ model: 'ollama/qwen-local' }) });
+
+    await screen.findByRole('option', { name: 'Ollama - qwen-local [ollama/qwen-local]' });
+    const shown = Array.from(screen.getByLabelText('Model').querySelectorAll('option')).map((option) => option.textContent);
+    expect(shown).toEqual([
+      'Default model',
+      'Ollama - qwen-local [ollama/qwen2.5:7b]',
+      'Ollama - qwen-local [ollama/qwen-local]',
+    ]);
+  });
+
   it('names a job\'s saved model that is not in the catalog by its provider', async () => {
     renderDialog({ mode: 'edit', initialData: makeJob({ model: 'openrouter/xiaomi/mimo-v2-pro' }) });
 

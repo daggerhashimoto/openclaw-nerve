@@ -5,7 +5,8 @@
  * - Carries the warm Operator plate and the screen's single warm filled button when `warmPrimary`
  *   is true; renders as a quiet outline-action card when another item holds #1.
  * - Supports multi-question steppers, single/multi-select options with Recommended badges and
- *   1–9 keyboard shortcuts, free-text "Other", Skip, Later snoozing, and Open chat.
+ *   1–9 keyboard shortcuts, free-text "Other", Skip, and Open chat. The board offers no Later on
+ *   a question: it expires (15 minutes by default) before the shortest Later time comes.
  */
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';

@@ -42,9 +42,7 @@ vi.mock('@/features/voice/audio-feedback', async (importOriginal) => ({
 }));
 
 // Plain `vitest` runs 50 seeds without connection drops. Drops are on with
-// SIM_SEEDS or SIM_SEED (npm run test:sim, SIM_DROPS=0 to turn them off); one
-// finding there is still open: a prompt sent right after a reconnect is hidden
-// for a moment when the reconnect's older history read lands.
+// SIM_SEEDS or SIM_SEED (npm run test:sim, SIM_DROPS=0 to turn them off).
 const withDrops = process.env.SIM_DROPS !== '0' && Boolean(process.env.SIM_SEED || process.env.SIM_SEEDS);
 const DEFAULT_SEEDS = withDrops ? 100 : 50;
 
@@ -72,11 +70,16 @@ function view(m: ChatMsg) {
   };
 }
 
-/** Settled user and assistant rows on screen, counted by what they say. */
+/**
+ * User and assistant rows on screen, counted by what they say. The user's own prompts count from the moment they
+ * are typed, pending or marked failed: a prompt the person sent must never disappear, even before the gateway
+ * answers for it. Assistant rows count once settled.
+ */
 function shownRows(messages: ChatMsg[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const m of messages) {
-    if ((m.role !== 'user' && m.role !== 'assistant') || m.pending || m.failed || m.streaming) continue;
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    if (m.role === 'assistant' && (m.pending || m.failed || m.streaming)) continue;
     // A final worded differently shows as its recorded reply once history holds it: the same row
     const key = `${m.role}: ${m.rawText.replace(/ Done\.$/, '')}`;
     counts.set(key, (counts.get(key) ?? 0) + 1);

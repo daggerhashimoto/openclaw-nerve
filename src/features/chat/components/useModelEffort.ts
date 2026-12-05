@@ -6,7 +6,8 @@
  * - Per-session model/effort resolution from sessions list
  * - Optimistic updates via sessions.patch RPC
  * - Native-agent models (Antigravity): waiting while the gateway finds them for the room's agent,
- *   the native-permissions question, and a new chat when the room cannot switch
+ *   the native-permissions question, a new chat when the room cannot switch, and no effort control
+ *   when the agent chooses its own effort
  * - localStorage caching for effort per session
  */
 
@@ -22,7 +23,10 @@ import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/mo
 import {
   canUseNativePermissions,
   isNativeAgentModel,
+  nativeAgentChoosesEffort,
+  nativeEffortText,
   nativePermissionsPatch,
+  NATIVE_EFFORT_LABEL,
   providerOfModelRef,
   readRuntimeRestriction,
   runtimeRestrictionText,
@@ -30,7 +34,12 @@ import {
   withNativeModelDiscovery,
   type RuntimeRestriction,
 } from '@/lib/nativeModelSelection';
-import { normalizeThinkingLevel, thinkingLevelsForSession, type ThinkingLevel } from '@/lib/thinkingLevels';
+import {
+  normalizeThinkingLevel,
+  thinkingLevelsForSession,
+  type GatewayThinkingLevel,
+  type ThinkingLevel,
+} from '@/lib/thinkingLevels';
 
 /**
  * Duration (ms) after an optimistic model/effort change during which we ignore
@@ -65,6 +74,8 @@ const INHERITED_MODEL_VALUE = 'primary';
 const INHERITED_EFFORT_VALUE = 'thinkingDefault';
 /** What the inherited effort reads as when the gateway has not said which level the default resolves to. */
 const INHERITED_EFFORT_FALLBACK_LABEL = 'Default';
+/** The effort control's only value while a native agent chooses the effort. Never sent. */
+const NATIVE_EFFORT_VALUE = 'native';
 
 type EffortLevel = ThinkingLevel;
 type EffortSelection = typeof INHERITED_EFFORT_VALUE | EffortLevel;
@@ -75,6 +86,9 @@ type EffortSelection = typeof INHERITED_EFFORT_VALUE | EffortLevel;
 export type GatewayModelInfo = ModelLabelSource & {
   provider: string;
   role?: 'primary' | 'fallback' | 'allowed';
+  /** The levels the gateway publishes for this model (`models.list`); absent when it publishes none. */
+  thinkingLevels?: GatewayThinkingLevel[];
+  thinkingDefault?: string;
 };
 
 type GatewayModelsResponse = {
@@ -211,6 +225,11 @@ export interface UseModelEffortReturn {
   selectedModelTitle: string;
   selectedEffort: string;
   selectedEffortLabel: string;
+  /**
+   * Why the effort control is unavailable for the shown model, for its tooltip: a native agent
+   * (Antigravity) that chooses its own effort. Null when the control works.
+   */
+  effortUnavailableReason: string | null;
   handleModelChange: (next: string) => Promise<void>;
   handleEffortChange: (next: string) => Promise<void>;
   controlsDisabled: boolean;
@@ -309,6 +328,23 @@ export function useModelEffort(): UseModelEffortReturn {
     [gatewayModels],
   );
   const primaryModelId = primaryModel?.id || null;
+
+  // The catalog row of the model the model button shows. Null while the catalog is loading, and for
+  // a model it does not have. It falls back exactly as the button does: a value no option has (`--`
+  // while a cron or subagent room's model is still unknown) reads as the primary model.
+  const shownModelEntry = useMemo<GatewayModelInfo | null>(() => {
+    if (selectedModel === INHERITED_MODEL_VALUE) return primaryModel;
+    if (!modelOptionsList.some((m) => m.id === selectedModel)) return primaryModel;
+    return gatewayModels?.find((entry) => entry.id === selectedModel) ?? null;
+  }, [gatewayModels, modelOptionsList, selectedModel, primaryModel]);
+  // A native agent that chooses its own effort (Antigravity): the effort control has nothing to
+  // offer or send, so it is unavailable and says why. Null for every other model.
+  const effortUnavailableReason = useMemo(() => {
+    if (!shownModelEntry || !nativeAgentChoosesEffort(shownModelEntry)) return null;
+    const shown = modelDisplay(shownModelEntry);
+    return nativeEffortText(shown.harness, shown.name);
+  }, [shownModelEntry]);
+
   const [selectedEffort, setSelectedEffort] = useState<EffortSelection>(() => {
     try {
       const saved = localStorage.getItem(getEffortKey(currentSession)) as EffortSelection | null;
@@ -382,9 +418,13 @@ export function useModelEffort(): UseModelEffortReturn {
 
   // The button and the list's inherited option both say the same thing: the resolved level when
   // it is known, else the plain word. The raw selector value is never shown.
-  const selectedEffortLabel = selectedEffort === INHERITED_EFFORT_VALUE
-    ? inheritedEffortLevel ?? INHERITED_EFFORT_FALLBACK_LABEL
-    : sessionThinkingLevels.find((level) => level.id === selectedEffort)?.label ?? selectedEffort;
+  // A native agent that chooses its own effort shows neither: the row's generic `off` default and
+  // any level stored before the switch say nothing about what the agent runs at.
+  const selectedEffortLabel = effortUnavailableReason
+    ? NATIVE_EFFORT_LABEL
+    : selectedEffort === INHERITED_EFFORT_VALUE
+      ? inheritedEffortLevel ?? INHERITED_EFFORT_FALLBACK_LABEL
+      : sessionThinkingLevels.find((level) => level.id === selectedEffort)?.label ?? selectedEffort;
 
   // A pick lock belongs to the room it was made in. Clear both when the room changes, ahead of
   // the sync-back checks below, so the render that opens another room already shows its own
@@ -866,7 +906,9 @@ export function useModelEffort(): UseModelEffortReturn {
   }, [pendingNativePermissions]);
 
   const handleEffortChange = useCallback(async (next: string) => {
-    if (controlsDisabled) return;
+    // The gateway would store a level for a native agent that chooses its own, and the agent would
+    // never see it: send nothing.
+    if (controlsDisabled || effortUnavailableReason) return;
     setUiError(null);
 
     const prev = selectedEffort;
@@ -901,7 +943,7 @@ export function useModelEffort(): UseModelEffortReturn {
       try { localStorage.setItem(getEffortKey(currentSession), prev); } catch { /* ignore */ }
       setUiError(`Effort: ${errMsg}`);
     }
-  }, [controlsDisabled, selectedEffort, rpc, currentSession, updateSession]);
+  }, [controlsDisabled, effortUnavailableReason, selectedEffort, rpc, currentSession, updateSession]);
 
   // The button and the list's inherited option name the same model: the primary's own text when
   // the catalog says which it is, else the plain word. The raw value `primary` is never shown.
@@ -939,16 +981,18 @@ export function useModelEffort(): UseModelEffortReturn {
     ?? modelOptions[0].label;
 
   const effortOptions = useMemo(
-    () => [
-      {
-        value: INHERITED_EFFORT_VALUE,
-        label: inheritedEffortLevel
-          ? `${inheritedEffortLevel} (default)`
-          : INHERITED_EFFORT_FALLBACK_LABEL,
-      },
-      ...sessionThinkingLevels.map((lvl) => ({ value: lvl.id, label: lvl.label })),
-    ],
-    [inheritedEffortLevel, sessionThinkingLevels],
+    () => (effortUnavailableReason
+      ? [{ value: NATIVE_EFFORT_VALUE, label: NATIVE_EFFORT_LABEL }]
+      : [
+        {
+          value: INHERITED_EFFORT_VALUE,
+          label: inheritedEffortLevel
+            ? `${inheritedEffortLevel} (default)`
+            : INHERITED_EFFORT_FALLBACK_LABEL,
+        },
+        ...sessionThinkingLevels.map((lvl) => ({ value: lvl.id, label: lvl.label })),
+      ]),
+    [effortUnavailableReason, inheritedEffortLevel, sessionThinkingLevels],
   );
 
   return {
@@ -958,8 +1002,11 @@ export function useModelEffort(): UseModelEffortReturn {
     selectedModelLabel,
     selectedModelParts,
     selectedModelTitle,
-    selectedEffort,
+    // The kept selection comes back with a model that has levels; until then the control shows its
+    // one value.
+    selectedEffort: effortUnavailableReason ? NATIVE_EFFORT_VALUE : selectedEffort,
     selectedEffortLabel,
+    effortUnavailableReason,
     handleModelChange,
     handleEffortChange,
     controlsDisabled,

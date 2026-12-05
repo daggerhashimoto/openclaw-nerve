@@ -150,6 +150,7 @@ style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
 font-src 'self' https://fonts.gstatic.com data:;
 connect-src 'self' ws://localhost:* wss://localhost:* http://localhost:* https://localhost:*
             ws://127.0.0.1:* wss://127.0.0.1:* http://127.0.0.1:* https://127.0.0.1:*
+            https://fonts.googleapis.com https://fonts.gstatic.com
             [CSP_CONNECT_EXTRA];
 img-src 'self' data: blob:;
 media-src 'self' blob:;
@@ -163,7 +164,7 @@ form-action 'self'
 What the external sources are for:
 
 - **TradingView** (`script-src`, `frame-src`): the inline `tv` chart type loads TradingView's widget script, which injects frames from several TradingView hosts.
-- **Google Fonts** (`style-src`, `font-src`): the UI fonts load from Google Fonts.
+- **Google Fonts** (`style-src`, `font-src`, `connect-src`): the UI fonts load from Google Fonts. `connect-src` is for the service worker, which fetches the font CSS and files itself to cache them; a worker's own requests are checked against `connect-src`.
 - **`https://www.google.com`** (`frame-src`): inline Google Maps embeds (see [Embedded content](#embedded-content)).
 - **`'self'` in `frame-src`**: the file browser's PDF viewer frames `/api/files/raw`.
 - **`'self'` in `media-src`**: the file browser's video and audio players stream `/api/files/raw`. `blob:` is for TTS playback.

@@ -19,13 +19,14 @@ import type { MiddlewareHandler } from 'hono';
  * - script-src 'self': Only allow scripts from same origin
  * - style-src: Allow self, inline styles (needed for some UI libraries), and Google Fonts
  * - font-src: Allow self and Google Fonts CDN
- * - connect-src: Allow self and WebSocket connections to localhost
+ * - connect-src: Allow self, WebSocket connections to localhost, and Google Fonts
+ *   (the service worker fetches the font CSS and files itself to cache them)
  * - img-src: Allow self, data URIs, and blob URLs (for generated images)
  * - frame-ancestors 'none': Prevent framing (like X-Frame-Options: DENY)
  * - worker-src 'self': The PWA service worker and any workers it spawns
  */
-// Build connect-src dynamically: always include localhost, plus any extra CSP sources
-const baseConnectSrc = "'self' ws://localhost:* wss://localhost:* http://localhost:* https://localhost:* ws://127.0.0.1:* wss://127.0.0.1:* http://127.0.0.1:* https://127.0.0.1:*";
+// Build connect-src dynamically: always include localhost and Google Fonts, plus any extra CSP sources
+const baseConnectSrc = "'self' ws://localhost:* wss://localhost:* http://localhost:* https://localhost:* ws://127.0.0.1:* wss://127.0.0.1:* http://127.0.0.1:* https://127.0.0.1:* https://fonts.googleapis.com https://fonts.gstatic.com";
 
 /**
  * Build CSP directives string lazily — env vars may not be loaded at import time

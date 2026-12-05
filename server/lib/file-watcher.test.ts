@@ -155,10 +155,10 @@ describe('workspace tree watcher', () => {
     vi.useRealTimers();
   });
 
-  async function startTreeWatcher() {
+  async function startTreeWatcher(alsoExisting: string[] = []) {
     runtime.workspaceWatchRecursive = true;
     runtime.configPath = '/tmp/home/.openclaw/openclaw.json';
-    runtime.existing = new Set(['/tmp/home/workspace']);
+    runtime.existing = new Set(['/tmp/home/workspace', ...alsoExisting]);
 
     const mod = await loadWatcherModule();
     await mod.startFileWatcher();
@@ -184,15 +184,62 @@ describe('workspace tree watcher', () => {
     ]);
   });
 
-  it('still skips excluded folders, dot paths and the memory files', async () => {
-    const tree = await startTreeWatcher();
+  it('still skips excluded folders, dot paths and the memory files their own watchers cover', async () => {
+    const tree = await startTreeWatcher(['/tmp/home/workspace/MEMORY.md', '/tmp/home/workspace/memory']);
 
     tree.callback('change', 'node_modules/pkg/logo.png');
     tree.callback('change', '.cache/preview.png');
     tree.callback('change', 'MEMORY.md');
     tree.callback('change', 'memory/2026-12-02.md');
+    vi.advanceTimersByTime(500);
 
     expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it('watches a MEMORY.md the agent writes after Nerve started, and sends that first change', async () => {
+    const tree = await startTreeWatcher();
+    expect(runtime.watched.some((entry) => entry.target === '/tmp/home/workspace/MEMORY.md')).toBe(false);
+
+    runtime.existing.add('/tmp/home/workspace/MEMORY.md');
+    tree.callback('rename', 'MEMORY.md');
+    vi.advanceTimersByTime(500);
+
+    expect(vi.mocked(broadcast).mock.calls).toEqual([
+      ['memory.changed', { source: 'file', file: 'MEMORY.md', agentId: 'main' }],
+      ['file.changed', { path: 'MEMORY.md', agentId: 'main' }],
+    ]);
+    const memoryFile = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace/MEMORY.md');
+    if (!memoryFile) throw new Error('MEMORY.md was not watched');
+
+    // The next write is reported by both watchers and sent once.
+    vi.mocked(broadcast).mockClear();
+    memoryFile.callback('change', 'MEMORY.md');
+    tree.callback('change', 'MEMORY.md');
+    vi.advanceTimersByTime(500);
+    expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('watches a memory/ folder the agent creates after Nerve started, and sends its first note', async () => {
+    const tree = await startTreeWatcher();
+
+    runtime.existing.add('/tmp/home/workspace/memory');
+    tree.callback('rename', 'memory');
+    tree.callback('rename', 'memory/2026-12-06.md');
+    vi.advanceTimersByTime(500);
+
+    expect(vi.mocked(broadcast).mock.calls).toEqual([
+      ['file.changed', { path: 'memory', agentId: 'main' }],
+      ['memory.changed', { source: 'file', file: '2026-12-06.md', agentId: 'main' }],
+      ['file.changed', { path: 'memory/2026-12-06.md', agentId: 'main' }],
+    ]);
+    const memoryDir = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace/memory');
+    if (!memoryDir) throw new Error('memory/ was not watched');
+
+    vi.mocked(broadcast).mockClear();
+    memoryDir.callback('change', '2026-12-06.md');
+    tree.callback('change', 'memory/2026-12-06.md');
+    vi.advanceTimersByTime(500);
+    expect(broadcast).toHaveBeenCalledTimes(2);
   });
 
   it('sends one event per path inside the debounce window', async () => {

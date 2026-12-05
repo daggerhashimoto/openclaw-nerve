@@ -16,6 +16,7 @@ import type { InlineSelectOption } from '@/components/ui/InlineSelect';
 import { useSessionContext, type SpawnSessionOpts, type SubagentCleanupMode } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
+import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
 import { thinkingLevelsForSession, type ThinkingLevel } from '@/lib/thinkingLevels';
 import {
   getRootAgentSessionKey,
@@ -41,22 +42,13 @@ const SELECT_TRIGGER = 'w-full min-h-11 justify-between rounded-[3px] border-inp
 const SELECT_MENU = 'p-1';
 
 type ModelThinkingLevel = { id: string; label?: string };
-type ModelEntry = {
-  id: string;
-  alias?: string;
+type ModelEntry = ModelLabelSource & {
   role?: string;
   thinkingLevels?: ModelThinkingLevel[];
   thinkingDefault?: string;
 };
 type ModelCatalogResponse = {
-  models?: Array<{
-    id: string;
-    label?: string;
-    alias?: string;
-    role?: string;
-    thinkingLevels?: ModelThinkingLevel[];
-    thinkingDefault?: string;
-  }>;
+  models?: Array<Omit<ModelEntry, 'label'> & { label?: string }>;
   error?: string | null;
   source?: string;
 };
@@ -115,7 +107,12 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
         const models = Array.isArray(data.models)
           ? data.models.map((entry) => ({
               id: entry.id,
-              alias: entry.alias || entry.label,
+              label: entry.label || deriveAlias(entry.id),
+              provider: entry.provider,
+              name: entry.name,
+              alias: entry.alias,
+              providerName: entry.providerName,
+              runtime: entry.runtime,
               role: entry.role,
               thinkingLevels: Array.isArray(entry.thinkingLevels) ? entry.thinkingLevels : undefined,
               thinkingDefault: typeof entry.thinkingDefault === 'string' ? entry.thinkingDefault : undefined,
@@ -132,19 +129,21 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
   }, [open]);
 
   // The inherited option names the primary model when the catalog says which it is, as the chat
-  // header does: its own label on the closed select, "<label> (primary)" in the list.
+  // header does: its own text on the closed select, "<text> (primary)" in the list.
   const inheritedModel = useMemo(() => {
     const primary = fetchedModels.find((entry) => entry.role === 'primary');
-    return inheritedModelLabels(primary ? primary.alias || deriveAlias(primary.id) : null);
+    return inheritedModelLabels(primary ? modelDisplay(primary).short : null);
   }, [fetchedModels]);
 
+  // Every option reads `<Harness> - <Model>`, the same text as the chat header's list.
   const modelOptions = useMemo<InlineSelectOption[]>(() => {
     if (fetchedModels.length === 0) return [];
+    const labels = modelOptionLabels(fetchedModels);
     return [
       { value: INHERITED_MODEL_VALUE, label: inheritedModel.option },
       ...fetchedModels.map((entry) => ({
         value: entry.id,
-        label: entry.alias || deriveAlias(entry.id),
+        label: labels.get(entry.id) ?? entry.label,
       })),
     ];
   }, [fetchedModels, inheritedModel]);

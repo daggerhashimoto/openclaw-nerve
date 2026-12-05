@@ -438,6 +438,7 @@ describe('gateway routes', () => {
             id: 'opencode-go/jev-1.14',
             label: 'jev',
             provider: 'opencode-go',
+            name: 'Jev 1.14',
             alias: 'jev',
             configured: true,
             role: 'fallback',
@@ -494,9 +495,95 @@ describe('gateway routes', () => {
 
       expect(json.models).toEqual([
         { id: 'openai/glm-5', label: 'GLM 5', provider: 'openai', configured: false, role: 'allowed', available: true },
-        { id: 'opencode-go/glm-5', label: 'glm', provider: 'opencode-go', alias: 'glm', configured: true, role: 'primary', available: true },
+        { id: 'opencode-go/glm-5', label: 'glm', provider: 'opencode-go', name: 'GLM 5', alias: 'glm', configured: true, role: 'primary', available: true },
         { id: 'openai/solo', label: 'Solo', provider: 'openai', configured: true, role: 'primary', available: true, tags: ['default'] },
       ]);
+    });
+
+    describe('harness of each catalog row', () => {
+      const runtime = (id: string) => ({ id, cloudPlacementSupported: false, source: 'model' });
+
+      async function fetchCatalog(rows: unknown[]) {
+        setDefaults();
+        process.env.OPENCLAW_CONFIG_PATH = '/tmp/openclaw.json';
+        readFileImpl = async () => JSON.stringify({
+          agents: {
+            defaults: {
+              model: { primary: 'anthropic/claude-haiku-5-5' },
+              models: {
+                'anthropic/claude-haiku-5-5': { alias: 'haiku' },
+                'opencode-go/gpt-6-luna': { alias: 'go-gpt-6-luna' },
+              },
+            },
+          },
+        });
+        gatewayRpcImpl = () => ({ models: rows });
+        const json = await (await buildApp().request('/api/gateway/models')).json() as {
+          models: Array<{
+            id: string; label: string; name?: string; alias?: string; providerName?: string;
+            runtime?: { id: string; label: string };
+          }>;
+        };
+        return json.models;
+      }
+
+      it('tells the same model on two harnesses apart with each row\'s runtime', async () => {
+        const models = await fetchCatalog([
+          { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', provider: 'anthropic', providerName: 'Anthropic', agentRuntime: runtime('claude-cli'), available: true },
+          { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', provider: 'opencode-go', providerName: 'OpenCode Go', agentRuntime: runtime('openclaw'), available: true },
+          { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'openai', providerName: 'OpenAI', agentRuntime: runtime('codex'), available: true },
+          { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'opencode-go', providerName: 'OpenCode Go', agentRuntime: runtime('openclaw'), available: true },
+        ]);
+
+        expect(models.map((m) => [m.id, m.runtime])).toEqual([
+          ['anthropic/claude-haiku-5-5', { id: 'claude-cli', label: 'Claude Code' }],
+          ['opencode-go/claude-haiku-5-5', { id: 'openclaw', label: 'OpenCode Go' }],
+          ['openai/gpt-6-luna', { id: 'codex', label: 'Codex' }],
+          ['opencode-go/gpt-6-luna', { id: 'openclaw', label: 'OpenCode Go' }],
+        ]);
+      });
+
+      it('names Antigravity models by their ACP runtime, not the built-in loop', async () => {
+        const models = await fetchCatalog([
+          { id: 'gemini-4-neon', name: 'Gemini 4 Neon', provider: 'acp-antigravity', agentRuntime: runtime('acp-antigravity'), available: true },
+          { id: 'gemini-4-argon', name: 'Gemini 4 Argon', provider: 'opencode-go', providerName: 'OpenCode Go', agentRuntime: runtime('openclaw'), available: true },
+        ]);
+
+        expect(models.map((m) => [m.id, m.runtime?.label])).toEqual([
+          ['acp-antigravity/gemini-4-neon', 'Antigravity'],
+          ['opencode-go/gemini-4-argon', 'OpenCode Go'],
+        ]);
+      });
+
+      it('keeps the label that session models are matched by, and sends the name an alias hides', async () => {
+        const models = await fetchCatalog([
+          { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', provider: 'anthropic', providerName: 'Anthropic', alias: 'haiku', agentRuntime: runtime('claude-cli'), available: true },
+          { id: 'gpt-6-luna', name: 'GPT-6 Luna', provider: 'opencode-go', providerName: 'OpenCode Go', agentRuntime: runtime('openclaw'), available: true },
+        ]);
+
+        expect(models[0]).toMatchObject({ label: 'haiku', alias: 'haiku', name: 'Claude Haiku 5.5', providerName: 'Anthropic' });
+        // The config alias is found for the model the gateway has no alias for, too.
+        expect(models[1]).toMatchObject({ label: 'go-gpt-6-luna', alias: 'go-gpt-6-luna', name: 'GPT-6 Luna' });
+      });
+
+      it('names a runtime it does not know from its id, and the built-in loop from the provider id when the row has no provider name', async () => {
+        const models = await fetchCatalog([
+          { id: 'a', name: 'A', provider: 'opencode-go', agentRuntime: runtime('openclaw'), available: true },
+          { id: 'b', name: 'B', provider: 'acp-gemini-cli', agentRuntime: runtime('acp-gemini-cli'), available: true },
+          { id: 'c', name: 'C', provider: 'x', agentRuntime: runtime('some_new_harness'), available: true },
+        ]);
+
+        expect(models.map((m) => m.runtime?.label)).toEqual(['Opencode Go', 'Gemini Cli', 'Some New Harness']);
+      });
+
+      it('leaves the runtime out when the gateway does not report one', async () => {
+        const models = await fetchCatalog([
+          { id: 'solo', name: 'Solo', provider: 'openai', available: true },
+          { id: 'blank', name: 'Blank', provider: 'openai', agentRuntime: { id: '  ' }, available: true },
+        ]);
+
+        expect(models.every((m) => m.runtime === undefined)).toBe(true);
+      });
     });
 
     it('returns the gateway catalog even when the OpenClaw config is unreadable', async () => {

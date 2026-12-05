@@ -37,11 +37,27 @@ export const MODEL_LIST_TIMEOUT_MS = 15_000;
 const SESSIONS_ACTIVE_MINUTES = 24 * 60;
 const SESSIONS_LIMIT = 200;
 
-export interface GatewayModelInfo {
+/** The harness that runs a model: the gateway's agent runtime id and the name a person reads for it. */
+export interface GatewayModelRuntime {
   id: string;
   label: string;
+}
+
+export interface GatewayModelInfo {
+  id: string;
+  /**
+   * What session models are matched against: the alias, else the gateway's name, else the bare id.
+   * The picker's text is built from `name`, `alias` and `runtime` instead (see `src/lib/modelLabels.ts`).
+   */
+  label: string;
   provider: string;
+  /** The gateway's display name for the model (`models.list` `name`), sent when `label` shows an alias instead. */
+  name?: string;
   alias?: string;
+  /** The provider's display name from `models.list` (such as `OpenCode Go`). */
+  providerName?: string;
+  /** The harness that runs this model (`models.list` `agentRuntime`). Omitted when the gateway does not say. */
+  runtime?: GatewayModelRuntime;
   configured: boolean;
   role: 'primary' | 'fallback' | 'allowed';
   /** Whether the gateway currently considers the model usable (omitted when unknown). */
@@ -175,6 +191,8 @@ interface GatewayModelsListRow {
   id?: unknown;
   name?: unknown;
   provider?: unknown;
+  providerName?: unknown;
+  agentRuntime?: unknown;
   alias?: unknown;
   available?: unknown;
   tags?: unknown;
@@ -359,6 +377,35 @@ function qualifyCatalogModel(provider: string, rawId: string): { id: string; pro
   return { id: `${trimmedProvider}/${rawId}`, provider: trimmedProvider, bareId: rawId };
 }
 
+/** Names for the agent runtimes the gateway reports. Others are named from their id. */
+const RUNTIME_LABELS: Record<string, string> = {
+  'claude-cli': 'Claude Code',
+  codex: 'Codex',
+  copilot: 'GitHub Copilot',
+  muse: 'Muse',
+  'acp-antigravity': 'Antigravity',
+};
+
+/** `opencode-go` -> `Opencode Go`: the plain reading of an id nobody has named. */
+function titleCaseId(id: string): string {
+  return id
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/**
+ * The harness a person reads for a model. The built-in `openclaw` loop runs models from many
+ * providers, so the provider is what tells those rows apart; every other runtime is one harness.
+ */
+function runtimeLabel(runtimeId: string, providerLabel: string): string {
+  if (runtimeId === 'openclaw') return providerLabel;
+  const known = RUNTIME_LABELS[runtimeId];
+  if (known) return known;
+  return titleCaseId(runtimeId.startsWith('acp-') ? runtimeId.slice(4) : runtimeId) || runtimeId;
+}
+
 function buildCatalogFromModelsList(rows: unknown[], hints: ModelConfigHints): GatewayModelInfo[] {
   const models: GatewayModelInfo[] = [];
   const seen = new Set<string>();
@@ -391,17 +438,31 @@ function buildCatalogFromModelsList(rows: unknown[], hints: ModelConfigHints): G
     const alias = findConfigAlias(id, hints, catalogBareCounts)
       || (typeof row.alias === 'string' && row.alias.trim() ? row.alias.trim() : undefined);
     const name = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : undefined;
+    const providerName = typeof row.providerName === 'string' && row.providerName.trim()
+      ? row.providerName.trim()
+      : undefined;
+    const runtimeId = isRecord(row.agentRuntime) && typeof row.agentRuntime.id === 'string'
+      ? row.agentRuntime.id.trim()
+      : '';
+    const runtime: GatewayModelRuntime | undefined = runtimeId
+      ? { id: runtimeId, label: runtimeLabel(runtimeId, providerName || titleCaseId(resolvedProvider)) }
+      : undefined;
     const thinkingLevels = normalizeCatalogThinkingLevels(row.thinkingLevels);
     const thinkingDefault = typeof row.thinkingDefault === 'string' && row.thinkingDefault.trim()
       ? row.thinkingDefault.trim().toLowerCase()
       : undefined;
     const configured = tags.includes('configured') || role !== 'allowed' || configKnowsModel(id, hints, catalogBareCounts);
 
+    const label = alias || name || bareId;
+
     models.push({
       id,
-      label: alias || name || bareId,
+      label,
       provider: resolvedProvider,
+      ...(name && name !== label ? { name } : {}),
       ...(alias ? { alias } : {}),
+      ...(providerName ? { providerName } : {}),
+      ...(runtime ? { runtime } : {}),
       configured,
       role,
       ...(typeof row.available === 'boolean' ? { available: row.available } : {}),

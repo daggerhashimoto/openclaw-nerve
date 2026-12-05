@@ -14,6 +14,7 @@ import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
 import { getSessionType } from '@/features/sessions/sessionTree';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
+import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
 import { normalizeThinkingLevel, thinkingLevelsForSession, type ThinkingLevel } from '@/lib/thinkingLevels';
 
 /**
@@ -41,9 +42,11 @@ const INHERITED_EFFORT_FALLBACK_LABEL = 'Default';
 
 type EffortLevel = ThinkingLevel;
 type EffortSelection = typeof INHERITED_EFFORT_VALUE | EffortLevel;
-export type GatewayModelInfo = {
-  id: string;
-  label: string;
+/**
+ * A catalog row. `label` is what session models are matched against (the alias, else the name);
+ * what the pickers show is built from `name`, `alias` and `runtime` by `modelDisplay`.
+ */
+export type GatewayModelInfo = ModelLabelSource & {
   provider: string;
   role?: 'primary' | 'fallback' | 'allowed';
 };
@@ -79,6 +82,9 @@ function modelRefsMatch(a: string | null | undefined, b: string | null | undefin
   const resolvedA = resolveModelId(a, options);
   const resolvedB = resolveModelId(b, options);
   if (resolvedA === resolvedB) return true;
+  // Two catalog rows that share a bare id are two models on two harnesses (Claude Haiku 5.5 on
+  // Claude Code and on OpenCode Go), not one model under two spellings.
+  if (options.some((m) => m.id === resolvedA) && options.some((m) => m.id === resolvedB)) return false;
   return baseModelName(resolvedA) === baseModelName(resolvedB);
 }
 
@@ -139,8 +145,15 @@ export interface UseModelEffortReturn {
   modelOptions: { value: string; label: string }[];
   effortOptions: { value: string; label: string }[];
   selectedModel: string;
-  /** What the model button shows. The inherited option reads as the primary model's own label. */
+  /**
+   * What the model button shows: `<Harness> - <Model>`. The inherited option reads as the primary
+   * model's own text.
+   */
   selectedModelLabel: string;
+  /** The same text in two parts, so a narrow header can show the model without the harness. */
+  selectedModelParts: { harness: string | null; name: string };
+  /** The selected option's whole list text, with its alias: the button's tooltip. */
+  selectedModelTitle: string;
   selectedEffort: string;
   selectedEffortLabel: string;
   handleModelChange: (next: string) => Promise<void>;
@@ -541,11 +554,10 @@ export function useModelEffort(): UseModelEffortReturn {
             if (modelRefsMatch(info.model, primaryModelId, modelOptionsList)) {
               setSelectedModel(INHERITED_MODEL_VALUE);
             } else {
-              const infoBase = baseModelName(info.model);
-              const confirmed = modelOptionsList.find(m =>
-                m.id === info.model || m.label === info.model ||
-                baseModelName(m.id) === infoBase || m.id.endsWith('/' + info.model)
-              );
+              // An exact id wins over a shared bare name, so a model's twin on another harness
+              // is not mistaken for it.
+              const confirmedId = resolveModelId(info.model, modelOptionsList);
+              const confirmed = modelOptionsList.find(m => m.id === confirmedId);
               if (confirmed) {
                 setSelectedModel(confirmed.id);
               }
@@ -608,20 +620,40 @@ export function useModelEffort(): UseModelEffortReturn {
     }
   }, [controlsDisabled, selectedEffort, rpc, currentSession, updateSession]);
 
-  // The button and the list's inherited option name the same model: the primary's own label when
+  // The button and the list's inherited option name the same model: the primary's own text when
   // the catalog says which it is, else the plain word. The raw value `primary` is never shown.
-  const inheritedModel = useMemo(() => inheritedModelLabels(primaryModel?.label), [primaryModel]);
+  const inheritedModel = useMemo(
+    () => inheritedModelLabels(primaryModel ? modelDisplay(primaryModel).short : null),
+    [primaryModel],
+  );
 
+  // Every option reads `<Harness> - <Model>`. This is display text only: the value is the exact
+  // `provider/model` id, and the matching above still goes by the catalog's `label`.
   const modelOptions = useMemo(() => {
-    const configured = modelOptionsList.map((m) => ({ value: m.id, label: m.label }));
+    const labels = modelOptionLabels(modelOptionsList);
+    const configured = modelOptionsList.map((m) => ({ value: m.id, label: labels.get(m.id) ?? m.label }));
     return [{ value: INHERITED_MODEL_VALUE, label: inheritedModel.option }, ...configured];
   }, [modelOptionsList, inheritedModel]);
 
   // A value no option matches (before the session's model is known) reads as the first option,
   // the inherited one, as the select itself does.
-  const selectedModelLabel = selectedModel === INHERITED_MODEL_VALUE
-    ? inheritedModel.button
-    : modelOptions.find((option) => option.value === selectedModel)?.label ?? inheritedModel.button;
+  const selectedModelDisplay = useMemo(() => {
+    const entry = selectedModel === INHERITED_MODEL_VALUE
+      ? undefined
+      : modelOptionsList.find((m) => m.id === selectedModel);
+    const shown = entry ?? primaryModel;
+    return shown ? modelDisplay(shown) : null;
+  }, [selectedModel, modelOptionsList, primaryModel]);
+  const selectedModelLabel = selectedModelDisplay?.short ?? inheritedModel.button;
+  const selectedModelParts = useMemo(
+    () => ({
+      harness: selectedModelDisplay?.harness ?? null,
+      name: selectedModelDisplay?.name ?? inheritedModel.button,
+    }),
+    [selectedModelDisplay, inheritedModel],
+  );
+  const selectedModelTitle = modelOptions.find((option) => option.value === selectedModel)?.label
+    ?? modelOptions[0].label;
 
   const effortOptions = useMemo(
     () => [
@@ -641,6 +673,8 @@ export function useModelEffort(): UseModelEffortReturn {
     effortOptions,
     selectedModel,
     selectedModelLabel,
+    selectedModelParts,
+    selectedModelTitle,
     selectedEffort,
     selectedEffortLabel,
     handleModelChange,

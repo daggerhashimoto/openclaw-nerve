@@ -1041,7 +1041,12 @@ app.get('/api/files/raw', async (c) => {
 
   const resolved = await resolveWorkspacePathForRoot(workspace.workspaceRoot, filePath);
   if (!resolved) {
-    return c.json({ ok: false, error: 'Invalid or excluded path' }, 403);
+    // As for reads: a valid path with nothing on disk is a missing file (404), so an open image, PDF or clip
+    // whose file is gone can say so. Only a path that is not allowed stays 403.
+    const missing = await resolveWorkspacePathForRoot(workspace.workspaceRoot, filePath, { allowNonExistent: true });
+    return missing
+      ? c.json({ ok: false, error: 'File not found' }, 404)
+      : c.json({ ok: false, error: 'Invalid or excluded path' }, 403);
   }
 
   const ext = path.extname(resolved).toLowerCase();

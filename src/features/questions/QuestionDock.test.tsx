@@ -104,6 +104,14 @@ describe('QuestionDock', () => {
     expect(onSkip).toHaveBeenCalledWith('q-1');
   });
 
+  it('marks the recommended option with a badge instead of the label suffix', () => {
+    render(<Harness onSubmit={vi.fn()} onSkip={vi.fn()} />);
+    const mornings = screen.getByRole('radio', { name: /Mornings/ });
+    expect(mornings).toHaveTextContent('Recommended');
+    expect(mornings).not.toHaveTextContent('(Recommended)');
+    expect(screen.getByRole('radio', { name: /Evenings/ })).not.toHaveTextContent('Recommended');
+  });
+
   it('collapses to a slim row and opens again', () => {
     render(<Harness onSubmit={vi.fn()} onSkip={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Collapse the question' }));
@@ -173,6 +181,13 @@ describe('question summaries in the transcript', () => {
     expect(screen.getByText('When will you use this most?')).toBeInTheDocument();
     expect(screen.getByText('Weather, Commute')).toBeInTheDocument();
     expect(screen.getByText('Yellowfin')).toBeInTheDocument();
+  });
+
+  it('shows a recommended answer by its label, without the suffix', () => {
+    let s = applyRequested(EMPTY_QUESTIONS_STATE, parseQuestionRecord(lifestyleRecord())!);
+    s = applyResolved(s, { id: 'q-1', status: 'answered', answers: { use_moment: ['Mornings (Recommended)'], glance_job: ['Weather'], tuna_identity: ['Skipjack'] } }, 5_000);
+    render(<QuestionSummary prompt={s.prompts['q-1']} />);
+    expect(screen.getByText('Mornings')).toBeInTheDocument();
   });
 
   it('keeps the wording of a skipped prompt', () => {

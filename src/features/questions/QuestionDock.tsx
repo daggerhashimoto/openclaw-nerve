@@ -311,7 +311,10 @@ export function QuestionDock({
                     >
                       <Pane state={chosen ? 'operator' : 'off'} size="sm" className="mt-[0.3rem] shrink-0" />
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="text-[0.867rem] font-medium text-foreground">{option.label}</span>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="text-[0.867rem] font-medium text-foreground">{option.label}</span>
+                          {option.recommended && <span className="cockpit-badge" data-tone="primary">Recommended</span>}
+                        </span>
                         {option.description && (
                           <span className="text-[0.8rem] leading-[1.45] text-muted-foreground">{option.description}</span>
                         )}

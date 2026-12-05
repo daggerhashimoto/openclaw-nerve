@@ -332,7 +332,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   if (currentEpoch !== epoch) setEpoch(currentEpoch);
   const waiting = currentGate.armed;
   const hideNew = waiting || currentGate.awaitSessions;
-  const baseline = currentGate.baseline;
 
   const newLook = useRef<() => void>(() => {});
   const hiddenAt = useRef<number | null>(null);
@@ -379,17 +378,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const { seen, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
 
   const outage = !connected && link.lostAt !== null;
-  const effectiveSources = useMemo<AttentionSources>(() => {
-    const pick = (source: Polled) =>
-      !waiting || hasAnswered(polled[source], baseline?.[source]) ? polled[source] : LOADING;
-    return {
-      tasks: pick('tasks'),
-      proposals: pick('proposals'),
-      crons: pick('crons'),
-      sessions: sessionsLoading ? LOADING : outage ? DISCONNECTED : SESSIONS_LIVE,
-      approvals: approvals.status.state === 'off' ? approvals.status : outage ? DISCONNECTED : approvals.status,
-    };
-  }, [polled, waiting, baseline, sessionsLoading, outage, approvals.status]);
+  // The gate holds the order, not the board: asked again, a source keeps its last answer on screen.
+  const effectiveSources = useMemo<AttentionSources>(() => ({
+    tasks: polled.tasks,
+    proposals: polled.proposals,
+    crons: polled.crons,
+    sessions: sessionsLoading ? LOADING : outage ? DISCONNECTED : SESSIONS_LIVE,
+    approvals: approvals.status.state === 'off' ? approvals.status : outage ? DISCONNECTED : approvals.status,
+  }), [polled, sessionsLoading, outage, approvals.status]);
 
   const now = Math.max(tick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
 
@@ -1053,7 +1049,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
   const boardAllClear = brief.allClear && activeQuestions.length === 0;
-  const allClear = boardAllClear && !waiting && connected;
+  const allClear = boardAllClear && connected;
   const disconnectedSince = connected ? null : link.lostAt;
 
   // When an `ask_user` prompt sits first in Needs you, it holds the one warm primary button;
@@ -1678,6 +1674,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const { parts, text: headlineText, lead: headlineLead } = headlineFor(
     { ...counts, later: allParkedItems.length, workingWord },
     boardAllClear,
+    Object.values(boardSources).some((status) => status?.state === 'loading'),
   );
 
   const totalFleetAgents = Math.max(board.counts.agents, slotsBoard.agentCount + slotsBoard.idle.length);
@@ -1891,7 +1888,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const needsYouClear =
     sourcesAllLive(boardSources) &&
     needsYouCount === 0 &&
-    !waiting &&
     connected;
 
   const askDock = (warm: boolean) => (
@@ -2067,7 +2063,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           ? 'Answered'
           : 'Waiting';
     const decisionsLive = actionableQuestions.length + decideLive.length;
-    const clear = !leadEl && decisionsLive === 0 && !waiting && connected && sourcesAllLive(boardSources);
+    const clear = !leadEl && decisionsLive === 0 && connected && sourcesAllLive(boardSources);
     const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
     const free = slotsBoard.idle;
 

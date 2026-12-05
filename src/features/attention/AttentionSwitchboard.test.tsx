@@ -386,6 +386,42 @@ describe('Attention Switchboard features', () => {
     expect(screen.getAllByRole('textbox', { name: /^(Ask|Reply to) / })).toHaveLength(1);
   });
 
+  it('the all-clear card and its box stay put, focus and all, while the board is read again', async () => {
+    questionsWith([]);
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
+    const { rerender } = renderSwitchboard(true);
+    const clear = await screen.findByTestId('attention-clear');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    box.focus();
+    fireEvent.change(box, { target: { value: 'Plan the 1.8' } });
+    const stays = () => {
+      expect(screen.getByTestId('attention-clear')).toBe(clear);
+      expect(within(clear).getByRole('textbox', { name: 'Ask Forge' })).toBe(box);
+      expect(box).toHaveFocus();
+      expect(screen.getAllByRole('textbox', { name: /^(Ask|Reply to) / })).toHaveLength(1);
+    };
+
+    // Forge's reply lands: its chat is summarized again, which can take a minute.
+    sessionMock.mockReturnValue({
+      sessions: FLEET.map((session) => (session.key === 'agent:forge:main' ? { ...session, updatedAt: NOW } : session)),
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: {},
+    });
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [
+      key,
+      key === 'agent:forge:main' ? { status: 'pending', text: 'Planned.', lastSpeaker: 'agent', lastAt: NOW } : { status: 'empty' },
+    ])));
+    rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+    stays();
+
+    // Away to Chat and back: the sources are asked again and have not answered yet.
+    rerender(<AttentionView active={false} compact kanbanEnabled onOpen={vi.fn()} />);
+    rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.getByTestId('attention-clear')).toBe(clear);
+    expect(box).toHaveValue('Plan the 1.8');
+  });
+
   it('a question from a subagent points the box at its agent, not at the first agent listed', () => {
     questionsWith([makePrompt({ sessionKey: 'agent:linus:subagent:audit' })]);
     renderSwitchboard(true);

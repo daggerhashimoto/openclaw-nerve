@@ -994,6 +994,35 @@ describe('AttentionView', () => {
     expect(screen.queryByText('New')).not.toBeInTheDocument();
   });
 
+  it('coming back keeps the last board on screen while the sources are asked again', () => {
+    const status = allLive();
+    setSources({ sources: status });
+    const { rerenderWith } = renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+
+    rerenderWith({ active: false });
+    rerenderWith({ active: true });
+    // Asked again, not yet answered: the board is the one the operator left, not a loading state.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.getByRole('region', { name: 'Nothing needs you' })).toBeInTheDocument();
+    expect(screen.queryByText(/^Loading /)).toBeNull();
+
+    setSources({ sources: allLive() });
+    rerenderWith({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+  });
+
+  it('says it is loading, not that there is nothing to show, while a first load is out', () => {
+    setSources({ sources: { ...allLive(), crons: { state: 'loading' } } });
+    const { rerenderWith } = renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Loading');
+    expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Loading crons.')).toBeInTheDocument();
+
+    setSources();
+    rerenderWith({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+  });
+
   it('holds items that arrive while the board is open behind a pill, then shows them as New and keeps the plate', () => {
     const first = task({ id: 't1', title: 'First review', resultAt: NOW - HOUR });
     setSources({ tasks: [first] });

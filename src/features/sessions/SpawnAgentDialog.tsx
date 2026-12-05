@@ -18,6 +18,7 @@ import { getSessionKey } from '@/types';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
 import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
 import { thinkingLevelsForSession, type ThinkingLevel } from '@/lib/thinkingLevels';
+import { nativeAgentChoosesEffort, nativeEffortText, NATIVE_EFFORT_LABEL } from '@/lib/nativeModelSelection';
 import {
   getRootAgentSessionKey,
   getSessionDisplayLabel,
@@ -165,17 +166,27 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     return fetchedModels.find((entry) => entry.id === model) ?? null;
   }, [fetchedModels, model]);
 
+  // A native agent that chooses its own effort (Antigravity) has no level to offer, so the select is
+  // unavailable and the spawn carries none. Without this it would offer every level OpenClaw knows.
+  const nativeEffortReason = useMemo(() => {
+    if (!selectedModelEntry || !nativeAgentChoosesEffort(selectedModelEntry)) return null;
+    const shown = modelDisplay(selectedModelEntry);
+    return nativeEffortText(shown.harness, shown.name);
+  }, [selectedModelEntry]);
+
   const thinkingOptions = useMemo<InlineSelectOption[]>(() => {
+    if (nativeEffortReason) return [{ value: INHERITED_THINKING_VALUE, label: NATIVE_EFFORT_LABEL }];
     const levels = thinkingLevelsForSession(selectedModelEntry);
     return [
       { value: INHERITED_THINKING_VALUE, label: 'Default' },
       ...levels.map((level) => ({ value: level.id, label: level.label })),
     ];
-  }, [selectedModelEntry]);
+  }, [selectedModelEntry, nativeEffortReason]);
 
-  const thinkingDefaultHint = selectedModelEntry?.thinkingDefault
-    ? `Gateway default: ${selectedModelEntry.thinkingDefault}`
-    : undefined;
+  const thinkingDefaultHint = nativeEffortReason
+    ?? (selectedModelEntry?.thinkingDefault
+      ? `Gateway default: ${selectedModelEntry.thinkingDefault}`
+      : undefined);
 
   const defaultModelId = useMemo(
     () => (fetchedModels.length > 0 ? INHERITED_MODEL_VALUE : ''),
@@ -238,7 +249,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     setSpawning(true);
     setSpawnError('');
     const spawnModel = model === INHERITED_MODEL_VALUE ? undefined : model;
-    const spawnThinking = thinking === INHERITED_THINKING_VALUE ? undefined : thinking;
+    const spawnThinking = thinking === INHERITED_THINKING_VALUE || nativeEffortReason ? undefined : thinking;
     try {
       const spawnResult = mode === 'root'
         ? await onSpawn({
@@ -268,7 +279,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     } finally {
       setSpawning(false);
     }
-  }, [agentNameInput, cleanup, label, mode, model, onOpenChange, onSpawn, parentRootKey, reset, task, thinking]);
+  }, [agentNameInput, cleanup, label, mode, model, nativeEffortReason, onOpenChange, onSpawn, parentRootKey, reset, task, thinking]);
 
   const handleCancel = useCallback(() => {
     if (spawning) return;
@@ -522,7 +533,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
                     options={thinkingOptions}
                     ariaLabel="Select thinking level"
                     title={thinkingDefaultHint}
-                    disabled={spawning}
+                    disabled={spawning || Boolean(nativeEffortReason)}
                     triggerClassName={SELECT_TRIGGER}
                     menuClassName={SELECT_MENU}
                     inline

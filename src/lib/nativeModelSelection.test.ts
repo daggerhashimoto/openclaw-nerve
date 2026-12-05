@@ -3,6 +3,8 @@ import { GatewayRequestError, isGatewayRefusal } from './gatewayRequestError';
 import {
   canUseNativePermissions,
   isNativeAgentModel,
+  nativeAgentChoosesEffort,
+  nativeEffortText,
   nativePermissionsPatch,
   providerOfModelRef,
   readRuntimeRestriction,
@@ -73,6 +75,42 @@ describe('isNativeAgentModel', () => {
     expect(isNativeAgentModel({ provider: 'openai', runtime: { id: 'codex' } })).toBe(false);
     expect(isNativeAgentModel({ provider: 'acp-antigravity' })).toBe(false);
     expect(isNativeAgentModel(undefined)).toBe(false);
+  });
+});
+
+describe('nativeAgentChoosesEffort', () => {
+  const antigravity = { provider: 'acp-antigravity', runtime: { id: 'acp-antigravity' } };
+
+  it('is a native-agent model the gateway publishes no levels for', () => {
+    expect(nativeAgentChoosesEffort(antigravity)).toBe(true);
+    expect(nativeAgentChoosesEffort({ ...antigravity, thinkingLevels: [] })).toBe(true);
+    expect(nativeAgentChoosesEffort({ ...antigravity, thinkingLevels: null })).toBe(true);
+    expect(nativeAgentChoosesEffort({ ...antigravity, thinkingLevels: [{ id: ' ' }, { id: 3 }] })).toBe(true);
+  });
+
+  it('is not one the gateway publishes levels for', () => {
+    expect(nativeAgentChoosesEffort({ ...antigravity, thinkingLevels: [{ id: 'low' }, { id: 'xhigh' }] })).toBe(false);
+  });
+
+  it('is not a model on OpenClaw\'s loop or a CLI harness, with or without levels', () => {
+    expect(nativeAgentChoosesEffort({ provider: 'opencode-go', runtime: { id: 'openclaw' } })).toBe(false);
+    expect(nativeAgentChoosesEffort({ provider: 'anthropic', runtime: { id: 'claude-cli' } })).toBe(false);
+    expect(nativeAgentChoosesEffort({ provider: 'acp-antigravity' })).toBe(false);
+    expect(nativeAgentChoosesEffort(null)).toBe(false);
+  });
+});
+
+describe('nativeEffortText', () => {
+  it('names the harness and the model', () => {
+    expect(nativeEffortText('Antigravity', 'Gemini 4 Neon')).toBe(
+      'Antigravity chooses its own effort. OpenClaw offers no effort levels for Gemini 4 Neon.',
+    );
+  });
+
+  it('falls back to a plain name when nothing names the harness', () => {
+    expect(nativeEffortText(null, 'Gemini 4 Neon')).toBe(
+      'The native agent chooses its own effort. OpenClaw offers no effort levels for Gemini 4 Neon.',
+    );
   });
 });
 

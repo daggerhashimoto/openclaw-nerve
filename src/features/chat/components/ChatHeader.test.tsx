@@ -328,6 +328,49 @@ describe('ChatHeader', () => {
     expect(trigger).not.toHaveTextContent('thinkingDefault');
   });
 
+  it('shows the effort as unavailable, with the reason as its tooltip, when the native agent chooses it', () => {
+    const reason = 'Antigravity chooses its own effort. OpenClaw offers no effort levels for Gemini 4 Neon.';
+    vi.mocked(useModelEffort).mockReturnValue({
+      ...defaultMockHook,
+      selectedEffort: 'native',
+      selectedEffortLabel: 'Auto',
+      effortOptions: [{ value: 'native', label: 'Auto' }],
+      effortUnavailableReason: reason,
+    });
+
+    render(
+      <ChatHeader
+        onReset={mockOnReset}
+        onAbort={mockOnAbort}
+        isGenerating={false}
+      />
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Effort' });
+    expect(trigger).toHaveTextContent('Auto');
+    expect(trigger).not.toHaveTextContent('off');
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAttribute('title', reason);
+    // The model can still be changed.
+    expect(screen.getByRole('button', { name: 'Model' })).not.toBeDisabled();
+  });
+
+  it('keeps the effort control usable when the hook gives no reason', () => {
+    vi.mocked(useModelEffort).mockReturnValue({ ...defaultMockHook, effortUnavailableReason: null });
+
+    render(
+      <ChatHeader
+        onReset={mockOnReset}
+        onAbort={mockOnAbort}
+        isGenerating={false}
+      />
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Effort' });
+    expect(trigger).not.toBeDisabled();
+    expect(trigger).not.toHaveAttribute('title');
+  });
+
   it('names the primary model on the model button and in the list, never the bare word primary', async () => {
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
     vi.mocked(useModelEffort).mockReturnValue({

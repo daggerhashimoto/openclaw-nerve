@@ -1707,7 +1707,7 @@ Nerve lists the sessions (`sessions.list`, up to 1000) and keeps those active si
 
 ### `GET /api/attention/later`
 
-The items the operator parked with Later on the Desk. Nerve keeps them so a Later set on the phone also holds on desktop, in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`. An entry names the board item by its `key` and says when it comes back: `wake: "time"` at `until` (ms), or `wake: "change"` when the item shows anything newer than `stamp`, its newest activity when it was parked. The server stores the entry; the board does the comparing.
+The items the operator parked with Later on the Desk. Nerve keeps them so a Later set on the phone also holds on desktop, in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`. An entry names the board item by its `key` and says when it comes back: `wake: "time"` at `until` (ms), or `wake: "change"` when the item shows anything newer than `stamp`, its newest activity when it was parked. The server stores the entry; the board does the comparing. The Desk's Dismiss is also a change entry: for a chat question or a proposal its `stamp` is `Number.MAX_SAFE_INTEGER`, which nothing the same item does is newer than, so only a new item (a new key) comes up.
 
 **Response:**
 

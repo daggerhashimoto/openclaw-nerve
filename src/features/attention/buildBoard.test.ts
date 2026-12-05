@@ -4,7 +4,7 @@ import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
 import { answeringAsks, ASK_WINDOW_MS, askChatKeys, asksRead, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
-import { laterKeyOf, laterUntil } from './later';
+import { dismissRequest, laterKeyOf, laterUntil } from './later';
 import { buildWorkingSlots } from './slots/buildWorkingSlots';
 import { buildDay, splitDeskChats, flattenChats } from './today/buildDay';
 import type { ThreadSummary } from './useAttentionSummaries';
@@ -323,6 +323,30 @@ describe('buildBoard: a question asked before the working day', () => {
       expect(back.lanes.waiting.map((item) => item.key)).toEqual([key]);
       expect(back.later).toEqual([]);
     }
+  });
+
+  it('a dismissed question stays out while its chat is only touched, and the agent\'s next question comes up', () => {
+    const askedAt = on(26, 14);
+    const chat: Session = { key: 'agent:linus:main', updatedAt: askedAt };
+    const summaries = { [chat.key]: asked('Merge it or wait for CI?', askedAt) };
+    const dismissedAt = on(26, 15);
+    const item = buildBoard(input({ now: dismissedAt, sessions: [chat], summaries })).lanes.waiting[0];
+    const later = new Map([[item.key, { ...dismissRequest(item, askedAt), parkedAt: dismissedAt }]]);
+
+    // The chat's own stamp moves (a model switch, a rename) with no new message: still out.
+    const touched = buildBoard(input({ now: on(26, 16), sessions: [{ ...chat, updatedAt: on(26, 15, 30) }], summaries, later }));
+    expect(touched.lanes.waiting).toEqual([]);
+    expect(touched.later.map((entry) => entry.item.key)).toEqual([item.key]);
+
+    // A new question is a new item: it waits, and the dismissed one is gone with its message.
+    const again = buildBoard(input({
+      now: on(26, 18),
+      sessions: [{ ...chat, updatedAt: on(26, 17) }],
+      summaries: { [chat.key]: asked('Tag the release now?', on(26, 17)) },
+      later,
+    }));
+    expect(again.lanes.waiting.map((entry) => entry.detail.ask)).toEqual(['Tag the release now?']);
+    expect(again.later).toEqual([]);
   });
 
   it('parked past the three days a question waits, it stays in Later and comes back when its time comes', () => {

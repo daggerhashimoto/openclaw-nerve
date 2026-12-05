@@ -59,3 +59,18 @@ describe('LaterMenu hardware back', () => {
     expect(document.activeElement).toBe(later);
   });
 });
+
+describe('LaterMenu Dismiss', () => {
+  it('shows Dismiss beside Later only where the item has it, and runs it without opening the menu', () => {
+    const dismiss = vi.fn();
+    const setOpen = vi.fn();
+    const { rerender } = render(<LaterMenu control={{ open: false, setOpen, choose, now: NOW }} compact={false} />);
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+
+    rerender(<LaterMenu control={{ open: false, setOpen, choose, now: NOW, dismiss }} compact={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(setOpen).not.toHaveBeenCalled();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+});

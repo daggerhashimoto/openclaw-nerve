@@ -91,6 +91,34 @@ export function laterRequest(key: string, choice: LaterChoice, now: number, stam
     : { key, wake: 'time', until: laterUntil(choice, now) };
 }
 
+/** The Needs you items Dismiss is offered on: the ones with no other way to say "not now, not ever". */
+const DISMISSABLE = new Set<AttentionItem['kind']>(['ask', 'review', 'proposal']);
+
+/**
+ * Dismiss: an agent's question, a review or a proposal leaves Needs you without an answer. Exec
+ * approvals have Deny and `ask_user` questions have Skip (both tell the agent), and failures have
+ * Mark seen.
+ */
+export function canDismiss(item: Pick<AttentionItem, 'kind'>): boolean {
+  return DISMISSABLE.has(item.kind);
+}
+
+/** A dismissed item's stamp: nothing the same item does is newer than it. */
+export const DISMISS_STAMP = Number.MAX_SAFE_INTEGER;
+
+/**
+ * The request for Dismiss, a change entry. A question's key names its message and a proposal's
+ * key the proposal, so the next one is a new item and comes up on its own; the dismissed one stays
+ * out whatever else its chat does. A review keeps one key however often its task comes back, so
+ * it carries the task's stamp and returns when the task changes.
+ */
+export function dismissRequest(
+  item: Pick<AttentionItem, 'key' | 'kind' | 'source' | 'sourceId'>,
+  stamp: number,
+): LaterRequest {
+  return { key: laterKeyOf(item), wake: 'change', stamp: item.kind === 'review' ? stamp : DISMISS_STAMP };
+}
+
 /** "until 18:00", "until Mon 09:00", "until it changes". */
 export function laterWords(entry: Pick<LaterEntry, 'wake' | 'until'>, now: number): string {
   if (entry.wake === 'change' || entry.until === undefined) return 'until it changes';

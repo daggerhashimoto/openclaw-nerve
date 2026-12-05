@@ -1,7 +1,8 @@
 /**
  * Later on the board: the muted Later action with its small menu of four choices, and the
  * folded "Later (2)" group at the end of Waiting on you, where each parked item says when it
- * comes back ("until 18:00", in mono) and can be brought back now.
+ * comes back ("until 18:00", in mono) and can be brought back now. Dismiss, where the item has
+ * it, is a text button right after Later.
  *
  * The menu opens from the text button or the h key, takes focus on its first choice, moves with
  * the arrow keys, and closes on Escape or a click elsewhere, giving focus back to the button.
@@ -24,6 +25,8 @@ export interface LaterControl {
   setOpen: (open: boolean) => void;
   choose: (choice: LaterChoice) => void;
   now: number;
+  /** Dismisses the item (a question, a review, a proposal): a Dismiss button sits beside Later. */
+  dismiss?: () => void;
 }
 
 /** The time a choice means, beside it in the menu: "19:42", "Mon 09:00". */
@@ -44,7 +47,7 @@ export function LaterMenu({
   hint?: boolean;
   className?: string;
 }) {
-  const { open, setOpen, choose, now } = control;
+  const { open, setOpen, choose, now, dismiss } = control;
   const rootRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const close = (restore = true) => {
@@ -78,61 +81,76 @@ export function LaterMenu({
   };
 
   return (
-    <span ref={rootRef} data-owns-escape="" className={cn('relative inline-flex shrink-0', className)}>
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen(!open);
-        }}
-        className={cn(
-          variantClass('text', compact),
-          'shrink-0',
-          compact && 'inline-flex items-center',
-        )}
-      >
-        Later
-        <KeyHint show={hint && !compact} k="h" />
-      </button>
-      {open && (
-        <div
-          role="menu"
-          aria-label="Later"
-          data-testid="later-menu"
-          onKeyDown={move}
+    <>
+      <span ref={rootRef} data-owns-escape="" className={cn('relative inline-flex shrink-0', className)}>
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={(event) => {
+            event.stopPropagation();
+            setOpen(!open);
+          }}
           className={cn(
-            'nerve-menu-shadow flex flex-col rounded-[3px] border border-border bg-popover py-1 animate-slide-down',
-            // On a phone the button can sit anywhere along a row, so the menu spans the screen
-            // above the thumb instead of hanging off the button.
-            compact ? 'fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] z-50' : 'absolute right-0 top-full z-30 mt-1 min-w-[15rem]',
+            variantClass('text', compact),
+            'shrink-0',
+            compact && 'inline-flex items-center',
           )}
         >
-          {LATER_CHOICES.map(({ choice, label }, index) => (
-            <button
-              key={choice}
-              type="button"
-              role="menuitem"
-              autoFocus={index === 0}
-              onClick={(event) => {
-                event.stopPropagation();
-                close(false);
-                choose(choice);
-              }}
-              className={cn(
-                'flex cursor-pointer items-center gap-4 px-3 text-left text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised focus-visible:outline-none',
-                compact ? 'min-h-[2.933rem]' : 'min-h-7',
-              )}
-            >
-              <span className="flex-1">{label}</span>
-              <span className="font-mono text-[0.8rem] tabular text-muted-foreground">{choiceTime(choice, now)}</span>
-            </button>
-          ))}
-        </div>
+          Later
+          <KeyHint show={hint && !compact} k="h" />
+        </button>
+        {open && (
+          <div
+            role="menu"
+            aria-label="Later"
+            data-testid="later-menu"
+            onKeyDown={move}
+            className={cn(
+              'nerve-menu-shadow flex flex-col rounded-[3px] border border-border bg-popover py-1 animate-slide-down',
+              // On a phone the button can sit anywhere along a row, so the menu spans the screen
+              // above the thumb instead of hanging off the button.
+              compact ? 'fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] z-50' : 'absolute right-0 top-full z-30 mt-1 min-w-[15rem]',
+            )}
+          >
+            {LATER_CHOICES.map(({ choice, label }, index) => (
+              <button
+                key={choice}
+                type="button"
+                role="menuitem"
+                autoFocus={index === 0}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  close(false);
+                  choose(choice);
+                }}
+                className={cn(
+                  'flex cursor-pointer items-center gap-4 px-3 text-left text-[0.867rem] text-foreground transition-colors duration-[120ms] hover:bg-raised focus-visible:bg-raised focus-visible:outline-none',
+                  compact ? 'min-h-[2.933rem]' : 'min-h-7',
+                )}
+              >
+                <span className="flex-1">{label}</span>
+                <span className="font-mono text-[0.8rem] tabular text-muted-foreground">{choiceTime(choice, now)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </span>
+      {dismiss && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            dismiss();
+          }}
+          className={cn(variantClass('text', compact), 'shrink-0', compact && 'inline-flex items-center')}
+        >
+          Dismiss
+          <KeyHint show={hint && !compact} k="e" />
+        </button>
       )}
-    </span>
+    </>
   );
 }
 

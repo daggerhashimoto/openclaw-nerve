@@ -85,7 +85,7 @@ import type { ItemView } from './itemPresentation';
 import { questionNavKey } from './itemCommands';
 import { KeyHint } from './KeyHint';
 import { PhoneHead } from './PhoneHead';
-import { isParked, laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } from './later';
+import { canDismiss, dismissRequest, isParked, laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } from './later';
 import { LaterGroup, type LaterControl } from './LaterMenu';
 import { HandledList, ReceiptLine } from './Receipts';
 import { ShortcutsPanel } from './ShortcutsPanel';
@@ -890,11 +890,20 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     if (!deferred.commit(item, 'later', undefined, { later: request, receipt })) return;
     commitNow(item, 'later', `${receipt}: ‘${item.title}’`);
   };
+  // Dismiss: the item leaves Needs you for the Later group, where Bring back undoes it, and stays
+  // out until it is a new one (see dismissRequest). It goes out after the Undo window like Later.
+  const dismissItem = (item: AttentionItem) => {
+    const request = dismissRequest(item, board.stampOf(item));
+    const receipt = `Dismissed ‘${item.title}’`;
+    if (!deferred.commit(item, 'later', undefined, { later: request, receipt })) return;
+    commitNow(item, 'later', receipt);
+  };
   const laterFor = (item: AttentionItem): LaterControl => ({
     open: laterOpenKey === item.key,
     setOpen: (open) => setLaterOpenKey(open ? item.key : null),
     choose: (choice) => parkLater(item, choice),
     now,
+    dismiss: canDismiss(item) ? () => dismissItem(item) : undefined,
   });
   // Skip goes out after the Undo window, like every other action on the board.
   const skipQuestion = (prompt: QuestionPrompt, ownerId: string | undefined) => {

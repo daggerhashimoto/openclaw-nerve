@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { Session } from '@/types';
-import { changeStamp, isParked, laterReceipt, laterRequest, laterUntil, laterWords, type LaterEntry } from './later';
+import { canDismiss, changeStamp, DISMISS_STAMP, dismissRequest, isParked, laterReceipt, laterRequest, laterUntil, laterWords, type LaterEntry } from './later';
 import type { AttentionItem } from './types';
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute).getTime();
@@ -46,6 +46,32 @@ describe('laterUntil', () => {
     expect(laterUntil('change', at(28, 9))).toBeUndefined();
     expect(laterRequest('k', 'change', at(28, 9), 42)).toEqual({ key: 'k', wake: 'change', stamp: 42 });
     expect(laterRequest('k', 'evening', at(28, 9), 42)).toEqual({ key: 'k', wake: 'time', until: at(28, 18) });
+  });
+});
+
+describe('Dismiss', () => {
+  const ask = item({ key: 'asks:agent:linus:main:ask:5', source: 'asks', sourceId: 'agent:linus:main', kind: 'ask' });
+  const proposal = item({ key: 'proposals:p1:proposal', source: 'proposals', sourceId: 'p1', kind: 'proposal' });
+
+  it('is for a question, a review and a proposal; approvals have Deny and failures have Mark seen', () => {
+    expect((['ask', 'review', 'proposal'] as const).map((kind) => canDismiss({ kind }))).toEqual([true, true, true]);
+    expect((['approval', 'task-failed', 'cron-failed', 'session-failed', 'gone-quiet'] as const).map((kind) => canDismiss({ kind })))
+      .toEqual([false, false, false, false, false]);
+  });
+
+  it('a question or a proposal is held whatever its chat does: only a new one, a new key, comes up', () => {
+    expect(dismissRequest(ask, 42)).toEqual({ key: ask.key, wake: 'change', stamp: DISMISS_STAMP });
+    expect(dismissRequest(proposal, 42)).toEqual({ key: proposal.key, wake: 'change', stamp: DISMISS_STAMP });
+    const entry: LaterEntry = { ...dismissRequest(ask, 42), parkedAt: at(28, 9) };
+    expect(isParked(entry, at(28, 9) + 400 * 24 * HOUR, at(28, 9))).toBe(true);
+  });
+
+  it('a review keeps one key, so it carries its task\'s stamp and comes back when the task changes', () => {
+    const request = dismissRequest(item(), at(28, 9));
+    expect(request).toEqual({ key: 'tasks:t1:review', wake: 'change', stamp: at(28, 9) });
+    const entry: LaterEntry = { ...request, parkedAt: at(28, 10) };
+    expect(isParked(entry, at(28, 9), at(28, 11))).toBe(true);
+    expect(isParked(entry, at(28, 12), at(28, 13))).toBe(false);
   });
 });
 

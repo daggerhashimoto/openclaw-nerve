@@ -1234,7 +1234,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
           onCollapseChange={vi.fn()}
-          lastChangedEvent={{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }}
+          fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }]}
         />
       );
 
@@ -1249,7 +1249,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
           onCollapseChange={vi.fn()}
-          lastChangedEvent={{ path: 'docs/shared.md', agentId: 'agent-b', sequence: 2 }}
+          fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-b', sequence: 2 }]}
         />
       );
 
@@ -1266,7 +1266,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
           onCollapseChange={vi.fn()}
-          lastChangedEvent={{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }}
+          fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }]}
         />
       );
 
@@ -1281,12 +1281,58 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
           onCollapseChange={vi.fn()}
-          lastChangedEvent={{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 2 }}
+          fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 2 }]}
         />
       );
 
       expect(defaultMockHook.handleFileChange).toHaveBeenCalledTimes(2);
       expect(defaultMockHook.handleFileChange).toHaveBeenLastCalledWith('docs/shared.md');
+    });
+
+    function renderWithChanges(fileChanges: Array<{ path: string; agentId: string; sequence: number }>) {
+      return (
+        <FileTreePanel
+          workspaceAgentId="agent-a"
+          onOpenFile={mockOnOpenFile}
+          onRemapOpenPaths={mockOnRemapOpenPaths}
+          onCloseOpenPaths={mockOnCloseOpenPaths}
+          collapsed={false}
+          onCollapseChange={vi.fn()}
+          fileChanges={fileChanges}
+        />
+      );
+    }
+
+    it('handles every change that lands together, so a new folder shows with its first file', () => {
+      const { rerender } = render(renderWithChanges([]));
+
+      rerender(renderWithChanges([
+        { path: 'reports', agentId: 'agent-a', sequence: 1 },
+        { path: 'reports/today.md', agentId: 'agent-a', sequence: 2 },
+      ]));
+
+      expect(defaultMockHook.handleFileChange.mock.calls).toEqual([['reports'], ['reports/today.md']]);
+    });
+
+    it('lists a folder once for a batch of changes in it', () => {
+      const { rerender } = render(renderWithChanges([]));
+
+      rerender(renderWithChanges([
+        { path: 'docs/a.md', agentId: 'agent-a', sequence: 1 },
+        { path: 'docs/b.md', agentId: 'agent-a', sequence: 2 },
+        { path: 'docs/c.md', agentId: 'agent-a', sequence: 3 },
+      ]));
+
+      expect(defaultMockHook.handleFileChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles only the latest change on mount, not the ones before it', () => {
+      render(renderWithChanges([
+        { path: 'old/a.md', agentId: 'agent-a', sequence: 1 },
+        { path: 'docs/shared.md', agentId: 'agent-a', sequence: 2 },
+      ]));
+
+      expect(defaultMockHook.handleFileChange.mock.calls).toEqual([['docs/shared.md']]);
     });
 
     it('ignores stale file change events from another agent after a switch', () => {
@@ -1298,7 +1344,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
           onCollapseChange={vi.fn()}
-          lastChangedEvent={{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }}
+          fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }]}
         />
       );
 
@@ -1312,7 +1358,7 @@ describe('FileTreePanel', () => {
           onCloseOpenPaths={mockOnCloseOpenPaths}
           collapsed={false}
           onCollapseChange={vi.fn()}
-          lastChangedEvent={{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }}
+          fileChanges={[{ path: 'docs/shared.md', agentId: 'agent-a', sequence: 1 }]}
         />
       );
 

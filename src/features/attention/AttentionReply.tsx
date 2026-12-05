@@ -110,8 +110,8 @@ export interface AskTarget {
 }
 
 /**
- * The board's own input, docked at the bottom like the chat composer: one line at rest that
- * grows while the operator is in it, sending to the chosen top-level agent's main session (main
+ * The board's own input, docked at the bottom like the chat composer: one line that grows with
+ * its text, sending to the chosen top-level agent's main session (main
  * by default, or any fleet agent when `targets` has more than one). Its reply shows above it,
  * so the input stays where the thumb is.
  */
@@ -189,13 +189,15 @@ export function AskBox({
           submit();
         }}
       >
+        {/* Everything beside the field centers on its last line: on phones a 44px line box (the field's
+            padding fills it), at the desk the controls' own margins. */}
         <div className="nerve-window flex items-end gap-2 rounded-[3px] py-1 pl-3 pr-1">
-          <Pane state="off" size="sm" className="nerve-window-pane mb-3 shrink-0" />
+          <Pane state="off" size="sm" className={cn('nerve-window-pane shrink-0', compact ? 'mb-[16.5px]' : 'mb-3')} />
           {showPicker && (
             <label
               className={cn(
-                'relative mb-1 inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-input bg-transparent px-2.5 transition-colors hover:bg-raised focus-within:border-ring focus-within:outline-1 focus-within:outline-ring',
-                compact ? 'min-h-[2.933rem] max-w-[7.5rem]' : 'h-7 max-w-[11rem]',
+                'relative inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-input bg-transparent px-2.5 transition-colors hover:bg-raised focus-within:border-ring focus-within:outline-1 focus-within:outline-ring',
+                compact ? 'min-h-[2.933rem] max-w-[7.5rem]' : 'mb-1 h-7 max-w-[11rem]',
               )}
             >
               <span className="sr-only">Target agent</span>
@@ -236,14 +238,14 @@ export function AskBox({
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
             className={cn(
+              // One line until the text needs more: focusing it moves nothing (the box grows with what is typed).
               'block min-w-0 flex-1 resize-none border-0 bg-transparent py-2 leading-[1.55] text-foreground outline-none placeholder:text-muted-foreground',
-              // At rest one line; while the operator is in it the box opens to about three.
-              'focus:min-h-[4.6rem]',
-              // Phones get 16px so focusing the box does not zoom the page.
-              compact ? 'min-h-[2.933rem] text-[16px]' : 'text-[0.867rem]',
+              // Phones get 16px so focusing the box does not zoom the page; the padding makes one line
+              // exactly the 44px target, so the text sits on the controls' center.
+              compact ? 'min-h-[2.933rem] py-[9.6px] text-[16px]' : 'text-[0.867rem]',
             )}
           />
-          <span className="mb-1 flex shrink-0 items-center gap-2">
+          <span className={cn('flex shrink-0 items-center gap-2', !compact && 'mb-1')}>
             {status && <span className="text-[0.8rem] text-muted-foreground" role="status">{status}</span>}
             {!compact && !status && <kbd className="cockpit-kbd">Enter</kbd>}
             <button type="submit" disabled={!ready} data-warm={warm || undefined} className={cn(variantClass(warm ? 'primary' : 'outline', compact), 'w-auto')}>

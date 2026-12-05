@@ -1093,7 +1093,7 @@ export class KanbanStore {
       const now = Date.now();
       task.status = 'todo';
 
-      const sentBack = task.result?.trim();
+      const sentBack = typeof task.result === 'string' ? task.result.trim() : undefined;
       task.feedback.push({
         at: now,
         by: (actor as TaskActor) ?? 'operator',

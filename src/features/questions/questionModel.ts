@@ -20,6 +20,8 @@ export interface QuestionOption {
   description?: string;
   /** The value the answer carries; the label when absent. */
   value?: string;
+  /** The agent's recommended choice: its label ended in "(Recommended)", which the label no longer shows. */
+  recommended?: boolean;
 }
 
 export interface QuestionItem {
@@ -96,14 +98,22 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/** OpenClaw asks agents to mark their recommended option by ending its label with " (Recommended)". */
+const RECOMMENDED_SUFFIX = /\s*\(recommended\)\s*$/iu;
+
 function parseOption(raw: unknown): QuestionOption | null {
   if (!isRecord(raw)) return null;
   const label = nonEmptyString(raw.label);
   if (!label) return null;
+  const value = typeof raw.value === 'string' && raw.value ? raw.value : undefined;
+  const shown = label.replace(RECOMMENDED_SUFFIX, '');
+  // The suffix becomes a badge; the answer still carries the label exactly as the agent wrote it.
+  const recommended = shown !== label && shown.trim() !== '';
   return {
-    label,
+    label: recommended ? shown : label,
     ...(typeof raw.description === 'string' && raw.description ? { description: raw.description } : {}),
-    ...(typeof raw.value === 'string' && raw.value ? { value: raw.value } : {}),
+    ...(value || recommended ? { value: value ?? label } : {}),
+    ...(recommended ? { recommended: true } : {}),
   };
 }
 

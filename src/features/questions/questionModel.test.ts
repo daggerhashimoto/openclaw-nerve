@@ -44,6 +44,49 @@ describe('parseQuestionRecord', () => {
     expect(p.status).toBe('pending');
   });
 
+  it('turns a "(Recommended)" suffix into a flag and still answers with the label as written', () => {
+    const p = parseQuestionRecord(lifestyleRecord())!;
+    const [mornings, evenings] = p.questions[0].options;
+    expect(mornings).toEqual({ label: 'Mornings', description: 'Before work', value: 'Mornings (Recommended)', recommended: true });
+    expect(evenings).toEqual({ label: 'Evenings' });
+    const draft = toggleOption(p.questions[0], undefined, 'Mornings (Recommended)');
+    expect(answersForQuestion(p.questions[0], draft)).toEqual(['Mornings (Recommended)']);
+    // Typing what the operator sees picks it too.
+    expect(draftFromTypedAnswer(p.questions[0], 'mornings').selected).toEqual(['Mornings (Recommended)']);
+  });
+
+  it('picks an option shown as a number by typing that number', () => {
+    const p = parseQuestionRecord(lifestyleRecord({
+      questions: [{ questionId: 'q', header: 'Q', question: 'How many?', options: [{ label: '2 (Recommended)' }, { label: '1' }] }],
+    }))!;
+    expect(draftFromTypedAnswer(p.questions[0], '2').selected).toEqual(['2 (Recommended)']);
+    expect(draftFromTypedAnswer(p.questions[0], '1').selected).toEqual(['1']);
+  });
+
+  it('trims a padded recommended label and lets a shown label beat another option\'s value', () => {
+    const p = parseQuestionRecord(lifestyleRecord({
+      questions: [{
+        questionId: 'q', header: 'Q', question: 'Which?',
+        options: [{ label: 'A', value: '2' }, { label: '  2 (Recommended)  ' }],
+      }],
+    }))!;
+    expect(p.questions[0].options[1]).toEqual({ label: '2', value: '  2 (Recommended)  ', recommended: true });
+    expect(draftFromTypedAnswer(p.questions[0], '2').selected).toEqual(['  2 (Recommended)  ']);
+  });
+
+  it('keeps an explicit value and a label that is only the suffix', () => {
+    const p = parseQuestionRecord(lifestyleRecord({
+      questions: [{
+        questionId: 'q', header: 'Q', question: 'Which?',
+        options: [{ label: 'Staging (recommended) ', value: 'staging' }, { label: '(Recommended)' }],
+      }],
+    }))!;
+    expect(p.questions[0].options).toEqual([
+      { label: 'Staging', value: 'staging', recommended: true },
+      { label: '(Recommended)' },
+    ]);
+  });
+
   it('rejects malformed records', () => {
     expect(parseQuestionRecord(null)).toBeNull();
     expect(parseQuestionRecord({ id: 'x' })).toBeNull();

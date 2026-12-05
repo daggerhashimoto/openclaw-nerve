@@ -42,7 +42,7 @@ The updater:
 7. Runs `npm install`, `npm run build` and `npm run build:server`.
 8. Restarts the systemd or launchd service.
 9. Polls `/health` and `/api/version` until the new version is serving.
-10. Refreshes the bundled agent skills (`nerve-kanban`, `nerve-rich-output`) in OpenClaw's shared skills directory with `npm run skills:install` from the new checkout. This runs only after a healthy update, so a rollback never leaves the new release's skills behind, and a failure only prints a warning and the command to run by hand. With `--no-restart` it runs right after the build. The updater that runs is the one you already have, so the update that first brings this step runs the old updater without it: after that one update, run `npm run skills:install` once.
+10. Refreshes the bundled agent skills (`nerve-kanban`, `nerve-rich-output`, `nerve-questions`) in OpenClaw's shared skills directory with `npm run skills:install` from the new checkout. This runs only after a healthy update, so a rollback never leaves the new release's skills behind, and a failure only prints a warning and the command to run by hand. With `--no-restart` it runs right after the build. The updater that runs is the one you already have, so the update that first brings this step runs the old updater without it: after that one update, run `npm run skills:install` once.
 
 `git checkout --force` runs without a dirty check, so uncommitted edits to tracked files are discarded. Your `.env` is untracked and is never modified.
 

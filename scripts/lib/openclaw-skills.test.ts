@@ -344,8 +344,8 @@ describe('the skills Nerve bundles', () => {
   const bundled = fileURLToPath(new URL('../../skills', import.meta.url));
   const names = readdirSync(bundled).filter((entry) => existsSync(path.join(bundled, entry, 'SKILL.md')));
 
-  it('ships nerve-kanban and nerve-rich-output', () => {
-    expect(names).toEqual(expect.arrayContaining(['nerve-kanban', 'nerve-rich-output']));
+  it('ships nerve-kanban, nerve-rich-output and nerve-questions', () => {
+    expect(names).toEqual(expect.arrayContaining(['nerve-kanban', 'nerve-rich-output', 'nerve-questions']));
   });
 
   it.each(names)('%s has frontmatter whose name is its folder and a description', (name) => {
@@ -360,8 +360,28 @@ describe('the skills Nerve bundles', () => {
       const text = readFileSync(path.join(bundled, name, 'SKILL.md'), 'utf-8');
       const description = /^description: (.+)$/m.exec(text)?.[1] ?? '';
       // nerve-kanban predates the guideline and is not part of this card.
-      if (name === 'nerve-rich-output') expect(description.length).toBeLessThanOrEqual(160);
+      if (name !== 'nerve-kanban') expect(description.length).toBeLessThanOrEqual(160);
     }
+  });
+
+  describe('nerve-questions', () => {
+    const text = readFileSync(path.join(bundled, 'nerve-questions', 'SKILL.md'), 'utf-8');
+    const description = /^description: (.+)$/m.exec(text)?.[1] ?? '';
+
+    it('carries the instruction in its description, which is in every prompt', () => {
+      // An agent sees only the description until it loads the skill, so the description must say what to do.
+      expect(description).toMatch(/^Nerve webchat only\./);
+      expect(description).toContain('ask_user');
+    });
+
+    it('teaches the recommended label the dock turns into a badge', () => {
+      expect(text).toContain('(Recommended)');
+      expect(text).toContain('mcp__openclaw__ask_user');
+    });
+
+    it('has no em dashes or emojis', () => {
+      expect(text).not.toMatch(/[\u2013\u2014\u{1F300}-\u{1FAFF}]/u);
+    });
   });
 
   describe('nerve-rich-output', () => {

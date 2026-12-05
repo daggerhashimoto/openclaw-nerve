@@ -770,6 +770,9 @@ export function useModelEffort(): UseModelEffortReturn {
           ? (primaryModelId || patchModel || model || undefined)
           : (patchModel || next);
         recordPickedModel(currentSession, optimisticModel);
+        // The row's effort levels and default describe the model it was listed with: list it again
+        // for the new model's. The pick lock keeps a stale answer off the model button.
+        void refreshSessions();
       }
 
       // Schedule a confirmation poll to verify the change took effect
@@ -828,7 +831,7 @@ export function useModelEffort(): UseModelEffortReturn {
       // The gateway refused to move this chat to a native agent: a chat that starts on it can work.
       if (refusal && nativePick) setNewChatOffer({ model: next, name: pickedName });
     }
-  }, [controlsDisabled, selectedModel, rpc, currentSession, sessions, recordPickedModel, modelOptionsList, primaryModel, primaryModelId, model]);
+  }, [controlsDisabled, selectedModel, rpc, currentSession, sessions, recordPickedModel, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
 
   const confirmNativePermissions = useCallback(async () => {
     const pending = pendingNativePermissions;
@@ -844,6 +847,7 @@ export function useModelEffort(): UseModelEffortReturn {
     try {
       await rpc('sessions.patch', nativePermissionsPatch(sessionKey, pickedModel, restriction));
       recordPickedModel(sessionKey, pickedModel);
+      void refreshSessions();
       try { localStorage.setItem(MODEL_KEY, pickedModel); } catch { /* ignore */ }
     } catch (err) {
       if (!inRoom()) return;
@@ -854,7 +858,7 @@ export function useModelEffort(): UseModelEffortReturn {
         setTimeout(() => { if (currentSessionRef.current === sessionKey) modelLockUntilRef.current = 0; }, CONFIRM_POLL_DELAY_MS);
       }
     }
-  }, [pendingNativePermissions, rpc, recordPickedModel, selectedModel]);
+  }, [pendingNativePermissions, rpc, recordPickedModel, refreshSessions, selectedModel]);
 
   const declineNativePermissions = useCallback(() => {
     const pending = pendingNativePermissions;

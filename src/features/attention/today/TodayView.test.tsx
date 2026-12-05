@@ -359,8 +359,12 @@ describe('the desktop board', () => {
     setSources({ tasks: [task()] });
     const { rerender } = renderView();
     const filter = screen.getByRole('group', { name: 'Completed filter' });
+    expect(within(filter).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(filter).getByRole('button', { name: 'Chats' }));
     expect(screen.queryByRole('heading', { level: 2, name: /^Done today/ })).toBeNull();
+    // The chosen filter is said, not only shown.
+    expect(within(filter).getByRole('button', { name: 'Chats' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(filter).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'false');
 
     // Forge's chat goes to work, so only finished tasks are left: the filter goes, and Done comes back.
     sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: { [FORGE_MAIN.key]: true } } as never);

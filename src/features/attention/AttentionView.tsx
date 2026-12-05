@@ -1922,6 +1922,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
                 <button
                   key={key}
                   type="button"
+                  aria-pressed={completedFilter === key}
                   data-active={completedFilter === key}
                   onClick={() => setCompletedFilter(key)}
                   className="shell-chip text-[0.8rem]!"

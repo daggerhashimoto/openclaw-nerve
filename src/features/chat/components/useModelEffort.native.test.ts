@@ -256,6 +256,28 @@ describe('useModelEffort: native-agent models', () => {
     });
   });
 
+  it('drops a pick\'s refusal when another room is opened', async () => {
+    openRoom(vi.fn().mockResolvedValue({ ok: true }), { modelSelectionLocked: true });
+    const { result, rerender } = await loadedHook();
+
+    await act(async () => {
+      await result.current.handleModelChange(NEON.id);
+    });
+    expect(result.current.uiError).toBe('This chat\'s model is fixed by its harness, so it can\'t switch to Gemini 4 Neon.');
+
+    // Another room of an agent this page already asked about: no new catalog answer clears anything.
+    const OTHER_ROOM = 'agent:linus:subagent:other';
+    sessionContext = {
+      ...sessionContext,
+      currentSession: OTHER_ROOM,
+      sessions: [...(sessionContext.sessions as unknown[]), { key: OTHER_ROOM, model: 'claude-opus-5-5', modelProvider: 'anthropic' }],
+    };
+    rerender();
+
+    expect(result.current.uiError).toBeNull();
+    expect(result.current.newChatOffer).toBeNull();
+  });
+
   it('picks Antigravity with a plain sessions.patch, as the Control UI does', async () => {
     const rpc = vi.fn().mockResolvedValue({ ok: true });
     openRoom(rpc);

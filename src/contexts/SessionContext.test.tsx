@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { SessionProvider, useSessionContext } from './SessionContext';
 import { getSessionKey, type GatewayEvent } from '@/types';
 import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
@@ -97,6 +97,8 @@ describe('SessionContext', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // The open chat is remembered per tab; each test starts in a new one
+    sessionStorage.clear();
     subscribedHandler = null;
     soundEnabledValue = true;
     connectionStateValue = 'connected';
@@ -755,6 +757,8 @@ describe('SessionContext', () => {
       expect(deleteCalls()).toEqual(['agent:ops:subagent:helper-a', 'agent:ops:subagent:helper-b']);
       expect(listedKeys()).toEqual(['agent:main:main', 'agent:ops:main', 'agent:ops:subagent:lead', 'agent:ops:subagent:helper-b']);
       expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main');
+      // A reload then opens the chat Nerve moved to, not the deleted one
+      expect(sessionStorage.getItem('nerve:openSession')).toBe('agent:main:main');
     });
 
     it('drops the pins of exactly the sessions it deleted, also when a later delete in the tree fails', async () => {
@@ -1480,6 +1484,45 @@ describe('SessionContext', () => {
       screen.getByTestId('refresh-sessions').click();
     });
     await waitFor(() => expect(screen.getByTestId('worker-row')).toHaveTextContent('failed@2000'));
+  });
+
+  describe('the chat open in this tab, after a reload', () => {
+    /** Every chat the provider has had open, in order, as its consumers saw it. */
+    function OpenedSessions({ seen }: { seen: string[] }) {
+      const { currentSession, setCurrentSession } = useSessionContext();
+      if (seen[seen.length - 1] !== currentSession) seen.push(currentSession);
+      return (
+        <div>
+          <div data-testid="current-session">{currentSession}</div>
+          <button data-testid="open-designer" onClick={() => setCurrentSession('agent:designer:main')} />
+        </div>
+      );
+    }
+
+    it('reopens the chat that was open, once the list confirms it is still there', async () => {
+      render(<SessionProvider><OpenedSessions seen={[]} /></SessionProvider>);
+      await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
+      act(() => { screen.getByTestId('open-designer').click(); });
+      cleanup();
+
+      const seen: string[] = [];
+      render(<SessionProvider><OpenedSessions seen={seen} /></SessionProvider>);
+
+      await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:designer:main'));
+      // No other chat was open on the way, and nothing before the list answered
+      expect(seen).toEqual(['', 'agent:designer:main']);
+    });
+
+    it('opens the default chat as before when the chat that was open is gone, never the gone one', async () => {
+      sessionStorage.setItem('nerve:openSession', 'agent:gone:main');
+      const seen: string[] = [];
+
+      render(<SessionProvider><OpenedSessions seen={seen} /></SessionProvider>);
+
+      await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main'));
+      expect(seen).toEqual(['', 'agent:main:main']);
+      expect(sessionStorage.getItem('nerve:openSession')).toBe('agent:main:main');
+    });
   });
 
   it('opens the default agent\'s main chat on a new gateway that lists no session yet, so the first message has a chat to go to', async () => {

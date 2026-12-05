@@ -38,6 +38,13 @@ import {
   type UploadFeatureConfig,
 } from './uploadPolicy';
 
+/** What the composer says under the draft when a send did not go through. */
+function sendFailureText(sent: Extract<SendResult, { ok: false }>): string {
+  return sent.unconfirmed
+    ? 'No answer came from the Gateway for this message. It may have gone through: check the chat before sending it again.'
+    : `The Gateway did not take this message: ${sent.error}`;
+}
+
 interface InputBarProps {
   /** Sends the message. A result that says it was not sent keeps the text and the files in the composer. */
   onSend: (text: string, attachments?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload) => void | SendResult | Promise<void | SendResult>;
@@ -656,7 +663,20 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   // (not handleSend, which reads the draft and staged attachments), so the draft,
   // attachments, history and slash state stay exactly as the user left them.
   const { voiceState, isStarting: voiceIsStarting, interimTranscript, startRecording, stopAndTranscribe, discardRecording, wakeWordEnabled, toggleWakeWord, error: voiceError, clearError: clearVoiceError } = useVoiceInput((text) => {
-    void onSend('[voice] ' + text);
+    const sendRoom = currentSessionRef.current;
+    void Promise.resolve(onSend('[voice] ' + text)).then((sent) => {
+      // The message was refused: the spoken words join the draft, after anything typed, as a typed
+      // message comes back, so they are not lost. Not in a composer taken to another room.
+      if (!sent || sent.ok !== false || currentSessionRef.current !== sendRoom) return;
+      const input = inputRef.current;
+      if (input) {
+        input.value = [input.value.trim() ? input.value : '', text].filter(Boolean).join('\n\n');
+        input.setSelectionRange(input.value.length, input.value.length);
+        setDraftText(input.value);
+        resizeInput();
+      }
+      setAttachmentError(sendFailureText(sent));
+    });
   }, agentName, voiceLang, voicePhrasesVersion, effectiveSttInputMode);
 
   // Phones and tablets have no Left-Shift key, so expose a visible mic control there.
@@ -1157,9 +1177,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
           setDraftText(input.value);
           resizeInput();
         }
-        setAttachmentError(sent.unconfirmed
-          ? 'No answer came from the Gateway for this message. It may have gone through: check the chat before sending it again.'
-          : `The Gateway did not take this message: ${sent.error}`);
+        setAttachmentError(sendFailureText(sent));
         return;
       }
       clearSentAttachments(sentIds);

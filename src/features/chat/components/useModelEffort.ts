@@ -2,9 +2,11 @@
  * useModelEffort: Manages model and effort (thinking level) selection state.
  *
  * Handles:
- * - Gateway model catalog fetching
+ * - Gateway model catalog fetching, scoped to the open room's agent
  * - Per-session model/effort resolution from sessions list
  * - Optimistic updates via sessions.patch RPC
+ * - Native-agent models (Antigravity): waiting while the gateway finds them for the room's agent,
+ *   the native-permissions question, and a new chat when the room cannot switch
  * - localStorage caching for effort per session
  */
 
@@ -13,8 +15,21 @@ import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
 import { getSessionType } from '@/features/sessions/sessionTree';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
+import { isGatewayRefusal } from '@/lib/gatewayRequestError';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
 import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
+import {
+  canUseNativePermissions,
+  isNativeAgentModel,
+  nativePermissionsPatch,
+  providerOfModelRef,
+  readRuntimeRestriction,
+  runtimeRestrictionText,
+  unknownProviderOf,
+  withNativeModelDiscovery,
+  type RuntimeRestriction,
+} from '@/lib/nativeModelSelection';
 import { normalizeThinkingLevel, thinkingLevelsForSession, type ThinkingLevel } from '@/lib/thinkingLevels';
 
 /**
@@ -29,6 +44,17 @@ const OPTIMISTIC_LOCK_MS = 15_000;
  * took effect.  Gives the gateway time to apply the sessions.patch.
  */
 const CONFIRM_POLL_DELAY_MS = 3_000;
+
+/**
+ * When to ask for an agent's catalog again after the first time this page asks for it. The gateway
+ * answers that first request before it has found the agent's native-agent models (Antigravity's,
+ * say), and finds them in the background, so they show up in a later answer.
+ */
+const CATALOG_FOLLOW_UP_DELAYS_MS = [3_000, 10_000] as const;
+
+/** What the native-permissions question tells the operator, after why the agent cannot run as things are. */
+const NATIVE_PERMISSIONS_CONSEQUENCES = (runtime: string) =>
+  `${runtime} will run on the Gateway device under its own permissions. OpenClaw’s optional native tool and sandbox restrictions, including workspace-only restrictions, won’t be enforced for it. Only this chat is changed; other chats and the global configuration stay as they are. OpenClaw-managed tools keep their own policy checks.`;
 
 const MODEL_KEY = 'oc-statusbar-model';
 function getEffortKey(sessionKey?: string | null) {
@@ -116,9 +142,36 @@ export function buildModelCatalogUiError(models: GatewayModelInfo[] | null, erro
   return error || null;
 }
 
-async function fetchGatewayModels(): Promise<GatewayModelsResponse | null> {
+/** A model change the gateway refused in a way the picker answers itself, not with a fallback. */
+class PickRefused extends Error {
+  readonly refusal: unknown;
+
+  constructor(refusal: unknown) {
+    super(refusal instanceof Error ? refusal.message : String(refusal));
+    this.name = 'PickRefused';
+    this.refusal = refusal;
+  }
+}
+
+/** The catalog URL, scoped to one agent when there is one. */
+export function gatewayModelsUrl(agentId?: string | null): string {
+  return agentId ? `/api/gateway/models?agentId=${encodeURIComponent(agentId)}` : '/api/gateway/models';
+}
+
+function sameCatalog(a: GatewayModelInfo[] | null, b: GatewayModelInfo[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function newChildSessionId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function fetchGatewayModels(agentId?: string | null): Promise<GatewayModelsResponse | null> {
   try {
-    const res = await fetch('/api/gateway/models');
+    const res = await fetch(gatewayModelsUrl(agentId));
     if (!res.ok) return null;
     const data = (await res.json()) as { models?: GatewayModelInfo[]; error?: string | null };
     return {
@@ -160,15 +213,55 @@ export interface UseModelEffortReturn {
   handleEffortChange: (next: string) => Promise<void>;
   controlsDisabled: boolean;
   uiError: string | null;
+  /**
+   * A native agent cannot run under this chat's permissions and the gateway lets the operator move
+   * this one chat to the agent's own: the question to ask. Null when there is nothing to ask.
+   */
+  nativePermissionsPrompt: NativePermissionsPrompt | null;
+  /** Pick the model with the agent's native permissions for this chat. */
+  confirmNativePermissions: () => Promise<void>;
+  /** Keep the chat's permissions; the pick is dropped. */
+  declineNativePermissions: () => void;
+  /** This chat cannot switch to a model: the model a new chat could start on. Null otherwise. */
+  newChatOffer: NewChatOffer | null;
+  /** Start a chat with the room's agent on the offered model and open it. */
+  startNewChatOnModel: () => Promise<void>;
+}
+
+export interface NativePermissionsPrompt {
+  title: string;
+  message: string;
+  confirmLabel: string;
+}
+
+export interface NewChatOffer {
+  /** The `provider/model` ref the new chat starts on. */
+  model: string;
+  /** The model's name, for the button. */
+  name: string;
+}
+
+interface PendingNativePermissions {
+  sessionKey: string;
+  model: string;
+  restriction: RuntimeRestriction;
 }
 
 /** Hook to manage the model reasoning effort level selection. */
 export function useModelEffort(): UseModelEffortReturn {
   const { rpc, connectionState, model, thinking } = useGateway();
-  const { currentSession, sessions, updateSession } = useSessionContext();
+  const { currentSession, sessions, updateSession, refreshSessions, setCurrentSession } = useSessionContext();
 
   const [gatewayModels, setGatewayModels] = useState<GatewayModelInfo[] | null>(null);
   const [uiError, setUiError] = useState<string | null>(null);
+  const [pendingNativePermissions, setPendingNativePermissions] = useState<PendingNativePermissions | null>(null);
+  const [newChatOffer, setNewChatOffer] = useState<NewChatOffer | null>(null);
+
+  // The catalog is the open room's agent's, as in the Control UI: native-agent models are found
+  // per agent, and the default agent's list can offer one the room's agent does not have yet.
+  const catalogAgentId = currentSession ? getSessionAgentId(currentSession) : null;
+  // Agents whose catalog this page has asked for, so the follow-up requests happen once per agent.
+  const requestedCatalogAgentsRef = useRef(new Set<string>());
 
   // Fix 1: Optimistic lock: timestamp until which we ignore sync-back updates
   const modelLockUntilRef = useRef<number>(0);
@@ -357,24 +450,59 @@ export function useModelEffort(): UseModelEffortReturn {
     };
   }, [currentSession]);
 
-  // Load gateway model catalog on mount
+  // A question or an offer belongs to the room it came up in.
+  const [prevSessionForOffers, setPrevSessionForOffers] = useState(currentSession);
+  if (currentSession !== prevSessionForOffers) {
+    setPrevSessionForOffers(currentSession);
+    setPendingNativePermissions(null);
+    setNewChatOffer(null);
+  }
+
+  // Load the room's agent's model catalog, again whenever the agent changes.
   useEffect(() => {
-    fetchGatewayModels()
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const load = (first: boolean) => fetchGatewayModels(catalogAgentId)
       .then((result) => {
+        if (cancelled) return;
         if (!result) {
+          if (!first) return;
           setGatewayModels([]);
           setUiError('Could not load configured models');
           return;
         }
-        setGatewayModels(result.models);
-        setUiError(buildModelCatalogUiError(result.models, result.error));
+        // A follow-up answer that changed nothing keeps the list as it is, so nothing that depends
+        // on it runs again.
+        setGatewayModels((prev) => (sameCatalog(prev, result.models) ? prev : result.models));
+        if (first) setUiError(buildModelCatalogUiError(result.models, result.error));
       })
       .catch((err) => {
+        if (cancelled || !first) return;
         console.warn('[useModelEffort] Failed to fetch gateway models:', err);
         setGatewayModels([]);
         setUiError('Could not load configured models');
       });
-  }, []);
+    void load(true);
+    const agentKey = catalogAgentId ?? '';
+    const requestedAgents = requestedCatalogAgentsRef.current;
+    const followsUp = !requestedAgents.has(agentKey);
+    let followUpsLeft: number = CATALOG_FOLLOW_UP_DELAYS_MS.length;
+    if (followsUp) {
+      requestedAgents.add(agentKey);
+      for (const delay of CATALOG_FOLLOW_UP_DELAYS_MS) {
+        timers.push(setTimeout(() => {
+          followUpsLeft -= 1;
+          void load(false);
+        }, delay));
+      }
+    }
+    return () => {
+      cancelled = true;
+      for (const timer of timers) clearTimeout(timer);
+      // Follow-ups that never ran are owed to the next visit (and to React's dev-mode remount).
+      if (followsUp && followUpsLeft > 0) requestedAgents.delete(agentKey);
+    };
+  }, [catalogAgentId]);
 
   // Fetch per-session info when session changes
   useEffect(() => {
@@ -448,14 +576,46 @@ export function useModelEffort(): UseModelEffortReturn {
   // 3. If all WS attempts fail, fall back to HTTP /api/gateway/session-patch
   //    (uses session_status tool: proven reliable)
 
+  // A pick that took: the room's row and the per-room cache learn it, so a refresh with stale data
+  // does not undo it.
+  const recordPickedModel = useCallback((room: string, pickedModel: string | undefined) => {
+    if (!room) return;
+    updateSession(room, { model: pickedModel });
+    // A row without a model falls back to the cache, so the cache learns the switch too.
+    if (pickedModel) {
+      pickedSessionModelsRef.current[room] = pickedModel;
+      setResolvedSessionModels(cached => ({ ...cached, [room]: pickedModel }));
+    }
+  }, [updateSession]);
+
   const handleModelChange = useCallback(async (nextInput: string) => {
     let next = nextInput;
     if (controlsDisabled) return;
     setUiError(null);
+    setNewChatOffer(null);
+    setPendingNativePermissions(null);
 
     const prev = selectedModel;
     // The pick belongs to the room it is made in; its confirmation only counts while that room is open.
     const pickedInRoom = currentSession;
+    const stillInRoom = () => currentSessionRef.current === pickedInRoom;
+    const selectingInheritedPrimary = nextInput === INHERITED_MODEL_VALUE;
+    const pickedEntry = selectingInheritedPrimary
+      ? primaryModel ?? undefined
+      : modelOptionsList.find((m) => m.id === next);
+    const pickedName = pickedEntry ? modelDisplay(pickedEntry).name : baseModelName(next);
+    const nativePick = !selectingInheritedPrimary && isNativeAgentModel(pickedEntry);
+    const pickedAgentId = getSessionAgentId(pickedInRoom);
+
+    // The gateway fixed this room's model (a harness-owned session): it takes no model change, so
+    // say so instead of trying, and offer a chat that starts on the model.
+    const pickedRow = sessions.find((s) => getSessionKey(s) === pickedInRoom);
+    if (pickedRow?.modelSelectionLocked === true) {
+      setUiError(`This chat's model is fixed by its harness, so it can't switch to ${pickedName}.`);
+      if (!selectingInheritedPrimary) setNewChatOffer({ model: next, name: pickedName });
+      return;
+    }
+
     setSelectedModel(next);
     // Lock sync-back so polling doesn't revert the optimistic update
     modelLockUntilRef.current = Date.now() + OPTIMISTIC_LOCK_MS;
@@ -467,17 +627,30 @@ export function useModelEffort(): UseModelEffortReturn {
       confirmTimerRef.current = null;
     }
 
-    const selectingInheritedPrimary = nextInput === INHERITED_MODEL_VALUE;
     let patchModel: string | null = selectingInheritedPrimary ? null : next;
 
     try {
       let wsSucceeded = false;
 
-      // Attempt 1: WS RPC (fast path)
+      // Attempt 1: WS RPC (fast path). A native-agent model the gateway has not found for this
+      // room's agent yet is tried again while it looks.
       try {
-        await rpc('sessions.patch', { key: currentSession, model: patchModel });
+        const patchOnce = () => rpc('sessions.patch', { key: currentSession, model: patchModel });
+        await (nativePick
+          ? withNativeModelDiscovery(patchOnce, {
+            provider: pickedEntry?.provider ?? providerOfModelRef(next),
+            requestAgentCatalog: () => fetchGatewayModels(pickedAgentId),
+            isCancelled: () => !stillInRoom(),
+          })
+          : patchOnce());
         wsSucceeded = true;
       } catch (patchErr) {
+        // The gateway's own answer about a native agent is the answer: the fallbacks below would
+        // only hide it, or move the room to the same model on another harness.
+        if (readRuntimeRestriction(patchErr) || (nativePick && (isGatewayRefusal(patchErr) || unknownProviderOf(patchErr)))) {
+          throw new PickRefused(patchErr);
+        }
+
         // For inherited-default model selection, some gateways may reject null model.
         // In that case, fall back to explicitly setting the configured primary model ID.
         if (selectingInheritedPrimary && primaryModelId) {
@@ -493,7 +666,9 @@ export function useModelEffort(): UseModelEffortReturn {
         // Attempt 2: Cross-provider fallback via WS
         if (!wsSucceeded && !selectingInheritedPrimary) {
           const nextBase = baseModelName(next);
-          const alt = modelOptionsList.find(m => m.id !== next && baseModelName(m.id) === nextBase);
+          // Never onto a native agent: it runs under its own permissions, so moving there is the
+          // operator's choice to make, not a fallback's.
+          const alt = modelOptionsList.find(m => m.id !== next && baseModelName(m.id) === nextBase && !isNativeAgentModel(m));
           if (alt) {
             try {
               await rpc('sessions.patch', { key: currentSession, model: alt.id });
@@ -536,12 +711,7 @@ export function useModelEffort(): UseModelEffortReturn {
         const optimisticModel = selectingInheritedPrimary
           ? (primaryModelId || patchModel || model || undefined)
           : (patchModel || next);
-        updateSession(currentSession, { model: optimisticModel });
-        // A row without a model falls back to the cache, so the cache learns the switch too.
-        if (optimisticModel) {
-          pickedSessionModelsRef.current[currentSession] = optimisticModel;
-          setResolvedSessionModels(cached => ({ ...cached, [currentSession]: optimisticModel }));
-        }
+        recordPickedModel(currentSession, optimisticModel);
       }
 
       // Schedule a confirmation poll to verify the change took effect
@@ -573,14 +743,105 @@ export function useModelEffort(): UseModelEffortReturn {
       const errMsg = (err as Error).message || 'Unknown error';
       console.warn('[useModelEffort] All model change attempts failed:', errMsg);
       // A failure that answers after the room changed must not touch the new room's header or lock.
-      if (currentSessionRef.current === pickedInRoom) {
-        setSelectedModel(prev);
-        modelLockUntilRef.current = 0;
-      }
+      if (!stillInRoom()) return;
+      setSelectedModel(prev);
+      modelLockUntilRef.current = 0;
       try { localStorage.setItem(MODEL_KEY, prev); } catch { /* ignore */ }
+
+      const refusal = err instanceof PickRefused ? err.refusal : null;
+      const restriction = refusal ? readRuntimeRestriction(refusal) : null;
+      if (restriction) {
+        if (canUseNativePermissions(restriction) && !selectingInheritedPrimary) {
+          setPendingNativePermissions({ sessionKey: pickedInRoom, model: next, restriction });
+          return;
+        }
+        setUiError(`${runtimeRestrictionText(restriction)} Choose another model to keep this chat's current execution restrictions.`);
+        return;
+      }
+      const unknownProvider = refusal ? unknownProviderOf(refusal) : null;
+      if (unknownProvider) {
+        const harness = pickedEntry ? modelDisplay(pickedEntry).harness : null;
+        setUiError(
+          `${pickedName} isn't available to this agent yet: OpenClaw hasn't found ${harness ?? unknownProvider}'s models for it. Try again in a moment.`,
+        );
+        return;
+      }
       setUiError(`Model: ${errMsg}`);
+      // The gateway refused to move this chat to a native agent: a chat that starts on it can work.
+      if (refusal && nativePick) setNewChatOffer({ model: next, name: pickedName });
     }
-  }, [controlsDisabled, selectedModel, rpc, currentSession, updateSession, modelOptionsList, primaryModelId, model]);
+  }, [controlsDisabled, selectedModel, rpc, currentSession, sessions, recordPickedModel, modelOptionsList, primaryModel, primaryModelId, model]);
+
+  const confirmNativePermissions = useCallback(async () => {
+    const pending = pendingNativePermissions;
+    if (!pending) return;
+    setPendingNativePermissions(null);
+    setUiError(null);
+    const { sessionKey, model: pickedModel, restriction } = pending;
+    const inRoom = () => currentSessionRef.current === sessionKey;
+    if (inRoom()) {
+      setSelectedModel(pickedModel);
+      modelLockUntilRef.current = Date.now() + OPTIMISTIC_LOCK_MS;
+    }
+    try {
+      await rpc('sessions.patch', nativePermissionsPatch(sessionKey, pickedModel, restriction));
+      recordPickedModel(sessionKey, pickedModel);
+      try { localStorage.setItem(MODEL_KEY, pickedModel); } catch { /* ignore */ }
+    } catch (err) {
+      if (!inRoom()) return;
+      setSelectedModel(selectedModel);
+      setUiError(`Couldn't change this chat's execution permissions: ${(err as Error).message || 'Unknown error'}`);
+    } finally {
+      if (inRoom()) {
+        setTimeout(() => { if (currentSessionRef.current === sessionKey) modelLockUntilRef.current = 0; }, CONFIRM_POLL_DELAY_MS);
+      }
+    }
+  }, [pendingNativePermissions, rpc, recordPickedModel, selectedModel]);
+
+  const declineNativePermissions = useCallback(() => {
+    const pending = pendingNativePermissions;
+    setPendingNativePermissions(null);
+    if (pending) {
+      setUiError(`${runtimeRestrictionText(pending.restriction)} Choose another model to keep this chat's current execution restrictions.`);
+    }
+  }, [pendingNativePermissions]);
+
+  const startNewChatOnModel = useCallback(async () => {
+    const offer = newChatOffer;
+    const agentId = currentSession ? getSessionAgentId(currentSession) : null;
+    if (!offer || !agentId) return;
+    setNewChatOffer(null);
+    setUiError(null);
+    // A chat of its own under the agent's main room, the way a subagent launched from Nerve is made,
+    // without a first message: the operator writes it.
+    const parentSessionKey = `agent:${agentId}:main`;
+    const requestedKey = `agent:${agentId}:subagent:${newChildSessionId()}`;
+    try {
+      const created = await withNativeModelDiscovery(
+        () => rpc('sessions.create', { key: requestedKey, parentSessionKey, model: offer.model }),
+        {
+          provider: providerOfModelRef(offer.model),
+          requestAgentCatalog: () => fetchGatewayModels(agentId),
+        },
+      ) as { key?: unknown } | null;
+      const key = typeof created?.key === 'string' && created.key ? created.key : requestedKey;
+      await refreshSessions();
+      setCurrentSession(key);
+    } catch (err) {
+      setUiError(`New chat on ${offer.name}: ${(err as Error).message || 'Unknown error'}`);
+      setNewChatOffer(offer);
+    }
+  }, [newChatOffer, currentSession, rpc, refreshSessions, setCurrentSession]);
+
+  const nativePermissionsPrompt = useMemo<NativePermissionsPrompt | null>(() => {
+    if (!pendingNativePermissions) return null;
+    const { restriction } = pendingNativePermissions;
+    return {
+      title: `Use ${restriction.runtimeLabel}’s native permissions?`,
+      message: `${runtimeRestrictionText(restriction)} ${NATIVE_PERMISSIONS_CONSEQUENCES(restriction.runtimeLabel)}`,
+      confirmLabel: 'Continue for this chat',
+    };
+  }, [pendingNativePermissions]);
 
   const handleEffortChange = useCallback(async (next: string) => {
     if (controlsDisabled) return;
@@ -681,5 +942,10 @@ export function useModelEffort(): UseModelEffortReturn {
     handleEffortChange,
     controlsDisabled,
     uiError,
+    nativePermissionsPrompt,
+    confirmNativePermissions,
+    declineNativePermissions,
+    newChatOffer,
+    startNewChatOnModel,
   };
 }

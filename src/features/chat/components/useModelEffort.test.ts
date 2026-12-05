@@ -80,7 +80,7 @@ describe('useModelEffort', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') {
+      if (url.split('?')[0] === '/api/gateway/models') {
         return Promise.resolve(jsonResponse({ models: CONFIGURED_MODELS, error: null }));
       }
       if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
@@ -134,7 +134,7 @@ describe('useModelEffort', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') {
+      if (url.split('?')[0] === '/api/gateway/models') {
         return Promise.resolve(jsonResponse({
           models: [
             { id: 'openai/gpt-5.4', label: 'gpt-5.4', provider: 'openai', role: 'primary' },
@@ -177,7 +177,7 @@ describe('useModelEffort', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') {
+      if (url.split('?')[0] === '/api/gateway/models') {
         return Promise.resolve(jsonResponse({
           models: [
             { id: 'openai/gpt-5.4', label: 'gpt-5.4', provider: 'openai', role: 'primary' },
@@ -221,7 +221,7 @@ describe('useModelEffort', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') {
+      if (url.split('?')[0] === '/api/gateway/models') {
         return Promise.resolve(jsonResponse({ models: CONFIGURED_MODELS, error: null }));
       }
       if (url === '/api/gateway/session-info?sessionKey=agent%3Asmoke257%3Amain') {
@@ -574,7 +574,7 @@ describe('useModelEffort', () => {
       });
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = String(input);
-        if (url === '/api/gateway/models') {
+        if (url.split('?')[0] === '/api/gateway/models') {
           return opts.catalog === 'fails'
             ? Promise.resolve(jsonResponse({}, { ok: false, status: 500 }))
             : Promise.resolve(jsonResponse({ models: opts.catalog, error: null }));
@@ -703,7 +703,7 @@ describe('useModelEffort', () => {
       const runtimeCalls: string[] = [];
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = String(input);
-        if (url === '/api/gateway/models') {
+        if (url.split('?')[0] === '/api/gateway/models') {
           return Promise.resolve(jsonResponse({ models: CONFIGURED_MODELS, error: null }));
         }
         if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
@@ -1206,7 +1206,7 @@ describe('useModelEffort harness labels', () => {
     sessionInfoModel = undefined;
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: CATALOG, error: null }));
+      if (url.split('?')[0] === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: CATALOG, error: null }));
       if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
         return Promise.resolve(jsonResponse(sessionInfoModel ? { model: sessionInfoModel } : {}));
       }
@@ -1252,7 +1252,7 @@ describe('useModelEffort harness labels', () => {
     const lookalike: GatewayModelInfo = { id: 'opencode-go/glm-5-eu', label: 'primary', alias: 'primary', name: 'GLM 5', provider: 'opencode-go', role: 'allowed', runtime: OPENCODE_GO };
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: [primary, lookalike], error: null }));
+      if (url.split('?')[0] === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: [primary, lookalike], error: null }));
       if (url.startsWith('/api/gateway/session-info?sessionKey=')) return Promise.resolve(jsonResponse({}));
       if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
         return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));
@@ -1360,7 +1360,7 @@ describe('useModelEffort harness labels', () => {
       ];
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = String(input);
-        if (url === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: catalog, error: null }));
+        if (url.split('?')[0] === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: catalog, error: null }));
         if (url.startsWith('/api/gateway/session-info?sessionKey=')) return Promise.resolve(jsonResponse({}));
         if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
           return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));

@@ -500,6 +500,52 @@ describe('gateway routes', () => {
       ]);
     });
 
+    describe('catalog of one agent', () => {
+      // The gateway finds native-agent models (Antigravity's) per agent, and only for an agent whose
+      // catalog it is asked for, so the picker asks for the open room's agent.
+      const neonRow = { id: 'gemini-4-neon', name: 'Gemini 4 Neon', provider: 'acp-antigravity', agentRuntime: { id: 'acp-antigravity', source: 'implicit' }, available: true };
+
+      it('asks models.list for the agent named in the query', async () => {
+        setDefaults();
+        const calls: Array<Record<string, unknown>> = [];
+        gatewayRpcImpl = (method, params) => {
+          expect(method).toBe('models.list');
+          calls.push(params);
+          return { models: [neonRow] };
+        };
+
+        const res = await buildApp().request('/api/gateway/models?agentId=linus');
+        expect(res.status).toBe(200);
+        const json = await res.json() as { models: Array<{ id: string }>; source: string };
+        expect(calls).toEqual([{ includeDetails: true, agentId: 'linus' }]);
+        expect(json.source).toBe('gateway');
+        expect(json.models.map((m) => m.id)).toEqual(['acp-antigravity/gemini-4-neon']);
+      });
+
+      it('asks for the gateway\'s default agent without one', async () => {
+        setDefaults();
+        const calls: Array<Record<string, unknown>> = [];
+        gatewayRpcImpl = (_method, params) => {
+          calls.push(params);
+          return { models: [neonRow] };
+        };
+
+        await buildApp().request('/api/gateway/models?agentId=');
+        expect(calls).toEqual([{ includeDetails: true }]);
+      });
+
+      it('refuses an agent id the gateway could not have, without asking it', async () => {
+        setDefaults();
+        const rpc = vi.fn();
+        gatewayRpcImpl = rpc;
+
+        const res = await buildApp().request(`/api/gateway/models?agentId=${encodeURIComponent('../main')}`);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ models: [], error: 'Invalid agentId', source: 'gateway' });
+        expect(rpc).not.toHaveBeenCalled();
+      });
+    });
+
     describe('harness of each catalog row', () => {
       const runtime = (id: string) => ({ id, cloudPlacementSupported: false, source: 'model' });
 

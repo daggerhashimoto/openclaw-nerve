@@ -1261,6 +1261,14 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
 
 **Rate limit:** General (60/min)
 
+**Query parameters:**
+
+| Parameter | Description |
+|-----------|-------------|
+| `agentId` | Optional. Scopes the catalog to one OpenClaw agent: Nerve passes it to `models.list`, as the Control UI does. Without it the gateway answers for its default agent. An id that is not an OpenClaw agent id (letters, digits, `-` and `_`, up to 64 characters) returns 400 with `{ "models": [], "error": "Invalid agentId", "source": "gateway" }` |
+
+The chat header asks for the open room's agent. It matters for native-agent models such as `acp-antigravity/gemini-4-neon`: OpenClaw finds those separately for each agent, starts looking only when `models.list` is asked for that agent, and answers that first request before it has finished, so they appear in a later answer. Until then a `sessions.patch` that picks one for that agent's sessions fails with `Unknown provider "acp-antigravity"`.
+
 **Response:**
 
 ```json
@@ -1309,6 +1317,8 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
 When the config fallback is used and the config cannot be read, or no models are configured, the endpoint still returns 200 with an empty `models` array and the matching `error` string.
 
 **How the pickers read a row.** The chat header's model select, the New agent dialog and the cron dialog all show `<Harness> - <Model name>`, with the alias after it as a hint (`Claude Code - Claude Opus 5.5 (opus)`), so the same name offered by two harnesses reads differently (`Claude Code - Claude Haiku 5.5`, `OpenCode Go - Claude Haiku 5.5`). The harness is `runtime.label`; a row without one (the config fallback) shows its provider instead. This is display text only: choosing an option sends the row's `id`, and a session's model is still matched against `label`. If two rows would still read alike, the id follows the text in brackets.
+
+**Picking a native-agent model.** A row whose `runtime.id` is its own `provider` (`acp-antigravity`) runs in a native agent. The header switches the chat with `sessions.patch { key, model }`, as the Control UI does. While the gateway is still finding that agent's models it answers `Unknown provider`; the header then asks for the agent's catalog and tries again after 1.5, 3 and 5 seconds before saying the model is not available to the agent yet. When the native agent cannot run under the chat's permissions the gateway refuses with `AGENT_RUNTIME_RESTRICTED`; if its details allow it, the header asks "Use <runtime>'s native permissions?" and on Continue sends the Control UI's guarded patch (`nativeRuntimeConsent`, `permissionMode: "full"`, `sandboxMode: "off"` and the `expected*` fields from the refusal) for that chat alone. Any other refusal is shown as the gateway's reason with a **New chat on <model>** button, which creates a chat with the same agent on that model (`sessions.create` under the agent's main session) and opens it. A refused native-agent pick never falls back to the same model name on another harness or to `POST /api/gateway/session-patch`, and no fallback moves a chat onto a native agent.
 
 ### `GET /api/gateway/session-info`
 

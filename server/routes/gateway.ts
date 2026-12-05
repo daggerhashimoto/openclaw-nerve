@@ -3,6 +3,7 @@
  *
  * GET  /api/gateway/models       — Returns the gateway's model catalog (models.list RPC), with the
  *                                  active OpenClaw config as fallback for older/unreachable gateways.
+ *                                  `?agentId=<id>` scopes it to one agent's catalog.
  * GET  /api/gateway/session-info — Returns the current session's runtime info (model, thinking level).
  * POST /api/gateway/session-patch — Change model/effort for a session via HTTP (reliable fallback).
  * POST /api/gateway/restart      — Restart the OpenClaw gateway service via `openclaw gateway restart`.
@@ -479,14 +480,30 @@ function buildCatalogFromModelsList(rows: unknown[], hints: ModelConfigHints): G
 }
 
 /**
+ * An OpenClaw agent id as the gateway normalizes it. Checked before it reaches `models.list`, which
+ * answers an id it does not know with an error rather than an empty catalog.
+ */
+const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+/**
  * Read the live catalog from the gateway's `models.list` RPC.
  * Returns null when the gateway is unreachable or predates the method, so callers can
  * fall back to the config reader.
+ *
+ * `agentId` scopes the catalog to that agent, as the Control UI's picker does. It matters for
+ * native-agent models (`acp-antigravity/...`): the gateway finds those separately for each agent,
+ * and starts looking only when `models.list` is asked for that agent. A `sessions.patch` that picks
+ * one for an agent the gateway has not looked for yet fails with `Unknown provider`. Without an
+ * agent the gateway answers for its default agent.
  */
-async function getGatewayModelCatalog(): Promise<GatewayModelInfo[] | null> {
+async function getGatewayModelCatalog(agentId?: string): Promise<GatewayModelInfo[] | null> {
   let payload: unknown;
   try {
-    payload = await gatewayRpcCall('models.list', { includeDetails: true }, MODEL_LIST_TIMEOUT_MS);
+    payload = await gatewayRpcCall(
+      'models.list',
+      { includeDetails: true, ...(agentId ? { agentId } : {}) },
+      MODEL_LIST_TIMEOUT_MS,
+    );
   } catch (err) {
     console.warn('[gateway/models] models.list unavailable, falling back to config:', (err as Error).message);
     return null;
@@ -519,9 +536,14 @@ async function getModelCatalog(): Promise<{ models: GatewayModelInfo[]; error: s
 }
 
 app.get('/api/gateway/models', rateLimitGeneral, async (c) => {
+  const agentId = c.req.query('agentId')?.trim() || undefined;
+  if (agentId !== undefined && !AGENT_ID_PATTERN.test(agentId)) {
+    return c.json({ models: [], error: 'Invalid agentId', source: 'gateway' }, 400);
+  }
+
   // Prefer the live gateway catalog: it covers every model enabled on the gateway, not just the
   // ones named in agents.defaults.model / the allowlist, and carries per-model thinking levels.
-  const catalog = await getGatewayModelCatalog();
+  const catalog = await getGatewayModelCatalog(agentId);
   if (catalog) {
     return c.json({ models: catalog, error: null, source: 'gateway' });
   }

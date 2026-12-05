@@ -483,4 +483,52 @@ describe('ChatHeader', () => {
 
     expect(screen.getByRole('button', { name: /reset session/i })).toBeInTheDocument();
   });
+
+  describe('native-agent models', () => {
+    it('offers a new chat on a model this chat cannot switch to', () => {
+      const startNewChatOnModel = vi.fn();
+      vi.mocked(useModelEffort).mockReturnValue({
+        ...defaultMockHook,
+        uiError: 'Model: Runtime selection is owned by this ACP session.',
+        newChatOffer: { model: 'acp-antigravity/gemini-4-neon', name: 'Gemini 4 Neon' },
+        startNewChatOnModel,
+      } as unknown as ReturnType<typeof useModelEffort>);
+
+      render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Model: Runtime selection is owned by this ACP session.');
+      fireEvent.click(screen.getByRole('button', { name: 'New chat on Gemini 4 Neon' }));
+      expect(startNewChatOnModel).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no offer when there is none', () => {
+      vi.mocked(useModelEffort).mockReturnValue(defaultMockHook as unknown as ReturnType<typeof useModelEffort>);
+      render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+      expect(screen.queryByTestId('chat-new-chat-on-model')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+
+    it('asks before moving the chat to the native agent\'s own permissions', () => {
+      const confirmNativePermissions = vi.fn();
+      const declineNativePermissions = vi.fn();
+      vi.mocked(useModelEffort).mockReturnValue({
+        ...defaultMockHook,
+        nativePermissionsPrompt: {
+          title: 'Use Antigravity’s native permissions?',
+          message: 'Antigravity can’t enforce this session’s current execution permissions.',
+          confirmLabel: 'Continue for this chat',
+        },
+        confirmNativePermissions,
+        declineNativePermissions,
+      } as unknown as ReturnType<typeof useModelEffort>);
+
+      render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+
+      expect(screen.getByRole('alertdialog')).toHaveTextContent('Use Antigravity’s native permissions?');
+      fireEvent.click(screen.getByRole('button', { name: 'Continue for this chat' }));
+      expect(confirmNativePermissions).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(declineNativePermissions).toHaveBeenCalledTimes(1);
+    });
+  });
 });

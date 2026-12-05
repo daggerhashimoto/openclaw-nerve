@@ -1236,8 +1236,8 @@ describe('socketErrorText', () => {
   ])('on a page opened at %s, names the address and ALLOWED_ORIGINS instead of the gateway URL', (_label, hostname, origin) => {
     const text = socketErrorText({ hostname, origin });
 
-    expect(text).toContain(`Nerve refused the connection from ${origin}.`);
-    expect(text).toContain("not on Nerve's allowed list");
+    expect(text).toContain(`Could not connect to Nerve from ${origin}.`);
+    expect(text).toContain('not on its allowed list');
     expect(text).toContain("ALLOWED_ORIGINS in Nerve's .env");
     expect(text).toContain('restart Nerve');
     expect(text).not.toContain('check URL');

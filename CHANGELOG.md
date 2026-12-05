@@ -71,7 +71,7 @@ An update runs the updater you already have, so the update from 1.6.0 runs witho
 - Escape closes Settings first when it is open over a top bar panel
 - A subagent from the spawn dialog that is stopped, times out or is interrupted no longer wakes its parent an hour later with a false "timed out" report
 - A failed first connect says why, and the automatic connect keeps trying until the gateway is back
-- Opening Nerve at an address that is not on its allowed list, such as a tailnet name or a `.local` name, says that Nerve refused the connection from that address and to add it to `ALLOWED_ORIGINS`, instead of "WebSocket error" under a gateway URL that is right
+- Opening Nerve at an address that is not on its allowed list, such as a tailnet name or a `.local` name, says the address is probably not on Nerve's allowed list and to add it to `ALLOWED_ORIGINS`, instead of "WebSocket error" under a gateway URL that is right
 - Videos and large downloads stream over Nerve's own HTTPS port instead of loading whole into memory first
 - Hybrid dictation no longer waits indefinitely for the server after the browser's recognition restarted: it sends the browser text after 15 seconds
 - The sound switch is named "Sounds and spoken replies", since it also turns reading replies aloud on and off

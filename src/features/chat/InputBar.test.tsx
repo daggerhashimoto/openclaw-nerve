@@ -1281,6 +1281,21 @@ describe('InputBar', () => {
       expect(addToHistory).toHaveBeenCalledWith('half-written thought');
     });
 
+    it('keeps a spoken message the send refused, after the typed draft, and says why', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' });
+      const { textarea } = renderComposer(onSend);
+      typeDraft(textarea, 'half-written thought');
+
+      act(() => {
+        voiceMock.onTranscription?.('turn on the lights');
+      });
+      await flushPendingSends();
+
+      expect(onSend.mock.calls[0]).toEqual(['[voice] turn on the lights']);
+      expect(textarea.value).toBe('half-written thought\n\nturn on the lights');
+      expect(screen.getByText('The Gateway did not take this message: Not connected')).toBeInTheDocument();
+    });
+
     it.each([
       ['on', true],
       ['off', false],

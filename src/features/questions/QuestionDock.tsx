@@ -7,7 +7,7 @@
  * Cantaloupe pane in the gutter and a warm edge (see DESIGN.md, The Light
  * Temperature Rule). A chosen option lights its own small pane.
  */
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { Button } from '@/components/ui/button';
@@ -112,6 +112,17 @@ export function QuestionDock({
   const isLast = prompt ? step === prompt.questions.length - 1 : true;
   const ready = prompt ? canSubmitPrompt(prompt, promptDrafts) : false;
   const answeredHere = question ? isQuestionAnswered(question, draft) : false;
+
+  // The answer box fits its text however the text got there: typed here, moved in from the
+  // composer, or kept from an earlier visit to this question.
+  const freeText = draft?.freeText ?? '';
+  const questionId = question?.questionId;
+  useLayoutEffect(() => {
+    const el = otherRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [freeText, questionId, promptId, collapsed]);
 
   const goNext = useCallback(() => {
     if (!prompt || !question || busy) return;
@@ -350,12 +361,7 @@ export function QuestionDock({
                   disabled={busy}
                   placeholder={question.options.length > 0 ? 'Or write your own answer' : 'Write your answer'}
                   aria-describedby={`${otherId}-hint`}
-                  onChange={(e) => {
-                    onFreeText(prompt.id, question.questionId, e.target.value);
-                    const el = e.currentTarget;
-                    el.style.height = 'auto';
-                    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-                  }}
+                  onChange={(e) => onFreeText(prompt.id, question.questionId, e.target.value)}
                   className="nerve-question-other block min-h-11 w-full resize-none rounded-[3px] border border-input bg-background px-2.5 py-2 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:min-h-[2.133rem] sm:py-1.5 sm:text-[0.867rem]"
                 />
               )}

@@ -63,6 +63,12 @@ const runResizeObservers = () => {
     if (targets.size > 0) callback([], {} as ResizeObserver);
   }
 };
+/** The same when only this element changed size: only the observers watching it hear of it. */
+const resized = (target: Element) => {
+  for (const { callback, targets } of observers) {
+    if (targets.has(target)) callback([], {} as ResizeObserver);
+  }
+};
 
 beforeEach(() => {
   frames = [];
@@ -89,17 +95,22 @@ const CHART_GROWTH = 450;
 /** Give the list a viewport and a content height, and a scroll position the browser clamps to them. */
 function layOut(list: HTMLElement) {
   let height = CONTENT;
+  let viewport = VIEWPORT;
   let top = 0;
   Object.defineProperties(list, {
-    clientHeight: { configurable: true, get: () => VIEWPORT },
+    clientHeight: { configurable: true, get: () => viewport },
     scrollHeight: { configurable: true, get: () => height },
     scrollTop: {
       configurable: true,
       get: () => top,
-      set: (value: number) => { top = Math.max(0, Math.min(value, height - VIEWPORT)); },
+      set: (value: number) => { top = Math.max(0, Math.min(value, height - viewport)); },
     },
   });
-  return { grow: (by: number) => { height += by; } };
+  return {
+    grow: (by: number) => { height += by; },
+    /** Something below the list (the keyboard, a taller composer, the question dock) takes this much of its height. */
+    shrinkView: (by: number) => { viewport -= by; },
+  };
 }
 
 /** Open a room whose reply has just rendered, and let the panel scroll to its end. */
@@ -195,6 +206,36 @@ describe('leaving the operator where they are once they have scrolled up', () =>
     });
 
     expect(list.scrollTop).toBe(pinned - 100);
+    expect(scrollToBottomButton()).not.toBeNull();
+  });
+});
+
+describe('the list getting shorter under the conversation', () => {
+  /** The phone keyboard, a composer grown to several lines or the question dock opening below the list. */
+  const TAKEN = 200;
+
+  it('keeps the end in view while following', () => {
+    const { list, layout } = openRoom();
+    fireEvent.scroll(list);
+
+    // Only the list changes size: no message changes and the content keeps its height
+    layout.shrinkView(TAKEN);
+    act(() => resized(list));
+
+    expect(list.scrollTop).toBe(CONTENT - (VIEWPORT - TAKEN));
+    expect(scrollToBottomButton()).toBeNull();
+  });
+
+  it('leaves the operator where they are once they have scrolled up', () => {
+    const { list, layout } = openRoom();
+    fireEvent.scroll(list);
+    list.scrollTop = 200;
+    fireEvent.scroll(list);
+
+    layout.shrinkView(TAKEN);
+    act(() => resized(list));
+
+    expect(list.scrollTop).toBe(200);
     expect(scrollToBottomButton()).not.toBeNull();
   });
 });

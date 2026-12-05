@@ -20,7 +20,11 @@ describe('ChatContext handleSend result', () => {
     vi.clearAllMocks();
   });
 
-  async function setup(chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>) {
+  async function setup(
+    chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>,
+    currentSession = SESSION,
+    connectionState: 'connected' | 'reconnecting' = 'connected',
+  ) {
     const rpcMock = vi.fn(async (method: string, params?: Record<string, unknown>, options?: unknown) => {
       if (method === 'chat.send') return chatSend(params ?? {}, options);
       if (method === 'chat.history') return { messages: [] };
@@ -28,13 +32,13 @@ describe('ChatContext handleSend result', () => {
     });
     vi.doMock('./GatewayContext', () => ({
       useGateway: () => ({
-        connectionState: 'disconnected',
+        connectionState,
         rpc: rpcMock,
         subscribe: (handler: (msg: GatewayEvent) => void) => { void handler; return () => {}; },
       }),
     }));
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession: SESSION, sessions: [] }),
+      useSessionContext: () => ({ currentSession, sessions: [] }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -69,6 +73,8 @@ describe('ChatContext handleSend result', () => {
     expect(bubble?.rawText).toBe('Read it');
     expect(bubble?.uploadAttachments?.map((a) => [a.name, a.mode])).toEqual([['report.pdf', 'gateway_attachment']]);
     const sendCall = rpcMock.mock.calls.find(([method]) => method === 'chat.send')!;
+    // The list is empty, as on a new gateway: the send goes to the default agent's main chat, which it creates
+    expect((sendCall[1] as { sessionKey: string }).sessionKey).toBe('agent:main:main');
     expect((sendCall[1] as { attachments: unknown[] }).attachments).toHaveLength(1);
     expect((sendCall[2] as { timeoutMs: number }).timeoutMs).toBeGreaterThan(30_000);
   });
@@ -85,4 +91,46 @@ describe('ChatContext handleSend result', () => {
       expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.includes('Send error: attachments_invalid_name'))).toBe(true);
     });
   });
+
+  it('sends nothing while no chat is open yet, and hands the message back without a bubble', async () => {
+    const chatSend = vi.fn(async () => ({ runId: 'run-1', status: 'started' }));
+    const { getChat, rpcMock } = await setup(chatSend, '');
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!.ok).toBe(false);
+    expect(rpcMock.mock.calls.some(([method]) => method === 'chat.send')).toBe(false);
+    expect(getChat().messages.some((m) => m.role === 'user')).toBe(false);
+    expect(getChat().isGenerating).toBe(false);
+  });
+
+  it('sends nothing while Nerve is reconnecting, and hands the message back without a "Not sent" copy', async () => {
+    const chatSend = vi.fn(async () => { throw new Error('Not connected'); });
+    const { getChat, rpcMock } = await setup(chatSend, SESSION, 'reconnecting');
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    // The composer keeps the draft and says why, as it does for a send the socket could not write
+    expect(result!).toEqual({ ok: false, error: 'Not connected' });
+    expect(rpcMock.mock.calls.some(([method]) => method === 'chat.send')).toBe(false);
+    expect(getChat().messages).toEqual([]);
+    expect(getChat().isGenerating).toBe(false);
+  });
+
+  it.each(['WebSocket disconnected', 'Disconnected', 'Timeout'])(
+    'says a send whose answer was lost (%s) may have gone through, still as a send error',
+    async (lost) => {
+      const { getChat } = await setup(async () => { throw new Error(lost); });
+
+      let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+      await act(async () => { result = await getChat().handleSend('Hello'); });
+
+      expect(result!).toEqual({ ok: false, error: lost, unconfirmed: true });
+      const notice = getChat().messages.find((m) => m.role === 'system');
+      expect(notice?.rawText).toMatch(/^Send error: /);
+      expect(notice?.rawText).toContain('It may have gone through: check the chat before sending it again.');
+    },
+  );
 });

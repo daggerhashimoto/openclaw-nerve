@@ -56,8 +56,8 @@ describe('getAdjacentAgentSessionKey', () => {
 });
 
 describe('agentSwitchKeyApplies', () => {
-  function keyOn(target: EventTarget, isComposing = false): KeyboardEvent {
-    const event = new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true, isComposing });
+  function keyOn(target: EventTarget, isComposing = false, key: 'ArrowUp' | 'ArrowDown' = 'ArrowDown'): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { key, metaKey: true, isComposing });
     Object.defineProperty(event, 'target', { value: target });
     return event;
   }
@@ -68,6 +68,34 @@ describe('agentSwitchKeyApplies', () => {
     expect(agentSwitchKeyApplies(keyOn(composer))).toBe(true);
     expect(agentSwitchKeyApplies(keyOn(document.body))).toBe(true);
     expect(agentSwitchKeyApplies(keyOn(document.createElement('button')))).toBe(true);
+  });
+
+  it('in a composer with a draft, moves the caret until it is at that edge, then switches', () => {
+    const composer = document.createElement('textarea');
+    composer.setAttribute('data-chat-composer', '');
+    composer.value = 'first line\nsecond line';
+    const up = () => agentSwitchKeyApplies(keyOn(composer, false, 'ArrowUp'));
+    const down = () => agentSwitchKeyApplies(keyOn(composer, false, 'ArrowDown'));
+
+    // Caret in the middle: both keys move it to the start or the end of the draft
+    composer.setSelectionRange(14, 14);
+    expect(up()).toBe(false);
+    expect(down()).toBe(false);
+
+    // At the very start, Up has nowhere to go and switches; Down still moves the caret
+    composer.setSelectionRange(0, 0);
+    expect(up()).toBe(true);
+    expect(down()).toBe(false);
+
+    // At the very end, the other way round
+    composer.setSelectionRange(composer.value.length, composer.value.length);
+    expect(up()).toBe(false);
+    expect(down()).toBe(true);
+
+    // A selection is collapsed by the key, not switched away from
+    composer.setSelectionRange(0, composer.value.length);
+    expect(up()).toBe(false);
+    expect(down()).toBe(false);
   });
 
   it('leaves other fields, editors, dialogs and IME composition alone', () => {

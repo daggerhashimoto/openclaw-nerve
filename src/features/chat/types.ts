@@ -102,8 +102,12 @@ export interface OutgoingUploadPayload {
   gatewayFiles?: GatewayUploadFile[];
 }
 
-/** What a send came to, for a composer that keeps its draft when the Gateway refused it. */
-export type SendResult = { ok: true } | { ok: false; error: string };
+/**
+ * What a send came to, for a composer that keeps its draft when the Gateway refused it.
+ * `unconfirmed`: the message went out but its answer was lost (the connection dropped, or no
+ * answer came in time), so the Gateway may have taken it.
+ */
+export type SendResult = { ok: true } | { ok: false; error: string; unconfirmed?: true };
 
 export type ChatMsgRole = 'user' | 'assistant' | 'tool' | 'toolResult' | 'system' | 'event';
 

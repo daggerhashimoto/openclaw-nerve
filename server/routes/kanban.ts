@@ -907,6 +907,8 @@ const executeSchema = z.object({
 
 const approveSchema = z.object({
   note: z.string().max(5000).optional(),
+  /** The task version the operator reviewed; a task changed since answers 409 and stays in review. */
+  version: z.number().int().positive().optional(),
 });
 
 const rejectSchema = z.object({
@@ -1580,9 +1582,17 @@ app.post('/api/kanban/tasks/:id/approve', rateLimitGeneral, async (c) => {
   }
 
   try {
-    const task = await store.approveTask(id, parsed.data.note, 'operator');
+    const task = await store.approveTask(id, parsed.data.note, 'operator', parsed.data.version);
     return c.json(task);
   } catch (err) {
+    if (err instanceof VersionConflictError) {
+      return c.json({
+        error: 'version_conflict',
+        details: 'The task changed since you reviewed it. Review it again before approving.',
+        serverVersion: err.serverVersion,
+        latest: err.latest,
+      }, 409);
+    }
     return handleWorkflowError(c, err);
   }
 });

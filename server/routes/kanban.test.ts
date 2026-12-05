@@ -2615,6 +2615,38 @@ describe('POST /api/kanban/tasks/:id/approve', () => {
     const res = await app.request('/api/kanban/tasks/missing/approve', json({}));
     expect(res.status).toBe(404);
   });
+
+  it('approves when the version matches the one reviewed', async () => {
+    const app = await buildApp();
+    const task = await createTask(app, { status: 'todo' });
+    const moved = await (await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({ version: 1, status: 'review' }))).json() as KanbanTask;
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/approve`, json({ version: moved.version }));
+    expect(res.status).toBe(200);
+    expect((await res.json() as KanbanTask).status).toBe('done');
+  });
+
+  it('returns 409 and leaves the task in review when it changed since the review', async () => {
+    const app = await buildApp();
+    const task = await createTask(app, { status: 'todo' });
+    const seen = await (await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({ version: 1, status: 'review' }))).json() as KanbanTask;
+    await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({ version: seen.version, result: 'A newer result' }));
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}/approve`, json({ version: seen.version }));
+    expect(res.status).toBe(409);
+    const body = await res.json() as { error: string; details: string; serverVersion: number; latest: KanbanTask };
+    expect(body.error).toBe('version_conflict');
+    expect(body.details).toMatch(/changed since you reviewed it/);
+    expect(body.serverVersion).toBe(seen.version + 1);
+    expect(body.latest.status).toBe('review');
+  });
+
+  it('rejects a version that is not a positive integer', async () => {
+    const app = await buildApp();
+    const task = await createTask(app, { status: 'todo' });
+    const res = await app.request(`/api/kanban/tasks/${task.id}/approve`, json({ version: 'latest' }));
+    expect(res.status).toBe(400);
+  });
 });
 
 // ── POST /api/kanban/tasks/:id/reject ────────────────────────────────

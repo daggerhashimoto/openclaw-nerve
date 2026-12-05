@@ -148,8 +148,14 @@ export async function postAction(
   const decision = APPROVAL_DECISIONS[action];
   if (decision) return resolveApproval(rpc, item.sourceId, decision);
   switch (action) {
-    case 'approve':
-      return kanbanPost(`/api/kanban/tasks/${id}/approve`, trimmed ? { note: trimmed } : {}, keepalive);
+    case 'approve': {
+      // The version the card showed: a result sent back to review since is not approved unseen
+      const version = item.detail.version;
+      return kanbanPost(`/api/kanban/tasks/${id}/approve`, {
+        ...(trimmed ? { note: trimmed } : {}),
+        ...(version !== undefined ? { version } : {}),
+      }, keepalive);
+    }
     case 'request-changes':
       if (!trimmed) throw new Error('A note is required');
       return kanbanPost(`/api/kanban/tasks/${id}/reject`, { note: trimmed }, keepalive);

@@ -22,7 +22,7 @@ interface InlineSelectProps {
   menuClassName?: string;
   dropUp?: boolean;
   /** Optional label override for the closed trigger button. */
-  displayLabel?: string;
+  displayLabel?: React.ReactNode;
   /**
    * @deprecated Menus are always portaled and viewport-positioned now, so the
    * dialog's overflow cannot clip them. Kept for backwards compatibility.

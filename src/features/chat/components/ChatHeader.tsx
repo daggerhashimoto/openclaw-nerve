@@ -72,6 +72,8 @@ export function ChatHeader({
     effortOptions,
     selectedModel,
     selectedModelLabel,
+    selectedModelParts,
+    selectedModelTitle,
     selectedEffort,
     selectedEffortLabel,
     handleModelChange,
@@ -84,6 +86,19 @@ export function ChatHeader({
   const visibleModelOptions = modelOptions.length > 0
     ? modelOptions
     : [{ value: '', label: 'No configured models' }];
+
+  // The closed select reads `<Harness> - <Model>` where there is room. A phone has none, so it shows
+  // the model alone; the harness is in the tooltip and in the open list.
+  const modelButtonLabel = modelOptions.length === 0
+    ? undefined
+    : selectedModelParts?.harness
+      ? (
+        <>
+          <span className="max-sm:hidden">{selectedModelParts.harness} - </span>
+          {selectedModelParts.name}
+        </>
+      )
+      : selectedModelParts?.name ?? selectedModelLabel;
 
   const showToolDescription = isGenerating && processingStage === 'tool_use' && Boolean(currentToolDescription);
 
@@ -153,10 +168,10 @@ export function ChatHeader({
             onChange={handleModelChange}
             ariaLabel="Model"
             disabled={modelSelectorDisabled}
-            title={controlsDisabled ? 'Connect to gateway to change model' : uiError || undefined}
-            triggerClassName={`max-w-[110px] sm:max-w-[180px] ${selectTriggerClass}`}
+            title={controlsDisabled ? 'Connect to gateway to change model' : uiError || selectedModelTitle || undefined}
+            triggerClassName={`max-w-[110px] sm:max-w-[15rem] ${selectTriggerClass}`}
             menuClassName="min-w-[180px] sm:min-w-[220px]"
-            displayLabel={modelOptions.length > 0 ? selectedModelLabel : undefined}
+            displayLabel={modelButtonLabel}
             options={visibleModelOptions}
           />
           <InlineSelect

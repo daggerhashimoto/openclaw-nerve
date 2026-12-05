@@ -66,6 +66,8 @@ export interface AttentionQuestionCardProps {
    * lead, so the rest of the board stays in sight under it.
    */
   folded?: boolean;
+  /** The `source:sourceId` of a chat ask this card is the row for; the since line jumps by it. */
+  jumpId?: string;
 }
 
 export function AttentionQuestionCard({
@@ -81,6 +83,7 @@ export function AttentionQuestionCard({
   later,
   onOpen,
   folded = false,
+  jumpId,
 }: AttentionQuestionCardProps) {
   const idBase = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -338,6 +341,7 @@ export function AttentionQuestionCard({
       <article
         data-testid="attention-question-card"
         data-nav-key={navKey}
+        data-jump={jumpId}
         data-agent={prompt.agentId}
         data-tone="waiting"
         aria-labelledby={headingId}
@@ -376,6 +380,7 @@ export function AttentionQuestionCard({
       <article
         data-testid="attention-question-card"
         data-nav-key={navKey}
+        data-jump={jumpId}
         data-agent={prompt.agentId}
         data-tone={warmPrimary ? undefined : 'waiting'}
         aria-labelledby={headingId}
@@ -495,6 +500,7 @@ export function AttentionQuestionCard({
     <article
       data-testid="attention-question-card"
       data-nav-key={navKey}
+      data-jump={jumpId}
       data-nav-current={hints || undefined}
       data-agent={prompt.agentId}
       aria-labelledby={headingId}

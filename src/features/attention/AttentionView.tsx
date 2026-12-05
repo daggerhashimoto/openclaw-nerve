@@ -252,6 +252,11 @@ function usePlateKey(keys: string[], epoch: number | string, prefer: string | nu
   return current.key;
 }
 
+/** A summary-inferred chat ask yields to its session's `ask_user` prompt: it gets no row of its own. */
+function yieldsToPrompt(item: AttentionItem, promptSessionKeys: ReadonlySet<string>): boolean {
+  return item.kind === 'ask' && promptSessionKeys.has(item.detail.sessionKey ?? '');
+}
+
 function questionAttentionItem(prompt: QuestionPrompt, agentId: string | undefined): AttentionItem {
   const firstQ = prompt.questions[0]?.question ?? 'Agent question';
   return {
@@ -523,12 +528,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const approvalItems = useMemo(() => brief.decide.filter((item) => item.kind === 'approval'), [brief]);
   const otherDecisions = useMemo(
-    () =>
-      brief.decide.filter(
-        (item) =>
-          item.kind !== 'approval' &&
-          !(item.kind === 'ask' && item.detail.sessionKey && promptSessionKeys.has(item.detail.sessionKey)),
-      ),
+    () => brief.decide.filter((item) => item.kind !== 'approval' && !yieldsToPrompt(item, promptSessionKeys)),
     [brief, promptSessionKeys],
   );
   const decideEpoch = `${currentEpoch}:${approvalsSettled ? 'settled' : 'loading'}:${asksSettled ? 'settled' : 'loading'}`;
@@ -1436,6 +1436,13 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     const who = ownerId ? agentName(ownerId) : 'Agent';
     const isFirstQuestion =
       actionableQuestions[0]?.id === prompt.id && index === activeQuestions.indexOf(actionableQuestions[0]);
+    // The chat ask that yields to this session's prompts has its row on the first card of them.
+    const chatAsk =
+      replyTo.get(prompt.sessionKey ?? '') === prompt.id
+        ? board.lanes.waiting.find(
+            (item) => yieldsToPrompt(item, promptSessionKeys) && item.detail.sessionKey === prompt.sessionKey,
+          )
+        : undefined;
     return (
       <div key={key}>
         <AttentionQuestionCard
@@ -1455,6 +1462,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           later={laterForQuestion(prompt, ownerId)}
           onOpen={onOpen}
           folded={compact && crowded}
+          jumpId={chatAsk && `${chatAsk.source}:${chatAsk.sourceId}`}
         />
       </div>
     );
@@ -1627,7 +1635,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // Counts for headline & TopBar fleet readout
   const counted = (items: AttentionItem[]) => items.filter((item) => !pendingOf(item) && !isHidden(item));
   const nonDuplicateBoardWaiting = counted(board.lanes.waiting).filter(
-    (item) => !(item.kind === 'ask' && item.detail.sessionKey && promptSessionKeys.has(item.detail.sessionKey)),
+    (item) => !yieldsToPrompt(item, promptSessionKeys),
   );
   const counts = {
     failing: counted(board.lanes.failing).length,
@@ -1692,14 +1700,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     />
   );
 
-  // Composed Since-you-looked line when returning from >= 30m away
+  // Composed Since-you-looked line when returning from >= 30m away. A chat ask that yields to a
+  // prompt is named only while a question card of that session is on the board to jump to, so not
+  // while its prompts are parked in Later or on their way out.
   const sinceLine =
     !hideNew && !sinceDone
       ? composeSinceLine({
           lastLook,
           now,
           lookStart,
-          waiting: board.lanes.waiting,
+          waiting: board.lanes.waiting.filter(
+            (item) => !yieldsToPrompt(item, promptSessionKeys) || replyTo.has(item.detail.sessionKey ?? ''),
+          ),
           failing: board.lanes.failing,
           done: brief.finished,
           tasks,

@@ -386,6 +386,44 @@ describe('Attention Switchboard features', () => {
     expect(screen.getByRole('textbox', { name: 'Ask Linus' })).toBeInTheDocument();
   });
 
+  /** Back after two hours: Linus's chat is read as asking the question its prompt holds. */
+  function awayWhileLinusAsked() {
+    localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
+    const asking = { status: 'ready', text: 'Compared both layouts.', lastSpeaker: 'agent', lastAt: NOW - 5 * MINUTE, judged: true, ask: 'Which attention layout should we ship?' };
+    summariesMock.mockImplementation((args) => Object.fromEntries(
+      args.sessionKeys.map((key) => [key, key === 'agent:linus:main' ? asking : { status: 'empty' }]),
+    ));
+    setSources([reviewTask()]);
+  }
+
+  it('a since clause for a chat ask that yields to its prompt lights the first question card', () => {
+    awayWhileLinusAsked();
+    questionsWith([makePrompt(), makePrompt({ id: 'q2', createdAtMs: NOW - MINUTE })]);
+    renderSwitchboard();
+
+    fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Linus asked a question' }));
+
+    const [first, second] = screen.getAllByTestId('attention-question-card');
+    expect(first).toHaveClass('attention-hit');
+    expect(second).not.toHaveClass('attention-hit');
+    expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Linus asked a question: 1 row.');
+  });
+
+  it('the since line leaves that chat ask out while its prompt is parked in Later', () => {
+    awayWhileLinusAsked();
+    const prompt = makePrompt();
+    questionsWith([prompt]);
+    NO_LATER.entries.set(questionNavKey(prompt.id), { key: questionNavKey(prompt.id), wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE });
+    try {
+      renderSwitchboard();
+      const line = screen.getByTestId('attention-since-line');
+      expect(line).toHaveTextContent('Forge sent a review');
+      expect(line).not.toHaveTextContent('Linus asked a question');
+    } finally {
+      NO_LATER.entries.clear();
+    }
+  });
+
   it('Send answers a waiting question as Enter does, even while a plain send could not go', () => {
     gatewayMock.mockReturnValue({ connectionState: 'disconnected', rpc: vi.fn(async () => ({})) });
     const { route } = questionsWith([makePrompt()]);

@@ -1,6 +1,7 @@
 import { nameHueStyle } from '@/lib/agentColors';
 import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, Phone, RotateCcw, Square } from 'lucide-react';
 import type { ProcessingStage } from '@/contexts/ChatContext';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Pane } from '@/components/ui/Pane';
 import { formatClock, runStateLabel } from '../utils';
@@ -80,6 +81,11 @@ export function ChatHeader({
     handleEffortChange,
     controlsDisabled,
     uiError,
+    nativePermissionsPrompt,
+    confirmNativePermissions,
+    declineNativePermissions,
+    newChatOffer,
+    startNewChatOnModel,
   } = useModelEffort();
 
   const modelSelectorDisabled = controlsDisabled || modelOptions.length === 0;
@@ -198,6 +204,18 @@ export function ChatHeader({
             <span className="truncate @max-[40rem]:whitespace-normal">{uiError}</span>
           </span>
         )}
+        {/* The chat cannot switch to the picked model; a new chat with the same agent can start on it. */}
+        {newChatOffer && (
+          <button
+            type="button"
+            onClick={() => { void startNewChatOnModel(); }}
+            title={`Start a new chat with this agent on ${newChatOffer.name}`}
+            className={`${headerButtonClass} @max-[40rem]:order-last`}
+            data-testid="chat-new-chat-on-model"
+          >
+            <span>New chat on {newChatOffer.name}</span>
+          </button>
+        )}
 
         {/* Run state: lit while the agent works, dark when idle. Never narrower than its words and clock,
             so it cannot run under the buttons. On a narrow header a run takes its own second row with
@@ -264,6 +282,18 @@ export function ChatHeader({
           </button>
         )}
       </div>
+
+      {/* A native agent (Antigravity, say) cannot run under this chat's permissions: the gateway
+          lets the operator move this one chat to the agent's own, as the Control UI asks. */}
+      <ConfirmDialog
+        open={Boolean(nativePermissionsPrompt)}
+        title={nativePermissionsPrompt?.title ?? ''}
+        message={nativePermissionsPrompt?.message ?? ''}
+        confirmLabel={nativePermissionsPrompt?.confirmLabel}
+        onConfirm={() => { void confirmNativePermissions(); }}
+        onCancel={declineNativePermissions}
+        variant="danger"
+      />
     </div>
   );
 }

@@ -65,6 +65,86 @@ describe('useAttentionSummaries', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('a request superseded in flight is aborted, and the one that replaced it settles every key', async () => {
+    const aborted: boolean[] = [];
+    fetchMock.mockImplementationOnce((_url, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborted.push(true);
+        reject(new DOMException('The operation was aborted.', 'AbortError'));
+      });
+    }));
+    fetchMock.mockResolvedValue(respond(200, { summaries: { a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', judged: true } } }));
+    const { result, rerender } = renderHook(
+      ({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal }),
+      { initialProps: { signal: '1' } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    rerender({ signal: '2' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(aborted).toEqual([true]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.a).toMatchObject({ status: 'ready', judged: true });
+  });
+
+  it('a request superseded while it waits to poll again starts over and settles', async () => {
+    fetchMock
+      .mockResolvedValueOnce(respond(200, { summaries: { a: { status: 'pending', text: 'Old.', lastSpeaker: 'agent' } } }))
+      .mockResolvedValue(respond(200, { summaries: { a: { status: 'ready', text: 'New.', lastSpeaker: 'agent', judged: true } } }));
+    const { result, rerender } = renderHook(
+      ({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal }),
+      { initialProps: { signal: '1' } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toMatchObject({ status: 'pending' });
+    rerender({ signal: '2' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toMatchObject({ status: 'ready', text: 'New.', judged: true });
+    // The old poll was cancelled with its request: nothing more is asked.
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  describe('while the page is hidden', () => {
+    function setPageVisibility(state: 'hidden' | 'visible') {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'visibilityState');
+    });
+
+    it('asks nothing, and asks once the page shows again', async () => {
+      fetchMock.mockResolvedValue(respond(200, { summaries: { a: { status: 'ready', text: 'A.', judged: true } } }));
+      setPageVisibility('hidden');
+      const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(10 * SUMMARY_REASK_MS); });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => { setPageVisibility('visible'); await vi.advanceTimersByTimeAsync(0); });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.current.a).toMatchObject({ status: 'ready', text: 'A.' });
+    });
+
+    it('a poll that falls due meanwhile waits for the page, and polling goes on as before after it', async () => {
+      fetchMock.mockImplementation(async () => respond(200, { summaries: { a: { status: 'pending', text: 'Old.' } } }));
+      renderHook(() => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal: '1' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      setPageVisibility('hidden');
+      await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => { setPageVisibility('visible'); await vi.advanceTimersByTimeAsync(0); });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      // Shown again with nothing due: no extra ask.
+      await act(async () => { setPageVisibility('hidden'); setPageVisibility('visible'); await vi.advanceTimersByTimeAsync(0); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it('requests nothing while inactive or with no keys', async () => {
     renderHook(() => useAttentionSummaries({ active: false, sessionKeys: ['a'], signal: '1' }));
     renderHook(() => useAttentionSummaries({ active: true, sessionKeys: [], signal: '1' }));

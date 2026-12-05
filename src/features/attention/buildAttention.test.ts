@@ -493,14 +493,17 @@ describe('buildAttention', () => {
     expect(errored.allClear).toBe(false);
   });
 
-  it('tasks source off produces no task or proposal items and allClear stays false', () => {
+  it('tasks source off produces no task or proposal items, and holds back no all-clear', () => {
     const brief = buildAttention(input({
       tasks: [task({ status: 'review' })],
       proposals: [proposal()],
       sources: { ...live(), tasks: { state: 'off' } },
     }));
     expect(all(brief).some((i) => i.source === 'tasks' || i.source === 'proposals')).toBe(false);
-    expect(brief.allClear).toBe(false);
+    // Hidden Tasks are not unknown: with nothing else waiting the board is all clear.
+    expect(brief.allClear).toBe(true);
+    expect(buildAttention(input({ sources: { ...live(), tasks: { state: 'off' }, proposals: { state: 'off' } } })).allClear).toBe(true);
+    expect(buildAttention(input({ sources: { ...live(), crons: { state: 'loading' }, tasks: { state: 'off' } } })).allClear).toBe(false);
   });
 
   it('a create proposal takes its payload priority when it is a valid one, else normal', () => {

@@ -714,6 +714,20 @@ describe('AttentionView', () => {
     expect(within(start).getByRole('button', { name: 'Run session' })).toBeInTheDocument();
   });
 
+  it('with Tasks hidden the board can still be all clear, and says what it checked', () => {
+    const off = { state: 'off' } as const;
+    setSources({ tasks: [task()], sources: { ...allLive(), tasks: off, proposals: off } });
+    const { unmount } = renderView({ kanbanEnabled: false });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.getByText(hasText(`Nothing needs you. Checked crons and chats at ${formatClock(NOW)}.`))).toBeInTheDocument();
+    // A task read before Tasks was hidden does not come back as an item.
+    expect(screen.queryByText('Fix the flaky retry test')).toBeNull();
+    unmount();
+
+    renderView({ kanbanEnabled: false, compact: true });
+    expect(within(screen.getByTestId('attention-clear')).getByText(hasText(`Checked crons and chats at ${formatClock(NOW)}.`))).toBeInTheDocument();
+  });
+
   it('empty state only when every source is live', () => {
     setSources();
     const { unmount } = renderView();
@@ -994,6 +1008,35 @@ describe('AttentionView', () => {
     expect(screen.queryByText('New')).not.toBeInTheDocument();
   });
 
+  it('coming back keeps the last board on screen while the sources are asked again', () => {
+    const status = allLive();
+    setSources({ sources: status });
+    const { rerenderWith } = renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+
+    rerenderWith({ active: false });
+    rerenderWith({ active: true });
+    // Asked again, not yet answered: the board is the one the operator left, not a loading state.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.getByRole('region', { name: 'Nothing needs you' })).toBeInTheDocument();
+    expect(screen.queryByText(/^Loading /)).toBeNull();
+
+    setSources({ sources: allLive() });
+    rerenderWith({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+  });
+
+  it('says it is loading, not that there is nothing to show, while a first load is out', () => {
+    setSources({ sources: { ...allLive(), crons: { state: 'loading' } } });
+    const { rerenderWith } = renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Loading');
+    expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Loading crons.')).toBeInTheDocument();
+
+    setSources();
+    rerenderWith({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+  });
+
   it('holds items that arrive while the board is open behind a pill, then shows them as New and keeps the plate', () => {
     const first = task({ id: 't1', title: 'First review', resultAt: NOW - HOUR });
     setSources({ tasks: [first] });
@@ -1024,11 +1067,28 @@ describe('AttentionView', () => {
     rerenderWith({});
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(value.refresh).toHaveBeenCalled();
+    // The board stays as it was, so the button says the read is out
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'true');
 
     setSources({ tasks: [first, earlier], sources: allLive(), refresh: value.refresh });
     rerenderWith({});
+    expect(screen.getByRole('button', { name: 'Refresh' })).not.toHaveAttribute('aria-busy');
     expect(decideTitles()).toEqual(['Earlier review', 'First review']);
     expect(screen.queryByText('New')).not.toBeInTheDocument();
+  });
+
+  it('the phone Refresh button says the read is out too', () => {
+    const first = task({ id: 't1', title: 'First review', resultAt: NOW - HOUR });
+    const value = setSources({ tasks: [first], sources: allLive() });
+    const { rerenderWith } = renderView({ compact: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(value.refresh).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'true');
+
+    setSources({ tasks: [first], sources: allLive(), refresh: value.refresh });
+    rerenderWith({});
+    expect(screen.getByRole('button', { name: 'Refresh' })).not.toHaveAttribute('aria-busy');
   });
 
   describe('per-item Mark seen', () => {
@@ -1715,6 +1775,20 @@ describe('prompting from the brief', () => {
     expect(within(ask).getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
+  it('on phones the box says its state on a line of its own, so the field keeps its width', () => {
+    gatewayMock.mockReturnValue({ connectionState: 'connecting', rpc, subscribe } as never);
+    setSources();
+    for (const compact of [true, false]) {
+      const { unmount } = renderView({ compact });
+      const [ask] = screen.getAllByRole('region', { name: 'Ask the agent' });
+      const status = within(ask).getByText('Connecting');
+      const form = within(ask).getByRole('textbox').closest('form')!;
+      // Beside the field on desktop; above it on phones, where the row has no room to spare.
+      expect(form.contains(status)).toBe(!compact);
+      unmount();
+    }
+  });
+
   it('falls back to the agent in the placeholder when the main agent has no name', () => {
     sessionMock.mockReturnValue({
       sessions: [{ key: MAIN, identityName: 'Agent', updatedAt: NOW - HOUR }],
@@ -2332,6 +2406,32 @@ describe('agent questions and evidence', () => {
     expect(screen.queryByText('Loading chats.')).toBeNull();
   });
 
+  it('keeps the all-clear while a chat it has read is read again after a new reply', () => {
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'ready', text: 'Shipped.', lastSpeaker: 'agent', lastAt: NOW - HOUR, judged: true } }));
+    setSources();
+    const { rerenderWith } = renderView();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+
+    // Kim's run ends with a new reply; its summary is written again, which can take minutes.
+    sessionMock.mockReturnValue({
+      sessions: FLEET.map((session) => (session.key === 'agent:kim:main' ? { ...session, updatedAt: NOW } : session)),
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: {},
+    } as never);
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'pending', text: 'Shipped.', lastSpeaker: 'agent', lastAt: NOW } }));
+    rerenderWith({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.getByRole('region', { name: 'Nothing needs you' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading chats.')).toBeNull();
+
+    // The new reply asks something: it comes in as the summary lands.
+    summariesMock.mockImplementation(reply({ 'agent:kim:main': asked('Post them now or after review?', NOW) }));
+    rerenderWith({});
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+  });
+
   it('a question asked before the working day still waits, its chat asked for ahead of a long day of runs', () => {
     const lastNight = { key: 'agent:linus:main', identityName: 'Linus', updatedAt: startOfWorkingDay(NOW) - 6 * HOUR };
     // More of today's runs than one summaries request answers.
@@ -2421,7 +2521,7 @@ describe('agent questions and evidence', () => {
 });
 
 describe('asks after a reopen', () => {
-  it('does not judge the asks from the last look\'s summaries until they answer again', () => {
+  it('keeps the last look\'s board while the summaries are read again, then updates it in place', () => {
     sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     const quiet = Object.fromEntries(FLEET.map((session) => [session.key, { status: 'ready', text: 'Done.', lastSpeaker: 'agent', judged: true } as ThreadSummary]));
     summariesMock.mockImplementation(() => quiet);
@@ -2435,8 +2535,9 @@ describe('asks after a reopen', () => {
     setSources({ sources: answered() });
     rerenderWith({ active: true });
     expect(screen.queryByText(/^Loading (tasks|proposals|crons)/)).toBeNull();
-    // The same answers as before: not yet read again, so no all-clear on them.
-    expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName('Nothing needs you');
+    // The same answers as before stand until the chats are read again: no loading in between.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
+    expect(screen.queryByText('Loading chats.')).toBeNull();
 
     const fresh = { ...quiet, 'agent:kim:main': { status: 'ready', text: 'Drafted it.', lastSpeaker: 'agent', lastAt: NOW, judged: true, ask: 'Should I send it?' } as ThreadSummary };
     summariesMock.mockImplementation(() => fresh);

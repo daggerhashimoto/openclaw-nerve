@@ -61,6 +61,7 @@ import { readLastLook, writeLastLook } from './attentionStorage';
 import { publishBoardFleet } from './boardFleet';
 import {
   checkedAt as checkedAtOf,
+  checkedWords,
   failingItems,
   formatClock,
   headlineFor,
@@ -69,7 +70,7 @@ import {
   reasonFor,
 } from './briefCopy';
 import { FIRST_RUN_WINDOW_MS, sourcesAllLive } from './buildAttention';
-import { answeringAsks, askChatKeys, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
+import { answeringAsks, askChatKeys, asksRead, buildBoard, chatKeysToday, type AnsweredAsk } from './buildBoard';
 import {
   batchReceiptText,
   receiptText,
@@ -139,6 +140,8 @@ const HIT_MS = 1_600;
 const MAX_SUMMARY_KEYS = 50;
 const ACTIVITY_STEP_MS = 60_000;
 const BRIEF_HIDDEN_KEY = 'nerve:attention:briefHidden';
+/** The default agent's main chat, which the gateway creates with its first message. */
+const DEFAULT_AGENT_MAIN_KEY = 'agent:main:main';
 /** A receipt among the phone's cards stands as a card of its own. */
 const PHONE_RECEIPT = 'attention-card border-b-0';
 
@@ -332,7 +335,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   if (currentEpoch !== epoch) setEpoch(currentEpoch);
   const waiting = currentGate.armed;
   const hideNew = waiting || currentGate.awaitSessions;
-  const baseline = currentGate.baseline;
 
   const newLook = useRef<() => void>(() => {});
   const hiddenAt = useRef<number | null>(null);
@@ -379,17 +381,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const { seen, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
 
   const outage = !connected && link.lostAt !== null;
-  const effectiveSources = useMemo<AttentionSources>(() => {
-    const pick = (source: Polled) =>
-      !waiting || hasAnswered(polled[source], baseline?.[source]) ? polled[source] : LOADING;
-    return {
-      tasks: pick('tasks'),
-      proposals: pick('proposals'),
-      crons: pick('crons'),
-      sessions: sessionsLoading ? LOADING : outage ? DISCONNECTED : SESSIONS_LIVE,
-      approvals: approvals.status.state === 'off' ? approvals.status : outage ? DISCONNECTED : approvals.status,
-    };
-  }, [polled, waiting, baseline, sessionsLoading, outage, approvals.status]);
+  // The gate holds the order, not the board: asked again, a source keeps its last answer on screen.
+  const effectiveSources = useMemo<AttentionSources>(() => ({
+    tasks: polled.tasks,
+    proposals: polled.proposals,
+    crons: polled.crons,
+    sessions: sessionsLoading ? LOADING : outage ? DISCONNECTED : SESSIONS_LIVE,
+    approvals: approvals.status.state === 'off' ? approvals.status : outage ? DISCONNECTED : approvals.status,
+  }), [polled, sessionsLoading, outage, approvals.status]);
 
   const now = Math.max(tick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
 
@@ -458,6 +457,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     setStaleSummaries(null);
   }
   const summariesStale = stale !== null && summaries === stale;
+  // The chats whose ask the board has read: read again, they keep the board as it was meanwhile.
+  const [askRead, setAskRead] = useState<ReadonlySet<string>>(() => new Set());
+  const nextAskRead = asksRead(askRead, summaries);
+  if (nextAskRead !== askRead) setAskRead(nextAskRead);
 
   const board = useMemo(
     () =>
@@ -477,6 +480,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         summaries,
         summariesStale,
         summariesAsked: askedSummaries,
+        asksRead: nextAskRead,
         agentNames,
         later: laterList.entries,
         answering,
@@ -497,6 +501,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       summaries,
       summariesStale,
       askedSummaries,
+      nextAskRead,
       agentNames,
       laterList.entries,
       answering,
@@ -677,8 +682,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         agentNames,
         summaries,
         isHidden,
+        awaiting: promptSessionKeys,
       }),
-    [brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden],
+    [brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden, promptSessionKeys],
   );
 
   // Top-level agent targets for the AskBox
@@ -712,6 +718,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const { hueFor } = useAgentHues(ownerIds);
 
   const askTargets = useMemo<AskTarget[]>(() => {
+    // A new gateway lists no chat until the first message, yet its default agent is there to ask.
+    if (topSessions.length === 0) return sessionsLoading ? [] : [{ sessionKey: DEFAULT_AGENT_MAIN_KEY, agentId: 'main' }];
     return topSessions.flatMap((session) => {
       const sessionKey = getSessionKey(session);
       if (!sessionKey) return [];
@@ -725,7 +733,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             : agentId;
       return [{ sessionKey, agentId, name, hue: agentId ? hueFor(agentId) : undefined }];
     });
-  }, [topSessions, agentNames, hueFor]);
+  }, [topSessions, agentNames, hueFor, sessionsLoading]);
 
   const [selectedAskKey, setSelectedAskKey] = useState<string>('');
   // On phones the box under the lead question answers it: an `ask_user` prompt from an agent's
@@ -888,15 +896,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     choose: (choice) => parkLater(item, choice),
     now,
   });
-  const laterForQuestion = (prompt: QuestionPrompt, ownerId: string | undefined): LaterControl => {
-    const item = questionAttentionItem(prompt, ownerId);
-    return {
-      open: laterOpenKey === item.key,
-      setOpen: (open) => setLaterOpenKey(open ? item.key : null),
-      choose: (choice) => parkLater(item, choice, prompt.createdAtMs),
-      now,
-    };
-  };
   // Skip goes out after the Undo window, like every other action on the board.
   const skipQuestion = (prompt: QuestionPrompt, ownerId: string | undefined) => {
     const item = questionAttentionItem(prompt, ownerId);
@@ -1047,7 +1046,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
   const boardAllClear = brief.allClear && activeQuestions.length === 0;
-  const allClear = boardAllClear && !waiting && connected;
+  const allClear = boardAllClear && connected;
   const disconnectedSince = connected ? null : link.lostAt;
 
   // When an `ask_user` prompt sits first in Needs you, it holds the one warm primary button;
@@ -1067,11 +1066,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     markSeen([item]);
   };
 
-  // Summary requests for the plate, open rows, and open `ask_user` prompts
+  // Summary requests for the plate and open rows. A question card shows none: `ask_user` is a tool
+  // call, so its chat's summary still tells the turn before the question, not what it is about.
   const summaryEntries: string[] = [];
-  for (const prompt of actionableQuestions) {
-    if (prompt.sessionKey) summaryEntries.push(`${prompt.sessionKey}@${prompt.createdAtMs}`);
-  }
   for (const item of [
     plate,
     ...[...failing, ...rows, ...finishedItems, ...brief.seen.finished, ...seenFailing].filter((entry) =>
@@ -1478,13 +1475,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           now={now}
           compact={compact}
           warmPrimary={isFirstQuestion}
-          summary={prompt.sessionKey ? summaries[prompt.sessionKey] : undefined}
-          summaryAwaited={
-            prompt.sessionKey
-              ? summaryAwaited(summaries[prompt.sessionKey], askedSummaries.has(prompt.sessionKey))
-              : false
-          }
-          later={laterForQuestion(prompt, ownerId)}
           onSkip={() => skipQuestion(prompt, ownerId)}
           onOpen={onOpen}
           folded={compact && crowded}
@@ -1517,7 +1507,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const allClearBlock = (
     <section aria-label="Nothing needs you" className="plate flex flex-col gap-1.5 px-3.5 py-3">
       <p className="m-0 text-[0.933rem] text-foreground">
-        <Clocked text={`Nothing needs you. Checked tasks, proposals, crons and chats at ${checkedClock}.`} />
+        <Clocked text={`Nothing needs you. Checked ${checkedWords(brief)} at ${checkedClock}.`} />
       </p>
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
       {answeredRows.length > 0 && renderRows(answeredRows, undefined, { nav: true })}
@@ -1672,6 +1662,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const { parts, text: headlineText, lead: headlineLead } = headlineFor(
     { ...counts, later: allParkedItems.length, workingWord },
     boardAllClear,
+    Object.values(boardSources).some((status) => status?.state === 'loading'),
   );
 
   const totalFleetAgents = Math.max(board.counts.agents, slotsBoard.agentCount + slotsBoard.idle.length);
@@ -1850,7 +1841,13 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const handled = deferred.handled();
   const refreshButton = (
-    <button type="button" onClick={onRefresh} className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!')}>
+    // The board stays on screen while its sources are read again, so the button itself shows the read is out
+    <button
+      type="button"
+      onClick={onRefresh}
+      aria-busy={waiting || undefined}
+      className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!', waiting && 'opacity-60')}
+    >
       Refresh
     </button>
   );
@@ -1885,7 +1882,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const needsYouClear =
     sourcesAllLive(boardSources) &&
     needsYouCount === 0 &&
-    !waiting &&
     connected;
 
   const askDock = (warm: boolean) => (
@@ -2061,7 +2057,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           ? 'Answered'
           : 'Waiting';
     const decisionsLive = actionableQuestions.length + decideLive.length;
-    const clear = !leadEl && decisionsLive === 0 && !waiting && connected && sourcesAllLive(boardSources);
+    const clear = !leadEl && decisionsLive === 0 && connected && sourcesAllLive(boardSources);
     const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
     const free = slotsBoard.idle;
 
@@ -2109,7 +2105,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         </h2>
         {fleetSentence}
         <p className="m-0 text-[0.8rem] text-muted-foreground">
-          <Clocked text={`Checked tasks, proposals, crons and chats at ${checkedClock}.`} />
+          <Clocked text={`Checked ${checkedWords(brief)} at ${checkedClock}.`} />
         </p>
         <p className="attention-serif m-0 mt-2 text-[1.067rem] italic text-foreground">What should happen next?</p>
         <AskBox
@@ -2178,7 +2174,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               {dayHeading(now)}
             </p>
             {pill}
-            <button type="button" onClick={onRefresh} className={cn(variantClass('text', true), 'shrink-0 text-[0.867rem]')}>
+            <button
+              type="button"
+              onClick={onRefresh}
+              aria-busy={waiting || undefined}
+              className={cn(variantClass('text', true), 'shrink-0 text-[0.867rem]', waiting && 'opacity-60')}
+            >
               Refresh
             </button>
           </div>

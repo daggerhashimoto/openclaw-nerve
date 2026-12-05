@@ -115,4 +115,37 @@ describe('buildWorkingSlots', () => {
     expect(board.groups[0].slots[0].state).toBe('quiet');
     expect(board.groups[1].slots[0].title).toBe('Main chat');
   });
+
+  it('an agent waiting on its own question is neither working nor free', () => {
+    const subRun = makeItem({
+      key: 'sessions:agent:gizmo:sub:s1:session-running',
+      source: 'sessions',
+      kind: 'session-running',
+      title: 'Judge r1 clips',
+      ownerId: 'gizmo',
+      open: { type: 'session', key: 'agent:gizmo:sub:s1' },
+      detail: { sessionKey: 'agent:gizmo:sub:s1' },
+    });
+    const input = {
+      brief: { progress: [subRun], blocked: [], seen: { blocked: [], finished: [] } },
+      sessions: [
+        { key: 'agent:linus:main', identityName: 'Linus' },
+        { key: 'agent:gizmo:main', identityName: 'Gizmo' },
+        { key: 'agent:gizmo:sub:s1', spawnedBy: 'agent:gizmo:main' },
+        { key: 'agent:jen:main', identityName: 'Jen' },
+      ],
+      // Linus's run stays open while it waits on the operator's answer.
+      agentStatus: { 'agent:linus:main': { status: 'THINKING' as const, since: NOW - 30_000, toolName: 'ask_user' } },
+      busyState: { 'agent:linus:main': true },
+      agentNames: new Map([['linus', 'Linus'], ['gizmo', 'Gizmo'], ['jen', 'Jen']]),
+    };
+    expect(buildWorkingSlots(input).slotCount).toBe(2);
+
+    const board = buildWorkingSlots({ ...input, awaiting: new Set(['agent:linus:main', 'agent:gizmo:sub:s1']) });
+    expect(board.slotCount).toBe(0);
+    expect(board.groups).toEqual([]);
+    // Waiting is not free: only Jen is offered work.
+    expect(board.idle.map((agent) => agent.name)).toEqual(['Jen']);
+    expect(board.waiting).toBe(2);
+  });
 });

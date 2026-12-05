@@ -386,6 +386,132 @@ describe('Attention Switchboard features', () => {
     expect(screen.getAllByRole('textbox', { name: /^(Ask|Reply to) / })).toHaveLength(1);
   });
 
+  it('the all-clear card and its box stay put, focus and all, while the board is read again', async () => {
+    questionsWith([]);
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
+    const { rerender } = renderSwitchboard(true);
+    const clear = await screen.findByTestId('attention-clear');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    box.focus();
+    fireEvent.change(box, { target: { value: 'Plan the 1.8' } });
+    const stays = () => {
+      expect(screen.getByTestId('attention-clear')).toBe(clear);
+      expect(within(clear).getByRole('textbox', { name: 'Ask Forge' })).toBe(box);
+      expect(box).toHaveFocus();
+      expect(screen.getAllByRole('textbox', { name: /^(Ask|Reply to) / })).toHaveLength(1);
+    };
+
+    // Forge's reply lands: its chat is summarized again, which can take a minute.
+    sessionMock.mockReturnValue({
+      sessions: FLEET.map((session) => (session.key === 'agent:forge:main' ? { ...session, updatedAt: NOW } : session)),
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: {},
+    });
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [
+      key,
+      key === 'agent:forge:main' ? { status: 'pending', text: 'Planned.', lastSpeaker: 'agent', lastAt: NOW } : { status: 'empty' },
+    ])));
+    rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+    stays();
+
+    // Away to Chat and back: the sources are asked again and have not answered yet.
+    rerender(<AttentionView active={false} compact kanbanEnabled onOpen={vi.fn()} />);
+    rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.getByTestId('attention-clear')).toBe(clear);
+    expect(box).toHaveValue('Plan the 1.8');
+  });
+
+  it('a question card does not pass its chat\'s summary, which tells the turn before it, as its context', () => {
+    questionsWith([makePrompt()]);
+    const before = 'The audit subagent finished and returned 40 typography facts.';
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [
+      key,
+      key === 'agent:linus:main'
+        ? { status: 'ready', text: before, lastSpeaker: 'agent', lastAt: NOW - 30 * MINUTE, judged: true }
+        : { status: 'empty' },
+    ])));
+    for (const compact of [false, true]) {
+      renderSwitchboard(compact);
+      const card = screen.getByTestId('attention-question-card');
+      expect(within(card).getByText('Which attention layout should we ship?')).toBeInTheDocument();
+      expect(within(card).queryByText(before)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('a question card offers no Later, which would outlast the question, on either layout or key', () => {
+    questionsWith([makePrompt()]);
+    for (const compact of [false, true]) {
+      renderSwitchboard(compact);
+      const card = screen.getByTestId('attention-question-card');
+      expect(within(card).queryByRole('button', { name: /^Later/ })).toBeNull();
+      expect(within(card).getByRole('button', { name: 'Skip' })).toBeInTheDocument();
+      if (!compact) {
+        fireEvent.keyDown(document.body, { key: 'j' });
+        expect(card.contains(document.activeElement)).toBe(true);
+        fireEvent.keyDown(document.activeElement!, { key: 'h' });
+        expect(screen.queryByTestId('later-menu')).toBeNull();
+        expect(screen.getByTestId('attention-question-card')).toBeInTheDocument();
+      }
+      cleanup();
+    }
+  });
+
+  it('an agent waiting on its question counts as waiting only, not as working too', () => {
+    questionsWith([makePrompt()]);
+    // The ask_user call keeps Linus's run open while it waits.
+    sessionMock.mockReturnValue({
+      sessions: FLEET,
+      sessionsLoading: false,
+      agentStatus: { 'agent:linus:main': { status: 'THINKING', since: NOW - MINUTE, toolName: 'ask_user' } },
+      busyState: { 'agent:linus:main': true },
+    } as never);
+    renderSwitchboard();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+    expect(screen.getByTestId('attention-slots-count')).toHaveTextContent('0 active');
+    // Not free either: the idle roster offers work to the other two only.
+    expect(screen.getByTestId('slot-idle-roster')).not.toHaveTextContent('Linus');
+  });
+
+  it('a lone agent waiting on its question is not taken for a fleet with no chat yet', () => {
+    questionsWith([makePrompt()]);
+    sessionMock.mockReturnValue({
+      sessions: FLEET.filter((session) => session.key === 'agent:linus:main'),
+      sessionsLoading: false,
+      agentStatus: { 'agent:linus:main': { status: 'THINKING', since: NOW - MINUTE, toolName: 'ask_user' } },
+      busyState: { 'agent:linus:main': true },
+    } as never);
+    for (const compact of [false, true]) {
+      renderSwitchboard(compact);
+      expect(screen.getByTestId('attention-question-card')).toBeInTheDocument();
+      expect(screen.queryByText('Your agent is ready. Ask it something to start.')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('on a new gateway with no chat yet, the box reaches the default agent and the slots say so', () => {
+    sessionMock.mockReturnValue({ sessions: [], sessionsLoading: false, agentStatus: {}, busyState: {} });
+    const rpc = vi.fn(async () => ({ status: 'started' }));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: vi.fn(() => () => {}) } as never);
+    for (const compact of [false, true]) {
+      renderSwitchboard(compact);
+      expect(screen.getByText('Your agent is ready. Ask it something to start.')).toBeInTheDocument();
+      expect(screen.queryByText('No agent to ask yet')).toBeNull();
+      const box = screen.getByRole('textbox', { name: 'Ask the agent' });
+      fireEvent.change(box, { target: { value: 'Hello there.' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ sessionKey: 'agent:main:main', message: 'Hello there.' }));
+      rpc.mockClear();
+      cleanup();
+    }
+
+    // Until the list has loaded there is no agent to name yet.
+    sessionMock.mockReturnValue({ sessions: [], sessionsLoading: true, agentStatus: {}, busyState: {} });
+    renderSwitchboard();
+    expect(screen.getByText('Loading agents')).toBeInTheDocument();
+  });
+
   it('a question from a subagent points the box at its agent, not at the first agent listed', () => {
     questionsWith([makePrompt({ sessionKey: 'agent:linus:subagent:audit' })]);
     renderSwitchboard(true);

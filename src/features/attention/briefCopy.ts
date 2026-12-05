@@ -88,6 +88,12 @@ function ago(ts: number, now: number): string {
   return age === 'now' ? 'just now' : `${age} ago`;
 }
 
+/** What the all-clear says it checked: tasks, proposals, crons and chats, less any that are off. */
+export function checkedWords(brief: AttentionBrief): string {
+  const checked = (['tasks', 'proposals', 'crons', 'asks'] as const).filter((source) => stateOf(brief, source) !== 'off');
+  return joinWords(checked.map((source) => SOURCE_NAMES[source].toLowerCase()));
+}
+
 /** The time the board is as fresh as: the stalest live polled source, else now. */
 export function checkedAt(brief: AttentionBrief, now: number): number {
   const times = (['tasks', 'proposals', 'crons'] as const)
@@ -111,11 +117,13 @@ export function failingItems(items: AttentionItem[]): AttentionItem[] {
 
 /**
  * The board's heading in counts: failing, waiting on you, working. Only counts above zero are
- * named. With none, the heading says nothing needs the operator only when the board is all clear.
+ * named. With none, the heading says nothing needs the operator only when the board is all clear,
+ * and says it is loading while a source is still being read for the first time.
  */
 export function headlineFor(
   counts: { failing: number; waiting: number; working: number; later?: number; workingWord?: string },
   allClear: boolean,
+  loading = false,
 ): { parts: HeadlinePart[]; text: string; lead?: string } {
   const parts: HeadlinePart[] = [];
   if (counts.failing > 0) parts.push({ n: counts.failing, word: 'failing', tone: 'error' });
@@ -129,7 +137,7 @@ export function headlineFor(
   }
   if (later > 0) parts.push({ n: later, word: 'later', tone: 'quiet' });
   if (parts.length > 0) return { parts, text: parts.map((part) => `${part.n} ${part.word}`).join(' · ') };
-  return { parts, text: allClear ? 'Nothing needs you' : 'Nothing to show' };
+  return { parts, text: allClear ? 'Nothing needs you' : loading ? 'Loading' : 'Nothing to show' };
 }
 
 /** {@link headlineFor} from a brief and the agents at work. */

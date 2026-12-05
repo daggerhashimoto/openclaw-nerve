@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { buildAttention } from './buildAttention';
 import {
   checkedAt,
+  checkedWords,
   formatClock,
   formatDayClock,
   gapSentences,
   headline,
+  headlineFor,
   kindWord,
   NOT_CONNECTED,
   reasonFor,
@@ -138,6 +140,20 @@ describe('headline', () => {
     expect(headline(brief({ allClear: true }), 0).text).toBe('Nothing needs you');
     const loading = headline(brief({ sources: { ...live(), crons: { state: 'loading' } } }), 0).text;
     expect(loading).not.toContain('Nothing needs you');
+  });
+
+  it('says it is loading, never that there is nothing to show, while a source is read for the first time', () => {
+    const none = { failing: 0, waiting: 0, working: 0 };
+    expect(headlineFor(none, false, true).text).toBe('Loading');
+    expect(headlineFor(none, false).text).toBe('Nothing to show');
+    expect(headlineFor({ ...none, waiting: 1 }, false, true).text).toBe('1 waiting on you');
+  });
+});
+
+describe('checkedWords', () => {
+  it('names what the all-clear checked, leaving out what is off', () => {
+    expect(checkedWords(brief({ sources: { ...live(), asks: { state: 'live' } } }))).toBe('tasks, proposals, crons and chats');
+    expect(checkedWords(brief({ sources: { ...live(), tasks: { state: 'off' }, asks: { state: 'live' } } }))).toBe('crons and chats');
   });
 });
 

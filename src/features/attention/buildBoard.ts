@@ -113,7 +113,10 @@ export interface Board {
 export interface BoardInput extends Omit<AttentionInput, 'asks'> {
   /** Thread summaries by session key, with the ask judged with each. */
   summaries: Record<string, ThreadSummary>;
-  /** The summaries are left from an earlier look and have not answered since: asks read as loading. */
+  /**
+   * The summaries are left from an earlier look and have not answered since: a chat not read
+   * before reads as loading, one read before keeps its last answer (see `asksRead`).
+   */
   summariesStale?: boolean;
   /**
    * The session keys the summaries were asked for. A chat outside them (a long day past the

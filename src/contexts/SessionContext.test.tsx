@@ -1445,6 +1445,35 @@ describe('SessionContext', () => {
     expect(screen.queryByText('Worker')).not.toBeInTheDocument();
   });
 
+  it('carries a change of harness into a listed row whose bare model id stayed the same', async () => {
+    let provider = 'anthropic';
+    rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method !== 'sessions.list') return {};
+      if (params?.spawnedBy) return { sessions: [] };
+      return { sessions: [{ sessionKey: 'agent:main:main', model: 'claude-haiku-5-5', modelProvider: provider }] };
+    });
+
+    function MainRow() {
+      const { sessions } = useSessionContext();
+      const row = sessions.find((session) => getSessionKey(session) === 'agent:main:main');
+      return <div data-testid="main-row">{row ? `${row.modelProvider}/${row.model}` : 'none'}</div>;
+    }
+
+    render(
+      <SessionProvider>
+        <SessionRefreshProbe />
+        <MainRow />
+      </SessionProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('main-row')).toHaveTextContent('anthropic/claude-haiku-5-5'));
+
+    provider = 'opencode-go';
+    await act(async () => {
+      screen.getByTestId('refresh-sessions').click();
+    });
+    await waitFor(() => expect(screen.getByTestId('main-row')).toHaveTextContent('opencode-go/claude-haiku-5-5'));
+  });
+
   it('carries a status or updatedAt change into a listed row even when nothing else changed', async () => {
     let worker = { status: 'running', updatedAt: 1_000 };
     rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {

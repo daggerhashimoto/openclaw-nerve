@@ -4,7 +4,8 @@
  * while any is still being summarized. The server answers cached summaries cheaply, so a new
  * `signal` (Refresh, a changed item, a finished reply) just asks again.
  *
- * The board holds its all-clear until every chat's ask is known, so the hook never leaves a key
+ * The board holds its all-clear until every chat's ask has been read once (a chat read again keeps
+ * its last answer meanwhile, see `asksRead` in buildBoard), so the hook never leaves a key
  * looking pending forever: a failed request, or polls run out while a key is still pending,
  * marks that key `error` (keeping any text it had). A key left unread, or read without its ask
  * judged (the server holds a failed run back for five minutes), is asked for again after

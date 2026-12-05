@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import {
@@ -11,6 +11,7 @@ import {
 import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { Session } from '@/types';
 import { AttentionView } from './AttentionView';
+import { questionNavKey } from './itemCommands';
 import type { OpenTarget, SourceStatus } from './types';
 
 const NOW = Date.UTC(2026, 10, 27, 14, 22);
@@ -37,7 +38,8 @@ const NO_LATER = {
 };
 
 vi.mock('./useLater', () => ({ useLater: () => NO_LATER }));
-vi.mock('./useAttentionSummaries', () => ({ useAttentionSummaries: () => ({}) }));
+const summariesMock = vi.fn<(args: { sessionKeys: string[] }) => Record<string, unknown>>(() => ({}));
+vi.mock('./useAttentionSummaries', () => ({ useAttentionSummaries: (args: { sessionKeys: string[] }) => summariesMock(args) }));
 vi.mock('./today/useDaySummary', () => ({ useDaySummary: () => daySummaryMock() }));
 vi.mock('./useAttentionSources', () => ({ useAttentionSources: () => sourcesMock() }));
 vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => sessionMock() }));
@@ -115,6 +117,30 @@ const FLEET: Session[] = [
   { key: 'agent:kim:main', identityName: 'Kim', updatedAt: NOW - HOUR } as Session,
 ];
 
+/** A questions API over the given prompts; options toggle for real, routing is a spy. */
+function questionsWith(prompts: QuestionPrompt[], route = vi.fn<(key: string, text: string) => boolean>(() => true)) {
+  let qState: QuestionsState = { ...EMPTY_QUESTIONS_STATE, prompts: Object.fromEntries(prompts.map((p) => [p.id, p])) };
+  const toggle = vi.fn((promptId: string, questionId: string, value: string) => {
+    const q = qState.prompts[promptId]?.questions.find((item) => item.questionId === questionId);
+    if (!q) return;
+    qState = updateDraft(qState, promptId, questionId, toggleOption(q, qState.drafts[promptId]?.[questionId], value));
+  });
+  const setStep = vi.fn();
+  const api = (): QuestionsApi => ({
+    state: qState,
+    toggleOption: toggle,
+    setFreeText: vi.fn(),
+    setStep,
+    submit: vi.fn(async () => {}),
+    skip: vi.fn(async () => {}),
+    routeComposerMessage: route,
+    dismissNotice: vi.fn(),
+    refresh: vi.fn(async () => {}),
+  });
+  questionsMock.mockImplementation(api);
+  return { route, toggle, setStep };
+}
+
 function renderSwitchboard(compact = false) {
   const onOpen = vi.fn<(target: OpenTarget) => void>();
   const utils = render(<AttentionView active compact={compact} kanbanEnabled onOpen={onOpen} />);
@@ -129,6 +155,7 @@ beforeEach(() => {
   gatewayMock.mockReturnValue({ connectionState: 'connected', rpc: vi.fn(async () => ({})) });
   questionsMock.mockReturnValue(null);
   daySummaryMock.mockReturnValue(undefined);
+  summariesMock.mockImplementation(() => ({}));
   setSources();
 });
 
@@ -277,6 +304,142 @@ describe('Attention Switchboard features', () => {
     // With another agent picked, the box asks that agent as before.
     fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:forge:main' } });
     expect(screen.getByRole('textbox', { name: 'Ask Forge' })).toBeInTheDocument();
+  });
+
+  it('a question parked in Later does not take the box: what is typed goes to its agent as new work', () => {
+    const prompt = makePrompt();
+    const { route } = questionsWith([prompt]);
+    renderSwitchboard();
+
+    // At the desk too, the box says when what is typed goes into a waiting question.
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:linus:main' } });
+    expect(screen.getByRole('textbox', { name: 'Reply to Linus' })).toBeInTheDocument();
+    cleanup();
+
+    NO_LATER.entries.set(questionNavKey(prompt.id), { key: questionNavKey(prompt.id), wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE });
+    const rpc = vi.fn(async () => ({ status: 'started' }));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: vi.fn(() => () => {}) } as never);
+    try {
+      renderSwitchboard();
+      fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:linus:main' } });
+      const box = screen.getByRole('textbox', { name: 'Ask Linus' });
+      fireEvent.change(box, { target: { value: 'Draft the 1.7 notes.' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(route).not.toHaveBeenCalled();
+      expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ sessionKey: 'agent:linus:main', message: 'Draft the 1.7 notes.' }));
+    } finally {
+      NO_LATER.entries.clear();
+    }
+  });
+
+  it('a draft keeps the agent it was written for when the lead question ends, and lets go once cleared', () => {
+    const prompt = makePrompt();
+    questionsWith([prompt]);
+    const { rerender } = renderSwitchboard(true);
+
+    const box = screen.getByRole('textbox', { name: 'Reply to Linus' });
+    fireEvent.change(box, { target: { value: 'Use the left one' } });
+    // Linus's question ends before the text is sent: the box still addresses Linus, with the text.
+    questionsWith([]);
+    rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.getByRole('textbox', { name: 'Ask Linus' })).toHaveValue('Use the left one');
+
+    // An empty box follows the board again.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ask Linus' }), { target: { value: '' } });
+    expect(screen.getByRole('textbox', { name: 'Ask Forge' })).toBeInTheDocument();
+  });
+
+  it('what is typed in the all-clear card stays when a question arrives and the box moves to the foot', async () => {
+    questionsWith([]);
+    // Every chat has been read and holds no question, so the board can say all is clear.
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
+    const { rerender } = renderSwitchboard(true);
+    const clear = await screen.findByTestId('attention-clear');
+    fireEvent.change(within(clear).getByRole('textbox', { name: 'Ask Forge' }), { target: { value: 'Plan the 1.8 release' } });
+
+    questionsWith([makePrompt()]);
+    rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.queryByTestId('attention-clear')).toBeNull();
+    // Still Forge's: the text was written for Forge, though Linus's question now leads.
+    expect(screen.getByRole('textbox', { name: 'Ask Forge' })).toHaveValue('Plan the 1.8 release');
+    expect(screen.getAllByRole('textbox', { name: /^(Ask|Reply to) / })).toHaveLength(1);
+  });
+
+  it('a question from a subagent points the box at its agent, not at the first agent listed', () => {
+    questionsWith([makePrompt({ sessionKey: 'agent:linus:subagent:audit' })]);
+    renderSwitchboard(true);
+    expect(screen.getByRole('textbox', { name: 'Ask Linus' })).toBeInTheDocument();
+  });
+
+  it('Send answers a waiting question as Enter does, even while a plain send could not go', () => {
+    gatewayMock.mockReturnValue({ connectionState: 'disconnected', rpc: vi.fn(async () => ({})) });
+    const { route } = questionsWith([makePrompt()]);
+    renderSwitchboard(true);
+
+    const box = screen.getByRole('textbox', { name: 'Reply to Linus' });
+    fireEvent.change(box, { target: { value: 'Ship the Switchboard.' } });
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    expect(route).toHaveBeenCalledWith('agent:linus:main', 'Ship the Switchboard.');
+
+    // Asking an agent with no question still needs the connection.
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:forge:main' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ask Forge' }), { target: { value: 'Next task' } });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('Steer shows only for an agent the box can address', () => {
+    sessionMock.mockReturnValue({
+      // Tuna's run has no main room among the sessions, so the box could not address Tuna.
+      sessions: [...FLEET, { key: 'agent:tuna:subagent:gyms', label: 'Compare gyms', spawnedBy: 'agent:tuna:main', updatedAt: NOW - MINUTE } as Session],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: { 'agent:tuna:subagent:gyms': true },
+    });
+    renderSwitchboard();
+    const group = screen.getByTestId('slot-agent-group');
+    expect(group).toHaveTextContent('Compare gyms');
+    expect(within(group).queryByRole('button', { name: 'Steer' })).toBeNull();
+  });
+
+  it('the arrows move a single-select choice without stepping on, and the group is one Tab stop', () => {
+    const { toggle, setStep } = questionsWith([
+      makePrompt({
+        questions: [
+          makePrompt().questions[0],
+          { questionId: 'when', header: 'When', question: 'When should it ship?', options: [{ label: 'Today' }, { label: 'Monday' }] },
+        ],
+      }),
+    ]);
+    const { rerender } = renderSwitchboard();
+    const card = screen.getByTestId('attention-question-card');
+    const [first, second] = within(card).getAllByRole('radio');
+    expect(first).toHaveAttribute('tabindex', '0');
+    expect(second).toHaveAttribute('tabindex', '-1');
+
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(toggle).toHaveBeenCalledWith('q1', 'arch', 'Stations');
+    expect(setStep).not.toHaveBeenCalled();
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    const stations = within(screen.getByTestId('attention-question-card')).getByRole('radio', { name: /Stations/ });
+    expect(document.activeElement).toBe(stations);
+    expect(stations).toHaveAttribute('aria-checked', 'true');
+    expect(stations).toHaveAttribute('tabindex', '0');
+  });
+
+  it('on a phone j moves from the lead question to a folded one, whose Answer takes the focus', () => {
+    questionsWith([
+      makePrompt(),
+      makePrompt({ id: 'q2', agentId: 'kim', sessionKey: 'agent:kim:main', createdAtMs: NOW - 2 * MINUTE }),
+    ]);
+    renderSwitchboard(true);
+    const cards = screen.getAllByTestId('attention-question-card');
+    expect(cards).toHaveLength(2);
+    within(cards[0]).getAllByRole('radio')[0].focus();
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(document.activeElement).toBe(within(cards[1]).getByRole('button', { name: 'Answer' }));
   });
 
   it('collapses and restores the Day Brief paragraph with Hide/Show day brief', () => {

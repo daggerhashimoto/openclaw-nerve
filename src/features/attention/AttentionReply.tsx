@@ -126,6 +126,8 @@ export function AskBox({
   onOpen,
   warm = false,
   replying = false,
+  draft: heldDraft,
+  onDraftChange,
 }: {
   config: ReplyConfig;
   target: AskTarget | null;
@@ -144,6 +146,9 @@ export function AskBox({
   warm?: boolean;
   /** The target has a question waiting, so what is typed goes into its answer (onRouteQuestion). */
   replying?: boolean;
+  /** The text, when the caller keeps it (the board moves the box between places and keeps it). */
+  draft?: string;
+  onDraftChange?: (text: string) => void;
 }) {
   const sessionKey = target?.sessionKey;
   const busy = useReplyBusy(config.store, sessionKey);
@@ -156,8 +161,11 @@ export function AskBox({
       }
       return startSend(config, sessionKey, busy, text, 'board');
     },
+    heldDraft !== undefined && onDraftChange ? { draft: heldDraft, setDraft: onDraftChange } : undefined,
   );
-  const ready = canSend(config, sessionKey, busy, draft);
+  // Send does what Enter does: text for a waiting question goes into its answer even while a reply
+  // to this agent is still out; a second plain send waits for the first.
+  const ready = replying && onRouteQuestion ? Boolean(sessionKey && draft.trim()) : canSend(config, sessionKey, busy, draft);
   const showPicker = Boolean(targets && targets.length > 1 && onSelectTarget && target);
 
   const name = target?.name;

@@ -205,6 +205,21 @@ export function AttentionQuestionCard({
     </button>
   );
 
+  // A single-select question is a radio group: one Tab stop (the chosen option, else the first), and
+  // the arrows move the choice without stepping on to the next question, as Enter or a click does.
+  const anyChosen = Boolean(draft?.selected.length);
+  const optionArrows = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (multi || submitting) return;
+    const by = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0;
+    if (!by) return;
+    event.preventDefault();
+    const count = question.options.length;
+    const next = (idx + by + count) % count;
+    const value = optionValue(question.options[next]);
+    if (!draft?.selected.includes(value)) questionsApi.toggleOption(prompt.id, question.questionId, value);
+    event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
+  };
+
   const optionsBlock = question.options.length > 0 && (
     <div
       role={multi ? 'group' : 'radiogroup'}
@@ -220,8 +235,10 @@ export function AttentionQuestionCard({
             type="button"
             role={multi ? 'checkbox' : 'radio'}
             aria-checked={chosen}
+            tabIndex={multi ? undefined : chosen || (!anyChosen && idx === 0) ? 0 : -1}
             disabled={submitting}
             onClick={() => choose(question, value)}
+            onKeyDown={(event) => optionArrows(event, idx)}
             className={cn(
               'flex w-full cursor-pointer items-start gap-2.5 bg-card/55 px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50',
               chosen && 'bg-raised',
@@ -338,6 +355,7 @@ export function AttentionQuestionCard({
         </div>
         <button
           type="button"
+          data-nav-head=""
           aria-expanded={false}
           onClick={() => setAnswering(true)}
           className={cn(OUTLINE_BUTTON, 'min-h-[44px] shrink-0')}

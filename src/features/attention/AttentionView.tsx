@@ -555,7 +555,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     [rpc, putLater],
   );
   const deferred = useDeferredActions(sendAction);
-  useSyncExternalStore(deferred.subscribe, deferred.version);
+  const deferredVersion = useSyncExternalStore(deferred.subscribe, deferred.version);
   const pendingOf = (item: AttentionItem) => deferred.pendingOf(item.key);
 
   const statusFor = (source: AttentionSource): SourceStatus =>
@@ -572,8 +572,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       const sent = deferred.sentOf(item.key);
       return Boolean(sent) && sent!.action !== 'later' && !answeredSince(statusFor(item.source), sent!.at);
     },
+    // The deferred store keeps its identity; its version is what says an action went out, so the
+    // slots (which take this callback) drop a stopped run as soon as the Stop is sent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [deferred, approvals.status, boardSources.asks, polled],
+    [deferred, deferredVersion, approvals.status, boardSources.asks, polled],
   );
 
   // Active structured `ask_user` prompts not currently parked in Later
@@ -715,16 +717,49 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [selectedAskKey, setSelectedAskKey] = useState<string>('');
   // On phones the box under the lead question answers it: an `ask_user` prompt from an agent's
   // main session takes a typed reply (onRouteQuestion), so the box points there until the operator
-  // picks another agent.
-  const leadPromptKey = compact ? actionableQuestions[0]?.sessionKey : undefined;
+  // picks another agent. A question from a subagent cannot be answered from the box, so it points at
+  // that agent's main room, never at whichever agent is listed first.
+  const leadPrompt = compact ? actionableQuestions[0] : undefined;
+  const leadPromptKey = leadPrompt?.sessionKey;
+  const leadPromptAgent = leadPrompt
+    ? leadPrompt.agentId ?? (leadPrompt.sessionKey ? getSessionAgentId(leadPrompt.sessionKey) ?? undefined : undefined)
+    : undefined;
   const askTarget: AskTarget | null = useMemo(() => {
     if (askTargets.length === 0) return null;
     return (
       askTargets.find((t) => t.sessionKey === selectedAskKey) ??
       askTargets.find((t) => t.sessionKey === leadPromptKey) ??
+      (leadPromptAgent ? askTargets.find((t) => t.agentId === leadPromptAgent) : undefined) ??
       askTargets[0]
     );
-  }, [askTargets, selectedAskKey, leadPromptKey]);
+  }, [askTargets, selectedAskKey, leadPromptKey, leadPromptAgent]);
+
+  // The box's text lives here, so it survives the box moving between the all-clear card and the
+  // dock. While it holds text its recipient holds too: typing pins the agent it was written for, so
+  // a lead question that changes or ends cannot hand a half-typed message to another agent.
+  const [askDraft, setAskDraftText] = useState('');
+  const pinnedByDraft = useRef(false);
+  const pickAskTarget = useCallback((sessionKey: string) => {
+    pinnedByDraft.current = false;
+    setSelectedAskKey(sessionKey);
+  }, []);
+  const setAskDraft = (text: string) => {
+    setAskDraftText(text);
+    if (text.trim() && !selectedAskKey && askTarget) {
+      pinnedByDraft.current = true;
+      setSelectedAskKey(askTarget.sessionKey);
+    } else if (!text.trim() && pinnedByDraft.current) {
+      pinnedByDraft.current = false;
+      setSelectedAskKey('');
+    }
+  };
+  // Typed text goes into a question only while it waits on the board: pending, not parked in Later
+  // and not on its way out. The label says so on both layouts ("Reply to" rather than "Ask").
+  const replyKeys = new Set(actionableQuestions.flatMap((p) => (p.sessionKey ? [p.sessionKey] : [])));
+  const routeAsk = questions
+    ? (key: string, text: string) => replyKeys.has(key) && questions.routeComposerMessage(key, text)
+    : undefined;
+  const askReplying = Boolean(askTarget && replyKeys.has(askTarget.sessionKey));
 
   const viewOf = (item: AttentionItem, newKeys?: ReadonlySet<string>): ItemView => {
     const knownName = item.ownerId ? agentNames.get(item.ownerId) : undefined;
@@ -1079,13 +1114,15 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const steerAgent = useCallback(
     (agentId: string) => {
       const candidate = askTargets.find((t) => t.agentId === agentId);
-      if (candidate) setSelectedAskKey(candidate.sessionKey);
+      if (!candidate) return;
+      pickAskTarget(candidate.sessionKey);
       requestAnimationFrame(() => {
         rootRef.current?.querySelector<HTMLElement>('[data-ask-input]')?.focus();
       });
     },
-    [askTargets],
+    [askTargets, pickAskTarget],
   );
+  const canSteer = useCallback((agentId: string) => askTargets.some((t) => t.agentId === agentId), [askTargets]);
 
   // Desk & phone navigation jumps (`g n`, `g s`, `g t`, and Command Palette `Go to Today`)
   const [todayOpen, setTodayOpen] = useState<{ section: TodaySection; n: number } | undefined>(undefined);
@@ -1631,6 +1668,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       actions={actions}
       onOpen={onOpen}
       onSelectAskAgent={steerAgent}
+      canSteer={canSteer}
     />
   );
 
@@ -1672,6 +1710,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       return;
     }
     setSinceOpen(true);
+    // What finished sits under Tasks & Crons; a Chats filter would hide the rows the clause names.
+    if (completedFilter === 'chats') setCompletedFilter('all');
     openToday('done');
     requestAnimationFrame(find);
   };
@@ -1802,14 +1842,16 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           config={replies}
           target={askTarget}
           targets={askTargets}
-          onSelectTarget={setSelectedAskKey}
-          onRouteQuestion={questions ? (key, text) => questions.routeComposerMessage(key, text) : undefined}
+          onSelectTarget={pickAskTarget}
+          onRouteQuestion={routeAsk}
+          draft={askDraft}
+          onDraftChange={setAskDraft}
           loading={sessionsLoading && connected}
           compact={compact}
           onOpen={onOpen}
           warm={warm}
-          // On phones the box says when what is typed goes into that agent's waiting question.
-          replying={compact && Boolean(askTarget && promptSessionKeys.has(askTarget.sessionKey))}
+          // The box says when what is typed goes into that agent's waiting question.
+          replying={askReplying}
         />
       </div>
     </div>
@@ -1820,6 +1862,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const renderCompletedTrail = (today: TodayParts) => {
     const hasBoth = (today.doneCount ?? 0) > 0 && (today.earlierCount ?? 0) > 0;
+    // The filter holds only while its control shows; when one side empties, everything shows again.
+    const filter: CompletedFilter = hasBoth ? completedFilter : 'all';
     return (
       <div id="attention-completed" className="flex min-w-0 scroll-mt-4 flex-col gap-4">
         {hasBoth && (
@@ -1839,9 +1883,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             </div>
           </div>
         )}
-        {completedFilter !== 'chats' && today.done}
-        {completedFilter !== 'tasks' && today.earlier}
-        {completedFilter !== 'chats' && sinceSection(today)}
+        {filter !== 'chats' && today.done}
+        {filter !== 'tasks' && today.earlier}
+        {filter !== 'chats' && sinceSection(today)}
       </div>
     );
   };
@@ -2013,12 +2057,15 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           config={replies}
           target={askTarget}
           targets={askTargets}
-          onSelectTarget={setSelectedAskKey}
-          onRouteQuestion={questions ? (key, text) => questions.routeComposerMessage(key, text) : undefined}
+          onSelectTarget={pickAskTarget}
+          onRouteQuestion={routeAsk}
+          draft={askDraft}
+          onDraftChange={setAskDraft}
           loading={sessionsLoading && connected}
           compact
           onOpen={onOpen}
           warm
+          replying={askReplying}
         />
         {free.length > 0 && (
           <div className="flex flex-wrap gap-2">

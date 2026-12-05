@@ -199,12 +199,13 @@ function SlotCell({
   // While a Stop waits in its undo window, render the Undo receipt in place of the slot.
   if (state.pending && triage) {
     return (
-      <div className="bg-plate px-2.5 py-1.5">
+      <div data-nav-key={navKey} className="bg-plate px-2.5 py-1.5">
         <ReceiptLine
           entry={state.pending}
           compact={compact}
           onUndo={triage.undo}
           hints={hints}
+          navHead
           className="min-h-0 border-0 px-0 pl-0"
         />
       </div>
@@ -410,6 +411,7 @@ export function SlotRack({
   actions,
   onOpen,
   onSelectAskAgent,
+  canSteer,
 }: {
   slotsBoard: WorkingSlotsBoard;
   now: number;
@@ -421,7 +423,10 @@ export function SlotRack({
   actions: AttentionActionsConfig;
   onOpen: (target: OpenTarget) => void;
   onSelectAskAgent?: (agentId: string) => void;
+  /** The agent has a room the Ask box can address; Steer shows only then. */
+  canSteer?: (agentId: string) => boolean;
 }) {
+  const steerable = (agentId: string | undefined) => Boolean(agentId && onSelectAskAgent && canSteer?.(agentId) !== false);
   const [density, setDensity] = useState<SlotDensity>(() => readStoredDensity());
 
   const changeDensity = (next: SlotDensity) => {
@@ -443,7 +448,7 @@ export function SlotRack({
             key={idleAgent.agentId}
             type="button"
             onClick={() => {
-              if (onSelectAskAgent) onSelectAskAgent(idleAgent.agentId);
+              if (steerable(idleAgent.agentId)) onSelectAskAgent!(idleAgent.agentId);
               else onOpen(idleAgent.open);
             }}
             onDoubleClick={() => onOpen(idleAgent.open)}
@@ -566,7 +571,7 @@ export function SlotRack({
                 liveOf={liveOf}
                 actions={actions}
                 onOpen={onOpen}
-                onSelectAskAgent={onSelectAskAgent}
+                onSelectAskAgent={steerable(group.agentId) ? onSelectAskAgent : undefined}
               />
             ))}
             {slotsBoard.idle.length > 0 && (
@@ -597,7 +602,7 @@ function useSlotControl(slot: WorkingSlot, actions: AttentionActionsConfig, onOp
     return false;
   });
   const receipt = state.pending && triage && (
-    <ReceiptLine entry={state.pending} compact onUndo={triage.undo} className="min-h-0 border-0 px-0 pl-0" />
+    <ReceiptLine entry={state.pending} compact onUndo={triage.undo} navHead className="min-h-0 border-0 px-0 pl-0" />
   );
   return { navKey, state, receipt };
 }
@@ -639,7 +644,7 @@ function PhoneSlotLead({
   onOpen: (target: OpenTarget) => void;
 }) {
   const { navKey, state, receipt } = useSlotControl(slot, actions, onOpen);
-  if (receipt) return <div className="py-1.5">{receipt}</div>;
+  if (receipt) return <div data-nav-key={navKey} className="py-1.5">{receipt}</div>;
   const tool = slot.state === 'live' && live ? cleanToolParts(live.status) : null;
   const where = SLOT_WHERE[slot.kind];
   const gist = slot.state === 'quiet' ? 'Gone quiet: no new output from its session.' : slot.gist;
@@ -711,7 +716,7 @@ function PhoneSlotRun({
   onOpen: (target: OpenTarget) => void;
 }) {
   const { navKey, state, receipt } = useSlotControl(slot, actions, onOpen);
-  if (receipt) return <div className="border-t border-border/60 py-1">{receipt}</div>;
+  if (receipt) return <div data-nav-key={navKey} className="border-t border-border/60 py-1">{receipt}</div>;
   const where = SLOT_WHERE[slot.kind];
   return (
     <div

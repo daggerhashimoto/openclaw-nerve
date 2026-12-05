@@ -298,12 +298,21 @@ describe('the phone board, one scroll', () => {
     expect(within(section('Landed today')).getAllByTestId('today-row')).toHaveLength(1);
   });
 
-  it('follows a request from outside the view, as the palette sends', () => {
+  it('follows a request from outside the view, as the palette sends: it scrolls to what landed', () => {
     sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     setSources({ tasks: [task()] });
-    renderView({ compact: true });
-    act(() => setAttentionSegment('today'));
-    expect(screen.getByRole('heading', { level: 2, name: /^Landed today/ })).toBeInTheDocument();
+    const scrolled = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0; });
+    try {
+      renderView({ compact: true });
+      expect(scrolled).not.toHaveBeenCalled();
+      act(() => jumpAttention('today'));
+      expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById('attention-completed'));
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      vi.unstubAllGlobals();
+    }
   });
 
   it('still shows the whole board when storage cannot be read', () => {
@@ -343,6 +352,21 @@ describe('the desktop board', () => {
 
     act(() => jumpAttention('today'));
     expect(within(section('Earlier today')).getAllByTestId('today-chat')).toHaveLength(1);
+  });
+
+  it('a completed filter holds only while both sides are there to pick from', () => {
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task()] });
+    const { rerender } = renderView();
+    const filter = screen.getByRole('group', { name: 'Completed filter' });
+    fireEvent.click(within(filter).getByRole('button', { name: 'Chats' }));
+    expect(screen.queryByRole('heading', { level: 2, name: /^Done today/ })).toBeNull();
+
+    // Forge's chat goes to work, so only finished tasks are left: the filter goes, and Done comes back.
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: { [FORGE_MAIN.key]: true } } as never);
+    rerender(<AttentionView active kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.queryByRole('group', { name: 'Completed filter' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
   });
 });
 

@@ -461,8 +461,12 @@ describe('keyboard triage', () => {
     expect(within(slot).getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
     press('s');
     expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
+    // The receipt takes the slot's place, and its Undo takes the focus.
+    expect(document.activeElement).toBe(within(screen.getByTestId('attention-receipt')).getByRole('button', { name: /Undo/ }));
     await pass();
     expect(urls()).toEqual(['/api/kanban/tasks/r1/abort']);
+    // Once the stop is sent the slot leaves, without waiting for the next refresh.
+    expect(screen.queryAllByTestId('working-slot')).toHaveLength(0);
   });
 
   it('g then n, s or t jumps down the one board on a phone and on desktop, / goes to the Ask box, ? shows the keys', () => {
@@ -484,25 +488,27 @@ describe('keyboard triage', () => {
       press('n');
       expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
       phone.unmount();
+
+      renderView();
+      // The keys float over the board beside ?, so nothing below moves.
+      press('?');
+      const panel = screen.getByTestId('attention-shortcuts');
+      expect(panel.parentElement).toHaveClass('absolute');
+      press('?');
+      expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
+
+      // The desktop has no tabs: g t jumps down the one board and g n back to its top.
+      expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+      scrolled.mockClear();
+      press('g');
+      press('t');
+      expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById('attention-completed'));
+      press('g');
+      press('n');
+      expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
     } finally {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
     }
-
-    renderView();
-    // The keys float over the board beside ?, so nothing below moves.
-    press('?');
-    const panel = screen.getByTestId('attention-shortcuts');
-    expect(panel.parentElement).toHaveClass('absolute');
-    press('?');
-    expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
-
-    // The desktop has no tabs: g t jumps down the one board and g n back to its top.
-    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-    press('g');
-    press('t');
-    press('g');
-    press('n');
-    expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
 
     press('/');
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Ask Forge' }));

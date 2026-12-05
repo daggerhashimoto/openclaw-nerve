@@ -1972,6 +1972,24 @@ describe('agent questions and evidence', () => {
       expect(announcement()).toHaveTextContent('1 task done: 1 row.');
     });
 
+    it('a tasks clause shows the tasks again when the completed filter is on Chats', () => {
+      localStorage.setItem('nerve:attention:lastLook', String(NOW - 90 * MINUTE));
+      sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+      const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: NOW - 30 * MINUTE, resultAt: NOW - 30 * MINUTE, run: undefined });
+      setSources({ tasks: [shipped] });
+      renderView();
+      fireEvent.click(within(screen.getByRole('group', { name: 'Completed filter' })).getByRole('button', { name: 'Chats' }));
+      expect(document.querySelector('[data-jump="tasks:d9"]')).toBeNull();
+
+      fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: '1 task done' }));
+      act(() => { vi.advanceTimersByTime(20); });
+
+      const row = document.querySelector<HTMLElement>('[data-jump="tasks:d9"]');
+      expect(row).toHaveClass('attention-hit');
+      expect(within(screen.getByRole('group', { name: 'Completed filter' })).getByRole('button', { name: 'All' })).toHaveAttribute('data-active', 'true');
+      expect(announcement()).toHaveTextContent('1 task done: 1 row.');
+    });
+
     it('a review clause stays on Needs you, though its row is a task too', () => {
       localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
       sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);

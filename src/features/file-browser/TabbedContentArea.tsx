@@ -42,7 +42,7 @@ interface TabbedContentAreaProps {
   onReloadFile?: (path: string) => void;
   /** Saves the tab's edits over the version on disk. */
   onOverwriteFile?: (path: string) => void;
-  /** Hides a tab's changed-on-disk notice, keeping its edits. */
+  /** Hides a tab's notice (changed on disk, or a failed save), keeping its edits. */
   onDismissDiskChange?: (path: string) => void;
   onOpenWorkspacePath?: (path: string, basePath?: string) => void | Promise<void>;
   onOpenBeadId?: (target: BeadLinkTarget) => void;
@@ -78,6 +78,12 @@ export function TabbedContentArea({
   // The tab on screen changed on disk under unsaved edits, or a save of it met a newer version. The notice
   // belongs to that tab: it names the file, stays until the operator acts, and acts on that file alone.
   const conflictFile = openFiles.find((file) => file.path === activeTab && file.changedOnDisk);
+  // A save of the tab on screen failed for another reason (Nerve restarting, a dropped link, a file too large).
+  // The edits stay in the tab; the conflict notice, when there is one, comes first. A tab with nothing unsaved
+  // (Reload took the disk version) has nothing left to save, so it shows nothing.
+  const saveFailedFile = conflictFile
+    ? undefined
+    : openFiles.find((file) => file.path === activeTab && file.dirty && file.saveError);
 
   return (
     <div className="h-full flex flex-col min-h-0 min-w-0">
@@ -201,6 +207,35 @@ export function TabbedContentArea({
               type="button"
               className="shell-icon-button shrink-0"
               onClick={() => onDismissDiskChange?.(conflictFile.path)}
+              aria-label="Dismiss"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {/* Save failure notice: the edits are still in the tab, so the save can be tried again */}
+        {saveFailedFile && (
+          <div
+            role="alert"
+            className="absolute bottom-4 left-1/2 z-20 flex min-h-9 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover py-1 pl-3 pr-1 text-[0.867rem] nerve-menu-shadow animate-fade-in"
+          >
+            <AlertTriangle size={14} className="shrink-0 text-destructive" aria-hidden="true" />
+            <span className="min-w-0 truncate text-foreground" title={saveFailedFile.saveError}>
+              Could not save <span className="font-medium">{saveFailedFile.name}</span>: {saveFailedFile.saveError}
+            </span>
+            <button
+              type="button"
+              className="inline-flex min-h-[var(--row-unit)] shrink-0 items-center rounded-[3px] border border-border px-2 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised"
+              title="Try the save again"
+              onClick={() => onSaveFile(saveFailedFile.path)}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              className="shell-icon-button shrink-0"
+              onClick={() => onDismissDiskChange?.(saveFailedFile.path)}
               aria-label="Dismiss"
             >
               <X size={14} />

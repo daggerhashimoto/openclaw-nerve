@@ -137,6 +137,8 @@ export function buildSelectableModelList(
   return Array.from(byId.values());
 }
 
+const CATALOG_LOAD_FAILED_MESSAGE = 'Could not load configured models';
+
 export function buildModelCatalogUiError(models: GatewayModelInfo[] | null, error: string | null | undefined): string | null {
   if ((models?.length || 0) > 0) return null;
   return error || null;
@@ -254,6 +256,9 @@ export function useModelEffort(): UseModelEffortReturn {
 
   const [gatewayModels, setGatewayModels] = useState<GatewayModelInfo[] | null>(null);
   const [uiError, setUiError] = useState<string | null>(null);
+  // Why the model catalog is missing, apart from the answer to the operator's last pick: a later catalog
+  // request that succeeds clears it, and must not clear a refusal of a pick.
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [pendingNativePermissions, setPendingNativePermissions] = useState<PendingNativePermissions | null>(null);
   const [newChatOffer, setNewChatOffer] = useState<NewChatOffer | null>(null);
 
@@ -462,26 +467,37 @@ export function useModelEffort(): UseModelEffortReturn {
   useEffect(() => {
     let cancelled = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
-    const load = (first: boolean) => fetchGatewayModels(catalogAgentId)
-      .then((result) => {
-        if (cancelled) return;
-        if (!result) {
-          if (!first) return;
+    // Requests of this effect, in the order they were made. The answers can arrive in another
+    // order (the 3 s follow-up after the 10 s one), and an older answer never replaces a newer one.
+    let requestsMade = 0;
+    let newestApplied = 0;
+    const load = (first: boolean) => {
+      const request = ++requestsMade;
+      const isCurrent = () => !cancelled && request > newestApplied;
+      return fetchGatewayModels(catalogAgentId)
+        .then((result) => {
+          if (!isCurrent()) return;
+          if (!result) {
+            if (!first) return;
+            newestApplied = request;
+            setGatewayModels([]);
+            setCatalogError(CATALOG_LOAD_FAILED_MESSAGE);
+            return;
+          }
+          newestApplied = request;
+          // A follow-up answer that changed nothing keeps the list as it is, so nothing that depends
+          // on it runs again.
+          setGatewayModels((prev) => (sameCatalog(prev, result.models) ? prev : result.models));
+          setCatalogError(buildModelCatalogUiError(result.models, result.error));
+        })
+        .catch((err) => {
+          if (!isCurrent() || !first) return;
+          newestApplied = request;
+          console.warn('[useModelEffort] Failed to fetch gateway models:', err);
           setGatewayModels([]);
-          setUiError('Could not load configured models');
-          return;
-        }
-        // A follow-up answer that changed nothing keeps the list as it is, so nothing that depends
-        // on it runs again.
-        setGatewayModels((prev) => (sameCatalog(prev, result.models) ? prev : result.models));
-        if (first) setUiError(buildModelCatalogUiError(result.models, result.error));
-      })
-      .catch((err) => {
-        if (cancelled || !first) return;
-        console.warn('[useModelEffort] Failed to fetch gateway models:', err);
-        setGatewayModels([]);
-        setUiError('Could not load configured models');
-      });
+          setCatalogError(CATALOG_LOAD_FAILED_MESSAGE);
+        });
+    };
     void load(true);
     const agentKey = catalogAgentId ?? '';
     const requestedAgents = requestedCatalogAgentsRef.current;
@@ -810,6 +826,8 @@ export function useModelEffort(): UseModelEffortReturn {
     const offer = newChatOffer;
     const agentId = currentSession ? getSessionAgentId(currentSession) : null;
     if (!offer || !agentId) return;
+    // The offer belongs to the room it came up in; so does the error if creating the chat fails.
+    const startedInRoom = currentSession;
     setNewChatOffer(null);
     setUiError(null);
     // A chat of its own under the agent's main room, the way a subagent launched from Nerve is made,
@@ -828,6 +846,8 @@ export function useModelEffort(): UseModelEffortReturn {
       await refreshSessions();
       setCurrentSession(key);
     } catch (err) {
+      // A failure that answers after the operator moved to another room is not that room's to show.
+      if (currentSessionRef.current !== startedInRoom) return;
       setUiError(`New chat on ${offer.name}: ${(err as Error).message || 'Unknown error'}`);
       setNewChatOffer(offer);
     }
@@ -941,7 +961,7 @@ export function useModelEffort(): UseModelEffortReturn {
     handleModelChange,
     handleEffortChange,
     controlsDisabled,
-    uiError,
+    uiError: uiError ?? catalogError,
     nativePermissionsPrompt,
     confirmNativePermissions,
     declineNativePermissions,

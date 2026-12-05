@@ -41,6 +41,8 @@ describe('useModelEffort: native-agent models', () => {
   let catalogUrls: string[];
   let catalog: GatewayModelInfo[];
   let httpPatches: number;
+  // When set, a catalog request is answered by this instead of by `catalog`, so a test can order the answers.
+  let catalogResponder: (() => Promise<unknown>) | null;
   let sessionContext: Record<string, unknown>;
 
   function openRoom(rpc: ReturnType<typeof vi.fn>, row: Record<string, unknown> = {}) {
@@ -70,10 +72,12 @@ describe('useModelEffort: native-agent models', () => {
     catalogUrls = [];
     catalog = [OPUS, NEON, NEON_TWIN];
     httpPatches = 0;
+    catalogResponder = null;
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
       if (url.split('?')[0] === '/api/gateway/models') {
         catalogUrls.push(url);
+        if (catalogResponder) return catalogResponder();
         return Promise.resolve(jsonResponse({ models: catalog, error: null }));
       }
       if (url === '/api/gateway/session-patch') {
@@ -118,6 +122,138 @@ describe('useModelEffort: native-agent models', () => {
 
     expect(catalogUrls).toEqual(['/api/gateway/models?agentId=linus', '/api/gateway/models?agentId=linus']);
     expect(result.current.modelOptions.map((option) => option.value)).toContain(NEON.id);
+  });
+
+  describe('catalog requests answered out of order', () => {
+    const FAILED = { ok: false, status: 500, json: async () => ({}) };
+
+    /** Every catalog request waits for the test to answer it; the answers are indexed in request order. */
+    function heldCatalogRequests() {
+      const held: Array<(response: unknown) => void> = [];
+      catalogResponder = () => new Promise((resolve) => { held.push(resolve); });
+      return held;
+    }
+
+    it('keeps the native models when the 3 s answer arrives after the 10 s one', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const held = heldCatalogRequests();
+      openRoom(vi.fn().mockResolvedValue({ ok: true }));
+      const { result } = renderHook(() => useModelEffort());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        held[0](jsonResponse({ models: [OPUS], error: null }));
+        await vi.advanceTimersByTimeAsync(3_000);
+        await vi.advanceTimersByTimeAsync(7_000);
+      });
+      expect(held).toHaveLength(3);
+
+      await act(async () => {
+        held[2](jsonResponse({ models: [OPUS, NEON], error: null }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.modelOptions.map((option) => option.value)).toContain(NEON.id);
+
+      // The older request answers last, without the models the newer one found.
+      await act(async () => {
+        held[1](jsonResponse({ models: [OPUS], error: null }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(result.current.modelOptions.map((option) => option.value)).toContain(NEON.id);
+    });
+
+    it('ignores an older failure that arrives after a newer answer', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const held = heldCatalogRequests();
+      openRoom(vi.fn().mockResolvedValue({ ok: true }));
+      const { result } = renderHook(() => useModelEffort());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      expect(held).toHaveLength(2);
+
+      await act(async () => {
+        held[1](jsonResponse({ models: [OPUS, NEON], error: null }));
+        await vi.advanceTimersByTimeAsync(0);
+        held[0](FAILED);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(result.current.modelOptions.map((option) => option.value)).toContain(NEON.id);
+      expect(result.current.uiError).toBeNull();
+    });
+
+    it('drops the answers of the agent the room no longer belongs to', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const held = heldCatalogRequests();
+      openRoom(vi.fn().mockResolvedValue({ ok: true }));
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(held).toHaveLength(1);
+
+      sessionContext = { ...sessionContext, currentSession: 'agent:other:main', sessions: [] };
+      rerender();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        held[0](jsonResponse({ models: [OPUS, NEON], error: null }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(held).toHaveLength(2);
+      expect(result.current.modelOptions.map((option) => option.value)).not.toContain(NEON.id);
+    });
+
+    it('clears the catalog error once a follow-up request gets the models', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const held = heldCatalogRequests();
+      openRoom(vi.fn().mockResolvedValue({ ok: true }));
+      const { result } = renderHook(() => useModelEffort());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        held[0](FAILED);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.uiError).toBe('Could not load configured models');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+        held[1](jsonResponse({ models: [OPUS, NEON], error: null }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(result.current.modelOptions.map((option) => option.value)).toContain(NEON.id);
+      expect(result.current.uiError).toBeNull();
+    });
+
+    it('does not clear the refusal of a pick when a follow-up request gets the models', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const held = heldCatalogRequests();
+      openRoom(vi.fn().mockResolvedValue({ ok: true }), { modelSelectionLocked: true });
+      const { result } = renderHook(() => useModelEffort());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+        held[0](FAILED);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.uiError).toBe('Could not load configured models');
+
+      await act(async () => {
+        await result.current.handleModelChange(NEON.id);
+      });
+      const refusal = 'This chat\'s model is fixed by its harness, so it can\'t switch to gemini-4-neon.';
+      expect(result.current.uiError).toBe(refusal);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+        held[1](jsonResponse({ models: [OPUS, NEON], error: null }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(result.current.modelOptions.map((option) => option.value)).toContain(NEON.id);
+      expect(result.current.uiError).toBe(refusal);
+    });
   });
 
   it('picks Antigravity with a plain sessions.patch, as the Control UI does', async () => {
@@ -225,6 +361,62 @@ describe('useModelEffort: native-agent models', () => {
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith(create?.[1].key);
     expect(result.current.newChatOffer).toBeNull();
     expect(result.current.uiError).toBeNull();
+  });
+
+  describe('a new chat that fails to start', () => {
+    const REFUSAL = 'This session cannot change harness.';
+
+    /** Offers a new chat on Antigravity's model, and holds the creation until the test settles it. */
+    async function offeredNewChat() {
+      let failCreation: (error: Error) => void = () => {};
+      const rpc = vi.fn(async (method: string) => {
+        if (method === 'sessions.patch') throw new GatewayRequestError(REFUSAL, 'INVALID_REQUEST');
+        if (method === 'sessions.create') return new Promise((_resolve, reject) => { failCreation = reject; });
+        return {};
+      });
+      openRoom(rpc);
+      const hook = await loadedHook();
+      await act(async () => {
+        await hook.result.current.handleModelChange(NEON.id);
+      });
+      expect(hook.result.current.newChatOffer).toEqual({ model: NEON.id, name: 'Gemini 4 Neon' });
+      return { ...hook, failCreation: (error: Error) => failCreation(error) };
+    }
+
+    it('gives the offer back, with the reason, while the room it came up in is still open', async () => {
+      const { result, failCreation } = await offeredNewChat();
+
+      let start: Promise<void> = Promise.resolve();
+      await act(async () => {
+        start = result.current.startNewChatOnModel();
+      });
+      expect(result.current.newChatOffer).toBeNull();
+      await act(async () => {
+        failCreation(new Error('no capacity'));
+        await start;
+      });
+
+      expect(result.current.uiError).toBe('New chat on Gemini 4 Neon: no capacity');
+      expect(result.current.newChatOffer).toEqual({ model: NEON.id, name: 'Gemini 4 Neon' });
+    });
+
+    it('does not put the offer or the reason in the header of another agent\'s room', async () => {
+      const { result, rerender, failCreation } = await offeredNewChat();
+
+      let start: Promise<void> = Promise.resolve();
+      await act(async () => {
+        start = result.current.startNewChatOnModel();
+      });
+      sessionContext = { ...sessionContext, currentSession: 'agent:other:main', sessions: [] };
+      rerender();
+      await act(async () => {
+        failCreation(new Error('no capacity'));
+        await start;
+      });
+
+      expect(result.current.newChatOffer).toBeNull();
+      expect(result.current.uiError).toBeNull();
+    });
   });
 
   it('does not try to switch a chat whose model the gateway fixed, and offers a new chat instead', async () => {

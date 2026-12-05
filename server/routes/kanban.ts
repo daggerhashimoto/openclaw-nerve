@@ -1508,8 +1508,6 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
       const titleSlug = existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
       const label = `kb-${titleSlug}-${existing.id}-v${existing.version + 1}-${Date.now()}`;
       const sessionKey = buildKanbanFallbackRunKey(label);
-      const prompt = buildKanbanTaskPrompt(existing);
-
       const task = await store.executeTask(
         id,
         {
@@ -1519,6 +1517,8 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
         },
         'operator',
       );
+      // From the task the run starts on, so a note that landed while this request waited is in it
+      const prompt = buildKanbanTaskPrompt(task);
 
       return {
         duplicate: false,

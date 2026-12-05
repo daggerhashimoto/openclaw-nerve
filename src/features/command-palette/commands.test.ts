@@ -189,6 +189,9 @@ describe('createCommands view commands', () => {
       const desk = cmds.find((c) => c.label === 'Go to Desk');
       expect(desk).toBeDefined();
       expect(desk!.keywords).toEqual(expect.arrayContaining(['desk', 'attention']));
+      for (const query of ['attention', 'Go to Attention', 'desk']) {
+        expect(filterCommands(cmds, query).map((c) => c.id)).toContain('open-attention');
+      }
       desk!.action();
       expect(onSetViewMode).toHaveBeenCalledWith('attention');
       expect(cmds.some((c) => c.label === 'Open Chat View')).toBe(true);

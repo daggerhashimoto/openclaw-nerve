@@ -299,7 +299,7 @@ describe('Attention Switchboard features', () => {
     expect(box).toHaveAttribute('placeholder', 'Reply to Linus...');
     fireEvent.change(box, { target: { value: 'Ship the Switchboard.' } });
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(route).toHaveBeenCalledWith('agent:linus:main', 'Ship the Switchboard.');
+    expect(route).toHaveBeenCalledWith('agent:linus:main', 'Ship the Switchboard.', 'q1');
 
     // With another agent picked, the box asks that agent as before.
     fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:forge:main' } });
@@ -327,6 +327,21 @@ describe('Attention Switchboard features', () => {
       fireEvent.keyDown(box, { key: 'Enter' });
       expect(route).not.toHaveBeenCalled();
       expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ sessionKey: 'agent:linus:main', message: 'Draft the 1.7 notes.' }));
+    } finally {
+      NO_LATER.entries.clear();
+    }
+  });
+
+  it('with an older question of the agent parked, the text goes to the question on the board', () => {
+    const parked = makePrompt({ id: 'q0', createdAtMs: NOW - 20 * MINUTE });
+    const { route } = questionsWith([parked, makePrompt()]);
+    NO_LATER.entries.set(questionNavKey('q0'), { key: questionNavKey('q0'), wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE });
+    try {
+      renderSwitchboard(true);
+      const box = screen.getByRole('textbox', { name: 'Reply to Linus' });
+      fireEvent.change(box, { target: { value: 'Stations' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(route).toHaveBeenCalledWith('agent:linus:main', 'Stations', 'q1');
     } finally {
       NO_LATER.entries.clear();
     }
@@ -381,7 +396,7 @@ describe('Attention Switchboard features', () => {
     const send = screen.getByRole('button', { name: 'Send' });
     expect(send).toBeEnabled();
     fireEvent.click(send);
-    expect(route).toHaveBeenCalledWith('agent:linus:main', 'Ship the Switchboard.');
+    expect(route).toHaveBeenCalledWith('agent:linus:main', 'Ship the Switchboard.', 'q1');
 
     // Asking an agent with no question still needs the connection.
     fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:forge:main' } });

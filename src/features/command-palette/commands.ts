@@ -170,7 +170,8 @@ export function createCommands(actions: CommandActions): Command[] {
         label: 'Go to Desk',
         action: () => actions.onSetViewMode!('attention'),
         category: 'navigation' as const,
-        keywords: ['desk', 'attention', 'brief', 'inbox', 'needs', 'home', 'view'],
+        // 'go to attention' keeps the page's former name findable, as a whole query.
+        keywords: ['desk', 'attention', 'go to attention', 'brief', 'inbox', 'needs', 'home', 'view'],
       },
       ...(actions.onOpenToday ? [{
         id: 'open-today',

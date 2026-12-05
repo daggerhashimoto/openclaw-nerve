@@ -467,6 +467,8 @@ describe('keyboard triage', () => {
     expect(urls()).toEqual(['/api/kanban/tasks/r1/abort']);
     // Once the stop is sent the slot leaves, without waiting for the next refresh.
     expect(screen.queryAllByTestId('working-slot')).toHaveLength(0);
+    // Undo went with the window, and the focus went on to the board's next item, not the page.
+    expect(document.activeElement?.closest('[data-nav-key]')).toHaveAttribute('data-nav-key', 'idle:forge');
   });
 
   it('g then n, s or t jumps down the one board on a phone and on desktop, / goes to the Ask box, ? shows the keys', () => {

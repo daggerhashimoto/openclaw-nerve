@@ -54,9 +54,10 @@ export interface QuestionsApi {
   /**
    * A message typed into the normal composer while a question waits: fill the
    * dock with it instead of sending it, so it is never lost. Returns false when
-   * the session has no pending question (the caller sends normally).
+   * the session has no pending question (the caller sends normally). A caller that shows one
+   * question (the Desk) names it, so the text lands in the question it shows.
    */
-  routeComposerMessage: (sessionKey: string, text: string) => boolean;
+  routeComposerMessage: (sessionKey: string, text: string, promptId?: string) => boolean;
   dismissNotice: (promptId: string) => void;
   refresh: () => Promise<void>;
 }
@@ -189,9 +190,9 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   const submit = useCallback((promptId: string) => resolve(promptId, 'submit'), [resolve]);
   const skip = useCallback((promptId: string) => resolve(promptId, 'skip'), [resolve]);
 
-  const routeComposerMessage = useCallback((sessionKey: string, text: string) => {
-    const s = stateRef.current;
-    const prompt = pendingForSession(s, sessionKey)[0];
+  const routeComposerMessage = useCallback((sessionKey: string, text: string, promptId?: string) => {
+    const pending = pendingForSession(stateRef.current, sessionKey);
+    const prompt = (promptId && pending.find((p) => p.id === promptId)) || pending[0];
     if (!prompt || !text.trim()) return false;
     update((st) => {
       const routed = routeTypedMessage(prompt, st.drafts[prompt.id], st.steps[prompt.id] ?? 0, text);

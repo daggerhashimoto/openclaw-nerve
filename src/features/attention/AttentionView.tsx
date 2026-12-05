@@ -755,11 +755,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   };
   // Typed text goes into a question only while it waits on the board: pending, not parked in Later
   // and not on its way out. The label says so on both layouts ("Reply to" rather than "Ask").
-  const replyKeys = new Set(actionableQuestions.flatMap((p) => (p.sessionKey ? [p.sessionKey] : [])));
+  // The first such question per session is the one the label speaks for, and the text goes to it,
+  // even when an older one of that session sits parked.
+  const replyTo = new Map<string, string>();
+  for (const p of actionableQuestions) if (p.sessionKey && !replyTo.has(p.sessionKey)) replyTo.set(p.sessionKey, p.id);
   const routeAsk = questions
-    ? (key: string, text: string) => replyKeys.has(key) && questions.routeComposerMessage(key, text)
+    ? (key: string, text: string) => replyTo.has(key) && questions.routeComposerMessage(key, text, replyTo.get(key))
     : undefined;
-  const askReplying = Boolean(askTarget && replyKeys.has(askTarget.sessionKey));
+  const askReplying = Boolean(askTarget && replyTo.has(askTarget.sessionKey));
 
   const viewOf = (item: AttentionItem, newKeys?: ReadonlySet<string>): ItemView => {
     const knownName = item.ownerId ? agentNames.get(item.ownerId) : undefined;
@@ -789,7 +792,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, []);
   const focusRequest = useRef<{ key?: string; leaving?: string; fallback: string[] } | null>(null);
   const renderedWork = useRef<string[]>([]);
-  const lastNav = useRef<{ key: string; index: number } | null>(null);
+  // Where focus last was: its item, its place among the work items (-1 outside them) and among all items.
+  const lastNav = useRef<{ key: string; index: number; at: number } | null>(null);
   const [plateCommitted, setPlateCommitted] = useState<ReadonlySet<string>>(() => new Set());
   const dropPlateCommit = useCallback((key: string) => {
     setPlateCommitted((prev) => {
@@ -1243,11 +1247,26 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     }
     const last = lastNav.current;
     const lost = !document.activeElement || document.activeElement === document.body;
-    if (last && lost && !findNavItem(root, last.key)) {
-      const items = [...root.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')];
-      const next = items[Math.min(last.index, items.length - 1)];
+    const kept = last && lost ? findNavItem(root, last.key) : null;
+    const headless = kept && !kept.hasAttribute('data-nav-head') && !kept.querySelector('[data-nav-head]');
+    if (last && lost && (!kept || headless)) {
       lastNav.current = null;
-      if (next?.dataset.navKey) focusNavItem(root, next.dataset.navKey);
+      const work = [...root.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')];
+      if (!kept && last.index >= 0 && work.length > 0) {
+        const next = work[Math.min(last.index, work.length - 1)];
+        if (next.dataset.navKey) focusNavItem(root, next.dataset.navKey);
+        return;
+      }
+      // A slot that left, or an item that stayed but lost what held the focus (a receipt whose Undo
+      // window ended): the item now in its place, else the nearest one before it.
+      const all = [...root.querySelectorAll<HTMLElement>('[data-nav-key]')].filter((el) => !el.closest('.hidden'));
+      const from = kept ? all.indexOf(kept) + 1 : Math.min(last.at, all.length);
+      const moved = [...all.slice(from), ...all.slice(0, kept ? from - 1 : from).reverse()].some(
+        (el) => Boolean(el.dataset.navKey) && focusNavItem(root, el.dataset.navKey!),
+      );
+      // A headless item with nothing to move to is remembered until it leaves (focusing an item
+      // records it afresh through focusin).
+      if (!moved && kept) lastNav.current = last;
     }
   });
 
@@ -1265,7 +1284,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       setNavKey(key);
       if (item && key) {
         const work = [...root.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')];
-        lastNav.current = { key, index: Math.max(0, work.indexOf(item)) };
+        const all = [...root.querySelectorAll<HTMLElement>('[data-nav-key]')].filter((el) => !el.closest('.hidden'));
+        lastNav.current = { key, index: work.indexOf(item), at: Math.max(0, all.indexOf(item)) };
       } else {
         lastNav.current = null;
       }

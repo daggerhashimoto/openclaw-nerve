@@ -126,19 +126,20 @@ function questionsWith(prompts: QuestionPrompt[], route = vi.fn<(key: string, te
     qState = updateDraft(qState, promptId, questionId, toggleOption(q, qState.drafts[promptId]?.[questionId], value));
   });
   const setStep = vi.fn();
+  const skip = vi.fn<(promptId: string) => Promise<void>>(async () => {});
   const api = (): QuestionsApi => ({
     state: qState,
     toggleOption: toggle,
     setFreeText: vi.fn(),
     setStep,
     submit: vi.fn(async () => {}),
-    skip: vi.fn(async () => {}),
+    skip,
     routeComposerMessage: route,
     dismissNotice: vi.fn(),
     refresh: vi.fn(async () => {}),
   });
   questionsMock.mockImplementation(api);
-  return { route, toggle, setStep };
+  return { route, toggle, setStep, skip };
 }
 
 function renderSwitchboard(compact = false) {
@@ -507,6 +508,46 @@ describe('Attention Switchboard features', () => {
     within(cards[0]).getAllByRole('radio')[0].focus();
     fireEvent.keyDown(window, { key: 'j' });
     expect(document.activeElement).toBe(within(cards[1]).getByRole('button', { name: 'Answer' }));
+  });
+
+  describe('Skip on a question', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      vi.setSystemTime(NOW);
+    });
+
+    it('waits out the Undo window before the question is skipped', async () => {
+      const { skip } = questionsWith([makePrompt()]);
+      renderSwitchboard();
+
+      fireEvent.click(within(screen.getByTestId('attention-question-card')).getByRole('button', { name: 'Skip' }));
+      expect(skip).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('attention-question-card')).toBeNull();
+      expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Skipped ‘Which attention layout should we ship?’.');
+      expect(screen.getByRole('button', { name: /Undo/ })).toBeInTheDocument();
+
+      await act(async () => {
+        vi.advanceTimersByTime(6_000);
+      });
+      expect(skip).toHaveBeenCalledWith('q1');
+    });
+
+    it('x skips the focused question with Undo, and u takes it back before anything is sent', () => {
+      const { skip } = questionsWith([makePrompt()]);
+      renderSwitchboard();
+
+      within(screen.getByTestId('attention-question-card')).getAllByRole('radio')[0].focus();
+      fireEvent.keyDown(window, { key: 'x' });
+      expect(skip).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('attention-question-card')).toBeNull();
+
+      fireEvent.keyDown(window, { key: 'u' });
+      expect(screen.getByTestId('attention-question-card')).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(skip).not.toHaveBeenCalled();
+    });
   });
 
   it('collapses and restores the Day Brief paragraph with Hide/Show day brief', () => {

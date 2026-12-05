@@ -127,6 +127,7 @@ const RECEIPT_WORD: Record<ActionId, string> = {
   'allow-always': 'Always allowed',
   deny: 'Denied',
   later: 'Later:',
+  'skip-question': 'Skipped',
 };
 
 export function receiptText(action: ActionId, title: string): string {

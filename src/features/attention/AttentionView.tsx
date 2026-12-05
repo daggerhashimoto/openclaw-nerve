@@ -543,12 +543,21 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const rpc = gateway.rpc;
   const putLater = laterList.put;
+  const questionsRef = useRef(questions);
+  useEffect(() => {
+    questionsRef.current = questions;
+  });
   const sendAction = useCallback<ActionSender>(
     async (item, action, note, { keepalive, later }) => {
       if (action === 'later') {
         if (!later) throw new Error('No Later time');
         putLater(await postLater(later, keepalive));
         return;
+      }
+      if (action === 'skip-question') {
+        // A refused skip leaves the question on the board with its error, as in the chat.
+        if (!questionsRef.current) throw new Error('Questions are not available');
+        return questionsRef.current.skip(item.sourceId);
       }
       return postAction(item, action, note, rpc, { keepalive });
     },
@@ -878,6 +887,13 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       choose: (choice) => parkLater(item, choice, prompt.createdAtMs),
       now,
     };
+  };
+  // Skip goes out after the Undo window, like every other action on the board.
+  const skipQuestion = (prompt: QuestionPrompt, ownerId: string | undefined) => {
+    const item = questionAttentionItem(prompt, ownerId);
+    const receipt = receiptText('skip-question', item.title);
+    if (!deferred.commit(item, 'skip-question', undefined, { receipt })) return;
+    commitNow(item, 'skip-question', receipt);
   };
 
   const allParkedItems = useMemo(
@@ -1460,6 +1476,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               : false
           }
           later={laterForQuestion(prompt, ownerId)}
+          onSkip={() => skipQuestion(prompt, ownerId)}
           onOpen={onOpen}
           folded={compact && crowded}
           jumpId={chatAsk && `${chatAsk.source}:${chatAsk.sourceId}`}

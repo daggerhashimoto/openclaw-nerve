@@ -60,6 +60,8 @@ export interface AttentionQuestionCardProps {
   summary?: ThreadSummary;
   summaryAwaited?: boolean;
   later?: LaterControl;
+  /** Skips the question; the board sends it after its Undo window. Without it, Skip goes out at once. */
+  onSkip?: () => void;
   onOpen: (target: OpenTarget) => void;
   /**
    * Phones, with more than one thing waiting: the thread's story folds behind Details on the
@@ -81,6 +83,7 @@ export function AttentionQuestionCard({
   summary,
   summaryAwaited = false,
   later,
+  onSkip,
   onOpen,
   folded = false,
   jumpId,
@@ -89,6 +92,10 @@ export function AttentionQuestionCard({
   const [detailsOpen, setDetailsOpen] = useState(false);
   // On phones a question that is not the lead waits as one line with Answer, like the rows around it.
   const [answering, setAnswering] = useState(false);
+  const skip = () => {
+    if (onSkip) onSkip();
+    else void questionsApi.skip(prompt.id);
+  };
   const navKey = questionNavKey(prompt.id);
   const hints = useHints(navKey) && !compact;
   const remaining = useRemainingMs(prompt.expiresAtMs, Date.now);
@@ -138,7 +145,7 @@ export function AttentionQuestionCard({
       return true;
     }
     if (command === 'reject') {
-      void questionsApi.skip(prompt.id);
+      skip();
       return true;
     }
     if (command === 'open' && prompt.sessionKey) {
@@ -478,9 +485,7 @@ export function AttentionQuestionCard({
             <button
               type="button"
               disabled={submitting}
-              onClick={() => {
-                void questionsApi.skip(prompt.id);
-              }}
+              onClick={skip}
               className={variantClass('text', true)}
             >
               Skip
@@ -609,9 +614,7 @@ export function AttentionQuestionCard({
           <button
             type="button"
             disabled={submitting}
-            onClick={() => {
-              void questionsApi.skip(prompt.id);
-            }}
+            onClick={skip}
             className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
           >
             Skip

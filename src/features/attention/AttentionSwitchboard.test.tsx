@@ -422,6 +422,24 @@ describe('Attention Switchboard features', () => {
     expect(box).toHaveValue('Plan the 1.8');
   });
 
+  it('a question card does not pass its chat\'s summary, which tells the turn before it, as its context', () => {
+    questionsWith([makePrompt()]);
+    const before = 'The audit subagent finished and returned 40 typography facts.';
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [
+      key,
+      key === 'agent:linus:main'
+        ? { status: 'ready', text: before, lastSpeaker: 'agent', lastAt: NOW - 30 * MINUTE, judged: true }
+        : { status: 'empty' },
+    ])));
+    for (const compact of [false, true]) {
+      renderSwitchboard(compact);
+      const card = screen.getByTestId('attention-question-card');
+      expect(within(card).getByText('Which attention layout should we ship?')).toBeInTheDocument();
+      expect(within(card).queryByText(before)).toBeNull();
+      cleanup();
+    }
+  });
+
   it('a question card offers no Later, which would outlast the question, on either layout or key', () => {
     questionsWith([makePrompt()]);
     for (const compact of [false, true]) {

@@ -1065,11 +1065,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     markSeen([item]);
   };
 
-  // Summary requests for the plate, open rows, and open `ask_user` prompts
+  // Summary requests for the plate and open rows. A question card shows none: `ask_user` is a tool
+  // call, so its chat's summary still tells the turn before the question, not what it is about.
   const summaryEntries: string[] = [];
-  for (const prompt of actionableQuestions) {
-    if (prompt.sessionKey) summaryEntries.push(`${prompt.sessionKey}@${prompt.createdAtMs}`);
-  }
   for (const item of [
     plate,
     ...[...failing, ...rows, ...finishedItems, ...brief.seen.finished, ...seenFailing].filter((entry) =>
@@ -1476,12 +1474,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           now={now}
           compact={compact}
           warmPrimary={isFirstQuestion}
-          summary={prompt.sessionKey ? summaries[prompt.sessionKey] : undefined}
-          summaryAwaited={
-            prompt.sessionKey
-              ? summaryAwaited(summaries[prompt.sessionKey], askedSummaries.has(prompt.sessionKey))
-              : false
-          }
           onSkip={() => skipQuestion(prompt, ownerId)}
           onOpen={onOpen}
           folded={compact && crowded}

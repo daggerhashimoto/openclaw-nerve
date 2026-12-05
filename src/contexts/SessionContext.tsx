@@ -1131,7 +1131,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUnreadSessionKeys(next);
     }
     if (shouldReplaceCurrent) {
-      setCurrentSession(openableSessionKey(remaining));
+      // Never back onto a chat that was just deleted (the main agent's own, when it was removed)
+      const fallback = openableSessionKey(remaining);
+      setCurrentSession(deletedKeys.includes(fallback) ? pickDefaultSessionKey(remaining) : fallback);
     }
   }, [setCurrentSession]);
 

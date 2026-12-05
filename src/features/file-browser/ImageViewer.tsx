@@ -74,7 +74,7 @@ export function ImageViewer({ file, agentId }: ImageViewerProps) {
 
   return (
     <ImageView
-      key={`image-${file.path}-v${file.viewerVersion ?? 0}`}
+      key={`image-${agentId}-${file.path}-v${file.viewerVersion ?? 0}`}
       src={`/api/files/raw?path=${encodeURIComponent(file.path)}&agentId=${encodeURIComponent(agentId)}&v=${file.viewerVersion ?? 0}`}
       name={file.name}
     />

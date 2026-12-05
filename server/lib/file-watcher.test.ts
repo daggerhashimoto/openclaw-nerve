@@ -300,21 +300,23 @@ describe('workspace tree watcher', () => {
     expect(broadcast).toHaveBeenCalledTimes(2);
   });
 
-  it('sends a bulk change in one folder (a clone, an install) as a few events, and still every folder', async () => {
+  it('sends every path of a bulk change in one folder once, so an open file among them still reloads', async () => {
     const tree = await startTreeWatcher();
 
     for (let i = 0; i < 300; i++) {
-      tree.callback('rename', `venv/lib/site-packages/pkg/module_${i}.py`);
+      tree.callback('rename', `reports/batch/page_${i}.md`);
+      tree.callback('change', `reports/batch/page_${i}.md`);
     }
-    tree.callback('rename', 'venv/lib/site-packages/pkg');
+    tree.callback('rename', 'reports/batch');
     tree.callback('rename', 'reports/today.md');
     vi.advanceTimersByTime(500);
 
     const paths = vi.mocked(broadcast).mock.calls.map(([, data]) => (data as { path: string }).path);
-    const inPkg = paths.filter((p) => p.startsWith('venv/lib/site-packages/pkg/'));
-    expect(inPkg.length).toBeGreaterThan(0);
-    expect(inPkg.length).toBeLessThanOrEqual(20);
-    expect(paths).toContain('venv/lib/site-packages/pkg');
+    const inBatch = paths.filter((p) => p.startsWith('reports/batch/'));
+    expect(inBatch).toHaveLength(300);
+    expect(new Set(inBatch).size).toBe(300);
+    expect(paths).toContain('reports/batch/page_299.md');
+    expect(paths).toContain('reports/batch');
     expect(paths).toContain('reports/today.md');
   });
 

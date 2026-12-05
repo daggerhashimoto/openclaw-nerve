@@ -38,11 +38,9 @@ const pendingBySource = new Map<string, NodeJS.Timeout>();
 const DEBOUNCE_MS = 500;
 const WORKSPACE_PREFIX = 'workspace-';
 
-// Workspace paths changed in one folder during one window, sent together when it ends. A folder sends at most
-// WORKSPACE_BURST_LIMIT paths per window: far more than an agent's edits, and one is enough for the tree to
-// list the folder again, while a clone or an install would otherwise send every open page one event per file.
+// Workspace paths changed in one folder during one window, sent together when it ends: each path once, however
+// often it was written. Every path is sent, because an open tab and the Config tab reload only on their own path.
 const pendingWorkspacePaths = new Map<string, Set<string>>();
-const WORKSPACE_BURST_LIMIT = 20;
 
 // Node's own recursive watcher, the one Linux uses, throws some watch failures from inside its callbacks (a folder
 // that is already unreadable when it appears, the system's limit on watches), where no `error` listener can catch
@@ -107,7 +105,7 @@ function queueWorkspaceFileChanged(agentId: string, filePath: string): void {
     paths = new Set();
     pendingWorkspacePaths.set(source, paths);
   }
-  if (paths.size < WORKSPACE_BURST_LIMIT) paths.add(filePath);
+  paths.add(filePath);
 
   broadcastSoon(source, () => {
     const batch = pendingWorkspacePaths.get(source);

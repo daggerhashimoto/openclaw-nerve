@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildAttention } from './buildAttention';
 import {
   checkedAt,
+  checkedWords,
   formatClock,
   formatDayClock,
   gapSentences,
@@ -146,6 +147,13 @@ describe('headline', () => {
     expect(headlineFor(none, false, true).text).toBe('Loading');
     expect(headlineFor(none, false).text).toBe('Nothing to show');
     expect(headlineFor({ ...none, waiting: 1 }, false, true).text).toBe('1 waiting on you');
+  });
+});
+
+describe('checkedWords', () => {
+  it('names what the all-clear checked, leaving out what is off', () => {
+    expect(checkedWords(brief({ sources: { ...live(), asks: { state: 'live' } } }))).toBe('tasks, proposals, crons and chats');
+    expect(checkedWords(brief({ sources: { ...live(), tasks: { state: 'off' }, asks: { state: 'live' } } }))).toBe('crons and chats');
   });
 });
 

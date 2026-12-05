@@ -61,6 +61,7 @@ import { readLastLook, writeLastLook } from './attentionStorage';
 import { publishBoardFleet } from './boardFleet';
 import {
   checkedAt as checkedAtOf,
+  checkedWords,
   failingItems,
   formatClock,
   headlineFor,
@@ -1506,7 +1507,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const allClearBlock = (
     <section aria-label="Nothing needs you" className="plate flex flex-col gap-1.5 px-3.5 py-3">
       <p className="m-0 text-[0.933rem] text-foreground">
-        <Clocked text={`Nothing needs you. Checked tasks, proposals, crons and chats at ${checkedClock}.`} />
+        <Clocked text={`Nothing needs you. Checked ${checkedWords(brief)} at ${checkedClock}.`} />
       </p>
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
       {answeredRows.length > 0 && renderRows(answeredRows, undefined, { nav: true })}
@@ -2098,7 +2099,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         </h2>
         {fleetSentence}
         <p className="m-0 text-[0.8rem] text-muted-foreground">
-          <Clocked text={`Checked tasks, proposals, crons and chats at ${checkedClock}.`} />
+          <Clocked text={`Checked ${checkedWords(brief)} at ${checkedClock}.`} />
         </p>
         <p className="attention-serif m-0 mt-2 text-[1.067rem] italic text-foreground">What should happen next?</p>
         <AskBox

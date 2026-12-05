@@ -455,13 +455,14 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
 }
 
 /**
- * Every source has answered live, so an empty board can say nothing needs the operator. A
- * gateway without exec approvals, or a caller that reads no chat asks, has nothing to hold back.
+ * Every source has answered live, so an empty board can say nothing needs the operator. A source
+ * that is off (Tasks hidden, a gateway without exec approvals, a caller that reads no chat asks)
+ * has nothing to hold back.
  */
 export function sourcesAllLive(sources: AttentionSources): boolean {
   return (Object.keys(sources) as AttentionSource[]).every((s) => {
     const status = s === 'approvals' ? sources.approvals : s === 'asks' ? sources.asks : sources[s];
-    return status === undefined ? (s === 'approvals' || s === 'asks') : status.state === 'live' || ((s === 'approvals' || s === 'asks') && status.state === 'off');
+    return status === undefined ? (s === 'approvals' || s === 'asks') : status.state === 'live' || status.state === 'off';
   });
 }
 

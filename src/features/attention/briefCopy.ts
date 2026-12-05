@@ -88,6 +88,12 @@ function ago(ts: number, now: number): string {
   return age === 'now' ? 'just now' : `${age} ago`;
 }
 
+/** What the all-clear says it checked: tasks, proposals, crons and chats, less any that are off. */
+export function checkedWords(brief: AttentionBrief): string {
+  const checked = (['tasks', 'proposals', 'crons', 'asks'] as const).filter((source) => stateOf(brief, source) !== 'off');
+  return joinWords(checked.map((source) => SOURCE_NAMES[source].toLowerCase()));
+}
+
 /** The time the board is as fresh as: the stalest live polled source, else now. */
 export function checkedAt(brief: AttentionBrief, now: number): number {
   const times = (['tasks', 'proposals', 'crons'] as const)

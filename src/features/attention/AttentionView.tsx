@@ -895,15 +895,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     choose: (choice) => parkLater(item, choice),
     now,
   });
-  const laterForQuestion = (prompt: QuestionPrompt, ownerId: string | undefined): LaterControl => {
-    const item = questionAttentionItem(prompt, ownerId);
-    return {
-      open: laterOpenKey === item.key,
-      setOpen: (open) => setLaterOpenKey(open ? item.key : null),
-      choose: (choice) => parkLater(item, choice, prompt.createdAtMs),
-      now,
-    };
-  };
   // Skip goes out after the Undo window, like every other action on the board.
   const skipQuestion = (prompt: QuestionPrompt, ownerId: string | undefined) => {
     const item = questionAttentionItem(prompt, ownerId);
@@ -1491,7 +1482,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               ? summaryAwaited(summaries[prompt.sessionKey], askedSummaries.has(prompt.sessionKey))
               : false
           }
-          later={laterForQuestion(prompt, ownerId)}
           onSkip={() => skipQuestion(prompt, ownerId)}
           onOpen={onOpen}
           folded={compact && crowded}

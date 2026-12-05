@@ -422,6 +422,24 @@ describe('Attention Switchboard features', () => {
     expect(box).toHaveValue('Plan the 1.8');
   });
 
+  it('a question card offers no Later, which would outlast the question, on either layout or key', () => {
+    questionsWith([makePrompt()]);
+    for (const compact of [false, true]) {
+      renderSwitchboard(compact);
+      const card = screen.getByTestId('attention-question-card');
+      expect(within(card).queryByRole('button', { name: /^Later/ })).toBeNull();
+      expect(within(card).getByRole('button', { name: 'Skip' })).toBeInTheDocument();
+      if (!compact) {
+        fireEvent.keyDown(document.body, { key: 'j' });
+        expect(card.contains(document.activeElement)).toBe(true);
+        fireEvent.keyDown(document.activeElement!, { key: 'h' });
+        expect(screen.queryByTestId('later-menu')).toBeNull();
+        expect(screen.getByTestId('attention-question-card')).toBeInTheDocument();
+      }
+      cleanup();
+    }
+  });
+
   it('an agent waiting on its question counts as waiting only, not as working too', () => {
     questionsWith([makePrompt()]);
     // The ask_user call keeps Linus's run open while it waits.

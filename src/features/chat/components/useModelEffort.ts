@@ -455,12 +455,14 @@ export function useModelEffort(): UseModelEffortReturn {
     };
   }, [currentSession]);
 
-  // A question or an offer belongs to the room it came up in.
+  // A question, an offer or a pick's refusal belongs to the room it came up in. The catalog's own
+  // error is kept apart (catalogError), so a same-room catalog refresh never clears a refusal.
   const [prevSessionForOffers, setPrevSessionForOffers] = useState(currentSession);
   if (currentSession !== prevSessionForOffers) {
     setPrevSessionForOffers(currentSession);
     setPendingNativePermissions(null);
     setNewChatOffer(null);
+    setUiError(null);
   }
 
   // Load the room's agent's model catalog, again whenever the agent changes.

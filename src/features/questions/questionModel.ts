@@ -106,9 +106,9 @@ function parseOption(raw: unknown): QuestionOption | null {
   const label = nonEmptyString(raw.label);
   if (!label) return null;
   const value = typeof raw.value === 'string' && raw.value ? raw.value : undefined;
-  const shown = label.replace(RECOMMENDED_SUFFIX, '');
+  const shown = label.replace(RECOMMENDED_SUFFIX, '').trim();
   // The suffix becomes a badge; the answer still carries the label exactly as the agent wrote it.
-  const recommended = shown !== label && shown.trim() !== '';
+  const recommended = RECOMMENDED_SUFFIX.test(label) && shown !== '';
   return {
     label: recommended ? shown : label,
     ...(typeof raw.description === 'string' && raw.description ? { description: raw.description } : {}),
@@ -298,8 +298,10 @@ export function draftFromTypedAnswer(question: QuestionItem, typed: string): Que
     const byNumber = Number.isInteger(asNumber) && asNumber >= 1 && asNumber <= question.options.length
       ? question.options[asNumber - 1]
       : undefined;
-    const byLabel = question.options.find((o) => o.label.toLowerCase() === part.toLowerCase()
-      || optionValue(o).toLowerCase() === part.toLowerCase());
+    const typed = part.toLowerCase();
+    // A shown label first, then a value, then the option's number.
+    const byLabel = question.options.find((o) => o.label.toLowerCase() === typed)
+      ?? question.options.find((o) => optionValue(o).toLowerCase() === typed);
     // A label the user can see wins over an option's position, so an option shown as "2" is picked by typing 2.
     const match = byLabel ?? byNumber;
     if (match && !selected.includes(optionValue(match))) selected.push(optionValue(match));

@@ -19,7 +19,6 @@ export interface CommandActions {
   onSetFont: (font: FontName) => void;
   onTtsProviderChange: (provider: TTSProvider) => void;
   onToggleWakeWord: () => void;
-  onToggleTelemetry: () => void;
   onOpenSettings: () => void;
   onRefreshSessions: () => void;
   onRefreshMemory: () => void;
@@ -98,13 +97,6 @@ export function createCommands(actions: CommandActions): Command[] {
       action: actions.onRefreshMemory,
       category: 'actions',
       keywords: ['refresh', 'reload', 'memory'],
-    },
-    {
-      id: 'toggle-telemetry',
-      label: 'Toggle Usage Panel',
-      action: actions.onToggleTelemetry,
-      category: 'navigation',
-      keywords: ['telemetry', 'usage', 'tokens', 'panel'],
     },
     {
       id: 'open-settings',

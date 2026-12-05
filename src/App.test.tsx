@@ -259,7 +259,7 @@ const sessionListSelects = vi.hoisted(() => ({ seen: [] as Array<(key: string) =
 
 vi.mock('@/features/command-palette/commands', () => ({
   createCommands: () => [],
-  createAgentSwitchCommands: () => [],
+  createAgentSwitchCommands: () => [{ id: 'previous-agent' }, { id: 'next-agent' }],
   createSessionCommands: (_sessions: unknown, _current: unknown, _agent: unknown, onSelect: (key: string) => void) => {
     paletteSessionSelect.current = onSelect;
     return [];
@@ -448,8 +448,10 @@ vi.mock('@/features/settings/SettingsDrawer', () => ({
 }));
 
 vi.mock('@/features/command-palette/CommandPalette', () => ({
-  CommandPalette: ({ open }: { open: boolean }) => (
-    <div data-testid="command-palette-state">{open ? 'open' : 'closed'}</div>
+  CommandPalette: ({ open, commands }: { open: boolean; commands?: Array<{ id: string }> }) => (
+    <div data-testid="command-palette-state" data-command-ids={(commands ?? []).map((command) => command.id).join(' ')}>
+      {open ? 'open' : 'closed'}
+    </div>
   ),
 }));
 
@@ -1741,12 +1743,16 @@ describe('App agent switch shortcut', () => {
     await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:main'));
   });
 
-  it('is off in Attention, which hides the chat', () => {
+  it('is off in Attention, which hides the chat, and so are its palette commands', () => {
     render(<App />);
+    const paletteIds = () => screen.getByTestId('command-palette-state').getAttribute('data-command-ids') ?? '';
+    expect(paletteIds()).toContain('next-agent');
+
     fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(arrowShortcut('ArrowDown')).toBeUndefined();
     expect(arrowShortcut('ArrowUp')).toBeUndefined();
+    expect(paletteIds()).not.toContain('next-agent');
   });
 });
 

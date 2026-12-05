@@ -43,6 +43,6 @@ export function agentSwitchKeyApplies(event: KeyboardEvent): boolean {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return true;
   if (target.closest('[data-chat-composer]')) return true;
-  if (target.closest('[role="dialog"], [role="alertdialog"]')) return false;
+  if (target.closest('dialog, [role="dialog"], [role="alertdialog"]')) return false;
   return !(['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
 }

@@ -40,7 +40,7 @@ Default board: `backlog` (Backlog), `todo` (To Do), `in-progress` (In Progress),
 | any (run `running`) | any other allowed status except `in-progress` | PATCH `status`, reorder or an applied update proposal: the run ends as `aborted` and Nerve asks the gateway to stop the agent session (best effort, as with `/abort`); the task stays where you moved it. No run, or a run that is not `running`: nothing happens to the run |
 | any | any allowed status | PATCH `status`, reorder or an applied update proposal: no workflow checks. The run is untouched except as the row above says |
 
-A wrong-state workflow call returns `409 { "error": "invalid_transition", "from", "to", "message" }`.
+A wrong-state workflow call returns `409 { "error": "invalid_transition", "from", "to", "details", "message" }`, with the reason in `details` and `message`.
 
 ## Who can do what
 

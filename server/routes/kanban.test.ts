@@ -1123,10 +1123,12 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
     expect(res.status).toBe(409);
-    const body = await res.json() as { error: string; from: string; to: string };
+    const body = await res.json() as { error: string; from: string; to: string; details: string };
     expect(body.error).toBe('invalid_transition');
     expect(body.from).toBe('done');
     expect(body.to).toBe('in-progress');
+    // The reason the app shows, in the words of the board's own columns
+    expect(body.details).toBe('This task is not waiting to run. It is in Done.');
   });
 
   it('returns 404 for missing task', async () => {
@@ -2683,8 +2685,9 @@ describe('POST /api/kanban/tasks/:id/approve', () => {
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/approve`, json({}));
     expect(res.status).toBe(409);
-    const body = await res.json() as { error: string };
+    const body = await res.json() as { error: string; details: string };
     expect(body.error).toBe('invalid_transition');
+    expect(body.details).toBe('This task is not waiting for review. It is in To do.');
   });
 
   it('returns 404 for missing task', async () => {
@@ -2781,6 +2784,19 @@ describe('POST /api/kanban/tasks/:id/reject', () => {
       note: 'nope',
     }));
     expect(res.status).toBe(409);
+    expect((await res.json() as { details: string }).details).toBe('This task is not waiting for review. It is in To do.');
+
+    // A column the operator renamed is named as they typed it
+    const columns = [
+      { key: 'backlog', title: 'Backlog', visible: true },
+      { key: 'todo', title: 'Up next', visible: true },
+      { key: 'in-progress', title: 'In Progress', visible: true },
+      { key: 'review', title: 'Review', visible: true },
+      { key: 'done', title: 'Done', visible: true },
+    ];
+    expect((await app.request('/api/kanban/config', jsonPut({ columns }))).status).toBe(200);
+    const renamed = await app.request(`/api/kanban/tasks/${task.id}/reject`, json({ note: 'nope' }));
+    expect((await renamed.json() as { details: string }).details).toBe('This task is not waiting for review. It is in Up next.');
   });
 
   it('returns 404 for missing task', async () => {
@@ -3268,8 +3284,9 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
     expect(res.status).toBe(409);
-    const body = await res.json() as { error: string };
+    const body = await res.json() as { error: string; details: string };
     expect(body.error).toBe('invalid_transition');
+    expect(body.details).toBe('This task is not running. It is in To do.');
   });
 
   it('returns 404 for missing task', async () => {

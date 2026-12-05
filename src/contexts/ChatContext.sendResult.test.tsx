@@ -116,4 +116,19 @@ describe('ChatContext handleSend result', () => {
     expect(getChat().messages).toEqual([]);
     expect(getChat().isGenerating).toBe(false);
   });
+
+  it.each(['WebSocket disconnected', 'Disconnected', 'Timeout'])(
+    'says a send whose answer was lost (%s) may have gone through, still as a send error',
+    async (lost) => {
+      const { getChat } = await setup(async () => { throw new Error(lost); });
+
+      let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+      await act(async () => { result = await getChat().handleSend('Hello'); });
+
+      expect(result!).toEqual({ ok: false, error: lost, unconfirmed: true });
+      const notice = getChat().messages.find((m) => m.role === 'system');
+      expect(notice?.rawText).toMatch(/^Send error: /);
+      expect(notice?.rawText).toContain('It may have gone through: check the chat before sending it again.');
+    },
+  );
 });

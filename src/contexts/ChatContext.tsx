@@ -147,6 +147,10 @@ function showsRunGoing(classified: NonNullable<ReturnType<typeof classifyStreamE
   return true;
 }
 
+/** What the socket rejects a request with when it went out and its answer was lost (see useWebSocket). */
+const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected', 'Timeout']);
+const MAY_HAVE_GONE_THROUGH = 'It may have gone through: check the chat before sending it again.';
+
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe } = useGateway();
   const { currentSession, sessions } = useSessionContext();
@@ -1264,12 +1268,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => prev.map(failMsg));
       msgHook.setMessages((prev: ChatMsg[]) => prev.map(failMsg));
 
-      const errMsgBubble = systemNotice(`Send error: ${errMsg}`);
+      // The message went out and its answer was lost: the gateway may have taken it.
+      const unconfirmed = UNCONFIRMED_SEND_ERRORS.has(errMsg);
+      const errMsgBubble = systemNotice(unconfirmed
+        ? `Send error: no answer came from the Gateway for this message. ${MAY_HAVE_GONE_THROUGH}`
+        : `Send error: ${errMsg}`);
       msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
       // A run that was on screen before this send is still going
       if (!runOnScreen) setIsGenerating(false);
-      return { ok: false, error: errMsg };
+      return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true } : { ok: false, error: errMsg };
     }
   }, [rpc, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking]);
 

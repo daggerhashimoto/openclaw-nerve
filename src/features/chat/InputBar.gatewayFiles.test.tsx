@@ -596,6 +596,19 @@ describe('InputBar with a Gateway that takes files', () => {
       await waitFor(() => expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument());
     });
 
+    it('says a message whose answer was lost may have gone through, instead of that the Gateway did not take it', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'WebSocket disconnected', unconfirmed: true } satisfies SendResult);
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: 'just words' } });
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(screen.getByText(/It may have gone through: check the chat before sending it again/)).toBeInTheDocument());
+      expect(screen.queryByText(/did not take this message/)).not.toBeInTheDocument();
+      expect(input.value).toBe('just words');
+    });
+
     it('keeps a pasted screenshot and its text in the composer', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' } satisfies SendResult);
       render(<InputBar onSend={onSend} isGenerating={false} />);

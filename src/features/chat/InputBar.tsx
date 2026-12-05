@@ -1157,7 +1157,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
           setDraftText(input.value);
           resizeInput();
         }
-        setAttachmentError(`The Gateway did not take this message: ${sent.error}`);
+        setAttachmentError(sent.unconfirmed
+          ? 'No answer came from the Gateway for this message. It may have gone through: check the chat before sending it again.'
+          : `The Gateway did not take this message: ${sent.error}`);
         return;
       }
       clearSentAttachments(sentIds);

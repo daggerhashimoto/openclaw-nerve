@@ -164,13 +164,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const isGeneratingRef = useRef(isGenerating);
   const soundEnabledRef = useRef(soundEnabled);
   const speakRef = useRef(speak);
+  const connectionStateRef = useRef(connectionState);
 
   useEffect(() => {
     currentSessionRef.current = currentSession;
     isGeneratingRef.current = isGenerating;
     soundEnabledRef.current = soundEnabled;
     speakRef.current = speak;
-  }, [currentSession, isGenerating, soundEnabled, speak]);
+    connectionStateRef.current = connectionState;
+  }, [currentSession, isGenerating, soundEnabled, speak, connectionState]);
 
   // ─── Run state management ─────────────────────────────────────────────────
   const runsRef = useRef<Map<string, RunState>>(new Map());
@@ -1181,6 +1183,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // Before the session list has answered no chat is open, and the gateway refuses a send without
     // one: the message stays with the operator and nothing goes into the transcript.
     if (!currentSessionRef.current) return { ok: false, error: 'No chat is open yet. Send it again in a moment.' };
+    // While Nerve is reconnecting the socket cannot take the message: it stays in the composer, and
+    // the transcript gets no "Not sent" copy that would stay there after it is sent again.
+    if (connectionStateRef.current === 'reconnecting') return { ok: false, error: 'Not connected' };
     const sendSeq = ++voiceSendSeqRef.current;
     const isVoice = text.startsWith('[voice] ');
     // A newer send owns the pending voice flag; the previous run can no longer clear it.

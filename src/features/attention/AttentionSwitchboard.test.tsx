@@ -474,6 +474,22 @@ describe('Attention Switchboard features', () => {
     expect(screen.getByTestId('slot-idle-roster')).not.toHaveTextContent('Linus');
   });
 
+  it('a lone agent waiting on its question is not taken for a fleet with no chat yet', () => {
+    questionsWith([makePrompt()]);
+    sessionMock.mockReturnValue({
+      sessions: FLEET.filter((session) => session.key === 'agent:linus:main'),
+      sessionsLoading: false,
+      agentStatus: { 'agent:linus:main': { status: 'THINKING', since: NOW - MINUTE, toolName: 'ask_user' } },
+      busyState: { 'agent:linus:main': true },
+    } as never);
+    for (const compact of [false, true]) {
+      renderSwitchboard(compact);
+      expect(screen.getByTestId('attention-question-card')).toBeInTheDocument();
+      expect(screen.queryByText('Your agent is ready. Ask it something to start.')).toBeNull();
+      cleanup();
+    }
+  });
+
   it('on a new gateway with no chat yet, the box reaches the default agent and the slots say so', () => {
     sessionMock.mockReturnValue({ sessions: [], sessionsLoading: false, agentStatus: {}, busyState: {} });
     const rpc = vi.fn(async () => ({ status: 'started' }));

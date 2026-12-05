@@ -292,28 +292,33 @@ describe('useServerEvents', () => {
     expect(MockEventSource.instances.length).toBe(0);
   });
   
-  it('should track lastEvent', async () => {
+  it('hands each event to the callback without re-rendering the component that holds the stream', async () => {
     const onEvent = vi.fn();
-    
-    const { result } = renderHook(() => useServerEvents(onEvent));
-    
+    let renders = 0;
+
+    renderHook(() => {
+      renders += 1;
+      return useServerEvents(onEvent);
+    });
+
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
     });
-    
-    expect(result.current.lastEvent).toBe(null);
-    
+    const rendersBefore = renders;
+
     const es = MockEventSource.getLatest()!;
     const event: ServerEvent = {
-      event: 'memory.changed',
-      data: { test: true },
+      event: 'file.changed',
+      data: { path: 'notes/plan.md', agentId: 'main' },
       ts: 123456,
     };
-    
+
     act(() => {
-      es.dispatchEvent('memory.changed', event);
+      es.dispatchEvent('file.changed', event);
+      es.dispatchEvent('file.changed', { ...event, ts: 123457 });
     });
-    
-    expect(result.current.lastEvent).toEqual(event);
+
+    expect(onEvent).toHaveBeenCalledWith(event);
+    expect(renders).toBe(rendersBefore);
   });
 });

@@ -248,6 +248,41 @@ describe('workspace tree watcher', () => {
     expect(broadcast).toHaveBeenCalledTimes(2);
   });
 
+  it('sends a bulk change in one folder (a clone, an install) as a few events, and still every folder', async () => {
+    const tree = await startTreeWatcher();
+
+    for (let i = 0; i < 300; i++) {
+      tree.callback('rename', `venv/lib/site-packages/pkg/module_${i}.py`);
+    }
+    tree.callback('rename', 'venv/lib/site-packages/pkg');
+    tree.callback('rename', 'reports/today.md');
+    vi.advanceTimersByTime(500);
+
+    const paths = vi.mocked(broadcast).mock.calls.map(([, data]) => (data as { path: string }).path);
+    const inPkg = paths.filter((p) => p.startsWith('venv/lib/site-packages/pkg/'));
+    expect(inPkg.length).toBeGreaterThan(0);
+    expect(inPkg.length).toBeLessThanOrEqual(20);
+    expect(paths).toContain('venv/lib/site-packages/pkg');
+    expect(paths).toContain('reports/today.md');
+  });
+
+  it('does not log each changed workspace path', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const tree = await startTreeWatcher();
+      log.mockClear();
+
+      tree.callback('rename', 'notes/plan.md');
+      tree.callback('rename', 'notes/other.md');
+      vi.advanceTimersByTime(500);
+
+      expect(broadcast).toHaveBeenCalledTimes(2);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('sends nothing after the watcher is stopped', async () => {
     const mod = await loadWatcherModule();
     runtime.workspaceWatchRecursive = true;

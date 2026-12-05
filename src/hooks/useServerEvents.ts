@@ -41,8 +41,6 @@ interface UseServerEventsReturn {
   connected: boolean;
   /** Number of reconnection attempts */
   reconnectAttempts: number;
-  /** Last received event (for debugging) */
-  lastEvent: ServerEvent | null;
 }
 
 /**
@@ -73,7 +71,6 @@ export function useServerEvents(
 
   const [connected, setConnected] = useState(false);
   const [reconnectAttempts, setReconnectAttempts] = useState(0);
-  const [lastEvent, setLastEvent] = useState<ServerEvent | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
@@ -111,9 +108,9 @@ export function useServerEvents(
           onReconnectRef.current?.();
         }
 
-        // Skip ping events for the callback (but update connection state)
+        // Skip ping events for the callback. Events are not kept in state: the component holding the stream
+        // (App) would render again for every file change of every agent.
         if (data.event !== 'ping') {
-          setLastEvent(data);
           onEventRef.current(data);
         }
       } catch {
@@ -182,5 +179,5 @@ export function useServerEvents(
     };
   }, [connect, enabled]);
 
-  return { connected, reconnectAttempts, lastEvent };
+  return { connected, reconnectAttempts };
 }

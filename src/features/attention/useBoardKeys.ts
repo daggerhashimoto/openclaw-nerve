@@ -89,10 +89,10 @@ export function useBoardKeys({
         h.usedKeyboard();
       };
 
-      if (gAt.current && Date.now() - gAt.current < G_WINDOW_MS && (key === 'n' || key === 't')) {
+      if (gAt.current && Date.now() - gAt.current < G_WINDOW_MS && (key === 'n' || key === 's' || key === 't')) {
         gAt.current = 0;
         handled();
-        h.switchTo(key === 'n' ? 'now' : 'today');
+        h.switchTo(key === 'n' ? 'now' : key === 's' ? 'slots' : 'today');
         return;
       }
       gAt.current = 0;

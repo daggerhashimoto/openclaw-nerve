@@ -102,6 +102,8 @@ export interface TodayParts {
   working: ReactNode;
   earlier: ReactNode;
   done: ReactNode;
+  doneCount?: number;
+  earlierCount?: number;
   /** What Done today lists, so Since you looked does not list it again. */
   doneTaskIds: ReadonlySet<string>;
   doneCronIds: ReadonlySet<string>;
@@ -600,7 +602,22 @@ export function TodayView({
     const doneTaskIds = new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : [])));
     const doneCronIds = new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : [])));
     const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
-    return <>{render({ paragraph, noParagraph, paragraphLoading, working: workingSection, earlier: earlierSection, done: doneSection, doneTaskIds, doneCronIds })}</>;
+    return (
+      <>
+        {render({
+          paragraph,
+          noParagraph,
+          paragraphLoading,
+          working: workingSection,
+          earlier: earlierSection,
+          done: doneSection,
+          doneCount,
+          earlierCount,
+          doneTaskIds,
+          doneCronIds,
+        })}
+      </>
+    );
   }
 
   return (

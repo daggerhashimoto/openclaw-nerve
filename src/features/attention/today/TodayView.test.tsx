@@ -287,50 +287,52 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Now | Today switch (phones)', () => {
-  it('opens on Now, remembers Today across mounts, and goes back', () => {
+describe('Needs you | Slots | Today switch (phones)', () => {
+  it('opens on Needs you, remembers Today and Slots across mounts, and goes back', () => {
     setSources({ tasks: [task({ status: 'review' })] });
     const first = renderView({ compact: true });
-    expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('heading', { level: 2, name: 'Waiting on you' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Needs you\b/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('heading', { level: 2, name: 'Needs you' })).toBeInTheDocument();
 
     openToday();
     expect(localStorage.getItem(SEGMENT_KEY)).toBe('today');
     expect(screen.getByRole('heading', { level: 1, name: 'Today, Sat 28 Nov' })).toBeInTheDocument();
-    // Whether Now stays mounted behind Today is the view's business; the tabs say which shows.
-    expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: /^Needs you\b/ })).toHaveAttribute('aria-pressed', 'false');
     first.unmount();
 
     renderView({ compact: true });
     expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Now' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Needs you\b/ }));
     expect(localStorage.getItem(SEGMENT_KEY)).toBe('now');
-    expect(screen.getByRole('heading', { level: 2, name: 'Waiting on you' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Needs you' })).toBeInTheDocument();
   });
 
   it('follows a request from outside the view, as the palette sends', () => {
-    setSources();
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task()] });
     renderView({ compact: true });
     act(() => setAttentionSegment('today'));
-    expect(screen.getByRole('heading', { level: 2, name: /^Chats today/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
   });
 
-  it('falls back to Now when storage cannot be read', () => {
+  it('falls back to Needs you when storage cannot be read', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     try {
       setSources();
       renderView({ compact: true });
-      expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: /^Needs you\b/ })).toHaveAttribute('aria-pressed', 'true');
     } finally {
       getItem.mockRestore();
     }
   });
 
-  it('is a 44px target on phones', () => {
+  it('gives every phone segment chip a 44px target', () => {
     setSources();
     renderView({ compact: true });
-    for (const name of ['Now', 'Today']) expect(screen.getByRole('button', { name }).className).toContain('min-h-[2.933rem]!');
+    for (const pattern of [/^Needs you\b/, /^Slots\b/, /^Today$/]) {
+      expect(screen.getByRole('button', { name: pattern }).className).toContain('min-h-[2.933rem]!');
+    }
   });
 });
 

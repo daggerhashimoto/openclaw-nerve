@@ -6,7 +6,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 
-export type AttentionSegment = 'now' | 'today';
+export type AttentionSegment = 'now' | 'slots' | 'today';
 
 const SEGMENT_KEY = 'nerve:attention:segment';
 const listeners = new Set<() => void>();
@@ -16,7 +16,7 @@ let fallback: AttentionSegment = 'now';
 export function readAttentionSegment(): AttentionSegment {
   try {
     const raw = localStorage.getItem(SEGMENT_KEY);
-    if (raw === 'today' || raw === 'now') return raw;
+    if (raw === 'today' || raw === 'slots' || raw === 'now') return raw;
     return 'now';
   } catch {
     return fallback;

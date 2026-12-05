@@ -11,7 +11,6 @@ import { AttentionView } from './AttentionView';
 import { UNDO_WINDOW_MS } from './deferredActions';
 import { useBoardFleet } from './boardFleet';
 import { fleetWords, type FleetCounts } from '@/lib/paneState';
-import type { AgentActivity } from './facade/buildFacade';
 import { startOfWorkingDay } from './today/buildDay';
 
 // Midday in most zones, so the 04:00 working day never splits the fixtures.
@@ -53,11 +52,9 @@ function boardSummaryCall(): SummariesArgs {
 vi.mock('./useAttentionSummaries', () => ({
   useAttentionSummaries: (args: SummariesArgs) => summariesMock(args),
 }));
-const activityMock = vi.fn<() => AgentActivity[] | null>(() => null);
 // The Later list has its own tests (AttentionView.later.test.tsx); here nothing is parked.
 const NO_LATER = { entries: new Map(), status: { state: 'live' as const }, put: vi.fn(), bringBack: vi.fn(), reload: vi.fn() };
 vi.mock('./useLater', () => ({ useLater: () => NO_LATER }));
-vi.mock('./facade/useAgentActivity', () => ({ useAgentActivity: () => activityMock() }));
 vi.mock('./today/useDaySummary', () => ({ useDaySummary: () => undefined }));
 vi.mock('./useAttentionSources', () => ({
   useAttentionSources: () => sourcesMock(),
@@ -170,12 +167,11 @@ function hasText(text: string | RegExp) {
   );
 }
 
-/** The decisions in board order: the Start here plate, then the rows under it. */
+/** The items in Needs you in DOM order: Start here plate and rows. */
 function decideTitles(): string[] {
-  const section = screen.getByRole('region', { name: 'Waiting on you' });
-  const plate = within(section).queryByRole('heading', { level: 3 });
-  const rows = within(section).queryAllByTestId('attention-row-title').map((title) => title.textContent ?? '');
-  return [...(plate ? [plate.textContent ?? ''] : []), ...rows];
+  const section = screen.getByRole('region', { name: 'Needs you' });
+  return [...section.querySelectorAll<HTMLElement>('h3, [data-testid="attention-row-title"]')]
+    .map((el) => el.textContent ?? '');
 }
 
 /** The whole row (toggle, actions, open detail) whose title is `title`. */
@@ -264,7 +260,7 @@ afterEach(() => {
 });
 
 describe('AttentionView', () => {
-  it('at the desk is one board: counts, the facade, then Failing, Waiting on you, Earlier today, and Done and Since you looked in the rail', () => {
+  it('at the desk is the Switchboard: counts, Needs you and completed trail on the left, Working slots on the right', () => {
     sessionMock.mockReturnValue({
       sessions: FLEET,
       sessionsLoading: false,
@@ -277,17 +273,23 @@ describe('AttentionView', () => {
     });
     renderView();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working slot');
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
-    expect(headings.map((heading) => heading?.replace(/\d+$/, ''))).toEqual(['Failing', 'Waiting on you', 'Earlier today', 'Done today', 'Since you looked']);
-    // No Now | Today tabs and no bare clock at the desk: Refresh and the keys share the heading row.
+    expect(headings.map((heading) => heading?.replace(/\d+$/, ''))).toEqual([
+      'Needs you',
+      'Done today',
+      'Earlier today',
+      'Since you looked',
+      'Working slots',
+    ]);
+    // No phone segment tabs and no bare clock at the desk: Refresh and shortcuts share the heading row.
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(screen.queryByTitle(`Checked ${formatClock(NOW)}`)).toBeNull();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
-    // The facade sits between the heading and the sections, one row per agent.
-    const facade = screen.getByRole('region', { name: 'Agents today' });
-    expect(facade.compareDocumentPosition(screen.getByRole('region', { name: 'Failing' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(facade).getAllByTestId('agent-line')).toHaveLength(3);
+    // Working slots shows the active slot and collapses idle agents into one quiet footer.
+    const slots = screen.getByRole('region', { name: 'Working slots' });
+    expect(within(slots).getAllByTestId('working-slot')).toHaveLength(1);
+    expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('2 idle:');
     // The Ask box docks after the board.
     const ask = screen.getByRole('region', { name: 'Ask the agent' });
     const since = screen.getByRole('region', { name: 'Since you looked' });
@@ -297,7 +299,7 @@ describe('AttentionView', () => {
     expect(screen.queryByText(/session failures show from when this page opened/i)).toBeNull();
     expect(screen.queryByText('Then')).toBeNull();
     expect(screen.queryByText(/^Ranked/)).toBeNull();
-    expect(screen.getByTestId('attention-decide-count')).toHaveAttribute('title', expect.stringMatching(/^Ranked: /));
+    expect(screen.getByTestId('attention-needs-you-count')).toHaveAttribute('title', expect.stringMatching(/^Ranked: /));
   });
 
   it('says where things come from only when a source is not live', () => {
@@ -313,7 +315,7 @@ describe('AttentionView', () => {
     expect(within(screen.getByRole('region', { name: 'Start here' })).getByText(/stale/)).toBeInTheDocument();
   });
 
-  it('names a running subagent in words, under its agent in the Agents strip', () => {
+  it('names a running subagent in words, under its agent in Working slots', () => {
     sessionMock.mockReturnValue({
       sessions: [
         { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - HOUR },
@@ -326,14 +328,14 @@ describe('AttentionView', () => {
     setSources();
     renderView();
 
-    const [line] = screen.getAllByTestId('agent-line');
-    expect(line).toHaveTextContent('Linus');
-    expect(line).toHaveTextContent('Research worker');
+    const group = screen.getByTestId('slot-agent-group');
+    expect(group).toHaveTextContent('Linus');
+    expect(within(group).getByTestId('working-slot')).toHaveTextContent('Research worker');
     expect(screen.queryByText(/pick something you like/)).not.toBeInTheDocument();
     expect(screen.queryByText(/agent:linus/)).toBeNull();
   });
 
-  it('a run that ended failed is one Failing row, counted in the heading, that opens its chat as its main action', () => {
+  it('a run that ended failed is one row in Needs you, counted in the heading, that opens its chat as its main action', () => {
     sessionMock.mockReturnValue({
       sessions: [
         { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - HOUR },
@@ -356,8 +358,8 @@ describe('AttentionView', () => {
     const { onOpen } = renderView();
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing');
-    const failing = screen.getByRole('region', { name: 'Failing' });
-    const row = within(failing).getByTestId('attention-item');
+    const needsYou = screen.getByRole('region', { name: 'Needs you' });
+    const row = within(needsYou).getByTestId('attention-item');
     expect(row).toHaveTextContent('Wire web push');
     expect(row).toHaveTextContent('Rate limited by the provider');
     expect(screen.getAllByText('Wire web push')).toHaveLength(1);
@@ -383,11 +385,11 @@ describe('AttentionView', () => {
     setSources();
     renderView();
 
-    expect(screen.getAllByTestId('agent-line')[0]).toHaveTextContent('linus');
+    expect(screen.getByTestId('slot-agent-group')).toHaveTextContent('linus');
     expect(screen.queryByText(/pick something you like/)).not.toBeInTheDocument();
   });
 
-  it('lists every agent with what it is doing, working first, and opens its main chat', () => {
+  it('groups active slots by agent with idle agents collapsed below, and opens an agent main chat', () => {
     sessionMock.mockReturnValue({
       sessions: [
         ...FLEET,
@@ -401,34 +403,28 @@ describe('AttentionView', () => {
     setSources({ tasks: [runningTask({ run: { sessionKey: 'agent:forge:subagent:x1', startedAt: NOW - 32 * MINUTE, status: 'running' } })] });
     const { onOpen } = renderView();
 
-    const lines = screen.getAllByTestId('agent-line');
-    expect(lines.map((line) => line.getAttribute('data-state'))).toEqual(['working', 'working', 'idle']);
-    expect(lines[0]).toHaveTextContent('Forge');
-    expect(lines[0]).toHaveTextContent('Index the archive');
-    expect(lines[0]).toHaveTextContent('32m');
-    expect(lines[1]).toHaveTextContent('Kim');
-    expect(lines[1]).toHaveTextContent('replying on Telegram');
-    expect(lines[2]).toHaveTextContent('Tuna');
-    expect(lines[2]).toHaveTextContent('idle');
-    for (const line of lines) expect(line.textContent).not.toMatch(/agent:|kb-/);
+    const groups = screen.getAllByTestId('slot-agent-group');
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toHaveTextContent('Forge');
+    expect(groups[0]).toHaveTextContent('Index the archive');
+    expect(groups[0]).toHaveTextContent('32m');
+    expect(groups[1]).toHaveTextContent('Kim');
+    expect(groups[1]).toHaveTextContent('Replying on Telegram');
+    const idleRoster = screen.getByTestId('slot-idle-roster');
+    expect(idleRoster).toHaveTextContent('1 idle:');
+    expect(idleRoster).toHaveTextContent('Tuna');
+    for (const group of groups) expect(group.textContent).not.toMatch(/agent:|kb-/);
     // Names are set in the names face, in the agent's hue.
-    const name = lines[0].querySelector('.facade-name')!;
-    expect(name).toHaveTextContent('Forge');
+    const name = within(groups[0]).getByText('Forge');
     expect(name.className).toContain('font-display');
     expect(name.className).toContain('name-hued');
-    // The words sit a work column away from the name, so at the desk they lead with it again.
-    expect(lines.map((line) => line.querySelector('.facade-end')?.textContent)).toEqual([
-      expect.stringMatching(/^Forge · Index the archive/),
-      expect.stringMatching(/^Kim · replying on Telegram/),
-      'Tuna · idle',
-    ]);
-    expect(within(lines[1]).getByTestId('agent-line-name').className).toContain('name-hued');
+    expect(within(groups[1]).getByText('Kim').className).toContain('name-hued');
 
-    fireEvent.click(within(lines[1]).getByRole('button', { name: "Open Kim's chat" }));
+    fireEvent.click(within(groups[1]).getByRole('button', { name: "Open Kim's chat" }));
     expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:kim:main' });
   });
 
-  it('counts an agent working from the session list run fields, as the top bar does', () => {
+  it('counts working slots from the session list run fields, as the top bar does', () => {
     sessionMock.mockReturnValue({
       sessions: [
         { key: 'agent:kim:main', identityName: 'Kim', label: 'Shaun (@shaunfi) id:42', lastChannel: 'telegram', status: 'running', hasActiveRun: true, startedAt: NOW - MINUTE },
@@ -442,19 +438,18 @@ describe('AttentionView', () => {
     setSources();
     renderView();
 
-    const lines = screen.getAllByTestId('agent-line');
-    expect(lines.map((line) => line.getAttribute('data-state'))).toEqual(['working', 'working', 'idle']);
-    const kim = lines.find((line) => line.textContent?.startsWith('Kim'))!;
-    expect(kim).toHaveAttribute('data-state', 'working');
-    expect(kim).toHaveTextContent('replying on Telegram');
+    const groups = screen.getAllByTestId('slot-agent-group');
+    expect(groups).toHaveLength(2);
+    const kim = groups.find((group) => group.textContent?.includes('Kim'))!;
+    expect(kim).toHaveTextContent('Replying on Telegram');
     expect(kim).toHaveTextContent('1m');
     expect(kim.textContent).not.toContain('Shaun');
-    expect(lines.find((line) => line.textContent?.startsWith('Linus'))).toHaveTextContent('in main chat');
-    expect(lines[2]).toHaveTextContent('Tuna');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 working');
+    expect(groups.find((group) => group.textContent?.includes('Linus'))).toHaveTextContent('Main chat');
+    expect(screen.getByTestId('slot-idle-roster')).toHaveTextContent('Tuna');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 working slots');
   });
 
-  it("a working agent's current hour is its live pane, and its line names the tool it is on", () => {
+  it('a working slot renders its live MorphPane and names the tool it is on once', () => {
     sessionMock.mockReturnValue({
       sessions: [
         { key: 'agent:kim:main', identityName: 'Kim', totalTokens: 5_000 },
@@ -463,7 +458,7 @@ describe('AttentionView', () => {
       ],
       sessionsLoading: false,
       agentStatus: {
-        // The gateway's description repeats the tool's name; the line says it once.
+        // The gateway's description repeats the tool's name; the slot says it once.
         'agent:kim:main': { status: 'THINKING', toolName: 'exec', toolDescription: 'exec: gh pr list', toolSeq: 2, since: NOW - MINUTE },
       },
       busyState: {},
@@ -471,23 +466,19 @@ describe('AttentionView', () => {
     setSources();
     renderView();
 
-    const lines = screen.getAllByTestId('agent-line');
-    const kim = lines.find((line) => line.textContent?.startsWith('Kim'))!;
-    const kimNow = kim.querySelector('.facade-cell[data-state="live"]')!;
-    expect(kimNow.querySelector('.pane-morph')).toHaveAttribute('data-activity', 'tool');
-    expect(kimNow.getAttribute('aria-label')).toMatch(/working now, .*exec/i);
-    expect(within(kim).getByText('exec')).toBeInTheDocument();
-    expect(kim).toHaveTextContent('gh pr list');
-    expect(kim.textContent).not.toContain('exec: gh pr list');
+    const groups = screen.getAllByTestId('slot-agent-group');
+    const kimSlot = within(groups.find((group) => group.textContent?.includes('Kim'))!).getByTestId('working-slot');
+    expect(kimSlot.querySelector('.pane-morph')).toHaveAttribute('data-activity', 'tool');
+    expect(within(kimSlot).getByText('exec')).toBeInTheDocument();
+    expect(kimSlot).toHaveTextContent('gh pr list');
+    expect(kimSlot.textContent).not.toContain('exec: gh pr list');
 
-    const linus = lines.find((line) => line.textContent?.startsWith('Linus'))!;
-    const linusNow = linus.querySelector('.facade-cell[data-state="live"]')!;
-    expect(linusNow.querySelector('.pane-morph')).toBeNull();
-    expect(linusNow.querySelector('.pane[data-state="live"]')).not.toBeNull();
-    expect(linus.querySelector('.facade-tool')).toBeNull();
+    const linusSlot = within(groups.find((group) => group.textContent?.includes('Linus'))!).getByTestId('working-slot');
+    expect(linusSlot.querySelector('.pane-morph')).toBeNull();
+    expect(linusSlot.querySelector('.pane[data-state="live"]')).not.toBeNull();
   });
 
-  it("the pill in a writing agent's current hour stretches with the text it streams, which the session total does not report yet", () => {
+  it('the pill in a writing slot stretches with the text it streams, which the session total does not report yet', () => {
     const context = (streamedTokens: Record<string, number>) => ({
       sessions: [{ key: 'agent:kim:main', identityName: 'Kim', totalTokens: 5_000 }],
       sessionsLoading: false,
@@ -498,7 +489,7 @@ describe('AttentionView', () => {
     sessionMock.mockReturnValue(context({}));
     setSources();
     const view = renderView();
-    const pill = () => screen.getByTestId('agent-line').querySelector<HTMLElement>('.facade-cell[data-state="live"] .pane-morph')!;
+    const pill = () => screen.getByTestId('working-slot').querySelector<HTMLElement>('.pane-morph')!;
     expect(pill()).toHaveAttribute('data-activity', 'streaming');
     expect(pill().style.getPropertyValue('--pane-rate')).toBe('');
 
@@ -520,8 +511,8 @@ describe('AttentionView', () => {
     } as never);
     setSources();
     renderView();
-    expect(screen.getAllByTestId('agent-line')[0]).toHaveTextContent('replying on Telegram');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
+    expect(screen.getByTestId('working-slot')).toHaveTextContent('Replying on Telegram');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working slot');
   });
 
   it('a review with no assignee is named after the agent whose session ran it', () => {
@@ -564,7 +555,7 @@ describe('AttentionView', () => {
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
   });
 
-  it('a quiet task run is marked on its agent and can be stopped with a confirm', async () => {
+  it('a quiet task run is marked on its agent slot and can be stopped with a confirm', async () => {
     fakeTimers();
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
@@ -574,19 +565,20 @@ describe('AttentionView', () => {
     });
     const { onOpen } = renderView();
 
-    const line = screen.getAllByTestId('agent-line')[0];
-    expect(line).toHaveAttribute('data-state', 'quiet');
-    expect(line).toHaveTextContent('quiet 5h');
+    const group = screen.getByTestId('slot-agent-group');
+    const slot = within(group).getByTestId('working-slot');
+    expect(slot).toHaveAttribute('data-slot-state', 'quiet');
+    expect(slot).toHaveTextContent('quiet 5h');
     // Gone quiet is not a failure.
-    expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName(/failing/);
 
     // The board reads the seen list on its own; only the abort is the Stop.
     const urls = () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
-    fireEvent.click(within(line).getByRole('button', { name: 'Stop' }));
+    fireEvent.click(within(group).getByRole('button', { name: 'Stop' }));
     expect(urls()).not.toContain('/api/kanban/tasks/r1/abort');
-    fireEvent.click(within(line).getByRole('button', { name: 'Confirm' }));
-    // The line says what will happen and offers Undo until the window closes.
-    expect(within(line).getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
+    fireEvent.click(within(group).getByRole('button', { name: 'Confirm' }));
+    // The slot says what will happen and offers Undo until the window closes.
+    expect(within(group).getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
     expect(urls()).not.toContain('/api/kanban/tasks/r1/abort');
     await pass();
     expect(value.refresh).toHaveBeenCalledTimes(1);
@@ -769,9 +761,9 @@ describe('AttentionView', () => {
     const { unmount } = renderView({ compact: true });
 
     // Before the history answers, the job's own last status says failing.
-    expect(within(screen.getByRole('region', { name: 'Failing' })).getByText('Nightly backup')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Nightly backup')).toBeInTheDocument();
 
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull());
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Nightly backup')).toBeNull());
     const since = screen.getByRole('region', { name: 'Since you looked' });
     fireEvent.click(within(since).getByRole('button', { name: /1 finished/ }));
     expect(within(since).getByText('Nightly backup')).toBeInTheDocument();
@@ -782,7 +774,7 @@ describe('AttentionView', () => {
 
     // At the desk the recovery is today's, so Done today holds it and Since you looked does not list it again.
     renderView();
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Nothing needs you' })).not.toBeNull());
     expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Nightly backup')).toBeInTheDocument();
     // With nothing else finished, the desk shows no empty Since you looked beside Done.
     expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
@@ -891,7 +883,7 @@ describe('AttentionView', () => {
     });
     rerenderWith({});
 
-    expect(within(screen.getByRole('region', { name: 'Agents today' })).getByText('Research worker')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Working slots' })).getByText('Research worker')).toBeInTheDocument();
     expect(screen.queryByText('New')).not.toBeInTheDocument();
     expect(screen.queryByText(hasText(/Not connected since/))).not.toBeInTheDocument();
 
@@ -935,12 +927,11 @@ describe('AttentionView', () => {
     setSources({ tasks: [failedTask({ title: 'Fix the flaky retry test' })] });
     renderView({ compact: false });
 
-    expect(screen.getByRole('heading', { name: 'Failing' })).toBeInTheDocument();
+    expect(screen.getByText('Fix the flaky retry test')).toBeInTheDocument();
     expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Mark Fix the flaky retry test seen' }));
 
     expect(screen.getByText(hasText(/Nothing needs you\. Checked/))).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Failing' })).not.toBeInTheDocument();
     const seenLine = screen.getByRole('button', { name: 'Seen (1)' });
     expect(seenLine).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('Fix the flaky retry test')).not.toBeInTheDocument();
@@ -1878,15 +1869,14 @@ describe('agent questions and evidence', () => {
     setSources({ tasks: [task(), shipped] });
     renderView();
 
-    // Waiting on you holds the review and the question, and nothing else lists them.
+    // Needs you holds the review and the question, and nothing else lists them.
     expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
     expect(screen.getAllByText('Should I post the release notes to the channel?')).toHaveLength(1);
-    // Working: the chat with a run at work under it.
-    const working = screen.getByRole('region', { name: 'Working' });
-    expect(within(working).getAllByTestId('today-chat').map((row) => row.textContent)).toEqual([
-      expect.stringContaining('Linus'),
-      expect.stringContaining('Draft the release'),
-    ]);
+    // Working slots holds the active subagent under Linus, without duplicating a Working chats section.
+    const slots = screen.getByRole('region', { name: 'Working slots' });
+    expect(within(slots).getByTestId('slot-agent-group')).toHaveTextContent('Linus');
+    expect(within(slots).getByTestId('working-slot')).toHaveTextContent('Draft the release');
+    expect(screen.queryByRole('region', { name: 'Working' })).toBeNull();
     // Earlier today is folded with its count, and opens in place to the other chats with their gist.
     const earlierToggle = within(screen.getByRole('region', { name: 'Earlier today' })).getByRole('button', { expanded: false });
     fireEvent.click(earlierToggle);
@@ -1901,48 +1891,9 @@ describe('agent questions and evidence', () => {
     expect(screen.getAllByText('Ship the notes')).toHaveLength(1);
     // The plate holds the warm decision, so Send stays an outline.
     expect(screen.getByRole('button', { name: 'Send' })).not.toHaveAttribute('data-warm');
-    expect(screen.getByTestId('attention-facade')).not.toHaveAttribute('data-lights-out');
   });
 
-  it('a facade cell is a labelled button that jumps to that agent\'s rows from that hour and lights them for a moment', () => {
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'requestAnimationFrame'] });
-    vi.setSystemTime(NOW);
-    // The facade's hours count from the working day's start, 04:00.
-    const dayStart = new Date(NOW).setHours(4, 0, 0, 0);
-    const hour = (at: number) => Math.floor((at - dayStart) / HOUR);
-    const earlier = Math.max(0, hour(NOW - 20 * MINUTE) - 2);
-    const worked = Array.from({ length: 24 }, (_, index) => (index === hour(NOW - 20 * MINUTE) || index === earlier ? 3 : 0));
-    activityMock.mockReturnValue([{ agentId: 'kim', hours: worked, coveredFrom: null }]);
-    sessionMock.mockReturnValue({ sessions: [...FLEET, KIM_TELEGRAM], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
-    summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: asked('Should I post the release notes to the channel?') }));
-    setSources();
-    renderView();
-
-    const facade = screen.getByRole('region', { name: 'Agents today' });
-    const clock = `${String(new Date(NOW - 20 * MINUTE).getHours()).padStart(2, '0')}:00`;
-    const cell = within(facade).getByRole('button', { name: `Kim, ${clock}, worked, 1 waiting` });
-    expect(cell).toHaveAttribute('data-state', 'waiting');
-    // Quiet hours are not buttons; one lit cell per row is in the tab order.
-    expect(within(facade).getAllByTestId('facade-cell')).toHaveLength(2);
-    expect(cell).toHaveAttribute('tabindex', '0');
-
-    // The question is the only decision, so it sits on the Start here plate.
-    const start = screen.getByRole('region', { name: 'Start here' });
-    fireEvent.click(cell);
-    expect(start).toHaveClass('facade-hit');
-    act(() => { vi.advanceTimersByTime(2_000); });
-    expect(start).not.toHaveClass('facade-hit');
-
-    // A worked hour with nothing on the board from it shows the agent's rows instead.
-    const early = `${String(new Date(dayStart + earlier * HOUR).getHours()).padStart(2, '0')}:00`;
-    fireEvent.click(within(facade).getByRole('button', { name: `Kim, ${early}, worked` }));
-    act(() => { vi.advanceTimersByTime(20); });
-    expect(start).toHaveClass('facade-hit');
-    expect(screen.getByTestId('attention-announcer')).toHaveTextContent(`Nothing from Kim at ${early} is on the board`);
-    activityMock.mockReturnValue(null);
-  });
-
-  describe('on a phone the jumps look only in the half that is shown', () => {
+  describe('on a phone the segments switch cleanly and jumps look only in the shown pane', () => {
     const scrolled = vi.fn();
     const scrolledTo = () => scrolled.mock.contexts as HTMLElement[];
     const announcement = () => screen.getByTestId('attention-announcer');
@@ -1956,10 +1907,9 @@ describe('agent questions and evidence', () => {
 
     afterEach(() => {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-      activityMock.mockReturnValue(null);
     });
 
-    it('a live cell goes to Today and lights the working chats it stands for', () => {
+    it('switches between Needs you, Slots and Today on a phone with live counts on the tabs', () => {
       const sessions = [
         ...FLEET,
         { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - 30 * MINUTE },
@@ -1967,88 +1917,24 @@ describe('agent questions and evidence', () => {
       ];
       sessionMock.mockReturnValue({ sessions, sessionsLoading: false, agentStatus: {}, busyState: { 'agent:linus:subagent:w': true } } as never);
       summariesMock.mockImplementation(reply({}));
-      setSources();
+      setSources({ tasks: [task()] });
       renderView({ compact: true });
 
-      const cell = within(screen.getByRole('region', { name: 'Agents today' })).getByRole('button', { name: /^Linus, \d\d:00, working now/ });
-      fireEvent.click(cell);
-      act(() => { vi.advanceTimersByTime(20); });
+      const tabs = screen.getByRole('group', { name: 'Attention view' });
+      expect(within(tabs).getByRole('button', { name: 'Needs you 1' })).toHaveAttribute('aria-pressed', 'true');
+      expect(within(tabs).getByRole('button', { name: 'Slots 1' })).toHaveAttribute('aria-pressed', 'false');
 
-      expect(screen.getByTestId('attention-today-pane')).not.toHaveClass('hidden');
+      fireEvent.click(within(tabs).getByRole('button', { name: 'Slots 1' }));
+      expect(screen.getByTestId('attention-slots-pane')).not.toHaveClass('hidden');
       expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
-      const lit = [...document.querySelectorAll<HTMLElement>('.facade-hit')];
-      expect(lit.length).toBeGreaterThan(0);
-      for (const el of lit) {
-        expect(screen.getByTestId('attention-today-pane')).toContainElement(el);
-        expect(el.dataset.agent).toBe('linus');
-        expect(el.dataset.lane).toBe('working');
-      }
-      expect(scrolledTo()[0]).toBe(lit[0]);
-      expect(announcement()).toHaveTextContent(/^\d rows? from Linus at \d\d:00\.$/);
+      expect(within(screen.getByTestId('attention-slots-pane')).getByText('Draft the release')).toBeInTheDocument();
+
+      fireEvent.click(within(tabs).getByRole('button', { name: 'Today' }));
+      expect(screen.getByTestId('attention-today-pane')).not.toHaveClass('hidden');
+      expect(screen.getByTestId('attention-slots-pane')).toHaveClass('hidden');
     });
 
-    it('a live cell opens Chats today when the operator closed it, so the working chats are there to light', () => {
-      localStorage.setItem('nerve:attention:today:sections', JSON.stringify({ phone: { chats: false } }));
-      const sessions = [
-        ...FLEET,
-        { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - 30 * MINUTE },
-        { key: 'agent:linus:subagent:w', label: 'Draft the release', spawnedBy: 'agent:linus:main', updatedAt: NOW - MINUTE },
-      ];
-      sessionMock.mockReturnValue({ sessions, sessionsLoading: false, agentStatus: {}, busyState: { 'agent:linus:subagent:w': true } } as never);
-      summariesMock.mockImplementation(reply({}));
-      setSources();
-      renderView({ compact: true });
-
-      const cell = within(screen.getByRole('region', { name: 'Agents today' })).getByRole('button', { name: /^Linus, \d\d:00, working now/ });
-      fireEvent.click(cell);
-      // Once for Today to show and find no rows, and again after Chats today has opened.
-      act(() => { vi.advanceTimersByTime(20); });
-      act(() => { vi.advanceTimersByTime(20); });
-
-      const today = screen.getByTestId('attention-today-pane');
-      expect(today).not.toHaveClass('hidden');
-      expect(within(today).getByRole('button', { name: /Chats today/ })).toHaveAttribute('aria-expanded', 'true');
-      const lit = [...document.querySelectorAll<HTMLElement>('.facade-hit')];
-      expect(lit.length).toBeGreaterThan(0);
-      for (const el of lit) {
-        expect(today).toContainElement(el);
-        expect(el.dataset.lane).toBe('working');
-      }
-      expect(screen.getByTestId('attention-announcer')).toHaveTextContent(/^\d rows? from Linus at \d\d:00\.$/);
-    });
-
-    it('a cell lights and scrolls to the row on Now, not the same agent\'s row in the hidden Today', () => {
-      // Forge has a review waiting on Now and a task finished in the same hour, listed on Today.
-      const sent = NOW - 90 * MINUTE;
-      const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: sent + MINUTE, resultAt: sent + MINUTE, run: undefined });
-      const dayStart = startOfWorkingDay(NOW);
-      const hour = Math.floor((sent - dayStart) / HOUR);
-      activityMock.mockReturnValue([{ agentId: 'forge', hours: Array.from({ length: 24 }, (_, index) => (index === hour ? 2 : 0)), coveredFrom: null }]);
-      sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
-      summariesMock.mockImplementation(reply({}));
-      setSources({ tasks: [task(), shipped] });
-      renderView({ compact: true });
-
-      // Today has been opened once, so it stays mounted and hidden behind Now.
-      fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-      const today = screen.getByTestId('attention-today-pane');
-      fireEvent.click(within(today).getByRole('button', { name: /Done today/ }));
-      expect(today.querySelector('[data-agent="forge"]')).not.toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Now' }));
-      expect(today).toHaveClass('hidden');
-
-      const clock = `${String(new Date(sent).getHours()).padStart(2, '0')}:00`;
-      fireEvent.click(within(screen.getByRole('region', { name: 'Agents today' })).getByRole('button', { name: `Forge, ${clock}, worked, 1 waiting` }));
-      act(() => { vi.advanceTimersByTime(20); });
-
-      const start = screen.getByRole('region', { name: 'Start here' });
-      expect(start).toHaveClass('facade-hit');
-      expect(today.querySelector('.facade-hit')).toBeNull();
-      expect(scrolledTo()).toEqual([start]);
-      expect(announcement()).toHaveTextContent(`1 row from Forge at ${clock}.`);
-    });
-
-    it('a tasks clause goes to Today and lights the task\'s row in Done, which the count was of', () => {
+    it('a tasks clause goes to Done and lights the task row, which the count was of', () => {
       localStorage.setItem('nerve:attention:lastLook', String(NOW - 90 * MINUTE));
       const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: NOW - 30 * MINUTE, resultAt: NOW - 30 * MINUTE, run: undefined });
       setSources({ tasks: [shipped] });
@@ -2061,12 +1947,12 @@ describe('agent questions and evidence', () => {
       expect(today).not.toHaveClass('hidden');
       expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
       const row = today.querySelector<HTMLElement>('[data-jump="tasks:d9"]');
-      expect(row).toHaveClass('facade-hit');
+      expect(row).toHaveClass('attention-hit');
       expect(scrolledTo()).toEqual([row]);
       expect(announcement()).toHaveTextContent('1 task done: 1 row.');
     });
 
-    it('a review clause stays on Now, though its row is a task\'s too', () => {
+    it('a review clause stays on Needs you, though its row is a task too', () => {
       localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
       sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
       summariesMock.mockImplementation(reply({}));
@@ -2079,12 +1965,12 @@ describe('agent questions and evidence', () => {
       expect(screen.getByTestId('attention-now-pane')).not.toHaveClass('hidden');
       expect(screen.queryByTestId('attention-today-pane')).toBeNull();
       const start = screen.getByRole('region', { name: 'Start here' });
-      expect(start).toHaveClass('facade-hit');
+      expect(start).toHaveClass('attention-hit');
       expect(scrolledTo()).toEqual([start]);
       expect(announcement()).toHaveTextContent('Forge sent a review: 1 row.');
     });
 
-    it('a recovered clause lights the row in Since you looked on Now, not the one in the hidden Today', async () => {
+    it('a recovered clause lights the row in Since you looked on Needs you, not the one in the hidden Done pane', async () => {
       // The job failed after the last look and ran fine again since.
       localStorage.setItem('nerve:attention:lastLook', String(NOW - 6 * HOUR));
       vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify({
@@ -2093,41 +1979,37 @@ describe('agent questions and evidence', () => {
       }), { status: 200 })));
       setSources({ crons: [cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error', lastError: 'AccessDenied', lastRun: new Date(NOW - 5 * HOUR).toISOString() })] });
       renderView({ compact: true });
-      await waitFor(() => expect(screen.queryByRole('region', { name: 'Failing' })).toBeNull());
+      await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Nightly backup')).toBeNull());
 
-      // Done today on the hidden Today lists the same recovery.
+      // Done today on the hidden Today pane lists the same recovery.
       fireEvent.click(screen.getByRole('button', { name: 'Today' }));
       const today = screen.getByTestId('attention-today-pane');
       fireEvent.click(within(today).getByRole('button', { name: /Done today/ }));
       expect(today.querySelector('[data-jump="crons:c2"]')).not.toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Now' }));
+      fireEvent.click(screen.getByRole('button', { name: /^Needs you/ }));
 
       fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Nightly backup recovered' }));
       act(() => { vi.advanceTimersByTime(20); });
 
       const since = screen.getByRole('region', { name: 'Since you looked' });
       const row = since.querySelector<HTMLElement>('[data-jump="crons:c2"]');
-      expect(row).toHaveClass('facade-hit');
-      expect(today.querySelector('.facade-hit')).toBeNull();
+      expect(row).toHaveClass('attention-hit');
+      expect(today.querySelector('.attention-hit')).toBeNull();
       expect(scrolledTo()).toEqual([row]);
       expect(announcement()).toHaveTextContent('Nightly backup recovered: 1 row.');
       vi.unstubAllGlobals();
     });
   });
 
-  it('goes dark when nothing fails or waits, and Send takes the warm fill back', () => {
+  it('reports all working slots idle when nothing fails or waits, and Send takes the warm fill back', () => {
     sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     summariesMock.mockImplementation(reply({}));
     setSources();
     renderView();
     expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
-    expect(screen.getByTestId('attention-facade')).toHaveAttribute('data-lights-out', 'true');
-    expect(screen.getByTestId('attention-facade').querySelector('.pane[data-state="operator"], .pane[data-state="error"]')).toBeNull();
-    // Before the hours have been read every cell says No data, drawn apart from a quiet hour.
-    const facade = screen.getByTestId('attention-facade');
-    expect(within(facade).getAllByRole('img', { name: /, No data$/ }).length).toBeGreaterThan(0);
-    expect(facade.querySelector('.facade-nodata')).not.toBeNull();
-    expect(facade.querySelector('.facade-tick')).toBeNull();
+    const slots = screen.getByRole('region', { name: 'Working slots' });
+    expect(within(slots).getByText('All working slots are idle.')).toBeInTheDocument();
+    expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('3 idle:');
     const send = screen.getByRole('button', { name: 'Send' });
     expect(send).toHaveAttribute('data-warm', 'true');
     expect(send.className).toContain('bg-primary');
@@ -2254,7 +2136,6 @@ describe('agent questions and evidence', () => {
         expect(clear).toContainElement(row);
         expect(within(within(row).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
         expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-        expect(screen.getByTestId('attention-facade')).toHaveAttribute('data-lights-out', 'true');
         expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');
         expect(screen.getAllByRole('button').filter((button) => button.className.includes('bg-primary'))).toEqual([screen.getByRole('button', { name: 'Send' })]);
 
@@ -2333,8 +2214,8 @@ describe('agent questions and evidence', () => {
       expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
       // The review keeps the plate, the one warm control.
       expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('Fix the flaky retry test');
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
-      expect(screen.getByTestId('attention-decide-count')).toHaveTextContent('1');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working slot');
+      expect(screen.getByTestId('attention-needs-you-count')).toHaveTextContent('1');
 
       // The answer asks again: the new question waits, in sight with the reply under it.
       emit({ sessionKey: KIM_TELEGRAM.key, runId: runIds()[0], state: 'final', seq: 1, message: NEXT });
@@ -2386,7 +2267,7 @@ describe('agent questions and evidence', () => {
     }));
     setSources();
     renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working slot');
     expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
   });
 
@@ -2397,7 +2278,7 @@ describe('agent questions and evidence', () => {
     const { unmount } = renderView();
     expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName('Nothing needs you');
     expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
-    expect(within(screen.getByRole('region', { name: 'Waiting on you' })).getByText('Loading chats.')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Loading chats.')).toBeInTheDocument();
     unmount();
 
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'error' } }));
@@ -2429,7 +2310,7 @@ describe('agent questions and evidence', () => {
     renderView();
 
     expect(boardSummaryCall().sessionKeys).toContain(lastNight.key);
-    expect(within(screen.getByRole('region', { name: 'Waiting on you' })).getByText('Merge it or wait for CI?')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Merge it or wait for CI?')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName(/1 waiting on you/);
   });
 

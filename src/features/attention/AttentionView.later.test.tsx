@@ -266,7 +266,7 @@ describe('Later', () => {
     expect(itemOf('Second review')).toBeInTheDocument();
   });
 
-  it('a Later set elsewhere holds here: not counted, the facade not warm, and the heading says so', async () => {
+  it('a Later set elsewhere holds here: not counted, Send takes the warm fill back, and the heading says so', async () => {
     parked = [{ key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE }];
     setSessions([FORGE, KIM]);
     settledChats();
@@ -275,9 +275,8 @@ describe('Later', () => {
 
     expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
     expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
-    const facade = screen.getByTestId('attention-facade');
-    expect(facade).toHaveAttribute('data-lights-out', 'true');
-    expect(facade.querySelector('.pane[data-state="operator"]')).toBeNull();
+    const slots = screen.getByTestId('attention-slots');
+    expect(slots.querySelector('.pane[data-state="operator"]')).toBeNull();
     // Send takes the warm fill back.
     expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
@@ -802,17 +801,15 @@ describe('since you looked, as one line', () => {
     expect(screen.getByTestId('attention-day-slot').className).not.toContain('min-h-');
 
     fireEvent.click(within(line).getByRole('button', { name: 'Forge sent 2 reviews' }));
-    expect(plate()).toHaveClass('facade-hit');
-    expect(itemOf('Second review')).toHaveClass('facade-hit');
-    expect(itemOf('Rebuild the index')).not.toHaveClass('facade-hit');
+    expect(plate()).toHaveClass('attention-hit');
+    expect(itemOf('Second review')).toHaveClass('attention-hit');
+    expect(itemOf('Rebuild the index')).not.toHaveClass('attention-hit');
     act(() => { vi.advanceTimersByTime(2_000); });
-    expect(plate()).not.toHaveClass('facade-hit');
+    expect(plate()).not.toHaveClass('attention-hit');
 
     fireEvent.click(within(line).getByRole('button', { name: 'Done' }));
     expect(screen.queryByTestId('attention-since-line')).toBeNull();
     expect(screen.getByTestId('day-paragraph')).toBeInTheDocument();
-    // The paragraph's four lines come back with it.
-    expect(screen.getByTestId('attention-day-slot').className).toContain('min-h-[calc(4*1.625rem+1.25rem)]');
   });
 
   it('counts the tasks agents closed while the operator was away', async () => {
@@ -942,67 +939,40 @@ describe('since you looked, as one line', () => {
 });
 
 describe('the phone first screen', () => {
-  it('leads with the heading, Failing and Waiting on you; the facade follows as Agents, then Since you looked', async () => {
+  it('leads with the heading, Needs you, and Since you looked, while Working slots sits on its own Slots tab', async () => {
     setSessions([FORGE, KIM], { 'agent:forge:main': true });
     setSources({ tasks: [task(), failedTask()] });
     await renderView({ compact: true });
-    const now = screen.getByTestId('attention-now-pane');
-    const sections = within(now).getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
-    expect(sections.slice(0, 4)).toEqual(['Failing', 'Waiting on you', 'Agents', 'Since you looked']);
+    const nowPane = screen.getByTestId('attention-now-pane');
+    const sections = within(nowPane).getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
+    expect(sections).toEqual(['Needs you', 'Since you looked']);
     // The heading wraps between counts, never inside one.
-    // Each count carries its dot in front, hidden from assistive tech and clipped at a line start.
     const counts = [...heading().querySelectorAll('.whitespace-nowrap')].map((node) => node.textContent?.replace(/^·/, ''));
-    expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working']);
+    expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working slot']);
     for (const node of heading().querySelectorAll('.whitespace-nowrap')) {
       expect(node.firstElementChild).toHaveAttribute('aria-hidden', 'true');
     }
-  });
 
-  it('a facade row is one line on a phone: name, the last six hours, and the words only while the agent works', async () => {
+    fireEvent.click(screen.getByRole('button', { name: /^Slots\b/ }));
+    const slotsPane = screen.getByTestId('attention-slots-pane');
+    expect(slotsPane).not.toHaveClass('hidden');
+    expect(within(slotsPane).getAllByTestId('working-slot')).toHaveLength(1);
+    expect(within(slotsPane).getByTestId('slot-idle-roster')).toHaveTextContent('Kim');
+  });
+});
+
+describe('the desk Working slots rack', () => {
+  it('groups active slots by agent on Plate cards and folds idle agents into one quiet footer', async () => {
     setSessions([FORGE, KIM], { 'agent:forge:main': true });
     setSources();
-    await renderView({ compact: true });
-    const rows = screen.getAllByTestId('agent-line');
-    const forge = rows.find((row) => row.textContent?.startsWith('Forge'))!;
-    const kim = rows.find((row) => row.textContent?.startsWith('Kim'))!;
-    expect(forge.querySelectorAll('.facade-cell')).toHaveLength(6);
-    expect(forge.querySelector('.facade-end')).not.toBeNull();
-    expect(kim.querySelector('.facade-end')).toBeNull();
-    expect(kim).not.toHaveTextContent('idle');
-  });
-});
-
-describe('the desk facade', () => {
-  it('lays name, hour cells and words out as one grid per row, the ruler on the same cells', async () => {
-    setSessions([FORGE, KIM]);
-    setSources();
     await renderView();
-    const facade = screen.getByTestId('attention-facade');
-    const ruler = facade.querySelector('.facade-ruler')!;
-    const marks = ruler.querySelectorAll('.facade-label');
-    for (const row of facade.querySelectorAll('.facade-row')) {
-      const parts = [...row.children].map((child) => child.className);
-      expect(parts[0]).toContain('facade-name');
-      expect(parts[1]).toContain('facade-cells');
-      expect(parts[2]).toContain('facade-end');
-      expect(row.querySelectorAll('.facade-cell')).toHaveLength(marks.length);
-    }
-    // The words sit in their own column at the row's end: "idle" too.
-    expect(facade.querySelectorAll('.facade-end')).toHaveLength(2);
-  });
-});
-
-describe('the working day', () => {
-  it('starts at 04:00: at 01:30 the facade still asks for the day before, from 04:00', async () => {
-    vi.setSystemTime(new Date(2026, 10, 28, 1, 30).getTime());
-    setSources();
-    await renderView();
-    expect(activityStarts.at(-1)).toBe(new Date(2026, 10, 27, 4, 0).getTime());
-  });
-
-  it('after 04:00 it asks for today from 04:00', async () => {
-    setSources();
-    await renderView();
-    expect(activityStarts.at(-1)).toBe(new Date(2026, 10, 27, 4, 0).getTime());
+    const rack = screen.getByTestId('attention-slots');
+    expect(within(rack).getByTestId('attention-slots-count')).toHaveTextContent('1 active');
+    const groups = within(rack).getAllByTestId('slot-agent-group');
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveTextContent('Forge');
+    expect(within(groups[0]).getAllByTestId('working-slot')).toHaveLength(1);
+    expect(within(rack).getByTestId('slot-idle-roster')).toHaveTextContent('1 idle:');
+    expect(within(rack).getByTestId('slot-idle-roster')).toHaveTextContent('Kim');
   });
 });

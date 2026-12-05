@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { nameHueStyle } from '@/lib/agentColors';
 import { sanitizeHtml } from '@/lib/sanitize';
@@ -102,6 +103,7 @@ function startSend(config: ReplyConfig | undefined, sessionKey: string | undefin
 
 export interface AskTarget {
   sessionKey: string;
+  agentId?: string;
   /** The agent's display name, when it has one. */
   name?: string;
   hue?: string;
@@ -109,12 +111,16 @@ export interface AskTarget {
 
 /**
  * The board's own input, docked at the bottom like the chat composer: one line at rest that
- * grows while the operator is in it, sending to the main agent's main session. Its reply shows
- * above it, so the input stays where the thumb is.
+ * grows while the operator is in it, sending to the chosen top-level agent's main session (main
+ * by default, or any fleet agent when `targets` has more than one). Its reply shows above it,
+ * so the input stays where the thumb is.
  */
 export function AskBox({
   config,
   target,
+  targets,
+  onSelectTarget,
+  onRouteQuestion,
   loading,
   compact,
   onOpen,
@@ -122,6 +128,10 @@ export function AskBox({
 }: {
   config: ReplyConfig;
   target: AskTarget | null;
+  targets?: readonly AskTarget[];
+  onSelectTarget?: (sessionKey: string) => void;
+  /** Routes typed messages into an open `ask_user` prompt for that session when one is waiting. */
+  onRouteQuestion?: (sessionKey: string, text: string) => boolean;
   /** Sessions have not loaded yet, so there is no target to name. */
   loading: boolean;
   compact: boolean;
@@ -137,9 +147,15 @@ export function AskBox({
   const reply = useInlineReply(config.store, sessionKey, 'board');
   const { draft, setDraft, inputRef, submit, onKeyDown } = useComposer(
     BOX_MAX_PX,
-    (text) => startSend(config, sessionKey, busy, text, 'board'),
+    (text) => {
+      if (sessionKey && text.trim() && onRouteQuestion?.(sessionKey, text.trim())) {
+        return Promise.resolve(true);
+      }
+      return startSend(config, sessionKey, busy, text, 'board');
+    },
   );
   const ready = canSend(config, sessionKey, busy, draft);
+  const showPicker = Boolean(targets && targets.length > 1 && onSelectTarget && target);
 
   const name = target?.name;
   const placeholder = name ? `Ask ${name}...` : 'Ask the agent...';
@@ -171,6 +187,40 @@ export function AskBox({
       >
         <div className="nerve-window flex items-end gap-2 rounded-[3px] py-1 pl-3 pr-1">
           <Pane state="off" size="sm" className="nerve-window-pane mb-3 shrink-0" />
+          {showPicker && (
+            <label
+              className={cn(
+                'relative mb-1 inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-input bg-transparent px-2.5 transition-colors hover:bg-raised focus-within:border-ring focus-within:outline-1 focus-within:outline-ring',
+                compact ? 'min-h-[2.933rem] max-w-[7.5rem]' : 'h-7 max-w-[11rem]',
+              )}
+            >
+              <span className="sr-only">Target agent</span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'truncate font-display text-[0.8rem] font-semibold',
+                  target!.hue ? 'name-hued' : 'text-foreground',
+                )}
+                style={nameHueStyle(target!.hue)}
+              >
+                {target!.name ?? target!.agentId ?? 'Agent'}
+              </span>
+              <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+              <select
+                aria-label="Target agent"
+                data-testid="attention-ask-target"
+                value={target!.sessionKey}
+                onChange={(event) => onSelectTarget!(event.target.value)}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              >
+                {targets!.map((candidate) => (
+                  <option key={candidate.sessionKey} value={candidate.sessionKey}>
+                    {candidate.name ?? candidate.agentId ?? candidate.sessionKey}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <textarea
             ref={inputRef}
             rows={1}
@@ -440,7 +490,7 @@ export function ReplyPanel({
   return (
     <div
       data-testid="inline-reply"
-      className={cn('relative z-10 flex min-w-0 flex-col gap-1.5 border-l-2 border-border pl-3', className)}
+      className={cn('plate relative z-10 flex min-w-0 flex-col gap-1.5 px-3 py-2.5', className)}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.8rem]">
         <Pane state={pane} size="sm" hue={pane === 'off' ? hue : undefined} label={reply.status === 'error' ? 'Failed' : undefined} />

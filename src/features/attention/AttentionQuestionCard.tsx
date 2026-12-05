@@ -1,0 +1,431 @@
+/**
+ * Inline `ask_user` prompt card for the Attention Switchboard.
+ *
+ * Renders a pending QuestionPrompt from QuestionsContext directly inside Needs you:
+ * - Carries the warm Operator plate and the screen's single warm filled button when `warmPrimary`
+ *   is true; renders as a quiet outline-action card when another item holds #1.
+ * - Supports multi-question steppers, single/multi-select options with Recommended badges and
+ *   1–9 keyboard shortcuts, free-text "Other", Skip, Later snoozing, and Open chat.
+ */
+
+import { useCallback, useEffect, useId, useState, type KeyboardEvent } from 'react';
+import { X } from 'lucide-react';
+import { Pane } from '@/components/ui/Pane';
+import {
+  canSubmitPrompt,
+  firstUnansweredIndex,
+  formatRemaining,
+  isQuestionAnswered,
+  optionValue,
+  type QuestionItem,
+  type QuestionPrompt,
+} from '@/features/questions/questionModel';
+import type { QuestionsApi } from '@/features/questions/useQuestions';
+import { nameHueStyle } from '@/lib/agentColors';
+import { timeAgo } from '@/lib/formatting';
+import { cn } from '@/lib/utils';
+import { OUTLINE_BUTTON, PRIMARY_BUTTON, TEXT_BUTTON } from './actionStyles';
+import { WhatHappened } from './AttentionCard';
+import { KeyHint } from './KeyHint';
+import { questionNavKey } from './itemCommands';
+import { LaterMenu, type LaterControl } from './LaterMenu';
+import { useHints, useItemCommands } from './triage';
+import type { OpenTarget } from './types';
+import type { ThreadSummary } from './useAttentionSummaries';
+
+const isMac =
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent || '');
+
+function useRemainingMs(expiresAtMs: number | undefined, nowFn: () => number): number | null {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (expiresAtMs === undefined) return;
+    const iv = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(iv);
+  }, [expiresAtMs]);
+  return expiresAtMs === undefined ? null : Math.max(0, expiresAtMs - nowFn());
+}
+
+export interface AttentionQuestionCardProps {
+  prompt: QuestionPrompt;
+  questionsApi: QuestionsApi;
+  agentName: string;
+  hue?: string;
+  now: number;
+  compact: boolean;
+  /** True when this card sits first in Needs you and owns the screen's one warm filled button. */
+  warmPrimary: boolean;
+  summary?: ThreadSummary;
+  summaryAwaited?: boolean;
+  later?: LaterControl;
+  onOpen: (target: OpenTarget) => void;
+}
+
+export function AttentionQuestionCard({
+  prompt,
+  questionsApi,
+  agentName,
+  hue,
+  now,
+  compact,
+  warmPrimary,
+  summary,
+  summaryAwaited = false,
+  later,
+  onOpen,
+}: AttentionQuestionCardProps) {
+  const idBase = useId();
+  const navKey = questionNavKey(prompt.id);
+  const hints = useHints(navKey) && !compact;
+  const remaining = useRemainingMs(prompt.expiresAtMs, Date.now);
+
+  const { state } = questionsApi;
+  const promptDrafts = state.drafts[prompt.id];
+  const step = Math.min(state.steps[prompt.id] ?? 0, Math.max(0, prompt.questions.length - 1));
+  const question = prompt.questions[step];
+  const draft = question ? promptDrafts?.[question.questionId] : undefined;
+  const submitting = Boolean(state.submitting[prompt.id]);
+  const error = state.errors[prompt.id];
+  const notice = state.notices[prompt.id];
+
+  const isLast = step === prompt.questions.length - 1;
+  const ready = canSubmitPrompt(prompt, promptDrafts);
+  const answeredHere = question ? isQuestionAnswered(question, draft) : false;
+
+  const goNext = useCallback(() => {
+    if (!question || submitting) return;
+    if (!isLast) {
+      if (answeredHere) questionsApi.setStep(prompt.id, step + 1);
+      return;
+    }
+    if (ready) {
+      void questionsApi.submit(prompt.id);
+      return;
+    }
+    const missing = firstUnansweredIndex(prompt, promptDrafts);
+    if (missing >= 0) questionsApi.setStep(prompt.id, missing);
+  }, [question, submitting, isLast, answeredHere, ready, questionsApi, prompt, step, promptDrafts]);
+
+  const choose = useCallback(
+    (q: QuestionItem, value: string) => {
+      if (submitting) return;
+      const wasChosen = promptDrafts?.[q.questionId]?.selected.includes(value);
+      questionsApi.toggleOption(prompt.id, q.questionId, value);
+      if (!q.multiSelect && !wasChosen && step < prompt.questions.length - 1) {
+        questionsApi.setStep(prompt.id, step + 1);
+      }
+    },
+    [submitting, promptDrafts, questionsApi, prompt.id, prompt.questions.length, step],
+  );
+
+  useItemCommands(navKey, (command) => {
+    if (command === 'primary') {
+      goNext();
+      return true;
+    }
+    if (command === 'reject') {
+      void questionsApi.skip(prompt.id);
+      return true;
+    }
+    if (command === 'open' && prompt.sessionKey) {
+      onOpen({ type: 'session', key: prompt.sessionKey });
+      return true;
+    }
+    if (command === 'later' && later) {
+      later.setOpen(true);
+      return true;
+    }
+    return false;
+  });
+
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLElement>) => {
+      if (!question || e.nativeEvent.isComposing) return;
+      const target = e.target as HTMLElement;
+      const inField = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        goNext();
+        return;
+      }
+      if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (/^[1-9]$/u.test(e.key)) {
+        const option = question.options[Number(e.key) - 1];
+        if (option) {
+          e.preventDefault();
+          choose(question, optionValue(option));
+        }
+      }
+    },
+    [question, goNext, choose],
+  );
+
+  if (!question) return null;
+
+  const headingId = `${idBase}-heading`;
+  const otherId = `${idBase}-other`;
+  const multi = Boolean(question.multiSelect);
+  const age = timeAgo(prompt.createdAtMs, now);
+  const ageWords = age === 'now' ? 'just now' : age;
+  const remainingText = remaining !== null ? `${formatRemaining(remaining)} left` : null;
+  const unansweredCount = prompt.questions.filter(
+    (q) => !isQuestionAnswered(q, promptDrafts?.[q.questionId]),
+  ).length;
+  const primaryDisabled = submitting || (!isLast && !answeredHere);
+  const primaryLabel = isLast ? (submitting ? 'Submitting' : 'Submit') : 'Next';
+
+  return (
+    <article
+      data-testid="attention-question-card"
+      data-nav-key={navKey}
+      data-nav-current={hints || undefined}
+      data-agent={prompt.agentId}
+      aria-labelledby={headingId}
+      aria-busy={submitting || undefined}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        'plate flex min-w-0 flex-col gap-2.5 px-4 py-3.5 outline-none',
+        warmPrimary && 'plate-operator',
+        hints && 'outline-1 outline-offset-1 outline-border',
+      )}
+    >
+      {/* Header row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[0.8rem]">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Pane state="operator" label="Waiting on you" />
+          <span
+            className={cn(
+              'font-display text-[0.867rem] font-semibold',
+              hue ? 'name-hued' : 'text-foreground',
+            )}
+            style={nameHueStyle(hue)}
+          >
+            {agentName}
+          </span>
+          <span className="text-muted-foreground">asks you</span>
+          {prompt.questions.length > 1 && (
+            <span className="font-mono tabular text-muted-foreground">
+              {`${step + 1} of ${prompt.questions.length}`}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {remainingText ? (
+            <span className="font-mono tabular text-muted-foreground">{remainingText}</span>
+          ) : (
+            <span className="font-mono tabular text-muted-foreground">{ageWords}</span>
+          )}
+          {later && <LaterMenu control={later} compact={compact} hint={hints} />}
+          {prompt.sessionKey && (
+            <button
+              type="button"
+              onClick={() => onOpen({ type: 'session', key: prompt.sessionKey! })}
+              className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
+            >
+              Open chat
+              <KeyHint show={hints} k="o" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Multi-question step chips */}
+      {prompt.questions.length > 1 && (
+        <nav aria-label="Questions" className="flex flex-wrap items-center gap-1">
+          {prompt.questions.map((q, idx) => {
+            const done = isQuestionAnswered(q, promptDrafts?.[q.questionId]);
+            return (
+              <button
+                key={q.questionId}
+                type="button"
+                data-active={idx === step}
+                aria-current={idx === step ? 'step' : undefined}
+                onClick={() => questionsApi.setStep(prompt.id, idx)}
+                className="shell-chip nerve-question-step"
+              >
+                <Pane state={done ? 'operator' : 'off'} size="sm" />
+                <span className="truncate">{q.header || `Question ${idx + 1}`}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* Question prompt + optional thread gist */}
+      <div className="flex flex-col gap-1">
+        <h3
+          id={headingId}
+          data-nav-head=""
+          tabIndex={-1}
+          className="m-0 text-[1rem] font-semibold leading-snug text-foreground outline-none"
+        >
+          {question.question}
+        </h3>
+        {multi && <p className="m-0 text-[0.8rem] text-muted-foreground">Choose any that apply.</p>}
+        {step === 0 && <WhatHappened summary={summary} awaiting={summaryAwaited} />}
+      </div>
+
+      {/* Options */}
+      {question.options.length > 0 && (
+        <div
+          role={multi ? 'group' : 'radiogroup'}
+          aria-labelledby={headingId}
+          className="plate flex flex-col divide-y divide-border overflow-hidden"
+        >
+          {question.options.map((option, idx) => {
+            const value = optionValue(option);
+            const chosen = Boolean(draft?.selected.includes(value));
+            return (
+              <button
+                key={`${value}-${idx}`}
+                type="button"
+                role={multi ? 'checkbox' : 'radio'}
+                aria-checked={chosen}
+                disabled={submitting}
+                onClick={() => choose(question, value)}
+                className={cn(
+                  'flex w-full cursor-pointer items-start gap-2.5 bg-card/55 px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50',
+                  chosen && 'bg-raised',
+                  compact ? 'min-h-11' : 'min-h-[var(--row-unit)]',
+                )}
+              >
+                <Pane state={chosen ? 'operator' : 'off'} size="sm" className="mt-[0.3rem] shrink-0" />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="text-[0.867rem] font-medium text-foreground">{option.label}</span>
+                    {option.recommended && (
+                      <span className="cockpit-badge" data-tone="primary">
+                        Recommended
+                      </span>
+                    )}
+                  </span>
+                  {option.description && (
+                    <span className="text-[0.8rem] leading-[1.45] text-muted-foreground">
+                      {option.description}
+                    </span>
+                  )}
+                </span>
+                {idx < 9 && !compact && (
+                  <kbd className="cockpit-kbd mt-0.5 shrink-0 [@media(pointer:coarse)]:hidden">
+                    {idx + 1}
+                  </kbd>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Custom / Free-text answer */}
+      <div>
+        <label htmlFor={otherId} className="sr-only">
+          {question.options.length > 0 ? 'Other answer' : 'Your answer'}
+        </label>
+        {question.isSecret ? (
+          <input
+            id={otherId}
+            type="password"
+            autoComplete="off"
+            value={draft?.freeText ?? ''}
+            disabled={submitting}
+            placeholder="Enter secret value…"
+            onChange={(e) => questionsApi.setFreeText(prompt.id, question.questionId, e.target.value)}
+            className="nerve-question-other h-11 w-full rounded-[3px] border border-input bg-background px-2.5 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:h-8 sm:text-[0.867rem]"
+          />
+        ) : (
+          <textarea
+            id={otherId}
+            rows={1}
+            value={draft?.freeText ?? ''}
+            disabled={submitting}
+            placeholder={
+              question.options.length > 0 ? 'Or write your own answer…' : 'Write your answer…'
+            }
+            onChange={(e) => {
+              questionsApi.setFreeText(prompt.id, question.questionId, e.target.value);
+              const el = e.currentTarget;
+              el.style.height = 'auto';
+              el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+            }}
+            className="nerve-question-other block min-h-11 w-full resize-none rounded-[3px] border border-input bg-background px-2.5 py-2 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:min-h-[2.133rem] sm:py-1.5 sm:text-[0.867rem]"
+          />
+        )}
+      </div>
+
+      {notice && (
+        <div className="flex items-start gap-2 text-[0.8rem] text-operator-text" role="status">
+          <span className="min-w-0 flex-1">{notice}</span>
+          <button
+            type="button"
+            className="shell-icon-button -my-1"
+            aria-label="Dismiss note"
+            onClick={() => questionsApi.dismissNotice(prompt.id)}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="flex items-start gap-2 text-[0.8rem] text-destructive" role="alert">
+          <Pane state="error" size="sm" className="mt-[0.25rem] shrink-0" />
+          <span className="min-w-0 flex-1">{error}</span>
+        </div>
+      )}
+
+      {/* Footer actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <div className="flex items-center gap-3">
+          {step > 0 && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => questionsApi.setStep(prompt.id, step - 1)}
+              className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
+            >
+              Back
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => {
+              void questionsApi.skip(prompt.id);
+            }}
+            className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
+          >
+            Skip
+          </button>
+          {!compact && (
+            <span className="text-[0.8rem] text-muted-foreground [@media(pointer:coarse)]:hidden">
+              <kbd className="cockpit-kbd">{isMac ? '⌘' : 'Ctrl'} Enter</kbd>{' '}
+              {isLast ? 'submit' : 'next'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {isLast && unansweredCount > 0 && (
+            <span className="text-[0.8rem] text-muted-foreground">
+              {`${unansweredCount} left`}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={primaryDisabled}
+            onClick={goNext}
+            className={cn(
+              warmPrimary ? PRIMARY_BUTTON : OUTLINE_BUTTON,
+              compact ? 'min-h-[2.933rem] px-4' : 'min-h-8 px-3.5',
+            )}
+          >
+            {primaryLabel}
+            <KeyHint show={hints} k="a" />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}

@@ -153,6 +153,30 @@ describe('QuestionDock', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Your message is in the answer below');
   });
 
+  it('fits the answer box to a message moved in from the composer, not only to typing', () => {
+    // jsdom has no layout: a line of text is 20px tall, plus the box's padding
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLTextAreaElement) { return this.value.split('\n').length * 20 + 16; },
+    });
+    try {
+      const prompt = parseQuestionRecord(lifestyleRecord())!;
+      const first = prompt.questions[0];
+      const dock = (drafts: Record<string, Record<string, { selected: string[]; freeText: string }>>) => (
+        <QuestionDock prompts={[prompt]} drafts={drafts} steps={{}} submitting={{}} errors={{}} notices={{}}
+          onToggleOption={vi.fn()} onFreeText={vi.fn()} onStep={vi.fn()} onSubmit={vi.fn()} onSkip={vi.fn()} now={() => 1_000} />
+      );
+      const { rerender } = render(dock({}));
+
+      // The composer's three lines land in the answer through the store, not through a keystroke here
+      rerender(dock({ [prompt.id]: { [first.questionId]: { selected: [], freeText: 'After dinner\nOn the couch\nWith tea' } } }));
+
+      expect(screen.getByPlaceholderText('Or write your own answer').style.height).toBe('76px');
+    } finally {
+      delete (HTMLTextAreaElement.prototype as { scrollHeight?: number }).scrollHeight;
+    }
+  });
+
   it('renders nothing without a pending prompt', () => {
     const { container } = render(
       <QuestionDock prompts={[]} drafts={{}} steps={{}} submitting={{}} errors={{}} notices={{}}

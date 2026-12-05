@@ -1289,6 +1289,99 @@ describe('useOpenFiles', () => {
     expect(saveAllResult).toEqual({ ok: false, failedPath: 'first.md', conflict: undefined });
   });
 
+  it('keeps the edits and says why on the tab when a save the operator asked for fails for another reason', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    let writeAnswer: () => Promise<Response> = async () => createJsonResponse(
+      { ok: false, error: 'Content too large (max 1MB)' },
+      { ok: false, status: 413 },
+    );
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read') {
+        return createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+      }
+      if (url.pathname === '/api/files/write') return writeAnswer();
+      return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+    await act(async () => {
+      await result.current.openFile('notes.md');
+    });
+    act(() => {
+      result.current.updateContent('notes.md', 'draft');
+    });
+
+    let saveResult!: { ok: boolean; conflict?: boolean };
+    await act(async () => {
+      saveResult = await result.current.saveFile('notes.md', { reportFailure: true });
+    });
+
+    expect(saveResult.ok).toBe(false);
+    expect(result.current.openFiles[0]).toMatchObject({
+      content: 'draft',
+      dirty: true,
+      saveError: 'Content too large (max 1MB)',
+    });
+
+    // The next edit clears it; a save that cannot reach Nerve says so.
+    act(() => {
+      result.current.updateContent('notes.md', 'draft, shorter');
+    });
+    expect(result.current.openFiles[0].saveError).toBeUndefined();
+
+    writeAnswer = async () => { throw new TypeError('Failed to fetch'); };
+    await act(async () => {
+      await result.current.saveFile('notes.md', { reportFailure: true });
+    });
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'draft, shorter', saveError: 'Network error' });
+
+    // Dismiss hides it, and a save that works clears it too.
+    act(() => {
+      result.current.dismissDiskChange('notes.md');
+    });
+    expect(result.current.openFiles[0].saveError).toBeUndefined();
+
+    await act(async () => {
+      await result.current.saveFile('notes.md', { reportFailure: true });
+    });
+    writeAnswer = async () => createJsonResponse({ ok: true, mtime: 5 });
+    await act(async () => {
+      await result.current.saveFile('notes.md', { reportFailure: true });
+    });
+    expect(result.current.openFiles[0]).toMatchObject({ dirty: false });
+    expect(result.current.openFiles[0].saveError).toBeUndefined();
+  });
+
+  it('leaves the tab alone when a save from a dialog fails, since the dialog says so', async () => {
+    const { mock } = createLocalStorageMock();
+    vi.stubGlobal('localStorage', mock);
+
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/files/read') {
+        return createJsonResponse({ ok: true, content: 'original', mtime: 1 });
+      }
+      return createJsonResponse({ ok: false, error: 'Failed to write file' }, { ok: false, status: 500 });
+    });
+
+    const { result } = renderHook(() => useOpenFiles('main'));
+    await act(async () => {
+      await result.current.openFile('notes.md');
+    });
+    act(() => {
+      result.current.updateContent('notes.md', 'draft');
+    });
+    await act(async () => {
+      await result.current.saveFile('notes.md');
+    });
+
+    expect(result.current.openFiles[0]).toMatchObject({ content: 'draft', dirty: true });
+    expect(result.current.openFiles[0].saveError).toBeUndefined();
+  });
+
   it('returns conflict details from save-all when the first save hits a 409', async () => {
     const { mock } = createLocalStorageMock();
     vi.stubGlobal('localStorage', mock);

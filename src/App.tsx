@@ -421,14 +421,15 @@ export default function App({ onLogout }: AppProps) {
     return () => window.removeEventListener('beforeunload', handler);
   }, [hasDirtyFiles]);
 
-  // A save that meets a newer version on disk raises the tab's own notice (see useOpenFiles), so nothing to show here.
+  // A save that meets a newer version on disk, or fails for another reason, raises the tab's own notice (see
+  // useOpenFiles), so nothing to show here.
   const handleSaveFile = useCallback((filePath: string) => {
-    void saveFile(filePath);
+    void saveFile(filePath, { reportFailure: true });
   }, [saveFile]);
 
   // Keep mine on that notice: the tab's edits replace the version on disk.
   const handleOverwriteFile = useCallback((filePath: string) => {
-    void saveFile(filePath, { overwrite: true });
+    void saveFile(filePath, { overwrite: true, reportFailure: true });
   }, [saveFile]);
 
   // Single file.changed handler, feeds both open files and tree refresh.

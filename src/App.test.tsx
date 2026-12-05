@@ -744,11 +744,11 @@ describe('App file workspace scoping', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save shared.md' }));
     await waitFor(() => expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(1));
-    expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md');
+    expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { reportFailure: true });
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep mine shared.md' }));
     await waitFor(() => expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(2));
-    expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { overwrite: true });
+    expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { overwrite: true, reportFailure: true });
     expect(saveFileByAgent.bravo).not.toHaveBeenCalled();
   });
 });

@@ -44,6 +44,17 @@ const MAIN_SESSION_KEY = 'agent:main:main';
  */
 const OPEN_SESSION_STORAGE_KEY = 'nerve:openSession';
 
+/**
+ * The chat to have open after a list: the preferred one while the list has it, else the first
+ * agent's main chat. With no agent's main chat listed (a new gateway lists none until the first
+ * message), the default agent's main chat: a message sent there creates it.
+ */
+function openableSessionKey(sessions: Session[], preferredKey?: string): string {
+  const listed = Boolean(preferredKey) && sessions.some((session) => getSessionKey(session) === preferredKey);
+  if (!listed && getTopLevelAgentSessions(sessions).length === 0) return MAIN_SESSION_KEY;
+  return pickDefaultSessionKey(sessions, preferredKey);
+}
+
 function readStoredOpenSession(): string {
   try {
     return sessionStorage.getItem(OPEN_SESSION_STORAGE_KEY) ?? '';
@@ -709,10 +720,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (startedBy <= refreshId) removedAgentsBefore.delete(agentId);
       }
       // Until a chat is open, the one this tab had open before a reload is preferred, if the list has it.
-      // A new gateway lists no session until the first message: the default agent's main chat is
-      // where that message goes, and sending it there creates the chat.
       const preferredSession = currentSessionRef.current || readStoredOpenSession();
-      const nextCurrentSession = pickDefaultSessionKey(newSessions, preferredSession) || MAIN_SESSION_KEY;
+      const nextCurrentSession = openableSessionKey(newSessions, preferredSession);
 
       // This answer carries the totals an estimate stood in for, so a session that is not writing drops
       // its estimate (after a reconnect too, where no last frame came). One still writing keeps it.
@@ -1122,7 +1131,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUnreadSessionKeys(next);
     }
     if (shouldReplaceCurrent) {
-      setCurrentSession(pickDefaultSessionKey(remaining) || MAIN_SESSION_KEY);
+      setCurrentSession(openableSessionKey(remaining));
     }
   }, [setCurrentSession]);
 

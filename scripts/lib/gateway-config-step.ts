@@ -10,7 +10,6 @@ import { dim, success, warn } from './banner.js';
 import {
   approvePendingNerveDevice,
   detectNeededConfigChanges,
-  REQUIRED_HTTP_TOOLS,
   restartGateway,
   type ConfigChange,
   type GatewayTokenSource,
@@ -25,19 +24,7 @@ function dedupe(values: string[]): string[] {
   return [...new Set(values.map(value => value.trim()).filter(Boolean))];
 }
 
-/** "a", "a and b", "a, b, and c" */
-function joinWithAnd(items: string[]): string {
-  if (items.length <= 1) return items.join('');
-  if (items.length === 2) return `${items[0]} and ${items[1]}`;
-  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
-}
-
 // ── Manual-fix strings, shared by the skipped-changes list and the remote steps ──
-
-export function toolsAllowHint(): string {
-  const tools = joinWithAnd(REQUIRED_HTTP_TOOLS.map(tool => `"${tool}"`));
-  return `HTTP tools: add ${tools} to gateway.tools.allow in ~/.openclaw/openclaw.json`;
-}
 
 export function allowedOriginsHint(origins: string[] = []): string {
   const what = origins.length > 0 ? origins.join(', ') : 'the required origin(s)';
@@ -48,7 +35,6 @@ export function allowedOriginsHint(origins: string[] = []): string {
 export function skippedChangeHint(changeId: string): string | null {
   if (changeId === 'device-scopes') return 'Device scopes: manually fix scopes in ~/.openclaw/devices/paired.json';
   if (changeId === 'pre-pair') return 'Pre-pair: run `openclaw devices approve` after starting Nerve';
-  if (changeId === 'tools-allow') return toolsAllowHint();
   if (changeId.startsWith('allowed-origins')) return allowedOriginsHint();
   return null;
 }
@@ -73,7 +59,6 @@ export function remoteGatewayOrigins(planOrigins: string[] | undefined, port: st
 export function remoteGatewaySteps(origins: string[]): string[] {
   return [
     allowedOriginsHint(origins),
-    toolsAllowHint(),
     'Restart: run `openclaw gateway restart` after saving the config',
     'Device: after starting Nerve, run `openclaw devices list`, then `openclaw devices approve <requestId>` for the Nerve request',
   ];

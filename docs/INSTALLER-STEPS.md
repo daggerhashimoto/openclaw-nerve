@@ -311,9 +311,8 @@ Two exceptions cover what a URL cannot show:
 Setup does not read, write or restart anything. It prints why, then the steps to run where the gateway lives:
 
 1. Add the Nerve browser origins to `gateway.controlUi.allowedOrigins`: the origins from the access plan plus `http://localhost:<port>` and `http://127.0.0.1:<port>`.
-2. Add `sessions_spawn` to `gateway.tools.allow`.
-3. Run `openclaw gateway restart`.
-4. After starting Nerve, run `openclaw devices list`, then `openclaw devices approve <requestId>` for the Nerve request.
+2. Run `openclaw gateway restart`.
+3. After starting Nerve, run `openclaw devices list`, then `openclaw devices approve <requestId>` for the Nerve request.
 
 A token found in this machine's OpenClaw config is flagged as possibly not matching the remote gateway. The interactive prompt then defaults to No, and defaults mode prints a warning. Interactive setup, and `--defaults` with `--access-mode`, also add a non-loopback gateway host to `WS_ALLOWED_HOSTS` so the WebSocket proxy can reach it.
 
@@ -323,8 +322,7 @@ A detection layer (`detectNeededConfigChanges`) lists what needs changing withou
 
 1. **Device scopes**: makes sure the gateway's own device in `devices/paired.json` (and the CLI's `identity/device-auth.json`) has the five operator scopes `operator.admin`, `operator.read`, `operator.write`, `operator.approvals` and `operator.pairing`. If `paired.json` is missing, it creates it from `identity/device.json`.
 2. **Pre-pair Nerve device**: registers Nerve's Ed25519 identity (`${NERVE_DATA_DIR:-~/.nerve}/device-identity.json`, generated if absent) in `paired.json` with full operator scopes and the gateway token. The metadata matches Nerve's browser client (platform `web`, client id `webchat-ui`, mode `webchat`, display name `Nerve UI`), so Nerve connects without a manual `openclaw devices approve`.
-3. **Tools allow**: adds `sessions_spawn` to `gateway.tools.allow` when missing. Nerve's server no longer invokes it: Kanban task execution and cron management, including manual runs, go through gateway RPC.
-4. **Allowed origins**: adds the access plan's origins that are missing from `gateway.controlUi.allowedOrigins`.
+3. **Allowed origins**: adds the access plan's origins that are missing from `gateway.controlUi.allowedOrigins`.
    - Localhost-only mode has none, so nothing is added.
    - LAN, tailnet IP or a custom non-loopback bind: `http://<host>:<port>`, plus `https://<host>:<ssl-port>` when HTTPS is enabled. The HTTP origin stays first. The wizard offers HTTPS for LAN, tailnet IP and custom non-loopback binds.
    - Tailscale Serve: `https://<node>.tail<id>.ts.net`.

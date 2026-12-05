@@ -27,9 +27,8 @@ Common problems and fixes for Nerve.
 **Fix:** On the gateway host, do what setup printed:
 
 1. Add the listed origins to `gateway.controlUi.allowedOrigins` in `~/.openclaw/openclaw.json`.
-2. Add `"sessions_spawn"` to `gateway.tools.allow`.
-3. Run `openclaw gateway restart`.
-4. Start Nerve, open it in a browser, then run `openclaw devices list` and `openclaw devices approve <requestId>` for Nerve's request.
+2. Run `openclaw gateway restart`.
+3. Start Nerve, open it in a browser, then run `openclaw devices list` and `openclaw devices approve <requestId>` for Nerve's request.
 
 If setup guessed wrong, override it: `NERVE_GATEWAY_LOCATION=remote npm run setup` for a tunnel on a machine that also runs OpenClaw, or `NERVE_GATEWAY_LOCATION=local npm run setup` for a DNS alias of this machine. See [Configuration](CONFIGURATION.md#gateway-config-changes).
 

@@ -77,7 +77,7 @@ describe('gateway config step', () => {
     mkdirSync(path.join(tempHome, '.openclaw', 'identity'), { recursive: true });
     mkdirSync(path.join(tempHome, '.nerve'), { recursive: true });
 
-    // A local gateway that is fully paired but still needs sessions_spawn and the tailnet origin.
+    // A local gateway that is fully paired but still needs the tailnet origin.
     writeFileSync(openclawConfigPath(), JSON.stringify({
       gateway: {
         port: 18789,
@@ -155,7 +155,6 @@ describe('gateway config step', () => {
         'The gateway at gw.example.com is on another machine, so setup did not change any OpenClaw config.',
         'Make these changes on gw.example.com:',
         `  • Origins: add ${TAILNET_ORIGIN}, http://localhost:3080, http://127.0.0.1:3080 to gateway.controlUi.allowedOrigins in ~/.openclaw/openclaw.json`,
-        '  • HTTP tools: add "sessions_spawn" to gateway.tools.allow in ~/.openclaw/openclaw.json',
         '  • Restart: run `openclaw gateway restart` after saving the config',
         '  • Device: after starting Nerve, run `openclaw devices list`, then `openclaw devices approve <requestId>` for the Nerve request',
       ]);
@@ -219,7 +218,8 @@ describe('gateway config step', () => {
       });
 
       const updated = readOpenclawConfig();
-      expect(updated.gateway.tools.allow).toEqual(['cron', 'gateway', 'sessions_spawn']);
+      // Nerve calls no tool that needs an entry, so the allowlist stays as the user left it.
+      expect(updated.gateway.tools.allow).toEqual(['cron', 'gateway']);
       expect(updated.gateway.controlUi.allowedOrigins).toEqual(['http://localhost:3080', TAILNET_ORIGIN]);
       expect(execSyncMock).toHaveBeenCalledWith('openclaw gateway restart', expect.objectContaining({ timeout: 15000 }));
       expect(wait).toHaveBeenCalledWith(3000);
@@ -242,7 +242,8 @@ describe('gateway config step', () => {
 
       expect(confirm).toHaveBeenCalledWith('Apply these changes?');
       expect(output).toContain('Nerve needs to update your OpenClaw gateway config.');
-      expect(readOpenclawConfig().gateway.tools.allow).toContain('sessions_spawn');
+      expect(readOpenclawConfig().gateway.controlUi.allowedOrigins).toContain(TAILNET_ORIGIN);
+      expect(output.join('\n')).not.toContain('sessions_spawn');
       expect(execSyncMock).toHaveBeenCalledWith('openclaw gateway restart', expect.anything());
     });
 
@@ -260,9 +261,8 @@ describe('gateway config step', () => {
 
       expect(snapshotTree(tempHome)).toEqual(before);
       expect(execSyncMock).not.toHaveBeenCalled();
-      expect(output.slice(-3)).toEqual([
+      expect(output.slice(-2)).toEqual([
         'Skipped gateway config changes. Some features may not work:',
-        '  • HTTP tools: add "sessions_spawn" to gateway.tools.allow in ~/.openclaw/openclaw.json',
         '  • Origins: add the required origin(s) to gateway.controlUi.allowedOrigins in ~/.openclaw/openclaw.json',
       ]);
     });
@@ -272,13 +272,13 @@ describe('gateway config step', () => {
 
       await mod.runGatewayConfigStep({
         location: UNKNOWN,
-        allowedOrigins: [],
+        allowedOrigins: [TAILNET_ORIGIN],
         gatewayToken: 'test-token',
         port: '3080',
         wait: async () => {},
       });
 
-      expect(readOpenclawConfig().gateway.tools.allow).toContain('sessions_spawn');
+      expect(readOpenclawConfig().gateway.controlUi.allowedOrigins).toContain(TAILNET_ORIGIN);
       expect(execSyncMock).toHaveBeenCalledWith('openclaw gateway restart', expect.anything());
     });
   });

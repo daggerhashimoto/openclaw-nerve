@@ -120,7 +120,7 @@ When prompted:
 
 Setup tests the connection and stops if the gateway is unreachable or rejects the token.
 
-Because the gateway is on another machine, setup does not read or change any OpenClaw config here. It adds the gateway's host to `WS_ALLOWED_HOSTS` (a loopback gateway address needs no entry) and prints what to change on the gateway host: the origins, the tool allowlist, a gateway restart and approving Nerve's device. Steps 4 and 5 below are those steps.
+Because the gateway is on another machine, setup does not read or change any OpenClaw config here. It adds the gateway's host to `WS_ALLOWED_HOSTS` (a loopback gateway address needs no entry) and prints what to change on the gateway host: the origins, a gateway restart and approving Nerve's device. Steps 4 and 5 below are those steps.
 
 Setup counts a gateway as remote when `GATEWAY_URL` points at another machine, or when it points at this machine but this machine runs no OpenClaw (an SSH tunnel or a container port). On a machine that also runs OpenClaw, run `NERVE_GATEWAY_LOCATION=remote npm run setup` for a tunnel (use `local` for a DNS alias of this machine).
 
@@ -146,9 +146,6 @@ On the gateway host, edit `~/.openclaw/openclaw.json` and merge in these entries
 "gateway": {
   "controlUi": {
     "allowedOrigins": ["http://localhost:3080", "http://127.0.0.1:3080"]
-  },
-  "tools": {
-    "allow": ["sessions_spawn"]
   }
 }
 ```
@@ -166,7 +163,7 @@ openclaw gateway restart
 
 The loopback pair covers a default install. If you reach Nerve at another origin, add that exact origin too, and set `NERVE_PUBLIC_ORIGIN` to it.
 
-**Tool allowlist.** Nerve calls gateway tools over HTTP (`POST /tools/invoke`). Setup lists the `sessions_spawn` entry above, but Nerve no longer uses it: Kanban tasks and Crons, including **Run now**, go over gateway RPC. Nerve also calls `sessions_list`, `session_status`, `sessions_history`, `subagents` and `memory_store` over HTTP, which need no entry.
+**Tool allowlist.** `gateway.tools.allow` needs no entry for Nerve. Kanban tasks and Crons, including **Run now**, go over gateway RPC, and the tools Nerve calls over HTTP (`POST /tools/invoke`), `sessions_list`, `session_status`, `sessions_history`, `subagents` and `memory_store`, need no entry. Earlier versions of setup asked for `sessions_spawn` there; Nerve no longer uses it, so you can remove it.
 
 ### 5. Start Nerve and approve its device
 

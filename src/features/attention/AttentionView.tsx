@@ -558,8 +558,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         // A refused skip leaves the question on the board with its error, as in the chat, and
         // is not counted as skipped.
         if (!questionsRef.current) throw new Error('Questions are not available');
-        if (!(await questionsRef.current.skip(item.sourceId))) throw new Error('the question is still waiting');
-        return;
+        if (await questionsRef.current.skip(item.sourceId)) return;
+        // Not taken: either the gateway refused it, or the question ended elsewhere in the window.
+        const status = questionsRef.current?.state.prompts[item.sourceId]?.status;
+        throw new Error(status === 'pending' ? 'the gateway did not take it' : 'the question had already ended');
       }
       return postAction(item, action, note, rpc, { keepalive });
     },

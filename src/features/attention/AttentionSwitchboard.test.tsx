@@ -565,7 +565,26 @@ describe('Attention Switchboard features', () => {
       expect(skip).toHaveBeenCalledWith('q1');
       expect(screen.getByTestId('attention-question-card')).toBeInTheDocument();
       expect(screen.getByTestId('attention-announcer')).toHaveTextContent(
-        'Could not skip ‘Which attention layout should we ship?’: the question is still waiting',
+        'Could not skip ‘Which attention layout should we ship?’: the gateway did not take it',
+      );
+    });
+
+    it('a question answered elsewhere during the window is not reported as still waiting', async () => {
+      const prompt = makePrompt();
+      questionsWith([prompt]);
+      const { rerender } = renderSwitchboard();
+      fireEvent.click(within(screen.getByTestId('attention-question-card')).getByRole('button', { name: 'Skip' }));
+
+      // Another client answers it before the window closes, so the skip finds nothing to skip.
+      const { skip } = questionsWith([{ ...prompt, status: 'answered' }]);
+      skip.mockResolvedValue(false);
+      rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+      await act(async () => {
+        vi.advanceTimersByTime(6_000);
+      });
+      expect(skip).toHaveBeenCalledWith('q1');
+      expect(screen.getByTestId('attention-announcer')).toHaveTextContent(
+        'Could not skip ‘Which attention layout should we ship?’: the question had already ended',
       );
     });
 

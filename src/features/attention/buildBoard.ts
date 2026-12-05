@@ -6,7 +6,7 @@
  * failing (red), waiting on you (cantaloupe), working (blue) and done (dark). Now is the lanes as
  * an urgency board (`brief`, from {@link buildAttention}); Today reads each chat's turn from
  * `chats` and its Failing group from `lanes.failing`; the headings, Today's facts, the day
- * paragraph and the top bar all count from `counts`. Slice 2's desk board renders `entries`,
+ * paragraph and the top bar all count from `counts`. Slice 2's desktop board renders `entries`,
  * which carry the agent, session and time each one belongs to.
  *
  * Waiting has one signal. A decision (an exec approval, a review, a proposal) waits on the

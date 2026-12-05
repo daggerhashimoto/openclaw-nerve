@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import type { AttentionItem } from '../types';
+import { buildWorkingSlots } from './buildWorkingSlots';
+
+const NOW = 1_700_000_000_000;
+
+function makeItem(overrides: Partial<AttentionItem> & Pick<AttentionItem, 'key' | 'kind' | 'title'>): AttentionItem {
+  return {
+    source: 'tasks',
+    sourceId: overrides.key,
+    section: overrides.kind === 'gone-quiet' ? 'blocked' : 'progress',
+    updatedAt: NOW - 120_000,
+    priority: 'normal',
+    freshness: 'live',
+    open: { type: 'task', id: overrides.key },
+    detail: {},
+    ...overrides,
+  };
+}
+
+describe('buildWorkingSlots', () => {
+  it('lists every concurrent task, subagent, and chat slot per agent without collapsing behind +N more', () => {
+    const gizmoTask = makeItem({
+      key: 'tasks:t1:task-running:1',
+      kind: 'task-running',
+      title: 'Harvest widening',
+      ownerId: 'gizmo',
+      detail: { sessionKey: 'agent:gizmo:sub:harvest' },
+    });
+    const gizmoSub1 = makeItem({
+      key: 'sessions:agent:gizmo:sub:s1:session-running',
+      source: 'sessions',
+      kind: 'session-running',
+      title: 'Judge r1 clips 01-25',
+      ownerId: 'gizmo',
+      open: { type: 'session', key: 'agent:gizmo:sub:s1' },
+      detail: { sessionKey: 'agent:gizmo:sub:s1' },
+    });
+    const gizmoSub2 = makeItem({
+      key: 'sessions:agent:gizmo:sub:s2:session-running',
+      source: 'sessions',
+      kind: 'session-running',
+      title: 'Judge r1 clips 26-50',
+      ownerId: 'gizmo',
+      open: { type: 'session', key: 'agent:gizmo:sub:s2' },
+      detail: { sessionKey: 'agent:gizmo:sub:s2' },
+    });
+
+    const board = buildWorkingSlots({
+      brief: {
+        progress: [gizmoTask, gizmoSub1, gizmoSub2],
+        blocked: [],
+        seen: { blocked: [], finished: [] },
+      },
+      sessions: [
+        { key: 'agent:jen:main', identityName: 'Jen', totalTokens: 20_000, contextTokens: 200_000 },
+        { key: 'agent:gizmo:main', identityName: 'Gizmo', totalTokens: 96_000, contextTokens: 200_000 },
+        { key: 'agent:gizmo:sub:s1', spawnedBy: 'agent:gizmo:main' },
+        { key: 'agent:gizmo:sub:s2', spawnedBy: 'agent:gizmo:main' },
+      ],
+      agentStatus: {},
+      busyState: {},
+      agentNames: new Map([
+        ['jen', 'Jen'],
+        ['gizmo', 'Gizmo'],
+      ]),
+    });
+
+    expect(board.slotCount).toBe(3);
+    expect(board.agentCount).toBe(1);
+    expect(board.groups).toHaveLength(1);
+    expect(board.groups[0].name).toBe('Gizmo');
+    expect(board.groups[0].contextPct).toBe(48);
+    expect(board.groups[0].slots.map((s) => s.title)).toEqual([
+      'Harvest widening',
+      'Judge r1 clips 01-25',
+      'Judge r1 clips 26-50',
+    ]);
+    expect(board.groups[0].slots[0].stopItem).toBe(gizmoTask);
+    expect(board.idle.map((i) => i.name)).toEqual(['Jen']);
+  });
+
+  it('surfaces gone-quiet task runs first as stalled warm slots and includes main-session live work', () => {
+    const stalled = makeItem({
+      key: 'tasks:t2:gone-quiet:1',
+      kind: 'gone-quiet',
+      title: 'Stalled migration',
+      ownerId: 'linus',
+      detail: { quietSince: NOW - 4 * 3_600_000 },
+    });
+
+    const board = buildWorkingSlots({
+      brief: {
+        progress: [],
+        blocked: [stalled],
+        seen: { blocked: [], finished: [] },
+      },
+      sessions: [
+        { key: 'agent:jen:main', identityName: 'Jen' },
+        { key: 'agent:linus:main', identityName: 'Linus' },
+      ],
+      agentStatus: {
+        'agent:jen:main': { status: 'STREAMING', since: NOW - 30_000 },
+      },
+      busyState: { 'agent:jen:main': true },
+      agentNames: new Map([
+        ['jen', 'Jen'],
+        ['linus', 'Linus'],
+      ]),
+    });
+
+    expect(board.slotCount).toBe(2);
+    // Group with a quiet/stalled slot ranks ahead of healthy active groups
+    expect(board.groups.map((g) => g.name)).toEqual(['Linus', 'Jen']);
+    expect(board.groups[0].slots[0].state).toBe('quiet');
+    expect(board.groups[1].slots[0].title).toBe('Main chat');
+  });
+});

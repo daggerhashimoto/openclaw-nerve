@@ -163,21 +163,22 @@ export function createCommands(actions: CommandActions): Command[] {
       category: 'voice',
       keywords: ['wake', 'voice', 'microphone', 'hey'],
     },
-    // View commands: Attention and Chat stay when kanban is hidden; navigation sorts just before the kanban group
+    // View commands: Desk and Chat stay when kanban is hidden; navigation sorts just before the kanban group
     ...(actions.onSetViewMode ? [
       {
         id: 'open-attention',
-        label: 'Go to Attention',
+        label: 'Go to Desk',
         action: () => actions.onSetViewMode!('attention'),
         category: 'navigation' as const,
-        keywords: ['attention', 'brief', 'inbox', 'needs', 'home', 'view'],
+        // 'go to attention' keeps the page's former name findable, as a whole query.
+        keywords: ['desk', 'attention', 'go to attention', 'brief', 'inbox', 'needs', 'home', 'view'],
       },
       ...(actions.onOpenToday ? [{
         id: 'open-today',
         label: 'Go to Today',
         action: actions.onOpenToday,
         category: 'navigation' as const,
-        keywords: ['today', 'day', 'digest', 'done', 'summary', 'attention', 'view'],
+        keywords: ['today', 'day', 'digest', 'done', 'summary', 'desk', 'attention', 'view'],
       }] : []),
       {
         id: 'open-chat',

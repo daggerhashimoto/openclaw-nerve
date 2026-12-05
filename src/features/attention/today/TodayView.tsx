@@ -80,7 +80,7 @@ export const MAX_SUMMARY_KEYS = 50;
 /** The paragraph is asked again this often while the view is open; cached answers are cheap. */
 const SUMMARY_REASK_MS = 5 * 60_000;
 
-/** Pane width, and the row gaps at the desk and on phones, for detail that lines up with titles. */
+/** Pane width, and the row gaps on desktop and on phones, for detail that lines up with titles. */
 const PANE_REM = 0.667;
 const GAP_REM = { desk: 0.625, phone: 0.75 };
 const TIME_REM = 2.75;
@@ -90,7 +90,7 @@ const DONE_DETAIL_CHARS = 200;
 export type TodayFilter = 'done' | 'merged' | null;
 
 /**
- * Today's parts for the desk board, which lays them out among Now's sections: the day paragraph
+ * Today's parts for the desktop board, which lays them out among Now's sections: the day paragraph
  * under the heading, Working and Earlier today in the work column, Done today in the rail.
  */
 export interface TodayParts {
@@ -102,6 +102,8 @@ export interface TodayParts {
   working: ReactNode;
   earlier: ReactNode;
   done: ReactNode;
+  doneCount?: number;
+  earlierCount?: number;
   /** What Done today lists, so Since you looked does not list it again. */
   doneTaskIds: ReadonlySet<string>;
   doneCronIds: ReadonlySet<string>;
@@ -148,8 +150,10 @@ export interface TodayViewProps {
   sourceNotes?: boolean;
   /** Opens a section from outside (a jump, a facade cell); a new `n` opens it again. */
   openSignal?: { section: TodaySection; n: number };
-  /** The desk board lays the parts out itself. */
+  /** The desktop board lays the parts out itself. */
   render?: (parts: TodayParts) => ReactNode;
+  /** Asks for the day's paragraph; off where nothing shows it (the phone board). */
+  summarize?: boolean;
 }
 
 function joinWords(words: string[]): string {
@@ -210,6 +214,7 @@ export function TodayView({
   sourceNotes = true,
   openSignal,
   render,
+  summarize = true,
 }: TodayViewProps) {
   const daySources = useMemo<Record<DaySource, SourceStatus>>(() => ({
     tasks: sources.tasks,
@@ -281,7 +286,7 @@ export function TodayView({
   }, [day.chats, board.failingNow, seenFailingKeys]);
   const facts = allAnswered ? dayFacts({ ...day, failing: unseenFailing, chats: factChats }, missing, board.lanes.waiting, agentNames) : null;
   const summary = useDaySummary({
-    active,
+    active: active && summarize,
     facts,
     signal: `${refreshSignal}|${Math.floor(now / SUMMARY_REASK_MS)}`,
   });
@@ -438,7 +443,7 @@ export function TodayView({
     </DaySection>
   );
 
-  // The desk board: Failing and Waiting on you hold what fails or waits, so the chats split into
+  // The desktop board: Failing and Waiting on you hold what fails or waits, so the chats split into
   // Working and Earlier today without them.
   const deskChats = useMemo(() => (render ? splitDeskChats(chats.items) : { working: [], earlier: [] }), [render, chats.items]);
   const chatList = (rows: ChatRow[]) => (
@@ -519,7 +524,8 @@ export function TodayView({
   const doneSection = (
     <DaySection
       id="today-done"
-      title={`Done ${word.lower}`}
+      // On the phone's one scroll this is what landed, as its counts line says.
+      title={`${compact ? 'Landed' : 'Done'} ${word.lower}`}
       count={doneCount}
       open={sections.open.done}
       onToggle={() => sections.toggle('done')}
@@ -600,7 +606,22 @@ export function TodayView({
     const doneTaskIds = new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : [])));
     const doneCronIds = new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : [])));
     const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
-    return <>{render({ paragraph, noParagraph, paragraphLoading, working: workingSection, earlier: earlierSection, done: doneSection, doneTaskIds, doneCronIds })}</>;
+    return (
+      <>
+        {render({
+          paragraph,
+          noParagraph,
+          paragraphLoading,
+          working: workingSection,
+          earlier: earlierSection,
+          done: doneSection,
+          doneCount,
+          earlierCount,
+          doneTaskIds,
+          doneCronIds,
+        })}
+      </>
+    );
   }
 
   return (
@@ -688,24 +709,39 @@ function DaySection({
   return (
     <section id={id} aria-labelledby={`${id}-title`} className="flex min-w-0 scroll-mt-4 flex-col gap-3">
       <div className="flex items-center gap-3 border-b border-border">
-        <h2 className="m-0 min-w-0 flex-1 text-[0.867rem] font-semibold text-foreground">
+        {/* On phones the head reads as the board's other section heads: a quiet label, its count. */}
+        <h2 className={cn('m-0 min-w-0 flex-1 text-[0.867rem] font-semibold', compact ? 'text-muted-foreground' : 'text-foreground')}>
           <button
             type="button"
             aria-expanded={open}
             aria-controls={`${id}-body`}
             onClick={onToggle}
             className={cn(
-              'flex w-full cursor-pointer items-center gap-x-2 text-left hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-              compact ? 'min-h-[2.933rem] px-4' : 'min-h-7',
+              'flex w-full cursor-pointer items-center text-left hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+              compact ? 'min-h-[2.933rem] gap-x-1.5 px-4' : 'min-h-7 gap-x-2',
             )}
           >
-            <ChevronRight
-              size={14}
-              aria-hidden="true"
-              className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
-            />
+            {!compact && (
+              <ChevronRight
+                size={14}
+                aria-hidden="true"
+                className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+              />
+            )}
             <span id={`${id}-title`}>{title}</span>
-            <span data-testid={`${id}-count`} className="font-mono text-[0.8rem] font-normal tabular text-muted-foreground">{count}</span>
+            <span
+              data-testid={`${id}-count`}
+              className={cn('font-mono tabular', compact ? 'font-medium text-foreground' : 'text-[0.8rem] font-normal text-muted-foreground')}
+            >
+              {count}
+            </span>
+            {compact && (
+              <ChevronRight
+                size={14}
+                aria-hidden="true"
+                className={cn('ml-auto shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+              />
+            )}
           </button>
         </h2>
         {trailing && <span className={cn('shrink-0', compact && 'pr-4')}>{trailing}</span>}
@@ -809,7 +845,7 @@ interface RowCommon {
 
 const ROW_BUTTON = 'flex min-w-0 flex-1 cursor-pointer items-start text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
 
-/** Left padding of a row's toggle, in rem: phones pad 16px, the desk 4px; nesting adds an indent. */
+/** Left padding of a row's toggle, in rem: phones pad 16px, the desktop 4px; nesting adds an indent. */
 function rowInset(compact: boolean, depth = 0): number {
   return (compact ? 1 : 0.25) + depth * (compact ? 1.25 : 1.5);
 }
@@ -1269,7 +1305,7 @@ function ChatRowView({
   const awaiting = common.awaitingSummary(row.key);
   // An ended subagent says how it ended; anything else says when it last moved.
   const endLine = row.end ? `${endWord(row.end.status)} ${formatDayClock(row.end.at, now)}` : undefined;
-  // The desk prints the time beside the name; a phone says the age here instead, a Working chat
+  // The desktop prints the time beside the name; a phone says the age here instead, a Working chat
   // too, so "Working" says whether it last moved seconds or hours ago.
   const age = compact && !endLine ? ago(row.lastActivity, now) : undefined;
   const meta = [row.needs ? `${row.needs} on Now` : undefined, endLine, age].filter(Boolean).join(' · ');
@@ -1356,7 +1392,7 @@ function ChatRowView({
             <Chevron open={open} compact={compact} />
           </button>
         </div>
-        {/* Reply sits under the gist on the title's edge at the desk, full width on a phone, open or not. */}
+        {/* Reply sits under the gist on the title's edge on desktop, full width on a phone, open or not. */}
         {replyFirst && !(open && composing) && (
           <div className={cn('pb-2', compact ? 'px-4' : 'pr-1')} style={compact ? undefined : { paddingLeft: `${inset}rem` }}>
             <button type="button" onClick={startReply} className={cn(variantClass('outline', compact), compact && 'w-full')}>Reply</button>

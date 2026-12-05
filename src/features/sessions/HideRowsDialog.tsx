@@ -114,7 +114,7 @@ export function HideRowsDialog({ open, onOpenChange, channels, crons, hidden, on
         <DialogHeader>
           <DialogTitle className="text-[1.067rem] font-semibold text-foreground">Hide in Agents</DialogTitle>
           <DialogDescription className="text-[0.867rem] leading-relaxed text-muted-foreground">
-            Hidden rows leave this column only. Attention, Today and the Crons tab still show them, and a row you have open stays.
+            Hidden rows leave this column only. The Desk and the Crons tab still show them, and a row you have open stays.
           </DialogDescription>
         </DialogHeader>
 

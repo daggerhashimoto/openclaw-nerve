@@ -5,7 +5,7 @@ import type { Session } from '@/types';
 import { answeringAsks, ASK_WINDOW_MS, askChatKeys, buildBoard, chatKeysToday, type BoardInput } from './buildBoard';
 import { headlineFor } from './briefCopy';
 import { laterKeyOf, laterUntil } from './later';
-import { buildFacade } from './facade/buildFacade';
+import { buildWorkingSlots } from './slots/buildWorkingSlots';
 import { buildDay, splitDeskChats, flattenChats } from './today/buildDay';
 import type { ThreadSummary } from './useAttentionSummaries';
 
@@ -356,7 +356,6 @@ describe('buildBoard: a question the operator is answering', () => {
       expect(board.counts.waiting).toBe(0);
       expect(board.entries.filter((entry) => entry.lane === 'waiting')).toEqual([]);
       expect(board.chats.get(TUNA.key)?.lane).not.toBe('waiting');
-      expect(buildFacade({ now: NOW, dayStart: at(4), lastLook: null, activity: null, entries: board.entries, agents: board.agents, counts: board.counts, span: 'desk' }).lightsOut).toBe(true);
     }
     expect(working.chats.get(TUNA.key)?.lane).toBe('working');
     // Once the answer is in, nothing needs the operator.
@@ -508,21 +507,18 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     expect(board.entries.filter((entry) => entry.sessionKey === FAILED_RUN.key).map((entry) => entry.lane)).toEqual(['failing']);
     expect(board.chats.get(FAILED_RUN.key)?.lane).toBe('failing');
 
-    // The facade lights the hour it failed in red.
-    const facade = buildFacade({
-      now: NOW,
-      dayStart: at(4),
-      lastLook: null,
-      activity: null,
-      entries: board.entries,
-      agents: board.agents,
-      counts: board.counts,
-      span: 'desk',
+    // Failed runs do not appear as active working slots; only LINUS_RUN_A runs in Working slots.
+    const slotsBoard = buildWorkingSlots({
+      brief: board.brief,
+      sessions,
+      agentStatus: {},
+      busyState: {},
+      agentNames: new Map([['linus', 'Linus']]),
     });
-    const linus = facade.rows.find((row) => row.agentId === 'linus');
-    expect(linus?.cells.find((cell) => cell.at === at(13))?.state).toBe('failing');
+    expect(slotsBoard.slotCount).toBe(1);
+    expect(slotsBoard.groups[0]?.slots.map((s) => s.sessionKey)).toEqual([LINUS_RUN_A.key]);
 
-    // At the desk it leaves its nested place under Working; Today still lights it red.
+    // On desktop it leaves its nested place under Working; Today still lights it red.
     const day = dayOf(board, sessions);
     const { working, earlier } = splitDeskChats(day.chats);
     expect(flattenChats([...working, ...earlier]).map((row) => row.key)).not.toContain(FAILED_RUN.key);

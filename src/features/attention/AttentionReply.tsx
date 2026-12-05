@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { nameHueStyle } from '@/lib/agentColors';
 import { sanitizeHtml } from '@/lib/sanitize';
@@ -102,26 +103,38 @@ function startSend(config: ReplyConfig | undefined, sessionKey: string | undefin
 
 export interface AskTarget {
   sessionKey: string;
+  agentId?: string;
   /** The agent's display name, when it has one. */
   name?: string;
   hue?: string;
 }
 
 /**
- * The board's own input, docked at the bottom like the chat composer: one line at rest that
- * grows while the operator is in it, sending to the main agent's main session. Its reply shows
- * above it, so the input stays where the thumb is.
+ * The board's own input, docked at the bottom like the chat composer: one line that grows with
+ * its text, sending to the chosen top-level agent's main session (main
+ * by default, or any fleet agent when `targets` has more than one). Its reply shows above it,
+ * so the input stays where the thumb is.
  */
 export function AskBox({
   config,
   target,
+  targets,
+  onSelectTarget,
+  onRouteQuestion,
   loading,
   compact,
   onOpen,
   warm = false,
+  replying = false,
+  draft: heldDraft,
+  onDraftChange,
 }: {
   config: ReplyConfig;
   target: AskTarget | null;
+  targets?: readonly AskTarget[];
+  onSelectTarget?: (sessionKey: string) => void;
+  /** Routes typed messages into an open `ask_user` prompt for that session when one is waiting. */
+  onRouteQuestion?: (sessionKey: string, text: string) => boolean;
   /** Sessions have not loaded yet, so there is no target to name. */
   loading: boolean;
   compact: boolean;
@@ -131,18 +144,33 @@ export function AskBox({
    * warm control again (The One Warm Control Rule).
    */
   warm?: boolean;
+  /** The target has a question waiting, so what is typed goes into its answer (onRouteQuestion). */
+  replying?: boolean;
+  /** The text, when the caller keeps it (the board moves the box between places and keeps it). */
+  draft?: string;
+  onDraftChange?: (text: string) => void;
 }) {
   const sessionKey = target?.sessionKey;
   const busy = useReplyBusy(config.store, sessionKey);
   const reply = useInlineReply(config.store, sessionKey, 'board');
   const { draft, setDraft, inputRef, submit, onKeyDown } = useComposer(
     BOX_MAX_PX,
-    (text) => startSend(config, sessionKey, busy, text, 'board'),
+    (text) => {
+      if (sessionKey && text.trim() && onRouteQuestion?.(sessionKey, text.trim())) {
+        return Promise.resolve(true);
+      }
+      return startSend(config, sessionKey, busy, text, 'board');
+    },
+    heldDraft !== undefined && onDraftChange ? { draft: heldDraft, setDraft: onDraftChange } : undefined,
   );
-  const ready = canSend(config, sessionKey, busy, draft);
+  // Send does what Enter does: text for a waiting question goes into its answer even while a reply
+  // to this agent is still out; a second plain send waits for the first.
+  const ready = replying && onRouteQuestion ? Boolean(sessionKey && draft.trim()) : canSend(config, sessionKey, busy, draft);
+  const showPicker = Boolean(targets && targets.length > 1 && onSelectTarget && target);
 
   const name = target?.name;
-  const placeholder = name ? `Ask ${name}...` : 'Ask the agent...';
+  const label = name ? `${replying ? 'Reply to' : 'Ask'} ${name}` : 'Ask the agent';
+  const placeholder = `${label}...`;
   // The placeholder already names who is asked; the line speaks only when something is off.
   let status: string | null = null;
   if (!target) status = loading ? 'Loading agents' : 'No agent to ask yet';
@@ -169,27 +197,63 @@ export function AskBox({
           submit();
         }}
       >
+        {/* Everything beside the field centers on its last line: on phones a 44px line box (the field's
+            padding fills it), on desktop the controls' own margins. */}
         <div className="nerve-window flex items-end gap-2 rounded-[3px] py-1 pl-3 pr-1">
-          <Pane state="off" size="sm" className="nerve-window-pane mb-3 shrink-0" />
+          <Pane state="off" size="sm" className={cn('nerve-window-pane shrink-0', compact ? 'mb-[16.5px]' : 'mb-3')} />
+          {showPicker && (
+            <label
+              className={cn(
+                'relative inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-input bg-transparent px-2.5 transition-colors hover:bg-raised focus-within:border-ring focus-within:outline-1 focus-within:outline-ring',
+                compact ? 'min-h-[2.933rem] max-w-[7.5rem]' : 'mb-1 h-7 max-w-[11rem]',
+              )}
+            >
+              <span className="sr-only">Target agent</span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'truncate font-display text-[0.8rem] font-semibold',
+                  target!.hue ? 'name-hued' : 'text-foreground',
+                )}
+                style={nameHueStyle(target!.hue)}
+              >
+                {target!.name ?? target!.agentId ?? 'Agent'}
+              </span>
+              <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+              <select
+                aria-label="Target agent"
+                data-testid="attention-ask-target"
+                value={target!.sessionKey}
+                onChange={(event) => onSelectTarget!(event.target.value)}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              >
+                {targets!.map((candidate) => (
+                  <option key={candidate.sessionKey} value={candidate.sessionKey}>
+                    {candidate.name ?? candidate.agentId ?? candidate.sessionKey}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <textarea
             ref={inputRef}
             rows={1}
             value={draft}
             placeholder={placeholder}
-            aria-label={placeholder.slice(0, -3)}
+            aria-label={label}
             data-ask-input=""
             maxLength={20000}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
             className={cn(
+              // One line until the text needs more: focusing it moves nothing (the box grows with what is typed).
               'block min-w-0 flex-1 resize-none border-0 bg-transparent py-2 leading-[1.55] text-foreground outline-none placeholder:text-muted-foreground',
-              // At rest one line; while the operator is in it the box opens to about three.
-              'focus:min-h-[4.6rem]',
-              // Phones get 16px so focusing the box does not zoom the page.
-              compact ? 'min-h-[2.933rem] text-[16px]' : 'text-[0.867rem]',
+              // Phones get 16px so focusing the box does not zoom the page; the padding makes one line
+              // exactly the 44px target, so the text sits on the controls' center.
+              compact ? 'min-h-[2.933rem] py-[9.6px] text-[16px]' : 'text-[0.867rem]',
             )}
           />
-          <span className="mb-1 flex shrink-0 items-center gap-2">
+          <span className={cn('flex shrink-0 items-center gap-2', !compact && 'mb-1')}>
             {status && <span className="text-[0.8rem] text-muted-foreground" role="status">{status}</span>}
             {!compact && !status && <kbd className="cockpit-kbd">Enter</kbd>}
             <button type="submit" disabled={!ready} data-warm={warm || undefined} className={cn(variantClass(warm ? 'primary' : 'outline', compact), 'w-auto')}>
@@ -343,7 +407,7 @@ function isLong(text: string): boolean {
 }
 
 /**
- * The reply body: the assistant's markdown. At the desk it is capped in height and follows the
+ * The reply body: the assistant's markdown. On desktop it is capped in height and follows the
  * end while it streams; on phones it grows with the page, and a long one is cut until Show all.
  */
 function ReplyBody({ text, working, compact }: { text: string; working: boolean; compact: boolean }) {
@@ -440,7 +504,7 @@ export function ReplyPanel({
   return (
     <div
       data-testid="inline-reply"
-      className={cn('relative z-10 flex min-w-0 flex-col gap-1.5 border-l-2 border-border pl-3', className)}
+      className={cn('plate relative z-10 flex min-w-0 flex-col gap-1.5 px-3 py-2.5', className)}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.8rem]">
         <Pane state={pane} size="sm" hue={pane === 'off' ? hue : undefined} label={reply.status === 'error' ? 'Failed' : undefined} />

@@ -77,6 +77,8 @@ export function useBoardKeys({
       const root = rootRef.current;
       // An open menu (Later) owns its keys: the arrows move in it, Escape closes it.
       if (target?.closest('[role="menu"]')) return;
+      // So does a question's radio group: its arrows move the choice.
+      if (event.key.startsWith('Arrow') && target?.closest('[role="radiogroup"]')) return;
       // Only the board and the bare page; never the palette, a drawer or a dialog.
       const onBoard = !target || target === document.body || target === document.documentElement || Boolean(root?.contains(target));
       if (!root || !onBoard) return;
@@ -89,10 +91,10 @@ export function useBoardKeys({
         h.usedKeyboard();
       };
 
-      if (gAt.current && Date.now() - gAt.current < G_WINDOW_MS && (key === 'n' || key === 't')) {
+      if (gAt.current && Date.now() - gAt.current < G_WINDOW_MS && (key === 'n' || key === 's' || key === 't')) {
         gAt.current = 0;
         handled();
-        h.switchTo(key === 'n' ? 'now' : 'today');
+        h.switchTo(key === 'n' ? 'now' : key === 's' ? 'slots' : 'today');
         return;
       }
       gAt.current = 0;

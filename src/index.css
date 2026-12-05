@@ -1152,16 +1152,16 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   --attention-main-offset: 0px;
 }
 
-/* The Attention board: the work column and the rail (22rem to 28rem with the viewport) with a 24px
-   gap once the room is wide enough, one column below that and always on phones (left column
-   first, then the rail). Today can share the same grid. */
+/* The Attention Switchboard: the work column (Needs you, Completed today, Ask dock) and the
+   sticky Working slots rack (~42% width) with a 28px gap once the room is wide enough, collapsing
+   to a single column below 54rem and on phones. */
 .attention-board {
   container-type: inline-size;
-  --attention-rail: clamp(22rem, 26vw, 28rem);
+  --attention-rail: minmax(22rem, 1fr);
   /* A row's main action slot at the desk: every main action ends on its right edge, so the
      chevrons before it fall in one column (Run now, Reply, Approve, Approve all 12). */
   --attention-main: 9rem;
-  --attention-gap: 24px;
+  --attention-gap: 28px;
 }
 .attention-grid {
   display: grid;
@@ -1170,124 +1170,95 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 }
 @container (min-width: 54rem) {
   .attention-grid {
-    grid-template-columns: minmax(0, 1fr) var(--attention-rail);
+    grid-template-columns: minmax(0, 1.35fr) var(--attention-rail);
   }
 }
 .attention-board[data-compact="true"] .attention-grid {
   grid-template-columns: minmax(0, 1fr);
 }
-/* The facade: one row per agent, one cell per hour on a mono ruler, what it does now at the end.
-   At the desk the name column is fixed, the cells share the work column's width with the pane
-   centred in each, and the words sit in a fixed column at the row's end, in line with the rail
-   below. On phones a row is one line (the name, then six 44px tall cells) and the words take a
-   second line only while the agent works. */
-.facade {
-  --facade-name: 7.5rem;
-  --facade-end: 14rem;
-  --facade-cell-h: var(--row-unit);
-  display: flex;
-  flex-direction: column;
+/* Rows a since-you-looked clause jumped to: they hold Raised for a moment, then switch back. */
+.attention-hit {
+  background-color: var(--color-raised);
+  transition: background-color var(--switch-duration) var(--switch-ease);
 }
-@container (min-width: 54rem) {
-  .facade {
-    --facade-end: var(--attention-rail);
+
+/* Attention on phones, organized by work: one scroll of cards in the order the operator acts
+   (the lead decision, what else waits or fails, work in motion, who is free, what landed).
+   Cards are plates tinted from the theme's own state colours; the display serif carries the
+   headlines, at a lighter weight than the names it sets elsewhere. */
+.attention-serif {
+  font-family: var(--font-display);
+  letter-spacing: -0.012em;
+}
+/* The edge is drawn over the card's content, so a part that moves (a swiping row) keeps it. */
+.attention-card {
+  --card-ground: var(--color-plate);
+  --card-edge: var(--plate-shadow);
+  position: relative;
+  background: var(--card-ground);
+  border-radius: 3px;
+}
+.attention-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--card-edge);
+  pointer-events: none;
+}
+.attention-card[data-tone="failing"] {
+  --card-ground: color-mix(in srgb, var(--color-destructive) 9%, var(--color-plate));
+  --card-edge: inset 0 0 0 1px color-mix(in srgb, var(--color-destructive) 26%, var(--color-border));
+}
+.attention-card[data-tone="waiting"] {
+  --card-ground: color-mix(in srgb, var(--color-operator) 6%, var(--color-plate));
+  --card-edge: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 20%, var(--color-border));
+}
+/* A card that swipes keeps its own ground on the part that moves (SwipeRow reads --swipe-ground,
+   as a utility this layer could not override), and its corners while it moves. */
+.attention-card .swipe-row {
+  --swipe-ground: var(--card-ground);
+  border-radius: 3px;
+}
+/* Muted text on a tinted card is tinted toward the foreground, as on the warm plate, so it holds
+   its contrast on the red and warm grounds. */
+.attention-card[data-tone] {
+  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 78%, var(--color-foreground));
+  --muted-foreground: var(--color-muted-foreground);
+}
+/* The lead's decision sits under a warm hairline on the operator plate. */
+.attention-lead-ask {
+  border-top: 1px solid color-mix(in srgb, var(--color-operator) 30%, transparent);
+}
+/* A running tool's line: a thin live track that fills once every few seconds while the tool runs.
+   Still (half full) under reduced motion and in performance mode. */
+.attention-gauge {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-live) 20%, transparent);
+}
+.attention-gauge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--color-live);
+  transform-origin: left;
+  animation: attention-gauge 7s linear infinite;
+}
+@keyframes attention-gauge {
+  from { transform: scaleX(0.04); }
+  to { transform: scaleX(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .attention-gauge::after {
+    animation: none;
+    transform: scaleX(0.5);
   }
 }
-.facade-phone {
-  --facade-name: 5.25rem;
-  --facade-cell-h: 2.933rem;
-}
-.facade-ruler,
-.facade-row {
-  display: grid;
-  grid-template-columns: var(--facade-name) minmax(0, 1fr) calc(var(--facade-end) + var(--attention-gap));
-  align-items: center;
-}
-.facade-row > .facade-name {
-  padding-right: 12px;
-}
-.facade-row > .facade-end {
-  padding-left: var(--attention-gap);
-}
-.facade-phone .facade-ruler,
-.facade-phone .facade-row {
-  grid-template-columns: var(--facade-name) minmax(0, 1fr);
-}
-.facade-phone .facade-row > .facade-end {
-  grid-column: 1 / -1;
-  padding-left: 0;
-  margin-top: -4px;
-  padding-bottom: 4px;
-}
-.facade-phone .facade-row + .facade-row {
-  border-top: 1px solid var(--color-border);
-}
-.facade-name {
-  font-size: 0.867rem;
-}
-.facade-cells {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(var(--facade-cells), minmax(0, 1fr));
-}
-.facade-label {
-  text-align: center;
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.5;
-  color: var(--color-muted-foreground);
-  letter-spacing: normal;
-}
-.facade-cell {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: var(--facade-cell-h);
-  border-radius: 2px;
-  background: transparent;
-  padding: 0;
-}
-button.facade-cell {
-  cursor: pointer;
-  transition: background-color var(--switch-duration) var(--switch-ease);
-}
-button.facade-cell:hover {
-  background-color: var(--color-raised);
-}
-/* An hour where nothing ran: no pane, only the ruler's tick. */
-.facade-tick {
-  width: 1px;
-  height: 0.4rem;
-  background-color: var(--color-border);
-}
-html[data-world="workbench"] .facade-tick {
-  background-color: var(--color-pane-edge);
-}
-/* An hour with no data is never drawn like a quiet one or a worked one: a broken node, three short
-   strokes down each side of where the pane would be, in the secondary ink. */
-.facade-nodata {
-  width: 0.667rem;
-  height: 0.933rem;
-  background:
-    linear-gradient(var(--color-muted-foreground) 50%, transparent 0) left / 1px 4px repeat-y,
-    linear-gradient(var(--color-muted-foreground) 50%, transparent 0) right / 1px 4px repeat-y;
-}
-/* Where the operator last looked: a notch cut into the ruler. */
-.facade-notch {
-  position: absolute;
-  bottom: 0;
-  left: calc(var(--notch) / var(--facade-cells) * 100%);
-  width: 2px;
-  height: 0.6rem;
-  margin-left: -1px;
-  background-color: var(--color-foreground);
-}
-/* A facade cell jumped to these rows: they hold Raised for a moment, then switch back. */
-.facade-hit {
-  background-color: var(--color-raised);
-  transition: background-color var(--switch-duration) var(--switch-ease);
+html[data-performance="on"] .attention-gauge::after {
+  animation: none;
+  transform: scaleX(0.5);
 }
 
 /* Tool rows stack on one plate, separated by hairlines */

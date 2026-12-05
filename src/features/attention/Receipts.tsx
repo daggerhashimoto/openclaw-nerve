@@ -37,13 +37,16 @@ export function ReceiptLine({
   compact,
   onUndo,
   hints = false,
+  navHead = false,
   className,
 }: {
   entry: PendingAction;
   compact: boolean;
   onUndo: (key: string) => void;
-  /** Shows the u keycap (desk keyboard use). */
+  /** Shows the u keycap (desktop keyboard use). */
   hints?: boolean;
+  /** Undo is where focus lands when the receipt takes the place of the item it acted on. */
+  navHead?: boolean;
   className?: string;
 }) {
   const [listOpen, setListOpen] = useState(false);
@@ -85,6 +88,7 @@ export function ReceiptLine({
             <span aria-hidden="true" className="text-muted-foreground">·</span>
             <button
               type="button"
+              data-nav-head={navHead ? '' : undefined}
               onClick={() => onUndo(entry.key)}
               className={cn(variantClass('text', compact), 'shrink-0')}
             >

@@ -182,13 +182,17 @@ describe('createCommands sound command', () => {
 });
 
 describe('createCommands view commands', () => {
-  it('palette offers Go to Attention', () => {
+  it('palette offers Go to Desk, which also comes up for the old name', () => {
     for (const canShowKanban of [true, false]) {
       const onSetViewMode = vi.fn();
       const cmds = createCommands({ ...noopActions(), onSetViewMode, canShowKanban });
-      const attention = cmds.find((c) => c.label === 'Go to Attention');
-      expect(attention).toBeDefined();
-      attention!.action();
+      const desk = cmds.find((c) => c.label === 'Go to Desk');
+      expect(desk).toBeDefined();
+      expect(desk!.keywords).toEqual(expect.arrayContaining(['desk', 'attention']));
+      for (const query of ['attention', 'Go to Attention', 'desk']) {
+        expect(filterCommands(cmds, query).map((c) => c.id)).toContain('open-attention');
+      }
+      desk!.action();
       expect(onSetViewMode).toHaveBeenCalledWith('attention');
       expect(cmds.some((c) => c.label === 'Open Chat View')).toBe(true);
       expect(cmds.some((c) => c.label === 'Open Tasks View')).toBe(canShowKanban);

@@ -114,13 +114,13 @@ export function failingItems(items: AttentionItem[]): AttentionItem[] {
  * named. With none, the heading says nothing needs the operator only when the board is all clear.
  */
 export function headlineFor(
-  counts: { failing: number; waiting: number; working: number; later?: number },
+  counts: { failing: number; waiting: number; working: number; later?: number; workingWord?: string },
   allClear: boolean,
 ): { parts: HeadlinePart[]; text: string; lead?: string } {
   const parts: HeadlinePart[] = [];
   if (counts.failing > 0) parts.push({ n: counts.failing, word: 'failing', tone: 'error' });
   if (counts.waiting > 0) parts.push({ n: counts.waiting, word: 'waiting on you', tone: 'operator' });
-  if (counts.working > 0) parts.push({ n: counts.working, word: 'working', tone: 'live' });
+  if (counts.working > 0) parts.push({ n: counts.working, word: counts.workingWord ?? 'working', tone: 'live' });
   const later = counts.later ?? 0;
   // Parked items close the line, quietly: they are not waiting, and the board says how many.
   if (parts.length === 0 && later > 0 && allClear) {

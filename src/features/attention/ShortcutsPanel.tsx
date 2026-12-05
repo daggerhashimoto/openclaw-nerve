@@ -20,8 +20,9 @@ const SHORTCUTS: Array<{ keys: string[]; label: string; then?: boolean }> = [
   { keys: ['o'], label: 'Open the source' },
   { keys: ['u'], label: 'Undo the last action' },
   { keys: ['n'], label: 'Show new items' },
-  { keys: ['g', 'n'], label: 'Go to Now', then: true },
-  { keys: ['g', 't'], label: 'Go to Today', then: true },
+  { keys: ['g', 'n'], label: 'Go to Needs you', then: true },
+  { keys: ['g', 's'], label: 'Go to Working slots', then: true },
+  { keys: ['g', 't'], label: 'Go to Completed today', then: true },
   { keys: ['/'], label: 'Ask the agent' },
   { keys: ['?'], label: 'Show or hide these keys' },
 ];

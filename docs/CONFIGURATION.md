@@ -173,7 +173,7 @@ Nerve injects `GATEWAY_TOKEN` on the server side, so the injection never sends i
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AGENT_NAME` | `Agent` | Display name shown in the UI and server info |
-| `NERVE_ATTENTION_SUMMARY_MODEL` | *(empty)* | `provider/model` for the Attention board's "What happened" summaries and the Today paragraph, e.g. `opencode-go/deepseek-v4.1-flash`. Each summary is a one-shot model run that adds nothing to the summarized thread. Empty uses the thread agent's default model (the main agent's for Today). |
+| `NERVE_ATTENTION_SUMMARY_MODEL` | *(empty)* | `provider/model` for the Desk's "What happened" summaries and the Today paragraph, e.g. `opencode-go/deepseek-v4.1-flash`. Each summary is a one-shot model run that adds nothing to the summarized thread. Empty uses the thread agent's default model (the main agent's for Today). |
 
 ```bash
 AGENT_NAME=Friday
@@ -349,7 +349,7 @@ REPLICATE_BASE_URL=https://api.replicate.com/v1
 | `CODEX_DIR` | `.codex` | Codex CLI directory, relative to your home directory. Nerve reads `auth.json` and `sessions/` from it for the OpenAI plan limits, only when the Gateway reports none. |
 | `CLAUDE_BIN` | auto-detected | Path to the `claude` CLI, used only for the Claude plan limits when the Gateway reports none. Without it, Nerve checks `~/.local/bin`, `~/.claude/local`, `/usr/local/bin`, `/opt/homebrew/bin`, the `PATH` of the server, the global folders of npm, pnpm, Volta, Bun and Yarn, nvm, fnm, asdf and mise, and finally asks your login shell (`command -v claude`). A `CLAUDE_BIN` that points nowhere is reported, not searched past. |
 | `BD_BIN` | auto-detected | Path to the Beads `bd` binary used to show bead details. Without it, Nerve checks `~/.local/bin`, `~/.npm-global/bin`, `~/.volta/bin` and `~/.bun/bin`, then falls back to `bd` on `PATH`. |
-| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`), the working folder of the Claude plan-limits fallback (`claude-usage/`), web push state (`push/`: the generated VAPID keypair and device subscriptions), and the Attention board's thread summaries (`attention/summaries.json`), Today paragraphs (`attention/day-summary.json`), Later list (`attention/later.json`) and seen marks (`attention/seen.json`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
+| `NERVE_DATA_DIR` | `~/.nerve` | Where Nerve keeps its device identity (`device-identity.json`), Kanban data (`kanban/`), the working folder of the Claude plan-limits fallback (`claude-usage/`), web push state (`push/`: the generated VAPID keypair and device subscriptions), and the Desk's thread summaries (`attention/summaries.json`), Today paragraphs (`attention/day-summary.json`), Later list (`attention/later.json`) and seen marks (`attention/seen.json`). Setup reads (or creates) the device identity here when pre-pairing. Model files, voice phrases and updater state stay under `~/.nerve` regardless. |
 | `NERVE_WORKSPACE_REMOTE` | `false` | Set to `true` to treat agent workspaces as remote: the file and config panels go through gateway RPC instead of the local disk, the Memory panel shows a "Sandboxed workspace" notice instead of its list (manage memories on the gateway host), file watching is off, and binary previews and file mutations (rename, move, trash) are unavailable. Without it, Nerve treats a workspace as remote when its directory does not exist locally. |
 
 ### File paths
@@ -496,7 +496,7 @@ The **Host** tab shows the machine Nerve runs on, not the browser's. It opens wi
 
 - It reads only while Settings is open on Host and the browser tab is visible, and it keeps still under performance mode and reduced motion. With the status bar toggle off and Settings not on Host, nothing is requested.
 - Nerve's own server answers it, so the tab stays open while the gateway is down.
-- Colour only: a figure turns the operator colour at 85% or more and red at 95% or more, with the state in words ("high", "critical") beside it. Nothing alerts, notifies or raises an Attention item.
+- Colour only: a figure turns the operator colour at 85% or more and red at 95% or more, with the state in words ("high", "critical") beside it. Nothing alerts, notifies or raises a Desk item.
 - The numbers are for the signed-in operator. No agent can read them (see [`GET /api/system/resources`](./API.md#system-resources)).
 - A field the platform cannot provide is hidden. A VPS has no temperatures; a Mac has no iowait, steal or out-of-memory count, and its swap shows as a size without a percentage because macOS grows swap on demand.
 - On a Mac, memory used is app memory plus wired plus compressed, the way Activity Monitor counts it, so it reads lower than `top`'s PhysMem line, which counts cached files as used. The status bar's Disk is the root filesystem (the Data volume on a Mac).

@@ -26,6 +26,7 @@ export function FoldRow({
   onReveal,
   /** Takes every item at once; absent when the items have no such action (tasks turned off). */
   onAll,
+  card = false,
   children,
 }: {
   fold: Fold;
@@ -39,6 +40,8 @@ export function FoldRow({
   /** Opens the items whose commands a collapsed row cannot show whole. */
   onReveal?: () => void;
   onAll?: () => void;
+  /** Phones: the fold is a card among the cards of what waits, its items flat rows inside it. */
+  card?: boolean;
   /** The items, each as its own row, shown while the fold is open. */
   children: React.ReactNode;
 }) {
@@ -78,7 +81,7 @@ export function FoldRow({
       className={cn(
         'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
         compact
-          ? 'min-h-[60px] gap-3 py-2 pl-4 hover:bg-raised'
+          ? cn('min-h-[60px] gap-3 py-2', card ? 'pl-3' : 'pl-4 hover:bg-raised')
           : cn('min-h-[44px] gap-2.5 rounded-[3px] py-1.5 pl-1 pr-1 group-hover/head:bg-raised group-has-[:focus-visible]/head:bg-raised', hints && 'bg-raised'),
       )}
     >
@@ -119,10 +122,11 @@ export function FoldRow({
       data-at={Math.max(...fold.items.map((item) => item.updatedAt))}
       data-jump={fold.items.map((item) => `${item.source}:${item.sourceId}`).join(' ')}
       data-nav-current={hints || undefined}
-      className={cn('group flex min-w-0 flex-col', compact && 'border-b border-border', hints && 'rounded-[3px] outline-1 outline-offset-1 outline-border')}
+      data-tone={card && compact ? 'waiting' : undefined}
+      className={cn('group flex min-w-0 flex-col', card && compact ? 'attention-card' : compact && 'border-b border-border', hints && 'rounded-[3px] outline-1 outline-offset-1 outline-border')}
     >
       {compact ? (
-        <div className="flex min-w-0 items-center gap-2 pr-3">
+        <div className={cn('flex min-w-0 items-center gap-2', card ? 'pr-2.5' : 'pr-3')}>
           {toggle}
           {all}
         </div>

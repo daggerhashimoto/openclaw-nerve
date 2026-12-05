@@ -81,3 +81,13 @@ export function decidingLine(item: AttentionItem): string | undefined {
   if (changes && changes.length > 0) return changes.join(', ');
   return evidence ? firstSentence(evidence) : undefined;
 }
+
+/**
+ * The lead headline's size: large while it is a headline, stepping down as it grows into a
+ * paragraph (an agent's question is shown whole, never cut), so a long one does not fill the screen.
+ */
+export function headlineSize(text: string): string {
+  if (text.length <= 90) return 'text-[1.6rem] leading-[1.15]';
+  if (text.length <= 180) return 'text-[1.333rem] leading-[1.22]';
+  return 'text-[1.133rem] leading-[1.35]';
+}

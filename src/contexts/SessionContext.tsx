@@ -38,6 +38,19 @@ const TERMINAL_PING_DEDUP_MS = 5_000;
 // Use the full session list for the sidebar so older root chats stay visible.
 const FULL_SESSIONS_LIMIT = 1000;
 const MAIN_SESSION_KEY = 'agent:main:main';
+/**
+ * The chat open in this browser tab, so a reload reopens it. Per tab (sessionStorage), so two tabs
+ * can sit in different chats. It is only a preference: the first list decides whether it still exists.
+ */
+const OPEN_SESSION_STORAGE_KEY = 'nerve:openSession';
+
+function readStoredOpenSession(): string {
+  try {
+    return sessionStorage.getItem(OPEN_SESSION_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
 const SESSIONS_SPAWNED_LIMIT = 500;
 /** How long a reported missing sessions.json holds before the hidden cron list is asked again. */
 const HIDDEN_STORE_RECHECK_MS = 5 * 60_000;
@@ -285,6 +298,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     currentSessionRef.current = key;
     setCurrentSessionRaw(key);
     markSessionRead(key);
+    if (key) {
+      try { sessionStorage.setItem(OPEN_SESSION_STORAGE_KEY, key); } catch { /* ignore storage errors */ }
+    }
   }, [markSessionRead]);
 
   // Cron sessions read from the gateway's sessions.json, for older gateways that leave them out
@@ -692,9 +708,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       for (const [agentId, startedBy] of removedAgentsBefore) {
         if (startedBy <= refreshId) removedAgentsBefore.delete(agentId);
       }
+      // Until a chat is open, the one this tab had open before a reload is preferred, if the list has it.
       // A new gateway lists no session until the first message: the default agent's main chat is
       // where that message goes, and sending it there creates the chat.
-      const nextCurrentSession = pickDefaultSessionKey(newSessions, currentSessionRef.current) || MAIN_SESSION_KEY;
+      const preferredSession = currentSessionRef.current || readStoredOpenSession();
+      const nextCurrentSession = pickDefaultSessionKey(newSessions, preferredSession) || MAIN_SESSION_KEY;
 
       // This answer carries the totals an estimate stood in for, so a session that is not writing drops
       // its estimate (after a reconnect too, where no last frame came). One still writing keeps it.

@@ -254,6 +254,18 @@ describe('Later', () => {
     expect(within(line).getByText('until 18:00').className).toContain('font-mono');
   });
 
+  it('a row\'s open Later menu stands above the Ask dock, so a row low on the screen keeps every choice', async () => {
+    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
+    await renderView();
+    const zLayer = (el: Element) => el.className.split(' ').find((name) => /^z-\d+$/.test(name));
+    const dock = screen.getByRole('region', { name: 'Ask the agent' }).closest('.sticky')!;
+    const strip = within(itemOf('Second review')).getByTestId('attention-row-quiet');
+    expect(zLayer(strip)).toBe(zLayer(dock));
+
+    fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Later' }));
+    expect(Number(zLayer(strip)!.slice(2))).toBeGreaterThan(Number(zLayer(dock)!.slice(2)));
+  });
+
   it('Undo before the window closes sends nothing', async () => {
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     await renderView();

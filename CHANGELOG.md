@@ -113,7 +113,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Today's failing count agrees with the board once failures are marked seen, and the day summary leaves seen failures out
 - "N tasks done" counts the tasks that reached done today since the last look, and on a phone jumps to them in Today
 - A chat the summaries could not read is asked for again after five minutes, with no Refresh
-- On a phone, a facade cell lights rows in the half that is shown, and a live cell opens Chats today
 - Bring back puts the item straight back in Waiting on you
 - No connect form flashes on load
 - A dropped gateway reconnects at once when the network comes back, the page is shown again or a gateway restart succeeds, and Reconnect in Settings works while it retries

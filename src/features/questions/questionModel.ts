@@ -300,7 +300,8 @@ export function draftFromTypedAnswer(question: QuestionItem, typed: string): Que
       : undefined;
     const byLabel = question.options.find((o) => o.label.toLowerCase() === part.toLowerCase()
       || optionValue(o).toLowerCase() === part.toLowerCase());
-    const match = byNumber ?? byLabel;
+    // A label the user can see wins over an option's position, so an option shown as "2" is picked by typing 2.
+    const match = byLabel ?? byNumber;
     if (match && !selected.includes(optionValue(match))) selected.push(optionValue(match));
     else if (!match) free.push(part);
   }

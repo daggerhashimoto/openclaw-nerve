@@ -692,7 +692,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       for (const [agentId, startedBy] of removedAgentsBefore) {
         if (startedBy <= refreshId) removedAgentsBefore.delete(agentId);
       }
-      const nextCurrentSession = pickDefaultSessionKey(newSessions, currentSessionRef.current);
+      // A new gateway lists no session until the first message: the default agent's main chat is
+      // where that message goes, and sending it there creates the chat.
+      const nextCurrentSession = pickDefaultSessionKey(newSessions, currentSessionRef.current) || MAIN_SESSION_KEY;
 
       // This answer carries the totals an estimate stood in for, so a session that is not writing drops
       // its estimate (after a reconnect too, where no last frame came). One still writing keeps it.
@@ -1102,7 +1104,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUnreadSessionKeys(next);
     }
     if (shouldReplaceCurrent) {
-      setCurrentSession(pickDefaultSessionKey(remaining));
+      setCurrentSession(pickDefaultSessionKey(remaining) || MAIN_SESSION_KEY);
     }
   }, [setCurrentSession]);
 

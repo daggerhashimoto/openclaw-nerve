@@ -1178,6 +1178,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // ─── Send message ─────────────────────────────────────────────────────────
   const handleSend = useCallback(async (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload): Promise<SendResult> => {
+    // Before the session list has answered no chat is open, and the gateway refuses a send without
+    // one: the message stays with the operator and nothing goes into the transcript.
+    if (!currentSessionRef.current) return { ok: false, error: 'No chat is open yet. Send it again in a moment.' };
     const sendSeq = ++voiceSendSeqRef.current;
     const isVoice = text.startsWith('[voice] ');
     // A newer send owns the pending voice flag; the previous run can no longer clear it.

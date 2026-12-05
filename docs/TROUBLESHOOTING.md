@@ -204,7 +204,7 @@ curl http://127.0.0.1:3080/health
 
 ### Gateway does not connect from a new hostname
 
-**Symptom:** Opening Nerve through a new hostname, IP or port (a reverse proxy, a tailnet name, the HTTPS port) loads the page, but the gateway never connects, and the connect form says "Could not connect to Nerve from" that address. The `/ws` upgrade fails with 403 `Origin not allowed`.
+**Symptom:** Opening Nerve through a new hostname, IP or port (a reverse proxy, a tailnet name, the HTTPS port) loads the page, but the gateway never connects, and the connect form says "Could not connect to Nerve from" that address. The `/ws` upgrade fails with 403 `Origin not allowed`. (The browser hides the status from the page, so the form shows the same message when the sign-in has expired and `/ws` answers 401. If the address is already on the list, reload the page and sign in again.)
 
 **Cause:** WebSocket upgrades and CORS accept only localhost origins and those in `ALLOWED_ORIGINS`.
 

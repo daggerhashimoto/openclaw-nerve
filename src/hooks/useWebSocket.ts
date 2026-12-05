@@ -327,8 +327,9 @@ export function useWebSocket(): UseWebSocketReturn {
 
       ws.onerror = () => {
         if (gen !== connectionGenRef.current) return;
-        // Don't set error message during reconnect attempts (too noisy)
-        if (!isReconnect) {
+        // Don't set error message during reconnect attempts (too noisy), nor when a connection
+        // that was accepted drops: the hint is about a first connect that never got through
+        if (!isReconnect && !hasConnectedRef.current) {
           setConnectError(socketErrorText(window.location));
         }
       };

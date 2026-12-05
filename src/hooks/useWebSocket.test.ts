@@ -354,6 +354,30 @@ describe('useWebSocket', () => {
         expect(result.current.connectError).toContain('check URL');
       });
 
+      it('stays quiet when a connection that was accepted drops with an error', async () => {
+        const wsInstances = trackSockets();
+        const { result } = renderHook(() => useWebSocket());
+
+        act(() => {
+          result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        act(() => {
+          simulateAuthHandshake(wsInstances[0]);
+        });
+        act(() => {
+          const ws = wsInstances[0];
+          ws.readyState = MockWebSocket.CLOSED;
+          ws.onerror?.(new Event('error'));
+          ws.onclose?.(new CloseEvent('close', { code: 1006 }));
+        });
+
+        expect(result.current.connectionState).toBe('reconnecting');
+        expect(result.current.connectError).toBe('');
+      });
+
       it('stays quiet when a reconnect after a lost connection fails', async () => {
         const wsInstances = trackSockets();
         const { result } = renderHook(() => useWebSocket());

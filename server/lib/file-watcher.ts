@@ -44,6 +44,47 @@ const WORKSPACE_PREFIX = 'workspace-';
 const pendingWorkspacePaths = new Map<string, Set<string>>();
 const WORKSPACE_BURST_LIMIT = 20;
 
+// Node's own recursive watcher, the one Linux uses, throws some watch failures from inside its callbacks (a folder
+// that is already unreadable when it appears, the system's limit on watches), where no `error` listener can catch
+// them, so they would end the server. While a recursive workspace watch runs there, a process-level listener keeps
+// the server up for exactly those, logging each distinct one once. Any other error ends the server as it does with
+// no listener: the error and its stack on stderr, exit code 1.
+let recursiveWatchGuardInstalled = false;
+const loggedRecursiveWatchErrors = new Set<string>();
+
+/** True only for a failed system call thrown from inside Node's internal recursive watcher. */
+export function isRecursiveWatchInternalError(err: unknown): err is NodeJS.ErrnoException {
+  return err instanceof Error
+    && typeof (err as NodeJS.ErrnoException).syscall === 'string'
+    && typeof err.stack === 'string'
+    && err.stack.includes('node:internal/fs/recursive_watch');
+}
+
+function surviveRecursiveWatchError(err: unknown): void {
+  if (isRecursiveWatchInternalError(err)) {
+    if (loggedRecursiveWatchErrors.has(err.message)) return;
+    loggedRecursiveWatchErrors.add(err.message);
+    console.warn('[file-watcher] part of a workspace cannot be watched, use manual refresh there:', err.message);
+    return;
+  }
+  console.error(err);
+  process.exit(1);
+}
+
+/** Installed once, with the first recursive workspace watch, where Node runs its own JS recursive watcher. */
+function installRecursiveWatchGuard(): void {
+  if (recursiveWatchGuardInstalled || process.platform === 'darwin' || process.platform === 'win32') return;
+  recursiveWatchGuardInstalled = true;
+  process.on('uncaughtException', surviveRecursiveWatchError);
+}
+
+function removeRecursiveWatchGuard(): void {
+  if (!recursiveWatchGuardInstalled) return;
+  recursiveWatchGuardInstalled = false;
+  process.off('uncaughtException', surviveRecursiveWatchError);
+  loggedRecursiveWatchErrors.clear();
+}
+
 function broadcastSoon(source: string, send: () => void): void {
   if (pendingBySource.has(source)) return;
   pendingBySource.set(source, setTimeout(() => {
@@ -245,9 +286,12 @@ function watchWorkspaceTree(workspace: AgentWorkspace): void {
     });
 
     workspaceWatchers.set(workspace.agentId, watcher);
+    installRecursiveWatchGuard();
     // A folder in the workspace the watch cannot read (another owner, mode 700, a Docker volume) or the
     // system's limit on watches: on Linux the rest of the workspace stays watched, so the watcher is kept
-    // and the error logged once. Without an `error` listener the failure would end the server.
+    // and the error logged once. Without an `error` listener the failure would end the server. Node 24
+    // throws the same failures from inside its watcher instead when a folder is already unreadable as it
+    // appears; the process-level guard above keeps the server up for those.
     let watchErrorLogged = false;
     watcher.on('error', (err) => {
       if (watchErrorLogged) return;
@@ -348,6 +392,7 @@ export async function startFileWatcher(): Promise<void> {
  * Call this during graceful shutdown.
  */
 export function stopFileWatcher(): void {
+  removeRecursiveWatchGuard();
   clearPendingBroadcasts();
   closeWatchers(rootDirWatchers);
   closeWatchers(memoryWatchers);

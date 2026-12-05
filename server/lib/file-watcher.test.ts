@@ -80,9 +80,14 @@ vi.mock('./workspace-detect.js', () => ({
   isWorkspaceLocal: vi.fn(async () => true),
 }));
 
+let loadedModule: typeof import('./file-watcher.js') | null = null;
+
+/** A fresh module; the one loaded before it is stopped first, so nothing it installed outlives its test. */
 async function loadWatcherModule() {
+  loadedModule?.stopFileWatcher();
   vi.resetModules();
-  return import('./file-watcher.js');
+  loadedModule = await import('./file-watcher.js');
+  return loadedModule;
 }
 
 afterEach(async () => {
@@ -408,6 +413,127 @@ describe('watch errors', () => {
       expect(targets.filter((target) => target === '/tmp/home/workspace/memory')).toHaveLength(2);
     } finally {
       warn.mockRestore();
+    }
+  });
+});
+
+describe('errors thrown from inside the recursive watcher', () => {
+  /** The error Node 24.22.3 threw on Linux for `sudo mkdir -m 700 locked2` in a watched folder. */
+  function recursiveWatchError(message = "EACCES: permission denied, watch '/tmp/ws/locked2'") {
+    return Object.assign(new Error(message), {
+      errno: -13,
+      syscall: 'watch',
+      code: 'EACCES',
+      stack: [
+        `Error: ${message}`,
+        '    at FSWatcher.<computed> (node:internal/fs/watchers:323:19)',
+        '    at watch (node:fs:2608:36)',
+        '    at #watch (node:internal/fs/recursive_watch:171:17)',
+        '    at #scanFolder (node:internal/fs/recursive_watch:187:21)',
+        '    at #addEntry (node:internal/fs/recursive_watch:237:23)',
+        '    at #onFolderEvent (node:internal/fs/recursive_watch:270:23)',
+      ].join('\n'),
+    });
+  }
+
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  function setPlatform(platform: NodeJS.Platform) {
+    Object.defineProperty(process, 'platform', { ...realPlatform, value: platform });
+  }
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', realPlatform);
+  });
+
+  async function startRecursiveWatch(recursive = true) {
+    runtime.workspaceWatchRecursive = recursive;
+    runtime.existing = new Set(['/tmp/home/workspace', '/tmp/home/workspace-research']);
+    runtime.listConfiguredAgentWorkspaces.mockReturnValue([
+      { agentId: 'research', workspaceRoot: '/tmp/home/workspace-research' },
+    ]);
+    const mod = await loadWatcherModule();
+    await mod.startFileWatcher();
+    return mod;
+  }
+
+  function addedListeners(before: ReturnType<typeof process.listeners>) {
+    return process.listeners('uncaughtException').filter((listener) => !before.includes(listener));
+  }
+
+  it('recognizes only a failed system call thrown from inside Node\'s recursive watcher', async () => {
+    const { isRecursiveWatchInternalError } = await loadWatcherModule();
+
+    expect(isRecursiveWatchInternalError(recursiveWatchError())).toBe(true);
+    expect(isRecursiveWatchInternalError(new Error('boom'))).toBe(false);
+    expect(isRecursiveWatchInternalError(Object.assign(new Error("EACCES: permission denied, open '/etc/shadow'"), {
+      syscall: 'open',
+      code: 'EACCES',
+      stack: "Error: EACCES: permission denied, open '/etc/shadow'\n    at Object.readFileSync (node:fs:441:20)\n    at readConfig (/srv/nerve/server/lib/config.js:12:3)",
+    }))).toBe(false);
+    // A bug in code the watcher calls back into is not a watch failure.
+    const bug = new TypeError("Cannot read properties of undefined (reading 'split')");
+    bug.stack = `${bug.message}\n    at onChange (/srv/nerve/server/lib/file-watcher.js:200:5)\n    at #emit (node:internal/fs/recursive_watch:120:10)`;
+    expect(isRecursiveWatchInternalError(bug)).toBe(false);
+    expect(isRecursiveWatchInternalError('EACCES')).toBe(false);
+    expect(isRecursiveWatchInternalError(null)).toBe(false);
+  });
+
+  it('installs one process listener while a recursive workspace watch runs on Linux, and removes it on stop', async () => {
+    setPlatform('linux');
+    const before = process.listeners('uncaughtException');
+
+    const mod = await startRecursiveWatch();
+    expect(runtime.watched.filter((entry) => entry.target.startsWith('/tmp/home/workspace'))).toHaveLength(2);
+    expect(addedListeners(before)).toHaveLength(1);
+
+    await mod.startFileWatcher();
+    expect(addedListeners(before)).toHaveLength(1);
+
+    mod.stopFileWatcher();
+    expect(addedListeners(before)).toHaveLength(0);
+  });
+
+  it('installs nothing without a recursive watch, or where Node watches recursively itself', async () => {
+    const before = process.listeners('uncaughtException');
+
+    setPlatform('linux');
+    await startRecursiveWatch(false);
+    expect(addedListeners(before)).toHaveLength(0);
+
+    setPlatform('darwin');
+    await startRecursiveWatch(true);
+    expect(addedListeners(before)).toHaveLength(0);
+  });
+
+  it('keeps the server up for a recursive watch failure, logged once per message, and exits for anything else', async () => {
+    setPlatform('linux');
+    const before = process.listeners('uncaughtException');
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await startRecursiveWatch();
+      const [guard] = addedListeners(before) as Array<(err: unknown, origin: string) => void>;
+
+      guard(recursiveWatchError(), 'uncaughtException');
+      guard(recursiveWatchError(), 'uncaughtException');
+      guard(recursiveWatchError("ENOSPC: System limit for number of file watchers reached, watch '/tmp/ws/repo'"), 'uncaughtException');
+
+      expect(exit).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+        '[file-watcher] part of a workspace cannot be watched, use manual refresh there:',
+        '[file-watcher] part of a workspace cannot be watched, use manual refresh there:',
+      ]);
+
+      const crash = new Error('boom');
+      guard(crash, 'uncaughtException');
+      expect(error).toHaveBeenCalledWith(crash);
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      exit.mockRestore();
+      warn.mockRestore();
+      error.mockRestore();
     }
   });
 });

@@ -25,6 +25,8 @@ cd ~/nerve
 npm run update -- --yes
 ```
 
+Updating from 1.6.0? Read [Updating from 1.6.0](#updating-from-160) first.
+
 On Linux the installer sets Nerve up as a system service (`/etc/systemd/system/nerve.service`), which only root may restart. When you are not root, the updater restarts it with `sudo -n`, so it needs sudo to allow `systemctl restart nerve.service` without a password. If sudo would ask for one, the updater stops with exit 10 once it has resolved the target version, before it changes anything (a dry run only warns, and an install that is already up to date reports that as usual). Then update without the restart and restart the service yourself once the update succeeds:
 
 ```bash
@@ -180,6 +182,30 @@ From 1.5.4, Nerve connects to the OpenClaw gateway with connect protocol v4 only
 - The Classic skin and the fourteen community themes are gone. A saved light theme opens as Daylight and any other as Workbench Night, so there is nothing to do.
 - The rate limiter now reads `X-Forwarded-For` from the right. Behind more than one reverse proxy, for example a remote proxy in front of a local one, list every proxy address in `TRUSTED_PROXIES`. Otherwise every client behind the outer proxy shares one rate-limit bucket.
 - Nerve's built-in HTTPS listener now records its state explicitly in `.env`: setup writes `SSL_PORT=3443` when HTTPS is on and an empty `SSL_PORT=` when it is off, so leftover `certs/` no longer opens a listener after HTTPS is turned off. Existing `.env` files that have certificates but no `SSL_PORT` line keep starting HTTPS on the default `3443`, whatever the bind address; no manual change is required, and `npm run setup` writes the explicit value on its next run.
+
+### Updating from 1.6.0
+
+The updater that runs is the one you already have, so the update from 1.6.0 runs the 1.6.0 updater. It lacks two changes this release makes to the updater, so do this for that one update:
+
+- **Linux, system service, not root.** The 1.6.0 updater restarts `nerve.service` without `sudo`, which fails, and then fails the rollback's restart too, ending in "Rollback failed" (exit 70). The command the 1.6.0 Update dialog shows runs into this. Update without the restart and restart the service yourself:
+
+  ```bash
+  cd ~/nerve
+  npm run update -- --yes --no-restart && sudo systemctl restart nerve.service
+  ```
+
+  If an update already ended with exit 70, see [The service restart command fails](#the-service-restart-command-fails-exit-50-or-70).
+
+- **Every install.** The 1.6.0 updater installs no skills, so agents miss the new `nerve-questions` and `nerve-rich-output` skills and keep the 1.6.0 copy of `nerve-kanban` in `~/.openclaw/workspace/skills`. After the update, run once:
+
+  ```bash
+  cd ~/nerve
+  npm run skills:install
+  ```
+
+  It installs all three skills in `~/.openclaw/skills` and removes the old `nerve-kanban` copy.
+
+From the next update on, the updater does both itself.
 
 ## Troubleshooting
 

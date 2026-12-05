@@ -1121,7 +1121,7 @@ describe('AttentionView', () => {
       expect(value.refresh).not.toHaveBeenCalled();
 
       await pass(1000);
-      expect(calls()).toEqual([{ url: '/api/kanban/tasks/t1/approve', method: 'POST', body: {} }]);
+      expect(calls()).toEqual([{ url: '/api/kanban/tasks/t1/approve', method: 'POST', body: { version: 1 } }]);
       expect(value.refresh).toHaveBeenCalledTimes(1);
       // Sent: out of sight until the source answers again, and listed as handled.
       expect(screen.queryByTestId('attention-receipt')).toBeNull();
@@ -1184,7 +1184,8 @@ describe('AttentionView', () => {
       expect(within(start).getByRole('alert')).toHaveTextContent('Could not approve: Task is not in review');
       expect(within(start).getByRole('button', { name: 'Approve' })).toBeEnabled();
       expect(within(start).getByRole('button', { name: 'Request changes' })).toBeEnabled();
-      expect(value.refresh).not.toHaveBeenCalled();
+      // The source is read again: it may hold a newer result than the one refused
+      expect(value.refresh).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Could not approve \u2018Fix the flaky retry test\u2019: Task is not in review');
 
       fireEvent.click(screen.getByRole('button', { name: /Handled this visit/ }));
@@ -1288,7 +1289,7 @@ describe('AttentionView', () => {
 
       expect(within(itemOf('Nightly backup')).getByRole('alert')).toHaveTextContent('Could not run: gateway down');
       expect(within(itemOf('Nightly backup')).getByRole('button', { name: 'Run now' })).toBeEnabled();
-      expect(value.refresh).not.toHaveBeenCalled();
+      expect(value.refresh).toHaveBeenCalledTimes(1);
     });
 
     it('a review that comes back after Request changes starts clean', async () => {

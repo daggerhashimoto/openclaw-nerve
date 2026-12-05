@@ -180,6 +180,7 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
           runEndedAt: run?.endedAt,
           sessionKey: linkedKey,
           links: taskLinks(task),
+          version: task.version,
         },
       });
       continue;

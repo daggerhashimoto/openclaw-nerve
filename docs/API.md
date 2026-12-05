@@ -3414,6 +3414,7 @@ Approve a task in review. Moves it to `done`.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `note` | `string` | No | Approval note (max 5000 chars). Added to `feedback` as `operator` |
+| `version` | `number` | No | The task `version` the operator reviewed. If the task changed since (a worker sent a newer result back to review), it stays in `review` and the request answers 409. Without it, any task in `review` is approved |
 
 **Response:** The updated `KanbanTask` object with `status: "done"`.
 
@@ -3421,9 +3422,10 @@ Approve a task in review. Moves it to `done`.
 
 | Status | Body | Condition |
 |--------|------|-------------|
-| 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON or `note` too long |
+| 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON, `note` too long, or `version` not a positive integer |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
 | 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "done", "message": "Cannot approve task in \"<status>\" status; must be \"review\"" }` | Task not in `review` |
+| 409 | `{ "error": "version_conflict", "details": "...", "serverVersion": 5, "latest": { ... } }` | `version` given and the task changed since; it is left as it is |
 
 ### `POST /api/kanban/tasks/:id/reject`
 

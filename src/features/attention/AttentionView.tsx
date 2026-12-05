@@ -633,6 +633,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       onFailed: (entry, error) => {
         dropPlateCommit(entry.key);
         announce(`${error.replace(/^(Could not [^:]+):/, `$1 ‘${entry.item.title}’:`)}`);
+        // The source may have moved on (a task sent back with a newer result refuses an approval of the old one)
+        if (entry.action !== 'later') refresh();
       },
     });
   }, [deferred, forgetApproval, reloadApprovals, refresh, announce, dropPlateCommit]);

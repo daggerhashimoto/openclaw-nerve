@@ -398,10 +398,11 @@ Approve a task in review: `review` to `done`.
 | Field | Type | Notes |
 |---|---|---|
 | `note` | string (max 5000) | Added to feedback as `operator` |
+| `version` | number | Optional. The task `version` that was reviewed; a task changed since stays in `review` and answers `409 version_conflict` |
 
 **Response:** `200` with the updated `KanbanTask`.
 
-**Errors:** `400 validation_error`, `404 not_found`, `409 invalid_transition` if not in `review` (`Cannot approve task in "<status>" status; must be "review"`).
+**Errors:** `400 validation_error`, `404 not_found`, `409 invalid_transition` if not in `review` (`Cannot approve task in "<status>" status; must be "review"`), `409 version_conflict` if `version` was given and the task changed since (the body carries `serverVersion` and `latest`).
 
 ```bash
 curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/approve" \

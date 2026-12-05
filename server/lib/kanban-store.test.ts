@@ -932,6 +932,34 @@ describe('approveTask', () => {
   it('throws TaskNotFoundError for missing task', async () => {
     await expect(store.approveTask('nonexistent')).rejects.toThrow(TaskNotFoundError);
   });
+
+  it('approves the version the operator reviewed', async () => {
+    const task = await createSampleTask({ status: 'todo' });
+    await store.updateTask(task.id, task.version, { status: 'review' });
+    const reviewed = await store.getTask(task.id);
+
+    const approved = await store.approveTask(reviewed.id, undefined, 'operator', reviewed.version);
+    expect(approved.status).toBe('done');
+  });
+
+  it('leaves a task that changed since the review in review', async () => {
+    const task = await createSampleTask({ status: 'todo' });
+    await store.updateTask(task.id, task.version, { status: 'review' });
+    const seen = await store.getTask(task.id);
+    // A worker sends a newer result back to review
+    await store.updateTask(seen.id, seen.version, { result: 'A newer result' });
+
+    try {
+      await store.approveTask(seen.id, undefined, 'operator', seen.version);
+      expect.fail('Expected VersionConflictError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(VersionConflictError);
+      expect((err as VersionConflictError).serverVersion).toBe(seen.version + 1);
+    }
+    const after = await store.getTask(seen.id);
+    expect(after.status).toBe('review');
+    expect(after.result).toBe('A newer result');
+  });
 });
 
 // ── Reject ───────────────────────────────────────────────────────────

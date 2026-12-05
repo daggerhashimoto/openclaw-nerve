@@ -116,6 +116,22 @@ function resolveModelId(raw: string, options: GatewayModelInfo[]): string {
   return raw;
 }
 
+/**
+ * The model a session names. sessions.list reports a bare id with its provider beside it
+ * (`model: 'claude-haiku-5-5', modelProvider: 'opencode-go'`); the two together pick the catalog
+ * row, so a model offered on two harnesses reads as the one the session runs on. A model the
+ * catalog has as it is, or a pair it does not have, stays as reported and is matched as before.
+ */
+function sessionModelRef(
+  model: string | undefined,
+  provider: string | undefined,
+  catalog: GatewayModelInfo[] | null,
+): string | undefined {
+  if (!model || !provider || !catalog || catalog.some((m) => m.id === model)) return model;
+  const ref = `${provider}/${model}`;
+  return catalog.some((m) => m.id === ref) ? ref : model;
+}
+
 function modelRefsMatch(a: string | null | undefined, b: string | null | undefined, options: GatewayModelInfo[]): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
@@ -199,7 +215,7 @@ async function fetchGatewayModels(agentId?: string | null): Promise<GatewayModel
   }
 }
 
-async function fetchGatewaySessionInfo(sessionKey?: string): Promise<{ model?: string; thinking?: string } | null> {
+async function fetchGatewaySessionInfo(sessionKey?: string): Promise<{ model?: string; modelProvider?: string; thinking?: string } | null> {
   try {
     const params = sessionKey ? `?sessionKey=${encodeURIComponent(sessionKey)}` : '';
     const res = await fetch(`/api/gateway/session-info${params}`);
@@ -316,8 +332,8 @@ export function useModelEffort(): UseModelEffortReturn {
   // for rows without a model (cron and subagent rooms).
   const rawCurrentSessionModel = useMemo(() => {
     const s = sessions.find(sess => getSessionKey(sess) === currentSession);
-    return s?.model || resolvedSessionModels[currentSession] || null;
-  }, [sessions, currentSession, resolvedSessionModels]);
+    return sessionModelRef(s?.model, s?.modelProvider, gatewayModels) || resolvedSessionModels[currentSession] || null;
+  }, [sessions, currentSession, resolvedSessionModels, gatewayModels]);
 
   const modelOptionsList = useMemo(
     () => buildSelectableModelList(gatewayModels, rawCurrentSessionModel || model),
@@ -361,7 +377,8 @@ export function useModelEffort(): UseModelEffortReturn {
   // Priority: session.model from gateway → resolved cache (from transcript/cron, for rows without one)
   const currentSessionModel = useMemo(() => {
     const sessionRecord = sessions.find(sess => getSessionKey(sess) === currentSession);
-    const raw = sessionRecord?.model || resolvedSessionModels[currentSession];
+    const raw = sessionModelRef(sessionRecord?.model, sessionRecord?.modelProvider, modelOptionsList)
+      || resolvedSessionModels[currentSession];
     if (!raw) return null;
 
     if (modelRefsMatch(raw, primaryModelId, modelOptionsList)) {
@@ -781,13 +798,18 @@ export function useModelEffort(): UseModelEffortReturn {
         try {
           const info = await fetchGatewaySessionInfo(pickedInRoom || undefined);
           if (currentSessionRef.current !== pickedInRoom) return;
-          if (info?.model) {
-            if (modelRefsMatch(info.model, primaryModelId, modelOptionsList)) {
+          const reported = sessionModelRef(info?.model, info?.modelProvider, modelOptionsList);
+          // A bare id with no provider cannot tell a model from its twin on another harness: one
+          // that names the picked model confirms the pick.
+          const bareTwinOfPick = Boolean(reported) && !modelOptionsList.some((m) => m.id === reported)
+            && baseModelName(reported as string) === baseModelName(next);
+          if (reported && !bareTwinOfPick) {
+            if (modelRefsMatch(reported, primaryModelId, modelOptionsList)) {
               setSelectedModel(INHERITED_MODEL_VALUE);
             } else {
               // An exact id wins over a shared bare name, so a model's twin on another harness
               // is not mistaken for it.
-              const confirmedId = resolveModelId(info.model, modelOptionsList);
+              const confirmedId = resolveModelId(reported, modelOptionsList);
               const confirmed = modelOptionsList.find(m => m.id === confirmedId);
               if (confirmed) {
                 setSelectedModel(confirmed.id);

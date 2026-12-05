@@ -4288,3 +4288,30 @@ describe('full workflow via HTTP', () => {
     expect(reExecuted.run!.status).toBe('running');
   });
 });
+
+describe('the completion report to the parent agent', () => {
+  it('names the operator notes a sent-back run followed, and says nothing extra on a first run', async () => {
+    const { buildKanbanParentCompletionMessage } = await import('./kanban.js');
+    const base = {
+      id: 'haiku', title: 'Write a haiku about rain', description: 'Three lines.', status: 'in-progress',
+    } as unknown as KanbanTask;
+    const params = {
+      parentSessionKey: 'agent:linus:main',
+      childSessionKey: 'agent:linus:subagent:1',
+      outcome: 'completed' as const,
+      result: 'Snow on the rooftops',
+    };
+
+    const first = buildKanbanParentCompletionMessage({ ...params, task: { ...base, feedback: [] } });
+    expect(first).not.toContain('sent this task back');
+
+    const rerun = buildKanbanParentCompletionMessage({
+      ...params,
+      task: { ...base, feedback: [{ at: 1, by: 'operator', note: 'Make it about snow', result: 'Rain on the tin roof' }] },
+    });
+    expect(rerun).toContain(
+      'The operator sent this task back from review. This run was asked to follow their notes, oldest first:\n- Make it about snow',
+    );
+    expect(rerun.indexOf('Make it about snow')).toBeLessThan(rerun.indexOf('Result:'));
+  });
+});

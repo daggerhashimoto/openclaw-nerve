@@ -399,6 +399,69 @@ describe('SpawnAgentDialog', () => {
     });
   });
 
+  it('offers no thinking level for a native agent that chooses its own effort, and spawns without one', async () => {
+    globalThis.fetch = vi.fn(() => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        models: [
+          {
+            id: 'anthropic/claude-opus-5-5',
+            label: 'opus',
+            name: 'Claude Opus 5.5',
+            provider: 'anthropic',
+            runtime: { id: 'claude-cli', label: 'Claude Code' },
+            role: 'primary',
+            thinkingLevels: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }],
+            thinkingDefault: 'medium',
+          },
+          {
+            // What OpenClaw 2026.12.2 reports: no levels for Antigravity's models.
+            id: 'acp-antigravity/gemini-4-neon',
+            label: 'Gemini 4 Neon',
+            provider: 'acp-antigravity',
+            runtime: { id: 'acp-antigravity', label: 'Antigravity' },
+            role: 'allowed',
+          },
+        ],
+        error: null,
+        source: 'gateway',
+      }),
+    } as Response)) as typeof fetch;
+    const onSpawn = vi.fn(async () => {});
+    renderDialog(onSpawn);
+    fireEvent.click(screen.getByText('New agent'));
+
+    // A level picked for the primary model...
+    const modelSelect = await screen.findByRole('button', { name: 'Select model' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select thinking level' })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Select thinking level' }));
+    fireEvent.pointerDown(await screen.findByRole('option', { name: 'high' }));
+    expect(screen.getByRole('button', { name: 'Select thinking level' })).toHaveTextContent('high');
+
+    // ...is dropped when Antigravity is picked, and the select is unavailable with the reason.
+    fireEvent.click(modelSelect);
+    fireEvent.pointerDown(await screen.findByRole('option', { name: 'Antigravity - Gemini 4 Neon' }));
+    const thinkingSelect = screen.getByRole('button', { name: 'Select thinking level' });
+    await waitFor(() => expect(thinkingSelect).toHaveTextContent('Auto'));
+    expect(thinkingSelect).toBeDisabled();
+    expect(thinkingSelect).toHaveAttribute(
+      'title',
+      'Antigravity chooses its own effort. OpenClaw offers no effort levels for Gemini 4 Neon.',
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
+    fireEvent.click(screen.getByText('Create agent'));
+
+    await waitFor(() => {
+      expect(onSpawn).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'root',
+        model: 'acp-antigravity/gemini-4-neon',
+        thinking: undefined,
+      }));
+    });
+  });
+
   it('keeps the dialog open when spawning is deferred by a guard', async () => {
     const onSpawn = vi.fn(async () => false);
     const onOpenChange = vi.fn();

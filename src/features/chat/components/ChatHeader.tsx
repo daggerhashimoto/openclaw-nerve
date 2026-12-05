@@ -77,6 +77,7 @@ export function ChatHeader({
     selectedModelTitle,
     selectedEffort,
     selectedEffortLabel,
+    effortUnavailableReason,
     handleModelChange,
     handleEffortChange,
     controlsDisabled,
@@ -184,8 +185,8 @@ export function ChatHeader({
             value={selectedEffort}
             onChange={handleEffortChange}
             ariaLabel="Effort"
-            disabled={controlsDisabled}
-            title={controlsDisabled ? 'Connect to gateway to change effort' : undefined}
+            disabled={controlsDisabled || Boolean(effortUnavailableReason)}
+            title={controlsDisabled ? 'Connect to gateway to change effort' : effortUnavailableReason ?? undefined}
             triggerClassName={`max-w-[82px] sm:max-w-none ${selectTriggerClass}`}
             displayLabel={selectedEffortLabel}
             options={effortOptions}

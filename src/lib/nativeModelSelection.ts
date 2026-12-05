@@ -11,6 +11,7 @@
  * - The native agent runs under its own permissions. When a session's permissions do not allow
  *   that, the gateway refuses with `AGENT_RUNTIME_RESTRICTED`, and its details say whether the
  *   operator may switch this one session to the agent's native permissions.
+ * - The native agent picks its own effort. See `nativeAgentChoosesEffort`.
  */
 
 import { isGatewayRefusal } from './gatewayRequestError';
@@ -35,6 +36,32 @@ export function providerOfModelRef(ref: string): string | null {
 export function isNativeAgentModel(model: { provider?: string; runtime?: { id: string } } | null | undefined): boolean {
   const runtime = model?.runtime?.id;
   return Boolean(runtime && runtime !== 'openclaw' && runtime === model?.provider);
+}
+
+/**
+ * Whether the native agent chooses this model's effort itself, so there is no level to offer or send:
+ * a native-agent catalog row that publishes no thinking levels.
+ *
+ * OpenClaw 2026.12.2 publishes none for Antigravity's models. The session row still gets the generic
+ * `off`-`high` ladder with `off` as its default, which is where a misleading "off" came from, and
+ * `sessions.patch` stores a level picked from it. But the level never reaches Antigravity: its effort
+ * option is `thinking_level`, which OpenClaw does not map to, so the agent keeps its own default.
+ * When the gateway publishes levels for such a model, they are its real ones and the control is back.
+ */
+export function nativeAgentChoosesEffort(
+  model: { provider?: string; runtime?: { id: string }; thinkingLevels?: readonly { id?: unknown }[] | null } | null | undefined,
+): boolean {
+  if (!isNativeAgentModel(model)) return false;
+  const levels = model?.thinkingLevels;
+  return !Array.isArray(levels) || !levels.some((level) => typeof level?.id === 'string' && level.id.trim() !== '');
+}
+
+/** What the effort control says, closed, when the native agent chooses the effort. */
+export const NATIVE_EFFORT_LABEL = 'Auto';
+
+/** Why the effort control is unavailable for such a model: its tooltip. */
+export function nativeEffortText(harness: string | null, modelName: string): string {
+  return `${harness ?? 'The native agent'} chooses its own effort. OpenClaw offers no effort levels for ${modelName}.`;
 }
 
 export type RuntimeRestrictionReason =

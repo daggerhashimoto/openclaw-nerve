@@ -3089,7 +3089,7 @@ All task endpoints return a `KanbanTask` object. Optional fields are left out of
 | `dueAt` | `number` | Due date (epoch ms) |
 | `estimateMin` | `number` | Estimated minutes |
 | `actualMin` | `number` | Actual minutes |
-| `feedback` | `array` | Feedback entries `{ at, by, note }`, added by approve (with a note), reject, and abort (with a note) |
+| `feedback` | `array` | Feedback entries `{ at, by, note }`, added by approve (with a note), reject, and abort (with a note). A reject's entry also keeps the result it sent back as `result` (up to 4000 characters) |
 
 **Run link object** (`run`):
 
@@ -3359,7 +3359,7 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 **Launch settings:**
 - Model: request `model`, then the task's `model`, then the board's `defaultModel`. If none is set, no model is sent with the launch.
 - Thinking: request `thinking`, then the task's `thinking`, then the board's `defaultThinking`. If the result is empty or `off`, the run is launched with `low`.
-- The worker's prompt contains the task title and description (the title again when there is no description) and asks for a clear summary of what was done.
+- The worker's prompt contains the task title and description (the title again when there is no description) and asks for a clear summary of what was done. For a task that was sent back, it also carries the result that was rejected and the last five feedback notes, so the agent can change that work as asked.
 
 **Execution paths:**
 - Every task runs as a child session under an agent root. The parent is the assignee's root session `agent:<id>:main`, or the main agent's root `agent:main:main` when the task is unassigned or assigned to `operator`. Nerve checks that it exists with `sessions.list` (sessions active in the last 7 days, then the full list, limit 1000 each). It then creates a child session `agent:<id>:subagent:<uuid>` with `sessions.create` (`parentSessionKey`, `label`, `model`) and sends the prompt with `sessions.send` (`thinking`). If the send fails, the child session is deleted. Nerve polls `sessions.list` until the child reports `status: "done"` or is idle and no longer busy, reads the last assistant message with `sessions.get`, and sends a completion report (result or error) into the parent root session. This path is used on every platform.
@@ -3375,14 +3375,14 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
 | 409 | `{ "error": "duplicate_execution", "details": "Task is already being executed" }` | The task is already `in-progress` (with or without an active run) |
 | 409 | `{ "error": "invalid_execution_target", "details": "Parent agent session not found: agent:<id>:main" }` | The parent root session does not exist (the assignee's, or `agent:main:main` for an unassigned or `operator` task) |
-| 409 | `{ "error": "invalid_transition", "from": "done", "to": "in-progress", "message": "Cannot execute task in \"done\" status; must be \"todo\" or \"backlog\"" }` | Task is not in `todo` or `backlog` |
+| 409 | `{ "error": "invalid_transition", "from": "done", "to": "in-progress", "details": "This task is not waiting to run. It is in Done.", "message": "<same as details>" }` | Task is not in `todo` or `backlog` |
 | 500 | `{ "error": "Internal server error" }` | The gateway session lookup for the parent root failed |
 
 **Notes:**
 - Pollers check 3 seconds after launch, then every 5 seconds, for up to 720 checks (about 60 minutes). After that the run fails with `Run timed out (polling limit reached)`.
 - Pollers live in the server process. When Nerve restarts, it picks up every task that is still `in-progress` with a running run, 3 seconds after start-up, from the identifiers stored on the run. A resumed poller reads the child session before the limit counts the run's age, so a run that finished while Nerve was down completes as below, and a run that is still going has its 720 checks counted from `run.startedAt`. A child that has left the session list is read from its history, and the run completes only when the history ends with the agent's final reply (`__openclaw.runTerminal`, or `stopReason: "stop"`). Otherwise it keeps being polled until the limit.
 - On success the task moves to `review` with the agent's last message as `result` (`Completed (no result text)` when there is none). Kanban markers in it become proposals and are stripped from `result`.
-- On failure the task moves back to `todo` with `run.status: "error"` and `run.error` set. A launch failure shows as `Spawn failed: <message>`.
+- On failure the task moves back to `todo` with `run.status: "error"` and `run.error` set. A launch failure shows as `Spawn failed: <message>`. A child that times out, is interrupted (a gateway restart) or is stopped ends the run at the next check, as `Agent run timed out`, `Agent run was interrupted` or `Agent run was stopped`; a stopped child sends its parent root no report.
 
 ### `POST /api/kanban/tasks/:id/complete`
 
@@ -3415,8 +3415,8 @@ Without `error`: `run.status` becomes `done`, the task moves to `review`, and a 
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON, missing `sessionKey`, or fields over their limits |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "review", "message": "No active run to complete on task \"<id>\"" }` | The task has no run with `status: "running"` (`to` is `todo` when `error` was sent) |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "review", "message": "Run key mismatch for task \"<id>\": active run is \"<key>\", got \"<sessionKey>\"" }` | `sessionKey` does not match the active run. Nothing is changed and no proposals are created |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "review", "details": "No active run to complete on task \"<id>\"", "message": "<same as details>" }` | The task has no run with `status: "running"` (`to` is `todo` when `error` was sent) |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "review", "details": "Run key mismatch for task \"<id>\": active run is \"<key>\", got \"<sessionKey>\"", "message": "<same as details>" }` | `sessionKey` does not match the active run. Nothing is changed and no proposals are created |
 
 ### `POST /api/kanban/tasks/:id/approve`
 
@@ -3445,12 +3445,12 @@ Approve a task in review. Moves it to `done`.
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON, `note` too long, or `version` not a positive integer |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "done", "message": "Cannot approve task in \"<status>\" status; must be \"review\"" }` | Task not in `review` |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "done", "details": "This task is not waiting for review. It is in <column title>.", "message": "<same as details>" }` | Task not in `review` |
 | 409 | `{ "error": "version_conflict", "details": "...", "serverVersion": 5, "latest": { ... } }` | `version` given and the task changed since; it is left as it is |
 
 ### `POST /api/kanban/tasks/:id/reject`
 
-Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and `resultAt` so it can be executed again.
+Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and `resultAt` so it can be executed again. The feedback entry keeps the result it sent back as `result`, and the next run's prompt carries it with the note.
 
 **Rate limit:** General (60/min)
 
@@ -3474,7 +3474,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Missing body, invalid JSON, or missing or empty `note` |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "message": "Cannot reject task in \"<status>\" status; must be \"review\"" }` | Task not in `review` |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "details": "This task is not waiting for review. It is in <column title>.", "message": "<same as details>" }` | Task not in `review` |
 
 ### `POST /api/kanban/tasks/:id/abort`
 
@@ -3502,7 +3502,7 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON or `note` too long |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "message": "Cannot abort task: must be \"in-progress\" with an active run" }` | Task not `in-progress` with a running run |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "details": "This task is not running. It is in <column title>.", "message": "<same as details>" }` | Task not `in-progress` with a running run |
 
 ### `GET /api/kanban/proposals`
 

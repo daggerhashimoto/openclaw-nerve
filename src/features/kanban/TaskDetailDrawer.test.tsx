@@ -457,6 +457,40 @@ describe('TaskDetailDrawer', () => {
       expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     });
 
+    it('keeps what the operator typed when Save meets a version conflict, and saves it on the next Save', async () => {
+      const user = userEvent.setup();
+      const running = makeTask({
+        status: 'in-progress',
+        version: 4,
+        priority: 'normal',
+        run: { sessionKey: 'kb-task-1', startedAt: 10, status: 'running' },
+      });
+      // The run finished meanwhile: the task went on to Review, and another device raised its priority
+      const latest = makeTask({ status: 'review', version: 6, priority: 'high', result: 'Done' });
+      const conflict = Object.assign(new Error('version_conflict'), { latest });
+      const onUpdate = vi.fn()
+        .mockRejectedValueOnce(conflict)
+        .mockResolvedValueOnce(makeTask({ status: 'review', version: 7, description: 'Hello, with more detail' }));
+      const { rerenderTask } = renderLive(running, onUpdate);
+
+      await user.type(screen.getByRole('textbox', { name: 'Description' }), ', with more detail');
+      rerenderTask(makeTask({ ...latest, version: 5, priority: 'normal' }));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(await screen.findByText(/This task changed while you were editing\. Your changes are still here\./)).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Hello, with more detail');
+      expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('review');
+      expect(screen.getByRole('combobox', { name: 'Priority' })).toHaveValue('high');
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
+      const [, second] = onUpdate.mock.calls[1] as [string, Record<string, unknown>];
+      expect(second).toMatchObject({ description: 'Hello, with more detail', priority: 'high', version: 6 });
+      // The task stays in Review: the status it had when the form opened is not sent back
+      expect(second.status).not.toBe('in-progress');
+    });
+
     it('saves the next edit against the version the last save returned', async () => {
       const user = userEvent.setup();
       const onUpdate = vi.fn(async () => makeTask({ version: 4 }));

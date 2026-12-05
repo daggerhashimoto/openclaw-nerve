@@ -255,6 +255,16 @@ function getLastAssistantText(
   return fallback;
 }
 
+/** The notes from earlier rounds a run's instructions and its report carry, the newest ones. */
+const KANBAN_PROMPT_MAX_NOTES = 5;
+
+function operatorNotesFor(task: KanbanTask): string[] {
+  return (task.feedback ?? [])
+    .filter((entry) => entry.note?.trim())
+    .slice(-KANBAN_PROMPT_MAX_NOTES)
+    .map((entry) => entry.note.trim());
+}
+
 function trimKanbanParentReportText(text: string, maxChars = 4_000): string {
   const normalized = text.trim();
   if (!normalized) return 'Completed (no result text)';
@@ -262,7 +272,7 @@ function trimKanbanParentReportText(text: string, maxChars = 4_000): string {
   return `${normalized.slice(0, maxChars - 13).trimEnd()}\n\n[truncated]`;
 }
 
-function buildKanbanParentCompletionMessage(params: {
+export function buildKanbanParentCompletionMessage(params: {
   task: KanbanTask;
   parentSessionKey: string;
   childSessionKey: string;
@@ -281,6 +291,13 @@ function buildKanbanParentCompletionMessage(params: {
     `Child session: ${params.childSessionKey}`,
     `Outcome: ${params.outcome}`,
   ];
+
+  // A run that followed the operator's review notes says so: the parent saw the task's first brief
+  // only, and would otherwise read the changed result as a run that went off the brief.
+  const notes = operatorNotesFor(params.task);
+  if (notes.length > 0) {
+    lines.push('', 'The operator sent this task back from review. This run was asked to follow their notes, oldest first:', ...notes.map((note) => `- ${note}`));
+  }
 
   if (params.outcome === 'completed') {
     lines.push('', 'Result:', trimKanbanParentReportText(params.result ?? 'Completed (no result text)'));
@@ -351,6 +368,27 @@ function endsWithFinalReply(messages: Array<Record<string, unknown>>): boolean {
   if (last?.role !== 'assistant') return false;
   const meta = last.__openclaw as { runTerminal?: unknown } | undefined;
   return meta?.runTerminal === true || last.stopReason === 'stop';
+}
+
+/** A child's run status in lower case, as its session row or the subagent list gives it. */
+function runStatusWord(row: { status?: unknown }): string {
+  return String(row.status ?? '').toLowerCase();
+}
+
+/**
+ * The error a child's run ended with when it did not finish, or null while it is going or once it
+ * is done. Besides `failed`, a run ends `timeout` (the agent timeout), `interrupted` (a gateway
+ * restart) or `killed` (a Stop on the child): without these the card kept showing Running until
+ * the polling limit failed it an hour later.
+ */
+function unfinishedRunError(row: { status?: unknown; error?: unknown }, failedText: string): string | null {
+  const status = runStatusWord(row);
+  if (status === 'killed') return 'Agent run was stopped';
+  if (!['error', 'failed', 'timeout', 'interrupted'].includes(status)) return null;
+  if (typeof row.error === 'string' && row.error) return row.error;
+  if (status === 'timeout') return 'Agent run timed out';
+  if (status === 'interrupted') return 'Agent run was interrupted';
+  return failedText;
 }
 
 /**
@@ -510,8 +548,8 @@ function pollSessionCompletion(
         return;
       }
 
-      if (status === 'error' || status === 'failed') {
-        const errorMsg = (match.error as string) || 'Agent session failed';
+      const errorMsg = unfinishedRunError(match, 'Agent session failed');
+      if (errorMsg) {
         await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch(() => {});
         return;
       }
@@ -617,10 +655,11 @@ function pollFallbackSessionCompletion(
       }
 
       const status = session.status;
-      if (status === 'error' || status === 'failed') {
-        const errorMsg = session.error || 'Session failed';
+      const errorMsg = unfinishedRunError(session, 'Session failed');
+      if (errorMsg) {
         const failedTask = await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch(() => null);
-        if (failedTask) {
+        // A Stop sends the parent no report: the operator already knows, and it would wake the agent for nothing
+        if (failedTask && runStatusWord(session) !== 'killed') {
           try {
             await reportKanbanChildCompletionToParent({
               task: failedTask,
@@ -1370,6 +1409,8 @@ function handleWorkflowError(c: Context, err: unknown) {
       error: 'invalid_transition',
       from: err.from,
       to: err.to,
+      // The app shows `details`, as for every other error
+      details: err.message,
       message: err.message,
     }, 409);
   }
@@ -1377,6 +1418,30 @@ function handleWorkflowError(c: Context, err: unknown) {
     return c.json({ error: 'not_found', details: err.message }, 404);
   }
   throw err;
+}
+
+/**
+ * The instructions a task's run is sent. Each run is a new child session that remembers nothing,
+ * so a task sent back from review carries the result that was sent back and the operator's notes:
+ * the agent then changes that work as asked instead of starting over.
+ */
+function buildKanbanTaskPrompt(task: KanbanTask): string {
+  const parts = [
+    'You are working on a Kanban task.',
+    `Title: ${task.title}`,
+    `Description: ${task.description || task.title}`,
+  ];
+  const feedback = task.feedback ?? [];
+  const sentBack = [...feedback].reverse().find((entry) => entry.result?.trim())?.result;
+  if (sentBack) {
+    parts.push(`An earlier run of this task was sent back. Its result was:\n\n${sentBack}`);
+  }
+  const notes = operatorNotesFor(task);
+  if (notes.length > 0) {
+    parts.push(`Notes from the operator on earlier runs, oldest first:\n${notes.map((note) => `- ${note}`).join('\n')}`);
+  }
+  parts.push('Deliver your result as a clear summary of what was done.');
+  return parts.join('\n\n');
 }
 
 // POST /api/kanban/tasks/:id/execute
@@ -1443,15 +1508,6 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
       const titleSlug = existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
       const label = `kb-${titleSlug}-${existing.id}-v${existing.version + 1}-${Date.now()}`;
       const sessionKey = buildKanbanFallbackRunKey(label);
-      const taskDescription = existing.description || existing.title;
-      const prompt = `You are working on a Kanban task.
-
-Title: ${existing.title}
-
-Description: ${taskDescription}
-
-Deliver your result as a clear summary of what was done.`;
-
       const task = await store.executeTask(
         id,
         {
@@ -1461,6 +1517,8 @@ Deliver your result as a clear summary of what was done.`;
         },
         'operator',
       );
+      // From the task the run starts on, so a note that landed while this request waited is in it
+      const prompt = buildKanbanTaskPrompt(task);
 
       return {
         duplicate: false,

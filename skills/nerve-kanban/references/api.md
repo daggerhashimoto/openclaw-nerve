@@ -95,6 +95,7 @@ interface TaskFeedback {
   at: number;
   by: TaskActor;             // workflow endpoints always record "operator"
   note: string;
+  result?: string;           // on a reject: the result it sent back (up to 4000 chars), sent to the next run with the note
 }
 ```
 
@@ -164,7 +165,7 @@ Handler errors are JSON:
 | `validation_error` | 400 | `{ error, details, statuses }` | Board config: `Missing required board columns: ...` or `Cannot remove columns still in use: ...` |
 | `not_found` | 404 | `{ error, details }` | `Task not found: <id>`, `Proposal not found: <id>`, `Referenced task not found: <id>`. `GET /api/kanban/tasks/:id` returns `{ error }` only |
 | `version_conflict` | 409 | `{ error, serverVersion, latest }` | PATCH or reorder with a stale `version`. `latest` is the current task |
-| `invalid_transition` | 409 | `{ error, from, to, message }` | Workflow action not allowed from the task's current state |
+| `invalid_transition` | 409 | `{ error, from, to, details, message }` | Workflow action not allowed from the task's current state (`details` and `message` carry the same reason) |
 | `duplicate_execution` | 409 | `{ error, details }` | Execute on a task that is already `in-progress`. `details: "Task is already being executed"` |
 | `invalid_execution_target` | 409 | `{ error, details }` | Execute: the parent root session is missing (the assignee's, or `agent:main:main` for an unassigned task) |
 | `already_resolved` | 409 | `{ error, proposal }` | Approve or reject on a proposal that is not `pending` |
@@ -369,14 +370,14 @@ Start an agent run. Moves the task from `todo` or `backlog` to `in-progress` and
 
 **Response:** `200` with the updated `KanbanTask` (`status: "in-progress"`, `run.status: "running"`, `result` and `resultAt` cleared). `run.childSessionKey` and `run.runId` are attached later.
 
-**Completion:** the server checks 3 seconds after launch, then every 5 seconds, up to 720 checks (about 60 minutes). Success moves the task to `review` with the agent's last message as `result` (markers become proposals and are stripped). Failure, launch failure (`run.error: "Spawn failed: ..."`) or timeout (`"Run timed out (polling limit reached)"`) moves it back to `todo` with `run.status: "error"`.
+**Completion:** the server checks 3 seconds after launch, then every 5 seconds, up to 720 checks (about 60 minutes). Success moves the task to `review` with the agent's last message as `result` (markers become proposals and are stripped). Failure, launch failure (`run.error: "Spawn failed: ..."`), an agent run that timed out, was interrupted or was stopped (`"Agent run timed out"`, `"Agent run was interrupted"`, `"Agent run was stopped"`) or the polling limit (`"Run timed out (polling limit reached)"`) moves it back to `todo` with `run.status: "error"`.
 
 **Errors:**
 - `400 validation_error`: invalid JSON or fields.
 - `404 not_found`.
 - `409 duplicate_execution`: task is already `in-progress`, with or without an active run (`details: "Task is already being executed"`).
 - `409 invalid_execution_target`: `Parent agent session not found: agent:<id>:main` (`agent:main:main` for an unassigned task).
-- `409 invalid_transition`: task not in `todo` or `backlog` (`message: Cannot execute task in "<status>" status; must be "todo" or "backlog"`).
+- `409 invalid_transition`: task not in `todo` or `backlog` (`This task is not waiting to run. It is in <column title>.`).
 - `500`: the gateway session lookup for the parent root failed.
 
 ```bash
@@ -402,7 +403,7 @@ Approve a task in review: `review` to `done`.
 
 **Response:** `200` with the updated `KanbanTask`.
 
-**Errors:** `400 validation_error`, `404 not_found`, `409 invalid_transition` if not in `review` (`Cannot approve task in "<status>" status; must be "review"`), `409 version_conflict` if `version` was given and the task changed since (the body carries `serverVersion` and `latest`).
+**Errors:** `400 validation_error`, `404 not_found`, `409 invalid_transition` if not in `review` (`This task is not waiting for review. It is in <column title>.`), `409 version_conflict` if `version` was given and the task changed since (the body carries `serverVersion` and `latest`).
 
 ```bash
 curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/approve" \
@@ -426,7 +427,7 @@ Reject a task in review: `review` to `todo`. Clears `run`, `result` and `resultA
 
 **Response:** `200` with the updated `KanbanTask`.
 
-**Errors:** `400 validation_error` (missing body or note), `404 not_found`, `409 invalid_transition` if not in `review` (`Cannot reject task in "<status>" status; must be "review"`).
+**Errors:** `400 validation_error` (missing body or note), `404 not_found`, `409 invalid_transition` if not in `review` (`This task is not waiting for review. It is in <column title>.`).
 
 ```bash
 curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/reject" \
@@ -450,7 +451,7 @@ Abort a running task: `in-progress` to `todo`, run marked `aborted`. Nerve stops
 
 **Response:** `200` with the updated `KanbanTask`.
 
-**Errors:** `400 validation_error`, `404 not_found`, `409 invalid_transition` if not `in-progress` with a running run (`Cannot abort task: must be "in-progress" with an active run`).
+**Errors:** `400 validation_error`, `404 not_found`, `409 invalid_transition` if not `in-progress` with a running run (`This task is not running. It is in <column title>.`).
 
 ```bash
 curl -X POST "$NERVE_URL/api/kanban/tasks/fix-login-bug/abort" \

@@ -1123,10 +1123,12 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
     expect(res.status).toBe(409);
-    const body = await res.json() as { error: string; from: string; to: string };
+    const body = await res.json() as { error: string; from: string; to: string; details: string };
     expect(body.error).toBe('invalid_transition');
     expect(body.from).toBe('done');
     expect(body.to).toBe('in-progress');
+    // The reason the app shows, in the words of the board's own columns
+    expect(body.details).toBe('This task is not waiting to run. It is in Done.');
   });
 
   it('returns 404 for missing task', async () => {
@@ -1394,6 +1396,59 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
       }));
     });
     expect(invokeGatewayToolMock).not.toHaveBeenCalledWith('sessions_spawn', expect.anything());
+  });
+
+  describe('the instructions a run is sent', () => {
+    it.each([
+      { label: 'an assigned task', assignee: 'agent:reviewer' },
+      { label: 'an unassigned task', assignee: undefined },
+    ])('sends $label that was sent back the result and the note with its next run', async ({ assignee }) => {
+      const launchMock = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string; task: string }) => ({
+        sessionKey: buildMockRootSessionKey(label),
+        parentSessionKey,
+        knownSessionKeysBefore: [parentSessionKey],
+      }));
+      vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+        buildKanbanFallbackRunKey: buildMockRootSessionKey,
+        launchKanbanFallbackSubagentViaRpc: launchMock,
+      }));
+
+      const app = await buildApp();
+      const task = await createTask(app, {
+        status: 'todo',
+        title: 'Write a haiku about rain',
+        description: 'Three lines.',
+        ...(assignee === undefined ? {} : { assignee }),
+      });
+
+      const first = await (await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).json() as KanbanTask;
+      await waitInRealTime(() => expect(launchMock).toHaveBeenCalledTimes(1));
+      // A first run is sent what it always was
+      expect(launchMock.mock.calls[0][0].task).toBe(
+        'You are working on a Kanban task.\n\nTitle: Write a haiku about rain\n\nDescription: Three lines.\n\n'
+        + 'Deliver your result as a clear summary of what was done.',
+      );
+
+      const completed = await app.request(`/api/kanban/tasks/${task.id}/complete`, json({
+        sessionKey: first.run!.sessionKey,
+        result: 'Rain on the tin roof',
+      }));
+      expect(completed.status).toBe(200);
+      const rejected = await app.request(`/api/kanban/tasks/${task.id}/reject`, json({ note: 'Make it about snow' }));
+      expect(rejected.status).toBe(200);
+
+      const again = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+      expect(again.status).toBe(200);
+      await waitInRealTime(() => expect(launchMock).toHaveBeenCalledTimes(2));
+      expect(launchMock.mock.calls[1][0].task).toBe([
+        'You are working on a Kanban task.',
+        'Title: Write a haiku about rain',
+        'Description: Three lines.',
+        'An earlier run of this task was sent back. Its result was:\n\nRain on the tin roof',
+        'Notes from the operator on earlier runs, oldest first:\n- Make it about snow',
+        'Deliver your result as a clear summary of what was done.',
+      ].join('\n\n'));
+    });
   });
 
   it('fails fast when the main agent root an unassigned task runs under is missing', async () => {
@@ -2059,6 +2114,30 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     expect((await storedTask(stranded.id)).result).toBe('Listed and done');
   });
 
+  it('fails an unassigned task whose subagent is listed as timed out at once, not at the polling limit', async () => {
+    const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+      if (tool === 'subagents') {
+        return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, runId: 'run-primary-listed', status: 'timeout' }] };
+      }
+      return {};
+    });
+    const app = await buildApp({ invokeGatewayToolMock, executionMode: 'primary' });
+    const stranded = await strandRun(app, {
+      ranForMs: 5 * MINUTE,
+      childSessionKey: PRIMARY_CHILD,
+      runId: 'run-primary-listed',
+    });
+    const mod = await import('./kanban.js');
+
+    await mod.resumeKanbanRuns();
+    await pollOnce(3_000, async () => {
+      expect((await storedTask(stranded.id)).status).toBe('todo');
+    });
+    const failed = await storedTask(stranded.id);
+    expect(failed.run?.status).toBe('error');
+    expect(failed.run?.error).toBe('Agent run timed out');
+  });
+
   it('reads a run that is past the 60 minute limit before it counts, and fails it only if it is still going', async () => {
     const gatewayRpcMock = vi.fn(async (method: string) => {
       if (method === 'sessions.list') {
@@ -2606,8 +2685,9 @@ describe('POST /api/kanban/tasks/:id/approve', () => {
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/approve`, json({}));
     expect(res.status).toBe(409);
-    const body = await res.json() as { error: string };
+    const body = await res.json() as { error: string; details: string };
     expect(body.error).toBe('invalid_transition');
+    expect(body.details).toBe('This task is not waiting for review. It is in To do.');
   });
 
   it('returns 404 for missing task', async () => {
@@ -2704,6 +2784,19 @@ describe('POST /api/kanban/tasks/:id/reject', () => {
       note: 'nope',
     }));
     expect(res.status).toBe(409);
+    expect((await res.json() as { details: string }).details).toBe('This task is not waiting for review. It is in To do.');
+
+    // A column the operator renamed is named as they typed it
+    const columns = [
+      { key: 'backlog', title: 'Backlog', visible: true },
+      { key: 'todo', title: 'Up next', visible: true },
+      { key: 'in-progress', title: 'In Progress', visible: true },
+      { key: 'review', title: 'Review', visible: true },
+      { key: 'done', title: 'Done', visible: true },
+    ];
+    expect((await app.request('/api/kanban/config', jsonPut({ columns }))).status).toBe(200);
+    const renamed = await app.request(`/api/kanban/tasks/${task.id}/reject`, json({ note: 'nope' }));
+    expect((await renamed.json() as { details: string }).details).toBe('This task is not waiting for review. It is in Up next.');
   });
 
   it('returns 404 for missing task', async () => {
@@ -3191,8 +3284,9 @@ describe('POST /api/kanban/tasks/:id/abort', () => {
 
     const res = await app.request(`/api/kanban/tasks/${task.id}/abort`, json({}));
     expect(res.status).toBe(409);
-    const body = await res.json() as { error: string };
+    const body = await res.json() as { error: string; details: string };
     expect(body.error).toBe('invalid_transition');
+    expect(body.details).toBe('This task is not running. It is in To do.');
   });
 
   it('returns 404 for missing task', async () => {
@@ -4009,6 +4103,54 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     expect(String((parentReportCall?.[1] as Record<string, unknown>).message ?? '')).toContain('Worker crashed');
   });
 
+  it.each([
+    { status: 'timeout', error: 'Agent run timed out', reported: true },
+    { status: 'interrupted', error: 'Agent run was interrupted', reported: true },
+    { status: 'killed', error: 'Agent run was stopped', reported: false },
+  ])('ends a run whose child is $status at once with its real reason', async ({ status, error, reported }) => {
+    vi.useFakeTimers();
+    const childSessionKey = 'agent:reviewer:subagent:ended-child';
+    // Shaped like a production row: no error, agentState, busy or processing, only the status and when it ended
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') {
+        return {
+          sessions: [
+            { sessionKey: 'agent:reviewer:main' },
+            { key: childSessionKey, status, endedAt: 1_796_475_048_511, hasActiveRun: false },
+          ],
+        };
+      }
+      return {};
+    });
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: buildMockRootSessionKey,
+      launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
+        sessionKey: buildMockRootSessionKey(label),
+        parentSessionKey,
+        childSessionKey,
+        knownSessionKeysBefore: [parentSessionKey],
+      })),
+    }));
+
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const task = await createTask(app, { status: 'todo', title: 'Ended task', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+
+    await runFirstPoll(async () => {
+      const res = await app.request(`/api/kanban/tasks/${task.id}`);
+      expect((await res.json() as KanbanTask).status).toBe('todo');
+    });
+
+    const ended = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+    expect(ended.run?.status).toBe('error');
+    expect(ended.run?.error).toBe(error);
+    const parentReports = (gatewayRpcMock as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([method, params]) => method === 'sessions.send' && params?.key === 'agent:reviewer:main',
+    );
+    expect(parentReports).toHaveLength(reported ? 1 : 0);
+    if (reported) expect(String((parentReports[0][1] as Record<string, unknown>).message)).toContain(error);
+  });
+
   it('ignores late stale poller completion from run 1 after run 2 is active', async () => {
     vi.useFakeTimers();
 
@@ -4144,5 +4286,32 @@ describe('full workflow via HTTP', () => {
     const reExecuted = await reExecRes.json() as KanbanTask;
     expect(reExecuted.status).toBe('in-progress');
     expect(reExecuted.run!.status).toBe('running');
+  });
+});
+
+describe('the completion report to the parent agent', () => {
+  it('names the operator notes a sent-back run followed, and says nothing extra on a first run', async () => {
+    const { buildKanbanParentCompletionMessage } = await import('./kanban.js');
+    const base = {
+      id: 'haiku', title: 'Write a haiku about rain', description: 'Three lines.', status: 'in-progress',
+    } as unknown as KanbanTask;
+    const params = {
+      parentSessionKey: 'agent:linus:main',
+      childSessionKey: 'agent:linus:subagent:1',
+      outcome: 'completed' as const,
+      result: 'Snow on the rooftops',
+    };
+
+    const first = buildKanbanParentCompletionMessage({ ...params, task: { ...base, feedback: [] } });
+    expect(first).not.toContain('sent this task back');
+
+    const rerun = buildKanbanParentCompletionMessage({
+      ...params,
+      task: { ...base, feedback: [{ at: 1, by: 'operator', note: 'Make it about snow', result: 'Rain on the tin roof' }] },
+    });
+    expect(rerun).toContain(
+      'The operator sent this task back from review. This run was asked to follow their notes, oldest first:\n- Make it about snow',
+    );
+    expect(rerun.indexOf('Make it about snow')).toBeLessThan(rerun.indexOf('Result:'));
   });
 });

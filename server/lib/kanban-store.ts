@@ -85,6 +85,11 @@ export interface TaskFeedback {
   at: number;
   by: TaskActor;
   note: string;
+  /**
+   * On a reject: the result the note sent back (reject clears the task's own), so the next run's
+   * instructions can show the agent what the note is about. Capped at FEEDBACK_RESULT_MAX_CHARS.
+   */
+  result?: string;
 }
 
 export interface TaskRunLink {
@@ -290,6 +295,8 @@ export class InvalidTransitionError extends Error {
 // ── Constants ────────────────────────────────────────────────────────
 
 const CURRENT_SCHEMA_VERSION = 1;
+/** The most of a sent-back result a reject's feedback entry keeps: feedback rides on every read of the board. */
+const FEEDBACK_RESULT_MAX_CHARS = 4_000;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
@@ -308,6 +315,18 @@ const VALID_TASK_PRIORITIES = new Set<TaskPriority>(['critical', 'high', 'normal
 
 function getConfiguredStatuses(config: KanbanBoardConfig): TaskStatus[] {
   return config.columns.map((column) => column.key);
+}
+
+/**
+ * Where a task stands, for a refusal a person reads, named as the board shows the column
+ * (columnTitle in the app): a title the operator gave as typed, a stock one in sentence case.
+ */
+function columnTitleOf(config: KanbanBoardConfig, status: TaskStatus): string {
+  const title = config.columns.find((column) => column.key === status)?.title?.trim();
+  const stock = DEFAULT_CONFIG.columns.find((column) => column.key === status)?.title;
+  if (title && title !== stock) return title;
+  const words = stock ?? status.replace(/-/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase();
 }
 
 function getStatusOrderMap(config: KanbanBoardConfig): Map<string, number> {
@@ -925,7 +944,7 @@ export class KanbanStore {
         throw new InvalidTransitionError(
           task.status,
           'in-progress',
-          `Cannot execute task in "${task.status}" status; must be "todo" or "backlog"`,
+          `This task is not waiting to run. It is in ${columnTitleOf(data.config, task.status)}.`,
         );
       }
 
@@ -1021,7 +1040,7 @@ export class KanbanStore {
         throw new InvalidTransitionError(
           task.status,
           'done',
-          `Cannot approve task in "${task.status}" status; must be "review"`,
+          `This task is not waiting for review. It is in ${columnTitleOf(data.config, task.status)}.`,
         );
       }
 
@@ -1067,17 +1086,23 @@ export class KanbanStore {
         throw new InvalidTransitionError(
           task.status,
           'todo',
-          `Cannot reject task in "${task.status}" status; must be "review"`,
+          `This task is not waiting for review. It is in ${columnTitleOf(data.config, task.status)}.`,
         );
       }
 
       const now = Date.now();
       task.status = 'todo';
 
+      const sentBack = typeof task.result === 'string' ? task.result.trim() : undefined;
       task.feedback.push({
         at: now,
         by: (actor as TaskActor) ?? 'operator',
         note,
+        ...(sentBack ? {
+          result: sentBack.length > FEEDBACK_RESULT_MAX_CHARS
+            ? `${sentBack.slice(0, FEEDBACK_RESULT_MAX_CHARS)}\n\n[truncated]`
+            : sentBack,
+        } : {}),
       });
 
       // Clear the run so it can be re-executed
@@ -1115,7 +1140,7 @@ export class KanbanStore {
         throw new InvalidTransitionError(
           task.status,
           'todo',
-          `Cannot abort task: must be "in-progress" with an active run`,
+          `This task is not running. It is in ${columnTitleOf(data.config, task.status)}.`,
         );
       }
 

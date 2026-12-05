@@ -994,6 +994,23 @@ describe('rejectTask', () => {
     expect(rejected.resultAt).toBeUndefined();
   });
 
+  it('keeps the result it sent back on the note, for the next run, and caps a long one', async () => {
+    const task = await createSampleTask({ status: 'todo' });
+    await store.updateTask(task.id, task.version, { status: 'review', result: 'Some result' });
+    const rejected = await store.rejectTask(task.id, 'Redo this');
+    expect(rejected.feedback).toEqual([expect.objectContaining({ note: 'Redo this', result: 'Some result' })]);
+
+    const long = await createSampleTask({ status: 'todo' });
+    await store.updateTask(long.id, long.version, { status: 'review', result: 'x'.repeat(10_000) });
+    const [entry] = (await store.rejectTask(long.id, 'Shorter')).feedback;
+    expect(entry.result).toBe(`${'x'.repeat(4_000)}\n\n[truncated]`);
+
+    const empty = await createSampleTask({ status: 'todo' });
+    await store.updateTask(empty.id, empty.version, { status: 'review' });
+    const [bare] = (await store.rejectTask(empty.id, 'No result to keep')).feedback;
+    expect(bare).not.toHaveProperty('result');
+  });
+
   it('throws InvalidTransitionError for non-review task', async () => {
     const task = await createSampleTask({ status: 'todo' });
     await expect(store.rejectTask(task.id, 'nope')).rejects.toThrow(InvalidTransitionError);

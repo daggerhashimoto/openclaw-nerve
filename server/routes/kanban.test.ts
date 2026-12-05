@@ -1396,6 +1396,59 @@ describe('POST /api/kanban/tasks/:id/execute', () => {
     expect(invokeGatewayToolMock).not.toHaveBeenCalledWith('sessions_spawn', expect.anything());
   });
 
+  describe('the instructions a run is sent', () => {
+    it.each([
+      { label: 'an assigned task', assignee: 'agent:reviewer' },
+      { label: 'an unassigned task', assignee: undefined },
+    ])('sends $label that was sent back the result and the note with its next run', async ({ assignee }) => {
+      const launchMock = vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string; task: string }) => ({
+        sessionKey: buildMockRootSessionKey(label),
+        parentSessionKey,
+        knownSessionKeysBefore: [parentSessionKey],
+      }));
+      vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+        buildKanbanFallbackRunKey: buildMockRootSessionKey,
+        launchKanbanFallbackSubagentViaRpc: launchMock,
+      }));
+
+      const app = await buildApp();
+      const task = await createTask(app, {
+        status: 'todo',
+        title: 'Write a haiku about rain',
+        description: 'Three lines.',
+        ...(assignee === undefined ? {} : { assignee }),
+      });
+
+      const first = await (await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).json() as KanbanTask;
+      await waitInRealTime(() => expect(launchMock).toHaveBeenCalledTimes(1));
+      // A first run is sent what it always was
+      expect(launchMock.mock.calls[0][0].task).toBe(
+        'You are working on a Kanban task.\n\nTitle: Write a haiku about rain\n\nDescription: Three lines.\n\n'
+        + 'Deliver your result as a clear summary of what was done.',
+      );
+
+      const completed = await app.request(`/api/kanban/tasks/${task.id}/complete`, json({
+        sessionKey: first.run!.sessionKey,
+        result: 'Rain on the tin roof',
+      }));
+      expect(completed.status).toBe(200);
+      const rejected = await app.request(`/api/kanban/tasks/${task.id}/reject`, json({ note: 'Make it about snow' }));
+      expect(rejected.status).toBe(200);
+
+      const again = await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}));
+      expect(again.status).toBe(200);
+      await waitInRealTime(() => expect(launchMock).toHaveBeenCalledTimes(2));
+      expect(launchMock.mock.calls[1][0].task).toBe([
+        'You are working on a Kanban task.',
+        'Title: Write a haiku about rain',
+        'Description: Three lines.',
+        'An earlier run of this task was sent back. Its result was:\n\nRain on the tin roof',
+        'Notes from the operator on earlier runs, oldest first:\n- Make it about snow',
+        'Deliver your result as a clear summary of what was done.',
+      ].join('\n\n'));
+    });
+  });
+
   it('fails fast when the main agent root an unassigned task runs under is missing', async () => {
     const gatewayRpcMock = vi.fn(async (method: string) => {
       if (method === 'sessions.list') return { sessions: [{ sessionKey: 'agent:reviewer:main' }] };

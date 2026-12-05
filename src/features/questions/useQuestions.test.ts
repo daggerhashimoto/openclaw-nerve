@@ -144,6 +144,11 @@ describe('useQuestions', () => {
     const s = hook.result.current.state;
     expect(s.drafts['q-2'].glance_job.selected).toEqual(['Weather']);
     expect(s.drafts['q-1']?.glance_job?.selected ?? []).toEqual([]);
+    // A named question that has ended takes nothing, and no other question stands in for it.
+    let routed = true;
+    act(() => { routed = hook.result.current.routeComposerMessage(SESSION, 'glance_job: Weather', 'q-gone'); });
+    expect(routed).toBe(false);
+    expect(hook.result.current.state.drafts['q-1']?.glance_job?.selected ?? []).toEqual([]);
   });
 
   it('expires a question when its time runs out', async () => {

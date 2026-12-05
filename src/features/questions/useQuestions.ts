@@ -55,7 +55,8 @@ export interface QuestionsApi {
    * A message typed into the normal composer while a question waits: fill the
    * dock with it instead of sending it, so it is never lost. Returns false when
    * the session has no pending question (the caller sends normally). A caller that shows one
-   * question (the Desk) names it, so the text lands in the question it shows.
+   * question (the Desk) names it, so the text lands in the question it shows, or nowhere once
+   * that question has ended.
    */
   routeComposerMessage: (sessionKey: string, text: string, promptId?: string) => boolean;
   dismissNotice: (promptId: string) => void;
@@ -192,7 +193,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   const routeComposerMessage = useCallback((sessionKey: string, text: string, promptId?: string) => {
     const pending = pendingForSession(stateRef.current, sessionKey);
-    const prompt = (promptId && pending.find((p) => p.id === promptId)) || pending[0];
+    const prompt = promptId === undefined ? pending[0] : pending.find((p) => p.id === promptId);
     if (!prompt || !text.trim()) return false;
     update((st) => {
       const routed = routeTypedMessage(prompt, st.drafts[prompt.id], st.steps[prompt.id] ?? 0, text);

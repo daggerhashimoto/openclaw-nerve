@@ -85,6 +85,11 @@ export interface TaskFeedback {
   at: number;
   by: TaskActor;
   note: string;
+  /**
+   * On a reject: the result the note sent back (reject clears the task's own), so the next run's
+   * instructions can show the agent what the note is about. Capped at FEEDBACK_RESULT_MAX_CHARS.
+   */
+  result?: string;
 }
 
 export interface TaskRunLink {
@@ -290,6 +295,8 @@ export class InvalidTransitionError extends Error {
 // ── Constants ────────────────────────────────────────────────────────
 
 const CURRENT_SCHEMA_VERSION = 1;
+/** The most of a sent-back result a reject's feedback entry keeps: feedback rides on every read of the board. */
+const FEEDBACK_RESULT_MAX_CHARS = 4_000;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
@@ -1074,10 +1081,16 @@ export class KanbanStore {
       const now = Date.now();
       task.status = 'todo';
 
+      const sentBack = task.result?.trim();
       task.feedback.push({
         at: now,
         by: (actor as TaskActor) ?? 'operator',
         note,
+        ...(sentBack ? {
+          result: sentBack.length > FEEDBACK_RESULT_MAX_CHARS
+            ? `${sentBack.slice(0, FEEDBACK_RESULT_MAX_CHARS)}\n\n[truncated]`
+            : sentBack,
+        } : {}),
       });
 
       // Clear the run so it can be re-executed

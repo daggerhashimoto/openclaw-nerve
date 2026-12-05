@@ -3089,7 +3089,7 @@ All task endpoints return a `KanbanTask` object. Optional fields are left out of
 | `dueAt` | `number` | Due date (epoch ms) |
 | `estimateMin` | `number` | Estimated minutes |
 | `actualMin` | `number` | Actual minutes |
-| `feedback` | `array` | Feedback entries `{ at, by, note }`, added by approve (with a note), reject, and abort (with a note) |
+| `feedback` | `array` | Feedback entries `{ at, by, note }`, added by approve (with a note), reject, and abort (with a note). A reject's entry also keeps the result it sent back as `result` (up to 4000 characters) |
 
 **Run link object** (`run`):
 
@@ -3359,7 +3359,7 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 **Launch settings:**
 - Model: request `model`, then the task's `model`, then the board's `defaultModel`. If none is set, no model is sent with the launch.
 - Thinking: request `thinking`, then the task's `thinking`, then the board's `defaultThinking`. If the result is empty or `off`, the run is launched with `low`.
-- The worker's prompt contains the task title and description (the title again when there is no description) and asks for a clear summary of what was done.
+- The worker's prompt contains the task title and description (the title again when there is no description) and asks for a clear summary of what was done. For a task that was sent back, it also carries the result that was rejected and the last five feedback notes, so the agent can change that work as asked.
 
 **Execution paths:**
 - Every task runs as a child session under an agent root. The parent is the assignee's root session `agent:<id>:main`, or the main agent's root `agent:main:main` when the task is unassigned or assigned to `operator`. Nerve checks that it exists with `sessions.list` (sessions active in the last 7 days, then the full list, limit 1000 each). It then creates a child session `agent:<id>:subagent:<uuid>` with `sessions.create` (`parentSessionKey`, `label`, `model`) and sends the prompt with `sessions.send` (`thinking`). If the send fails, the child session is deleted. Nerve polls `sessions.list` until the child reports `status: "done"` or is idle and no longer busy, reads the last assistant message with `sessions.get`, and sends a completion report (result or error) into the parent root session. This path is used on every platform.
@@ -3450,7 +3450,7 @@ Approve a task in review. Moves it to `done`.
 
 ### `POST /api/kanban/tasks/:id/reject`
 
-Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and `resultAt` so it can be executed again.
+Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and `resultAt` so it can be executed again. The feedback entry keeps the result it sent back as `result`, and the next run's prompt carries it with the note.
 
 **Rate limit:** General (60/min)
 

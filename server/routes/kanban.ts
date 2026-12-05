@@ -1379,6 +1379,33 @@ function handleWorkflowError(c: Context, err: unknown) {
   throw err;
 }
 
+/** The notes from earlier rounds a run's instructions carry, the newest ones. */
+const KANBAN_PROMPT_MAX_NOTES = 5;
+
+/**
+ * The instructions a task's run is sent. Each run is a new child session that remembers nothing,
+ * so a task sent back from review carries the result that was sent back and the operator's notes:
+ * the agent then changes that work as asked instead of starting over.
+ */
+function buildKanbanTaskPrompt(task: KanbanTask): string {
+  const parts = [
+    'You are working on a Kanban task.',
+    `Title: ${task.title}`,
+    `Description: ${task.description || task.title}`,
+  ];
+  const feedback = task.feedback ?? [];
+  const sentBack = [...feedback].reverse().find((entry) => entry.result?.trim())?.result;
+  if (sentBack) {
+    parts.push(`An earlier run of this task was sent back. Its result was:\n\n${sentBack}`);
+  }
+  const notes = feedback.filter((entry) => entry.note?.trim()).slice(-KANBAN_PROMPT_MAX_NOTES);
+  if (notes.length > 0) {
+    parts.push(`Notes from the operator on earlier runs, oldest first:\n${notes.map((entry) => `- ${entry.note.trim()}`).join('\n')}`);
+  }
+  parts.push('Deliver your result as a clear summary of what was done.');
+  return parts.join('\n\n');
+}
+
 // POST /api/kanban/tasks/:id/execute
 app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
   const store = getKanbanStore();
@@ -1443,14 +1470,7 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
       const titleSlug = existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task';
       const label = `kb-${titleSlug}-${existing.id}-v${existing.version + 1}-${Date.now()}`;
       const sessionKey = buildKanbanFallbackRunKey(label);
-      const taskDescription = existing.description || existing.title;
-      const prompt = `You are working on a Kanban task.
-
-Title: ${existing.title}
-
-Description: ${taskDescription}
-
-Deliver your result as a clear summary of what was done.`;
+      const prompt = buildKanbanTaskPrompt(existing);
 
       const task = await store.executeTask(
         id,

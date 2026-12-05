@@ -1247,6 +1247,32 @@ describe('useModelEffort harness labels', () => {
     ]);
   });
 
+  it('tells a model that would read like the inherited option apart from it, keeping the values', async () => {
+    const primary: GatewayModelInfo = { id: 'opencode-go/glm-5', label: 'GLM 5', provider: 'opencode-go', role: 'primary', runtime: OPENCODE_GO };
+    const lookalike: GatewayModelInfo = { id: 'opencode-go/glm-5-eu', label: 'primary', alias: 'primary', name: 'GLM 5', provider: 'opencode-go', role: 'allowed', runtime: OPENCODE_GO };
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: [primary, lookalike], error: null }));
+      if (url.startsWith('/api/gateway/session-info?sessionKey=')) return Promise.resolve(jsonResponse({}));
+      if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+        return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof globalThis.fetch;
+    openRoom(primary.id);
+
+    const { result } = renderHook(() => useModelEffort());
+
+    await waitFor(() => {
+      expect(result.current.modelOptions).toHaveLength(3);
+    });
+    expect(result.current.modelOptions).toEqual([
+      { value: 'primary', label: 'OpenCode Go - GLM 5 (primary)' },
+      { value: primary.id, label: 'OpenCode Go - GLM 5' },
+      { value: lookalike.id, label: 'OpenCode Go - GLM 5 (primary) [opencode-go/glm-5-eu]' },
+    ]);
+  });
+
   it('gives no two options the same text, though three names exist on two harnesses', async () => {
     const { result } = await loadedHook(SONNET.id);
 

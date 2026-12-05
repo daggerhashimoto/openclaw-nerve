@@ -294,6 +294,35 @@ describe('SpawnAgentDialog', () => {
     });
   });
 
+  it('tells a model that would read like the inherited option apart from it', async () => {
+    const openCodeGo = { id: 'openclaw', label: 'OpenCode Go' };
+    globalThis.fetch = vi.fn(() => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        models: [
+          { id: 'opencode-go/glm-5', label: 'GLM 5', provider: 'opencode-go', role: 'primary', runtime: openCodeGo },
+          { id: 'opencode-go/glm-5-eu', label: 'primary', alias: 'primary', name: 'GLM 5', provider: 'opencode-go', role: 'allowed', runtime: openCodeGo },
+        ],
+        error: null,
+        source: 'gateway',
+      }),
+    } as Response)) as typeof fetch;
+
+    renderDialog();
+    fireEvent.click(screen.getByText('New agent'));
+
+    const modelSelect = await screen.findByRole('button', { name: 'Select model' });
+    await waitFor(() => {
+      expect(modelSelect).toHaveTextContent('OpenCode Go - GLM 5');
+    });
+    fireEvent.click(modelSelect);
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'OpenCode Go - GLM 5 (primary)',
+      'OpenCode Go - GLM 5',
+      'OpenCode Go - GLM 5 (primary) [opencode-go/glm-5-eu]',
+    ]);
+  });
+
   it('disables launch and shows an error when no configured models are available', async () => {
     globalThis.fetch = vi.fn(() => Promise.resolve({
       ok: true,

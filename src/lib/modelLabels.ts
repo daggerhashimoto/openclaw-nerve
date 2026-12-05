@@ -47,7 +47,7 @@ function titleCaseId(id: string): string {
 }
 
 function harnessOf(model: ModelLabelSource): string | null {
-  const runtime = model.runtime?.label.trim();
+  const runtime = model.runtime?.label?.trim();
   if (runtime) return runtime;
   const providerName = model.providerName?.trim();
   if (providerName) return providerName;
@@ -72,23 +72,36 @@ export function modelDisplay(model: ModelLabelSource): ModelDisplay {
   };
 }
 
-/** Name a model that is not in the catalog (a job's saved model, say) from its `provider/model` ref alone. */
-export function modelRefDisplay(ref: string): ModelDisplay {
+/** A model that is not in the catalog (a job's saved model, say), as far as its `provider/model` ref says. */
+export function modelRefSource(ref: string): ModelLabelSource {
   const slash = ref.indexOf('/');
-  return modelDisplay({
+  return {
     id: ref,
     label: slash >= 0 ? ref.slice(slash + 1) : ref,
     provider: slash > 0 ? ref.slice(0, slash) : undefined,
-  });
+  };
+}
+
+/** Name a model that is not in the catalog from its `provider/model` ref alone. */
+export function modelRefDisplay(ref: string): ModelDisplay {
+  return modelDisplay(modelRefSource(ref));
 }
 
 /**
  * The list text of every model, by id. Two rows that would read the same (the same harness and
  * name from two providers) get their id after the text, so no two options are alike.
+ *
+ * `reserved` is the text of the options a picker adds beside the models (the inherited primary,
+ * a default): a model that would read like one of them gets its id too, and the option keeps its
+ * text.
  */
-export function modelOptionLabels(models: readonly ModelLabelSource[]): Map<string, string> {
+export function modelOptionLabels(
+  models: readonly ModelLabelSource[],
+  reserved: readonly string[] = [],
+): Map<string, string> {
   const displays = models.map((model) => ({ id: model.id, text: modelDisplay(model).full }));
   const counts = new Map<string, number>();
+  for (const text of reserved) counts.set(text, (counts.get(text) ?? 0) + 1);
   for (const { text } of displays) counts.set(text, (counts.get(text) ?? 0) + 1);
 
   const labels = new Map<string, string>();

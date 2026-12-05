@@ -138,7 +138,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
   // Every option reads `<Harness> - <Model>`, the same text as the chat header's list.
   const modelOptions = useMemo<InlineSelectOption[]>(() => {
     if (fetchedModels.length === 0) return [];
-    const labels = modelOptionLabels(fetchedModels);
+    const labels = modelOptionLabels(fetchedModels, [inheritedModel.option]);
     return [
       { value: INHERITED_MODEL_VALUE, label: inheritedModel.option },
       ...fetchedModels.map((entry) => ({

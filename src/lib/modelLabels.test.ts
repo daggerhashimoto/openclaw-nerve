@@ -52,6 +52,11 @@ describe('modelDisplay', () => {
     expect(modelDisplay({ id: 'opencode-go/x', label: 'X', provider: 'opencode-go' }).short).toBe('Opencode Go - X');
   });
 
+  it('does not throw on a runtime without a label', () => {
+    const row = { id: 'a/b', label: 'B', provider: 'a', runtime: { id: 'x' } } as unknown as ModelLabelSource;
+    expect(modelDisplay(row).short).toBe('A - B');
+  });
+
   it('shows the bare name when nothing says what runs the model', () => {
     expect(modelDisplay({ id: 'solo', label: 'solo', provider: 'unknown' })).toMatchObject({ harness: null, short: 'solo', full: 'solo' });
     expect(modelDisplay({ id: 'solo', label: 'solo' }).short).toBe('solo');
@@ -88,6 +93,20 @@ describe('modelOptionLabels', () => {
     expect(labels.get('acp-antigravity/gemini-4-hydrogen')).toBe('Antigravity - Gemini 4 Hydrogen');
     expect(labels.get('acp-antigravity/gemini-4-carbon')).toBe('Antigravity - Gemini 4 Carbon');
     expect(labels.get('opencode-go/gemini-4-argon')).toBe('OpenCode Go - Gemini 4 Argon');
+  });
+
+  it('gives a model that would read like an option the picker adds its id, and keeps that option\'s text', () => {
+    const rows: ModelLabelSource[] = [
+      { id: 'opencode-go/glm-5', label: 'GLM 5', provider: 'opencode-go', runtime: openclaw },
+      { id: 'opencode-go/glm-5-eu', label: 'primary', alias: 'primary', name: 'GLM 5', provider: 'opencode-go', runtime: openclaw },
+    ];
+    const reserved = ['OpenCode Go - GLM 5 (primary)'];
+
+    const labels = modelOptionLabels(rows, reserved);
+    expect(labels.get('opencode-go/glm-5')).toBe('OpenCode Go - GLM 5');
+    expect(labels.get('opencode-go/glm-5-eu')).toBe('OpenCode Go - GLM 5 (primary) [opencode-go/glm-5-eu]');
+    // Without the option beside them the same rows read apart.
+    expect(modelOptionLabels(rows).get('opencode-go/glm-5-eu')).toBe('OpenCode Go - GLM 5 (primary)');
   });
 
   it('keeps two rows that would still read alike apart by their id', () => {

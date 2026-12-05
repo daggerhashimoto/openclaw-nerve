@@ -630,7 +630,7 @@ export function useModelEffort(): UseModelEffortReturn {
   // Every option reads `<Harness> - <Model>`. This is display text only: the value is the exact
   // `provider/model` id, and the matching above still goes by the catalog's `label`.
   const modelOptions = useMemo(() => {
-    const labels = modelOptionLabels(modelOptionsList);
+    const labels = modelOptionLabels(modelOptionsList, [inheritedModel.option]);
     const configured = modelOptionsList.map((m) => ({ value: m.id, label: labels.get(m.id) ?? m.label }));
     return [{ value: INHERITED_MODEL_VALUE, label: inheritedModel.option }, ...configured];
   }, [modelOptionsList, inheritedModel]);

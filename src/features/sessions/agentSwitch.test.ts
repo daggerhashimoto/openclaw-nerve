@@ -79,9 +79,13 @@ describe('agentSwitchKeyApplies', () => {
     dialog.setAttribute('role', 'dialog');
     const button = document.createElement('button');
     dialog.appendChild(button);
+    const nativeDialog = document.createElement('dialog');
+    const closeButton = document.createElement('button');
+    nativeDialog.appendChild(closeButton);
     const composer = document.createElement('textarea');
     composer.setAttribute('data-chat-composer', '');
 
+    expect(agentSwitchKeyApplies(keyOn(closeButton))).toBe(false);
     expect(agentSwitchKeyApplies(keyOn(document.createElement('textarea')))).toBe(false);
     expect(agentSwitchKeyApplies(keyOn(document.createElement('input')))).toBe(false);
     expect(agentSwitchKeyApplies(keyOn(editable))).toBe(false);

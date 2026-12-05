@@ -1134,10 +1134,11 @@ export default function App({ onLogout }: AppProps) {
       { key: 'ArrowDown', meta: true, when: (e: KeyboardEvent) => agentSwitchKeyApplies(e) && adjacentAgent(1) !== null, handler: openNextAgent },
     ] : []),
   ]);
-  const hasOtherAgent = useMemo(() => adjacentAgent(1) !== null, [adjacentAgent]);
+  // The palette offers them where the keys work: in Chat, with another agent to open.
+  const offerAgentSwitch = useMemo(() => viewMode === 'chat' && adjacentAgent(1) !== null, [viewMode, adjacentAgent]);
   const agentSwitchCommands = useMemo(
-    () => (hasOtherAgent ? createAgentSwitchCommands(openPreviousAgent, openNextAgent) : []),
-    [hasOtherAgent, openPreviousAgent, openNextAgent],
+    () => (offerAgentSwitch ? createAgentSwitchCommands(openPreviousAgent, openNextAgent) : []),
+    [offerAgentSwitch, openPreviousAgent, openNextAgent],
   );
 
   const commands = useMemo(

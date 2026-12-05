@@ -8,7 +8,9 @@
  *
  * Per-source debouncing prevents duplicate events from a single save. The
  * event goes out at the end of the window, so a burst of writes to one path
- * always ends with an event that follows the last write.
+ * always ends with an event that follows the last write. Workspace changes
+ * are gathered per folder, so a bulk change (a clone, an install) sends a few
+ * events per folder instead of one per file.
  * @module
  */
 
@@ -36,6 +38,12 @@ const pendingBySource = new Map<string, NodeJS.Timeout>();
 const DEBOUNCE_MS = 500;
 const WORKSPACE_PREFIX = 'workspace-';
 
+// Workspace paths changed in one folder during one window, sent together when it ends. A folder sends at most
+// WORKSPACE_BURST_LIMIT paths per window: far more than an agent's edits, and one is enough for the tree to
+// list the folder again, while a clone or an install would otherwise send every open page one event per file.
+const pendingWorkspacePaths = new Map<string, Set<string>>();
+const WORKSPACE_BURST_LIMIT = 20;
+
 function broadcastSoon(source: string, send: () => void): void {
   if (pendingBySource.has(source)) return;
   pendingBySource.set(source, setTimeout(() => {
@@ -47,6 +55,24 @@ function broadcastSoon(source: string, send: () => void): void {
 function clearPendingBroadcasts(): void {
   for (const timer of pendingBySource.values()) clearTimeout(timer);
   pendingBySource.clear();
+  pendingWorkspacePaths.clear();
+}
+
+function queueWorkspaceFileChanged(agentId: string, filePath: string): void {
+  const folder = filePath.includes('/') ? filePath.slice(0, filePath.lastIndexOf('/')) : '';
+  const source = getScopedSourceKey(agentId, `workspace-folder:${folder}`);
+  let paths = pendingWorkspacePaths.get(source);
+  if (!paths) {
+    paths = new Set();
+    pendingWorkspacePaths.set(source, paths);
+  }
+  if (paths.size < WORKSPACE_BURST_LIMIT) paths.add(filePath);
+
+  broadcastSoon(source, () => {
+    const batch = pendingWorkspacePaths.get(source);
+    pendingWorkspacePaths.delete(source);
+    for (const changedPath of batch ?? []) broadcastWorkspaceFileChanged(agentId, changedPath);
+  });
 }
 
 function getWatchFilename(filename: string | Buffer | null): string | null {
@@ -190,10 +216,7 @@ function watchWorkspaceTree(workspace: AgentWorkspace): void {
       if (segments.some(seg => seg && (isExcluded(seg) || seg.startsWith('.')))) return;
 
       if (normalized === 'MEMORY.md' || normalized.startsWith('memory/')) return;
-      broadcastSoon(getScopedSourceKey(workspace.agentId, `workspace:${normalized}`), () => {
-        console.log(`[file-watcher] ${workspace.agentId}: workspace ${normalized} changed`);
-        broadcastWorkspaceFileChanged(workspace.agentId, normalized);
-      });
+      queueWorkspaceFileChanged(workspace.agentId, normalized);
     });
 
     workspaceWatchers.set(workspace.agentId, watcher);

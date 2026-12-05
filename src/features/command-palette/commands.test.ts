@@ -18,7 +18,6 @@ function noopActions() {
     onSetFont: vi.fn(),
     onTtsProviderChange: vi.fn(),
     onToggleWakeWord: vi.fn(),
-    onToggleTelemetry: vi.fn(),
     onOpenSettings: vi.fn(),
     onRefreshSessions: vi.fn(),
     onRefreshMemory: vi.fn(),
@@ -178,6 +177,16 @@ describe('createCommands sound command', () => {
     }
     sound!.action();
     expect(onToggleSound).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createCommands usage', () => {
+  // The Usage panel is a top bar button; a palette toggle for it changed a setting nothing read.
+  it('offers no Usage panel toggle', () => {
+    const cmds = createCommands(noopActions());
+
+    expect(cmds.some((c) => c.id === 'toggle-telemetry')).toBe(false);
+    expect(cmds.some((c) => /usage/i.test(c.label))).toBe(false);
   });
 });
 

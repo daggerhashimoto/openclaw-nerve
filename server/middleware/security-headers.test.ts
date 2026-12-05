@@ -107,4 +107,17 @@ describe('securityHeaders middleware', () => {
     expect(csp).toContain('ws://localhost:*');
     expect(csp).toContain('wss://localhost:*');
   });
+
+  // The service worker fetches Google Fonts itself to cache them, and a
+  // worker's fetch() is checked against connect-src, not style-src/font-src.
+  it('lets the service worker fetch Google Fonts', async () => {
+    const app = await buildApp();
+    const res = await app.request('/test');
+    const connectSrc = res.headers.get('Content-Security-Policy')!
+      .split('; ')
+      .find((directive) => directive.startsWith('connect-src '))!
+      .split(' ');
+    expect(connectSrc).toContain('https://fonts.googleapis.com');
+    expect(connectSrc).toContain('https://fonts.gstatic.com');
+  });
 });

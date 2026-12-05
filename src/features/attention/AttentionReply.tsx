@@ -190,6 +190,8 @@ export function AskBox({
           className="max-h-[40vh] overflow-y-auto"
         />
       )}
+      {/* On phones the line stands on its own above the field, so the field keeps its width. */}
+      {compact && status && <p className="m-0 text-[0.8rem] text-muted-foreground" role="status">{status}</p>}
       <form
         className="nerve-window-frame"
         onSubmit={(event) => {
@@ -254,7 +256,7 @@ export function AskBox({
             )}
           />
           <span className={cn('flex shrink-0 items-center gap-2', !compact && 'mb-1')}>
-            {status && <span className="text-[0.8rem] text-muted-foreground" role="status">{status}</span>}
+            {!compact && status && <span className="text-[0.8rem] text-muted-foreground" role="status">{status}</span>}
             {!compact && !status && <kbd className="cockpit-kbd">Enter</kbd>}
             <button type="submit" disabled={!ready} data-warm={warm || undefined} className={cn(variantClass(warm ? 'primary' : 'outline', compact), 'w-auto')}>
               Send

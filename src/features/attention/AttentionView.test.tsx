@@ -1758,6 +1758,20 @@ describe('prompting from the brief', () => {
     expect(within(ask).getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
+  it('on phones the box says its state on a line of its own, so the field keeps its width', () => {
+    gatewayMock.mockReturnValue({ connectionState: 'connecting', rpc, subscribe } as never);
+    setSources();
+    for (const compact of [true, false]) {
+      const { unmount } = renderView({ compact });
+      const [ask] = screen.getAllByRole('region', { name: 'Ask the agent' });
+      const status = within(ask).getByText('Connecting');
+      const form = within(ask).getByRole('textbox').closest('form')!;
+      // Beside the field on desktop; above it on phones, where the row has no room to spare.
+      expect(form.contains(status)).toBe(!compact);
+      unmount();
+    }
+  });
+
   it('falls back to the agent in the placeholder when the main agent has no name', () => {
     sessionMock.mockReturnValue({
       sessions: [{ key: MAIN, identityName: 'Agent', updatedAt: NOW - HOUR }],

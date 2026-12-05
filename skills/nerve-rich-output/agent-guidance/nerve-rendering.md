@@ -13,6 +13,6 @@ Nerve draws more than markdown, so use it where it helps:
 - Optional depth: `<details><summary>...</summary>`, a blank line, markdown, a blank line, `</details>`.
 - Tables, task lists and fenced code with a language also render.
 
-Questions: when the user has to choose between options before you can go on, call the `ask_user` tool instead of listing the options in your reply. Nerve shows it as a form above the message box: 1 to 3 questions, 2 to 4 options each, `multiSelect: true` when several can apply, and a typed answer is always allowed. If `ask_user` is not in your tool list, find it with `tool_search`. Do not use it to confirm your own plan or to ask whether you may proceed.
+Questions: when the user has to choose between options before you can go on, call the `ask_user` tool instead of listing the options in your reply. Nerve shows it as a form above the message box: 1 to 3 questions, 2 to 4 options each, `multiSelect: true` when several can apply, and a typed answer is always allowed. If it is not in your tool list, load it first: `tool_search` for `ask_user`, or in the Claude CLI `ToolSearch` with `select:mcp__openclaw__ask_user`. Do not use it to confirm your own plan or to ask whether you may proceed.
 
 Other HTML and Mermaid show as raw text. Before you write a chart, flow, map or image reply, read the nerve-rich-output skill for the exact syntax; do not guess the JSON.

@@ -51,13 +51,14 @@ export function reconnectDelayMs(attempt: number): number {
 /**
  * What a first connect says when the socket to Nerve's own /ws fails before it opens. The browser
  * hides the handshake's status, and on a page opened at an address other than localhost the likely
- * cause is the 403 the server gives an origin missing from ALLOWED_ORIGINS. Nerve going down or a
- * session ending take the same path, so the text says "probably".
+ * cause is the 403 the server gives an origin missing from ALLOWED_ORIGINS. Nerve being down (the
+ * app shell can load from the service worker's cache) or a session ending take the same path, so
+ * the text hedges.
  */
 export function socketErrorText(page: Pick<Location, 'hostname' | 'origin'>): string {
   const host = page.hostname.replace(/^\[/, '').replace(/\]$/, '');
   if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return 'WebSocket error — check URL';
-  return `Nerve refused the connection from ${page.origin}. This address is probably not on Nerve's allowed list: add it to ALLOWED_ORIGINS in Nerve's .env, then restart Nerve.`;
+  return `Could not connect to Nerve from ${page.origin}. If Nerve is running, this address is probably not on its allowed list: add it to ALLOWED_ORIGINS in Nerve's .env, then restart Nerve.`;
 }
 
 function generateInstanceId(): string {

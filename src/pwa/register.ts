@@ -9,11 +9,14 @@
 
 import { Workbox } from 'workbox-window';
 import { isNerveAndroidApp } from './nerveAndroid';
+import { readOnlineStatus } from './online';
 import { reloadPage } from './reload';
 
 export type ServiceWorkerStatus = 'idle' | 'update-available' | 'applying';
 
 const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const CHUNK_RELOAD_STORAGE_KEY = 'nerve:chunk-reload-at';
+const CHUNK_RELOAD_GUARD_MS = 30_000;
 
 let status: ServiceWorkerStatus = 'idle';
 let workbox: Workbox | null = null;
@@ -66,6 +69,32 @@ function recoverFromMissingChunk(): void {
 }
 
 /**
+ * Without a worker nothing keeps the previous build's chunks: after a Nerve
+ * update the server has only the new hashed names, so the running page's next
+ * lazy view 404s. Reload once onto the new build. Not while offline, and at
+ * most once in 30 seconds (the stamp survives the reload in sessionStorage),
+ * so a chunk that keeps failing shows the error page instead of looping.
+ */
+function reloadOntoNewBuild(): void {
+  if (!readOnlineStatus()) return;
+  try {
+    const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY));
+    if (last && Date.now() - last < CHUNK_RELOAD_GUARD_MS) return;
+    window.sessionStorage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(Date.now()));
+  } catch {
+    // Without storage a second failure cannot be told apart from a loop.
+    return;
+  }
+  reloadPage();
+}
+
+/** Production builds only: the dev server serves modules, not hashed chunks. */
+function recoverWithoutWorker(): void {
+  if (!import.meta.env.PROD) return;
+  window.addEventListener('vite:preloadError', reloadOntoNewBuild);
+}
+
+/**
  * Registers `/sw.js` at scope `/` in production. Safe to call more than once.
  *
  * Not inside the Nerve Android app. Its offline handling is native: the
@@ -87,9 +116,11 @@ export function registerServiceWorker(): void {
       .catch(() => {
         // Blocked storage: nothing to remove, and the app must still load.
       });
+    recoverWithoutWorker();
     return;
   }
   if (!shouldRegisterServiceWorker({ isProd: import.meta.env.PROD, hasServiceWorker })) {
+    recoverWithoutWorker();
     return;
   }
 
@@ -140,6 +171,7 @@ export function registerServiceWorker(): void {
       // A failed registration (insecure context, blocked storage) must not
       // break the app; it simply runs without offline support.
       window.removeEventListener('vite:preloadError', recoverFromMissingChunk);
+      recoverWithoutWorker();
       workbox = null;
       setStatus('idle');
     });

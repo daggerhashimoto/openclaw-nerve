@@ -1841,7 +1841,13 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const handled = deferred.handled();
   const refreshButton = (
-    <button type="button" onClick={onRefresh} className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!')}>
+    // The board stays on screen while its sources are read again, so the button itself shows the read is out
+    <button
+      type="button"
+      onClick={onRefresh}
+      aria-busy={waiting || undefined}
+      className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!', waiting && 'opacity-60')}
+    >
       Refresh
     </button>
   );

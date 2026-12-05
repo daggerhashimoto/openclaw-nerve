@@ -1067,9 +1067,12 @@ describe('AttentionView', () => {
     rerenderWith({});
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(value.refresh).toHaveBeenCalled();
+    // The board stays as it was, so the button says the read is out
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'true');
 
     setSources({ tasks: [first, earlier], sources: allLive(), refresh: value.refresh });
     rerenderWith({});
+    expect(screen.getByRole('button', { name: 'Refresh' })).not.toHaveAttribute('aria-busy');
     expect(decideTitles()).toEqual(['Earlier review', 'First review']);
     expect(screen.queryByText('New')).not.toBeInTheDocument();
   });

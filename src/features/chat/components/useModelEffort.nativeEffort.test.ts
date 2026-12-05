@@ -209,6 +209,22 @@ describe('useModelEffort: effort for a native agent that chooses its own', () =>
     expect(result.current.selectedEffortLabel).toBe('low');
   });
 
+  it('is unavailable while the room\'s model is unknown and the button shows a native primary', async () => {
+    catalog = [{ ...NEON, role: 'primary' }, { ...OPUS, role: 'allowed' }, PLAIN];
+    const rpc = vi.fn().mockResolvedValue({ ok: true });
+    openRoom(rpc, { key: ROOM });
+    mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: undefined, thinking: '--' });
+    const { result } = renderHook(() => useModelEffort());
+
+    await waitFor(() => expect(result.current.modelOptions.map((option) => option.value)).toContain(NEON.id));
+    expect(result.current.selectedModel).toBe('--');
+    expect(result.current.selectedModelLabel).toBe('Antigravity - Gemini 4 Neon');
+    expect(result.current.effortUnavailableReason).toBe(
+      'Antigravity chooses its own effort. OpenClaw offers no effort levels for Gemini 4 Neon.',
+    );
+    expect(result.current.selectedEffortLabel).toBe('Auto');
+  });
+
   it('leaves the control as it was for a model the catalog does not have', async () => {
     catalog = [OPUS];
     const rpc = vi.fn().mockResolvedValue({ ok: true });

@@ -73,6 +73,8 @@ describe('ChatContext handleSend result', () => {
     expect(bubble?.rawText).toBe('Read it');
     expect(bubble?.uploadAttachments?.map((a) => [a.name, a.mode])).toEqual([['report.pdf', 'gateway_attachment']]);
     const sendCall = rpcMock.mock.calls.find(([method]) => method === 'chat.send')!;
+    // The list is empty, as on a new gateway: the send goes to the default agent's main chat, which it creates
+    expect((sendCall[1] as { sessionKey: string }).sessionKey).toBe('agent:main:main');
     expect((sendCall[1] as { attachments: unknown[] }).attachments).toHaveLength(1);
     expect((sendCall[2] as { timeoutMs: number }).timeoutMs).toBeGreaterThan(30_000);
   });

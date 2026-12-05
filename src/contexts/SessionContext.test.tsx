@@ -1539,6 +1539,45 @@ describe('SessionContext', () => {
     });
   });
 
+  it('opens the default agent\'s main chat when the list has no agent\'s main chat yet, only a cron run', async () => {
+    rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method !== 'sessions.list') return {};
+      return { sessions: params?.spawnedBy ? [] : [{ sessionKey: 'agent:main:cron:daily-digest', label: 'Cron: Daily Digest' }] };
+    });
+
+    render(
+      <SessionProvider>
+        <SessionLabels />
+      </SessionProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Cron: Daily Digest')).toBeInTheDocument();
+      expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main');
+    });
+  });
+
+  it('keeps a listed chat that is open, or was open before a reload, though no agent\'s main chat is listed', async () => {
+    sessionStorage.setItem('nerve:openSession', 'agent:main:cron:daily-digest');
+    rpcMock.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method !== 'sessions.list') return {};
+      return { sessions: params?.spawnedBy ? [] : [{ sessionKey: 'agent:main:cron:daily-digest', label: 'Cron: Daily Digest' }] };
+    });
+
+    render(
+      <SessionProvider>
+        <SessionLabels />
+        <SessionRefreshProbe />
+      </SessionProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:cron:daily-digest'));
+    await act(async () => {
+      screen.getByTestId('refresh-sessions').click();
+    });
+    expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:cron:daily-digest');
+  });
+
   it('uses the full gateway session list for sidebar refreshes so older agent chats stay visible', async () => {
     render(
       <SessionProvider>

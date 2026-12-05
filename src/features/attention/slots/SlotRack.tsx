@@ -441,36 +441,16 @@ export function SlotRack({
       <span className="mr-1 font-mono text-[0.8rem] tabular text-muted-foreground">
         {`${slotsBoard.idle.length} idle:`}
       </span>
-      {slotsBoard.idle.map((idleAgent) => {
-        const hue = hueFor(idleAgent.agentId);
-        return (
-          <button
-            key={idleAgent.agentId}
-            type="button"
-            onClick={() => {
-              if (steerable(idleAgent.agentId)) onSelectAskAgent!(idleAgent.agentId);
-              else onOpen(idleAgent.open);
-            }}
-            onDoubleClick={() => onOpen(idleAgent.open)}
-            title={`Steer ${idleAgent.name} (double-click to open room)`}
-            className={cn(
-              'inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] px-1.5 py-0.5 transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:outline-ring',
-              compact && 'min-h-[2.933rem] px-2',
-            )}
-          >
-            <Pane state="off" size="sm" hue={hue} label="Idle" />
-            <span
-              className={cn(
-                'font-display text-[0.8rem] font-semibold',
-                hue ? 'name-hued' : 'text-foreground',
-              )}
-              style={nameHueStyle(hue)}
-            >
-              {idleAgent.name}
-            </span>
-          </button>
-        );
-      })}
+      {slotsBoard.idle.map((idleAgent) => (
+        <IdleAgentChip
+          key={idleAgent.agentId}
+          agent={idleAgent}
+          hue={hueFor(idleAgent.agentId)}
+          compact={compact}
+          steer={steerable(idleAgent.agentId) ? () => onSelectAskAgent!(idleAgent.agentId) : undefined}
+          onOpen={onOpen}
+        />
+      ))}
     </div>
   );
 
@@ -583,6 +563,52 @@ export function SlotRack({
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * An idle agent in the strip under the slots: a click or Enter points the Ask box at it, and `o`
+ * (or a double-click) opens its room, so the room is a key away on a page without the agents column.
+ */
+function IdleAgentChip({
+  agent,
+  hue,
+  compact,
+  steer,
+  onOpen,
+}: {
+  agent: IdleAgent;
+  hue?: string;
+  compact: boolean;
+  steer?: () => void;
+  onOpen: (target: OpenTarget) => void;
+}) {
+  const navKey = `idle:${agent.agentId}`;
+  const hints = useHints(navKey) && !compact;
+  useItemCommands(navKey, (command) => {
+    if (command !== 'open') return false;
+    onOpen(agent.open);
+    return true;
+  });
+  return (
+    <button
+      type="button"
+      data-nav-key={navKey}
+      data-nav-head=""
+      onClick={() => (steer ? steer() : onOpen(agent.open))}
+      onDoubleClick={() => onOpen(agent.open)}
+      title={steer ? `Steer ${agent.name} (o or double-click opens the room)` : `Open ${agent.name}'s room`}
+      className={cn(
+        'inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] px-1.5 py-0.5 transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:outline-ring',
+        compact && 'min-h-[2.933rem] px-2',
+      )}
+    >
+      <Pane state="off" size="sm" hue={hue} label="Idle" />
+      <span className={cn('font-display text-[0.8rem] font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>
+        {agent.name}
+      </span>
+      <KeyHint show={hints} k="o" />
+    </button>
   );
 }
 

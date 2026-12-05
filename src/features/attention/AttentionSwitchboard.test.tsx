@@ -389,6 +389,20 @@ describe('Attention Switchboard features', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
+  it('an idle agent in the strip steers the box on Enter, and o opens its room', () => {
+    sessionMock.mockReturnValue({
+      sessions: [...FLEET, { key: 'agent:kim:subagent:sync', label: 'Sync webhooks', spawnedBy: 'agent:kim:main', updatedAt: NOW - MINUTE } as Session],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: { 'agent:kim:subagent:sync': true },
+    });
+    const { onOpen } = renderSwitchboard();
+    const linus = within(screen.getByTestId('slot-idle-roster')).getByRole('button', { name: /Linus/ });
+    linus.focus();
+    fireEvent.keyDown(window, { key: 'o' });
+    expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:linus:main' });
+  });
+
   it('Steer shows only for an agent the box can address', () => {
     sessionMock.mockReturnValue({
       // Tuna's run has no main room among the sessions, so the box could not address Tuna.

@@ -20,7 +20,11 @@ describe('ChatContext handleSend result', () => {
     vi.clearAllMocks();
   });
 
-  async function setup(chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>, currentSession = SESSION) {
+  async function setup(
+    chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>,
+    currentSession = SESSION,
+    connectionState: 'connected' | 'reconnecting' = 'connected',
+  ) {
     const rpcMock = vi.fn(async (method: string, params?: Record<string, unknown>, options?: unknown) => {
       if (method === 'chat.send') return chatSend(params ?? {}, options);
       if (method === 'chat.history') return { messages: [] };
@@ -28,7 +32,7 @@ describe('ChatContext handleSend result', () => {
     });
     vi.doMock('./GatewayContext', () => ({
       useGateway: () => ({
-        connectionState: 'disconnected',
+        connectionState,
         rpc: rpcMock,
         subscribe: (handler: (msg: GatewayEvent) => void) => { void handler; return () => {}; },
       }),
@@ -96,6 +100,20 @@ describe('ChatContext handleSend result', () => {
     expect(result!.ok).toBe(false);
     expect(rpcMock.mock.calls.some(([method]) => method === 'chat.send')).toBe(false);
     expect(getChat().messages.some((m) => m.role === 'user')).toBe(false);
+    expect(getChat().isGenerating).toBe(false);
+  });
+
+  it('sends nothing while Nerve is reconnecting, and hands the message back without a "Not sent" copy', async () => {
+    const chatSend = vi.fn(async () => { throw new Error('Not connected'); });
+    const { getChat, rpcMock } = await setup(chatSend, SESSION, 'reconnecting');
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    // The composer keeps the draft and says why, as it does for a send the socket could not write
+    expect(result!).toEqual({ ok: false, error: 'Not connected' });
+    expect(rpcMock.mock.calls.some(([method]) => method === 'chat.send')).toBe(false);
+    expect(getChat().messages).toEqual([]);
     expect(getChat().isGenerating).toBe(false);
   });
 });

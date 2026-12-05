@@ -59,12 +59,11 @@ After the access mode, setup brings the gateway's config in line with Nerve. Wha
 
 - Fix the gateway device's scopes, bootstrapping `devices/paired.json` and `identity/device-auth.json` with full operator scopes on a fresh install
 - Pre-pair Nerve's device identity, so it connects without a manual `openclaw devices approve`
-- Add `sessions_spawn` to `gateway.tools.allow`
 - Add the access mode's browser origins to `gateway.controlUi.allowedOrigins`
 
 When a change needs it, setup restarts the gateway (`openclaw gateway restart`) and approves Nerve's pending device request. If you decline, setup prints how to make each change by hand.
 
-**Gateway on another machine.** Setup changes no OpenClaw config. It prints the steps to run on the gateway host instead: the origins to add to `gateway.controlUi.allowedOrigins` (the access mode's origins plus `http://localhost:<port>` and `http://127.0.0.1:<port>`), the tools to add to `gateway.tools.allow`, `openclaw gateway restart`, and approving Nerve's device with `openclaw devices list` and `openclaw devices approve <requestId>`.
+**Gateway on another machine.** Setup changes no OpenClaw config. It prints the steps to run on the gateway host instead: the origins to add to `gateway.controlUi.allowedOrigins` (the access mode's origins plus `http://localhost:<port>` and `http://127.0.0.1:<port>`), `openclaw gateway restart`, and approving Nerve's device with `openclaw devices list` and `openclaw devices approve <requestId>`.
 
 How setup decides:
 

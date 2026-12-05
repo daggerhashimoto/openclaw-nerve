@@ -3,6 +3,7 @@ import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
 import { readGatewayAttachmentPolicy, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import { subscribeToOnlineStatus } from '@/pwa/online';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
+import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -295,7 +296,13 @@ export function useWebSocket(): UseWebSocketReturn {
               delete timeoutsRef.current[response.id];
             }
             if (response.ok) p.resolve(response.payload);
-            else p.reject(new Error(response.error?.message || 'request failed'));
+            else {
+              p.reject(new GatewayRequestError(
+                response.error?.message || 'request failed',
+                response.error?.code,
+                response.error?.details,
+              ));
+            }
           }
           return;
         }

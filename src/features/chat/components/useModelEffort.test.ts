@@ -80,7 +80,7 @@ describe('useModelEffort', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') {
+      if (url.split('?')[0] === '/api/gateway/models') {
         return Promise.resolve(jsonResponse({ models: CONFIGURED_MODELS, error: null }));
       }
       if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
@@ -109,10 +109,10 @@ describe('useModelEffort', () => {
     });
 
     expect(result.current.modelOptions).toEqual([
-      { value: 'primary', label: 'glm-4.7 (primary)' },
-      { value: 'zai/glm-4.7', label: 'glm-4.7' },
-      { value: 'ollama/qwen2.5:7b-instruct-q5_K_M', label: 'qwen-local' },
-      { value: 'openrouter/xiaomi/mimo-v2-pro', label: 'xiaomi/mimo-v2-pro' },
+      { value: 'primary', label: 'Zai - glm-4.7 (primary)' },
+      { value: 'zai/glm-4.7', label: 'Zai - glm-4.7' },
+      { value: 'ollama/qwen2.5:7b-instruct-q5_K_M', label: 'Ollama - qwen-local' },
+      { value: 'openrouter/xiaomi/mimo-v2-pro', label: 'Openrouter - xiaomi/mimo-v2-pro' },
     ]);
   });
 
@@ -134,7 +134,7 @@ describe('useModelEffort', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') {
+      if (url.split('?')[0] === '/api/gateway/models') {
         return Promise.resolve(jsonResponse({
           models: [
             { id: 'openai/gpt-5.4', label: 'gpt-5.4', provider: 'openai', role: 'primary' },
@@ -177,7 +177,7 @@ describe('useModelEffort', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') {
+      if (url.split('?')[0] === '/api/gateway/models') {
         return Promise.resolve(jsonResponse({
           models: [
             { id: 'openai/gpt-5.4', label: 'gpt-5.4', provider: 'openai', role: 'primary' },
@@ -221,7 +221,7 @@ describe('useModelEffort', () => {
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = String(input);
-      if (url === '/api/gateway/models') {
+      if (url.split('?')[0] === '/api/gateway/models') {
         return Promise.resolve(jsonResponse({ models: CONFIGURED_MODELS, error: null }));
       }
       if (url === '/api/gateway/session-info?sessionKey=agent%3Asmoke257%3Amain') {
@@ -574,7 +574,7 @@ describe('useModelEffort', () => {
       });
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = String(input);
-        if (url === '/api/gateway/models') {
+        if (url.split('?')[0] === '/api/gateway/models') {
           return opts.catalog === 'fails'
             ? Promise.resolve(jsonResponse({}, { ok: false, status: 500 }))
             : Promise.resolve(jsonResponse({ models: opts.catalog, error: null }));
@@ -603,10 +603,10 @@ describe('useModelEffort', () => {
         expect(result.current.selectedModel).toBe('primary');
       });
 
-      expect(result.current.selectedModelLabel).toBe('gpt-6-luna');
-      expect(result.current.modelOptions[0]).toEqual({ value: 'primary', label: 'gpt-6-luna (primary)' });
+      expect(result.current.selectedModelLabel).toBe('Openai Codex - gpt-6-luna');
+      expect(result.current.modelOptions[0]).toEqual({ value: 'primary', label: 'Openai Codex - gpt-6-luna (primary)' });
       // The configured entry for the same model stays beside it, under its own name.
-      expect(result.current.modelOptions).toContainEqual({ value: LUNA.id, label: 'gpt-6-luna' });
+      expect(result.current.modelOptions).toContainEqual({ value: LUNA.id, label: 'Openai Codex - gpt-6-luna' });
       expectNoBarePrimary(result);
     });
 
@@ -616,7 +616,7 @@ describe('useModelEffort', () => {
       const { result } = renderHook(() => useModelEffort());
 
       await waitFor(() => {
-        expect(result.current.modelOptions).toContainEqual({ value: QWEN.id, label: 'qwen-local' });
+        expect(result.current.modelOptions).toContainEqual({ value: QWEN.id, label: 'Ollama - qwen-local' });
       });
 
       expect(result.current.modelOptions[0]).toEqual({ value: 'primary', label: 'Primary' });
@@ -650,11 +650,11 @@ describe('useModelEffort', () => {
       const { result } = renderHook(() => useModelEffort());
 
       await waitFor(() => {
-        expect(result.current.modelOptions[0].label).toBe('gpt-6-luna (primary)');
+        expect(result.current.modelOptions[0].label).toBe('Openai Codex - gpt-6-luna (primary)');
       });
 
       expect(result.current.selectedModel).toBe('--');
-      expect(result.current.selectedModelLabel).toBe('gpt-6-luna');
+      expect(result.current.selectedModelLabel).toBe('Openai Codex - gpt-6-luna');
       expectNoBarePrimary(result);
     });
 
@@ -666,9 +666,9 @@ describe('useModelEffort', () => {
 
       await waitFor(() => {
         expect(result.current.selectedModel).toBe(QWEN.id);
-        expect(result.current.modelOptions[0].label).toBe('gpt-6-luna (primary)');
+        expect(result.current.modelOptions[0].label).toBe('Openai Codex - gpt-6-luna (primary)');
       });
-      expect(result.current.selectedModelLabel).toBe('qwen-local');
+      expect(result.current.selectedModelLabel).toBe('Ollama - qwen-local');
       expectNoBarePrimary(result);
 
       await act(async () => {
@@ -677,7 +677,7 @@ describe('useModelEffort', () => {
 
       expect(rpc).toHaveBeenLastCalledWith('sessions.patch', { key: TELEGRAM_SESSION, model: null });
       expect(result.current.selectedModel).toBe('primary');
-      expect(result.current.selectedModelLabel).toBe('gpt-6-luna');
+      expect(result.current.selectedModelLabel).toBe('Openai Codex - gpt-6-luna');
       expectNoBarePrimary(result);
 
       await act(async () => {
@@ -686,7 +686,7 @@ describe('useModelEffort', () => {
 
       expect(rpc).toHaveBeenLastCalledWith('sessions.patch', { key: TELEGRAM_SESSION, model: QWEN.id });
       expect(result.current.selectedModel).toBe(QWEN.id);
-      expect(result.current.selectedModelLabel).toBe('qwen-local');
+      expect(result.current.selectedModelLabel).toBe('Ollama - qwen-local');
       expectNoBarePrimary(result);
     });
   });
@@ -703,7 +703,7 @@ describe('useModelEffort', () => {
       const runtimeCalls: string[] = [];
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = String(input);
-        if (url === '/api/gateway/models') {
+        if (url.split('?')[0] === '/api/gateway/models') {
           return Promise.resolve(jsonResponse({ models: CONFIGURED_MODELS, error: null }));
         }
         if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
@@ -1164,6 +1164,269 @@ describe('useModelEffort', () => {
       await runtimeAskedAgain(runtimeCalls, SUBAGENT, askedBefore);
 
       expect(result.current.selectedModel).toBe(QWEN.id);
+    });
+  });
+});
+
+describe('useModelEffort harness labels', () => {
+  const CLAUDE_CODE = { id: 'claude-cli', label: 'Claude Code' };
+  const CODEX = { id: 'codex', label: 'Codex' };
+  const OPENCODE_GO = { id: 'openclaw', label: 'OpenCode Go' };
+  const ANTIGRAVITY = { id: 'acp-antigravity', label: 'Antigravity' };
+
+  // The catalog as the server builds it on the VPS: the names that exist on two harnesses, and Antigravity.
+  const OPUS: GatewayModelInfo = { id: 'anthropic/claude-opus-5-5', label: 'opus', alias: 'opus', name: 'Claude Opus 5.5', provider: 'anthropic', role: 'primary', runtime: CLAUDE_CODE };
+  const SONNET: GatewayModelInfo = { id: 'anthropic/claude-sonnet-5-5', label: 'sonnet', alias: 'sonnet', name: 'Claude Sonnet 5.5', provider: 'anthropic', role: 'allowed', runtime: CLAUDE_CODE };
+  const HAIKU_CC: GatewayModelInfo = { id: 'anthropic/claude-haiku-5-5', label: 'haiku', alias: 'haiku', name: 'Claude Haiku 5.5', provider: 'anthropic', role: 'allowed', runtime: CLAUDE_CODE };
+  const HAIKU_GO: GatewayModelInfo = { id: 'opencode-go/claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'opencode-go', role: 'allowed', runtime: OPENCODE_GO };
+  const LUNA_CODEX: GatewayModelInfo = { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', provider: 'openai', role: 'allowed', runtime: CODEX };
+  const LUNA_GO: GatewayModelInfo = { id: 'opencode-go/gpt-6-luna', label: 'go-gpt-6-luna', alias: 'go-gpt-6-luna', name: 'GPT-6 Luna', provider: 'opencode-go', role: 'allowed', runtime: OPENCODE_GO };
+  const NEON: GatewayModelInfo = { id: 'acp-antigravity/gemini-4-neon', label: 'Gemini 4 Neon', provider: 'acp-antigravity', role: 'allowed', runtime: ANTIGRAVITY };
+  const ARGON: GatewayModelInfo = { id: 'opencode-go/gemini-4-argon', label: 'Gemini 4 Argon', provider: 'opencode-go', role: 'allowed', runtime: OPENCODE_GO };
+  const CATALOG = [OPUS, SONNET, HAIKU_CC, HAIKU_GO, LUNA_CODEX, LUNA_GO, NEON, ARGON];
+
+  const ROOM = 'agent:main:main';
+  let originalFetch: typeof globalThis.fetch;
+  let sessionInfoModel: string | undefined;
+
+  function openRoom(sessionModel: string, rpc = vi.fn().mockResolvedValue({ ok: true })) {
+    mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: sessionModel, thinking: '--' });
+    mockUseSessionContext.mockReturnValue({
+      currentSession: ROOM,
+      sessions: [{ key: ROOM, model: sessionModel }],
+      updateSession: vi.fn(),
+    });
+    return rpc;
+  }
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    localStorage.clear();
+    vi.clearAllMocks();
+    sessionInfoModel = undefined;
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.split('?')[0] === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: CATALOG, error: null }));
+      if (url.startsWith('/api/gateway/session-info?sessionKey=')) {
+        return Promise.resolve(jsonResponse(sessionInfoModel ? { model: sessionInfoModel } : {}));
+      }
+      if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+        return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof globalThis.fetch;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    globalThis.fetch = originalFetch;
+  });
+
+  async function loadedHook(sessionModel: string, rpc?: ReturnType<typeof vi.fn>) {
+    openRoom(sessionModel, rpc);
+    const hook = renderHook(() => useModelEffort());
+    await waitFor(() => {
+      expect(hook.result.current.modelOptions.length).toBeGreaterThan(CATALOG.length);
+    });
+    return hook;
+  }
+
+  it('reads every option as <Harness> - <Model>, keeping aliases as a hint', async () => {
+    const { result } = await loadedHook(SONNET.id);
+
+    expect(result.current.modelOptions).toEqual([
+      { value: 'primary', label: 'Claude Code - Claude Opus 5.5 (primary)' },
+      { value: OPUS.id, label: 'Claude Code - Claude Opus 5.5 (opus)' },
+      { value: SONNET.id, label: 'Claude Code - Claude Sonnet 5.5 (sonnet)' },
+      { value: HAIKU_CC.id, label: 'Claude Code - Claude Haiku 5.5 (haiku)' },
+      { value: HAIKU_GO.id, label: 'OpenCode Go - Claude Haiku 5.5' },
+      { value: LUNA_CODEX.id, label: 'Codex - GPT-6 Luna' },
+      { value: LUNA_GO.id, label: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)' },
+      { value: NEON.id, label: 'Antigravity - Gemini 4 Neon' },
+      { value: ARGON.id, label: 'OpenCode Go - Gemini 4 Argon' },
+    ]);
+  });
+
+  it('tells a model that would read like the inherited option apart from it, keeping the values', async () => {
+    const primary: GatewayModelInfo = { id: 'opencode-go/glm-5', label: 'GLM 5', provider: 'opencode-go', role: 'primary', runtime: OPENCODE_GO };
+    const lookalike: GatewayModelInfo = { id: 'opencode-go/glm-5-eu', label: 'primary', alias: 'primary', name: 'GLM 5', provider: 'opencode-go', role: 'allowed', runtime: OPENCODE_GO };
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.split('?')[0] === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: [primary, lookalike], error: null }));
+      if (url.startsWith('/api/gateway/session-info?sessionKey=')) return Promise.resolve(jsonResponse({}));
+      if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+        return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof globalThis.fetch;
+    openRoom(primary.id);
+
+    const { result } = renderHook(() => useModelEffort());
+
+    await waitFor(() => {
+      expect(result.current.modelOptions).toHaveLength(3);
+    });
+    expect(result.current.modelOptions).toEqual([
+      { value: 'primary', label: 'OpenCode Go - GLM 5 (primary)' },
+      { value: primary.id, label: 'OpenCode Go - GLM 5' },
+      { value: lookalike.id, label: 'OpenCode Go - GLM 5 (primary) [opencode-go/glm-5-eu]' },
+    ]);
+  });
+
+  it('gives no two options the same text, though three names exist on two harnesses', async () => {
+    const { result } = await loadedHook(SONNET.id);
+
+    const texts = result.current.modelOptions.map((option) => option.label);
+    expect(new Set(texts).size).toBe(texts.length);
+    const values = result.current.modelOptions.map((option) => option.value);
+    expect(new Set(values).size).toBe(values.length);
+  });
+
+  it('shows the harness and the model on the button, and the whole list text as its tooltip', async () => {
+    const { result } = await loadedHook(LUNA_GO.id);
+
+    await waitFor(() => {
+      expect(result.current.selectedModel).toBe(LUNA_GO.id);
+    });
+    expect(result.current.selectedModelLabel).toBe('OpenCode Go - GPT-6 Luna');
+    expect(result.current.selectedModelParts).toEqual({ harness: 'OpenCode Go', name: 'GPT-6 Luna' });
+    expect(result.current.selectedModelTitle).toBe('OpenCode Go - GPT-6 Luna (go-gpt-6-luna)');
+  });
+
+  it('shows the primary model\'s harness and name on the button while the inherited option is selected', async () => {
+    const { result } = await loadedHook(OPUS.id);
+
+    await waitFor(() => {
+      expect(result.current.selectedModel).toBe('primary');
+    });
+    expect(result.current.selectedModelLabel).toBe('Claude Code - Claude Opus 5.5');
+    expect(result.current.selectedModelParts).toEqual({ harness: 'Claude Code', name: 'Claude Opus 5.5' });
+    expect(result.current.selectedModelTitle).toBe('Claude Code - Claude Opus 5.5 (primary)');
+  });
+
+  it.each([
+    [HAIKU_CC.id],
+    [HAIKU_GO.id],
+    [LUNA_CODEX.id],
+    [LUNA_GO.id],
+    [NEON.id],
+  ])('patches the session with the exact provider/model id when %s is picked', async (id) => {
+    const rpc = vi.fn().mockResolvedValue({ ok: true });
+    const { result } = await loadedHook(SONNET.id, rpc);
+
+    await act(async () => {
+      await result.current.handleModelChange(id);
+    });
+
+    expect(rpc).toHaveBeenCalledWith('sessions.patch', { key: ROOM, model: id });
+    expect(result.current.selectedModel).toBe(id);
+  });
+
+  it('keeps the picked twin when the confirmation poll reports it, instead of switching to its twin on the other harness', async () => {
+    const { result } = await loadedHook(SONNET.id);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => {
+      await result.current.handleModelChange(HAIKU_GO.id);
+    });
+    sessionInfoModel = HAIKU_GO.id;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+
+    expect(result.current.selectedModel).toBe(HAIKU_GO.id);
+    expect(result.current.selectedModelLabel).toBe('OpenCode Go - Claude Haiku 5.5');
+  });
+
+  describe('a session that reports its model after a reload', () => {
+    it('resolves a provider/model ref to that exact option, for either twin', async () => {
+      const first = await loadedHook(HAIKU_GO.id);
+      await waitFor(() => {
+        expect(first.result.current.selectedModel).toBe(HAIKU_GO.id);
+      });
+      first.unmount();
+
+      const second = await loadedHook(HAIKU_CC.id);
+      await waitFor(() => {
+        expect(second.result.current.selectedModel).toBe(HAIKU_CC.id);
+      });
+    });
+
+    it('does not read the primary model\'s twin on another harness as the inherited primary', async () => {
+      // Opus is the primary; a catalog where the primary has a twin must keep the twin its own option.
+      const catalog = [
+        { ...HAIKU_CC, role: 'primary' as const },
+        HAIKU_GO,
+      ];
+      globalThis.fetch = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.split('?')[0] === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: catalog, error: null }));
+        if (url.startsWith('/api/gateway/session-info?sessionKey=')) return Promise.resolve(jsonResponse({}));
+        if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+          return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof globalThis.fetch;
+      openRoom(HAIKU_GO.id);
+
+      const { result } = renderHook(() => useModelEffort());
+
+      // Until the catalog loads the session's own model stands in as an option, so wait for the
+      // catalog's two rows (and the inherited option) before reading what the header settled on.
+      await waitFor(() => {
+        expect(result.current.modelOptions).toHaveLength(3);
+      });
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe(HAIKU_GO.id);
+        expect(result.current.selectedModelLabel).toBe('OpenCode Go - Claude Haiku 5.5');
+      });
+    });
+
+    it('resolves a bare alias or catalog label to the option that carries it', async () => {
+      // `label` (the alias, else the name) is still what a bare model name is matched against.
+      const byAlias = await loadedHook('haiku');
+      await waitFor(() => {
+        expect(byAlias.result.current.selectedModel).toBe(HAIKU_CC.id);
+      });
+      byAlias.unmount();
+
+      const byGoAlias = await loadedHook('go-gpt-6-luna');
+      await waitFor(() => {
+        expect(byGoAlias.result.current.selectedModel).toBe(LUNA_GO.id);
+      });
+      byGoAlias.unmount();
+
+      const byName = await loadedHook('Claude Haiku 5.5');
+      await waitFor(() => {
+        expect(byName.result.current.selectedModel).toBe(HAIKU_GO.id);
+      });
+      byName.unmount();
+
+      const byBareId = await loadedHook('claude-sonnet-5-5');
+      await waitFor(() => {
+        expect(byBareId.result.current.selectedModel).toBe(SONNET.id);
+      });
+    });
+
+    it('resolves an Antigravity model to its own harness, not the same family on OpenCode Go', async () => {
+      const { result } = await loadedHook(NEON.id);
+
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe(NEON.id);
+      });
+      expect(result.current.selectedModelLabel).toBe('Antigravity - Gemini 4 Neon');
+    });
+  });
+
+  it('shows a model that is not in the catalog under its provider', async () => {
+    const { result } = await loadedHook('openrouter/xiaomi/mimo-v2-pro');
+
+    await waitFor(() => {
+      expect(result.current.selectedModel).toBe('openrouter/xiaomi/mimo-v2-pro');
+    });
+    expect(result.current.modelOptions.at(-1)).toEqual({
+      value: 'openrouter/xiaomi/mimo-v2-pro',
+      label: 'Openrouter - xiaomi/mimo-v2-pro',
     });
   });
 });

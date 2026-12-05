@@ -54,7 +54,17 @@ describe('CronDialog', () => {
     };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/gateway/models') {
-        return { ok: true, json: async () => ({ models: [{ id: 'anthropic/claude-sonnet-5-5', label: 'Sonnet 5.5' }] }) };
+        return {
+          ok: true,
+          json: async () => ({
+            models: [{
+              id: 'anthropic/claude-sonnet-5-5',
+              label: 'Sonnet 5.5',
+              provider: 'anthropic',
+              runtime: { id: 'claude-cli', label: 'Claude Code' },
+            }],
+          }),
+        };
       }
       if (url === '/api/channels') {
         return { ok: true, json: async () => ({ channels: [] }) };
@@ -138,12 +148,88 @@ describe('CronDialog', () => {
   it('round-trips a model with an auth-profile suffix unchanged', async () => {
     const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob() });
     // The model list loads without the suffix; the job's own value must survive it.
-    await screen.findByRole('option', { name: 'Sonnet 5.5' });
+    await screen.findByRole('option', { name: 'Claude Code - Sonnet 5.5' });
 
     await save(/save changes/i);
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ kind: 'agentTurn', model: MODEL_WITH_PROFILE });
+  });
+
+  it('reads every model as <Harness> - <Model>, and saves the exact provider/model id of the one picked', async () => {
+    const claudeCode = { id: 'claude-cli', label: 'Claude Code' };
+    const openCodeGo = { id: 'openclaw', label: 'OpenCode Go' };
+    const codex = { id: 'codex', label: 'Codex' };
+    const antigravity = { id: 'acp-antigravity', label: 'Antigravity' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/gateway/models') {
+        return {
+          ok: true,
+          json: async () => ({
+            models: [
+              { id: 'anthropic/claude-haiku-5-5', label: 'haiku', alias: 'haiku', name: 'Claude Haiku 5.5', provider: 'anthropic', runtime: claudeCode },
+              { id: 'opencode-go/claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'opencode-go', runtime: openCodeGo },
+              { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', provider: 'openai', runtime: codex },
+              { id: 'opencode-go/gpt-6-luna', label: 'go-gpt-6-luna', alias: 'go-gpt-6-luna', name: 'GPT-6 Luna', provider: 'opencode-go', runtime: openCodeGo },
+              { id: 'acp-antigravity/gemini-4-neon', label: 'Gemini 4 Neon', provider: 'acp-antigravity', runtime: antigravity },
+            ],
+          }),
+        };
+      }
+      if (url === '/api/channels') return { ok: true, json: async () => ({ channels: [] }) };
+      return { ok: false, json: async () => null };
+    }));
+    const { onSubmit } = renderDialog({ mode: 'create' });
+
+    await screen.findByRole('option', { name: 'Codex - GPT-6 Luna' });
+    const select = screen.getByLabelText('Model');
+    const shown = Array.from(select.querySelectorAll('option')).map((option) => option.textContent);
+    expect(shown).toEqual([
+      'Default model',
+      'Claude Code - Claude Haiku 5.5 (haiku)',
+      'OpenCode Go - Claude Haiku 5.5',
+      'Codex - GPT-6 Luna',
+      'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)',
+      'Antigravity - Gemini 4 Neon',
+    ]);
+    expect(new Set(shown).size).toBe(shown.length);
+
+    await userEvent.selectOptions(select, 'OpenCode Go - Claude Haiku 5.5');
+    await userEvent.type(screen.getByLabelText('Prompt'), 'Check my inbox');
+    await save(/create cron/i);
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ kind: 'agentTurn', model: 'opencode-go/claude-haiku-5-5' });
+  });
+
+  it('tells a saved model that is not in the catalog apart from a catalog row that reads the same', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/gateway/models') {
+        return {
+          ok: true,
+          json: async () => ({
+            models: [{ id: 'ollama/qwen2.5:7b', label: 'qwen-local', alias: 'qwen-local', provider: 'ollama' }],
+          }),
+        };
+      }
+      if (url === '/api/channels') return { ok: true, json: async () => ({ channels: [] }) };
+      return { ok: false, json: async () => null };
+    }));
+    renderDialog({ mode: 'edit', initialData: makeJob({ model: 'ollama/qwen-local' }) });
+
+    await screen.findByRole('option', { name: 'Ollama - qwen-local [ollama/qwen-local]' });
+    const shown = Array.from(screen.getByLabelText('Model').querySelectorAll('option')).map((option) => option.textContent);
+    expect(shown).toEqual([
+      'Default model',
+      'Ollama - qwen-local [ollama/qwen2.5:7b]',
+      'Ollama - qwen-local [ollama/qwen-local]',
+    ]);
+  });
+
+  it('names a job\'s saved model that is not in the catalog by its provider', async () => {
+    renderDialog({ mode: 'edit', initialData: makeJob({ model: 'openrouter/xiaomi/mimo-v2-pro' }) });
+
+    expect(await screen.findByRole('option', { name: 'Openrouter - xiaomi/mimo-v2-pro' })).toBeInTheDocument();
   });
 
   it("names the job's own agent in the run description", () => {

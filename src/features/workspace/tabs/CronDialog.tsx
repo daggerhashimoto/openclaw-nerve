@@ -9,6 +9,7 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import type { CronJob } from '../hooks/useCrons';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
+import { modelOptionLabels, modelRefDisplay, modelRefSource, type ModelLabelSource } from '@/lib/modelLabels';
 
 interface CronDialogProps {
   open: boolean;
@@ -23,10 +24,7 @@ type ScheduleKind = 'cron' | 'every' | 'at';
 type PayloadKind = 'agentTurn' | 'systemEvent';
 type DeliveryMode = 'none' | 'announce';
 
-interface ModelInfo {
-  id: string;
-  label?: string;
-}
+type ModelInfo = Omit<ModelLabelSource, 'label'> & { label?: string };
 
 const INTERVAL_PRESETS = [
   { value: '300000', label: '5 minutes' },
@@ -183,23 +181,27 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     if (!open) return;
     const fallbackModels = [
       { value: '', label: 'Default model' },
-      ...(prefill?.model ? [{ value: prefill.model, label: prefill.model.split('/').pop() || prefill.model }] : []),
+      ...(prefill?.model ? [{ value: prefill.model, label: modelRefDisplay(prefill.model).full }] : []),
     ];
     fetch('/api/gateway/models')
       .then(r => (r.ok ? r.json().catch(() => null) : null))
       .then((data: { models?: ModelInfo[] } | null) => {
         if (Array.isArray(data?.models)) {
-          const opts = [
-            { value: '', label: 'Default model' },
-            ...data.models.map(m => ({
-              value: m.id,
-              label: m.label || m.id.split('/').pop() || m.id,
-            })),
-          ];
-          if (prefill?.model && !opts.some(option => option.value === prefill.model)) {
-            opts.push({ value: prefill.model, label: prefill.model.split('/').pop() || prefill.model });
+          // Every option reads `<Harness> - <Model>`, the same text as the chat header's list.
+          const catalog = data.models.map((m): ModelLabelSource => ({
+            ...m,
+            label: m.label || m.id.split('/').pop() || m.id,
+          }));
+          // The job's saved model, when the catalog does not list it, is labelled with the rest so
+          // it cannot read like a different catalog row.
+          if (prefill?.model && !catalog.some(m => m.id === prefill.model)) {
+            catalog.push(modelRefSource(prefill.model));
           }
-          setModels(opts);
+          const labels = modelOptionLabels(catalog, ['Default model']);
+          setModels([
+            { value: '', label: 'Default model' },
+            ...catalog.map(m => ({ value: m.id, label: labels.get(m.id) ?? m.label })),
+          ]);
         } else {
           setModels(fallbackModels);
         }

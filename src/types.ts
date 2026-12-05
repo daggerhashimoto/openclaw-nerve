@@ -38,6 +38,14 @@ export interface Session {
   thinkingOptions?: string[];
   /** The level the gateway says an unset thinkingLevel resolves to for this session. */
   thinkingDefault?: string;
+  /** The provider of `model`, which sessions.list reports as a bare id. */
+  modelProvider?: string;
+  /** The harness that runs the session, as sessions.list reports it. */
+  agentRuntime?: { id: string; source?: string };
+  /** The gateway fixed this session's model (a harness-owned session): no model change is accepted. */
+  modelSelectionLocked?: boolean;
+  /** The gateway fixed this session's harness (an ACP session, say). */
+  runtimeSelectionLocked?: boolean;
   totalTokens?: number;
   contextTokens?: number;
   parentSessionKey?: string; // from gateway API (newer session row shape)
@@ -322,7 +330,7 @@ export interface GatewayResponse {
   id: string;
   ok: boolean;
   payload?: unknown;
-  error?: { message: string; code?: string };
+  error?: { message: string; code?: string; details?: unknown };
 }
 
 export type GatewayMessage = GatewayEvent | GatewayRequest | GatewayResponse;

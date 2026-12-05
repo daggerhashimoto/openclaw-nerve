@@ -1261,6 +1261,14 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
 
 **Rate limit:** General (60/min)
 
+**Query parameters:**
+
+| Parameter | Description |
+|-----------|-------------|
+| `agentId` | Optional. Scopes the catalog to one OpenClaw agent: Nerve passes it to `models.list`, as the Control UI does. Without it the gateway answers for its default agent. An id that is not an OpenClaw agent id (letters, digits, `-` and `_`, up to 64 characters) returns 400 with `{ "models": [], "error": "Invalid agentId", "source": "gateway" }` |
+
+The chat header asks for the open room's agent. It matters for native-agent models such as `acp-antigravity/gemini-4-neon`: OpenClaw finds those separately for each agent, starts looking only when `models.list` is asked for that agent, and answers that first request before it has finished, so they appear in a later answer. Until then a `sessions.patch` that picks one for that agent's sessions fails with `Unknown provider "acp-antigravity"`.
+
 **Response:**
 
 ```json
@@ -1268,8 +1276,12 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
   "models": [
     {
       "id": "anthropic/claude-sonnet-4-20250514",
-      "label": "claude-sonnet-4-20250514",
+      "label": "sonnet",
       "provider": "anthropic",
+      "name": "Claude Sonnet 4",
+      "alias": "sonnet",
+      "providerName": "Anthropic",
+      "runtime": { "id": "claude-cli", "label": "Claude Code" },
       "configured": true,
       "role": "primary",
       "available": true,
@@ -1289,7 +1301,10 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
 | `models[].id` | `string` | Full model id, `provider/model`. The gateway's bare id is prefixed with its provider |
 | `models[].label` | `string` | The alias if one is set, otherwise (gateway source) the row's `name`, otherwise the model id without the provider prefix |
 | `models[].provider` | `string` | The row's provider. For config entries, the part of the id before the first `/` |
+| `models[].name` | `string` | Gateway source only: the row's `name`, sent when `label` shows an alias instead. The pickers read the name, with the alias after it as a hint |
 | `models[].alias` | `string` | Only present when an alias is set: the config's `alias` for the model, else the gateway row's |
+| `models[].providerName` | `string` | Gateway source only: the provider's display name from the row (such as `OpenCode Go`) |
+| `models[].runtime` | `{ id, label }` | Gateway source only, when the row carries an `agentRuntime`: the harness that runs the model. `id` is the gateway's runtime id (`claude-cli`, `codex`, `openclaw`, `acp-antigravity`), `label` what a person reads: `Claude Code`, `Codex`, `GitHub Copilot`, `Muse`, `Antigravity`, another runtime named from its id, and for the built-in `openclaw` loop the provider's name (`OpenCode Go`), because the provider is what tells those rows apart |
 | `models[].configured` | `boolean` | Gateway source: `true` when the gateway tags the model `configured`, when it is the primary or a fallback, or when the config's allowlist names it; `false` for a model the gateway offers that none of these covers. Config source: always `true` |
 | `models[].role` | `"primary" \| "fallback" \| "allowed"` | Gateway source: from the config's primary and fallbacks and the gateway's `default` and `fallback` tags, otherwise `allowed`. Config source: primary, fallbacks, then the allowlist |
 | `models[].available` | `boolean` | Gateway source only, when the row carries it. Rows with `false` are left out, so it is `true` when present |
@@ -1300,6 +1315,10 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
 | `source` | `"gateway" \| "config"` | Which of the two answered |
 
 When the config fallback is used and the config cannot be read, or no models are configured, the endpoint still returns 200 with an empty `models` array and the matching `error` string.
+
+**How the pickers read a row.** The chat header's model select, the New agent dialog and the cron dialog all show `<Harness> - <Model name>`, with the alias after it as a hint (`Claude Code - Claude Opus 5.5 (opus)`), so the same name offered by two harnesses reads differently (`Claude Code - Claude Haiku 5.5`, `OpenCode Go - Claude Haiku 5.5`). The harness is `runtime.label`; a row without one (the config fallback) shows its provider instead. This is display text only: choosing an option sends the row's `id`, and a session's model is still matched against `label`. If two rows would still read alike, the id follows the text in brackets.
+
+**Picking a native-agent model.** A row whose `runtime.id` is its own `provider` (`acp-antigravity`) runs in a native agent. The header switches the chat with `sessions.patch { key, model }`, as the Control UI does. While the gateway is still finding that agent's models it answers `Unknown provider`; the header then asks for the agent's catalog and tries again after 1.5, 3 and 5 seconds before saying the model is not available to the agent yet. When the native agent cannot run under the chat's permissions the gateway refuses with `AGENT_RUNTIME_RESTRICTED`; if its details allow it, the header asks "Use <runtime>'s native permissions?" and on Continue sends the Control UI's guarded patch (`nativeRuntimeConsent`, `permissionMode: "full"`, `sandboxMode: "off"` and the `expected*` fields from the refusal) for that chat alone. Any other refusal is shown as the gateway's reason with a **New chat on <model>** button, which creates a chat with the same agent on that model (`sessions.create` under the agent's main session) and opens it. A refused native-agent pick never falls back to the same model name on another harness or to `POST /api/gateway/session-patch`, and no fallback moves a chat onto a native agent.
 
 ### `GET /api/gateway/session-info`
 

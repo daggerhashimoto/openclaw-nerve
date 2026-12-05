@@ -375,6 +375,61 @@ describe('ChatHeader', () => {
     expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('Primary');
   });
 
+  describe('model labelled by harness', () => {
+    const labelled = {
+      ...defaultMockHook,
+      selectedModel: 'opencode-go/gpt-6-luna',
+      selectedModelLabel: 'OpenCode Go - GPT-6 Luna',
+      selectedModelParts: { harness: 'OpenCode Go', name: 'GPT-6 Luna' },
+      selectedModelTitle: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)',
+      modelOptions: [
+        { value: 'primary', label: 'Claude Code - Claude Opus 5.5 (primary)' },
+        { value: 'openai/gpt-6-luna', label: 'Codex - GPT-6 Luna' },
+        { value: 'opencode-go/gpt-6-luna', label: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)' },
+        { value: 'acp-antigravity/gemini-4-neon', label: 'Antigravity - Gemini 4 Neon' },
+      ],
+    };
+
+    it('lists every model as <Harness> - <Model> and keeps both twins as options', async () => {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+      vi.mocked(useModelEffort).mockReturnValue(labelled);
+
+      render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+      const options = await screen.findAllByRole('option', { name: /GPT-6 Luna|Gemini 4 Neon/ });
+      expect(options.map((option) => option.textContent)).toEqual([
+        'Codex - GPT-6 Luna',
+        'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)',
+        'Antigravity - Gemini 4 Neon',
+      ]);
+    });
+
+    it('shows the harness before the model on the button where there is room, and the whole text as its tooltip', () => {
+      vi.mocked(useModelEffort).mockReturnValue(labelled);
+
+      render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+
+      const trigger = screen.getByRole('button', { name: 'Model' });
+      expect(trigger).toHaveTextContent('OpenCode Go - GPT-6 Luna');
+      expect(trigger).toHaveAttribute('title', 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)');
+      // A phone has no room for the harness: only that part is hidden, the model name stays.
+      const harness = screen.getByText('OpenCode Go -', { exact: false });
+      expect(harness).toHaveClass('max-sm:hidden');
+      expect(trigger.querySelector('.truncate')?.textContent).toContain('GPT-6 Luna');
+    });
+
+    it('lets a failed change take the tooltip, and a disabled header say why', () => {
+      vi.mocked(useModelEffort).mockReturnValue({ ...labelled, uiError: 'Model: gateway down' });
+      const { rerender } = render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+      expect(screen.getByRole('button', { name: 'Model' })).toHaveAttribute('title', 'Model: gateway down');
+
+      vi.mocked(useModelEffort).mockReturnValue({ ...labelled, controlsDisabled: true });
+      rerender(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+      expect(screen.getByRole('button', { name: 'Model' })).toHaveAttribute('title', 'Connect to gateway to change model');
+    });
+  });
+
   it('shows abort button when generating', () => {
     const mockUseModelEffort = vi.mocked(useModelEffort);
     mockUseModelEffort.mockReturnValue(defaultMockHook);
@@ -427,5 +482,53 @@ describe('ChatHeader', () => {
     );
 
     expect(screen.getByRole('button', { name: /reset session/i })).toBeInTheDocument();
+  });
+
+  describe('native-agent models', () => {
+    it('offers a new chat on a model this chat cannot switch to', () => {
+      const startNewChatOnModel = vi.fn();
+      vi.mocked(useModelEffort).mockReturnValue({
+        ...defaultMockHook,
+        uiError: 'Model: Runtime selection is owned by this ACP session.',
+        newChatOffer: { model: 'acp-antigravity/gemini-4-neon', name: 'Gemini 4 Neon' },
+        startNewChatOnModel,
+      } as unknown as ReturnType<typeof useModelEffort>);
+
+      render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Model: Runtime selection is owned by this ACP session.');
+      fireEvent.click(screen.getByRole('button', { name: 'New chat on Gemini 4 Neon' }));
+      expect(startNewChatOnModel).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no offer when there is none', () => {
+      vi.mocked(useModelEffort).mockReturnValue(defaultMockHook as unknown as ReturnType<typeof useModelEffort>);
+      render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+      expect(screen.queryByTestId('chat-new-chat-on-model')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+
+    it('asks before moving the chat to the native agent\'s own permissions', () => {
+      const confirmNativePermissions = vi.fn();
+      const declineNativePermissions = vi.fn();
+      vi.mocked(useModelEffort).mockReturnValue({
+        ...defaultMockHook,
+        nativePermissionsPrompt: {
+          title: 'Use Antigravity’s native permissions?',
+          message: 'Antigravity can’t enforce this session’s current execution permissions.',
+          confirmLabel: 'Continue for this chat',
+        },
+        confirmNativePermissions,
+        declineNativePermissions,
+      } as unknown as ReturnType<typeof useModelEffort>);
+
+      render(<ChatHeader onReset={mockOnReset} onAbort={mockOnAbort} isGenerating={false} />);
+
+      expect(screen.getByRole('alertdialog')).toHaveTextContent('Use Antigravity’s native permissions?');
+      fireEvent.click(screen.getByRole('button', { name: 'Continue for this chat' }));
+      expect(confirmNativePermissions).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(declineNativePermissions).toHaveBeenCalledTimes(1);
+    });
   });
 });

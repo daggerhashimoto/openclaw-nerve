@@ -114,8 +114,8 @@ describe('SpawnAgentDialog', () => {
       ok: true,
       json: () => Promise.resolve({
         models: [
-          { id: 'zai/glm-4.7', alias: 'glm-4.7' },
-          { id: 'ollama/qwen2.5:7b-instruct-q5_K_M', alias: 'qwen-local' },
+          { id: 'zai/glm-4.7', label: 'glm-4.7', provider: 'zai' },
+          { id: 'ollama/qwen2.5:7b-instruct-q5_K_M', label: 'qwen-local', alias: 'qwen-local', provider: 'ollama' },
         ],
         error: null,
         source: 'config',
@@ -130,7 +130,7 @@ describe('SpawnAgentDialog', () => {
 
     fireEvent.click(modelSelect);
     expect(await screen.findByRole('option', { name: 'Primary' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'qwen-local' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Ollama - qwen-local' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'claude-sonnet-4-5' })).toBeNull();
     expect(screen.queryByRole('option', { name: 'gpt-5.4' })).toBeNull();
   });
@@ -236,6 +236,91 @@ describe('SpawnAgentDialog', () => {
     await waitFor(() => {
       expect(onSpawn).toHaveBeenCalledWith(expect.objectContaining({ model: undefined }));
     });
+  });
+
+  it('reads every option as <Harness> - <Model>, so the same name on two harnesses is told apart', async () => {
+    const claudeCode = { id: 'claude-cli', label: 'Claude Code' };
+    const codex = { id: 'codex', label: 'Codex' };
+    const openCodeGo = { id: 'openclaw', label: 'OpenCode Go' };
+    const antigravity = { id: 'acp-antigravity', label: 'Antigravity' };
+    globalThis.fetch = vi.fn(() => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        models: [
+          { id: 'anthropic/claude-opus-5-5', label: 'opus', alias: 'opus', name: 'Claude Opus 5.5', provider: 'anthropic', role: 'primary', runtime: claudeCode },
+          { id: 'anthropic/claude-haiku-5-5', label: 'haiku', alias: 'haiku', name: 'Claude Haiku 5.5', provider: 'anthropic', role: 'allowed', runtime: claudeCode },
+          { id: 'opencode-go/claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'opencode-go', role: 'allowed', runtime: openCodeGo },
+          { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', provider: 'openai', role: 'allowed', runtime: codex },
+          { id: 'opencode-go/gpt-6-luna', label: 'go-gpt-6-luna', alias: 'go-gpt-6-luna', name: 'GPT-6 Luna', provider: 'opencode-go', role: 'allowed', runtime: openCodeGo },
+          { id: 'acp-antigravity/gemini-4-neon', label: 'Gemini 4 Neon', provider: 'acp-antigravity', role: 'allowed', runtime: antigravity },
+        ],
+        error: null,
+        source: 'gateway',
+      }),
+    } as Response)) as typeof fetch;
+
+    const onSpawn = vi.fn(async () => {});
+    renderDialog(onSpawn);
+    fireEvent.click(screen.getByText('New agent'));
+
+    const modelSelect = await screen.findByRole('button', { name: 'Select model' });
+    await waitFor(() => {
+      expect(modelSelect).toHaveTextContent('Claude Code - Claude Opus 5.5');
+    });
+
+    fireEvent.click(modelSelect);
+    const shown = (await screen.findAllByRole('option')).map((option) => option.textContent);
+    expect(shown).toEqual([
+      'Claude Code - Claude Opus 5.5 (primary)',
+      'Claude Code - Claude Opus 5.5 (opus)',
+      'Claude Code - Claude Haiku 5.5 (haiku)',
+      'OpenCode Go - Claude Haiku 5.5',
+      'Codex - GPT-6 Luna',
+      'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)',
+      'Antigravity - Gemini 4 Neon',
+    ]);
+    expect(new Set(shown).size).toBe(shown.length);
+
+    // The twin on the other harness is its own option, and it is the exact id that is spawned.
+    fireEvent.pointerDown(screen.getByRole('option', { name: 'OpenCode Go - GPT-6 Luna (go-gpt-6-luna)' }));
+    expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent('OpenCode Go - GPT-6 Luna (go-gpt-6-luna)');
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. reviewer'), { target: { value: 'research' } });
+    fireEvent.change(screen.getByPlaceholderText('What should this new agent start working on?'), { target: { value: 'test task' } });
+    fireEvent.click(screen.getByText('Create agent'));
+
+    await waitFor(() => {
+      expect(onSpawn).toHaveBeenCalledWith(expect.objectContaining({ model: 'opencode-go/gpt-6-luna' }));
+    });
+  });
+
+  it('tells a model that would read like the inherited option apart from it', async () => {
+    const openCodeGo = { id: 'openclaw', label: 'OpenCode Go' };
+    globalThis.fetch = vi.fn(() => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        models: [
+          { id: 'opencode-go/glm-5', label: 'GLM 5', provider: 'opencode-go', role: 'primary', runtime: openCodeGo },
+          { id: 'opencode-go/glm-5-eu', label: 'primary', alias: 'primary', name: 'GLM 5', provider: 'opencode-go', role: 'allowed', runtime: openCodeGo },
+        ],
+        error: null,
+        source: 'gateway',
+      }),
+    } as Response)) as typeof fetch;
+
+    renderDialog();
+    fireEvent.click(screen.getByText('New agent'));
+
+    const modelSelect = await screen.findByRole('button', { name: 'Select model' });
+    await waitFor(() => {
+      expect(modelSelect).toHaveTextContent('OpenCode Go - GLM 5');
+    });
+    fireEvent.click(modelSelect);
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'OpenCode Go - GLM 5 (primary)',
+      'OpenCode Go - GLM 5',
+      'OpenCode Go - GLM 5 (primary) [opencode-go/glm-5-eu]',
+    ]);
   });
 
   it('disables launch and shows an error when no configured models are available', async () => {

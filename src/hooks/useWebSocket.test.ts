@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useWebSocket } from './useWebSocket';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
+import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
 // The check itself is tested with useAuth; here only when the socket asks for it.
 vi.mock('@/features/auth/useAuth', () => ({ showLoginIfSessionEnded: vi.fn() }));
@@ -1055,6 +1056,53 @@ describe('useWebSocket', () => {
       expect(rpcError?.message).toBe('Timeout');
     });
 
+    it('rejects a refused request with the gateway\'s code and details, apart from a transport failure', async () => {
+      const wsInstances: MockWebSocket[] = [];
+      const OriginalMockWS = MockWebSocket;
+      (globalThis as unknown as { WebSocket: typeof MockWebSocket }).WebSocket = class extends OriginalMockWS {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+          this.readyState = MockWebSocket.OPEN;
+        }
+      };
+
+      const { result } = renderHook(() => useWebSocket());
+      act(() => {
+        result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      act(() => {
+        simulateAuthHandshake(wsInstances[0]);
+      });
+
+      let rpcError: unknown = null;
+      act(() => {
+        result.current.rpc('sessions.patch', { key: 'k', model: 'acp-antigravity/gemini-4-neon' }).catch((e: unknown) => {
+          rpcError = e;
+        });
+      });
+      const req = JSON.parse(wsInstances[0].sentMessages.find((m) => JSON.parse(m).method === 'sessions.patch')!) as { id: string };
+      const details = { code: 'AGENT_RUNTIME_RESTRICTED', runtimeId: 'acp-antigravity', runtimeLabel: 'Antigravity', reason: 'sandbox' };
+      await act(async () => {
+        wsInstances[0].simulateMessage({
+          type: 'res',
+          id: req.id,
+          ok: false,
+          error: { message: 'Antigravity uses native tools that can’t run inside the OpenClaw sandbox.', code: 'INVALID_REQUEST', details },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(rpcError).toBeInstanceOf(GatewayRequestError);
+      expect(rpcError).toBeInstanceOf(Error);
+      expect((rpcError as GatewayRequestError).message).toBe('Antigravity uses native tools that can’t run inside the OpenClaw sandbox.');
+      expect((rpcError as GatewayRequestError).code).toBe('INVALID_REQUEST');
+      expect((rpcError as GatewayRequestError).details).toEqual(details);
+    });
+
     it('should reject RPC calls when not connected', async () => {
       const { result } = renderHook(() => useWebSocket());
       
@@ -1069,6 +1117,8 @@ describe('useWebSocket', () => {
 
       expect(rpcError).not.toBeNull();
       expect(rpcError?.message).toBe('Not connected');
+      // A request that never reached the gateway is not one it refused.
+      expect(rpcError).not.toBeInstanceOf(GatewayRequestError);
     });
 
     it('should handle RPC with params', async () => {

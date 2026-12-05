@@ -1001,13 +1001,21 @@ export class KanbanStore {
 
   // ── Workflow: Approve ────────────────────────────────────────────
 
-  async approveTask(id: string, note?: string, actor?: string): Promise<KanbanTask> {
+  /**
+   * `version`, when given, is the version of the task the operator reviewed: a task changed since (a worker
+   * sent a newer result back to review) is left where it is, so a result nobody saw is not approved.
+   */
+  async approveTask(id: string, note?: string, actor?: string, version?: number): Promise<KanbanTask> {
     return this.withStore(async () => {
       const data = await this.readRaw();
       const idx = data.tasks.findIndex((t) => t.id === id);
       if (idx === -1) throw new TaskNotFoundError(id);
 
       const task = data.tasks[idx];
+
+      if (version !== undefined && task.version !== version) {
+        throw new VersionConflictError(task.version, task);
+      }
 
       if (task.status !== 'review') {
         throw new InvalidTransitionError(

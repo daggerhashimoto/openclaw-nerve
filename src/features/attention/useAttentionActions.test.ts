@@ -118,6 +118,11 @@ describe('postAction', () => {
     if (body !== undefined) expect(call.contentType).toBe('application/json');
   });
 
+  it('Approve sends the task version the card showed, with the note', async () => {
+    await postAction(item('review', { detail: { version: 4 } }), 'approve', ' Fine ');
+    expect(lastCall().body).toEqual({ note: 'Fine', version: 4 });
+  });
+
   it('Request changes without a note never reaches the server', async () => {
     await expect(postAction(item('review'), 'request-changes', '   ')).rejects.toThrow(/note/);
     expect(fetchMock).not.toHaveBeenCalled();

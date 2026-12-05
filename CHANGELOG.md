@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The wordmark reads `nerve` in lowercase IBM Plex Mono in every theme, the same lockup as nerve.zone and the docs. The face is self-hosted, so it no longer depends on Google Fonts (PR #444)
 
 ### Fixed
+- Approving a task in review approves the result you looked at. The Attention view and the task drawer send the task version they showed; if a worker sent a newer result back to review in the meantime (for example during the Attention view's undo window), the approval is refused with "The task changed since you reviewed it", the task stays in review and the board reloads. `POST /api/kanban/tasks/:id/approve` takes the optional `version`; callers that leave it out work as before (#475). See docs/API.md
 - The diff and file views show a file's text exactly as written: a literal `&lt;` or `&amp;` in a file no longer turns into `<` or `&`
 - Opening another chat within seconds of picking a model or effort shows that chat's own model and effort in the header
 - An agent whose id has an underscore (such as `code_reviewer`) opens its workspace, memory and files instead of getting 400

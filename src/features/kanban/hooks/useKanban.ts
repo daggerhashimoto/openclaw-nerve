@@ -261,14 +261,16 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
     return task;
   }, [fetchTasks]);
 
-  const approveTask = useCallback(async (id: string, note?: string): Promise<KanbanTask> => {
+  /** `version` is the task version the operator reviewed; a task changed since is refused and the board read again. */
+  const approveTask = useCallback(async (id: string, note?: string, version?: number): Promise<KanbanTask> => {
     const res = await fetch(`/api/kanban/tasks/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(note ? { note } : {}),
+      body: JSON.stringify({ ...(note ? { note } : {}), ...(version !== undefined ? { version } : {}) }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
+      if (res.status === 409) await fetchTasks(undefined, { silent: true });
       throw new Error(body.details || body.error || `HTTP ${res.status}`);
     }
     const task: KanbanTask = await res.json();

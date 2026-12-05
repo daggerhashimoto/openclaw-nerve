@@ -66,7 +66,8 @@ interface TaskDetailDrawerProps {
   onUpdate: (id: string, payload: UpdateTaskPayload) => Promise<KanbanTask>;
   onDelete: (id: string) => Promise<void>;
   onExecute?: (id: string, options?: { model?: string; thinking?: string }) => Promise<KanbanTask>;
-  onApprove?: (id: string, note?: string) => Promise<KanbanTask>;
+  /** `version` is the version of the task the drawer shows, so a newer result is not approved unseen. */
+  onApprove?: (id: string, note?: string, version?: number) => Promise<KanbanTask>;
   onReject?: (id: string, note: string) => Promise<KanbanTask>;
   onAbort?: (id: string, note?: string) => Promise<KanbanTask>;
 }
@@ -229,7 +230,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
     setWorkflowLoading('approve');
     setError(null);
     try {
-      await onApprove(task.id);
+      await onApprove(task.id, undefined, task.version);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Approve failed');
     } finally {

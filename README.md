@@ -75,6 +75,7 @@ Charts, diffs, previews, syntax-highlighted code, structured tool rendering, and
 - **View Google Maps inline** when an agent sends a Maps embed link
 - **Get diagrams, math and collapsible sections** in replies, and clickable workspace file paths
 - **Teach every agent all of it** with the bundled `nerve-rich-output` skill, which the installer puts in OpenClaw's shared skills directory (see [Agent markers](docs/AGENT-MARKERS.md))
+- **Answer an agent's question from a form** above the composer: when an agent needs you to choose, it asks with OpenClaw's `ask_user`, its recommended option marked, and the bundled `nerve-questions` skill teaches every agent to ask that way instead of in prose
 - **Track token usage, costs, and context pressure** while long tasks run
 - **Inspect subagent activity** without losing the main thread
 - **Switch between per-agent workspaces and memory** without losing context

@@ -97,7 +97,7 @@ Edge TTS works without a key. Xiaomi MiMo is enabled by saving `MIMO_API_KEY` in
 
 Custom `MEMORY_PATH`, `MEMORY_DIR` and `SESSIONS_DIR`. Most users skip this.
 
-Setup also installs the bundled agent skills (`nerve-kanban` and `nerve-rich-output`) into OpenClaw's shared skills directory, `<state dir>/skills`, so every agent sees them. The state dir is `OPENCLAW_STATE_DIR`, else `~/.openclaw-<name>` for `OPENCLAW_PROFILE=<name>`, else `~/.openclaw`; `OPENCLAW_CONFIG_PATH` does not move it. `npm run skills:install` does the same step on its own, and `install.sh` and `npm run update` run it, so a rerun or an update refreshes the skills. A copy that an earlier version left in `<state dir>/workspace/skills` is removed, because a workspace skill outranks a shared one.
+Setup also installs the bundled agent skills (`nerve-kanban`, `nerve-rich-output` and `nerve-questions`) into OpenClaw's shared skills directory, `<state dir>/skills`, so every agent sees them. The state dir is `OPENCLAW_STATE_DIR`, else `~/.openclaw-<name>` for `OPENCLAW_PROFILE=<name>`, else `~/.openclaw`; `OPENCLAW_CONFIG_PATH` does not move it. `npm run skills:install` does the same step on its own, and `install.sh` and `npm run update` run it, so a rerun or an update refreshes the skills. A copy that an earlier version left in `<state dir>/workspace/skills` is removed, because a workspace skill outranks a shared one.
 
 ### Modes summary
 

@@ -206,7 +206,7 @@ A failed install is a warning, not a failure.
 
 ### 3.6 Bundled agent skills (`npm run skills:install`)
 
-The skills in `skills/` (`nerve-kanban`, `nerve-rich-output`) go into OpenClaw's shared skills directory, `<state dir>/skills`, so every agent sees them. Earlier versions copied them to `~/.openclaw/workspace/skills`, which only the `main` agent reads. In dry-run mode the step is only announced.
+The skills in `skills/` (`nerve-kanban`, `nerve-rich-output`, `nerve-questions`) go into OpenClaw's shared skills directory, `<state dir>/skills`, so every agent sees them. Earlier versions copied them to `~/.openclaw/workspace/skills`, which only the `main` agent reads. In dry-run mode the step is only announced.
 
 This is a step of its own, not a part of the setup wizard, because an install over an existing `.env` and a non-interactive install never reach the wizard, and an update still has to refresh the skills.
 

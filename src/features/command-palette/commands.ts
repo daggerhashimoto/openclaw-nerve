@@ -259,6 +259,28 @@ export function createSessionCommands(
   });
 }
 
+/** Previous agent and Next agent, which Cmd+Up and Cmd+Down also run. */
+export function createAgentSwitchCommands(onPreviousAgent: () => void, onNextAgent: () => void): Command[] {
+  return [
+    {
+      id: 'previous-agent',
+      label: 'Previous agent',
+      shortcut: '⌘↑',
+      action: onPreviousAgent,
+      category: 'navigation',
+      keywords: ['agent', 'switch', 'up', 'previous'],
+    },
+    {
+      id: 'next-agent',
+      label: 'Next agent',
+      shortcut: '⌘↓',
+      action: onNextAgent,
+      category: 'navigation',
+      keywords: ['agent', 'switch', 'down', 'next'],
+    },
+  ];
+}
+
 /** Filter commands by fuzzy-matching against a search query. */
 export function filterCommands(commands: Command[], query: string): Command[] {
   const candidates = query.trim()

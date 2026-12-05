@@ -131,6 +131,25 @@ describe('useKeyboardShortcuts', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves the key to the page when a shortcut\'s when check says no', () => {
+    const handler = vi.fn();
+    let applies = false;
+    renderHook(() => useKeyboardShortcuts([
+      { key: 'ArrowDown', meta: true, when: () => applies, handler },
+    ]));
+
+    const refused = new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(refused);
+    expect(handler).not.toHaveBeenCalled();
+    expect(refused.defaultPrevented).toBe(false);
+
+    applies = true;
+    const taken = new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(taken);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(taken.defaultPrevented).toBe(true);
+  });
+
   it('skips global shortcuts when input is focused', () => {
     const handler = vi.fn();
     renderHook(() => useKeyboardShortcuts([

@@ -95,6 +95,7 @@ interface TaskFeedback {
   at: number;
   by: TaskActor;             // workflow endpoints always record "operator"
   note: string;
+  result?: string;           // on a reject: the result it sent back (up to 4000 chars), sent to the next run with the note
 }
 ```
 

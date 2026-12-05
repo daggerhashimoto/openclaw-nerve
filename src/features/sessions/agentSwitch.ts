@@ -34,15 +34,23 @@ export function getAdjacentAgentSessionKey(
 }
 
 /**
- * Whether Cmd+Up/Down switches agents for this key press. It does from the chat composer and from
- * anywhere that is not a text field; other fields, editors and open dialogs keep the key for
- * moving the caret.
+ * Whether Cmd+Up/Down switches agents for this key press. It does from anywhere that is not a text
+ * field, and from the chat composer once the caret has nowhere to go that way: Up at the very start
+ * of the draft, Down at its very end (an empty composer is both). Other fields, editors and open
+ * dialogs keep the key for moving the caret.
  */
 export function agentSwitchKeyApplies(event: KeyboardEvent): boolean {
   if (event.isComposing) return false;
   const target = event.target;
   if (!(target instanceof HTMLElement)) return true;
-  if (target.closest('[data-chat-composer]')) return true;
+  const composer = target.closest('[data-chat-composer]');
+  if (composer) {
+    if (!(composer instanceof HTMLTextAreaElement)) return true;
+    const { selectionStart, selectionEnd, value } = composer;
+    return event.key === 'ArrowUp'
+      ? selectionStart === 0 && selectionEnd === 0
+      : selectionStart === value.length && selectionEnd === value.length;
+  }
   if (target.closest('dialog, [role="dialog"], [role="alertdialog"]')) return false;
   return !(['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
 }

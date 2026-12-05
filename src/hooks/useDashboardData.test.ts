@@ -48,7 +48,7 @@ vi.mock('@/hooks/useServerEvents', () => ({
   useServerEvents: (handler: (event: ServerEvent) => void, options?: { onReconnect?: () => void }) => {
     sseHandler = handler;
     sseOptions = options;
-    return { connected: true, reconnectAttempts: 0, lastEvent: null };
+    return { connected: true, reconnectAttempts: 0 };
   },
 }));
 

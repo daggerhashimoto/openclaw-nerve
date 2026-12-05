@@ -20,7 +20,7 @@ describe('ChatContext handleSend result', () => {
     vi.clearAllMocks();
   });
 
-  async function setup(chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>) {
+  async function setup(chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>, currentSession = SESSION) {
     const rpcMock = vi.fn(async (method: string, params?: Record<string, unknown>, options?: unknown) => {
       if (method === 'chat.send') return chatSend(params ?? {}, options);
       if (method === 'chat.history') return { messages: [] };
@@ -34,7 +34,7 @@ describe('ChatContext handleSend result', () => {
       }),
     }));
     vi.doMock('./SessionContext', () => ({
-      useSessionContext: () => ({ currentSession: SESSION, sessions: [] }),
+      useSessionContext: () => ({ currentSession, sessions: [] }),
     }));
     vi.doMock('./SettingsContext', () => ({
       useSettings: () => ({ soundEnabled: false, speak: vi.fn() }),
@@ -84,5 +84,18 @@ describe('ChatContext handleSend result', () => {
       expect(getChat().messages.find((m) => m.role === 'user')?.failed).toBe(true);
       expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.includes('Send error: attachments_invalid_name'))).toBe(true);
     });
+  });
+
+  it('sends nothing while no chat is open yet, and hands the message back without a bubble', async () => {
+    const chatSend = vi.fn(async () => ({ runId: 'run-1', status: 'started' }));
+    const { getChat, rpcMock } = await setup(chatSend, '');
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!.ok).toBe(false);
+    expect(rpcMock.mock.calls.some(([method]) => method === 'chat.send')).toBe(false);
+    expect(getChat().messages.some((m) => m.role === 'user')).toBe(false);
+    expect(getChat().isGenerating).toBe(false);
   });
 });

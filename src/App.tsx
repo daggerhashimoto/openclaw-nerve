@@ -953,10 +953,11 @@ export default function App({ onLogout }: AppProps) {
     })
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession]);
 
-  // Picking a session (palette, Sessions list) from the brief should show it, so leave Attention once switched
+  // Picking a session (palette, Sessions list) from the brief or Tasks should show it, so leave the
+  // full-area view once switched
   const pickSession = useCallback((key: string) => {
     void switchSession(key).then((switched) => {
-      if (!switched || viewMode !== 'attention') return;
+      if (!switched || viewMode === 'chat') return;
       setActiveTab('chat');
       setViewMode('chat');
     });

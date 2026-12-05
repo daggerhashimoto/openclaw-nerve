@@ -1838,6 +1838,20 @@ describe('App Desk landing and Back to Desk', () => {
     expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
+  it('picking a session from the command palette while in Tasks shows it in Chat', async () => {
+    localStorage.setItem('nerve:viewMode', 'kanban');
+    localStorage.setItem('nerve:attention:introduced', '1');
+    setActiveFileTab.mockClear();
+    render(<App />);
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+
+    act(() => paletteSessionSelect.current?.('agent:alpha:subagent:abc'));
+
+    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
+    expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
+    expect(setActiveFileTab).toHaveBeenCalledWith('chat');
+  });
+
   it('stays on the brief when the unsaved-workspace dialog is cancelled, and leaves it once confirmed', async () => {
     dirtyStateByAgent.alpha = true;
     saveAllDirtyFilesByAgent.alpha.mockResolvedValue({ ok: true });

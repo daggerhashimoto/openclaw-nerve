@@ -27,9 +27,8 @@ Common problems and fixes for Nerve.
 **Fix:** On the gateway host, do what setup printed:
 
 1. Add the listed origins to `gateway.controlUi.allowedOrigins` in `~/.openclaw/openclaw.json`.
-2. Add `"sessions_spawn"` to `gateway.tools.allow`.
-3. Run `openclaw gateway restart`.
-4. Start Nerve, open it in a browser, then run `openclaw devices list` and `openclaw devices approve <requestId>` for Nerve's request.
+2. Run `openclaw gateway restart`.
+3. Start Nerve, open it in a browser, then run `openclaw devices list` and `openclaw devices approve <requestId>` for Nerve's request.
 
 If setup guessed wrong, override it: `NERVE_GATEWAY_LOCATION=remote npm run setup` for a tunnel on a machine that also runs OpenClaw, or `NERVE_GATEWAY_LOCATION=local npm run setup` for a DNS alias of this machine. See [Configuration](CONFIGURATION.md#gateway-config-changes).
 
@@ -205,7 +204,7 @@ curl http://127.0.0.1:3080/health
 
 ### Gateway does not connect from a new hostname
 
-**Symptom:** Opening Nerve through a new hostname, IP or port (a reverse proxy, a tailnet name, the HTTPS port) loads the page, but the gateway never connects. The `/ws` upgrade fails with 403 `Origin not allowed`.
+**Symptom:** Opening Nerve through a new hostname, IP or port (a reverse proxy, a tailnet name, the HTTPS port) loads the page, but the gateway never connects, and the connect form says "Could not connect to Nerve from" that address. The `/ws` upgrade fails with 403 `Origin not allowed`. (The browser hides the status from the page, so the form shows the same message when the sign-in has expired and `/ws` answers 401. If the address is already on the list, reload the page and sign in again.)
 
 **Cause:** WebSocket upgrades and CORS accept only localhost origins and those in `ALLOWED_ORIGINS`.
 

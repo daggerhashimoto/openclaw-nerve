@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useWebSocket } from './useWebSocket';
+import { socketErrorText, useWebSocket } from './useWebSocket';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
@@ -330,6 +330,28 @@ describe('useWebSocket', () => {
         });
 
         expect(result.current.connectError).toBe('Auth failed: bad token');
+      });
+
+      it('keeps the socket error through the close that follows a refused handshake', async () => {
+        const wsInstances = trackSockets();
+        const { result } = renderHook(() => useWebSocket());
+
+        act(() => {
+          result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        // A handshake the server refuses (403, 401) reaches the page as an error, then a 1006 close.
+        act(() => {
+          const ws = wsInstances[0];
+          ws.readyState = MockWebSocket.CLOSED;
+          ws.onerror?.(new Event('error'));
+          ws.onclose?.(new CloseEvent('close', { code: 1006 }));
+        });
+
+        expect(result.current.connectError).toBe(socketErrorText(window.location));
+        expect(result.current.connectError).toContain('check URL');
       });
 
       it('stays quiet when a reconnect after a lost connection fails', async () => {
@@ -1197,5 +1219,27 @@ describe('useWebSocket', () => {
 
       expect(result.current.connectError).toBe('');
     });
+  });
+});
+
+describe('socketErrorText', () => {
+  it('asks to check the URL on a page opened at localhost', () => {
+    expect(socketErrorText({ hostname: 'localhost', origin: 'http://localhost:3080' })).toContain('check URL');
+    expect(socketErrorText({ hostname: '127.0.0.1', origin: 'http://127.0.0.1:3080' })).toContain('check URL');
+    expect(socketErrorText({ hostname: '[::1]', origin: 'http://[::1]:3080' })).toContain('check URL');
+  });
+
+  it.each([
+    ['a tailnet name', 'mybox', 'http://mybox:3080'],
+    ['a .local name', 'mybox.local', 'http://mybox.local:3080'],
+    ['another IP', '192.168.1.20', 'http://192.168.1.20:3080'],
+  ])('on a page opened at %s, names the address and ALLOWED_ORIGINS instead of the gateway URL', (_label, hostname, origin) => {
+    const text = socketErrorText({ hostname, origin });
+
+    expect(text).toContain(`Nerve refused the connection from ${origin}.`);
+    expect(text).toContain("not on Nerve's allowed list");
+    expect(text).toContain("ALLOWED_ORIGINS in Nerve's .env");
+    expect(text).toContain('restart Nerve');
+    expect(text).not.toContain('check URL');
   });
 });

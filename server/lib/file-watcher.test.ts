@@ -1,10 +1,16 @@
 /** Tests for root workspace watcher discovery. */
+import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { broadcast } from '../routes/events.js';
 
 type WatchCallback = (eventType: string, filename: string | Buffer | null) => void;
-type WatchRecord = { target: string; callback: WatchCallback; close: ReturnType<typeof vi.fn> };
+type WatchRecord = {
+  target: string;
+  callback: WatchCallback;
+  close: ReturnType<typeof vi.fn>;
+  emitter: EventEmitter;
+};
 
 const runtime = vi.hoisted(() => ({
   workspaceWatchRecursive: false,
@@ -23,8 +29,10 @@ vi.mock('node:fs', async (importOriginal) => {
     watch: ((target: actual.PathLike, optionsOrListener: unknown, maybeListener?: unknown) => {
       const callback = (typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener) as WatchCallback;
       const close = vi.fn();
-      runtime.watched.push({ target: String(target), callback, close });
-      return { close } as unknown as actual.FSWatcher;
+      // A real FSWatcher is an EventEmitter: an `error` with no listener throws.
+      const emitter = Object.assign(new EventEmitter(), { close });
+      runtime.watched.push({ target: String(target), callback, close, emitter });
+      return emitter as unknown as actual.FSWatcher;
     }) satisfies typeof actual.watch,
   };
   return { ...mock, default: mock };
@@ -252,6 +260,73 @@ describe('workspace tree watcher', () => {
     vi.advanceTimersByTime(1000);
 
     expect(broadcast).not.toHaveBeenCalled();
+  });
+});
+
+describe('watch errors', () => {
+  function accessError(): NodeJS.ErrnoException {
+    return Object.assign(new Error("EACCES: permission denied, scandir '/tmp/home/workspace/pgdata'"), {
+      code: 'EACCES',
+      syscall: 'scandir',
+    });
+  }
+
+  it('keeps the workspace watcher running and logs once when a folder in it cannot be read', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      runtime.workspaceWatchRecursive = true;
+      runtime.existing = new Set(['/tmp/home/workspace']);
+      const mod = await loadWatcherModule();
+      await mod.startFileWatcher();
+      const tree = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace');
+      if (!tree) throw new Error('workspace tree was not watched');
+
+      expect(() => {
+        tree.emitter.emit('error', accessError());
+        tree.emitter.emit('error', accessError());
+      }).not.toThrow();
+      expect(warn.mock.calls.filter(([message]) => String(message).includes('main'))).toHaveLength(1);
+      expect(tree.close).not.toHaveBeenCalled();
+
+      tree.callback('rename', 'notes/plan.md');
+      vi.advanceTimersByTime(500);
+      expect(broadcast).toHaveBeenCalledWith('file.changed', { path: 'notes/plan.md', agentId: 'main' });
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a MEMORY.md or memory/ watcher that failed, so the next refresh watches them again', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      runtime.existing = new Set([
+        '/tmp/home/.openclaw',
+        '/tmp/home/workspace',
+        '/tmp/home/workspace/MEMORY.md',
+        '/tmp/home/workspace/memory',
+      ]);
+      const mod = await loadWatcherModule();
+      await mod.startFileWatcher();
+      const memoryFile = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace/MEMORY.md');
+      const memoryDir = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace/memory');
+      if (!memoryFile || !memoryDir) throw new Error('memory files were not watched');
+
+      expect(() => {
+        memoryFile.emitter.emit('error', accessError());
+        memoryDir.emitter.emit('error', accessError());
+      }).not.toThrow();
+
+      runtime.watched.find((entry) => entry.target === '/tmp/home/.openclaw')
+        ?.callback('rename', 'openclaw.json');
+
+      const targets = runtime.watched.map((entry) => entry.target);
+      expect(targets.filter((target) => target === '/tmp/home/workspace/MEMORY.md')).toHaveLength(2);
+      expect(targets.filter((target) => target === '/tmp/home/workspace/memory')).toHaveLength(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

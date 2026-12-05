@@ -119,6 +119,20 @@ function closeWatchers(watchers: Map<string, FSWatcher>, agentIds?: Set<string>)
   }
 }
 
+/**
+ * A MEMORY.md or memory/ watch that failed has stopped for good (the file went away, or can no longer be read),
+ * so it is dropped and the next refresh can watch the path again. Without an `error` listener the failure
+ * would end the server.
+ */
+function dropWatcherOnError(watchers: Map<string, FSWatcher>, agentId: string, watcher: FSWatcher, label: string) {
+  watcher.on('error', (err) => {
+    console.warn(`[file-watcher] Stopped watching ${agentId}: ${label}:`, err.message);
+    if (watchers.get(agentId) !== watcher) return;
+    watchers.delete(agentId);
+    watcher.close();
+  });
+}
+
 function watchWorkspaceMemoryFile(workspace: AgentWorkspace): void {
   if (memoryWatchers.has(workspace.agentId) || !existsSync(workspace.memoryPath)) return;
 
@@ -133,6 +147,7 @@ function watchWorkspaceMemoryFile(workspace: AgentWorkspace): void {
     });
 
     memoryWatchers.set(workspace.agentId, watcher);
+    dropWatcherOnError(memoryWatchers, workspace.agentId, watcher, 'MEMORY.md');
     console.log(`[file-watcher] Watching ${workspace.agentId}: MEMORY.md`);
   } catch (err) {
     console.error(`[file-watcher] Failed to watch ${workspace.agentId}: MEMORY.md:`, (err as Error).message);
@@ -154,6 +169,7 @@ function watchWorkspaceMemoryDir(workspace: AgentWorkspace): void {
     });
 
     memoryDirWatchers.set(workspace.agentId, watcher);
+    dropWatcherOnError(memoryDirWatchers, workspace.agentId, watcher, 'memory/');
     console.log(`[file-watcher] Watching ${workspace.agentId}: memory/ directory`);
   } catch (err) {
     console.error(`[file-watcher] Failed to watch ${workspace.agentId}: memory/:`, (err as Error).message);
@@ -181,6 +197,18 @@ function watchWorkspaceTree(workspace: AgentWorkspace): void {
     });
 
     workspaceWatchers.set(workspace.agentId, watcher);
+    // A folder in the workspace the watch cannot read (another owner, mode 700, a Docker volume) or the
+    // system's limit on watches: on Linux the rest of the workspace stays watched, so the watcher is kept
+    // and the error logged once. Without an `error` listener the failure would end the server.
+    let watchErrorLogged = false;
+    watcher.on('error', (err) => {
+      if (watchErrorLogged) return;
+      watchErrorLogged = true;
+      console.warn(
+        `[file-watcher] ${workspace.agentId}: part of the workspace cannot be watched, use manual refresh there:`,
+        err.message,
+      );
+    });
     console.log(`[file-watcher] Watching ${workspace.agentId}: workspace directory (recursive)`);
   } catch (err) {
     console.warn(`[file-watcher] Recursive workspace watch failed for ${workspace.agentId}:`, (err as Error).message);

@@ -91,23 +91,34 @@ function makeWaitingWorker(): FakeWaitingWorker {
   return worker;
 }
 
+// Each test loads a fresh module; drop its window listener so earlier
+// instances (and their state) cannot answer later events.
+const preloadListeners: EventListener[] = [];
+
+function trackPreloadListeners(): void {
+  const addEventListener = window.addEventListener.bind(window);
+  vi.spyOn(window, 'addEventListener').mockImplementation(((
+    type: string,
+    listener: EventListener,
+    options?: boolean | AddEventListenerOptions,
+  ) => {
+    if (type === 'vite:preloadError') preloadListeners.push(listener);
+    addEventListener(type, listener, options);
+  }) as typeof window.addEventListener);
+}
+
+function dropPreloadListeners(): void {
+  preloadListeners.splice(0).forEach((listener) =>
+    window.removeEventListener('vite:preloadError', listener),
+  );
+}
+
 describe('update flow', () => {
   const reload = fakes.reload;
-  // Each test loads a fresh module; drop its window listener so earlier
-  // instances (and their `buildReplaced` state) cannot answer later events.
-  const preloadListeners: EventListener[] = [];
 
   beforeEach(() => {
     fakes.instances.length = 0;
-    const addEventListener = window.addEventListener.bind(window);
-    vi.spyOn(window, 'addEventListener').mockImplementation(((
-      type: string,
-      listener: EventListener,
-      options?: boolean | AddEventListenerOptions,
-    ) => {
-      if (type === 'vite:preloadError') preloadListeners.push(listener);
-      addEventListener(type, listener, options);
-    }) as typeof window.addEventListener);
+    trackPreloadListeners();
     reload.mockClear();
     vi.resetModules();
     vi.stubEnv('PROD', true);
@@ -118,9 +129,7 @@ describe('update flow', () => {
   });
 
   afterEach(() => {
-    preloadListeners.splice(0).forEach((listener) =>
-      window.removeEventListener('vite:preloadError', listener),
-    );
+    dropPreloadListeners();
     vi.unstubAllEnvs();
   });
 
@@ -216,13 +225,18 @@ describe('inside the Nerve Android app', () => {
 
   beforeEach(() => {
     fakes.instances.length = 0;
+    trackPreloadListeners();
+    fakes.reload.mockClear();
+    sessionStorage.clear();
     vi.resetModules();
     vi.stubEnv('PROD', true);
     Object.defineProperty(navigator, 'userAgent', { value: APP_USER_AGENT, configurable: true });
   });
 
   afterEach(() => {
+    dropPreloadListeners();
     Reflect.deleteProperty(navigator, 'userAgent');
+    Reflect.deleteProperty(navigator, 'onLine');
     vi.unstubAllEnvs();
   });
 
@@ -253,5 +267,69 @@ describe('inside the Nerve Android app', () => {
     await bootInApp(vi.fn().mockRejectedValue(new Error('storage blocked')));
 
     expect(fakes.instances).toHaveLength(0);
+  });
+
+  // After a Nerve update the server holds only the new build's chunks, and no
+  // worker keeps the old ones, so the running page's next lazy view 404s.
+  it('reloads onto the new build when a lazy chunk is missing, once', async () => {
+    await bootInApp(vi.fn().mockResolvedValue(undefined));
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).toHaveBeenCalledTimes(1);
+
+    // The reloaded page fails again within the guard window: show the error
+    // instead of looping.
+    now.mockReturnValue(1_000_000 + 10_000);
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).toHaveBeenCalledTimes(1);
+
+    // A later update recovers the same way.
+    now.mockReturnValue(1_000_000 + 60_000);
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not reload for a missing chunk while offline', async () => {
+    await bootInApp(vi.fn().mockResolvedValue(undefined));
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('in a browser without service workers', () => {
+  // Plain http on a tailnet address: not a secure context, so no worker.
+  beforeEach(() => {
+    fakes.instances.length = 0;
+    trackPreloadListeners();
+    fakes.reload.mockClear();
+    sessionStorage.clear();
+    vi.resetModules();
+    Reflect.deleteProperty(navigator, 'serviceWorker');
+  });
+
+  afterEach(() => {
+    dropPreloadListeners();
+    vi.unstubAllEnvs();
+  });
+
+  it('reloads onto the new build when a lazy chunk is missing', async () => {
+    vi.stubEnv('PROD', true);
+    const mod = await import('./register');
+    mod.registerServiceWorker();
+
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).toHaveBeenCalledTimes(1);
+    expect(fakes.instances).toHaveLength(0);
+  });
+
+  it('leaves the dev server alone', async () => {
+    const mod = await import('./register');
+    mod.registerServiceWorker();
+
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect(fakes.reload).not.toHaveBeenCalled();
   });
 });

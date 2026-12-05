@@ -259,6 +259,7 @@ const sessionListSelects = vi.hoisted(() => ({ seen: [] as Array<(key: string) =
 
 vi.mock('@/features/command-palette/commands', () => ({
   createCommands: () => [],
+  createAgentSwitchCommands: () => [],
   createSessionCommands: (_sessions: unknown, _current: unknown, _agent: unknown, onSelect: (key: string) => void) => {
     paletteSessionSelect.current = onSelect;
     return [];
@@ -1694,6 +1695,58 @@ describe('App find shortcut', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
     expect(findShortcut()).toBeDefined();
+  });
+});
+
+describe('App agent switch shortcut', () => {
+  const arrowShortcut = (key: 'ArrowUp' | 'ArrowDown') =>
+    (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []).find((shortcut) => shortcut.key === key && shortcut.meta);
+  const keyOn = (target: EventTarget) => {
+    const event = new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true });
+    Object.defineProperty(event, 'target', { value: target });
+    return event;
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+    sessionContext.currentSession = 'agent:alpha:main';
+    sessionContext.setCurrentSession.mockReset();
+    dirtyStateByAgent.alpha = false;
+    dirtyStateByAgent.bravo = false;
+  });
+
+  afterEach(() => {
+    sessionContext.currentSession = 'agent:alpha:main';
+  });
+
+  it('Cmd+Down opens the next main agent, from the composer too', async () => {
+    render(<App />);
+    const down = arrowShortcut('ArrowDown');
+    const composer = document.createElement('textarea');
+    composer.setAttribute('data-chat-composer', '');
+    expect(down?.when?.(keyOn(composer))).toBe(true);
+    expect(down?.when?.(keyOn(document.createElement('input')))).toBe(false);
+
+    act(() => down?.handler());
+    await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main'));
+  });
+
+  it('Cmd+Up from a subagent opens its own agent', async () => {
+    sessionContext.currentSession = 'agent:alpha:subagent:abc';
+    render(<App />);
+    act(() => arrowShortcut('ArrowUp')?.handler());
+    await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:main'));
+  });
+
+  it('is off in Attention, which hides the chat', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+    expect(arrowShortcut('ArrowDown')).toBeUndefined();
+    expect(arrowShortcut('ArrowUp')).toBeUndefined();
   });
 });
 

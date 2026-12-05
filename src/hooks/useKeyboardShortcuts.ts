@@ -18,6 +18,11 @@ export interface ShortcutConfig {
    * drawer, menu or field closes on first. Other shortcuts run before the page sees the key.
    */
   yieldToSurfaces?: boolean;
+  /**
+   * Checked once the keys match: false leaves the key press to the page as if the shortcut were not
+   * registered. For a shortcut that applies only in some places or only while it has something to do.
+   */
+  when?: (event: KeyboardEvent) => boolean;
 }
 
 /**
@@ -64,6 +69,7 @@ export function useKeyboardShortcuts(shortcuts: ShortcutConfig[]) {
       const keyMatch = e.key.toLowerCase() === shortcut.key.toLowerCase();
 
       if (metaMatch && ctrlMatch && shiftMatch && altMatch && keyMatch) {
+        if (shortcut.when && !shortcut.when(e)) continue;
         if (shortcut.preventDefault !== false) {
           e.preventDefault();
           e.stopPropagation();

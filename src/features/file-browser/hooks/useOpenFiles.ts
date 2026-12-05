@@ -114,6 +114,8 @@ interface DirtyFileTarget extends SaveFileTarget {
 interface SaveFileOptions {
   /** Save over whatever is on disk now, skipping the mtime conflict check. */
   overwrite?: boolean;
+  /** A save from the tab itself: a failure other than a conflict shows on the tab. Dialogs say so on their own. */
+  reportFailure?: boolean;
 }
 
 interface ReloadFileOptions {
@@ -356,6 +358,14 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
 
     setDirtyFilesForAgent(targetAgentId, new Map(dirtyFiles).set(filePath, { ...snapshot, changedOnDisk }));
   }, [rememberDirtyFiles, setDirtyFilesForAgent]);
+
+  /** Shows, or clears, why a save of the tab failed, while that agent's tabs are the ones shown. */
+  const setSaveError = useCallback((targetAgentId: string, filePath: string, saveError: string | undefined) => {
+    if (stateOwnerAgentIdRef.current !== targetAgentId) return;
+    setOpenFiles((prev) => prev.map((file) => (
+      file.path === filePath && file.saveError !== saveError ? { ...file, saveError } : file
+    )));
+  }, []);
 
   const remapDirtyFiles = useCallback((targetAgentId: string, fromPath: string, toPath: string) => {
     const dirtyFiles = dirtyFilesByAgentRef.current.get(targetAgentId);
@@ -660,7 +670,9 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     setOpenFiles((prev) => {
       const next = prev.map((file) => {
         if (file.path !== filePath) return file;
-        return { ...file, content, dirty: content !== file.savedContent };
+        const edited = { ...file, content, dirty: content !== file.savedContent };
+        if (edited.saveError) edited.saveError = undefined;
+        return edited;
       });
       rememberDirtyFiles(requestAgentId, next);
       return next;
@@ -714,6 +726,7 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
                 dirty: openFile.content !== savedContent,
                 mtime: data.mtime,
                 changedOnDisk: false,
+                saveError: undefined,
               };
             });
             rememberDirtyFiles(requestAgentId, next);
@@ -735,12 +748,14 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
       }
 
       savingPaths.current.delete(scopedPathKey);
+      if (options?.reportFailure) setSaveError(requestAgentId, filePath, data?.error || 'Failed to save');
       return { ok: false };
     } catch {
       savingPaths.current.delete(scopedPathKey);
+      if (options?.reportFailure) setSaveError(requestAgentId, filePath, 'Network error');
       return { ok: false };
     }
-  }, [nextReadRequestToken, reconcileDirtyFileSnapshotAfterSave, rememberDirtyFiles, setChangedOnDisk]);
+  }, [nextReadRequestToken, reconcileDirtyFileSnapshotAfterSave, rememberDirtyFiles, setChangedOnDisk, setSaveError]);
 
   const saveFile = useCallback(async (
     filePath: string,
@@ -1006,10 +1021,13 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
     });
   }, [bumpBackgroundMutationVersion, closeDirtyFilesByPrefix, rememberDirtyFiles, scopedAgentId]);
 
-  /** Hides a tab's changed-on-disk notice. The edits stay, and saving still meets the conflict. */
+  /**
+   * Hides a tab's notice: changed on disk, or a failed save. The edits stay, and saving still meets the conflict.
+   */
   const dismissDiskChange = useCallback((filePath: string) => {
     setChangedOnDisk(agentIdRef.current, filePath, false);
-  }, [setChangedOnDisk]);
+    setSaveError(agentIdRef.current, filePath, undefined);
+  }, [setChangedOnDisk, setSaveError]);
 
   const getDirtyFilePaths = useCallback(() => (
     collectDirtyFilePaths(visibleOpenFiles, visibleDirtyFilePaths)

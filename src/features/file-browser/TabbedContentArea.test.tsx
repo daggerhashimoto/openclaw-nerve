@@ -174,6 +174,57 @@ describe('TabbedContentArea', () => {
     expect(mediaViewerSpy.mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
   });
 
+  describe('the save failure notice', () => {
+    const failed: OpenFile = { ...file, content: '# Mine', dirty: true, saveError: 'Network error' };
+
+    function renderArea(activeTab: string, openFiles: OpenFile[], onSaveFile = vi.fn(), onDismissDiskChange = vi.fn()) {
+      return (
+        <TabbedContentArea
+          activeTab={activeTab}
+          openFiles={openFiles}
+          workspaceAgentId="agent-1"
+          onSelectTab={vi.fn()}
+          onCloseTab={vi.fn()}
+          onContentChange={vi.fn()}
+          onSaveFile={onSaveFile}
+          onRetryFile={vi.fn()}
+          onDismissDiskChange={onDismissDiskChange}
+          chatPanel={<div>chat</div>}
+        />
+      );
+    }
+
+    it('says which file was not saved and why, and offers Retry and Dismiss', () => {
+      const onSaveFile = vi.fn();
+      const onDismissDiskChange = vi.fn();
+
+      const { rerender } = render(renderArea('chat', [failed], onSaveFile, onDismissDiskChange));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+      rerender(renderArea('docs/guide.md', [failed], onSaveFile, onDismissDiskChange));
+      expect(screen.getByRole('alert')).toHaveTextContent('Could not save guide.md: Network error');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(onSaveFile).toHaveBeenCalledWith('docs/guide.md');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(onDismissDiskChange).toHaveBeenCalledWith('docs/guide.md');
+    });
+
+    it('goes away once the tab holds nothing unsaved, as after Reload', () => {
+      render(renderArea('docs/guide.md', [{ ...failed, content: file.content, dirty: false }]));
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('gives way to the conflict notice when the file also changed on disk', () => {
+      render(renderArea('docs/guide.md', [{ ...failed, changedOnDisk: true }]));
+
+      expect(screen.getByRole('status')).toHaveTextContent('guide.md changed on disk.');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
   describe('the conflict notice', () => {
     const conflicted: OpenFile = { ...file, content: '# Mine', dirty: true, changedOnDisk: true };
     const otherConflicted: OpenFile = {

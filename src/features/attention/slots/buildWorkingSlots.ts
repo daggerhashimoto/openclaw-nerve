@@ -2,8 +2,8 @@
  * Working slots: the Switchboard's right-hand execution model.
  *
  * Instead of collapsing concurrent runs behind "+N more" or scattering them across an hourly
- * heatmap, every active execution unit in the fleet—running or stalled Kanban tasks, spawned
- * subagents, cron runs, and active chats—is derived as its own WorkingSlot, grouped by agent
+ * heatmap, every active execution unit in the fleet (running or stalled Kanban tasks, spawned
+ * subagents, cron runs, and active chats) is derived as its own WorkingSlot, grouped by agent
  * family, while idle top-level agents collapse into one quiet roster.
  *
  * Pure: every timestamp comes from `input.now`.

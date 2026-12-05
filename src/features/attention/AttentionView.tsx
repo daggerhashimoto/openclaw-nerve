@@ -7,23 +7,27 @@
  *   a collapsible two-sentence Day Brief (or the composed "Since HH:MM" catch-up line when back
  *   from >= 30 minutes away), Refresh, and `?` keyboard shortcuts.
  * - Left column:
- *   1. Needs you — unified triage queue: pending `ask_user` prompts (AttentionQuestionCard),
+ *   1. Needs you: unified triage queue: pending `ask_user` prompts (AttentionQuestionCard),
  *      exec approvals, unseen failures, reviews, proposals, and chat questions, with inline
  *      Later snoozing, folded same-kind batches, and 6-second Undo receipts. Exactly one warm
  *      Cantaloupe button appears on the #1 item; when Needs you is clear, Send in the Ask dock
  *      takes the warm fill back (The One Warm Control Rule).
- *   2. Completed today — unified trail of finished tasks, merged PRs, recovered/healthy crons,
+ *   2. Completed today: unified trail of finished tasks, merged PRs, recovered/healthy crons,
  *      earlier chats with model-written gists, and pre-04:00 finishes since the last look,
  *      filterable by All | Tasks & PRs | Chats.
  *   3. Multi-agent AskBox docked sticky at the bottom of the column.
  * - Right column:
- *   Working slots (SlotRack) — every concurrent task run, spawned subagent, cron run, and active
+ *   Working slots (SlotRack): every concurrent task run, spawned subagent, cron run, and active
  *   chat slot grouped by agent family with live MorphPane shapes, tool MetaSwap, context %,
  *   automatic 2-up shard grid at 4+ slots, inline task Stop, and a single quiet idle-agent bar.
  *
- * On phones:
- * - Three-way segmented switch (`Needs you | Slots | Today`) over the same Switchboard derivation,
- *   with 44px touch targets, swipe actions on rows, and the AskBox docked at the bottom.
+ * On phones, one scroll organized by work (no tabs; jumps scroll to a section):
+ * - The date and the counts, then the lead decision on the warm card (an `ask_user` prompt, or
+ *   the StartHerePlate with its evidence behind Details).
+ * - Also waiting: failures and other decisions as tinted cards with one button each, swipeable.
+ * - In motion (PhoneMotion), Free now with Give work, then Landed today and the rest of Today.
+ * - The AskBox docked at the bottom; it reads "Reply to X" when X's question is waiting, since
+ *   what is typed goes into that answer. With nothing to decide, the top card holds it instead.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';

@@ -282,7 +282,7 @@ function SlotCell({
           <span className="min-w-0 flex-1 truncate">{sublineText}</span>
         ) : (
           <span className="min-w-0 flex-1 truncate">
-            {slot.state === 'quiet' ? 'stalled — no recent session output' : 'active'}
+            {slot.state === 'quiet' ? 'stalled: no recent session output' : 'active'}
           </span>
         )}
         <span className="shrink-0 font-mono text-muted-foreground/80">{SLOT_KIND_WORD[slot.kind]}</span>

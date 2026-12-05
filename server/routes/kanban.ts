@@ -255,6 +255,16 @@ function getLastAssistantText(
   return fallback;
 }
 
+/** The notes from earlier rounds a run's instructions and its report carry, the newest ones. */
+const KANBAN_PROMPT_MAX_NOTES = 5;
+
+function operatorNotesFor(task: KanbanTask): string[] {
+  return (task.feedback ?? [])
+    .filter((entry) => entry.note?.trim())
+    .slice(-KANBAN_PROMPT_MAX_NOTES)
+    .map((entry) => entry.note.trim());
+}
+
 function trimKanbanParentReportText(text: string, maxChars = 4_000): string {
   const normalized = text.trim();
   if (!normalized) return 'Completed (no result text)';
@@ -262,7 +272,7 @@ function trimKanbanParentReportText(text: string, maxChars = 4_000): string {
   return `${normalized.slice(0, maxChars - 13).trimEnd()}\n\n[truncated]`;
 }
 
-function buildKanbanParentCompletionMessage(params: {
+export function buildKanbanParentCompletionMessage(params: {
   task: KanbanTask;
   parentSessionKey: string;
   childSessionKey: string;
@@ -281,6 +291,13 @@ function buildKanbanParentCompletionMessage(params: {
     `Child session: ${params.childSessionKey}`,
     `Outcome: ${params.outcome}`,
   ];
+
+  // A run that followed the operator's review notes says so: the parent saw the task's first brief
+  // only, and would otherwise read the changed result as a run that went off the brief.
+  const notes = operatorNotesFor(params.task);
+  if (notes.length > 0) {
+    lines.push('', 'The operator sent this task back from review. This run was asked to follow their notes, oldest first:', ...notes.map((note) => `- ${note}`));
+  }
 
   if (params.outcome === 'completed') {
     lines.push('', 'Result:', trimKanbanParentReportText(params.result ?? 'Completed (no result text)'));
@@ -1403,9 +1420,6 @@ function handleWorkflowError(c: Context, err: unknown) {
   throw err;
 }
 
-/** The notes from earlier rounds a run's instructions carry, the newest ones. */
-const KANBAN_PROMPT_MAX_NOTES = 5;
-
 /**
  * The instructions a task's run is sent. Each run is a new child session that remembers nothing,
  * so a task sent back from review carries the result that was sent back and the operator's notes:
@@ -1422,9 +1436,9 @@ function buildKanbanTaskPrompt(task: KanbanTask): string {
   if (sentBack) {
     parts.push(`An earlier run of this task was sent back. Its result was:\n\n${sentBack}`);
   }
-  const notes = feedback.filter((entry) => entry.note?.trim()).slice(-KANBAN_PROMPT_MAX_NOTES);
+  const notes = operatorNotesFor(task);
   if (notes.length > 0) {
-    parts.push(`Notes from the operator on earlier runs, oldest first:\n${notes.map((entry) => `- ${entry.note.trim()}`).join('\n')}`);
+    parts.push(`Notes from the operator on earlier runs, oldest first:\n${notes.map((note) => `- ${note}`).join('\n')}`);
   }
   parts.push('Deliver your result as a clear summary of what was done.');
   return parts.join('\n\n');

@@ -9,6 +9,9 @@
  * marks that key `error` (keeping any text it had). A key left unread, or read without its ask
  * judged (the server holds a failed run back for five minutes), is asked for again after
  * {@link SUMMARY_REASK_MS}, so a quiet board heals without a Refresh.
+ *
+ * Nothing is asked while the page is hidden (each ask can start a model run); a poll or ask that
+ * falls due meanwhile waits, and runs as soon as the page is shown again.
  */
 
 import { useEffect, useState } from 'react';
@@ -87,6 +90,8 @@ export function useAttentionSummaries({ active, sessionKeys, signal }: Options):
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let polls = 0;
+    // An ask that fell due while the page was hidden, to make once it shows.
+    let held = false;
 
     // A key still pending reads as not read. A failed request leaves every key not read, and so
     // does an answer that leaves a key out: its text stays to show, but an earlier judgment no
@@ -113,6 +118,10 @@ export function useAttentionSummaries({ active, sessionKeys, signal }: Options):
     };
 
     const run = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        held = true;
+        return;
+      }
       try {
         const next = await fetchSummaries(keys, controller.signal);
         if (controller.signal.aborted) return;
@@ -137,10 +146,18 @@ export function useAttentionSummaries({ active, sessionKeys, signal }: Options):
       }
     };
     void run();
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !held) return;
+      held = false;
+      polls = 0;
+      void run();
+    };
+    document.addEventListener('visibilitychange', onVisible);
 
     return () => {
       controller.abort();
       if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [active, keysId, signal]);
 

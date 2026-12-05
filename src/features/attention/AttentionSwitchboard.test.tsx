@@ -422,6 +422,28 @@ describe('Attention Switchboard features', () => {
     expect(box).toHaveValue('Plan the 1.8');
   });
 
+  it('on a new gateway with no chat yet, the box reaches the default agent and the slots say so', () => {
+    sessionMock.mockReturnValue({ sessions: [], sessionsLoading: false, agentStatus: {}, busyState: {} });
+    const rpc = vi.fn(async () => ({ status: 'started' }));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: vi.fn(() => () => {}) } as never);
+    for (const compact of [false, true]) {
+      renderSwitchboard(compact);
+      expect(screen.getByText('Your agent is ready. Ask it something to start.')).toBeInTheDocument();
+      expect(screen.queryByText('No agent to ask yet')).toBeNull();
+      const box = screen.getByRole('textbox', { name: 'Ask the agent' });
+      fireEvent.change(box, { target: { value: 'Hello there.' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ sessionKey: 'agent:main:main', message: 'Hello there.' }));
+      rpc.mockClear();
+      cleanup();
+    }
+
+    // Until the list has loaded there is no agent to name yet.
+    sessionMock.mockReturnValue({ sessions: [], sessionsLoading: true, agentStatus: {}, busyState: {} });
+    renderSwitchboard();
+    expect(screen.getByText('Loading agents')).toBeInTheDocument();
+  });
+
   it('a question from a subagent points the box at its agent, not at the first agent listed', () => {
     questionsWith([makePrompt({ sessionKey: 'agent:linus:subagent:audit' })]);
     renderSwitchboard(true);

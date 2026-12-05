@@ -47,6 +47,8 @@ export type LiveSlotLookup = (sessionKey: string) => LiveSlotWork | null;
 export type SlotDensity = 'auto' | 'list' | 'grid';
 
 const DENSITY_KEY = 'nerve:attention:slotDensity';
+/** No chat listed yet (a new gateway): the default agent is still there, and the Ask box reaches it. */
+const NO_CHATS_YET = 'Your agent is ready. Ask it something to start.';
 
 function readStoredDensity(): SlotDensity {
   try {
@@ -533,7 +535,7 @@ export function SlotRack({
               className="plate flex flex-col gap-2 px-3.5 py-3"
             >
               <span className="text-[0.867rem] text-foreground">
-                {totalAgents === 0 ? 'No agents yet.' : 'All working slots are idle.'}
+                {totalAgents === 0 ? NO_CHATS_YET : 'All working slots are idle.'}
               </span>
               {idleRosterLine}
             </div>
@@ -826,7 +828,7 @@ export function PhoneMotion({
             In motion
           </h2>
         )}
-        {noAgents && <p className="m-0 px-4 text-[0.867rem] text-muted-foreground">No agents yet.</p>}
+        {noAgents && <p className="m-0 px-4 text-[0.867rem] text-muted-foreground">{NO_CHATS_YET}</p>}
         {groups.length > 0 && (
           <div className="flex flex-col gap-2 px-4">
             {groups.map((group) => {

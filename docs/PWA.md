@@ -81,6 +81,14 @@ The server's `Cache-Control` policy remains the source of truth for HTTP
 caching. The worker adds an offline copy of files that were already public
 and content-hashed; it does not extend their lifetime on the network.
 
+**Pages without a worker.** The Nerve Android app (which removes any worker)
+and browsers that cannot register one (plain `http://` away from localhost)
+keep no copy of the old build, so after a deploy their next lazy chunk 404s.
+On a missing chunk (`vite:preloadError`) such a page reloads once into the
+new build, only while the browser reports being online and at most once in
+30 seconds, so a chunk that keeps failing shows the error page instead of
+reloading in a loop.
+
 ## What the worker caches
 
 - **Precache (install time):** the build output — `index.html`,

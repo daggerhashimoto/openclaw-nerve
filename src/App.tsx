@@ -304,7 +304,6 @@ export default function App({ onLogout }: AppProps) {
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,
     panelRatio, setPanelRatio,
-    toggleTelemetry,
     setTheme, setFont,
     kanbanVisible,
     commandPaletteButtonVisible,
@@ -805,7 +804,6 @@ export default function App({ onLogout }: AppProps) {
     onSetFont: setFont,
     onTtsProviderChange: setTtsProvider,
     onToggleWakeWord: handleToggleWakeWord,
-    onToggleTelemetry: toggleTelemetry,
     onOpenSettings: openSettings,
     onRefreshSessions: refreshSessions,
     onRefreshMemory: refreshMemories,
@@ -813,7 +811,7 @@ export default function App({ onLogout }: AppProps) {
     onOpenToday: openToday,
     canShowKanban: kanbanVisible,
   }), [openSpawnDialog, handleReset, toggleSound, handleAbort, openSettings, openSearch,
-    setTheme, setFont, setTtsProvider, handleToggleWakeWord, toggleTelemetry,
+    setTheme, setFont, setTtsProvider, handleToggleWakeWord,
     refreshSessions, refreshMemories, chooseViewMode, openToday, kanbanVisible]);
 
   // Keyboard shortcut handlers with useCallback
@@ -953,10 +951,11 @@ export default function App({ onLogout }: AppProps) {
     })
   ), [getWorkspaceSwitchLabel, requestWorkspaceTransition, setCurrentSession]);
 
-  // Picking a session (palette, Sessions list) from the brief should show it, so leave Attention once switched
+  // Picking a session (palette, Sessions list) from the brief or Tasks should show it, so leave the
+  // full-area view once switched
   const pickSession = useCallback((key: string) => {
     void switchSession(key).then((switched) => {
-      if (!switched || viewMode !== 'attention') return;
+      if (!switched || viewMode === 'chat') return;
       setActiveTab('chat');
       setViewMode('chat');
     });

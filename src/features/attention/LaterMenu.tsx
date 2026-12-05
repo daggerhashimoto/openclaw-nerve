@@ -16,7 +16,7 @@ import { useBackHandler } from '@/hooks/useBackHandler';
 import { formatDayClock } from './briefCopy';
 import { variantClass } from './actionStyles';
 import { KeyHint } from './KeyHint';
-import { LATER_CHOICES, laterUntil, laterWords, type LaterChoice } from './later';
+import { isDismissal, LATER_CHOICES, laterUntil, laterWords, type LaterChoice } from './later';
 import type { ParkedItem } from './buildBoard';
 import { useEscapeWithin } from './triage';
 
@@ -156,7 +156,9 @@ export function LaterMenu({
 
 /**
  * The parked items, folded to their count at the end of Waiting on you. Each line: a dark pane
- * (a parked item never lights), its title, when it comes back in mono, and Bring back.
+ * (a parked item never lights), its title, when it comes back in mono ("dismissed" for a
+ * dismissal, which does not), and Bring back. With only dismissals in it the group is titled
+ * Dismissed.
  */
 export function LaterGroup({
   items,
@@ -171,6 +173,8 @@ export function LaterGroup({
 }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
+  // Nothing parked, only dismissed: the group says so.
+  const title = items.every(({ entry }) => isDismissal(entry)) ? 'Dismissed' : 'Later';
   return (
     <div data-testid="attention-later" className="flex min-w-0 flex-col">
       <button
@@ -183,7 +187,7 @@ export function LaterGroup({
           compact ? 'min-h-[2.933rem] px-4' : 'min-h-7 pl-1',
         )}
       >
-        {'Later '}
+        {`${title} `}
         <span className="font-mono tabular">{`(${items.length})`}</span>
         <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms]', open && 'rotate-90')} />
       </button>
@@ -196,7 +200,7 @@ export function LaterGroup({
               data-jump={`${item.source}:${item.sourceId}`}
               className={cn('flex min-w-0 items-center gap-x-2.5 text-[0.867rem]', compact ? 'min-h-[2.933rem] border-b border-border' : 'min-h-7 pl-1')}
             >
-              <Pane state="off" label={entry.wake === 'change' ? 'Later until it changes' : 'Later'} />
+              <Pane state="off" label={isDismissal(entry) ? 'Dismissed' : entry.wake === 'change' ? 'Later until it changes' : 'Later'} />
               <span className="min-w-0 flex-1 truncate text-foreground">{item.title}</span>
               <span className="shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground">{laterWords(entry, now)}</span>
               <button

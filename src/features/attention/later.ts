@@ -103,24 +103,37 @@ export function canDismiss(item: Pick<AttentionItem, 'kind'>): boolean {
   return DISMISSABLE.has(item.kind);
 }
 
-/** A dismissed item's stamp: nothing the same item does is newer than it. */
+/** A dismissal's stamp: nothing the same item does is newer than it, and it marks the entry as one. */
 export const DISMISS_STAMP = Number.MAX_SAFE_INTEGER;
 
+type Dismissable = Pick<AttentionItem, 'key' | 'kind' | 'source' | 'sourceId'> & { detail?: Pick<AttentionItem['detail'], 'version'> };
+
 /**
- * The request for Dismiss, a change entry. A question's key names its message and a proposal's
- * key the proposal, so the next one is a new item and comes up on its own; the dismissed one stays
- * out whatever else its chat does. A review keeps one key however often its task comes back, so
- * it carries the task's stamp and returns when the task changes.
+ * The key a dismissal is kept under. A question's key names its message and a proposal's key the
+ * proposal, so the next one is a new item already. A review keeps one key however often its task
+ * comes back, so its dismissal names the task version the card showed: the next result is a new
+ * version, and is not dismissed with it.
  */
-export function dismissRequest(
-  item: Pick<AttentionItem, 'key' | 'kind' | 'source' | 'sourceId'>,
-  stamp: number,
-): LaterRequest {
-  return { key: laterKeyOf(item), wake: 'change', stamp: item.kind === 'review' ? stamp : DISMISS_STAMP };
+export function dismissKeyOf(item: Dismissable): string {
+  return item.kind === 'review' && item.detail?.version !== undefined ? `${item.key}:v${item.detail.version}` : laterKeyOf(item);
 }
 
-/** "until 18:00", "until Mon 09:00", "until it changes". */
-export function laterWords(entry: Pick<LaterEntry, 'wake' | 'until'>, now: number): string {
+/**
+ * The request for Dismiss: a change entry nothing wakes. The dismissed item stays out whatever
+ * else its chat or task does, and only a new item (a new key) comes up.
+ */
+export function dismissRequest(item: Dismissable): LaterRequest {
+  return { key: dismissKeyOf(item), wake: 'change', stamp: DISMISS_STAMP };
+}
+
+/** The entry is a dismissal, not a Later: it is not counted as later and reads "dismissed". */
+export function isDismissal(entry: Pick<LaterEntry, 'wake' | 'stamp'>): boolean {
+  return entry.wake === 'change' && entry.stamp === DISMISS_STAMP;
+}
+
+/** "until 18:00", "until Mon 09:00", "until it changes"; a dismissal says "dismissed". */
+export function laterWords(entry: Pick<LaterEntry, 'wake' | 'until' | 'stamp'>, now: number): string {
+  if (isDismissal(entry)) return 'dismissed';
   if (entry.wake === 'change' || entry.until === undefined) return 'until it changes';
   return `until ${formatDayClock(entry.until, now)}`;
 }

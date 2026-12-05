@@ -415,16 +415,20 @@ describe('Dismiss', () => {
 
     await pass();
     expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: askKey, wake: 'change', stamp: Number.MAX_SAFE_INTEGER } }]);
-    expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
+    // Dismissed is not later: the headline is clear.
+    expect(heading()).toHaveAccessibleName('Nothing needs you');
 
     // The chat's stamp moves with no new message (a model switch): the question stays out.
     setSessions([FORGE, kim(Date.now())]);
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
-    expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
+    expect(heading()).toHaveAccessibleName('Nothing needs you');
 
-    // Bring back is the way to it again.
-    fireEvent.click(screen.getByRole('button', { name: 'Later (1)' }));
-    expect(screen.getByTestId('later-line')).toHaveTextContent('Kim');
+    // Bring back is the way to it again, from the group that says what it holds.
+    fireEvent.click(screen.getByRole('button', { name: 'Dismissed (1)' }));
+    const line = screen.getByTestId('later-line');
+    expect(line).toHaveTextContent('Kim');
+    expect(within(line).getByText('dismissed')).toBeInTheDocument();
+    expect(within(line).getByRole('button', { name: 'Bring back Kim' })).toBeInTheDocument();
 
     // Kim asks something new: a new item, on the board at once.
     setSessions([FORGE, kim(Date.now())]);
@@ -447,17 +451,24 @@ describe('Dismiss', () => {
     expect(heading()).toHaveAccessibleName('1 waiting on you');
   });
 
-  it('a dismissed review carries its task\'s stamp, so a new result brings it back', async () => {
+  it('a dismissed review is kept under its task version, so a new result brings it back', async () => {
     settledChats();
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     const { rerender } = await renderView();
     fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Dismiss' }));
     expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed ‘Second review’');
     await pass();
-    expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: 'tasks:t2:review', wake: 'change', stamp: NOW - 20 * MINUTE } }]);
-    expect(heading()).toHaveAccessibleName('1 waiting on you · 1 later');
+    expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: 'tasks:t2:review:v1', wake: 'change', stamp: Number.MAX_SAFE_INTEGER } }]);
+    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(screen.getByRole('button', { name: 'Dismissed (1)' })).toBeInTheDocument();
 
-    setSources({ tasks: [task(), task({ id: 't2', title: 'Second review', resultAt: Date.now(), updatedAt: Date.now() })] });
+    // The task is only touched (its run's chat, a reorder elsewhere): still out.
+    setSessions([FORGE, { key: 'agent:forge:subagent:keys', updatedAt: Date.now() } as Session]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(heading()).toHaveAccessibleName('1 waiting on you');
+
+    // Sent back and finished again: a new version, a new review.
+    setSources({ tasks: [task(), task({ id: 't2', title: 'Second review', version: 2, resultAt: Date.now(), updatedAt: Date.now() })] });
     rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
     expect(heading()).toHaveAccessibleName('2 waiting on you');
   });
@@ -491,6 +502,22 @@ describe('Dismiss', () => {
     await pass();
     expect(posts()).toEqual([]);
     expect(itemOf('Second review')).toBeInTheDocument();
+  });
+
+  it('with something parked too, the group stays Later and counts only what is parked', async () => {
+    parked = [
+      { key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE },
+      { key: 'tasks:t2:review:v1', wake: 'change', stamp: Number.MAX_SAFE_INTEGER, parkedAt: NOW - MINUTE },
+    ];
+    settledChats();
+    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
+    await renderView();
+    expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
+    fireEvent.click(screen.getByRole('button', { name: 'Later (2)' }));
+    expect(screen.getAllByTestId('later-line').map((line) => line.textContent)).toEqual([
+      expect.stringContaining('until 12:22'),
+      expect.stringContaining('dismissed'),
+    ]);
   });
 
   it('the phone lead card has Dismiss beside Later', async () => {

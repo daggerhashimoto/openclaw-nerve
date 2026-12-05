@@ -331,7 +331,7 @@ describe('buildBoard: a question asked before the working day', () => {
     const summaries = { [chat.key]: asked('Merge it or wait for CI?', askedAt) };
     const dismissedAt = on(26, 15);
     const item = buildBoard(input({ now: dismissedAt, sessions: [chat], summaries })).lanes.waiting[0];
-    const later = new Map([[item.key, { ...dismissRequest(item, askedAt), parkedAt: dismissedAt }]]);
+    const later = new Map([[item.key, { ...dismissRequest(item), parkedAt: dismissedAt }]]);
 
     // The chat's own stamp moves (a model switch, a rename) with no new message: still out.
     const touched = buildBoard(input({ now: on(26, 16), sessions: [{ ...chat, updatedAt: on(26, 15, 30) }], summaries, later }));

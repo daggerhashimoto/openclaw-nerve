@@ -85,7 +85,7 @@ import type { ItemView } from './itemPresentation';
 import { questionNavKey } from './itemCommands';
 import { KeyHint } from './KeyHint';
 import { PhoneHead } from './PhoneHead';
-import { canDismiss, dismissRequest, isParked, laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } from './later';
+import { canDismiss, dismissRequest, isDismissal, isParked, laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } from './later';
 import { LaterGroup, type LaterControl } from './LaterMenu';
 import { HandledList, ReceiptLine } from './Receipts';
 import { ShortcutsPanel } from './ShortcutsPanel';
@@ -890,10 +890,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     if (!deferred.commit(item, 'later', undefined, { later: request, receipt })) return;
     commitNow(item, 'later', `${receipt}: ‘${item.title}’`);
   };
-  // Dismiss: the item leaves Needs you for the Later group, where Bring back undoes it, and stays
-  // out until it is a new one (see dismissRequest). It goes out after the Undo window like Later.
+  // Dismiss: the item leaves Needs you for the Dismissed lines of the Later group, where Bring back
+  // undoes it, and stays out until it is a new one (see dismissRequest). It goes out after the
+  // Undo window like Later.
   const dismissItem = (item: AttentionItem) => {
-    const request = dismissRequest(item, board.stampOf(item));
+    const request = dismissRequest(item);
     const receipt = `Dismissed ‘${item.title}’`;
     if (!deferred.commit(item, 'later', undefined, { later: request, receipt })) return;
     commitNow(item, 'later', receipt);
@@ -1669,7 +1670,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   };
   const workingWord = counts.working === 1 ? 'working slot' : 'working slots';
   const { parts, text: headlineText, lead: headlineLead } = headlineFor(
-    { ...counts, later: allParkedItems.length, workingWord },
+    // A dismissed item is not coming back by itself, so the headline does not count it as later.
+    { ...counts, later: allParkedItems.filter((parked) => !isDismissal(parked.entry)).length, workingWord },
     boardAllClear,
     Object.values(boardSources).some((status) => status?.state === 'loading'),
   );

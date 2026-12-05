@@ -330,11 +330,13 @@ export function useModelEffort(): UseModelEffortReturn {
   const primaryModelId = primaryModel?.id || null;
 
   // The catalog row of the model the model button shows. Null while the catalog is loading, and for
-  // a model it does not have.
+  // a model it does not have. It falls back exactly as the button does: a value no option has (`--`
+  // while a cron or subagent room's model is still unknown) reads as the primary model.
   const shownModelEntry = useMemo<GatewayModelInfo | null>(() => {
     if (selectedModel === INHERITED_MODEL_VALUE) return primaryModel;
+    if (!modelOptionsList.some((m) => m.id === selectedModel)) return primaryModel;
     return gatewayModels?.find((entry) => entry.id === selectedModel) ?? null;
-  }, [gatewayModels, selectedModel, primaryModel]);
+  }, [gatewayModels, modelOptionsList, selectedModel, primaryModel]);
   // A native agent that chooses its own effort (Antigravity): the effort control has nothing to
   // offer or send, so it is unavailable and says why. Null for every other model.
   const effortUnavailableReason = useMemo(() => {

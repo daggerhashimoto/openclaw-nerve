@@ -317,6 +317,18 @@ function getConfiguredStatuses(config: KanbanBoardConfig): TaskStatus[] {
   return config.columns.map((column) => column.key);
 }
 
+/**
+ * Where a task stands, for a refusal a person reads, named as the board shows the column
+ * (columnTitle in the app): a title the operator gave as typed, a stock one in sentence case.
+ */
+function columnTitleOf(config: KanbanBoardConfig, status: TaskStatus): string {
+  const title = config.columns.find((column) => column.key === status)?.title?.trim();
+  const stock = DEFAULT_CONFIG.columns.find((column) => column.key === status)?.title;
+  if (title && title !== stock) return title;
+  const words = stock ?? status.replace(/-/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase();
+}
+
 function getStatusOrderMap(config: KanbanBoardConfig): Map<string, number> {
   return new Map(config.columns.map((column, index) => [column.key, index] as const));
 }
@@ -932,7 +944,7 @@ export class KanbanStore {
         throw new InvalidTransitionError(
           task.status,
           'in-progress',
-          `Cannot execute task in "${task.status}" status; must be "todo" or "backlog"`,
+          `This task is not waiting to run. It is in ${columnTitleOf(data.config, task.status)}.`,
         );
       }
 
@@ -1028,7 +1040,7 @@ export class KanbanStore {
         throw new InvalidTransitionError(
           task.status,
           'done',
-          `Cannot approve task in "${task.status}" status; must be "review"`,
+          `This task is not waiting for review. It is in ${columnTitleOf(data.config, task.status)}.`,
         );
       }
 
@@ -1074,7 +1086,7 @@ export class KanbanStore {
         throw new InvalidTransitionError(
           task.status,
           'todo',
-          `Cannot reject task in "${task.status}" status; must be "review"`,
+          `This task is not waiting for review. It is in ${columnTitleOf(data.config, task.status)}.`,
         );
       }
 
@@ -1128,7 +1140,7 @@ export class KanbanStore {
         throw new InvalidTransitionError(
           task.status,
           'todo',
-          `Cannot abort task: must be "in-progress" with an active run`,
+          `This task is not running. It is in ${columnTitleOf(data.config, task.status)}.`,
         );
       }
 

@@ -3375,7 +3375,7 @@ Start an agent run for a task in `todo` or `backlog` and move it to `in-progress
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
 | 409 | `{ "error": "duplicate_execution", "details": "Task is already being executed" }` | The task is already `in-progress` (with or without an active run) |
 | 409 | `{ "error": "invalid_execution_target", "details": "Parent agent session not found: agent:<id>:main" }` | The parent root session does not exist (the assignee's, or `agent:main:main` for an unassigned or `operator` task) |
-| 409 | `{ "error": "invalid_transition", "from": "done", "to": "in-progress", "message": "Cannot execute task in \"done\" status; must be \"todo\" or \"backlog\"" }` | Task is not in `todo` or `backlog` |
+| 409 | `{ "error": "invalid_transition", "from": "done", "to": "in-progress", "details": "This task is not waiting to run. It is in Done.", "message": "<same as details>" }` | Task is not in `todo` or `backlog` |
 | 500 | `{ "error": "Internal server error" }` | The gateway session lookup for the parent root failed |
 
 **Notes:**
@@ -3415,8 +3415,8 @@ Without `error`: `run.status` becomes `done`, the task moves to `review`, and a 
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON, missing `sessionKey`, or fields over their limits |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "review", "message": "No active run to complete on task \"<id>\"" }` | The task has no run with `status: "running"` (`to` is `todo` when `error` was sent) |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "review", "message": "Run key mismatch for task \"<id>\": active run is \"<key>\", got \"<sessionKey>\"" }` | `sessionKey` does not match the active run. Nothing is changed and no proposals are created |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "review", "details": "No active run to complete on task \"<id>\"", "message": "<same as details>" }` | The task has no run with `status: "running"` (`to` is `todo` when `error` was sent) |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "review", "details": "Run key mismatch for task \"<id>\": active run is \"<key>\", got \"<sessionKey>\"", "message": "<same as details>" }` | `sessionKey` does not match the active run. Nothing is changed and no proposals are created |
 
 ### `POST /api/kanban/tasks/:id/approve`
 
@@ -3445,7 +3445,7 @@ Approve a task in review. Moves it to `done`.
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON, `note` too long, or `version` not a positive integer |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "done", "message": "Cannot approve task in \"<status>\" status; must be \"review\"" }` | Task not in `review` |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "done", "details": "This task is not waiting for review. It is in <column title>.", "message": "<same as details>" }` | Task not in `review` |
 | 409 | `{ "error": "version_conflict", "details": "...", "serverVersion": 5, "latest": { ... } }` | `version` given and the task changed since; it is left as it is |
 
 ### `POST /api/kanban/tasks/:id/reject`
@@ -3474,7 +3474,7 @@ Reject a task in review. Moves it back to `todo` and clears `run`, `result`, and
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Missing body, invalid JSON, or missing or empty `note` |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "message": "Cannot reject task in \"<status>\" status; must be \"review\"" }` | Task not in `review` |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "details": "This task is not waiting for review. It is in <column title>.", "message": "<same as details>" }` | Task not in `review` |
 
 ### `POST /api/kanban/tasks/:id/abort`
 
@@ -3502,7 +3502,7 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 |--------|------|-------------|
 | 400 | `{ "error": "validation_error", "details": "..." }` | Invalid JSON or `note` too long |
 | 404 | `{ "error": "not_found", "details": "Task not found: <id>" }` | Task not found |
-| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "message": "Cannot abort task: must be \"in-progress\" with an active run" }` | Task not `in-progress` with a running run |
+| 409 | `{ "error": "invalid_transition", "from": "<status>", "to": "todo", "details": "This task is not running. It is in <column title>.", "message": "<same as details>" }` | Task not `in-progress` with a running run |
 
 ### `GET /api/kanban/proposals`
 

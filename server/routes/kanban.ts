@@ -1392,6 +1392,8 @@ function handleWorkflowError(c: Context, err: unknown) {
       error: 'invalid_transition',
       from: err.from,
       to: err.to,
+      // The app shows `details`, as for every other error
+      details: err.message,
       message: err.message,
     }, 409);
   }

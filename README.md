@@ -49,6 +49,9 @@ The moment you care about visibility, control and coordination over your agents,
 
 ## Why it feels different
 
+### A Desk that shows what needs you
+Nerve opens on the Desk: the questions, approvals, failures and reviews that wait on you, next to everything your agents are running right now. Answer, approve or hand out the next piece of work from there, without digging through chats.
+
 ### Fleet control, not just chat
 Run multiple agents from one place. Each agent can have its own workspace, subagents, memory, identity, soul, and skills, while Nerve gives you a single control plane to switch context, inspect state, and operate the whole fleet.
 

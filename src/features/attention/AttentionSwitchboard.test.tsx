@@ -126,13 +126,18 @@ function questionsWith(prompts: QuestionPrompt[], route = vi.fn<(key: string, te
     qState = updateDraft(qState, promptId, questionId, toggleOption(q, qState.drafts[promptId]?.[questionId], value));
   });
   const setStep = vi.fn();
-  const skip = vi.fn<(promptId: string) => Promise<void>>(async () => {});
+  // A skip the gateway takes ends the question, as the real one does.
+  const skip = vi.fn<(promptId: string) => Promise<boolean>>(async (promptId) => {
+    const ended = qState.prompts[promptId];
+    if (ended) qState = { ...qState, prompts: { ...qState.prompts, [promptId]: { ...ended, status: 'cancelled' } } };
+    return true;
+  });
   const api = (): QuestionsApi => ({
     state: qState,
     toggleOption: toggle,
     setFreeText: vi.fn(),
     setStep,
-    submit: vi.fn(async () => {}),
+    submit: vi.fn(async () => true),
     skip,
     routeComposerMessage: route,
     dismissNotice: vi.fn(),
@@ -171,8 +176,8 @@ describe('Attention Switchboard features', () => {
       ...EMPTY_QUESTIONS_STATE,
       prompts: { [prompt.id]: prompt },
     };
-    const submit = vi.fn(async () => {});
-    const skip = vi.fn(async () => {});
+    const submit = vi.fn(async () => true);
+    const skip = vi.fn(async () => true);
     const makeApi = (): QuestionsApi => ({
       state: qState,
       toggleOption: (promptId, questionId, value) => {
@@ -288,8 +293,8 @@ describe('Attention Switchboard features', () => {
       toggleOption: vi.fn(),
       setFreeText: vi.fn(),
       setStep: vi.fn(),
-      submit: vi.fn(async () => {}),
-      skip: vi.fn(async () => {}),
+      submit: vi.fn(async () => true),
+      skip: vi.fn(async () => true),
       routeComposerMessage: route,
       dismissNotice: vi.fn(),
       refresh: vi.fn(async () => {}),
@@ -545,6 +550,40 @@ describe('Attention Switchboard features', () => {
         vi.advanceTimersByTime(6_000);
       });
       expect(skip).toHaveBeenCalledWith('q1');
+      expect(screen.queryByTestId('attention-question-card')).toBeNull();
+    });
+
+    it('a Skip the gateway refuses brings the question back and says so', async () => {
+      const { skip } = questionsWith([makePrompt()]);
+      skip.mockResolvedValue(false);
+      renderSwitchboard();
+
+      fireEvent.click(within(screen.getByTestId('attention-question-card')).getByRole('button', { name: 'Skip' }));
+      await act(async () => {
+        vi.advanceTimersByTime(6_000);
+      });
+      expect(skip).toHaveBeenCalledWith('q1');
+      expect(screen.getByTestId('attention-question-card')).toBeInTheDocument();
+      expect(screen.getByTestId('attention-announcer')).toHaveTextContent(
+        'Could not skip ‘Which attention layout should we ship?’: the question is still waiting',
+      );
+    });
+
+    it('the Skip announcement names the question that waits next', () => {
+      const next = makePrompt({
+        id: 'q2',
+        agentId: 'kim',
+        sessionKey: 'agent:kim:main',
+        createdAtMs: NOW - 2 * MINUTE,
+        questions: [{ ...makePrompt().questions[0], questionId: 'name', question: 'Which name should the release get?' }],
+      });
+      questionsWith([makePrompt(), next]);
+      renderSwitchboard();
+
+      fireEvent.click(within(screen.getAllByTestId('attention-question-card')[0]).getByRole('button', { name: 'Skip' }));
+      expect(screen.getByTestId('attention-announcer')).toHaveTextContent(
+        'Skipped ‘Which attention layout should we ship?’. 1 left, next: Question, Which name should the release get?',
+      );
     });
 
     it('x skips the focused question with Undo, and u takes it back before anything is sent', () => {

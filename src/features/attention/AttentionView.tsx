@@ -555,9 +555,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         return;
       }
       if (action === 'skip-question') {
-        // A refused skip leaves the question on the board with its error, as in the chat.
+        // A refused skip leaves the question on the board with its error, as in the chat, and
+        // is not counted as skipped.
         if (!questionsRef.current) throw new Error('Questions are not available');
-        return questionsRef.current.skip(item.sourceId);
+        if (!(await questionsRef.current.skip(item.sourceId))) throw new Error('the question is still waiting');
+        return;
       }
       return postAction(item, action, note, rpc, { keepalive });
     },
@@ -833,7 +835,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     });
   }, [deferred, forgetApproval, reloadApprovals, refresh, announce, dropPlateCommit]);
 
-  const workItems = [...actionable(failing), ...actionable(decide)];
+  // What is left to act on, for the announcement after an action: questions count too.
+  const workItems = [
+    ...actionable(failing),
+    ...actionableQuestions.map((prompt) => questionAttentionItem(prompt, prompt.agentId)),
+    ...actionable(decide),
+  ];
   const [sinceDone, setSinceDone] = useState(false);
 
   const commitNow = (item: AttentionItem, action: ActionId, said?: string) => {

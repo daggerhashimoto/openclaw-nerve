@@ -49,8 +49,9 @@ export interface QuestionsApi {
   /** Type the free-text ("Other") answer. */
   setFreeText: (promptId: string, questionId: string, text: string) => void;
   setStep: (promptId: string, step: number) => void;
-  submit: (promptId: string) => Promise<void>;
-  skip: (promptId: string) => Promise<void>;
+  /** Resolve with whether the gateway took the answer (false when refused or no longer pending). */
+  submit: (promptId: string) => Promise<boolean>;
+  skip: (promptId: string) => Promise<boolean>;
   /**
    * A message typed into the normal composer while a question waits: fill the
    * dock with it instead of sending it, so it is never lost. Returns false when
@@ -162,12 +163,12 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   }, [update]);
 
   // ── Resolve ──
-  const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip') => {
+  const resolve = useCallback(async (promptId: string, action: 'submit' | 'skip'): Promise<boolean> => {
     const s = stateRef.current;
     const prompt = s.prompts[promptId];
-    if (!prompt || prompt.status !== 'pending' || s.submitting[promptId]) return;
+    if (!prompt || prompt.status !== 'pending' || s.submitting[promptId]) return false;
     const drafts = s.drafts[promptId];
-    if (action === 'submit' && !canSubmitPrompt(prompt, drafts)) return;
+    if (action === 'submit' && !canSubmitPrompt(prompt, drafts)) return false;
     const params = buildResolveParams(prompt, drafts, action);
     const answers = action === 'submit' ? buildAnswerMap(prompt, drafts) : undefined;
     update((st) => setSubmitting(st, promptId, true));
@@ -178,6 +179,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
       update((st) => applyResolved(st, parsed ?? (action === 'submit'
         ? { id: promptId, status: 'answered', ...(answers ? { answers } : {}) }
         : { id: promptId, status: 'cancelled' }), t));
+      return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       update((st) => setSubmitting(st, promptId, false, action === 'submit'
@@ -185,6 +187,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
         : `The question could not be skipped: ${message}`));
       // The prompt may have ended elsewhere; the gateway's list says whether it still waits.
       if (GONE_ERROR.test(message)) void refresh();
+      return false;
     }
   }, [update, refresh]);
 

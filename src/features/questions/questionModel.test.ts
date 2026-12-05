@@ -55,6 +55,14 @@ describe('parseQuestionRecord', () => {
     expect(draftFromTypedAnswer(p.questions[0], 'mornings').selected).toEqual(['Mornings (Recommended)']);
   });
 
+  it('picks an option shown as a number by typing that number', () => {
+    const p = parseQuestionRecord(lifestyleRecord({
+      questions: [{ questionId: 'q', header: 'Q', question: 'How many?', options: [{ label: '2 (Recommended)' }, { label: '1' }] }],
+    }))!;
+    expect(draftFromTypedAnswer(p.questions[0], '2').selected).toEqual(['2 (Recommended)']);
+    expect(draftFromTypedAnswer(p.questions[0], '1').selected).toEqual(['1']);
+  });
+
   it('keeps an explicit value and a label that is only the suffix', () => {
     const p = parseQuestionRecord(lifestyleRecord({
       questions: [{

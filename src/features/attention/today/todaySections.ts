@@ -1,9 +1,8 @@
 /**
- * Which Today sections are open, remembered per browser and per layout (desk or phone). Only a
- * section the operator toggled is stored; the rest follow the defaults: Failing and Chats open
- * everywhere, Done open at the desk and collapsed on phones, and the desk board's Earlier today
- * folded. Storage that cannot be read or written leaves
- * the defaults in place.
+ * Which Today sections are open, remembered per browser and per layout (desktop or phone). Only a
+ * section the operator toggled is stored; the rest follow the defaults: Failing, Chats and Done
+ * open everywhere (on phones Done is what landed today, at the foot of the one scroll), and
+ * Earlier today folded. Storage that cannot be read or written leaves the defaults in place.
  */
 
 import { useState } from 'react';
@@ -14,8 +13,8 @@ type Stored = Partial<Record<Layout, Partial<Record<TodaySection, boolean>>>>;
 
 export const TODAY_SECTIONS_KEY = 'nerve:attention:today:sections';
 
-export function defaultSections(compact: boolean): Record<TodaySection, boolean> {
-  return { failing: true, chats: true, done: !compact, earlier: false };
+export function defaultSections(): Record<TodaySection, boolean> {
+  return { failing: true, chats: true, done: true, earlier: false };
 }
 
 function readStored(): Stored {
@@ -30,7 +29,7 @@ function readStored(): Stored {
 
 export function readSections(compact: boolean): Record<TodaySection, boolean> {
   const stored = readStored()[compact ? 'phone' : 'desk'] ?? {};
-  const defaults = defaultSections(compact);
+  const defaults = defaultSections();
   return {
     failing: typeof stored.failing === 'boolean' ? stored.failing : defaults.failing,
     chats: typeof stored.chats === 'boolean' ? stored.chats : defaults.chats,
@@ -53,7 +52,7 @@ export function writeSection(compact: boolean, section: TodaySection, open: bool
 /** Open sections for the current layout; `set` remembers the operator's choice. */
 export function useTodaySections(compact: boolean) {
   const [state, setState] = useState(() => ({ compact, open: readSections(compact) }));
-  // A layout change (desk to phone) reads that layout's own choice.
+  // A layout change (desktop to phone) reads that layout's own choice.
   const current = state.compact === compact ? state.open : readSections(compact);
   if (state.compact !== compact) setState({ compact, open: current });
 

@@ -10,7 +10,7 @@ import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { nameHueStyle } from '@/lib/agentColors';
 import { cn } from '@/lib/utils';
 import { formatClock, kindWord } from './briefCopy';
-import { freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
+import { freshnessNote, headlineSize, openLabel, paneFor, type ItemView } from './itemPresentation';
 import { Clocked, NewTag, SummaryShimmer } from './textBits';
 import { ActionButton, ActionError, ChangesNote, StopConfirm } from './AttentionActions';
 import { PRIMARY_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
@@ -209,6 +209,48 @@ interface StartHereProps {
   summaryAwaited?: boolean;
   /** Later: muted text beside the decision's other actions. */
   later?: LaterControl;
+  /**
+   * Phones, with more than one thing waiting: what the decision rests on folds behind Details,
+   * so the rest of the board stays in sight under it. An approval's command never folds.
+   */
+  folded?: boolean;
+}
+
+/** The question the lead decision asks, in the operator's words, when its actions answer it. */
+function leadAsk(item: AttentionItem, primary: string | null): string | null {
+  if (!primary) return null;
+  switch (item.kind) {
+    case 'approval':
+      return 'Allow this command?';
+    case 'review':
+      return 'Approve it, or ask for changes?';
+    case 'proposal':
+      return 'Approve this proposal?';
+    default:
+      return null;
+  }
+}
+
+/** The lead's headline: the question itself for an agent's question, who waits for an approval. */
+function leadHeadline(item: AttentionItem, view: ItemView): string {
+  if (item.kind === 'ask') return item.detail.ask ?? item.title;
+  if (item.kind === 'approval') return `${view.ownerName ?? 'An agent'} is waiting to run a command`;
+  return item.title;
+}
+
+/** Whether the lead has anything to fold behind Details: evidence, the error, the thread's story. */
+function hasLeadDetail(item: AttentionItem, summary: ThreadSummary | undefined, awaiting: boolean): boolean {
+  const { detail } = item;
+  return Boolean(
+    (detail.error && item.kind !== 'cron-recovered')
+      || detail.evidence
+      || detail.result?.trim()
+      || (detail.changes?.length ?? 0) > 0
+      || (detail.links?.length ?? 0) > 0
+      || runLine(item)
+      || summary?.text
+      || (summary ? summary.status === 'pending' : awaiting),
+  );
 }
 
 /**
@@ -216,7 +258,8 @@ interface StartHereProps {
  * evidence, and one warm button. The decision is the warm button; Reject, Reply and Open are
  * text beside it, so the screen has exactly one filled control.
  */
-export function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary, summaryAwaited = false, later }: StartHereProps) {
+export function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary, summaryAwaited = false, later, folded = false }: StartHereProps) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const state = useItemActions(item, actions);
   const { primary, secondary, more = [] } = state.actions;
   const reply = useItemReply(item, view, replies, onOpen);
@@ -248,6 +291,100 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
       <KeyHint show={hints} k="o" />
     </button>
   );
+
+  if (compact) {
+    // Phones: the decision as a lead card. Who and when on one line, the headline in the serif,
+    // what it rests on (folded behind Details while more waits), then the question and its two
+    // answers side by side at full thumb height; Reply, Open and Later are text under them.
+    const ask = leadAsk(item, primary);
+    const hasDetail = hasLeadDetail(item, summary, summaryAwaited);
+    const showDetail = hasDetail && (!folded || detailsOpen);
+    const detailId = `attention-lead-${item.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+    const meta = [kindWord(item), view.reason, item.detail.chatName, stale].filter(Boolean).join(' · ');
+    const answerClass = 'min-h-[46px] min-w-0 flex-1 text-[1rem]';
+    return (
+      <section
+        aria-label="Start here"
+        data-testid="attention-lead"
+        data-nav-key={item.key}
+        data-agent={item.ownerId ?? (item.detail.sessionKey ? getSessionAgentId(item.detail.sessionKey) ?? undefined : undefined)}
+        data-at={item.updatedAt}
+        data-jump={`${item.source}:${item.sourceId}`}
+        data-nav-head=""
+        tabIndex={-1}
+        className={cn('plate plate-operator flex min-w-0 flex-col gap-2 px-3.5 pb-3.5 pt-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', WRAP)}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Pane state={pane.state} label={pane.label} className="shrink-0" />
+          {view.ownerName && (
+            <span className={cn('shrink-0 font-display text-[1rem] font-semibold', view.hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(view.hue)}>
+              {view.ownerName}
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-[0.867rem] text-muted-foreground">
+            <Clocked text={meta} />
+            {item.detail.measure && <span className="font-mono tabular text-foreground">{` · ${item.detail.measure}`}</span>}
+          </span>
+          {view.isNew && <NewTag />}
+          {folded && hasDetail && (
+            <button
+              type="button"
+              aria-expanded={detailsOpen}
+              aria-controls={detailId}
+              onClick={() => setDetailsOpen((value) => !value)}
+              className={cn(TEXT_BUTTON, 'inline-flex min-h-[2.933rem] shrink-0 items-center text-[0.867rem]')}
+            >
+              {detailsOpen ? 'Hide details' : 'Details'}
+            </button>
+          )}
+        </div>
+        <h3 className={cn('attention-serif m-0 font-medium text-foreground [text-wrap:balance]', headlineSize(leadHeadline(item, view)))}>
+          {leadHeadline(item, view)}
+        </h3>
+        {showDetail && (
+          <div id={detailId} className="flex min-w-0 flex-col gap-2">
+            <ItemDetail item={item} full />
+            <Evidence item={item} compact={compact} onOpen={onOpen} />
+            <WhatHappened summary={summary} awaiting={summaryAwaited} />
+          </div>
+        )}
+
+        <div className="attention-lead-ask mt-1 flex flex-col gap-2.5 pt-3">
+          {ask && <p className="attention-serif m-0 text-[1.133rem] italic leading-snug text-foreground">{ask}</p>}
+          {item.kind === 'approval' && <CommandBlock item={item} />}
+          {confirmingStop ? (
+            <StopConfirm state={state} compact={compact} />
+          ) : (
+            <div className="flex min-w-0 gap-2">
+              {primary ? (
+                <ActionButton state={state} action={primary} variant="primary" compact={compact} className={answerClass} />
+              ) : replyMain ? (
+                replyButton
+              ) : (
+                openButton
+              )}
+              {secondary && <ActionButton state={state} action={secondary} variant="outline" compact={compact} className={answerClass} />}
+            </div>
+          )}
+          {(more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton) || later) && (
+            <div className="-my-1 flex flex-wrap items-center gap-x-5">
+              {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
+              {!replyMain && replyButton}
+              {(primary || replyMain) && openButton}
+              {later && <LaterMenu control={later} compact={compact} hint={hints} />}
+            </div>
+          )}
+          {state.noteOpen ? (
+            <ChangesNote state={state} submitVariant="outline" compact={compact} />
+          ) : reply.fieldOpen ? (
+            reply.field(compact)
+          ) : null}
+          {state.error && <ActionError message={state.error} />}
+          {reply.panel(compact)}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section

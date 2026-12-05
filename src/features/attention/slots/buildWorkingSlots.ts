@@ -1,0 +1,297 @@
+/**
+ * Working slots: the Switchboard's right-hand execution model.
+ *
+ * Instead of collapsing concurrent runs behind "+N more" or scattering them across an hourly
+ * heatmap, every active execution unit in the fleet (running or stalled Kanban tasks, spawned
+ * subagents, cron runs, and active chats) is derived as its own WorkingSlot, grouped by agent
+ * family, while idle top-level agents collapse into one quiet roster.
+ *
+ * Pure: every timestamp comes from `input.now`.
+ */
+
+import { getContextLimit } from '@/lib/constants';
+import {
+  getSessionAgentId,
+  getTopLevelAgentSessions,
+  isCronRunSessionKey,
+  isCronSessionKey,
+  isPlaceholderIdentityName,
+} from '@/features/sessions/sessionKeys';
+import { isGranularLive, isSessionLive } from '@/lib/paneState';
+import { getSessionKey, type GranularAgentState, type Session } from '@/types';
+import { channelName, channelOf } from '../sessionNames';
+import { firstSentence } from '../today/buildDay';
+import type { AttentionBrief, AttentionItem, OpenTarget } from '../types';
+import type { ThreadSummary } from '../useAttentionSummaries';
+
+export type SlotKind = 'task' | 'subagent' | 'cron' | 'chat';
+
+export interface WorkingSlot {
+  key: string;
+  agentId?: string;
+  kind: SlotKind;
+  state: 'live' | 'quiet';
+  title: string;
+  /** Start timestamp of the run/turn, for elapsed age. */
+  since?: number;
+  /** Last activity timestamp when a task run has gone quiet. */
+  quietSince?: number;
+  /** Target opened when the operator activates the slot. */
+  open: OpenTarget | null;
+  /** Session backing this slot, used for live MorphPane & tool readout. */
+  sessionKey?: string;
+  /** One-sentence thread summary when no live tool description is speaking. */
+  gist?: string;
+  /** Running or gone-quiet task item, enabling inline Stop + confirm + Undo. */
+  stopItem?: AttentionItem;
+  /** Sort rank within an agent's group: 0 quiet task, 1 live task, 2 subagent/cron, 3 chat. */
+  rank: number;
+}
+
+export interface AgentSlotGroup {
+  key: string;
+  agentId?: string;
+  name: string;
+  roomOpen: OpenTarget | null;
+  contextPct: number | null;
+  slots: WorkingSlot[];
+}
+
+export interface IdleAgent {
+  agentId: string;
+  name: string;
+  open: OpenTarget;
+}
+
+export interface WorkingSlotsBoard {
+  slotCount: number;
+  agentCount: number;
+  groups: AgentSlotGroup[];
+  idle: IdleAgent[];
+}
+
+export interface WorkingSlotsInput {
+  brief: Pick<AttentionBrief, 'progress' | 'blocked' | 'seen'>;
+  sessions: readonly Session[];
+  agentStatus: Record<string, GranularAgentState>;
+  busyState: Record<string, boolean>;
+  streamedTokens?: Record<string, number>;
+  agentNames: ReadonlyMap<string, string>;
+  summaries?: Record<string, ThreadSummary>;
+  /** Keys hidden because a sent Stop action has not yet been answered by a source refresh. */
+  isHidden?: (item: AttentionItem) => boolean;
+}
+
+const UNASSIGNED_KEY = '__unassigned__';
+
+function resolveOwnerAgentId(item: AttentionItem, byKey: ReadonlyMap<string, Session>): string | undefined {
+  if (item.ownerId) return item.ownerId;
+  const key = item.detail.sessionKey;
+  if (!key) return undefined;
+  const direct = getSessionAgentId(key);
+  if (direct) return direct;
+  const session = byKey.get(key);
+  for (const parent of [session?.spawnedBy, session?.parentSessionKey, session?.parentId]) {
+    const agent = parent ? getSessionAgentId(parent) : null;
+    if (agent) return agent;
+  }
+  return undefined;
+}
+
+function classifySessionSlotKind(key: string, session: Session | undefined): SlotKind {
+  if (isCronSessionKey(key) || isCronRunSessionKey(key)) return 'cron';
+  if (session?.spawnedBy || session?.parentSessionKey || session?.parentId || key.includes(':sub:')) {
+    return 'subagent';
+  }
+  const ch = session ? channelOf(session) : undefined;
+  if (ch) return 'chat';
+  return 'subagent';
+}
+
+function slotGist(sessionKey: string | undefined, summaries: Record<string, ThreadSummary> | undefined): string | undefined {
+  if (!sessionKey || !summaries) return undefined;
+  const text = summaries[sessionKey]?.text?.trim();
+  if (!text) return undefined;
+  return firstSentence(text) || undefined;
+}
+
+function contextPercentOf(root: Session, streamedTokens?: Record<string, number>): number | null {
+  const key = getSessionKey(root);
+  const used = (root.totalTokens ?? 0) + (key ? streamedTokens?.[key] ?? 0 : 0);
+  if (used <= 0) return null;
+  const limit = root.contextTokens || getContextLimit(root.model ?? '');
+  if (!limit || limit <= 0) return null;
+  return Math.min(100, Math.max(1, Math.round((used / limit) * 100)));
+}
+
+function compareSlots(a: WorkingSlot, b: WorkingSlot): number {
+  return a.rank - b.rank || (b.since ?? 0) - (a.since ?? 0) || a.key.localeCompare(b.key);
+}
+
+export function slotNavKey(slot: WorkingSlot): string {
+  return `slot:${slot.key}`;
+}
+
+export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
+  const { brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden } = input;
+  const byKey = new Map<string, Session>();
+  for (const session of sessions) {
+    const key = getSessionKey(session);
+    if (key) byKey.set(key, session);
+  }
+
+  const runningItems = [
+    ...brief.progress,
+    ...brief.blocked.filter((item) => item.kind === 'gone-quiet'),
+    ...brief.seen.blocked.filter((item) => item.kind === 'gone-quiet'),
+  ].filter((item) => !isHidden?.(item));
+
+  const placedItemKeys = new Set<string>();
+  const groups: AgentSlotGroup[] = [];
+  const idle: IdleAgent[] = [];
+
+  for (const root of getTopLevelAgentSessions(sessions as Session[])) {
+    const rootKey = getSessionKey(root);
+    const agentId = getSessionAgentId(rootKey);
+    if (!agentId) continue;
+    const known = agentNames.get(agentId) ?? root.identityName?.trim();
+    const name = known && !isPlaceholderIdentityName(known) ? known : agentId;
+    const roomOpen: OpenTarget = { type: 'session', key: rootKey };
+
+    const slots: WorkingSlot[] = [];
+    for (const item of runningItems) {
+      if (resolveOwnerAgentId(item, byKey) !== agentId) continue;
+      placedItemKeys.add(item.key);
+      const sKey = item.detail.sessionKey;
+      const session = sKey ? byKey.get(sKey) : undefined;
+
+      if (item.kind === 'task-running' || item.kind === 'gone-quiet') {
+        const isQuiet = item.kind === 'gone-quiet';
+        slots.push({
+          key: item.key,
+          agentId,
+          kind: 'task',
+          state: isQuiet ? 'quiet' : 'live',
+          title: item.title,
+          since: item.updatedAt,
+          quietSince: isQuiet ? item.detail.quietSince ?? item.updatedAt : undefined,
+          open: item.open ?? (sKey ? { type: 'session', key: sKey } : roomOpen),
+          sessionKey: sKey,
+          gist: slotGist(sKey, summaries),
+          stopItem: item,
+          rank: isQuiet ? 0 : 1,
+        });
+      } else {
+        const ch = session ? channelOf(session) : undefined;
+        const kind = sKey ? classifySessionSlotKind(sKey, session) : 'subagent';
+        const isChannelChat = ch && !session?.spawnedBy && !session?.parentSessionKey;
+        slots.push({
+          key: item.key,
+          agentId,
+          kind,
+          state: 'live',
+          title: isChannelChat ? `Replying on ${channelName(ch)}` : item.title,
+          since: item.updatedAt,
+          open: item.open ?? (sKey ? { type: 'session', key: sKey } : roomOpen),
+          sessionKey: sKey,
+          gist: slotGist(sKey, summaries),
+          rank: kind === 'chat' ? 3 : 2,
+        });
+      }
+    }
+
+    if (isSessionLive(root, busyState, agentStatus)) {
+      const granular = agentStatus[rootKey];
+      const ch = channelOf(root);
+      slots.push({
+        key: `main:${rootKey}`,
+        agentId,
+        kind: 'chat',
+        state: 'live',
+        title: ch ? `Replying on ${channelName(ch)}` : 'Main chat',
+        since: granular && isGranularLive(granular) ? granular.since : root.startedAt ?? granular?.since,
+        open: roomOpen,
+        sessionKey: rootKey,
+        gist: slotGist(rootKey, summaries),
+        rank: 3,
+      });
+    }
+
+    if (slots.length > 0) {
+      slots.sort(compareSlots);
+      groups.push({
+        key: agentId,
+        agentId,
+        name,
+        roomOpen,
+        contextPct: contextPercentOf(root, streamedTokens),
+        slots,
+      });
+    } else {
+      idle.push({ agentId, name, open: roomOpen });
+    }
+  }
+
+  // Unplaced running items (e.g. an agent with no top-level session listed, or unassigned task runs)
+  const unplaced = runningItems.filter((item) => !placedItemKeys.has(item.key));
+  if (unplaced.length > 0) {
+    const byOwner = new Map<string, AttentionItem[]>();
+    for (const item of unplaced) {
+      const owner = resolveOwnerAgentId(item, byKey) ?? UNASSIGNED_KEY;
+      byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
+    }
+    for (const [owner, items] of byOwner) {
+      const agentId = owner === UNASSIGNED_KEY ? undefined : owner;
+      const known = agentId ? agentNames.get(agentId) : undefined;
+      const name = agentId ? (known && !isPlaceholderIdentityName(known) ? known : agentId) : 'Unassigned';
+      const slots: WorkingSlot[] = items.map((item) => {
+        const sKey = item.detail.sessionKey;
+        const session = sKey ? byKey.get(sKey) : undefined;
+        const isTask = item.kind === 'task-running' || item.kind === 'gone-quiet';
+        const isQuiet = item.kind === 'gone-quiet';
+        const kind: SlotKind = isTask ? 'task' : sKey ? classifySessionSlotKind(sKey, session) : 'subagent';
+        return {
+          key: item.key,
+          agentId,
+          kind,
+          state: isQuiet ? 'quiet' : 'live',
+          title: item.title,
+          since: item.updatedAt,
+          quietSince: isQuiet ? item.detail.quietSince ?? item.updatedAt : undefined,
+          open: item.open ?? (sKey ? { type: 'session', key: sKey } : null),
+          sessionKey: sKey,
+          gist: slotGist(sKey, summaries),
+          ...(isTask ? { stopItem: item } : {}),
+          rank: isQuiet ? 0 : isTask ? 1 : 2,
+        };
+      });
+      slots.sort(compareSlots);
+      groups.push({
+        key: owner,
+        agentId,
+        name,
+        roomOpen: slots[0]?.open ?? null,
+        contextPct: null,
+        slots,
+      });
+    }
+  }
+
+  // Sort groups: any group with a quiet/stalled slot first, then by slot count descending, preserving roster order on ties.
+  const orderedGroups = groups
+    .map((group, index) => ({
+      group,
+      index,
+      hasQuiet: group.slots.some((s) => s.state === 'quiet') ? 0 : 1,
+    }))
+    .sort((a, b) => a.hasQuiet - b.hasQuiet || b.group.slots.length - a.group.slots.length || a.index - b.index)
+    .map((entry) => entry.group);
+
+  const slotCount = orderedGroups.reduce((sum, g) => sum + g.slots.length, 0);
+  return {
+    slotCount,
+    agentCount: orderedGroups.length,
+    groups: orderedGroups,
+    idle,
+  };
+}

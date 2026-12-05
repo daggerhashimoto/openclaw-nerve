@@ -6,7 +6,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 
-export type AttentionSegment = 'now' | 'today';
+export type AttentionSegment = 'now' | 'slots' | 'today';
 
 const SEGMENT_KEY = 'nerve:attention:segment';
 const listeners = new Set<() => void>();
@@ -16,19 +16,19 @@ let fallback: AttentionSegment = 'now';
 export function readAttentionSegment(): AttentionSegment {
   try {
     const raw = localStorage.getItem(SEGMENT_KEY);
-    if (raw === 'today' || raw === 'now') return raw;
+    if (raw === 'today' || raw === 'slots' || raw === 'now') return raw;
     return 'now';
   } catch {
     return fallback;
   }
 }
 
-/** Bumped by every jump, so asking for the same half twice still moves the desk board. */
+/** Bumped by every jump, so asking for the same half twice still moves the desktop board. */
 let jumpNonce = 0;
 
 /**
  * A jump from outside the view (the palette's "Go to Today") or from `g t` / `g n`. Phones show
- * that half; the desk board, which shows both at once, scrolls to it.
+ * that half; the desktop board, which shows both at once, scrolls to it.
  */
 export function jumpAttention(segment: AttentionSegment): void {
   jumpNonce += 1;

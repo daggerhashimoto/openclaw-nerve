@@ -135,6 +135,22 @@ describe('useQuestions', () => {
     expect(hook.result.current.routeComposerMessage('agent:main:main', 'hi')).toBe(false);
   });
 
+  it('routes into the question the caller names, when the session has more than one', async () => {
+    const { hook, emit, calls } = setup();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    emit('question.requested', lifestyleRecord());
+    emit('question.requested', lifestyleRecord({ id: 'q-2', createdAtMs: lifestyleRecord().createdAtMs + 1000 }));
+    act(() => { hook.result.current.routeComposerMessage(SESSION, 'glance_job: Weather', 'q-2'); });
+    const s = hook.result.current.state;
+    expect(s.drafts['q-2'].glance_job.selected).toEqual(['Weather']);
+    expect(s.drafts['q-1']?.glance_job?.selected ?? []).toEqual([]);
+    // A named question that has ended takes nothing, and no other question stands in for it.
+    let routed = true;
+    act(() => { routed = hook.result.current.routeComposerMessage(SESSION, 'glance_job: Weather', 'q-gone'); });
+    expect(routed).toBe(false);
+    expect(hook.result.current.state.drafts['q-1']?.glance_job?.selected ?? []).toEqual([]);
+  });
+
   it('expires a question when its time runs out', async () => {
     vi.useFakeTimers();
     try {

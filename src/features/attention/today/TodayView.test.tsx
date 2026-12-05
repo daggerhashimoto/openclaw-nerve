@@ -166,10 +166,6 @@ function renderView(props: Partial<Parameters<typeof AttentionView>[0]> = {}) {
   return { ...utils, onOpen };
 }
 
-function openToday() {
-  fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-}
-
 function section(name: string) {
   return screen.getByRole('heading', { level: 2, name: new RegExp(`^${name}`) }).closest('section') as HTMLElement;
 }
@@ -287,54 +283,63 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Now | Today switch (phones)', () => {
-  it('opens on Now, remembers Today across mounts, and goes back', () => {
-    setSources({ tasks: [task({ status: 'review' })] });
-    const first = renderView({ compact: true });
-    expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('heading', { level: 2, name: 'Waiting on you' })).toBeInTheDocument();
-
-    openToday();
-    expect(localStorage.getItem(SEGMENT_KEY)).toBe('today');
-    expect(screen.getByRole('heading', { level: 1, name: 'Today, Sat 28 Nov' })).toBeInTheDocument();
-    // Whether Now stays mounted behind Today is the view's business; the tabs say which shows.
-    expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'false');
-    first.unmount();
-
+describe('the phone board, one scroll', () => {
+  it('holds the decision, what is in motion and what landed today on one page, with no tabs', () => {
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task({ status: 'review' }), task({ id: 't2', title: 'Ship notes' })] });
     renderView({ compact: true });
-    expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Now' }));
-    expect(localStorage.getItem(SEGMENT_KEY)).toBe('now');
-    expect(screen.getByRole('heading', { level: 2, name: 'Waiting on you' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Today' })).toBeNull();
+    const start = screen.getByRole('region', { name: 'Start here' });
+    const done = screen.getByRole('heading', { level: 2, name: /^Landed today/ });
+    expect(start.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The date leads the page; Landed today is open at its foot.
+    expect(screen.getByText('Today, Sat 28 Nov')).toBeInTheDocument();
+    expect(within(section('Landed today')).getAllByTestId('today-row')).toHaveLength(1);
   });
 
-  it('follows a request from outside the view, as the palette sends', () => {
-    setSources();
-    renderView({ compact: true });
-    act(() => setAttentionSegment('today'));
-    expect(screen.getByRole('heading', { level: 2, name: /^Chats today/ })).toBeInTheDocument();
+  it('follows a request from outside the view, as the palette sends: it scrolls to what landed', () => {
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task()] });
+    const scrolled = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0; });
+    try {
+      renderView({ compact: true });
+      expect(scrolled).not.toHaveBeenCalled();
+      act(() => jumpAttention('today'));
+      expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById('attention-completed'));
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      vi.unstubAllGlobals();
+    }
   });
 
-  it('falls back to Now when storage cannot be read', () => {
+  it('still shows the whole board when storage cannot be read', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     try {
-      setSources();
+      setSources({ tasks: [task({ status: 'review' })] });
       renderView({ compact: true });
-      expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('region', { name: 'Start here' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 2, name: /^Landed today/ })).toBeInTheDocument();
     } finally {
       getItem.mockRestore();
     }
   });
 
-  it('is a 44px target on phones', () => {
+  it('gives the header and the all-clear card 44px targets', async () => {
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
     setSources();
     renderView({ compact: true });
-    for (const name of ['Now', 'Today']) expect(screen.getByRole('button', { name }).className).toContain('min-h-[2.933rem]!');
+    expect(screen.getByRole('button', { name: 'Refresh' }).className).toContain('min-h-[2.933rem]');
+    // All clear once the approvals list has answered too.
+    const clear = await screen.findByTestId('attention-clear');
+    expect(within(clear).getByRole('button', { name: 'Give Forge work' }).className).toContain('min-h-[44px]');
   });
 });
 
-describe('the desk board', () => {
+describe('the desktop board', () => {
   it('shows Now and Today as one page, and a jump from the palette opens Earlier today', () => {
     sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     setSources({ tasks: [task()] });
@@ -347,6 +352,25 @@ describe('the desk board', () => {
 
     act(() => jumpAttention('today'));
     expect(within(section('Earlier today')).getAllByTestId('today-chat')).toHaveLength(1);
+  });
+
+  it('a completed filter holds only while both sides are there to pick from', () => {
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task()] });
+    const { rerender } = renderView();
+    const filter = screen.getByRole('group', { name: 'Completed filter' });
+    expect(within(filter).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(filter).getByRole('button', { name: 'Chats' }));
+    expect(screen.queryByRole('heading', { level: 2, name: /^Done today/ })).toBeNull();
+    // The chosen filter is said, not only shown.
+    expect(within(filter).getByRole('button', { name: 'Chats' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(filter).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'false');
+
+    // Forge's chat goes to work, so only finished tasks are left: the filter goes, and Done comes back.
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: { [FORGE_MAIN.key]: true } } as never);
+    rerender(<AttentionView active kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.queryByRole('group', { name: 'Completed filter' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
   });
 });
 
@@ -531,7 +555,7 @@ describe('Today: facts and paragraph', () => {
     expect(screen.getByTestId('today-paragraph-as-of')).toHaveTextContent('as of 13:05');
   });
 
-  it('tells the desk when no paragraph will fill its slot, and keeps the slot while one is written', async () => {
+  it('tells the desktop when no paragraph will fill its slot, and keeps the slot while one is written', async () => {
     const parts = (p: TodayParts) => (
       <>
         <span data-testid="no-paragraph">{String(p.noParagraph)}</span>
@@ -607,7 +631,7 @@ describe('Today: facts and paragraph', () => {
 });
 
 describe('Today: sections', () => {
-  it('puts Chats in the wide column and Done in the rail, both open at the desk', () => {
+  it('puts Chats in the wide column and Done in the rail, both open on desktop', () => {
     renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
     const grid = section('Chats today').closest('.attention-grid') as HTMLElement;
     expect(grid).not.toBeNull();
@@ -624,44 +648,44 @@ describe('Today: sections', () => {
     expect(forge).toHaveTextContent(/30m ago/);
   });
 
-  it('opens Chats and collapses Done on phones, with counts and 44px targets', () => {
+  it('opens Chats and Landed today on phones (Done on desktop), with counts and 44px targets', () => {
     renderToday({ compact: true, sessions: [FORGE_MAIN], tasks: [task()] });
     expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
-    const done = section('Done today');
-    const header = within(done).getByRole('button', { expanded: false });
+    const done = section('Landed today');
+    const header = within(done).getByRole('button', { expanded: true });
     expect(header.className).toContain('min-h-[2.933rem]');
     expect(within(done).getByTestId('today-done-count')).toHaveTextContent('1');
-    expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
-
-    fireEvent.click(header);
     const rows = within(done).getAllByTestId('today-row');
     expect(rows).toHaveLength(1);
     expect(Number(rows[0].className.match(/min-h-\[(\d+)px\]/)![1])).toBeGreaterThanOrEqual(44);
+
+    fireEvent.click(header);
+    expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
   });
 
   it('remembers a toggled section per layout across reloads, and survives storage that throws', () => {
     const phone = renderToday({ compact: true, tasks: [task()] });
-    fireEvent.click(within(section('Done today')).getByRole('button', { expanded: false }));
-    expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: true } });
+    fireEvent.click(within(section('Landed today')).getByRole('button', { expanded: true }));
+    expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: false } });
     phone.unmount();
 
     const again = renderToday({ compact: true, tasks: [task()] });
-    expect(within(section('Done today')).getAllByTestId('today-row')).toHaveLength(1);
+    expect(within(section('Landed today')).queryAllByTestId('today-row')).toHaveLength(0);
     again.unmount();
 
-    // The desk keeps its own default.
+    // The desktop keeps its own default.
     const desk = renderToday({ tasks: [task()] });
     fireEvent.click(within(section('Chats today')).getByRole('button', { expanded: true }));
     desk.unmount();
-    expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: true }, desk: { chats: false } });
+    expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: false }, desk: { chats: false } });
 
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
     renderToday({ compact: true, tasks: [task()] });
-    const done = section('Done today');
-    expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
-    fireEvent.click(within(done).getByRole('button', { expanded: false }));
+    const done = section('Landed today');
     expect(within(done).getAllByTestId('today-row')).toHaveLength(1);
+    fireEvent.click(within(done).getByRole('button', { expanded: true }));
+    expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
     getItem.mockRestore();
     setItem.mockRestore();
   });

@@ -31,13 +31,12 @@ vi.mock('./useAttentionSummaries', () => ({ useAttentionSummaries: () => ({}) })
 vi.mock('./useAttentionSources', () => ({ useAttentionSources: () => sourcesMock() }));
 vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => sessionMock() }));
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gatewayMock() }));
-vi.mock('./facade/useAgentActivity', () => ({ useAgentActivity: () => null }));
 vi.mock('./today/TodayView', () => ({
   TodayView: ({ active, render }: { active: boolean; render?: (parts: unknown) => React.ReactNode }) => {
     const [draft, setDraft] = useState('');
     useEffect(() => { todayMounts(); }, []);
     todayActive(active);
-    // The desk board lays Today's parts out itself; the stub has none to give.
+    // The desktop board lays Today's parts out itself; the stub has none to give.
     if (render) {
       return <>{render({ paragraph: null, working: null, earlier: null, done: null, doneTaskIds: new Set(), doneCronIds: new Set() })}</>;
     }
@@ -253,7 +252,7 @@ describe('focus and announcements', () => {
     setSources({ tasks: [task()] });
     renderView();
     fireEvent.click(within(plate()).getByRole('button', { name: 'Approve' }));
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Waiting on you' }));
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Needs you' }));
     expect(announcer()).toHaveTextContent('Nothing else waiting.');
   });
 
@@ -361,8 +360,14 @@ describe('keyboard triage', () => {
     return setSources({ tasks: [failedTask(), task()], proposals: [proposal()] });
   }
 
-  it('j and k move over Failing, Waiting on you and the Agents strip in board order', () => {
-    board();
+  it('j and k move over Needs you and Working slots in Switchboard order', () => {
+    sessionMock.mockReturnValue({
+      sessions: [{ key: 'agent:forge:main', identityName: 'Forge', updatedAt: NOW - MINUTE }] as Session[],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: { 'agent:forge:main': true },
+    });
+    setSources({ tasks: [failedTask(), task()], proposals: [proposal()] });
     renderView();
     press('j');
     expect(document.activeElement).toBe(toggleOf('Rebuild the index'));
@@ -371,7 +376,8 @@ describe('keyboard triage', () => {
     press('ArrowDown');
     expect(document.activeElement).toBe(toggleOf('Write release notes'));
     press('j');
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: "Open Forge's chat" }));
+    const slot = screen.getAllByTestId('working-slot')[0];
+    expect(document.activeElement).toBe(within(slot).getByRole('button', { name: /Main chat/ }));
     press('k');
     press('ArrowUp');
     expect(document.activeElement).toBe(plate());
@@ -446,46 +452,65 @@ describe('keyboard triage', () => {
     expect(within(itemOf('Second review')).getByRole('textbox', { name: 'Reply to Forge' })).toBeInTheDocument();
   });
 
-  it('s stops an agent run, s again confirms', async () => {
+  it('s stops a working task slot, s again confirms', async () => {
     setSources({ tasks: [task({ id: 'r1', title: 'Index the archive', status: 'in-progress', result: undefined, updatedAt: NOW - 5 * HOUR, run: { sessionKey: 'agent:forge:subagent:index', startedAt: NOW - 5 * HOUR, status: 'running' } })] });
     renderView();
-    const line = screen.getAllByTestId('agent-line')[0];
-    within(line).getByRole('button', { name: "Open Forge's chat" }).focus();
+    const slot = screen.getAllByTestId('working-slot')[0];
+    within(slot).getByRole('button', { name: /Index the archive/ }).focus();
     press('s');
-    expect(within(line).getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
+    expect(within(slot).getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
     press('s');
-    expect(within(line).getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
-    expect(document.activeElement).toBe(within(line).getByRole('button', { name: "Open Forge's chat" }));
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Stopped ‘Index the archive’');
+    // The receipt takes the slot's place, and its Undo takes the focus.
+    expect(document.activeElement).toBe(within(screen.getByTestId('attention-receipt')).getByRole('button', { name: /Undo/ }));
     await pass();
     expect(urls()).toEqual(['/api/kanban/tasks/r1/abort']);
+    // Once the stop is sent the slot leaves, without waiting for the next refresh.
+    expect(screen.queryAllByTestId('working-slot')).toHaveLength(0);
+    // Undo went with the window, and the focus went on to the board's next item, not the page.
+    expect(document.activeElement?.closest('[data-nav-key]')).toHaveAttribute('data-nav-key', 'idle:forge');
   });
 
-  it('g then n or t switches halves on a phone and jumps at the desk, / goes to the Ask box, ? shows the keys', () => {
+  it('g then n, s or t jumps down the one board on a phone and on desktop, / goes to the Ask box, ? shows the keys', () => {
     board();
-    const phone = renderView({ compact: true });
-    press('g');
-    press('t');
-    expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
-    press('g');
-    press('n');
-    expect(screen.getByRole('button', { name: 'Now' })).toHaveAttribute('aria-pressed', 'true');
-    phone.unmount();
+    const scrolled = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0; });
+    try {
+      const phone = renderView({ compact: true });
+      // No tabs on a phone either: g s goes to In motion, g t to what landed, g n back to the top.
+      expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+      press('g');
+      press('s');
+      expect(document.activeElement).toBe(document.getElementById('attention-slots-title'));
+      press('g');
+      press('t');
+      expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById('attention-completed'));
+      press('g');
+      press('n');
+      expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
+      phone.unmount();
 
-    renderView();
-    // The keys float over the board beside ?, so nothing below moves.
-    press('?');
-    const panel = screen.getByTestId('attention-shortcuts');
-    expect(panel.parentElement).toHaveClass('absolute');
-    press('?');
-    expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
+      renderView();
+      // The keys float over the board beside ?, so nothing below moves.
+      press('?');
+      const panel = screen.getByTestId('attention-shortcuts');
+      expect(panel.parentElement).toHaveClass('absolute');
+      press('?');
+      expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
 
-    // The desk has no tabs: g t jumps down the one board and g n back to its top.
-    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-    press('g');
-    press('t');
-    press('g');
-    press('n');
-    expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
+      // The desktop has no tabs: g t jumps down the one board and g n back to its top.
+      expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+      scrolled.mockClear();
+      press('g');
+      press('t');
+      expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById('attention-completed'));
+      press('g');
+      press('n');
+      expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
 
     press('/');
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Ask Forge' }));
@@ -504,7 +529,7 @@ describe('keyboard triage', () => {
     expect(screen.queryByTestId('attention-receipt')).toBeNull();
   });
 
-  it('the focused item shows keycap hints at the desk, never on a phone', () => {
+  it('the focused item shows keycap hints on desktop, never on a phone', () => {
     board();
     const { unmount } = renderView();
     plate().focus();
@@ -545,7 +570,7 @@ describe('new items', () => {
 });
 
 describe('Today stays mounted', () => {
-  it('at the desk Today is part of the one board, mounted and active with it', () => {
+  it('on desktop Today is part of the one board, mounted and active with it', () => {
     setSources({ tasks: [task()] });
     renderView();
     expect(todayMounts).toHaveBeenCalledTimes(1);
@@ -553,26 +578,24 @@ describe('Today stays mounted', () => {
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
   });
 
-  it('on a phone switching halves keeps Today and its state, and only the shown half is active', () => {
+  it('on a phone Today is part of the one scroll too, mounted once and active with the board', () => {
     setSources({ tasks: [task()] });
-    renderView({ compact: true });
-    expect(todayMounts).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    const { rerenderWith } = renderView({ compact: true });
     expect(todayMounts).toHaveBeenCalledTimes(1);
     expect(todayActive).toHaveBeenLastCalledWith(true);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Today draft' }), { target: { value: 'half written' } });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Now' }));
-    expect(todayActive).toHaveBeenLastCalledWith(false);
-    expect(screen.getByTestId('attention-today-pane')).toHaveClass('hidden');
-    // Now kept its own state too: the plate is still there.
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(plate()).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    // A jump down the page keeps it mounted.
+    press('g');
+    press('t');
     expect(todayMounts).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('textbox', { name: 'Today draft' })).toHaveValue('half written');
-    expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
+    // Leaving the view rests it with the board, and coming back keeps the same one.
+    rerenderWith({ active: false });
+    expect(todayActive).toHaveBeenLastCalledWith(false);
+    rerenderWith({ active: true });
+    expect(todayActive).toHaveBeenLastCalledWith(true);
+    expect(todayMounts).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -50,7 +50,9 @@ import { fleetCounts, fleetPane, sessionPaneState } from '@/lib/paneState';
 import { useBoardFleet } from '@/features/attention/boardFleet';
 import { shadeFor, useAgentHues } from '@/lib/agentColors';
 import { getChatRoomNames, getRootAgentId, isSubagentSessionKey, pickDefaultSessionKey } from '@/features/sessions/sessionKeys';
-import { createCommands, createSessionCommands } from '@/features/command-palette/commands';
+import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/sessions/agentSwitch';
+import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
+import { createAgentSwitchCommands, createCommands, createSessionCommands } from '@/features/command-palette/commands';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { SpawnAgentDialog } from '@/features/sessions/SpawnAgentDialog';
 import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig } from '@/features/chat/chatPathLinks';
@@ -837,21 +839,6 @@ export default function App({ onLogout }: AppProps) {
     }
   }, [paletteOpen, viewMode, searchOpen, isGenerating, handleAbort]);
 
-  // Global keyboard shortcuts
-  useKeyboardShortcuts([
-    { key: 'k', meta: true, handler: handleOpenPalette },
-    { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
-    // Cmd+F → chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
-    ...(viewMode === 'chat' ? [{ key: 'f', meta: true, handler: toggleSearch, skipInEditor: true }] : []),
-    { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
-    // While a voice call is open, a call is ringing or the missed-calls panel
-    // is open, Escape belongs to that surface. Escape otherwise waits for the
-    // page: a dialog, drawer, menu or field that closes on it marks the key
-    // used and the shortcut stands down. These surfaces do not mark it, so
-    // leaving the key registered would also abort a reply behind them.
-    ...(voiceCallTarget || incomingRinging || missedPanelOpen ? [] : [{ key: 'Escape', handler: handleEscape, skipInEditor: true, yieldToSurfaces: true }]),
-  ]);
-
   // Get current session's context usage for StatusBar
   const currentSessionData = useMemo(() => {
     return sessions.find(s => getSessionKey(s) === currentSession);
@@ -1114,9 +1101,49 @@ export default function App({ onLogout }: AppProps) {
     [sessions, currentSession, agentName, handleSessionChange],
   );
 
+  // Cmd+Up and Cmd+Down open the main agent above or below in the Agents panel, in its order
+  // (pins first). Chat view only: Desk and Tasks hide the chat the switch would show.
+  const { pinnedKeys } = usePinnedSessions();
+  const adjacentAgent = useCallback(
+    (direction: 1 | -1) => getAdjacentAgentSessionKey(sessions, currentSession, direction, pinnedKeys),
+    [sessions, currentSession, pinnedKeys],
+  );
+  const openAdjacentAgent = useCallback((direction: 1 | -1) => {
+    const key = adjacentAgent(direction);
+    if (key) handleSessionChange(key);
+  }, [adjacentAgent, handleSessionChange]);
+  const openPreviousAgent = useCallback(() => openAdjacentAgent(-1), [openAdjacentAgent]);
+  const openNextAgent = useCallback(() => openAdjacentAgent(1), [openAdjacentAgent]);
+
+  // Global keyboard shortcuts
+  useKeyboardShortcuts([
+    { key: 'k', meta: true, handler: handleOpenPalette },
+    { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
+    // Cmd+F → chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
+    ...(viewMode === 'chat' ? [{ key: 'f', meta: true, handler: toggleSearch, skipInEditor: true }] : []),
+    { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
+    // While a voice call is open, a call is ringing or the missed-calls panel
+    // is open, Escape belongs to that surface. Escape otherwise waits for the
+    // page: a dialog, drawer, menu or field that closes on it marks the key
+    // used and the shortcut stands down. These surfaces do not mark it, so
+    // leaving the key registered would also abort a reply behind them.
+    ...(voiceCallTarget || incomingRinging || missedPanelOpen ? [] : [{ key: 'Escape', handler: handleEscape, skipInEditor: true, yieldToSurfaces: true }]),
+    // Cmd+Up/Down → previous/next main agent. With no other agent to open, the key moves the caret as usual.
+    ...(viewMode === 'chat' ? [
+      { key: 'ArrowUp', meta: true, when: (e: KeyboardEvent) => agentSwitchKeyApplies(e) && adjacentAgent(-1) !== null, handler: openPreviousAgent },
+      { key: 'ArrowDown', meta: true, when: (e: KeyboardEvent) => agentSwitchKeyApplies(e) && adjacentAgent(1) !== null, handler: openNextAgent },
+    ] : []),
+  ]);
+  // The palette offers them where the keys work: in Chat, with another agent to open.
+  const offerAgentSwitch = useMemo(() => viewMode === 'chat' && adjacentAgent(1) !== null, [viewMode, adjacentAgent]);
+  const agentSwitchCommands = useMemo(
+    () => (offerAgentSwitch ? createAgentSwitchCommands(openPreviousAgent, openNextAgent) : []),
+    [offerAgentSwitch, openPreviousAgent, openNextAgent],
+  );
+
   const commands = useMemo(
-    () => [...staticCommands, ...sessionCommands],
-    [staticCommands, sessionCommands],
+    () => [...staticCommands, ...agentSwitchCommands, ...sessionCommands],
+    [staticCommands, agentSwitchCommands, sessionCommands],
   );
 
   const handleSpawnSession = useCallback((opts: SpawnSessionOpts) => {
@@ -1573,7 +1600,7 @@ export default function App({ onLogout }: AppProps) {
             className="shell-icon-button px-2 text-foreground max-[900px]:min-h-[44px]"
           >
             <ArrowLeft size={14} aria-hidden="true" />
-            Back to Attention
+            Back to Desk
           </button>
         </div>
       )}
@@ -1649,7 +1676,7 @@ export default function App({ onLogout }: AppProps) {
             onScrollCapture={handleAttentionScroll}
             className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${viewMode === 'attention' ? '' : ' hidden'}`}
           >
-            <PanelErrorBoundary name="Attention">
+            <PanelErrorBoundary name="Desk">
               <AttentionView
                 active={viewMode === 'attention'}
                 compact={isCompactLayout}

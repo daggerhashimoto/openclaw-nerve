@@ -22,7 +22,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Memories](#memories)
 - [Gateway](#gateway)
 - [Sessions](#sessions)
-- [Attention](#attention)
+- [Desk](#desk)
 - [Channels](#channels)
 - [Workspace files](#workspace-files)
 - [Cron jobs](#cron-jobs)
@@ -1261,6 +1261,14 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
 
 **Rate limit:** General (60/min)
 
+**Query parameters:**
+
+| Parameter | Description |
+|-----------|-------------|
+| `agentId` | Optional. Scopes the catalog to one OpenClaw agent: Nerve passes it to `models.list`, as the Control UI does. Without it the gateway answers for its default agent. An id that is not an OpenClaw agent id (letters, digits, `-` and `_`, up to 64 characters) returns 400 with `{ "models": [], "error": "Invalid agentId", "source": "gateway" }` |
+
+The chat header asks for the open room's agent. It matters for native-agent models such as `acp-antigravity/gemini-4-neon`: OpenClaw finds those separately for each agent, starts looking only when `models.list` is asked for that agent, and answers that first request before it has finished, so they appear in a later answer. Until then a `sessions.patch` that picks one for that agent's sessions fails with `Unknown provider "acp-antigravity"`.
+
 **Response:**
 
 ```json
@@ -1268,8 +1276,12 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
   "models": [
     {
       "id": "anthropic/claude-sonnet-4-20250514",
-      "label": "claude-sonnet-4-20250514",
+      "label": "sonnet",
       "provider": "anthropic",
+      "name": "Claude Sonnet 4",
+      "alias": "sonnet",
+      "providerName": "Anthropic",
+      "runtime": { "id": "claude-cli", "label": "Claude Code" },
       "configured": true,
       "role": "primary",
       "available": true,
@@ -1289,7 +1301,10 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
 | `models[].id` | `string` | Full model id, `provider/model`. The gateway's bare id is prefixed with its provider |
 | `models[].label` | `string` | The alias if one is set, otherwise (gateway source) the row's `name`, otherwise the model id without the provider prefix |
 | `models[].provider` | `string` | The row's provider. For config entries, the part of the id before the first `/` |
+| `models[].name` | `string` | Gateway source only: the row's `name`, sent when `label` shows an alias instead. The pickers read the name, with the alias after it as a hint |
 | `models[].alias` | `string` | Only present when an alias is set: the config's `alias` for the model, else the gateway row's |
+| `models[].providerName` | `string` | Gateway source only: the provider's display name from the row (such as `OpenCode Go`) |
+| `models[].runtime` | `{ id, label }` | Gateway source only, when the row carries an `agentRuntime`: the harness that runs the model. `id` is the gateway's runtime id (`claude-cli`, `codex`, `openclaw`, `acp-antigravity`), `label` what a person reads: `Claude Code`, `Codex`, `GitHub Copilot`, `Muse`, `Antigravity`, another runtime named from its id, and for the built-in `openclaw` loop the provider's name (`OpenCode Go`), because the provider is what tells those rows apart |
 | `models[].configured` | `boolean` | Gateway source: `true` when the gateway tags the model `configured`, when it is the primary or a fallback, or when the config's allowlist names it; `false` for a model the gateway offers that none of these covers. Config source: always `true` |
 | `models[].role` | `"primary" \| "fallback" \| "allowed"` | Gateway source: from the config's primary and fallbacks and the gateway's `default` and `fallback` tags, otherwise `allowed`. Config source: primary, fallbacks, then the allowlist |
 | `models[].available` | `boolean` | Gateway source only, when the row carries it. Rows with `false` are left out, so it is `true` when present |
@@ -1300,6 +1315,10 @@ Returns the models the model picker offers. Nerve asks the gateway's `models.lis
 | `source` | `"gateway" \| "config"` | Which of the two answered |
 
 When the config fallback is used and the config cannot be read, or no models are configured, the endpoint still returns 200 with an empty `models` array and the matching `error` string.
+
+**How the pickers read a row.** The chat header's model select, the New agent dialog and the cron dialog all show `<Harness> - <Model name>`, with the alias after it as a hint (`Claude Code - Claude Opus 5.5 (opus)`), so the same name offered by two harnesses reads differently (`Claude Code - Claude Haiku 5.5`, `OpenCode Go - Claude Haiku 5.5`). The harness is `runtime.label`; a row without one (the config fallback) shows its provider instead. This is display text only: choosing an option sends the row's `id`, and a session's model is still matched against `label`. If two rows would still read alike, the id follows the text in brackets.
+
+**Picking a native-agent model.** A row whose `runtime.id` is its own `provider` (`acp-antigravity`) runs in a native agent. The header switches the chat with `sessions.patch { key, model }`, as the Control UI does. While the gateway is still finding that agent's models it answers `Unknown provider`; the header then asks for the agent's catalog and tries again after 1.5, 3 and 5 seconds before saying the model is not available to the agent yet. When the native agent cannot run under the chat's permissions the gateway refuses with `AGENT_RUNTIME_RESTRICTED`; if its details allow it, the header asks "Use <runtime>'s native permissions?" and on Continue sends the Control UI's guarded patch (`nativeRuntimeConsent`, `permissionMode: "full"`, `sandboxMode: "off"` and the `expected*` fields from the refusal) for that chat alone. Any other refusal is shown as the gateway's reason with a **New chat on <model>** button, which creates a chat with the same agent on that model (`sessions.create` under the agent's main session) and opens it. A refused native-agent pick never falls back to the same model name on another harness or to `POST /api/gateway/session-patch`, and no fallback moves a chat onto a native agent.
 
 ### `GET /api/gateway/session-info`
 
@@ -1567,11 +1586,13 @@ After the spawn the server polls the child session every 5 seconds (for about an
 
 ---
 
-## Attention
+## Desk
+
+The Desk's routes keep the page's first name: `/api/attention/...`.
 
 ### `POST /api/attention/summaries`
 
-"What happened" summaries of agent threads for the Attention board's cards, Start here and Today's chats, with the question each thread puts to the operator. For each session key Nerve reads the thread with `chat.history` (last 40 messages) and returns a cached summary when the newest user or assistant text message is unchanged. Otherwise it starts a one-shot model run in the background (gateway `agent` with `modelRun: true` and `promptMode: "none"` in a throwaway explicit session, so the summarized thread gets nothing) and answers `pending`; poll again. The same run writes the summary and judges the `ask`: the question the agent's newest message puts to the operator, in one sentence, or none. At most two summaries run at once, each is cut off after 90 seconds, and a failed one is retried after 5 minutes. A thread that keeps changing is summarized again at most once a minute; until then it answers `pending` with the previous text. The model is `NERVE_ATTENTION_SUMMARY_MODEL`, or the thread agent's default model when it is unset. Ready summaries are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
+"What happened" summaries of agent threads for the Desk's cards, Start here and Today's chats, with the question each thread puts to the operator. For each session key Nerve reads the thread with `chat.history` (last 40 messages) and returns a cached summary when the newest user or assistant text message is unchanged. Otherwise it starts a one-shot model run in the background (gateway `agent` with `modelRun: true` and `promptMode: "none"` in a throwaway explicit session, so the summarized thread gets nothing) and answers `pending`; poll again. The same run writes the summary and judges the `ask`: the question the agent's newest message puts to the operator, in one sentence, or none. At most two summaries run at once, each is cut off after 90 seconds, and a failed one is retried after 5 minutes. A thread that keeps changing is summarized again at most once a minute; until then it answers `pending` with the previous text. The model is `NERVE_ATTENTION_SUMMARY_MODEL`, or the thread agent's default model when it is unset. Ready summaries are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
 
 **Request body:**
 
@@ -1614,7 +1635,7 @@ Each key is 1 to 512 characters and at most 80 keys are accepted; more, or any o
 
 ### `POST /api/attention/day-summary`
 
-The paragraph at the top of the Attention view's Today digest: at most two plain sentences about the day so far, from the day's compact facts the client sends. The facts are fingerprinted; the same facts return the cached text. New facts start a background one-shot model run (the same `agent` call and `NERVE_ATTENTION_SUMMARY_MODEL` as the thread summaries, run as the main agent in a throwaway explicit session) and answer `pending`; poll again. The prompt asks for 45 words at most, and the text is cut after its second sentence (and at 360 characters) whatever the model wrote. Within 10 minutes of the last text, changed facts still answer `ready` with that text, and the next request after the interval writes a new one. A change in what waits on the operator, what is failing, how many tasks were done or merged, how many cron jobs fail or which sources could not be read writes a new text at once. A failed run is retried after 5 minutes; until then the answer is `error` when no text exists, otherwise `ready` with the last text. Texts are kept per day in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`, the newest 14 days.
+The paragraph at the top of the Desk's Today digest: at most two plain sentences about the day so far, from the day's compact facts the client sends. The facts are fingerprinted; the same facts return the cached text. New facts start a background one-shot model run (the same `agent` call and `NERVE_ATTENTION_SUMMARY_MODEL` as the thread summaries, run as the main agent in a throwaway explicit session) and answer `pending`; poll again. The prompt asks for 45 words at most, and the text is cut after its second sentence (and at 360 characters) whatever the model wrote. Within 10 minutes of the last text, changed facts still answer `ready` with that text, and the next request after the interval writes a new one. A change in what waits on the operator, what is failing, how many tasks were done or merged, how many cron jobs fail or which sources could not be read writes a new text at once. A failed run is retried after 5 minutes; until then the answer is `error` when no text exists, otherwise `ready` with the last text. Texts are kept per day in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`, the newest 14 days.
 
 **Request body:**
 
@@ -1686,7 +1707,7 @@ Nerve lists the sessions (`sessions.list`, up to 1000) and keeps those active si
 
 ### `GET /api/attention/later`
 
-The items the operator parked with Later on the Attention board. Nerve keeps them so a Later set on the phone also holds at the desk, in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`. An entry names the board item by its `key` and says when it comes back: `wake: "time"` at `until` (ms), or `wake: "change"` when the item shows anything newer than `stamp`, its newest activity when it was parked. The server stores the entry; the board does the comparing.
+The items the operator parked with Later on the Desk. Nerve keeps them so a Later set on the phone also holds on desktop, in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`. An entry names the board item by its `key` and says when it comes back: `wake: "time"` at `until` (ms), or `wake: "change"` when the item shows anything newer than `stamp`, its newest activity when it was parked. The server stores the entry; the board does the comparing.
 
 **Response:**
 
@@ -1744,7 +1765,7 @@ Brings an item back: `?key=<item key>`. The entry does not go; it wakes now, as 
 
 ### `GET /api/attention/seen`
 
-The Attention board items the operator marked seen, kept by Nerve beside the Later list so a failure marked seen on the phone also leaves Failing at the desk. The board reads the list when it opens, every two minutes while it is on screen and the page is visible, when the page or window comes back, and on Refresh, and joins it to the keys its own browser holds. Keys are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/seen.json`, the newest 500.
+The Desk items the operator marked seen, kept by Nerve beside the Later list so a failure marked seen on the phone also leaves Failing on desktop. The board reads the list when it opens, every two minutes while it is on screen and the page is visible, when the page or window comes back, and on Refresh, and joins it to the keys its own browser holds. Keys are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/seen.json`, the newest 500.
 
 **Response:**
 
@@ -3110,7 +3131,7 @@ No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every 
 
 List tasks with optional filters and pagination.
 
-**Rate limit:** Polling (150/min), because the board, the Tasks quick view and Attention read this list every few seconds. Creating and changing tasks keeps its own General count.
+**Rate limit:** Polling (150/min), because the board, the Tasks quick view and the Desk read this list every few seconds. Creating and changing tasks keeps its own General count.
 
 **Query parameters:**
 
@@ -3487,7 +3508,7 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 List Kanban proposals (suggested task creations and updates).
 
-**Rate limit:** Polling (150/min), because the board and Attention read this list every few seconds. Creating a proposal keeps its own General count.
+**Rate limit:** Polling (150/min), because the board and the Desk read this list every few seconds. Creating a proposal keeps its own General count.
 
 **Query parameters:**
 

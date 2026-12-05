@@ -106,3 +106,8 @@ export function runItemCommand(command: ItemCommand, target: CommandTarget): boo
 export function agentNavKey(line: Pick<AgentLine, 'agentId' | 'name'>): string {
   return `agent:${line.agentId ?? line.name}`;
 }
+
+/** The key a pending `ask_user` prompt answers the board's keys under. */
+export function questionNavKey(promptId: string): string {
+  return `questions:${promptId}:ask-user`;
+}

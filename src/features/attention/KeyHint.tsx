@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils';
 
-/** A faint keycap after an action's label, while its item has keyboard focus at the desk. */
+/** A faint keycap after an action's label, while its item has keyboard focus on desktop. */
 export function KeyHint({ show, k, className }: { show: boolean; k: string | null | undefined; className?: string }) {
   if (!show || !k) return null;
   return (

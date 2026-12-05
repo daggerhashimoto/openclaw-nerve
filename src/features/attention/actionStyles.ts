@@ -1,7 +1,7 @@
 /**
  * The board's action tiers. The warm filled button is the Start here plate's decision and
  * nothing else; a row's or a card's main action is an outline button (the field edge, primary
- * text, 28px at the desk and 44px on phones); every second action is muted underlined text.
+ * text, 28px on desktop and 44px on phones); every second action is muted underlined text.
  * A chip is never an item's main action; it stays for quiet controls like Refresh.
  */
 

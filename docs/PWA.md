@@ -183,7 +183,7 @@ The app accepts one navigation link after the auth gate mounts it:
 
 | Target | Query | Path |
 |--------|-------|------|
-| Attention | `/?view=attention` | `/attention` |
+| Desk | `/?view=desk` (or `attention`) | `/desk` (or `/attention`) |
 | Chat | `/?view=chat` | `/chat` |
 | Tasks | `/?view=tasks` | `/tasks` |
 | Session | `/?session=<sessionKey>` | `/session/<sessionKey>` |

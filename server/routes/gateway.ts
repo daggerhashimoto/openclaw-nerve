@@ -3,6 +3,7 @@
  *
  * GET  /api/gateway/models       — Returns the gateway's model catalog (models.list RPC), with the
  *                                  active OpenClaw config as fallback for older/unreachable gateways.
+ *                                  `?agentId=<id>` scopes it to one agent's catalog.
  * GET  /api/gateway/session-info — Returns the current session's runtime info (model, thinking level).
  * POST /api/gateway/session-patch — Change model/effort for a session via HTTP (reliable fallback).
  * POST /api/gateway/restart      — Restart the OpenClaw gateway service via `openclaw gateway restart`.
@@ -37,11 +38,27 @@ export const MODEL_LIST_TIMEOUT_MS = 15_000;
 const SESSIONS_ACTIVE_MINUTES = 24 * 60;
 const SESSIONS_LIMIT = 200;
 
-export interface GatewayModelInfo {
+/** The harness that runs a model: the gateway's agent runtime id and the name a person reads for it. */
+export interface GatewayModelRuntime {
   id: string;
   label: string;
+}
+
+export interface GatewayModelInfo {
+  id: string;
+  /**
+   * What session models are matched against: the alias, else the gateway's name, else the bare id.
+   * The picker's text is built from `name`, `alias` and `runtime` instead (see `src/lib/modelLabels.ts`).
+   */
+  label: string;
   provider: string;
+  /** The gateway's display name for the model (`models.list` `name`), sent when `label` shows an alias instead. */
+  name?: string;
   alias?: string;
+  /** The provider's display name from `models.list` (such as `OpenCode Go`). */
+  providerName?: string;
+  /** The harness that runs this model (`models.list` `agentRuntime`). Omitted when the gateway does not say. */
+  runtime?: GatewayModelRuntime;
   configured: boolean;
   role: 'primary' | 'fallback' | 'allowed';
   /** Whether the gateway currently considers the model usable (omitted when unknown). */
@@ -175,6 +192,8 @@ interface GatewayModelsListRow {
   id?: unknown;
   name?: unknown;
   provider?: unknown;
+  providerName?: unknown;
+  agentRuntime?: unknown;
   alias?: unknown;
   available?: unknown;
   tags?: unknown;
@@ -359,6 +378,38 @@ function qualifyCatalogModel(provider: string, rawId: string): { id: string; pro
   return { id: `${trimmedProvider}/${rawId}`, provider: trimmedProvider, bareId: rawId };
 }
 
+/**
+ * Names for the agent runtimes the gateway reports. Others are named from their id. A Map, so an
+ * id such as `constructor` is an unknown runtime, not a property every object inherits.
+ */
+const RUNTIME_LABELS = new Map<string, string>([
+  ['claude-cli', 'Claude Code'],
+  ['codex', 'Codex'],
+  ['copilot', 'GitHub Copilot'],
+  ['muse', 'Muse'],
+  ['acp-antigravity', 'Antigravity'],
+]);
+
+/** `opencode-go` -> `Opencode Go`: the plain reading of an id nobody has named. */
+function titleCaseId(id: string): string {
+  return id
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/**
+ * The harness a person reads for a model. The built-in `openclaw` loop runs models from many
+ * providers, so the provider is what tells those rows apart; every other runtime is one harness.
+ */
+function runtimeLabel(runtimeId: string, providerLabel: string): string {
+  if (runtimeId === 'openclaw') return providerLabel;
+  const known = RUNTIME_LABELS.get(runtimeId);
+  if (known) return known;
+  return titleCaseId(runtimeId.startsWith('acp-') ? runtimeId.slice(4) : runtimeId) || runtimeId;
+}
+
 function buildCatalogFromModelsList(rows: unknown[], hints: ModelConfigHints): GatewayModelInfo[] {
   const models: GatewayModelInfo[] = [];
   const seen = new Set<string>();
@@ -391,17 +442,31 @@ function buildCatalogFromModelsList(rows: unknown[], hints: ModelConfigHints): G
     const alias = findConfigAlias(id, hints, catalogBareCounts)
       || (typeof row.alias === 'string' && row.alias.trim() ? row.alias.trim() : undefined);
     const name = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : undefined;
+    const providerName = typeof row.providerName === 'string' && row.providerName.trim()
+      ? row.providerName.trim()
+      : undefined;
+    const runtimeId = isRecord(row.agentRuntime) && typeof row.agentRuntime.id === 'string'
+      ? row.agentRuntime.id.trim()
+      : '';
+    const runtime: GatewayModelRuntime | undefined = runtimeId
+      ? { id: runtimeId, label: runtimeLabel(runtimeId, providerName || titleCaseId(resolvedProvider)) }
+      : undefined;
     const thinkingLevels = normalizeCatalogThinkingLevels(row.thinkingLevels);
     const thinkingDefault = typeof row.thinkingDefault === 'string' && row.thinkingDefault.trim()
       ? row.thinkingDefault.trim().toLowerCase()
       : undefined;
     const configured = tags.includes('configured') || role !== 'allowed' || configKnowsModel(id, hints, catalogBareCounts);
 
+    const label = alias || name || bareId;
+
     models.push({
       id,
-      label: alias || name || bareId,
+      label,
       provider: resolvedProvider,
+      ...(name && name !== label ? { name } : {}),
       ...(alias ? { alias } : {}),
+      ...(providerName ? { providerName } : {}),
+      ...(runtime ? { runtime } : {}),
       configured,
       role,
       ...(typeof row.available === 'boolean' ? { available: row.available } : {}),
@@ -415,14 +480,30 @@ function buildCatalogFromModelsList(rows: unknown[], hints: ModelConfigHints): G
 }
 
 /**
+ * An OpenClaw agent id as the gateway normalizes it. Checked before it reaches `models.list`, which
+ * answers an id it does not know with an error rather than an empty catalog.
+ */
+const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+/**
  * Read the live catalog from the gateway's `models.list` RPC.
  * Returns null when the gateway is unreachable or predates the method, so callers can
  * fall back to the config reader.
+ *
+ * `agentId` scopes the catalog to that agent, as the Control UI's picker does. It matters for
+ * native-agent models (`acp-antigravity/...`): the gateway finds those separately for each agent,
+ * and starts looking only when `models.list` is asked for that agent. A `sessions.patch` that picks
+ * one for an agent the gateway has not looked for yet fails with `Unknown provider`. Without an
+ * agent the gateway answers for its default agent.
  */
-async function getGatewayModelCatalog(): Promise<GatewayModelInfo[] | null> {
+async function getGatewayModelCatalog(agentId?: string): Promise<GatewayModelInfo[] | null> {
   let payload: unknown;
   try {
-    payload = await gatewayRpcCall('models.list', { includeDetails: true }, MODEL_LIST_TIMEOUT_MS);
+    payload = await gatewayRpcCall(
+      'models.list',
+      { includeDetails: true, ...(agentId ? { agentId } : {}) },
+      MODEL_LIST_TIMEOUT_MS,
+    );
   } catch (err) {
     console.warn('[gateway/models] models.list unavailable, falling back to config:', (err as Error).message);
     return null;
@@ -455,9 +536,14 @@ async function getModelCatalog(): Promise<{ models: GatewayModelInfo[]; error: s
 }
 
 app.get('/api/gateway/models', rateLimitGeneral, async (c) => {
+  const agentId = c.req.query('agentId')?.trim() || undefined;
+  if (agentId !== undefined && !AGENT_ID_PATTERN.test(agentId)) {
+    return c.json({ models: [], error: 'Invalid agentId', source: 'gateway' }, 400);
+  }
+
   // Prefer the live gateway catalog: it covers every model enabled on the gateway, not just the
   // ones named in agents.defaults.model / the allowlist, and carries per-model thinking levels.
-  const catalog = await getGatewayModelCatalog();
+  const catalog = await getGatewayModelCatalog(agentId);
   if (catalog) {
     return c.json({ models: catalog, error: null, source: 'gateway' });
   }

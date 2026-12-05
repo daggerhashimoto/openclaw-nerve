@@ -133,7 +133,7 @@ export function SwipeRow({ config, children }: { config: SwipeConfig; children: 
   return (
     <div
       data-testid="swipe-row"
-      className="relative touch-pan-y overflow-hidden"
+      className="swipe-row relative touch-pan-y overflow-hidden"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -168,7 +168,7 @@ export function SwipeRow({ config, children }: { config: SwipeConfig; children: 
       <div
         ref={frontRef}
         data-testid="swipe-front"
-        className="relative bg-card"
+        className="swipe-front relative bg-[var(--swipe-ground,var(--color-card))]"
         style={{
           transform: dx !== 0 ? `translateX(${dx}px)` : undefined,
           // Springs back on the arrive ease; follows the finger without lag; instant when motion is reduced.

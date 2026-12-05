@@ -259,6 +259,7 @@ const sessionListSelects = vi.hoisted(() => ({ seen: [] as Array<(key: string) =
 
 vi.mock('@/features/command-palette/commands', () => ({
   createCommands: () => [],
+  createAgentSwitchCommands: () => [{ id: 'previous-agent' }, { id: 'next-agent' }],
   createSessionCommands: (_sessions: unknown, _current: unknown, _agent: unknown, onSelect: (key: string) => void) => {
     paletteSessionSelect.current = onSelect;
     return [];
@@ -447,8 +448,10 @@ vi.mock('@/features/settings/SettingsDrawer', () => ({
 }));
 
 vi.mock('@/features/command-palette/CommandPalette', () => ({
-  CommandPalette: ({ open }: { open: boolean }) => (
-    <div data-testid="command-palette-state">{open ? 'open' : 'closed'}</div>
+  CommandPalette: ({ open, commands }: { open: boolean; commands?: Array<{ id: string }> }) => (
+    <div data-testid="command-palette-state" data-command-ids={(commands ?? []).map((command) => command.id).join(' ')}>
+      {open ? 'open' : 'closed'}
+    </div>
   ),
 }));
 
@@ -1697,6 +1700,62 @@ describe('App find shortcut', () => {
   });
 });
 
+describe('App agent switch shortcut', () => {
+  const arrowShortcut = (key: 'ArrowUp' | 'ArrowDown') =>
+    (vi.mocked(useKeyboardShortcuts).mock.calls.at(-1)?.[0] ?? []).find((shortcut) => shortcut.key === key && shortcut.meta);
+  const keyOn = (target: EventTarget) => {
+    const event = new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true });
+    Object.defineProperty(event, 'target', { value: target });
+    return event;
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    mockViewport(false);
+    sessionContext.currentSession = 'agent:alpha:main';
+    sessionContext.setCurrentSession.mockReset();
+    dirtyStateByAgent.alpha = false;
+    dirtyStateByAgent.bravo = false;
+  });
+
+  afterEach(() => {
+    sessionContext.currentSession = 'agent:alpha:main';
+  });
+
+  it('Cmd+Down opens the next main agent, from the composer too', async () => {
+    render(<App />);
+    const down = arrowShortcut('ArrowDown');
+    const composer = document.createElement('textarea');
+    composer.setAttribute('data-chat-composer', '');
+    expect(down?.when?.(keyOn(composer))).toBe(true);
+    expect(down?.when?.(keyOn(document.createElement('input')))).toBe(false);
+
+    act(() => down?.handler());
+    await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main'));
+  });
+
+  it('Cmd+Up from a subagent opens its own agent', async () => {
+    sessionContext.currentSession = 'agent:alpha:subagent:abc';
+    render(<App />);
+    act(() => arrowShortcut('ArrowUp')?.handler());
+    await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:main'));
+  });
+
+  it('is off in Attention, which hides the chat, and so are its palette commands', () => {
+    render(<App />);
+    const paletteIds = () => screen.getByTestId('command-palette-state').getAttribute('data-command-ids') ?? '';
+    expect(paletteIds()).toContain('next-agent');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+    expect(arrowShortcut('ArrowDown')).toBeUndefined();
+    expect(arrowShortcut('ArrowUp')).toBeUndefined();
+    expect(paletteIds()).not.toContain('next-agent');
+  });
+});
+
 describe('App compact Sessions panel', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -1727,7 +1786,7 @@ describe('App compact Sessions panel', () => {
   });
 });
 
-describe('App attention landing and Back to Attention', () => {
+describe('App Desk landing and Back to Desk', () => {
   beforeEach(() => {
     localStorage.clear();
     settingsContext.kanbanVisible = true;
@@ -1743,7 +1802,7 @@ describe('App attention landing and Back to Attention', () => {
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'true');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
   it('opens a session from the brief on the Chat tab and comes back to it', async () => {
@@ -1759,10 +1818,10 @@ describe('App attention landing and Back to Attention', () => {
     // The brief stays mounted, only hidden
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'false');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Attention' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Desk' }));
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
   it('picking a session from the command palette while on the brief shows it in Chat', async () => {
@@ -1776,7 +1835,7 @@ describe('App attention landing and Back to Attention', () => {
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
     // Not opened from a brief item, so there is no way back to offer
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
   it('stays on the brief when the unsaved-workspace dialog is cancelled, and leaves it once confirmed', async () => {
@@ -1795,7 +1854,7 @@ describe('App attention landing and Back to Attention', () => {
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
     expect(setActiveFileTab).not.toHaveBeenCalled();
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention other agent' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
@@ -1803,7 +1862,7 @@ describe('App attention landing and Back to Attention', () => {
     await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
-    expect(screen.getByRole('button', { name: 'Back to Attention' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to Desk' })).toBeInTheDocument();
   });
 
   it('opens a proposal in the board, and choosing a view chip ends the trip from the brief', () => {
@@ -1811,11 +1870,11 @@ describe('App attention landing and Back to Attention', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention proposal' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
-    expect(screen.getByRole('button', { name: 'Back to Attention' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to Desk' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
   it('does nothing for a proposal while kanban is hidden', () => {
@@ -1825,7 +1884,7 @@ describe('App attention landing and Back to Attention', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open attention proposal' }));
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 });
 

@@ -2,7 +2,7 @@
  * Later: the operator parks an item on the board until a time or until it changes, and it
  * leaves its lane for the folded Later group at the end of Waiting on you. Parked items do not
  * count as waiting and never light the facade. The list lives on the server
- * (`/api/attention/later`), so a Later set on the phone also holds at the desk.
+ * (`/api/attention/later`), so a Later set on the phone also holds on desktop.
  *
  * This module is the pure part: the four choices and the times they mean, the wake words
  * ("until 18:00", "until it changes"), whether an entry still holds its item, and the requests.

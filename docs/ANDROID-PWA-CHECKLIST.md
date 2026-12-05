@@ -13,7 +13,7 @@ Related: [PWA install, service worker and offline policy](./PWA.md),
 |------|----------|
 | Safe areas | `viewport-fit=cover` and `env(safe-area-inset-*)`: the shell pads the top bar, composer and status bar; the settings/task drawers, compact file drawer, dialogs, lightbox, command palette and voice-call screen pad their own fixed edges. |
 | Dynamic viewport | `100dvh` replaces `100vh` on the shell, login/loading/error screens, dialogs and the voice-call overlay. The viewport also opts into `interactive-widget=resizes-content`, so Android shrinks the layout for the soft keyboard and the composer stays on screen. |
-| Hardware back | One history guard is kept while a surface is open. Back closes, in order: dialogs/lightbox → settings/task/file drawers and top-bar panels → command palette/search/proposal inbox/slash menu → the "Back to Attention" return path → a full-area view (Attention/Tasks) back to Chat. At the root no guard is kept, so back leaves the PWA. |
+| Hardware back | One history guard is kept while a surface is open. Back closes, in order: dialogs/lightbox → settings/task/file drawers and top-bar panels → command palette/search/proposal inbox/slash menu → the "Back to Desk" return path → a full-area view (Desk/Tasks) back to Chat. At the root no guard is kept, so back leaves the PWA. |
 | Connectivity | An explicit **Offline. The gateway is unreachable and messages will not send.** banner while `navigator.onLine` is false; the existing gateway reconnecting banner (with attempt count) takes over when the browser is online but the socket is not. |
 | Sends while offline | The composer keeps the draft and attachments and says **You are offline. This message was not sent.** It never queues a message and never shows one as delivered. A send the Gateway refuses marks the bubble **Not sent** and adds a `Send error:` system line. |
 | Gallery and camera | The paperclip opens the system picker (`*/*` when the Gateway accepts any file). On coarse-pointer layouts a camera button uses a separate `accept="image/*"` + `capture="environment"` input. Staged cards show the file name and human-readable size; over-limit files show the named limit in a `role="alert"` line. |
@@ -40,7 +40,7 @@ activity.
 | 2 | Log in. | The cockpit opens; the URL has no login redirect loop. |
 | 3 | Chrome menu → **Add to Home screen** / **Install app**. | Install sheet names Nerve and shows the icon. |
 | 4 | Launch from the home-screen icon. | Standalone window: no Chrome address bar; top bar is below the status bar; composer above the gesture bar. |
-| 5 | Switch to **Chat**, then press back with no overlay open. | The PWA leaves to the launcher (does not get stuck). From Attention or Tasks the first back goes to Chat instead; see rows 26–27. |
+| 5 | Switch to **Chat**, then press back with no overlay open. | The PWA leaves to the launcher (does not get stuck). From the Desk or Tasks the first back goes to Chat instead; see rows 26–27. |
 | 6 | Relaunch. | The session cookie is still valid: no login prompt. |
 
 ## Layout, safe areas and rotation
@@ -78,9 +78,9 @@ Run these with the app standalone, not in a Chrome tab.
 | 23 | Open an image lightbox, press back. | Lightbox closes; chat stays. |
 | 24 | Open the command palette, press back. | Palette closes; chat stays. |
 | 25 | Open the compact file drawer, press back. | Drawer closes; chat stays. |
-| 26 | Go to Attention, press back. | Chat opens; the app stays. |
+| 26 | Go to Desk, press back. | Chat opens; the app stays. |
 | 27 | Open Tasks, press back. | Chat opens; the app stays. |
-| 28 | From Attention open a session, press back. | The "Back to Attention" bar's destination is used: Attention returns. |
+| 28 | From the Desk open a session, press back. | The "Back to Desk" bar's destination is used: the Desk returns. |
 | 29 | At Chat root with nothing open, press back. | The PWA leaves to the launcher. |
 | 30 | Open a dialog nested on a drawer or panel (for example Voice phrases inside Settings), press back twice. | First back closes the nested surface, the second closes the parent; no exit from a nested surface. |
 
@@ -88,7 +88,7 @@ Run these with the app standalone, not in a Chrome tab.
 
 | # | Step | Expected |
 |---|------|----------|
-| 31 | Turn on airplane mode while chat is idle. | **Offline. The gateway is unreachable and messages will not send.** banner appears below the compact top bar; the Attention/Chat/Tasks chips stay tappable. |
+| 31 | Turn on airplane mode while chat is idle. | **Offline. The gateway is unreachable and messages will not send.** banner appears below the compact top bar; the Desk/Chat/Tasks chips stay tappable. |
 | 32 | Type a message and tap Send while offline. | Draft and attachments stay; **You are offline. This message was not sent.** appears; no bubble is added. |
 | 33 | Turn airplane mode off. | Offline banner disappears and the socket reconnects at once; while it is re-establishing, the reconnecting banner shows, then clears at Connected. |
 | 34 | Send the draft. | It sends normally. |
@@ -131,7 +131,7 @@ Use links that are **not** in the manifest `start_url`; they are entry points.
 
 | # | Step | Expected |
 |---|------|----------|
-| 49 | Open `/?view=attention`. | Attention view opens. |
+| 49 | Open `/?view=desk` (or the older `/?view=attention`). | The Desk opens. |
 | 50 | Open `/?session=<sessionKey>` (URL-encode a key such as `agent:main:main`). | Chat opens on that session once the list loads; the query disappears from the address bar. |
 | 51 | Open `/?task=<taskId>`. | Tasks opens and the task drawer opens (the board fetches the task if it is beyond the first page). |
 | 52 | Open `/tasks` then `/session/<key>` as paths. | Same targets; the path is rewritten to `/` after the link is taken. |

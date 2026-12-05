@@ -1499,6 +1499,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               onSelect={e => syncSlashStateFromInput(e.currentTarget)}
               placeholder={`Message ${agentName}`}
               aria-label="Message input"
+              data-chat-composer=""
               readOnly={isRecording}
               rows={1}
               className="block max-h-[160px] min-h-[42px] w-full resize-none border-none bg-transparent px-3 pb-1 pt-2.5 text-[1rem] leading-normal text-foreground outline-none placeholder:text-muted-foreground"

@@ -1,6 +1,7 @@
 import { nameHueStyle } from '@/lib/agentColors';
 import { ChevronDown, ChevronUp, PanelLeftClose, PanelLeftOpen, Phone, RotateCcw, Square } from 'lucide-react';
 import type { ProcessingStage } from '@/contexts/ChatContext';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Pane } from '@/components/ui/Pane';
 import { formatClock, runStateLabel } from '../utils';
@@ -72,18 +73,39 @@ export function ChatHeader({
     effortOptions,
     selectedModel,
     selectedModelLabel,
+    selectedModelParts,
+    selectedModelTitle,
     selectedEffort,
     selectedEffortLabel,
+    effortUnavailableReason,
     handleModelChange,
     handleEffortChange,
     controlsDisabled,
     uiError,
+    nativePermissionsPrompt,
+    confirmNativePermissions,
+    declineNativePermissions,
+    newChatOffer,
+    startNewChatOnModel,
   } = useModelEffort();
 
   const modelSelectorDisabled = controlsDisabled || modelOptions.length === 0;
   const visibleModelOptions = modelOptions.length > 0
     ? modelOptions
     : [{ value: '', label: 'No configured models' }];
+
+  // The closed select reads `<Harness> - <Model>` where there is room. A phone has none, so it shows
+  // the model alone; the harness is in the tooltip and in the open list.
+  const modelButtonLabel = modelOptions.length === 0
+    ? undefined
+    : selectedModelParts?.harness
+      ? (
+        <>
+          <span className="max-sm:hidden">{selectedModelParts.harness} - </span>
+          {selectedModelParts.name}
+        </>
+      )
+      : selectedModelParts?.name ?? selectedModelLabel;
 
   const showToolDescription = isGenerating && processingStage === 'tool_use' && Boolean(currentToolDescription);
 
@@ -153,18 +175,18 @@ export function ChatHeader({
             onChange={handleModelChange}
             ariaLabel="Model"
             disabled={modelSelectorDisabled}
-            title={controlsDisabled ? 'Connect to gateway to change model' : uiError || undefined}
-            triggerClassName={`max-w-[110px] sm:max-w-[180px] ${selectTriggerClass}`}
+            title={controlsDisabled ? 'Connect to gateway to change model' : uiError || selectedModelTitle || undefined}
+            triggerClassName={`max-w-[110px] sm:max-w-[15rem] ${selectTriggerClass}`}
             menuClassName="min-w-[180px] sm:min-w-[220px]"
-            displayLabel={modelOptions.length > 0 ? selectedModelLabel : undefined}
+            displayLabel={modelButtonLabel}
             options={visibleModelOptions}
           />
           <InlineSelect
             value={selectedEffort}
             onChange={handleEffortChange}
             ariaLabel="Effort"
-            disabled={controlsDisabled}
-            title={controlsDisabled ? 'Connect to gateway to change effort' : undefined}
+            disabled={controlsDisabled || Boolean(effortUnavailableReason)}
+            title={controlsDisabled ? 'Connect to gateway to change effort' : effortUnavailableReason ?? undefined}
             triggerClassName={`max-w-[82px] sm:max-w-none ${selectTriggerClass}`}
             displayLabel={selectedEffortLabel}
             options={effortOptions}
@@ -182,6 +204,18 @@ export function ChatHeader({
             <Pane state="error" size="sm" />
             <span className="truncate @max-[40rem]:whitespace-normal">{uiError}</span>
           </span>
+        )}
+        {/* The chat cannot switch to the picked model; a new chat with the same agent can start on it. */}
+        {newChatOffer && (
+          <button
+            type="button"
+            onClick={() => { void startNewChatOnModel(); }}
+            title={`Start a new chat with this agent on ${newChatOffer.name}`}
+            className={`${headerButtonClass} @max-[40rem]:order-last`}
+            data-testid="chat-new-chat-on-model"
+          >
+            <span>New chat on {newChatOffer.name}</span>
+          </button>
         )}
 
         {/* Run state: lit while the agent works, dark when idle. Never narrower than its words and clock,
@@ -249,6 +283,18 @@ export function ChatHeader({
           </button>
         )}
       </div>
+
+      {/* A native agent (Antigravity, say) cannot run under this chat's permissions: the gateway
+          lets the operator move this one chat to the agent's own, as the Control UI asks. */}
+      <ConfirmDialog
+        open={Boolean(nativePermissionsPrompt)}
+        title={nativePermissionsPrompt?.title ?? ''}
+        message={nativePermissionsPrompt?.message ?? ''}
+        confirmLabel={nativePermissionsPrompt?.confirmLabel}
+        onConfirm={() => { void confirmNativePermissions(); }}
+        onCancel={declineNativePermissions}
+        variant="danger"
+      />
     </div>
   );
 }

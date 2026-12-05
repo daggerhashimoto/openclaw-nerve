@@ -23,7 +23,9 @@ export type ActionId =
   | 'allow-always'
   | 'deny'
   /** Parks the item on the board's Later list; never one of an item's own actions. */
-  | 'later';
+  | 'later'
+  /** Skips an `ask_user` prompt on the board; sent through the questions API, not postAction. */
+  | 'skip-question';
 
 interface ActionCopy {
   label: string;
@@ -46,9 +48,10 @@ export const ACTION_COPY: Record<ActionId, ActionCopy> = {
   'allow-always': { label: 'Allow always', pending: 'Allowing...', done: 'Allowed always', verb: 'allow always' },
   deny: { label: 'Deny', pending: 'Denying...', done: 'Denied', verb: 'deny' },
   later: { label: 'Later', pending: 'Setting Later...', done: 'Later', verb: 'set Later' },
+  'skip-question': { label: 'Skip', pending: 'Skipping...', done: 'Skipped', verb: 'skip' },
 };
 
-/** The board's keyboard shortcut for each action, shown as a faint keycap at the desk. */
+/** The board's keyboard shortcut for each action, shown as a faint keycap on desktop. */
 export const KEY_FOR_ACTION: Partial<Record<ActionId, string>> = {
   approve: 'a',
   'approve-proposal': 'a',

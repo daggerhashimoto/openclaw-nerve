@@ -76,6 +76,7 @@ describe('useModelEffort', () => {
         { key: 'agent:main:subagent:preview-run', model: 'openrouter/xiaomi/mimo-v2-pro' },
       ],
       updateSession: vi.fn(),
+      refreshSessions: vi.fn().mockResolvedValue(undefined),
     });
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
@@ -571,6 +572,7 @@ describe('useModelEffort', () => {
         currentSession: TELEGRAM_SESSION,
         sessions: [{ key: TELEGRAM_SESSION, model: opts.sessionModel }],
         updateSession: vi.fn(),
+        refreshSessions: vi.fn().mockResolvedValue(undefined),
       });
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = String(input);
@@ -746,7 +748,8 @@ describe('useModelEffort', () => {
         state.sessions = state.sessions.map((row) => (row.key === key ? { ...row, ...updates } : row));
       });
       mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: GLM.id, thinking: '--' });
-      mockUseSessionContext.mockImplementation(() => ({ ...state, updateSession }));
+      const refreshSessions = vi.fn().mockResolvedValue(undefined);
+      mockUseSessionContext.mockImplementation(() => ({ ...state, updateSession, refreshSessions }));
       return state;
     }
 
@@ -1165,6 +1168,57 @@ describe('useModelEffort', () => {
 
       expect(result.current.selectedModel).toBe(QWEN.id);
     });
+
+    it('offers the picked model\'s own effort levels and default right after the pick, and keeps the pick on the button', async () => {
+      stubRuntime({});
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const level = (id: string) => ({ id, label: id });
+      const state = {
+        currentSession: MAIN,
+        sessions: [{
+          key: MAIN,
+          model: GLM.id,
+          thinkingDefault: 'medium',
+          thinkingLevels: ['off', 'low', 'medium', 'high'].map(level),
+        }] as Array<Record<string, unknown>>,
+      };
+      // What the gateway lists once the room runs on the new model: that model's ladder and default
+      const refreshSessions = vi.fn(async () => {
+        state.sessions = [{
+          key: MAIN,
+          model: QWEN.id,
+          thinkingDefault: 'high',
+          thinkingLevels: ['off', 'low', 'high', 'max', 'ultra'].map(level),
+        }];
+      });
+      const updateSession = vi.fn((key: string, updates: Record<string, unknown>) => {
+        state.sessions = state.sessions.map((row) => (row.key === key ? { ...row, ...updates } : row));
+      });
+      mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: GLM.id, thinking: '--' });
+      mockUseSessionContext.mockImplementation(() => ({ ...state, updateSession, refreshSessions }));
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.modelOptions.map((option) => option.value)).toContain(QWEN.id);
+      });
+      expect(result.current.effortOptions[0]).toEqual({ value: 'thinkingDefault', label: 'medium (default)' });
+
+      await act(async () => {
+        await result.current.handleModelChange(QWEN.id);
+      });
+      rerender();
+
+      expect(refreshSessions).toHaveBeenCalled();
+      expect(result.current.selectedModel).toBe(QWEN.id);
+      expect(result.current.effortOptions).toEqual([
+        { value: 'thinkingDefault', label: 'high (default)' },
+        { value: 'off', label: 'off' },
+        { value: 'low', label: 'low' },
+        { value: 'high', label: 'high' },
+        { value: 'max', label: 'max' },
+        { value: 'ultra', label: 'ultra' },
+      ]);
+    });
   });
 });
 
@@ -1195,6 +1249,7 @@ describe('useModelEffort harness labels', () => {
       currentSession: ROOM,
       sessions: [{ key: ROOM, model: sessionModel }],
       updateSession: vi.fn(),
+      refreshSessions: vi.fn().mockResolvedValue(undefined),
     });
     return rpc;
   }

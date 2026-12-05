@@ -166,10 +166,6 @@ function renderView(props: Partial<Parameters<typeof AttentionView>[0]> = {}) {
   return { ...utils, onOpen };
 }
 
-function openToday() {
-  fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-}
-
 function section(name: string) {
   return screen.getByRole('heading', { level: 2, name: new RegExp(`^${name}`) }).closest('section') as HTMLElement;
 }
@@ -287,25 +283,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Needs you | Slots | Today switch (phones)', () => {
-  it('opens on Needs you, remembers Today and Slots across mounts, and goes back', () => {
-    setSources({ tasks: [task({ status: 'review' })] });
-    const first = renderView({ compact: true });
-    expect(screen.getByRole('button', { name: /^Needs you\b/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('heading', { level: 2, name: 'Needs you' })).toBeInTheDocument();
-
-    openToday();
-    expect(localStorage.getItem(SEGMENT_KEY)).toBe('today');
-    expect(screen.getByRole('heading', { level: 1, name: 'Today, Sat 28 Nov' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Needs you\b/ })).toHaveAttribute('aria-pressed', 'false');
-    first.unmount();
-
+describe('the phone board, one scroll', () => {
+  it('holds the decision, what is in motion and what landed today on one page, with no tabs', () => {
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task({ status: 'review' }), task({ id: 't2', title: 'Ship notes' })] });
     renderView({ compact: true });
-    expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^Needs you\b/ }));
-    expect(localStorage.getItem(SEGMENT_KEY)).toBe('now');
-    expect(screen.getByRole('heading', { level: 2, name: 'Needs you' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Today' })).toBeNull();
+    const start = screen.getByRole('region', { name: 'Start here' });
+    const done = screen.getByRole('heading', { level: 2, name: /^Landed today/ });
+    expect(start.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The date leads the page; Landed today is open at its foot.
+    expect(screen.getByText('Today, Sat 28 Nov')).toBeInTheDocument();
+    expect(within(section('Landed today')).getAllByTestId('today-row')).toHaveLength(1);
   });
 
   it('follows a request from outside the view, as the palette sends', () => {
@@ -313,26 +303,30 @@ describe('Needs you | Slots | Today switch (phones)', () => {
     setSources({ tasks: [task()] });
     renderView({ compact: true });
     act(() => setAttentionSegment('today'));
-    expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /^Landed today/ })).toBeInTheDocument();
   });
 
-  it('falls back to Needs you when storage cannot be read', () => {
+  it('still shows the whole board when storage cannot be read', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     try {
-      setSources();
+      setSources({ tasks: [task({ status: 'review' })] });
       renderView({ compact: true });
-      expect(screen.getByRole('button', { name: /^Needs you\b/ })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('region', { name: 'Start here' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 2, name: /^Landed today/ })).toBeInTheDocument();
     } finally {
       getItem.mockRestore();
     }
   });
 
-  it('gives every phone segment chip a 44px target', () => {
+  it('gives the header and the all-clear card 44px targets', async () => {
+    sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
     setSources();
     renderView({ compact: true });
-    for (const pattern of [/^Needs you\b/, /^Slots\b/, /^Today$/]) {
-      expect(screen.getByRole('button', { name: pattern }).className).toContain('min-h-[2.933rem]!');
-    }
+    expect(screen.getByRole('button', { name: 'Refresh' }).className).toContain('min-h-[2.933rem]');
+    // All clear once the approvals list has answered too.
+    const clear = await screen.findByTestId('attention-clear');
+    expect(within(clear).getByRole('button', { name: 'Give Forge work' }).className).toContain('min-h-[44px]');
   });
 });
 
@@ -626,44 +620,44 @@ describe('Today: sections', () => {
     expect(forge).toHaveTextContent(/30m ago/);
   });
 
-  it('opens Chats and collapses Done on phones, with counts and 44px targets', () => {
+  it('opens Chats and Landed today on phones (Done at the desk), with counts and 44px targets', () => {
     renderToday({ compact: true, sessions: [FORGE_MAIN], tasks: [task()] });
     expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
-    const done = section('Done today');
-    const header = within(done).getByRole('button', { expanded: false });
+    const done = section('Landed today');
+    const header = within(done).getByRole('button', { expanded: true });
     expect(header.className).toContain('min-h-[2.933rem]');
     expect(within(done).getByTestId('today-done-count')).toHaveTextContent('1');
-    expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
-
-    fireEvent.click(header);
     const rows = within(done).getAllByTestId('today-row');
     expect(rows).toHaveLength(1);
     expect(Number(rows[0].className.match(/min-h-\[(\d+)px\]/)![1])).toBeGreaterThanOrEqual(44);
+
+    fireEvent.click(header);
+    expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
   });
 
   it('remembers a toggled section per layout across reloads, and survives storage that throws', () => {
     const phone = renderToday({ compact: true, tasks: [task()] });
-    fireEvent.click(within(section('Done today')).getByRole('button', { expanded: false }));
-    expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: true } });
+    fireEvent.click(within(section('Landed today')).getByRole('button', { expanded: true }));
+    expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: false } });
     phone.unmount();
 
     const again = renderToday({ compact: true, tasks: [task()] });
-    expect(within(section('Done today')).getAllByTestId('today-row')).toHaveLength(1);
+    expect(within(section('Landed today')).queryAllByTestId('today-row')).toHaveLength(0);
     again.unmount();
 
     // The desk keeps its own default.
     const desk = renderToday({ tasks: [task()] });
     fireEvent.click(within(section('Chats today')).getByRole('button', { expanded: true }));
     desk.unmount();
-    expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: true }, desk: { chats: false } });
+    expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: false }, desk: { chats: false } });
 
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
     renderToday({ compact: true, tasks: [task()] });
-    const done = section('Done today');
-    expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
-    fireEvent.click(within(done).getByRole('button', { expanded: false }));
+    const done = section('Landed today');
     expect(within(done).getAllByTestId('today-row')).toHaveLength(1);
+    fireEvent.click(within(done).getByRole('button', { expanded: true }));
+    expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);
     getItem.mockRestore();
     setItem.mockRestore();
   });

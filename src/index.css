@@ -1182,6 +1182,85 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
   transition: background-color var(--switch-duration) var(--switch-ease);
 }
 
+/* Attention on phones, organized by work: one scroll of cards in the order the operator acts
+   (the lead decision, what else waits or fails, work in motion, who is free, what landed).
+   Cards are plates tinted from the theme's own state colours; the display serif carries the
+   headlines, at a lighter weight than the names it sets elsewhere. */
+.attention-serif {
+  font-family: var(--font-display);
+  letter-spacing: -0.012em;
+}
+/* The edge is drawn over the card's content, so a part that moves (a swiping row) keeps it. */
+.attention-card {
+  --card-ground: var(--color-plate);
+  --card-edge: var(--plate-shadow);
+  position: relative;
+  background: var(--card-ground);
+  border-radius: 3px;
+}
+.attention-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--card-edge);
+  pointer-events: none;
+}
+.attention-card[data-tone="failing"] {
+  --card-ground: color-mix(in srgb, var(--color-destructive) 9%, var(--color-plate));
+  --card-edge: inset 0 0 0 1px color-mix(in srgb, var(--color-destructive) 26%, var(--color-border));
+}
+.attention-card[data-tone="waiting"] {
+  --card-ground: color-mix(in srgb, var(--color-operator) 6%, var(--color-plate));
+  --card-edge: inset 0 0 0 1px color-mix(in srgb, var(--color-operator) 20%, var(--color-border));
+}
+/* A card that swipes keeps its own ground on the part that moves (SwipeRow reads --swipe-ground,
+   as a utility this layer could not override), and its corners while it moves. */
+.attention-card .swipe-row {
+  --swipe-ground: var(--card-ground);
+  border-radius: 3px;
+}
+/* Muted text on a tinted card is tinted toward the foreground, as on the warm plate, so it holds
+   its contrast on the red and warm grounds. */
+.attention-card[data-tone] {
+  --color-muted-foreground: color-mix(in srgb, var(--muted-on-page) 78%, var(--color-foreground));
+  --muted-foreground: var(--color-muted-foreground);
+}
+/* The lead's decision sits under a warm hairline on the operator plate. */
+.attention-lead-ask {
+  border-top: 1px solid color-mix(in srgb, var(--color-operator) 30%, transparent);
+}
+/* A running tool's line: a thin live track that fills once every few seconds while the tool runs.
+   Still (half full) under reduced motion and in performance mode. */
+.attention-gauge {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-live) 20%, transparent);
+}
+.attention-gauge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--color-live);
+  transform-origin: left;
+  animation: attention-gauge 7s linear infinite;
+}
+@keyframes attention-gauge {
+  from { transform: scaleX(0.04); }
+  to { transform: scaleX(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .attention-gauge::after {
+    animation: none;
+    transform: scaleX(0.5);
+  }
+}
+html[data-performance="on"] .attention-gauge::after {
+  animation: none;
+  transform: scaleX(0.5);
+}
+
 /* Tool rows stack on one plate, separated by hairlines */
 .tool-stack {
   background: var(--color-plate);

@@ -134,6 +134,25 @@ export interface AttentionRowProps {
   later?: LaterControl;
   /** Phones: swipe right for the main action, left for Later in 1 hour. */
   swipe?: SwipeConfig;
+  /**
+   * Phones, for what waits or fails: the row is a card tinted by its state, with the agent and
+   * when on top, the title in the serif under it, and its one main action at the right.
+   */
+  card?: boolean;
+}
+
+/** A card row's top line: the agent, then what and when, in a few words. */
+function cardMeta(item: AttentionItem, view: ItemView, now: number): string {
+  const age = timeAgo(item.updatedAt, now);
+  const ageWords = age === 'now' ? 'just now' : `${age} ago`;
+  const stale = freshnessNote(item);
+  const parts =
+    item.kind === 'ask'
+      ? [item.detail.chatName, ageWords]
+      : item.kind === 'cron-recovered' || item.kind === 'cron-failed' || item.kind === 'session-failed' || item.kind === 'task-failed'
+        ? [view.reason]
+        : [kindWord(item), ageWords];
+  return [...parts, item.detail.measure, stale].filter(Boolean).join(' · ');
 }
 
 /**
@@ -163,6 +182,7 @@ export function AttentionRow({
   nav = false,
   later,
   swipe,
+  card = false,
 }: AttentionRowProps) {
   const pane = answered ? { state: 'off' as const, label: 'Answered' } : paneFor(item.kind);
   const state = useItemActions(item, actions);
@@ -205,7 +225,60 @@ export function AttentionRow({
 
   const laterMenu = later && <LaterMenu control={later} compact={compact} hint={hints} />;
 
-  const toggleButton = (
+  const asCard = card && compact;
+  const cardName = view.ownerName ?? (item.kind === 'ask' ? item.title : undefined);
+  const cardTitle = item.kind === 'ask' ? item.detail.ask ?? item.title : item.title;
+  const cardLine = item.kind === 'ask' || open ? undefined : decidingLine(item);
+  const cardButton = asCard && (
+    <button
+      type="button"
+      data-testid="attention-row"
+      data-nav-head=""
+      aria-expanded={open}
+      aria-controls={open ? detailId : undefined}
+      onClick={() => onToggle(item)}
+      className="flex min-h-[60px] min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-[3px] py-2.5 pl-3 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
+      <span className="flex min-w-0 items-center gap-1.5 text-[0.8rem] text-muted-foreground">
+        <Pane state={pane.state} size="sm" hue={pane.state === 'off' ? view.hue : undefined} label={pane.label} className="shrink-0" />
+        {cardName && (
+          <span
+            // An agent's question is titled with its agent, as at the desk; the question is its line.
+            data-testid={item.kind === 'ask' ? 'attention-row-title' : undefined}
+            className={cn('shrink-0 font-display text-[0.867rem] font-semibold', view.hue ? 'name-hued' : 'text-foreground')}
+            style={nameHueStyle(view.hue)}
+          >
+            {cardName}
+          </span>
+        )}
+        <span className="min-w-0 truncate">
+          <Clocked text={cardMeta(item, view, now)} />
+        </span>
+        {view.isNew && <NewTag />}
+      </span>
+      <span
+        data-testid={item.kind === 'ask' ? 'attention-row-text' : 'attention-row-title'}
+        className={cn(
+          'min-w-0 text-foreground',
+          item.kind === 'approval'
+            ? cn('font-mono text-[0.867rem] leading-snug [overflow-wrap:anywhere]', hidePrimary ? 'line-clamp-2' : 'whitespace-pre-wrap')
+            : cn('attention-serif text-[1.067rem] font-medium leading-snug', !open && 'line-clamp-2'),
+        )}
+      >
+        {cardTitle}
+      </span>
+      {cardLine && (
+        <span data-testid="attention-row-text" className="line-clamp-2 min-w-0 text-[0.867rem] leading-snug text-foreground">
+          {cardLine}
+        </span>
+      )}
+      {failing && !open && item.detail.error && (
+        <span className="min-w-0 truncate font-mono text-[0.767rem] text-muted-foreground">{item.detail.error}</span>
+      )}
+    </button>
+  );
+
+  const toggleButton = cardButton || (
     <button
       type="button"
       data-testid="attention-row"
@@ -276,7 +349,7 @@ export function AttentionRow({
   const markSeenInRow = onMarkSeen && markSeenPlacement === 'row' && !open;
 
   const head = compact ? (
-    <div className="flex min-w-0 items-center gap-2 pr-3">
+    <div className={cn('flex min-w-0 items-center gap-2', asCard ? 'pr-2.5' : 'pr-3')}>
       {toggleButton}
       {mainAction}
       {markSeenInRow && <MarkItemSeenButton item={item} compact={compact} onMarkSeen={onMarkSeen} />}
@@ -315,9 +388,10 @@ export function AttentionRow({
       data-agent={item.ownerId ?? (item.detail.sessionKey ? getSessionAgentId(item.detail.sessionKey) ?? undefined : undefined)}
       data-at={item.updatedAt}
       data-nav-current={hints || undefined}
+      data-tone={asCard ? (failing ? 'failing' : pane.state === 'operator' ? 'waiting' : undefined) : undefined}
       className={cn(
         'group flex min-w-0 flex-col',
-        compact && 'border-b border-border',
+        asCard ? 'attention-card' : compact && 'border-b border-border',
         // The item the keys act on: a quiet ring around the whole row, under the toggle's own.
         hints && 'rounded-[3px] outline-1 outline-offset-1 outline-border',
       )}
@@ -328,7 +402,7 @@ export function AttentionRow({
         <div
           id={detailId}
           data-testid="attention-row-detail"
-          className={cn('flex min-w-0 flex-col gap-2.5 pb-3 pt-1 [overflow-wrap:anywhere]', compact ? 'px-4' : 'pl-[2.1rem] pr-1')}
+          className={cn('flex min-w-0 flex-col gap-2.5 pb-3 pt-1 [overflow-wrap:anywhere]', asCard ? 'px-3' : compact ? 'px-4' : 'pl-[2.1rem] pr-1')}
         >
           {item.kind === 'approval' && <CommandBlock item={item} />}
           <ItemDetail item={item} full />
@@ -354,12 +428,12 @@ export function AttentionRow({
       )}
 
       {!open && (confirmingStop || state.error) && (
-        <div className={cn('flex flex-col gap-1 pb-2', compact ? 'px-4' : 'pl-[2.1rem] pr-1')}>
+        <div className={cn('flex flex-col gap-1 pb-2', asCard ? 'px-3' : compact ? 'px-4' : 'pl-[2.1rem] pr-1')}>
           {confirmingStop && <StopConfirm state={state} compact={compact} />}
           {state.error && <ActionError message={state.error} />}
         </div>
       )}
-      {reply.panel(compact, compact ? 'mx-4 mb-2' : 'mb-2 ml-[2.1rem]')}
+      {reply.panel(compact, asCard ? 'mx-3 mb-2' : compact ? 'mx-4 mb-2' : 'mb-2 ml-[2.1rem]')}
     </div>
   );
 }

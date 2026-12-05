@@ -21,10 +21,11 @@ import { timeAgo } from '@/lib/formatting';
 import { paneActivity, paneActivityLabel } from '@/lib/paneState';
 import { cn } from '@/lib/utils';
 import type { GranularAgentState } from '@/types';
-import { TEXT_BUTTON } from '../actionStyles';
+import { OUTLINE_BUTTON, TEXT_BUTTON } from '../actionStyles';
 import { ActionButton, ActionError, StopConfirm } from '../AttentionActions';
 import { runItemCommand } from '../itemCommands';
 import { KeyHint } from '../KeyHint';
+import { PhoneHead } from '../PhoneHead';
 import { ReceiptLine } from '../Receipts';
 import { useHints, useItemCommands, useTriage } from '../triage';
 import type { AttentionItem, OpenTarget } from '../types';
@@ -32,6 +33,7 @@ import { useItemActions, type AttentionActionsConfig, type ItemActionsState } fr
 import {
   slotNavKey,
   type AgentSlotGroup,
+  type IdleAgent,
   type WorkingSlot,
   type WorkingSlotsBoard,
 } from './buildWorkingSlots';
@@ -576,5 +578,306 @@ export function SlotRack({
         )}
       </div>
     </section>
+  );
+}
+
+/** A slot's Stop and its open command, shared by the phone's lead slot and its run lines. */
+function useSlotControl(slot: WorkingSlot, actions: AttentionActionsConfig, onOpen: (target: OpenTarget) => void) {
+  const triage = useTriage();
+  const navKey = slotNavKey(slot);
+  const rawActionState = useItemActions(slot.stopItem ?? PLACEHOLDER_ITEM, slot.stopItem ? actions : undefined);
+  const state: ItemActionsState = { ...rawActionState, itemKey: navKey };
+  useItemCommands(navKey, (command) => {
+    if (command === 'stop') return Boolean(slot.stopItem) && runItemCommand('stop', { state, open: true });
+    if (command === 'open') {
+      if (!slot.open) return false;
+      onOpen(slot.open);
+      return true;
+    }
+    return false;
+  });
+  const receipt = state.pending && triage && (
+    <ReceiptLine entry={state.pending} compact onUndo={triage.undo} className="min-h-0 border-0 px-0 pl-0" />
+  );
+  return { navKey, state, receipt };
+}
+
+const SLOT_WHERE: Record<WorkingSlot['kind'], string | null> = {
+  task: 'task',
+  subagent: 'subagent',
+  cron: 'cron',
+  chat: null,
+};
+
+function SlotSince({ slot, now }: { slot: WorkingSlot; now: number }) {
+  const quietFor = slot.quietSince !== undefined ? timeAgo(slot.quietSince, now) : null;
+  if (slot.state === 'quiet' && quietFor) {
+    return <span className="shrink-0 font-mono text-[0.8rem] tabular text-operator-text">{`quiet ${quietFor}`}</span>;
+  }
+  const age = elapsedLabel(slot.since, now);
+  return age ? <span className="shrink-0 font-mono text-[0.8rem] tabular text-live-text">{age}</span> : null;
+}
+
+/** The slot an agent's card leads with: who and where, what it works on, its thread, its tool. */
+function PhoneSlotLead({
+  slot,
+  name,
+  named,
+  now,
+  hue,
+  live,
+  actions,
+  onOpen,
+}: {
+  slot: WorkingSlot;
+  name: string;
+  named: boolean;
+  now: number;
+  hue?: string;
+  live: LiveSlotWork | null;
+  actions: AttentionActionsConfig;
+  onOpen: (target: OpenTarget) => void;
+}) {
+  const { navKey, state, receipt } = useSlotControl(slot, actions, onOpen);
+  if (receipt) return <div className="py-1.5">{receipt}</div>;
+  const tool = slot.state === 'live' && live ? cleanToolParts(live.status) : null;
+  const where = SLOT_WHERE[slot.kind];
+  const gist = slot.state === 'quiet' ? 'Gone quiet: no new output from its session.' : slot.gist;
+  return (
+    <div
+      data-testid="working-slot"
+      data-slot-kind={slot.kind}
+      data-slot-state={slot.state}
+      data-nav-key={slot.open || slot.stopItem ? navKey : undefined}
+      className="flex min-w-0 flex-col gap-1.5"
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <button
+          type="button"
+          data-nav-head=""
+          disabled={!slot.open}
+          onClick={() => {
+            if (slot.open) onOpen(slot.open);
+          }}
+          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-[2px] py-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default"
+        >
+          <span className="flex min-w-0 items-center gap-2 text-[0.8rem] text-muted-foreground">
+            <SlotMark slot={slot} live={live} hue={hue} />
+            <span
+              className={cn('shrink-0 text-[0.933rem]', named ? cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground') : 'text-muted-foreground')}
+              style={nameHueStyle(hue)}
+            >
+              {name}
+            </span>
+            {where && <span className="min-w-0 truncate">{where}</span>}
+            <span className="flex-1" />
+            <SlotSince slot={slot} now={now} />
+          </span>
+          <span className="attention-serif line-clamp-2 text-[1.133rem] font-medium leading-snug text-foreground" title={slot.title}>
+            {slot.title}
+          </span>
+          {gist && <span className="line-clamp-2 text-[0.9rem] leading-snug text-muted-foreground">{gist}</span>}
+        </button>
+        {slot.stopItem && (
+          <span className="pt-1">
+            <SlotStopControl state={state} compact revealOnHover={false} hints={false} />
+          </span>
+        )}
+      </div>
+      {tool && (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <MetaSwap name={tool.name} text={tool.text} className="min-w-0 max-w-[64%] truncate font-mono text-[0.8rem] text-foreground" />
+          <span aria-hidden="true" className="attention-gauge min-w-6 flex-1" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Another of the agent's slots, as one line under its card's lead: a subagent, a cron, a chat. */
+function PhoneSlotRun({
+  slot,
+  now,
+  hue,
+  live,
+  actions,
+  onOpen,
+}: {
+  slot: WorkingSlot;
+  now: number;
+  hue?: string;
+  live: LiveSlotWork | null;
+  actions: AttentionActionsConfig;
+  onOpen: (target: OpenTarget) => void;
+}) {
+  const { navKey, state, receipt } = useSlotControl(slot, actions, onOpen);
+  if (receipt) return <div className="border-t border-border/60 py-1">{receipt}</div>;
+  const where = SLOT_WHERE[slot.kind];
+  return (
+    <div
+      data-testid="working-slot"
+      data-slot-kind={slot.kind}
+      data-slot-state={slot.state}
+      data-nav-key={slot.open || slot.stopItem ? navKey : undefined}
+      className="flex min-w-0 items-center gap-2 border-t border-border/60"
+    >
+      <button
+        type="button"
+        data-nav-head=""
+        disabled={!slot.open}
+        onClick={() => {
+          if (slot.open) onOpen(slot.open);
+        }}
+        className="flex min-h-[2.933rem] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[2px] text-left text-[0.867rem] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default"
+      >
+        <SlotMark slot={slot} live={live} hue={hue} />
+        <span className="min-w-0 flex-1 truncate text-foreground" title={slot.title}>{slot.title}</span>
+        {where && <span className="shrink-0 text-[0.8rem] text-muted-foreground">{where}</span>}
+        <SlotSince slot={slot} now={now} />
+      </button>
+      {slot.stopItem && <SlotStopControl state={state} compact revealOnHover={false} hints={false} />}
+    </div>
+  );
+}
+
+/**
+ * In motion, on phones: one card per agent at work, its newest or stalled slot in the lead (who,
+ * where and for how long; what it works on in the serif; the gist of its thread; the tool running
+ * now on a live gauge), its other slots as lines under it. Free agents follow as one card, each
+ * with Give work, which points the board's box at that agent.
+ */
+export function PhoneMotion({
+  slotsBoard,
+  now,
+  sessionsLoading,
+  hasAgentError,
+  hueFor,
+  liveOf,
+  actions,
+  onOpen,
+  showFree,
+  lastActiveOf,
+  onGiveWork,
+}: {
+  slotsBoard: WorkingSlotsBoard;
+  now: number;
+  sessionsLoading: boolean;
+  hasAgentError: boolean;
+  hueFor: (agentId: string) => string;
+  liveOf?: LiveSlotLookup;
+  actions: AttentionActionsConfig;
+  onOpen: (target: OpenTarget) => void;
+  /** Free agents get their own card; off where the all-clear card already offers them work. */
+  showFree: boolean;
+  lastActiveOf: (agent: IdleAgent) => string;
+  onGiveWork: (agentId: string) => void;
+}) {
+  const { groups, idle } = slotsBoard;
+  const noAgents = groups.length === 0 && idle.length === 0 && !sessionsLoading && !hasAgentError;
+  return (
+    <>
+      <section
+        id="attention-slots"
+        aria-labelledby="attention-slots-title"
+        data-testid="attention-slots"
+        className="flex min-w-0 scroll-mt-4 flex-col gap-2"
+      >
+        {groups.length > 0 ? (
+          <PhoneHead
+            id="attention-slots-title"
+            title="In motion"
+            count={slotsBoard.slotCount}
+            tone="live"
+            countTestId="attention-slots-count"
+          />
+        ) : (
+          <h2 id="attention-slots-title" tabIndex={-1} className="sr-only">
+            In motion
+          </h2>
+        )}
+        {noAgents && <p className="m-0 px-4 text-[0.867rem] text-muted-foreground">No agents yet.</p>}
+        {groups.length > 0 && (
+          <div className="flex flex-col gap-2 px-4">
+            {groups.map((group) => {
+              const hue = group.agentId ? hueFor(group.agentId) : undefined;
+              const [lead, ...runs] = group.slots;
+              const liveFor = (slot: WorkingSlot) => (slot.sessionKey ? liveOf?.(slot.sessionKey) ?? null : null);
+              return (
+                <article
+                  key={group.key}
+                  data-testid="slot-agent-group"
+                  data-agent={group.agentId}
+                  aria-label={`${group.name}: ${lead.title}`}
+                  className="attention-card flex min-w-0 flex-col gap-0.5 px-3 pb-2.5 pt-1"
+                >
+                  <PhoneSlotLead
+                    slot={lead}
+                    name={group.name}
+                    named={Boolean(group.agentId)}
+                    now={now}
+                    hue={hue}
+                    live={liveFor(lead)}
+                    actions={actions}
+                    onOpen={onOpen}
+                  />
+                  {runs.length > 0 && (
+                    <div className="mt-1.5 flex flex-col">
+                      {runs.map((slot) => (
+                        <PhoneSlotRun
+                          key={slot.key}
+                          slot={slot}
+                          now={now}
+                          hue={hue}
+                          live={liveFor(slot)}
+                          actions={actions}
+                          onOpen={onOpen}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {showFree && idle.length > 0 && (
+        <section aria-labelledby="attention-free-title" data-testid="slot-idle-roster" className="flex min-w-0 flex-col gap-2">
+          <PhoneHead id="attention-free-title" title="Free now" count={idle.length} />
+          <div className="attention-card mx-4 flex flex-col px-3">
+            {idle.map((agent, index) => {
+              const hue = hueFor(agent.agentId);
+              return (
+                <div
+                  key={agent.agentId}
+                  className={cn('flex min-w-0 items-center gap-2.5 py-2', index > 0 && 'border-t border-border/60')}
+                >
+                  <Pane state="off" hue={hue} label="Free" className="shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => onOpen(agent.open)}
+                    className="flex min-h-[2.933rem] min-w-0 flex-1 cursor-pointer flex-col justify-center text-left"
+                  >
+                    <span className={cn('font-display text-[1rem] font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>
+                      {agent.name}
+                    </span>
+                    <span className="truncate text-[0.8rem] text-muted-foreground">{lastActiveOf(agent)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Give ${agent.name} work`}
+                    onClick={() => onGiveWork(agent.agentId)}
+                    className={cn(OUTLINE_BUTTON, 'min-h-[44px] shrink-0')}
+                  >
+                    Give work
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </>
   );
 }

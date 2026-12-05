@@ -465,19 +465,28 @@ describe('keyboard triage', () => {
     expect(urls()).toEqual(['/api/kanban/tasks/r1/abort']);
   });
 
-  it('g then n, s or t switches tabs on a phone and jumps at the desk, / goes to the Ask box, ? shows the keys', () => {
+  it('g then n, s or t jumps down the one board on a phone and at the desk, / goes to the Ask box, ? shows the keys', () => {
     board();
-    const phone = renderView({ compact: true });
-    press('g');
-    press('s');
-    expect(screen.getByRole('button', { name: /^Slots\b/ })).toHaveAttribute('aria-pressed', 'true');
-    press('g');
-    press('t');
-    expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true');
-    press('g');
-    press('n');
-    expect(screen.getByRole('button', { name: /^Needs you\b/ })).toHaveAttribute('aria-pressed', 'true');
-    phone.unmount();
+    const scrolled = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0; });
+    try {
+      const phone = renderView({ compact: true });
+      // No tabs on a phone either: g s goes to In motion, g t to what landed, g n back to the top.
+      expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+      press('g');
+      press('s');
+      expect(document.activeElement).toBe(document.getElementById('attention-slots-title'));
+      press('g');
+      press('t');
+      expect(scrolled.mock.contexts.at(-1)).toBe(document.getElementById('attention-completed'));
+      press('g');
+      press('n');
+      expect(document.activeElement).toBe(screen.getByTestId('attention-headline'));
+      phone.unmount();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
 
     renderView();
     // The keys float over the board beside ?, so nothing below moves.
@@ -561,25 +570,24 @@ describe('Today stays mounted', () => {
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
   });
 
-  it('on a phone switching tabs keeps Today and its state, and only the shown tab is active', () => {
+  it('on a phone Today is part of the one scroll too, mounted once and active with the board', () => {
     setSources({ tasks: [task()] });
-    renderView({ compact: true });
-    expect(todayMounts).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    const { rerenderWith } = renderView({ compact: true });
     expect(todayMounts).toHaveBeenCalledTimes(1);
     expect(todayActive).toHaveBeenLastCalledWith(true);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Today draft' }), { target: { value: 'half written' } });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Needs you\b/ }));
-    expect(todayActive).toHaveBeenLastCalledWith(false);
-    expect(screen.getByTestId('attention-today-pane')).toHaveClass('hidden');
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(plate()).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    // A jump down the page keeps it mounted.
+    press('g');
+    press('t');
     expect(todayMounts).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('textbox', { name: 'Today draft' })).toHaveValue('half written');
-    expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
+    // Leaving the view rests it with the board, and coming back keeps the same one.
+    rerenderWith({ active: false });
+    expect(todayActive).toHaveBeenLastCalledWith(false);
+    rerenderWith({ active: true });
+    expect(todayActive).toHaveBeenLastCalledWith(true);
+    expect(todayMounts).toHaveBeenCalledTimes(1);
   });
 });
 

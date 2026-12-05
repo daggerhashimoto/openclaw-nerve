@@ -533,15 +533,16 @@ describe('AttentionView', () => {
     expect(itemOf('Check the backup log')).toHaveTextContent('Linus · 1h · Review');
   });
 
-  it('on phones the controls take one row and the counts their own line, with titles over two lines', () => {
+  it('on phones the date and Refresh take one row and the counts their own line, with titles over two lines', () => {
     setSources({ tasks: [task(), task({ id: 't2', title: 'A long review title that needs more than one line on a phone', resultAt: NOW - 20 * MINUTE })] });
     const { unmount } = renderView({ compact: true });
     const heading = screen.getByRole('heading', { level: 1 });
-    const tabs = screen.getByRole('group', { name: 'Attention view' });
     const refresh = screen.getByRole('button', { name: 'Refresh' });
-    expect(tabs.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // One scroll: no tabs, the date and Refresh first, the counts under them.
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(refresh.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(heading.parentElement).not.toBe(tabs.parentElement);
+    expect(refresh.parentElement).toHaveTextContent(/^Today, /);
+    expect(heading).toHaveAccessibleName('2 need you');
     const title = within(itemOf('A long review title that needs more than one line on a phone')).getByTestId('attention-row-title');
     expect(title.className).toContain('line-clamp-2');
     expect(title.className).not.toContain('truncate');
@@ -700,12 +701,17 @@ describe('AttentionView', () => {
     const detail = within(itemOf('Rebuild the index')).getByTestId('attention-row-detail');
     expect(within(detail).getByRole('button', { name: 'Mark Rebuild the index seen' })).toBeInTheDocument();
 
-    // On phones Start here has one filled button, the decision; the rest are text buttons.
+    // On phones Start here has one filled button, the decision, beside its outline alternative; the
+    // rest are text buttons. With more waiting, its details fold behind one toggle.
     const start = screen.getByRole('region', { name: 'Start here' });
     const startButtons = within(start).getAllByRole('button');
     expect(startButtons.filter((button) => button.className.includes('bg-primary')).map((b) => b.textContent)).toEqual(['Approve']);
-    expect(startButtons.map((button) => button.textContent)).toEqual(['Run session', 'Approve', 'Request changes', 'Reply', 'Open review', 'Later']);
-    for (const button of startButtons) expect(button.className).toContain('min-h-[2.933rem]');
+    expect(startButtons.map((button) => button.textContent)).toEqual(['Details', 'Approve', 'Request changes', 'Reply', 'Open review', 'Later']);
+    expect(within(start).getByRole('button', { name: 'Request changes' }).className).toContain('border-input');
+    for (const button of startButtons) expect(button.className).toMatch(/min-h-\[(2\.933rem|44px|46px)\]/);
+    fireEvent.click(within(start).getByRole('button', { name: 'Details' }));
+    expect(within(start).getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(start).getByRole('button', { name: 'Run session' })).toBeInTheDocument();
   });
 
   it('empty state only when every source is live', () => {
@@ -764,10 +770,10 @@ describe('AttentionView', () => {
     expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Nightly backup')).toBeInTheDocument();
 
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Nightly backup')).toBeNull());
-    const since = screen.getByRole('region', { name: 'Since you looked' });
-    fireEvent.click(within(since).getByRole('button', { name: /1 finished/ }));
-    expect(within(since).getByText('Nightly backup')).toBeInTheDocument();
-    expect(within(since).getByText(hasText(`Failed ${formatClock(NOW - 5 * HOUR)}, recovered ${formatClock(NOW - 2 * HOUR)}`))).toBeInTheDocument();
+    // The phone is one scroll like the desk: the recovery is today's, so Landed today holds it.
+    const done = screen.getByRole('region', { name: 'Landed today' });
+    expect(within(done).getByText('Nightly backup')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
     // A successful cron run is not news on Now.
     expect(screen.queryByText('Morning brief')).toBeNull();
     unmount();
@@ -906,8 +912,8 @@ describe('AttentionView', () => {
 
   it('keeps the last look across leaving the view and coming back in one page session', () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 5 * HOUR));
-    setSources();
-    // On a phone the section shows even when nothing is new (at the desk Done stands beside it).
+    // A run that finished since the last look and is not in Done today keeps the section up.
+    setSources({ tasks: [finishedTask()] });
     const { rerenderWith } = renderView({ compact: true });
 
     const since = () => screen.getByRole('heading', { level: 2, name: 'Since you looked' }).getAttribute('title');
@@ -1302,32 +1308,32 @@ describe('AttentionView', () => {
       expect(within(start).getByRole('button', { name: 'Request changes' })).toBeEnabled();
     });
 
-    it('Today rows take the same deferred actions, with Undo in place of the button', async () => {
+    it('a failing cron card on a phone takes the same deferred Run now, with Undo in its place', async () => {
       fetchMock.mockImplementation(async (url: string) => {
         if (/\/api\/crons\/c2\/runs$/.test(url)) {
           return respond(200, { ok: true, result: { entries: [{ ts: NOW - HOUR, status: 'error', error: 'AccessDenied' }] } });
         }
         return respond(200, { ok: true });
       });
-      localStorage.setItem('nerve:attention:segment', 'today');
       const value = setSources({ crons: [cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error', lastError: 'AccessDenied' })] });
-      // Today's own Failing section is the phone's Today tab; the desk board shows Now's.
       renderView({ compact: true });
       await pass(0);
 
       const runs = () => calls().filter((call) => call.url === '/api/crons/c2/run');
-      const failing = screen.getByTestId('today-failing');
-      fireEvent.click(within(failing).getByRole('button', { name: 'Run now' }));
-      expect(within(failing).getByTestId('inline-undo')).toHaveTextContent('Started');
+      expect(itemOf('Nightly backup').className).toContain('attention-card');
+      fireEvent.click(within(itemOf('Nightly backup')).getByRole('button', { name: 'Run now' }));
+      const receipt = screen.getByTestId('attention-receipt');
+      expect(receipt).toHaveTextContent('Started \u2018Nightly backup\u2019');
       expect(runs()).toEqual([]);
-      expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Started \u2018Nightly backup\u2019. Undo with u.');
+      // Said as the board says it at the desk.
+      expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Started \u2018Nightly backup\u2019. Nothing else waiting.');
 
-      fireEvent.click(within(failing).getByRole('button', { name: 'Undo' }));
-      expect(within(failing).getByRole('button', { name: 'Run now' })).toBeEnabled();
+      fireEvent.click(within(receipt).getByRole('button', { name: 'Undo' }));
+      expect(within(itemOf('Nightly backup')).getByRole('button', { name: 'Run now' })).toBeEnabled();
       await pass();
       expect(runs()).toEqual([]);
 
-      fireEvent.click(within(failing).getByRole('button', { name: 'Run now' }));
+      fireEvent.click(within(itemOf('Nightly backup')).getByRole('button', { name: 'Run now' }));
       await pass();
       expect(runs()).toEqual([{ url: '/api/crons/c2/run', method: 'POST', body: undefined }]);
       expect(value.refresh).toHaveBeenCalledTimes(1);
@@ -1893,7 +1899,7 @@ describe('agent questions and evidence', () => {
     expect(screen.getByRole('button', { name: 'Send' })).not.toHaveAttribute('data-warm');
   });
 
-  describe('on a phone the segments switch cleanly and jumps look only in the shown pane', () => {
+  describe('the phone board is one scroll; a Since clause (at the desk) lights the one row it names', () => {
     const scrolled = vi.fn();
     const scrolledTo = () => scrolled.mock.contexts as HTMLElement[];
     const announcement = () => screen.getByTestId('attention-announcer');
@@ -1909,7 +1915,7 @@ describe('agent questions and evidence', () => {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
     });
 
-    it('switches between Needs you, Slots and Today on a phone with live counts on the tabs', () => {
+    it('puts the decision, In motion and Landed today on one page, with live counts in the heading', () => {
       const sessions = [
         ...FLEET,
         { key: 'agent:linus:main', identityName: 'Linus', updatedAt: NOW - 30 * MINUTE },
@@ -1920,33 +1926,47 @@ describe('agent questions and evidence', () => {
       setSources({ tasks: [task()] });
       renderView({ compact: true });
 
-      const tabs = screen.getByRole('group', { name: 'Attention view' });
-      expect(within(tabs).getByRole('button', { name: 'Needs you 1' })).toHaveAttribute('aria-pressed', 'true');
-      expect(within(tabs).getByRole('button', { name: 'Slots 1' })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 needs you · 1 in motion');
+      const start = screen.getByRole('region', { name: 'Start here' });
+      const motion = screen.getByTestId('attention-slots');
+      expect(within(motion).getByTestId('attention-slots-count')).toHaveTextContent('1');
+      expect(within(motion).getByText('Draft the release')).toBeInTheDocument();
+      const done = screen.getByRole('region', { name: 'Landed today' });
+      expect(start.compareDocumentPosition(motion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(motion.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
 
-      fireEvent.click(within(tabs).getByRole('button', { name: 'Slots 1' }));
-      expect(screen.getByTestId('attention-slots-pane')).not.toHaveClass('hidden');
-      expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
-      expect(within(screen.getByTestId('attention-slots-pane')).getByText('Draft the release')).toBeInTheDocument();
+    it('heads the phone with the date and the counts alone, while the desk keeps its Since line', () => {
+      localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
+      sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+      summariesMock.mockImplementation(reply({}));
+      setSources({ tasks: [task()] });
+      const { unmount } = renderView({ compact: true });
+      expect(screen.queryByTestId('attention-since-line')).toBeNull();
+      expect(screen.getByRole('region', { name: 'Start here' })).toBeInTheDocument();
+      unmount();
 
-      fireEvent.click(within(tabs).getByRole('button', { name: 'Today' }));
-      expect(screen.getByTestId('attention-today-pane')).not.toHaveClass('hidden');
-      expect(screen.getByTestId('attention-slots-pane')).toHaveClass('hidden');
+      // Looking moved the last look on; the desk is checked from the same one.
+      localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
+      renderView();
+      expect(screen.getByTestId('attention-since-line')).toHaveTextContent('Forge sent a review');
     });
 
     it('a tasks clause goes to Done and lights the task row, which the count was of', () => {
       localStorage.setItem('nerve:attention:lastLook', String(NOW - 90 * MINUTE));
       const shipped = task({ id: 'd9', title: 'Ship the notes', status: 'done', result: 'Shipped.', updatedAt: NOW - 30 * MINUTE, resultAt: NOW - 30 * MINUTE, run: undefined });
       setSources({ tasks: [shipped] });
-      renderView({ compact: true });
+      renderView();
 
       fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: '1 task done' }));
       act(() => { vi.advanceTimersByTime(20); });
 
-      const today = screen.getByTestId('attention-today-pane');
-      expect(today).not.toHaveClass('hidden');
-      expect(screen.getByTestId('attention-now-pane')).toHaveClass('hidden');
-      const row = today.querySelector<HTMLElement>('[data-jump="tasks:d9"]');
+      const done = screen.getByRole('region', { name: 'Done today' });
+      const rows = document.querySelectorAll<HTMLElement>('[data-jump="tasks:d9"]');
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(done).toContainElement(row);
       expect(row).toHaveClass('attention-hit');
       expect(scrolledTo()).toEqual([row]);
       expect(announcement()).toHaveTextContent('1 task done: 1 row.');
@@ -1957,20 +1977,18 @@ describe('agent questions and evidence', () => {
       sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
       summariesMock.mockImplementation(reply({}));
       setSources({ tasks: [task()] });
-      renderView({ compact: true });
+      renderView();
 
       fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Forge sent a review' }));
       act(() => { vi.advanceTimersByTime(20); });
 
-      expect(screen.getByTestId('attention-now-pane')).not.toHaveClass('hidden');
-      expect(screen.queryByTestId('attention-today-pane')).toBeNull();
       const start = screen.getByRole('region', { name: 'Start here' });
       expect(start).toHaveClass('attention-hit');
       expect(scrolledTo()).toEqual([start]);
       expect(announcement()).toHaveTextContent('Forge sent a review: 1 row.');
     });
 
-    it('a recovered clause lights the row in Since you looked on Needs you, not the one in the hidden Done pane', async () => {
+    it('a recovered clause lights its one row, in Done today, as the job recovered today', async () => {
       // The job failed after the last look and ran fine again since.
       localStorage.setItem('nerve:attention:lastLook', String(NOW - 6 * HOUR));
       vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify({
@@ -1978,23 +1996,18 @@ describe('agent questions and evidence', () => {
         result: { entries: url === '/api/crons/c2/runs' ? [{ ts: NOW - 5 * HOUR, status: 'error', error: 'AccessDenied' }, { ts: NOW - 2 * HOUR, status: 'ok' }] : [] },
       }), { status: 200 })));
       setSources({ crons: [cron({ id: 'c2', name: 'Nightly backup', lastStatus: 'error', lastError: 'AccessDenied', lastRun: new Date(NOW - 5 * HOUR).toISOString() })] });
-      renderView({ compact: true });
+      renderView();
       await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Nightly backup')).toBeNull());
-
-      // Done today on the hidden Today pane lists the same recovery.
-      fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-      const today = screen.getByTestId('attention-today-pane');
-      fireEvent.click(within(today).getByRole('button', { name: /Done today/ }));
-      expect(today.querySelector('[data-jump="crons:c2"]')).not.toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: /^Needs you/ }));
 
       fireEvent.click(within(screen.getByTestId('attention-since-line')).getByRole('button', { name: 'Nightly backup recovered' }));
       act(() => { vi.advanceTimersByTime(20); });
 
-      const since = screen.getByRole('region', { name: 'Since you looked' });
-      const row = since.querySelector<HTMLElement>('[data-jump="crons:c2"]');
+      // Listed once on the page: Done today holds it, Since you looked does not repeat it.
+      const rows = document.querySelectorAll<HTMLElement>('[data-jump="crons:c2"]');
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(screen.getByRole('region', { name: 'Done today' })).toContainElement(row);
       expect(row).toHaveClass('attention-hit');
-      expect(today.querySelector('.attention-hit')).toBeNull();
       expect(scrolledTo()).toEqual([row]);
       expect(announcement()).toHaveTextContent('Nightly backup recovered: 1 row.');
       vi.unstubAllGlobals();
@@ -2131,9 +2144,16 @@ describe('agent questions and evidence', () => {
         chats(false, NOW);
         summariesMock.mockImplementation(reply({ [KIM_TELEGRAM.key]: { status: 'ready', text: 'Posted the notes.', lastSpeaker: 'agent', lastAt: NOW, judged: true } }));
         rerenderWith({});
-        const clear = screen.getByRole('region', { name: 'Nothing needs you' });
         const row = expectAnsweredRow();
-        expect(clear).toContainElement(row);
+        if (compact) {
+          // The phone's all-clear card asks what should happen next; the answer stays under it.
+          const clear = screen.getByTestId('attention-clear');
+          expect(clear).toHaveTextContent('Nothing needs you right now.');
+          expect(clear.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+          expect(screen.getByRole('heading', { level: 2, name: 'Answered' })).toBeInTheDocument();
+        } else {
+          expect(screen.getByRole('region', { name: 'Nothing needs you' })).toContainElement(row);
+        }
         expect(within(within(row).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
         expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
         expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');

@@ -40,11 +40,12 @@ import {
   isPlaceholderIdentityName,
   isTopLevelAgentSessionKey,
 } from '@/features/sessions/sessionKeys';
-import { useAgentHues } from '@/lib/agentColors';
+import { nameHueStyle, useAgentHues } from '@/lib/agentColors';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
+import { timeAgo } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 import { getSessionKey } from '@/types';
-import { TEXT_BUTTON, variantClass } from './actionStyles';
+import { OUTLINE_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
 import { commandInSight } from './approvalCommand';
 import { placeArrivals } from './arrivals';
 import { StartHerePlate } from './AttentionCard';
@@ -78,13 +79,14 @@ import { foldAction, foldRows, type Fold } from './folds';
 import type { ItemView } from './itemPresentation';
 import { questionNavKey } from './itemCommands';
 import { KeyHint } from './KeyHint';
+import { PhoneHead } from './PhoneHead';
 import { isParked, laterKeyOf, laterReceipt, laterRequest, postLater, type LaterChoice } from './later';
 import { LaterGroup, type LaterControl } from './LaterMenu';
 import { HandledList, ReceiptLine } from './Receipts';
 import { ShortcutsPanel } from './ShortcutsPanel';
 import { AWAY_MS, composeSinceLine, type SinceClause } from './sinceLine';
-import { buildWorkingSlots, slotNavKey } from './slots/buildWorkingSlots';
-import { SlotRack, type LiveSlotWork } from './slots/SlotRack';
+import { buildWorkingSlots, slotNavKey, type IdleAgent } from './slots/buildWorkingSlots';
+import { PhoneMotion, SlotRack, type LiveSlotWork } from './slots/SlotRack';
 import { summaryAwaited } from './summaryShimmer';
 import type { SwipeConfig } from './SwipeRow';
 import { Clocked, DotRow } from './textBits';
@@ -133,6 +135,8 @@ const HIT_MS = 1_600;
 const MAX_SUMMARY_KEYS = 50;
 const ACTIVITY_STEP_MS = 60_000;
 const BRIEF_HIDDEN_KEY = 'nerve:attention:briefHidden';
+/** A receipt among the phone's cards stands as a card of its own. */
+const PHONE_RECEIPT = 'attention-card border-b-0';
 
 const SOURCE_NAMES: Record<AttentionSource, string> = {
   tasks: 'Tasks',
@@ -152,6 +156,8 @@ interface RowOptions {
   nav?: boolean;
   later?: boolean;
   swipe?: boolean;
+  /** Phones: the row is a card among what waits or fails. */
+  card?: boolean;
 }
 
 const SECTION_SOURCES: Record<SectionId, AttentionSource[]> = {
@@ -277,11 +283,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const gateway = useGateway();
   const { connectionState } = gateway;
   const connected = connectionState === 'connected';
-  const [segment, setSegment] = useAttentionSegment();
+  const [segment] = useAttentionSegment();
   const jumpNonce = useAttentionJump();
   const desk = !compact;
-  const showToday = !desk && segment === 'today';
-  const showSlots = !desk && segment === 'slots';
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [briefHidden, setBriefHidden] = useState(() => readBriefHidden());
   const [completedFilter, setCompletedFilter] = useState<CompletedFilter>('all');
@@ -705,10 +709,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [topSessions, agentNames, hueFor]);
 
   const [selectedAskKey, setSelectedAskKey] = useState<string>('');
+  // On phones the box under the lead question answers it: an `ask_user` prompt from an agent's
+  // main session takes a typed reply (onRouteQuestion), so the box points there until the operator
+  // picks another agent.
+  const leadPromptKey = compact ? actionableQuestions[0]?.sessionKey : undefined;
   const askTarget: AskTarget | null = useMemo(() => {
     if (askTargets.length === 0) return null;
-    return askTargets.find((t) => t.sessionKey === selectedAskKey) ?? askTargets[0];
-  }, [askTargets, selectedAskKey]);
+    return (
+      askTargets.find((t) => t.sessionKey === selectedAskKey) ??
+      askTargets.find((t) => t.sessionKey === leadPromptKey) ??
+      askTargets[0]
+    );
+  }, [askTargets, selectedAskKey, leadPromptKey]);
 
   const viewOf = (item: AttentionItem, newKeys?: ReadonlySet<string>): ItemView => {
     const knownName = item.ownerId ? agentNames.get(item.ownerId) : undefined;
@@ -1045,6 +1057,20 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     announce(heldCount === 1 ? 'Showing 1 new item.' : `Showing ${heldCount} new items.`);
   };
 
+  // A free agent's last turn, for the phone's Free now card
+  const lastActiveOf = useCallback(
+    (agent: IdleAgent) => {
+      if (agent.open.type !== 'session') return 'Free';
+      const key = agent.open.key;
+      const session = sessions.find((candidate) => getSessionKey(candidate) === key);
+      const at = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0);
+      if (!at) return 'Free';
+      const age = timeAgo(at, now);
+      return age === 'now' ? 'Last active just now' : `Last active ${age} ago`;
+    },
+    [sessions, now],
+  );
+
   // Steering an agent from SlotRack selects its main room in AskBox and focuses the composer
   const steerAgent = useCallback(
     (agentId: string) => {
@@ -1060,10 +1086,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // Desk & phone navigation jumps (`g n`, `g s`, `g t`, and Command Palette `Go to Today`)
   const [todayOpen, setTodayOpen] = useState<{ section: TodaySection; n: number } | undefined>(undefined);
   const openToday = (section: TodaySection) => setTodayOpen((prev) => ({ section, n: (prev?.n ?? 0) + 1 }));
-  const jumpScope = (half: AttentionSegment): HTMLElement | null =>
-    desk
-      ? rootRef.current
-      : rootRef.current?.querySelector<HTMLElement>(`[data-testid="attention-${half}-pane"]`) ?? null;
+  // Phones show the whole board in one scroll too, so a jump scrolls there as at the desk.
+  const jumpScope = (): HTMLElement | null => rootRef.current;
 
   const jumpTo = (next: AttentionSegment) => {
     const root = rootRef.current;
@@ -1089,20 +1113,20 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     });
   };
 
-  const jumpRef = useRef({ jumpTo, desk });
+  const jumpRef = useRef({ jumpTo });
   useEffect(() => {
-    jumpRef.current = { jumpTo, desk };
+    jumpRef.current = { jumpTo };
   });
   const seenJump = useRef(jumpNonce);
   useEffect(() => {
     if (!active || seenJump.current === jumpNonce) return;
     seenJump.current = jumpNonce;
-    if (jumpRef.current.desk) jumpRef.current.jumpTo(segment);
+    jumpRef.current.jumpTo(segment);
   }, [active, jumpNonce, segment]);
 
   useBoardKeys({
     active,
-    nowShown: !showToday,
+    nowShown: true,
     rootRef,
     handlers: {
       move: (delta) => {
@@ -1148,10 +1172,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         setHelpOpen(false);
         return true;
       },
-      switchTo: (next) => {
-        if (desk) jumpTo(next);
-        else setSegment(next);
-      },
+      switchTo: (next) => jumpTo(next),
       usedKeyboard: () => setKeyboardMode(true),
     },
   });
@@ -1212,17 +1233,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     return () => document.removeEventListener('focusin', onFocusIn);
   }, []);
 
-  const scrollBySegment = useRef<Record<AttentionSegment, number>>({ now: 0, slots: 0, today: 0 });
-  const [todayMounted, setTodayMounted] = useState(showToday);
-  if (showToday && !todayMounted) setTodayMounted(true);
-  const segmentRef = useRef(segment);
-  useLayoutEffect(() => {
-    if (segmentRef.current === segment) return;
-    segmentRef.current = segment;
-    const root = rootRef.current;
-    if (root) root.scrollTop = scrollBySegment.current[segment];
-  }, [segment]);
-
   const receiptFor = (entry: PendingAction, className?: string) => (
     <ReceiptLine
       key={`receipt:${entry.key}`}
@@ -1240,7 +1250,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     options: RowOptions = {},
   ) => {
     const entry = options.nav ? pendingOf(item) : undefined;
-    if (entry) return receiptFor(entry);
+    if (entry) return receiptFor(entry, options.card ? PHONE_RECEIPT : undefined);
     return (
       <AttentionRow
         key={item.key}
@@ -1262,6 +1272,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         nav={options.nav}
         later={options.later && !board.answered.has(item.key) ? laterFor(item) : undefined}
         swipe={options.swipe && !board.answered.has(item.key) ? swipeFor(item) : undefined}
+        card={options.card}
       />
     );
   };
@@ -1271,7 +1282,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     order: StableOrder | { newKeys: ReadonlySet<string> } | undefined,
     options: RowOptions = {},
   ) => (
-    <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+    <div className={options.card ? 'flex flex-col gap-2' : compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
       {items.map((item) => renderRow(item, order, options))}
     </div>
   );
@@ -1283,17 +1294,19 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const renderDecideRows = (items: AttentionItem[], order: { newKeys: ReadonlySet<string> }) => {
     const rowOptions: RowOptions = { nav: true, later: true, swipe: true };
+    // Phones: each waiting row is a card; a fold is one card with its items as rows inside it.
+    const cardOptions: RowOptions = { ...rowOptions, card: compact };
     const canFold = (item: AttentionItem) => {
       const entry = pendingOf(item);
       return !entry || Boolean(entry.batch);
     };
     return (
-      <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+      <div className={compact ? 'flex flex-col gap-2' : 'flex flex-col gap-0.5'}>
         {foldRows(items, canFold).map((row) => {
-          if (row.type === 'item') return renderRow(row.item, order, rowOptions);
+          if (row.type === 'item') return renderRow(row.item, order, cardOptions);
           const { fold } = row;
           const batch = deferred.pendingOf(fold.key);
-          if (batch) return receiptFor(batch);
+          if (batch) return receiptFor(batch, compact ? PHONE_RECEIPT : undefined);
           const who = agentName(fold.agentId);
           const action = foldAction(fold);
           const able =
@@ -1306,6 +1319,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               who={who}
               hue={hueFor(fold.agentId)}
               compact={compact}
+              card={compact}
               open={expanded.has(fold.key)}
               inSight={fold.items.every((item) => commandInSight(item) || expanded.has(item.key))}
               onToggle={() => toggleKey(fold.key)}
@@ -1333,6 +1347,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const failingLive = actionable(failing);
   const decideLive = actionable(decide).filter((item) => !board.answered.has(item.key));
   const needsYouCount = actionableQuestions.length + failingLive.length + decideLive.length;
+  // Phones: with more than one thing waiting, the lead folds what it rests on behind Details.
+  const crowded = needsYouCount > 1;
 
   const pill = heldCount > 0 ? (
     <button
@@ -1353,14 +1369,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const questionEntries = activeQuestions.map((prompt, index) => {
     const key = questionNavKey(prompt.id);
     const pending = deferred.pendingOf(key);
-    if (pending) return receiptFor(pending);
+    if (pending) return receiptFor(pending, compact ? PHONE_RECEIPT : undefined);
     const ownerId =
       prompt.agentId ?? (prompt.sessionKey ? getSessionAgentId(prompt.sessionKey) ?? undefined : undefined);
     const who = ownerId ? agentName(ownerId) : 'Agent';
     const isFirstQuestion =
       actionableQuestions[0]?.id === prompt.id && index === activeQuestions.indexOf(actionableQuestions[0]);
     return (
-      <div key={key} className={compact ? 'px-3' : undefined}>
+      <div key={key}>
         <AttentionQuestionCard
           prompt={prompt}
           questionsApi={questions!}
@@ -1377,6 +1393,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           }
           later={laterForQuestion(prompt, ownerId)}
           onOpen={onOpen}
+          folded={compact && crowded}
         />
       </div>
     );
@@ -1629,10 +1646,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       : null;
 
   const jumpToClause = (clause: SinceClause) => {
-    const toToday =
-      !desk && clause.lane === 'done' && clause.ids.length > 0 && clause.ids.every((id) => id.startsWith('tasks:'));
     const find = () => {
-      const scope = jumpScope(toToday ? 'today' : 'now');
+      const scope = jumpScope();
       if (!scope) return;
       const hits = [...scope.querySelectorAll<HTMLElement>('[data-jump]')].filter((el) =>
         (el.dataset.jump ?? '').split(' ').some((id) => clause.ids.includes(id)),
@@ -1654,7 +1669,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     }
     setSinceOpen(true);
     openToday('done');
-    if (toToday) setSegment('today');
     requestAnimationFrame(find);
   };
 
@@ -1688,47 +1702,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         Done
       </button>
     </p>
-  );
-
-  const todayHeadlineEl = (
-    <h1 className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground">
-      {dayHeading(now)}
-    </h1>
-  );
-
-  const slotsHeadlineEl = (
-    <h1 className="m-0 min-w-0 flex-1 text-[1.2rem] font-semibold leading-tight text-foreground">
-      {slotsBoard.slotCount > 0 ? (
-        <DotRow
-          items={[
-            {
-              key: 'slots',
-              node: (
-                <span>
-                  <span className="font-mono tabular text-live-text">{slotsBoard.slotCount}</span>
-                  {` ${slotsBoard.slotCount === 1 ? 'working slot' : 'working slots'}`}
-                </span>
-              ),
-            },
-            ...(slotsBoard.agentCount > 0
-              ? [
-                  {
-                    key: 'agents',
-                    node: (
-                      <span className="font-normal text-muted-foreground">
-                        <span className="font-mono tabular">{slotsBoard.agentCount}</span>
-                        {` ${slotsBoard.agentCount === 1 ? 'agent' : 'agents'}`}
-                      </span>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      ) : (
-        'Working slots'
-      )}
-    </h1>
   );
 
   const headlineEl = (
@@ -1831,6 +1804,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           compact={compact}
           onOpen={onOpen}
           warm={warm}
+          // On phones the box says when what is typed goes into that agent's waiting question.
+          replying={compact && Boolean(askTarget && promptSessionKeys.has(askTarget.sessionKey))}
         />
       </div>
     </div>
@@ -1944,15 +1919,266 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     );
   };
 
+  // Phones: the whole board in one scroll, organized by the work. The date and the counts; the
+  // lead decision on the warm plate (or, with nothing to decide, the card where new work starts);
+  // what else waits or fails as one card each with one button; work in motion per agent; who is
+  // free; what landed today. The box at the bottom answers the lead, or asks any agent.
+  const renderPhoneBoard = (today: TodayParts) => {
+    const leadIndex = actionableQuestions.length > 0 ? activeQuestions.indexOf(actionableQuestions[0]) : -1;
+    const leadEl =
+      leadIndex >= 0 ? (
+        questionEntries[leadIndex]
+      ) : plate ? (
+        <StartHerePlate
+          key={plate.key}
+          item={plate}
+          view={viewOf(plate, decideNew)}
+          compact
+          onOpen={onOpen}
+          actions={actions}
+          replies={replies}
+          summary={summaryOf(plate)}
+          summaryAwaited={summaryAwaitedOf(plate)}
+          later={laterFor(plate)}
+          folded={crowded}
+        />
+      ) : null;
+    const otherQuestions = questionEntries.filter((_, index) => index !== leadIndex);
+    const hasOthers = otherQuestions.length > 0 || failing.length > 0 || plateReceipts.length > 0 || rowItems.length > 0;
+    const othersCount = Math.max(0, needsYouCount - (leadEl ? 1 : 0));
+    const othersTitle = leadEl
+      ? 'Also waiting'
+      : failingLive.length > 0
+        ? 'Failing'
+        : rowItems.every((item) => board.answered.has(item.key)) && otherQuestions.length === 0
+          ? 'Answered'
+          : 'Waiting';
+    const decisionsLive = actionableQuestions.length + decideLive.length;
+    const clear = !leadEl && decisionsLive === 0 && !waiting && connected && sourcesAllLive(boardSources);
+    const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
+    const free = slotsBoard.idle;
+
+    const names = (agents: ReadonlyArray<{ agentId: string; name: string }>) =>
+      agents.flatMap((agent, index) => [
+        ...(index === 0 ? [] : [index === agents.length - 1 ? ' and ' : ', ']),
+        <span
+          key={agent.agentId}
+          className="font-display font-semibold name-hued"
+          style={nameHueStyle(hueFor(agent.agentId))}
+        >
+          {agent.name}
+        </span>,
+      ]);
+    const fleetSentence = (working.length > 0 || free.length > 0) && (
+      <p className="attention-serif m-0 text-[1.133rem] leading-[1.4] text-foreground [text-wrap:pretty]">
+        {working.length > 0 && (
+          <>
+            {names(working)}
+            {working.length > 1 ? ' are ' : ' is '}
+            <span className="text-live-text">working</span>
+            {'. '}
+          </>
+        )}
+        {free.length > 0 && (
+          <>
+            {names(free)}
+            {free.length > 1 ? ' are free.' : ' is free.'}
+          </>
+        )}
+      </p>
+    );
+
+    const clearCard = clear && (
+      <section
+        aria-labelledby="attention-clear-title"
+        data-testid="attention-clear"
+        className="attention-card mx-4 flex min-w-0 flex-col gap-2.5 px-3.5 pb-3.5 pt-4"
+      >
+        <h2
+          id="attention-clear-title"
+          className="attention-serif m-0 text-[1.867rem] font-medium leading-[1.1] text-foreground [text-wrap:balance]"
+        >
+          {failingLive.length > 0 ? 'No questions waiting.' : 'Nothing needs you right now.'}
+        </h2>
+        {fleetSentence}
+        <p className="m-0 text-[0.8rem] text-muted-foreground">
+          <Clocked text={`Checked tasks, proposals, crons and chats at ${checkedClock}.`} />
+        </p>
+        <p className="attention-serif m-0 mt-2 text-[1.067rem] italic text-foreground">What should happen next?</p>
+        <AskBox
+          config={replies}
+          target={askTarget}
+          targets={askTargets}
+          onSelectTarget={setSelectedAskKey}
+          onRouteQuestion={questions ? (key, text) => questions.routeComposerMessage(key, text) : undefined}
+          loading={sessionsLoading && connected}
+          compact
+          onOpen={onOpen}
+          warm
+        />
+        {free.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {free.map((agent) => (
+              <button
+                key={agent.agentId}
+                type="button"
+                onClick={() => steerAgent(agent.agentId)}
+                className={cn(OUTLINE_BUTTON, 'min-h-[44px] gap-1 font-normal')}
+              >
+                {'Give '}
+                <span className="font-display font-semibold name-hued" style={nameHueStyle(hueFor(agent.agentId))}>
+                  {agent.name}
+                </span>
+                {' work'}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+
+    const markAllSeen = failingLive.length > 1 && (
+      <button
+        type="button"
+        onClick={() => {
+          setSinceDone(true);
+          markSeen(failingLive);
+        }}
+        className={cn(variantClass('text', true), 'text-[0.867rem]')}
+      >
+        Mark all seen
+      </button>
+    );
+
+    const phoneParts = [
+      ...(counts.failing > 0 ? [{ key: 'failing', n: counts.failing, word: 'failing', tone: 'text-destructive' }] : []),
+      ...(counts.waiting > 0
+        ? [{ key: 'waiting', n: counts.waiting, word: counts.waiting === 1 ? 'needs you' : 'need you', tone: 'text-operator-text' }]
+        : []),
+      ...(slotsBoard.slotCount > 0 ? [{ key: 'motion', n: slotsBoard.slotCount, word: 'in motion', tone: 'text-live-text' }] : []),
+      ...((today.doneCount ?? 0) > 0 ? [{ key: 'landed', n: today.doneCount ?? 0, word: 'landed', tone: 'text-foreground' }] : []),
+    ];
+    const phoneText = phoneParts.length > 0 ? phoneParts.map((part) => `${part.n} ${part.word}`).join(' · ') : headlineText;
+
+    return (
+      <div data-testid="attention-phone" className="mx-auto flex w-full max-w-[40rem] flex-1 flex-col">
+        <header className="flex flex-col gap-1 px-4 pb-1 pt-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="attention-serif m-0 min-w-0 flex-1 truncate text-[1.267rem] font-medium leading-tight text-foreground">
+              {dayHeading(now)}
+            </p>
+            {pill}
+            <button type="button" onClick={onRefresh} className={cn(variantClass('text', true), 'shrink-0 text-[0.867rem]')}>
+              Refresh
+            </button>
+          </div>
+          <h1
+            id="attention-headline"
+            data-testid="attention-headline"
+            tabIndex={-1}
+            aria-label={phoneText}
+            className="m-0 -mt-1.5 min-w-0 text-[0.867rem] font-normal leading-normal text-muted-foreground outline-none"
+          >
+            {phoneParts.length > 0 ? (
+              <DotRow
+                items={phoneParts.map((part) => ({
+                  key: part.key,
+                  node: (
+                    <span>
+                      <span className={cn('font-mono font-medium tabular', part.tone)}>{part.n}</span>
+                      {` ${part.word}`}
+                    </span>
+                  ),
+                }))}
+              />
+            ) : (
+              headlineText
+            )}
+          </h1>
+          <SourceLine sources={boardSources} cronRuns={cronRuns.status} compact={compact} onOpen={onOpen} />
+          {disconnectedSince !== null && (
+            <p className="cockpit-note m-0" role="status">
+              <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
+            </p>
+          )}
+          {/* No Since line here: the cards below carry what is new, so the lead is the first thing. */}
+        </header>
+
+        <div className="flex flex-1 flex-col gap-6 pb-5 pt-3">
+          <Section
+            id="attention-needs-you"
+            title="Needs you"
+            count={needsYouCount}
+            countTitle={RANKED}
+            compact={compact}
+            hideHeader
+          >
+            {notes('needs-you')}
+            <div data-nav-group="work" className="flex min-w-0 flex-col gap-5">
+              {leadEl && <div className="px-4">{leadEl}</div>}
+              {clearCard}
+              {hasOthers && (
+                <div className="flex min-w-0 flex-col gap-2">
+                  <PhoneHead
+                    id="attention-waiting-title"
+                    title={othersTitle}
+                    count={othersCount > 0 ? othersCount : undefined}
+                    aside={markAllSeen}
+                  />
+                  <div className="flex min-w-0 flex-col gap-2 px-4">
+                    {otherQuestions}
+                    {failing.length > 0 &&
+                      renderRows(failing, blocked, {
+                        seen: true,
+                        placement: 'detail',
+                        nav: true,
+                        later: true,
+                        swipe: true,
+                        card: true,
+                      })}
+                    {plateReceipts.map((item) => receiptFor(pendingOf(item)!, PHONE_RECEIPT))}
+                    {rowItems.length > 0 && renderDecideRows(rowItems, { newKeys: decideNew })}
+                  </div>
+                </div>
+              )}
+            </div>
+            {!leadEl && !clear && !hasOthers && (
+              <EmptyLine compact={compact} hidden={hasNotes(boardSources, 'needs-you')}>
+                Nothing waits on you.
+              </EmptyLine>
+            )}
+            <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
+          </Section>
+
+          <PhoneMotion
+            slotsBoard={slotsBoard}
+            now={now}
+            sessionsLoading={sessionsLoading}
+            hasAgentError={hasNotes(boardSources, 'agents')}
+            hueFor={hueFor}
+            liveOf={liveOf}
+            actions={actions}
+            onOpen={onOpen}
+            showFree={!clear}
+            lastActiveOf={lastActiveOf}
+            onGiveWork={steerAgent}
+          />
+
+          {handledList}
+          {renderCompletedTrail(today)}
+          {laterGroup}
+        </div>
+        {!clear && askDock(false)}
+      </div>
+    );
+  };
+
   return (
     <div className="nerve-room-plate isolate flex h-full min-h-0 flex-col">
       <div
         ref={rootRef}
         className="nerve-room attention-board min-h-0 flex-1 overflow-y-auto overscroll-contain"
         data-compact={compact}
-        onScroll={(event) => {
-          if (!desk) scrollBySegment.current[segment] = event.currentTarget.scrollTop;
-        }}
         onPointerDown={() => {
           lastNav.current = null;
           if (keyboardMode) setKeyboardMode(false);
@@ -1963,57 +2189,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             {desk ? (
               <TodayView {...todayProps} active={active} render={renderDeskSwitchboard} />
             ) : (
-              <>
-                <header className="flex flex-col gap-2 border-b border-border/70 px-4 pb-3 pt-3">
-                  <div className="flex min-w-0 items-center gap-x-2">
-                    <SegmentTabs
-                      segment={segment}
-                      needsYouCount={needsYouCount}
-                      slotsCount={slotsBoard.slotCount}
-                      onChange={setSegment}
-                    />
-                    <span className="flex-1" />
-                    {refreshButton}
-                  </div>
-                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                    {showToday ? todayHeadlineEl : showSlots ? slotsHeadlineEl : headlineEl}
-                    {segment === 'now' && needsYouHeaderAside}
-                  </div>
-                  <SourceLine sources={boardSources} cronRuns={cronRuns.status} compact={compact} onOpen={onOpen} />
-                  {disconnectedSince !== null && (
-                    <p className="cockpit-note m-0" role="status">
-                      <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
-                    </p>
-                  )}
-                  {!showToday && !showSlots && sinceEl}
-                </header>
-
-                <div className="flex flex-1 flex-col pt-4">
-                  <div
-                    data-testid="attention-now-pane"
-                    className={cn('flex flex-1 flex-col gap-5 pb-4', segment !== 'now' && 'hidden')}
-                  >
-                    {needsYouSection}
-                    {sinceSection()}
-                    {handledList}
-                  </div>
-                  <div
-                    data-testid="attention-slots-pane"
-                    className={cn('flex flex-1 flex-col gap-5 pb-4', segment !== 'slots' && 'hidden')}
-                  >
-                    {slotsRackEl}
-                  </div>
-                  {todayMounted && (
-                    <div
-                      data-testid="attention-today-pane"
-                      className={cn('flex flex-1 flex-col gap-5 pb-4', segment !== 'today' && 'hidden')}
-                    >
-                      <TodayView {...todayProps} active={active && showToday} onShowNow={() => setSegment('now')} />
-                    </div>
-                  )}
-                  {askDock(needsYouClear)}
-                </div>
-              </>
+              <TodayView {...todayProps} active={active} summarize={false} render={renderPhoneBoard} />
             )}
             <div role="status" aria-live="polite" aria-atomic="true" data-testid="attention-announcer" className="sr-only">
               {announcement}
@@ -2021,43 +2197,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           </div>
         </TriageProvider>
       </div>
-    </div>
-  );
-}
-
-function SegmentTabs({
-  segment,
-  needsYouCount,
-  slotsCount,
-  onChange,
-}: {
-  segment: AttentionSegment;
-  needsYouCount: number;
-  slotsCount: number;
-  onChange: (segment: AttentionSegment) => void;
-}) {
-  const option = (value: AttentionSegment, label: string, count?: number) => (
-    <button
-      type="button"
-      aria-pressed={segment === value}
-      data-active={segment === value}
-      onClick={() => onChange(value)}
-      className="shell-chip min-h-[2.933rem]! gap-1.5 px-2.5!"
-    >
-      <span>{label}</span>
-      {count !== undefined && (
-        <>
-          {' '}
-          <span className="font-mono text-[0.8rem] tabular text-muted-foreground">{count}</span>
-        </>
-      )}
-    </button>
-  );
-  return (
-    <div role="group" aria-label="Attention view" className="seg-track shrink-0">
-      {option('now', 'Needs you', needsYouCount)}
-      {option('slots', 'Slots', slotsCount)}
-      {option('today', 'Today')}
     </div>
   );
 }

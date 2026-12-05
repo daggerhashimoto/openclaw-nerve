@@ -125,6 +125,7 @@ export function AskBox({
   compact,
   onOpen,
   warm = false,
+  replying = false,
 }: {
   config: ReplyConfig;
   target: AskTarget | null;
@@ -141,6 +142,8 @@ export function AskBox({
    * warm control again (The One Warm Control Rule).
    */
   warm?: boolean;
+  /** The target has a question waiting, so what is typed goes into its answer (onRouteQuestion). */
+  replying?: boolean;
 }) {
   const sessionKey = target?.sessionKey;
   const busy = useReplyBusy(config.store, sessionKey);
@@ -158,7 +161,8 @@ export function AskBox({
   const showPicker = Boolean(targets && targets.length > 1 && onSelectTarget && target);
 
   const name = target?.name;
-  const placeholder = name ? `Ask ${name}...` : 'Ask the agent...';
+  const label = name ? `${replying ? 'Reply to' : 'Ask'} ${name}` : 'Ask the agent';
+  const placeholder = `${label}...`;
   // The placeholder already names who is asked; the line speaks only when something is off.
   let status: string | null = null;
   if (!target) status = loading ? 'Loading agents' : 'No agent to ask yet';
@@ -226,7 +230,7 @@ export function AskBox({
             rows={1}
             value={draft}
             placeholder={placeholder}
-            aria-label={placeholder.slice(0, -3)}
+            aria-label={label}
             data-ask-input=""
             maxLength={20000}
             onChange={(event) => setDraft(event.target.value)}

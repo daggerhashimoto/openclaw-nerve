@@ -939,25 +939,31 @@ describe('since you looked, as one line', () => {
 });
 
 describe('the phone first screen', () => {
-  it('leads with the heading, Needs you, and Since you looked, while Working slots sits on its own Slots tab', async () => {
+  it('leads with the counts, then the decision, what else waits, In motion and Free now, in one scroll', async () => {
     setSessions([FORGE, KIM], { 'agent:forge:main': true });
     setSources({ tasks: [task(), failedTask()] });
     await renderView({ compact: true });
-    const nowPane = screen.getByTestId('attention-now-pane');
-    const sections = within(nowPane).getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
-    expect(sections).toEqual(['Needs you', 'Since you looked']);
+    const page = screen.getByTestId('attention-phone');
+    expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
+    const sections = [...page.querySelectorAll('h2')].map((node) => node.textContent?.replace(/\d+$/, ''));
+    expect(sections).toEqual(['Needs you', 'Also waiting', 'In motion', 'Free now']);
     // The heading wraps between counts, never inside one.
     const counts = [...heading().querySelectorAll('.whitespace-nowrap')].map((node) => node.textContent?.replace(/^·/, ''));
-    expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working slot']);
+    expect(counts).toEqual(['1 failing', '1 needs you', '1 in motion']);
     for (const node of heading().querySelectorAll('.whitespace-nowrap')) {
       expect(node.firstElementChild).toHaveAttribute('aria-hidden', 'true');
     }
 
-    fireEvent.click(screen.getByRole('button', { name: /^Slots\b/ }));
-    const slotsPane = screen.getByTestId('attention-slots-pane');
-    expect(slotsPane).not.toHaveClass('hidden');
-    expect(within(slotsPane).getAllByTestId('working-slot')).toHaveLength(1);
-    expect(within(slotsPane).getByTestId('slot-idle-roster')).toHaveTextContent('Kim');
+    // The decision leads on the warm plate; the failure waits under it as a card with one button.
+    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
+    expect(itemOf('Rebuild the index').className).toContain('attention-card');
+    // In motion holds Forge's slot; Free now names who could take work.
+    const motion = screen.getByTestId('attention-slots');
+    expect(within(motion).getAllByTestId('working-slot')).toHaveLength(1);
+    const free = screen.getByTestId('slot-idle-roster');
+    expect(motion.compareDocumentPosition(free) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(free).toHaveTextContent('Kim');
+    expect(within(free).getByRole('button', { name: 'Give Kim work' })).toBeInTheDocument();
   });
 });
 

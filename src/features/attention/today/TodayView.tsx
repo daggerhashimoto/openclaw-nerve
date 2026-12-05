@@ -152,6 +152,8 @@ export interface TodayViewProps {
   openSignal?: { section: TodaySection; n: number };
   /** The desk board lays the parts out itself. */
   render?: (parts: TodayParts) => ReactNode;
+  /** Asks for the day's paragraph; off where nothing shows it (the phone board). */
+  summarize?: boolean;
 }
 
 function joinWords(words: string[]): string {
@@ -212,6 +214,7 @@ export function TodayView({
   sourceNotes = true,
   openSignal,
   render,
+  summarize = true,
 }: TodayViewProps) {
   const daySources = useMemo<Record<DaySource, SourceStatus>>(() => ({
     tasks: sources.tasks,
@@ -283,7 +286,7 @@ export function TodayView({
   }, [day.chats, board.failingNow, seenFailingKeys]);
   const facts = allAnswered ? dayFacts({ ...day, failing: unseenFailing, chats: factChats }, missing, board.lanes.waiting, agentNames) : null;
   const summary = useDaySummary({
-    active,
+    active: active && summarize,
     facts,
     signal: `${refreshSignal}|${Math.floor(now / SUMMARY_REASK_MS)}`,
   });
@@ -521,7 +524,8 @@ export function TodayView({
   const doneSection = (
     <DaySection
       id="today-done"
-      title={`Done ${word.lower}`}
+      // On the phone's one scroll this is what landed, as its counts line says.
+      title={`${compact ? 'Landed' : 'Done'} ${word.lower}`}
       count={doneCount}
       open={sections.open.done}
       onToggle={() => sections.toggle('done')}
@@ -705,24 +709,39 @@ function DaySection({
   return (
     <section id={id} aria-labelledby={`${id}-title`} className="flex min-w-0 scroll-mt-4 flex-col gap-3">
       <div className="flex items-center gap-3 border-b border-border">
-        <h2 className="m-0 min-w-0 flex-1 text-[0.867rem] font-semibold text-foreground">
+        {/* On phones the head reads as the board's other section heads: a quiet label, its count. */}
+        <h2 className={cn('m-0 min-w-0 flex-1 text-[0.867rem] font-semibold', compact ? 'text-muted-foreground' : 'text-foreground')}>
           <button
             type="button"
             aria-expanded={open}
             aria-controls={`${id}-body`}
             onClick={onToggle}
             className={cn(
-              'flex w-full cursor-pointer items-center gap-x-2 text-left hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-              compact ? 'min-h-[2.933rem] px-4' : 'min-h-7',
+              'flex w-full cursor-pointer items-center text-left hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+              compact ? 'min-h-[2.933rem] gap-x-1.5 px-4' : 'min-h-7 gap-x-2',
             )}
           >
-            <ChevronRight
-              size={14}
-              aria-hidden="true"
-              className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
-            />
+            {!compact && (
+              <ChevronRight
+                size={14}
+                aria-hidden="true"
+                className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+              />
+            )}
             <span id={`${id}-title`}>{title}</span>
-            <span data-testid={`${id}-count`} className="font-mono text-[0.8rem] font-normal tabular text-muted-foreground">{count}</span>
+            <span
+              data-testid={`${id}-count`}
+              className={cn('font-mono tabular', compact ? 'font-medium text-foreground' : 'text-[0.8rem] font-normal text-muted-foreground')}
+            >
+              {count}
+            </span>
+            {compact && (
+              <ChevronRight
+                size={14}
+                aria-hidden="true"
+                className={cn('ml-auto shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+              />
+            )}
           </button>
         </h2>
         {trailing && <span className={cn('shrink-0', compact && 'pr-4')}>{trailing}</span>}

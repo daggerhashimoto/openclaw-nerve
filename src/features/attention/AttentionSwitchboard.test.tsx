@@ -252,6 +252,33 @@ describe('Attention Switchboard features', () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it('on a phone the box at the foot replies to the lead question: what is typed goes into its answer', () => {
+    const route = vi.fn<(key: string, text: string) => boolean>(() => true);
+    const prompt = makePrompt();
+    questionsMock.mockReturnValue({
+      state: { ...EMPTY_QUESTIONS_STATE, prompts: { [prompt.id]: prompt } },
+      toggleOption: vi.fn(),
+      setFreeText: vi.fn(),
+      setStep: vi.fn(),
+      submit: vi.fn(async () => {}),
+      skip: vi.fn(async () => {}),
+      routeComposerMessage: route,
+      dismissNotice: vi.fn(),
+      refresh: vi.fn(async () => {}),
+    });
+    renderSwitchboard(true);
+
+    const box = screen.getByRole('textbox', { name: 'Reply to Linus' });
+    expect(box).toHaveAttribute('placeholder', 'Reply to Linus...');
+    fireEvent.change(box, { target: { value: 'Ship the Switchboard.' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(route).toHaveBeenCalledWith('agent:linus:main', 'Ship the Switchboard.');
+
+    // With another agent picked, the box asks that agent as before.
+    fireEvent.change(screen.getByTestId('attention-ask-target'), { target: { value: 'agent:forge:main' } });
+    expect(screen.getByRole('textbox', { name: 'Ask Forge' })).toBeInTheDocument();
+  });
+
   it('collapses and restores the Day Brief paragraph with Hide/Show day brief', () => {
     daySummaryMock.mockReturnValue({
       text: 'Forge finished two migrations while Linus is auditing shard 4.',

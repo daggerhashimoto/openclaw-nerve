@@ -143,26 +143,33 @@ describe('gateway detection and repair', () => {
     expect(updated.gateway.controlUi.allowedOrigins).not.toContain(`  http://${EXAMPLE_TS_IPV4}:3080  `);
   });
 
-  it('detects missing sessions_spawn in gateway.tools.allow and patches it for kanban execution', async () => {
+  it('no longer asks for sessions_spawn in gateway.tools.allow, which Nerve does not call and OpenClaw flags', async () => {
     const { mod } = await importGatewayDetect();
 
     const changes = mod.detectNeededConfigChanges({
       gatewayToken: 'test-token',
     });
-    const toolsAllowChange = changes.find((change) => change.id === 'tools-allow');
 
-    expect(toolsAllowChange).toBeDefined();
-    expect(toolsAllowChange?.description).toContain('sessions_spawn');
+    expect(changes.map(change => change.id)).not.toContain('tools-allow');
+    expect(changes.some(change => change.description.includes('sessions_spawn'))).toBe(false);
+  });
 
-    const result = toolsAllowChange!.apply();
-    expect(result.ok).toBe(true);
+  it('leaves a sessions_spawn entry an earlier setup added where it is', async () => {
+    const configPath = path.join(tempHome, '.openclaw', 'openclaw.json');
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    config.gateway.tools.allow = ['cron', 'gateway', 'sessions_spawn'];
+    writeFileSync(configPath, JSON.stringify(config, null, 2));
 
-    const updated = JSON.parse(readFileSync(path.join(tempHome, '.openclaw', 'openclaw.json'), 'utf8'));
-    expect(updated.gateway.tools.allow).toEqual(expect.arrayContaining([
-      'cron',
-      'gateway',
-      'sessions_spawn',
-    ]));
+    const { mod } = await importGatewayDetect();
+    for (const change of mod.detectNeededConfigChanges({
+      gatewayToken: 'test-token',
+      allowedOrigins: [`http://${EXAMPLE_TS_IPV4}:3080`],
+    })) {
+      change.apply();
+    }
+
+    const updated = JSON.parse(readFileSync(configPath, 'utf8'));
+    expect(updated.gateway.tools.allow).toEqual(['cron', 'gateway', 'sessions_spawn']);
   });
 
   it('uses OPENCLAW_CONFIG_PATH when detecting gateway config', async () => {
@@ -186,28 +193,28 @@ describe('gateway detection and repair', () => {
     });
   });
 
-  it('uses OPENCLAW_CONFIG_PATH when patching gateway tool allowlist', async () => {
+  it('uses OPENCLAW_CONFIG_PATH when patching gateway allowed origins', async () => {
     const customConfigPath = path.join(tempHome, 'custom', 'openclaw-alt.json');
     mkdirSync(path.dirname(customConfigPath), { recursive: true });
     writeFileSync(customConfigPath, JSON.stringify({
       gateway: {
         auth: { token: 'custom-token' },
-        tools: { allow: [] },
+        controlUi: { allowedOrigins: [] },
       },
     }, null, 2));
     process.env.OPENCLAW_CONFIG_PATH = customConfigPath;
 
     const { mod } = await importGatewayDetect();
-    const result = mod.patchGatewayToolsAllow();
+    const result = mod.patchGatewayAllowedOrigins(`http://${EXAMPLE_TS_IPV4}:3080`);
 
     expect(result.ok).toBe(true);
     expect(result.configPath).toBe(customConfigPath);
 
     const updatedCustom = JSON.parse(readFileSync(customConfigPath, 'utf8'));
-    expect(updatedCustom.gateway.tools.allow).toEqual(['sessions_spawn']);
+    expect(updatedCustom.gateway.controlUi.allowedOrigins).toEqual([`http://${EXAMPLE_TS_IPV4}:3080`]);
 
     const unchangedDefault = JSON.parse(readFileSync(path.join(tempHome, '.openclaw', 'openclaw.json'), 'utf8'));
-    expect(unchangedDefault.gateway.tools.allow).toEqual(['cron', 'gateway']);
+    expect(unchangedDefault.gateway.controlUi.allowedOrigins).not.toContain(`http://${EXAMPLE_TS_IPV4}:3080`);
   });
 
   it('writes device repair under the OPENCLAW_HOME derived from OPENCLAW_CONFIG_PATH', async () => {

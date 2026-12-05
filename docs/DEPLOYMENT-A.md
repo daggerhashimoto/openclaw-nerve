@@ -41,7 +41,7 @@ Recommended choices:
 - Access mode: **This machine only (localhost)**
 - Password: not needed when only localhost can reach Nerve
 
-The gateway is on this machine, so setup also brings its OpenClaw config in line with Nerve, asking first in interactive mode. It fixes device scopes, pairs Nerve's device, adds `sessions_spawn` to `gateway.tools.allow`, and restarts the gateway when something changed.
+The gateway is on this machine, so setup also brings its OpenClaw config in line with Nerve, asking first in interactive mode. It fixes device scopes, pairs Nerve's device, and restarts the gateway when something changed.
 
 ### 3. Start or restart Nerve
 
@@ -73,7 +73,7 @@ Open `http://localhost:3080` in your browser. Nerve connects without asking for 
 ## Notes
 
 - Kanban tasks launch over gateway RPC, as a child session under an agent root: the assignee's root for a task assigned to a worker agent (not `main`), the main agent's root `agent:main:main` for an unassigned task. The child has that agent's tools, shell included.
-- Crons, including the Crons tab's Run button, go over gateway RPC. Setup still adds `sessions_spawn` to `gateway.tools.allow`, which Kanban and Crons no longer use.
+- Crons, including the Crons tab's Run button, go over gateway RPC, so `gateway.tools.allow` needs no entry for Nerve.
 
 ## Common issues
 

@@ -122,7 +122,7 @@ Merge it into the existing `~/.openclaw/openclaw.json` and restart the gateway w
 GATEWAY_URL=http://127.0.0.1:18789
 ```
 
-**Split hosts.** On the gateway host, follow [deployment B, step 4](DEPLOYMENT-B.md#4-configure-the-gateway-host), but add the origin browsers use to reach Nerve (`https://nerve.example.com`) to the origins list. The IP and loopback origins that setup prints can stay; they matter only if you also reach Nerve that way. With `NERVE_PUBLIC_ORIGIN` set to the public origin (step 3), both the browser's connection and Nerve's server-side connection present it. The tool allowlist and the gateway restart are the same as in deployment B.
+**Split hosts.** On the gateway host, follow [deployment B, step 4](DEPLOYMENT-B.md#4-configure-the-gateway-host), but add the origin browsers use to reach Nerve (`https://nerve.example.com`) to the origins list. The IP and loopback origins that setup prints can stay; they matter only if you also reach Nerve that way. With `NERVE_PUBLIC_ORIGIN` set to the public origin (step 3), both the browser's connection and Nerve's server-side connection present it. The gateway restart is the same as in deployment B.
 
 Nerve's own side, `GATEWAY_URL` and `WS_ALLOWED_HOSTS`, comes from step 2.
 

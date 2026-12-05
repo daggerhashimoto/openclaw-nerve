@@ -50,12 +50,11 @@ Nerve depends on an OpenClaw gateway. You must:
 
 For the default local path, you may apply the minimal OpenClaw changes that `npm run setup` makes itself:
 - fixing local device scopes and pre-pairing Nerve's device in `~/.openclaw/devices/paired.json`
-- adding `sessions_spawn` to `gateway.tools.allow`
 - restarting the local gateway so those take effect
 
 Setup adds origins to `gateway.controlUi.allowedOrigins` only for non-localhost access modes, and those need consent anyway.
 
-Setup never edits a gateway on another machine. It prints the changes to make there (origins, tool allowlist, restart, device approval). Relay them to the user instead of applying them yourself. Setup also treats a loopback `GATEWAY_URL` as remote when the machine has no OpenClaw (an SSH tunnel or container port); `NERVE_GATEWAY_LOCATION=remote|local` overrides its guess.
+Setup never edits a gateway on another machine. It prints the changes to make there (origins, restart, device approval). Relay them to the user instead of applying them yourself. Setup also treats a loopback `GATEWAY_URL` as remote when the machine has no OpenClaw (an SSH tunnel or container port); `NERVE_GATEWAY_LOCATION=remote|local` overrides its guess.
 
 Ask first before any OpenClaw change that is remote, public, security-sensitive, destructive, or changes network exposure.
 

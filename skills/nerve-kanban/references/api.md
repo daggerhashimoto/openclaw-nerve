@@ -370,7 +370,7 @@ Start an agent run. Moves the task from `todo` or `backlog` to `in-progress` and
 
 **Response:** `200` with the updated `KanbanTask` (`status: "in-progress"`, `run.status: "running"`, `result` and `resultAt` cleared). `run.childSessionKey` and `run.runId` are attached later.
 
-**Completion:** the server checks 3 seconds after launch, then every 5 seconds, up to 720 checks (about 60 minutes). Success moves the task to `review` with the agent's last message as `result` (markers become proposals and are stripped). Failure, launch failure (`run.error: "Spawn failed: ..."`) or timeout (`"Run timed out (polling limit reached)"`) moves it back to `todo` with `run.status: "error"`.
+**Completion:** the server checks 3 seconds after launch, then every 5 seconds, up to 720 checks (about 60 minutes). Success moves the task to `review` with the agent's last message as `result` (markers become proposals and are stripped). Failure, launch failure (`run.error: "Spawn failed: ..."`), an agent run that timed out, was interrupted or was stopped (`"Agent run timed out"`, `"Agent run was interrupted"`, `"Agent run was stopped"`) or the polling limit (`"Run timed out (polling limit reached)"`) moves it back to `todo` with `run.status: "error"`.
 
 **Errors:**
 - `400 validation_error`: invalid JSON or fields.

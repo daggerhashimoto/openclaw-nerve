@@ -190,7 +190,7 @@ export function AskBox({
         }}
       >
         {/* Everything beside the field centers on its last line: on phones a 44px line box (the field's
-            padding fills it), at the desk the controls' own margins. */}
+            padding fills it), on desktop the controls' own margins. */}
         <div className="nerve-window flex items-end gap-2 rounded-[3px] py-1 pl-3 pr-1">
           <Pane state="off" size="sm" className={cn('nerve-window-pane shrink-0', compact ? 'mb-[16.5px]' : 'mb-3')} />
           {showPicker && (
@@ -399,7 +399,7 @@ function isLong(text: string): boolean {
 }
 
 /**
- * The reply body: the assistant's markdown. At the desk it is capped in height and follows the
+ * The reply body: the assistant's markdown. On desktop it is capped in height and follows the
  * end while it streams; on phones it grows with the page, and a long one is cut until Show all.
  */
 function ReplyBody({ text, working, compact }: { text: string; working: boolean; compact: boolean }) {

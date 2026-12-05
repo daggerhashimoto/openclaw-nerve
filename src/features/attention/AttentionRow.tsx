@@ -26,7 +26,7 @@ export { Clocked, NewTag, ReasonText } from './textBits';
 
 /**
  * Marks one item seen. It is its own button beside the item's toggle, never inside it, and it
- * only records the key on this device: nothing at the source changes. At the desk it sits with
+ * only records the key on this device: nothing at the source changes. On desktop it sits with
  * the row's quiet actions, out of sight until the row is hovered or has focus; it stays
  * reachable by keyboard.
  */
@@ -113,7 +113,7 @@ export interface AttentionRowProps {
   onOpen: (target: OpenTarget) => void;
   /** Failures and finishes: adds Mark seen. */
   onMarkSeen?: (item: AttentionItem) => void;
-  /** Where Mark seen sits: on the row, shown on hover or focus (desk), or in the open row (phone). */
+  /** Where Mark seen sits: on the row, shown on hover or focus (desktop), or in the open row (phone). */
   markSeenPlacement?: 'row' | 'detail';
   /** Turns on the item's actions. Without it the row only opens. */
   actions?: AttentionActionsConfig;
@@ -243,7 +243,7 @@ export function AttentionRow({
         <Pane state={pane.state} size="sm" hue={pane.state === 'off' ? view.hue : undefined} label={pane.label} className="shrink-0" />
         {cardName && (
           <span
-            // An agent's question is titled with its agent, as at the desk; the question is its line.
+            // An agent's question is titled with its agent, as on desktop; the question is its line.
             data-testid={item.kind === 'ask' ? 'attention-row-title' : undefined}
             className={cn('shrink-0 font-display text-[0.867rem] font-semibold', view.hue ? 'name-hued' : 'text-foreground')}
             style={nameHueStyle(view.hue)}
@@ -299,7 +299,7 @@ export function AttentionRow({
         <span className="flex min-w-0 items-center gap-2">
           <span
             data-testid="attention-row-title"
-            // Phones give the title two lines; the desk keeps one. A question is titled with its agent's name.
+            // Phones give the title two lines; the desktop keeps one. A question is titled with its agent's name.
             // An approval whose title is its whole command wraps whole, so what Allow allows is in sight.
             className={cn(
               'min-w-0 flex-1',
@@ -355,7 +355,7 @@ export function AttentionRow({
       {markSeenInRow && <MarkItemSeenButton item={item} compact={compact} onMarkSeen={onMarkSeen} />}
     </div>
   ) : (
-    // At the desk the head is a grid: the row, then a fixed slot whose right edge every main
+    // On desktop the head is a grid: the row, then a fixed slot whose right edge every main
     // action ends on, so chevrons fall in one column. The quiet actions (Open, Later, Mark seen)
     // come forward on hover or focus over the end of the row, left of the chevron, on the head's
     // Raised ground; nothing moves when they show.

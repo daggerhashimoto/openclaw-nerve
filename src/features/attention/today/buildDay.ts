@@ -142,7 +142,7 @@ export interface ChatRow {
    * replaced, is not red; its end still says how it ended.
    */
   failed: boolean;
-  /** A failure parked with Later: the desk lists it only in the Later group. */
+  /** A failure parked with Later: the desktop lists it only in the Later group. */
   parked?: boolean;
   /** A spawned session whose run ended: replies go to its parent. */
   ended: boolean;
@@ -739,7 +739,7 @@ export function flattenChats(rows: ChatRow[]): ChatRow[] {
 }
 
 /**
- * Today's chats as the desk board shows them, where Failing and Waiting on you already hold the
+ * Today's chats as the desktop board shows them, where Failing and Waiting on you already hold the
  * chats that fail or wait (each item appears once on the page). Those rows leave; their working
  * or quiet subagents move up into their place. What is left splits by turn: families with work
  * in them go to Working, the rest to Earlier today, each in Today's order.

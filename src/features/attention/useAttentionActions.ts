@@ -48,7 +48,7 @@ export const ACTION_COPY: Record<ActionId, ActionCopy> = {
   later: { label: 'Later', pending: 'Setting Later...', done: 'Later', verb: 'set Later' },
 };
 
-/** The board's keyboard shortcut for each action, shown as a faint keycap at the desk. */
+/** The board's keyboard shortcut for each action, shown as a faint keycap on desktop. */
 export const KEY_FOR_ACTION: Partial<Record<ActionId, string>> = {
   approve: 'a',
   'approve-proposal': 'a',

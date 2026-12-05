@@ -22,7 +22,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Memories](#memories)
 - [Gateway](#gateway)
 - [Sessions](#sessions)
-- [Attention](#attention)
+- [Desk](#desk)
 - [Channels](#channels)
 - [Workspace files](#workspace-files)
 - [Cron jobs](#cron-jobs)
@@ -1567,11 +1567,13 @@ After the spawn the server polls the child session every 5 seconds (for about an
 
 ---
 
-## Attention
+## Desk
+
+The Desk's routes keep the page's first name: `/api/attention/...`.
 
 ### `POST /api/attention/summaries`
 
-"What happened" summaries of agent threads for the Attention board's cards, Start here and Today's chats, with the question each thread puts to the operator. For each session key Nerve reads the thread with `chat.history` (last 40 messages) and returns a cached summary when the newest user or assistant text message is unchanged. Otherwise it starts a one-shot model run in the background (gateway `agent` with `modelRun: true` and `promptMode: "none"` in a throwaway explicit session, so the summarized thread gets nothing) and answers `pending`; poll again. The same run writes the summary and judges the `ask`: the question the agent's newest message puts to the operator, in one sentence, or none. At most two summaries run at once, each is cut off after 90 seconds, and a failed one is retried after 5 minutes. A thread that keeps changing is summarized again at most once a minute; until then it answers `pending` with the previous text. The model is `NERVE_ATTENTION_SUMMARY_MODEL`, or the thread agent's default model when it is unset. Ready summaries are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
+"What happened" summaries of agent threads for the Desk's cards, Start here and Today's chats, with the question each thread puts to the operator. For each session key Nerve reads the thread with `chat.history` (last 40 messages) and returns a cached summary when the newest user or assistant text message is unchanged. Otherwise it starts a one-shot model run in the background (gateway `agent` with `modelRun: true` and `promptMode: "none"` in a throwaway explicit session, so the summarized thread gets nothing) and answers `pending`; poll again. The same run writes the summary and judges the `ask`: the question the agent's newest message puts to the operator, in one sentence, or none. At most two summaries run at once, each is cut off after 90 seconds, and a failed one is retried after 5 minutes. A thread that keeps changing is summarized again at most once a minute; until then it answers `pending` with the previous text. The model is `NERVE_ATTENTION_SUMMARY_MODEL`, or the thread agent's default model when it is unset. Ready summaries are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/summaries.json`.
 
 **Request body:**
 
@@ -1614,7 +1616,7 @@ Each key is 1 to 512 characters and at most 80 keys are accepted; more, or any o
 
 ### `POST /api/attention/day-summary`
 
-The paragraph at the top of the Attention view's Today digest: at most two plain sentences about the day so far, from the day's compact facts the client sends. The facts are fingerprinted; the same facts return the cached text. New facts start a background one-shot model run (the same `agent` call and `NERVE_ATTENTION_SUMMARY_MODEL` as the thread summaries, run as the main agent in a throwaway explicit session) and answer `pending`; poll again. The prompt asks for 45 words at most, and the text is cut after its second sentence (and at 360 characters) whatever the model wrote. Within 10 minutes of the last text, changed facts still answer `ready` with that text, and the next request after the interval writes a new one. A change in what waits on the operator, what is failing, how many tasks were done or merged, how many cron jobs fail or which sources could not be read writes a new text at once. A failed run is retried after 5 minutes; until then the answer is `error` when no text exists, otherwise `ready` with the last text. Texts are kept per day in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`, the newest 14 days.
+The paragraph at the top of the Desk's Today digest: at most two plain sentences about the day so far, from the day's compact facts the client sends. The facts are fingerprinted; the same facts return the cached text. New facts start a background one-shot model run (the same `agent` call and `NERVE_ATTENTION_SUMMARY_MODEL` as the thread summaries, run as the main agent in a throwaway explicit session) and answer `pending`; poll again. The prompt asks for 45 words at most, and the text is cut after its second sentence (and at 360 characters) whatever the model wrote. Within 10 minutes of the last text, changed facts still answer `ready` with that text, and the next request after the interval writes a new one. A change in what waits on the operator, what is failing, how many tasks were done or merged, how many cron jobs fail or which sources could not be read writes a new text at once. A failed run is retried after 5 minutes; until then the answer is `error` when no text exists, otherwise `ready` with the last text. Texts are kept per day in `${NERVE_DATA_DIR:-~/.nerve}/attention/day-summary.json`, the newest 14 days.
 
 **Request body:**
 
@@ -1686,7 +1688,7 @@ Nerve lists the sessions (`sessions.list`, up to 1000) and keeps those active si
 
 ### `GET /api/attention/later`
 
-The items the operator parked with Later on the Attention board. Nerve keeps them so a Later set on the phone also holds at the desk, in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`. An entry names the board item by its `key` and says when it comes back: `wake: "time"` at `until` (ms), or `wake: "change"` when the item shows anything newer than `stamp`, its newest activity when it was parked. The server stores the entry; the board does the comparing.
+The items the operator parked with Later on the Desk. Nerve keeps them so a Later set on the phone also holds on desktop, in memory and in `${NERVE_DATA_DIR:-~/.nerve}/attention/later.json`. An entry names the board item by its `key` and says when it comes back: `wake: "time"` at `until` (ms), or `wake: "change"` when the item shows anything newer than `stamp`, its newest activity when it was parked. The server stores the entry; the board does the comparing.
 
 **Response:**
 
@@ -1744,7 +1746,7 @@ Brings an item back: `?key=<item key>`. The entry does not go; it wakes now, as 
 
 ### `GET /api/attention/seen`
 
-The Attention board items the operator marked seen, kept by Nerve beside the Later list so a failure marked seen on the phone also leaves Failing at the desk. The board reads the list when it opens, every two minutes while it is on screen and the page is visible, when the page or window comes back, and on Refresh, and joins it to the keys its own browser holds. Keys are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/seen.json`, the newest 500.
+The Desk items the operator marked seen, kept by Nerve beside the Later list so a failure marked seen on the phone also leaves Failing on desktop. The board reads the list when it opens, every two minutes while it is on screen and the page is visible, when the page or window comes back, and on Refresh, and joins it to the keys its own browser holds. Keys are kept in `${NERVE_DATA_DIR:-~/.nerve}/attention/seen.json`, the newest 500.
 
 **Response:**
 
@@ -3110,7 +3112,7 @@ No workflow endpoint moves a task to `cancelled`; use `PATCH` or reorder. Every 
 
 List tasks with optional filters and pagination.
 
-**Rate limit:** Polling (150/min), because the board, the Tasks quick view and Attention read this list every few seconds. Creating and changing tasks keeps its own General count.
+**Rate limit:** Polling (150/min), because the board, the Tasks quick view and the Desk read this list every few seconds. Creating and changing tasks keeps its own General count.
 
 **Query parameters:**
 
@@ -3487,7 +3489,7 @@ Abort a running task. Marks the run `aborted` (with `endedAt`) and moves the tas
 
 List Kanban proposals (suggested task creations and updates).
 
-**Rate limit:** Polling (150/min), because the board and Attention read this list every few seconds. Creating a proposal keeps its own General count.
+**Rate limit:** Polling (150/min), because the board and the Desk read this list every few seconds. Creating a proposal keeps its own General count.
 
 **Query parameters:**
 

@@ -9,12 +9,14 @@ afterEach(() => {
 
 describe('app deep links', () => {
   it('reads view, session, task and proposal targets from the query', () => {
-    expect(parseAppDeepLink('?view=attention')).toEqual({
+    expect(parseAppDeepLink('?view=desk')).toEqual({
       view: 'attention',
       sessionKey: null,
       taskId: null,
       proposalId: null,
     });
+    // The Desk's former name still opens it.
+    expect(parseAppDeepLink('?view=attention')).toMatchObject({ view: 'attention' });
     expect(parseAppDeepLink('?session=agent%3Amain%3Amain')).toMatchObject({
       sessionKey: 'agent:main:main',
     });
@@ -48,6 +50,7 @@ describe('app deep links', () => {
   });
 
   it('reads extensionless path routes the server already serves the shell for', () => {
+    expect(parseAppDeepLink('', '/desk')).toMatchObject({ view: 'attention' });
     expect(parseAppDeepLink('', '/attention')).toMatchObject({ view: 'attention' });
     expect(parseAppDeepLink('', '/tasks')).toMatchObject({ view: 'kanban' });
     expect(parseAppDeepLink('', '/kanban')).toMatchObject({ view: 'kanban' });

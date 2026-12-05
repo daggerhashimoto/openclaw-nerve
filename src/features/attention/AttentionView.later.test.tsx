@@ -3,7 +3,7 @@
  * the heading and the facade), Mark seen (stored on the server beside it), folded same-kind
  * requests with Approve all, the phone swipe,
  * Since you looked as one line, the phone's first screen, and the working day's 04:00 start.
- * Today is a stub that hands the desk board a day paragraph.
+ * Today is a stub that hands the desktop board a day paragraph.
  */
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -35,7 +35,7 @@ vi.mock('./useAttentionSources', () => ({ useAttentionSources: () => sourcesMock
 vi.mock('@/contexts/SessionContext', () => ({ useSessionContext: () => sessionMock() }));
 vi.mock('@/contexts/GatewayContext', () => ({ useGateway: () => gatewayMock() }));
 vi.mock('./today/TodayView', () => ({
-  // The desk board takes Today's parts; the paragraph is the one the since line stands in for.
+  // The desktop board takes Today's parts; the paragraph is the one the since line stands in for.
   TodayView: ({ render: renderParts }: { render?: (parts: unknown) => React.ReactNode }) => (renderParts ? (
     <>{renderParts({
       paragraph: <p data-testid="day-paragraph">Kim waits on your review.</p>,
@@ -780,7 +780,7 @@ describe('phone swipe', () => {
     expect(within(row).getByTestId('swipe-front').style.transition).toBe('none');
   });
 
-  it('the desk has no swipe', async () => {
+  it('the desktop has no swipe', async () => {
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     await renderView();
     expect(within(itemOf('Second review')).queryByTestId('swipe-row')).toBeNull();
@@ -967,7 +967,7 @@ describe('the phone first screen', () => {
   });
 });
 
-describe('the desk Working slots rack', () => {
+describe('the desktop Working slots rack', () => {
   it('groups active slots by agent on Plate cards and folds idle agents into one quiet footer', async () => {
     setSessions([FORGE, KIM], { 'agent:forge:main': true });
     setSources();

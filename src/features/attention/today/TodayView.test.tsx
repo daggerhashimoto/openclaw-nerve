@@ -330,7 +330,7 @@ describe('the phone board, one scroll', () => {
   });
 });
 
-describe('the desk board', () => {
+describe('the desktop board', () => {
   it('shows Now and Today as one page, and a jump from the palette opens Earlier today', () => {
     sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     setSources({ tasks: [task()] });
@@ -527,7 +527,7 @@ describe('Today: facts and paragraph', () => {
     expect(screen.getByTestId('today-paragraph-as-of')).toHaveTextContent('as of 13:05');
   });
 
-  it('tells the desk when no paragraph will fill its slot, and keeps the slot while one is written', async () => {
+  it('tells the desktop when no paragraph will fill its slot, and keeps the slot while one is written', async () => {
     const parts = (p: TodayParts) => (
       <>
         <span data-testid="no-paragraph">{String(p.noParagraph)}</span>
@@ -603,7 +603,7 @@ describe('Today: facts and paragraph', () => {
 });
 
 describe('Today: sections', () => {
-  it('puts Chats in the wide column and Done in the rail, both open at the desk', () => {
+  it('puts Chats in the wide column and Done in the rail, both open on desktop', () => {
     renderToday({ sessions: [FORGE_MAIN], tasks: [task()] });
     const grid = section('Chats today').closest('.attention-grid') as HTMLElement;
     expect(grid).not.toBeNull();
@@ -620,7 +620,7 @@ describe('Today: sections', () => {
     expect(forge).toHaveTextContent(/30m ago/);
   });
 
-  it('opens Chats and Landed today on phones (Done at the desk), with counts and 44px targets', () => {
+  it('opens Chats and Landed today on phones (Done on desktop), with counts and 44px targets', () => {
     renderToday({ compact: true, sessions: [FORGE_MAIN], tasks: [task()] });
     expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
     const done = section('Landed today');
@@ -645,7 +645,7 @@ describe('Today: sections', () => {
     expect(within(section('Landed today')).queryAllByTestId('today-row')).toHaveLength(0);
     again.unmount();
 
-    // The desk keeps its own default.
+    // The desktop keeps its own default.
     const desk = renderToday({ tasks: [task()] });
     fireEvent.click(within(section('Chats today')).getByRole('button', { expanded: true }));
     desk.unmount();

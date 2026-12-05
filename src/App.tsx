@@ -1573,7 +1573,7 @@ export default function App({ onLogout }: AppProps) {
             className="shell-icon-button px-2 text-foreground max-[900px]:min-h-[44px]"
           >
             <ArrowLeft size={14} aria-hidden="true" />
-            Back to Attention
+            Back to Desk
           </button>
         </div>
       )}
@@ -1649,7 +1649,7 @@ export default function App({ onLogout }: AppProps) {
             onScrollCapture={handleAttentionScroll}
             className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${viewMode === 'attention' ? '' : ' hidden'}`}
           >
-            <PanelErrorBoundary name="Attention">
+            <PanelErrorBoundary name="Desk">
               <AttentionView
                 active={viewMode === 'attention'}
                 compact={isCompactLayout}

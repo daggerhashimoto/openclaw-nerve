@@ -42,7 +42,7 @@ export function ReceiptLine({
   entry: PendingAction;
   compact: boolean;
   onUndo: (key: string) => void;
-  /** Shows the u keycap (desk keyboard use). */
+  /** Shows the u keycap (desktop keyboard use). */
   hints?: boolean;
   className?: string;
 }) {

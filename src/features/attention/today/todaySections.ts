@@ -1,5 +1,5 @@
 /**
- * Which Today sections are open, remembered per browser and per layout (desk or phone). Only a
+ * Which Today sections are open, remembered per browser and per layout (desktop or phone). Only a
  * section the operator toggled is stored; the rest follow the defaults: Failing, Chats and Done
  * open everywhere (on phones Done is what landed today, at the foot of the one scroll), and
  * Earlier today folded. Storage that cannot be read or written leaves the defaults in place.
@@ -52,7 +52,7 @@ export function writeSection(compact: boolean, section: TodaySection, open: bool
 /** Open sections for the current layout; `set` remembers the operator's choice. */
 export function useTodaySections(compact: boolean) {
   const [state, setState] = useState(() => ({ compact, open: readSections(compact) }));
-  // A layout change (desk to phone) reads that layout's own choice.
+  // A layout change (desktop to phone) reads that layout's own choice.
   const current = state.compact === compact ? state.open : readSections(compact);
   if (state.compact !== compact) setState({ compact, open: current });
 

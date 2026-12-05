@@ -1,14 +1,14 @@
 /**
  * Entry links for the installed app (and any browser tab):
  *
- *   /?view=attention|chat|tasks
+ *   /?view=desk|chat|tasks   (attention, the Desk's former name, still works)
  *   /?session=<sessionKey>
  *   /?task=<taskId>
  *   /?proposal=<proposalId>
  *
  * and the same targets as extensionless paths the server already serves the shell for:
  *
- *   /attention, /chat, /tasks
+ *   /desk, /chat, /tasks   (and /attention)
  *   /session/<sessionKey>
  *   /task/<taskId>
  *
@@ -30,6 +30,8 @@ export interface AppDeepLink {
 export const APP_DEEP_LINK_PARAMS = ['view', 'session', 'task', 'proposal'] as const;
 
 const VIEW_BY_PARAM: Record<string, ViewMode> = {
+  // The Desk's view mode keeps its first name, 'attention', inside the app.
+  desk: 'attention',
   attention: 'attention',
   chat: 'chat',
   tasks: 'kanban',
@@ -66,7 +68,7 @@ export function parseAppDeepLink(search: string, pathname = '/'): AppDeepLink | 
     const segment = /^\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (segment) {
       const [, head, rest] = segment;
-      if (head === 'attention' || head === 'chat' || head === 'tasks' || head === 'kanban') {
+      if (head === 'desk' || head === 'attention' || head === 'chat' || head === 'tasks' || head === 'kanban') {
         link.view = viewFor(head);
       } else if (head === 'session' && rest) {
         try {

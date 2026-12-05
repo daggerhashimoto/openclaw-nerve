@@ -98,7 +98,7 @@ export interface Triage {
   composer: Composer;
   /** Registers the commands an item answers while it is on the board. */
   register: (key: string, handler: CommandHandler) => () => void;
-  /** The item whose keycap hints show (the keyboard-focused one, at the desk), or null. */
+  /** The item whose keycap hints show (the keyboard-focused one, on desktop), or null. */
   hintKey: string | null;
   /** Takes back the action waiting on `key`, or the latest one. */
   undo: (key?: string) => void;

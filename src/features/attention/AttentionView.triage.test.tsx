@@ -36,7 +36,7 @@ vi.mock('./today/TodayView', () => ({
     const [draft, setDraft] = useState('');
     useEffect(() => { todayMounts(); }, []);
     todayActive(active);
-    // The desk board lays Today's parts out itself; the stub has none to give.
+    // The desktop board lays Today's parts out itself; the stub has none to give.
     if (render) {
       return <>{render({ paragraph: null, working: null, earlier: null, done: null, doneTaskIds: new Set(), doneCronIds: new Set() })}</>;
     }
@@ -465,7 +465,7 @@ describe('keyboard triage', () => {
     expect(urls()).toEqual(['/api/kanban/tasks/r1/abort']);
   });
 
-  it('g then n, s or t jumps down the one board on a phone and at the desk, / goes to the Ask box, ? shows the keys', () => {
+  it('g then n, s or t jumps down the one board on a phone and on desktop, / goes to the Ask box, ? shows the keys', () => {
     board();
     const scrolled = vi.fn();
     Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
@@ -496,7 +496,7 @@ describe('keyboard triage', () => {
     press('?');
     expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
 
-    // The desk has no tabs: g t jumps down the one board and g n back to its top.
+    // The desktop has no tabs: g t jumps down the one board and g n back to its top.
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     press('g');
     press('t');
@@ -521,7 +521,7 @@ describe('keyboard triage', () => {
     expect(screen.queryByTestId('attention-receipt')).toBeNull();
   });
 
-  it('the focused item shows keycap hints at the desk, never on a phone', () => {
+  it('the focused item shows keycap hints on desktop, never on a phone', () => {
     board();
     const { unmount } = renderView();
     plate().focus();
@@ -562,7 +562,7 @@ describe('new items', () => {
 });
 
 describe('Today stays mounted', () => {
-  it('at the desk Today is part of the one board, mounted and active with it', () => {
+  it('on desktop Today is part of the one board, mounted and active with it', () => {
     setSources({ tasks: [task()] });
     renderView();
     expect(todayMounts).toHaveBeenCalledTimes(1);

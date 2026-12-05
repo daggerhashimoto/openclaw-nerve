@@ -23,12 +23,12 @@ export function readAttentionSegment(): AttentionSegment {
   }
 }
 
-/** Bumped by every jump, so asking for the same half twice still moves the desk board. */
+/** Bumped by every jump, so asking for the same half twice still moves the desktop board. */
 let jumpNonce = 0;
 
 /**
  * A jump from outside the view (the palette's "Go to Today") or from `g t` / `g n`. Phones show
- * that half; the desk board, which shows both at once, scrolls to it.
+ * that half; the desktop board, which shows both at once, scrolls to it.
  */
 export function jumpAttention(segment: AttentionSegment): void {
   jumpNonce += 1;

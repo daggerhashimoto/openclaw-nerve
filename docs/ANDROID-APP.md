@@ -275,7 +275,7 @@ app when the phone rings for calls itself:
   WebView's back list once it has finished loading. Without that, each answered
   call left one more page behind, and Back at Chat reloaded Nerve (once per
   call) before it left the app. The page's own back guard for an open surface
-  (Settings, the call sheet, Attention) can be pushed before the clear (the
+  (Settings, the call sheet, the Desk) can be pushed before the clear (the
   call screen an answer link opens), and the clear removes it. So after the
   clear the app dispatches a `nerve-android:history-cleared` DOM event, and the
   page pushes the guard again while a surface is open; Back then closes that
@@ -570,8 +570,8 @@ real phone, check:
 - Back at Chat with nothing open leaving the app straight away after a call
   answered while Nerve was open, after Hang up in the in-call notification,
   and after Retry on the error panel (no Nerve reload, one press); Back still
-  closing the call sheet, Settings, or the Attention view first, also when
-  Attention was the last view used;
+  closing the call sheet, Settings, or the Desk first, also when
+  the Desk was the last view used;
 - the in-call notification going away as soon as the web call hangs up, and
   Hang up in it ending the call without a reload; dictating a message showing
   no in-call notification, earpiece route or screen-off at the ear;

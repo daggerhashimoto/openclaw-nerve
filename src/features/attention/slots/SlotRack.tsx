@@ -6,7 +6,7 @@
  *   stalled pane when gone quiet, its title, live tool MetaSwap (or summary gist), kind word,
  *   elapsed duration, and inline Stop (with confirm + 6s Undo receipt) on task runs.
  * - Supports List vs Grid density, automatically stepping an agent's card to a 2-up shard grid
- *   at the desk when 4+ slots run concurrently so swarm runs stay completely visible.
+ *   on desktop when 4+ slots run concurrently so swarm runs stay completely visible.
  * - Collapses all idle top-level agents into one quiet footer strip.
  */
 

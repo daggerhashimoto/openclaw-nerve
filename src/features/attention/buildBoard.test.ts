@@ -518,7 +518,7 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     expect(slotsBoard.slotCount).toBe(1);
     expect(slotsBoard.groups[0]?.slots.map((s) => s.sessionKey)).toEqual([LINUS_RUN_A.key]);
 
-    // At the desk it leaves its nested place under Working; Today still lights it red.
+    // On desktop it leaves its nested place under Working; Today still lights it red.
     const day = dayOf(board, sessions);
     const { working, earlier } = splitDeskChats(day.chats);
     expect(flattenChats([...working, ...earlier]).map((row) => row.key)).not.toContain(FAILED_RUN.key);

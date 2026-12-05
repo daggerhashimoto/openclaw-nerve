@@ -44,7 +44,7 @@ interface SummariesArgs {
 }
 const summariesMock = vi.fn<(args: SummariesArgs) => Record<string, ThreadSummary>>(() => ({}));
 
-/** The board's own summaries request (the desk's Today parts ask separately, for open Done rows). */
+/** The board's own summaries request (the desktop's Today parts ask separately, for open Done rows). */
 function boardSummaryCall(): SummariesArgs {
   return summariesMock.mock.calls.filter(([args]) => args.signal.split('|').length > 2).at(-1)![0];
 }
@@ -260,7 +260,7 @@ afterEach(() => {
 });
 
 describe('AttentionView', () => {
-  it('at the desk is the Switchboard: counts, Needs you and completed trail on the left, Working slots on the right', () => {
+  it('on desktop is the Switchboard: counts, Needs you and completed trail on the left, Working slots on the right', () => {
     sessionMock.mockReturnValue({
       sessions: FLEET,
       sessionsLoading: false,
@@ -282,7 +282,7 @@ describe('AttentionView', () => {
       'Since you looked',
       'Working slots',
     ]);
-    // No phone segment tabs and no bare clock at the desk: Refresh and shortcuts share the heading row.
+    // No phone segment tabs and no bare clock on desktop: Refresh and shortcuts share the heading row.
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(screen.queryByTitle(`Checked ${formatClock(NOW)}`)).toBeNull();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
@@ -549,7 +549,7 @@ describe('AttentionView', () => {
     expect(itemOf('A long review title that needs more than one line on a phone').querySelector('svg.lucide-chevron-right')).toBeNull();
     unmount();
 
-    // The desk keeps the counts first on one row, with Refresh after them and no tabs.
+    // The desktop keeps the counts first on one row, with Refresh after them and no tabs.
     renderView();
     const deskHeading = screen.getByRole('heading', { level: 1 });
     expect(deskHeading.compareDocumentPosition(screen.getByRole('button', { name: 'Refresh' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -770,7 +770,7 @@ describe('AttentionView', () => {
     expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Nightly backup')).toBeInTheDocument();
 
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Nightly backup')).toBeNull());
-    // The phone is one scroll like the desk: the recovery is today's, so Landed today holds it.
+    // The phone is one scroll like the desktop: the recovery is today's, so Landed today holds it.
     const done = screen.getByRole('region', { name: 'Landed today' });
     expect(within(done).getByText('Nightly backup')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
@@ -778,11 +778,11 @@ describe('AttentionView', () => {
     expect(screen.queryByText('Morning brief')).toBeNull();
     unmount();
 
-    // At the desk the recovery is today's, so Done today holds it and Since you looked does not list it again.
+    // On desktop the recovery is today's, so Done today holds it and Since you looked does not list it again.
     renderView();
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Nothing needs you' })).not.toBeNull());
     expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Nightly backup')).toBeInTheDocument();
-    // With nothing else finished, the desk shows no empty Since you looked beside Done.
+    // With nothing else finished, the desktop shows no empty Since you looked beside Done.
     expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
   });
 
@@ -1325,7 +1325,7 @@ describe('AttentionView', () => {
       const receipt = screen.getByTestId('attention-receipt');
       expect(receipt).toHaveTextContent('Started \u2018Nightly backup\u2019');
       expect(runs()).toEqual([]);
-      // Said as the board says it at the desk.
+      // Said as the board says it on desktop.
       expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Started \u2018Nightly backup\u2019. Nothing else waiting.');
 
       fireEvent.click(within(receipt).getByRole('button', { name: 'Undo' }));
@@ -1855,7 +1855,7 @@ describe('agent questions and evidence', () => {
     args.sessionKeys.map((key) => [key, map[key] ?? { status: 'empty' }]),
   );
 
-  it('lays the desk out by whose turn it is, each item once on the page', () => {
+  it('lays the desktop out by whose turn it is, each item once on the page', () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - 3 * HOUR));
     const sessions = [
       ...FLEET,
@@ -1899,7 +1899,7 @@ describe('agent questions and evidence', () => {
     expect(screen.getByRole('button', { name: 'Send' })).not.toHaveAttribute('data-warm');
   });
 
-  describe('the phone board is one scroll; a Since clause (at the desk) lights the one row it names', () => {
+  describe('the phone board is one scroll; a Since clause (on desktop) lights the one row it names', () => {
     const scrolled = vi.fn();
     const scrolledTo = () => scrolled.mock.contexts as HTMLElement[];
     const announcement = () => screen.getByTestId('attention-announcer');
@@ -1937,7 +1937,7 @@ describe('agent questions and evidence', () => {
       expect(motion.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it('heads the phone with the date and the counts alone, while the desk keeps its Since line', () => {
+    it('heads the phone with the date and the counts alone, while the desktop keeps its Since line', () => {
       localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
       sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
       summariesMock.mockImplementation(reply({}));
@@ -1947,7 +1947,7 @@ describe('agent questions and evidence', () => {
       expect(screen.getByRole('region', { name: 'Start here' })).toBeInTheDocument();
       unmount();
 
-      // Looking moved the last look on; the desk is checked from the same one.
+      // Looking moved the last look on; the desktop is checked from the same one.
       localStorage.setItem('nerve:attention:lastLook', String(NOW - 2 * HOUR));
       renderView();
       expect(screen.getByTestId('attention-since-line')).toHaveTextContent('Forge sent a review');

@@ -1,6 +1,6 @@
 /**
  * The board's seen keys, kept on the server beside Later (`/api/attention/seen`) so a failure
- * marked seen on the phone also leaves Failing at the desk. The list is read when the view shows,
+ * marked seen on the phone also leaves Failing on desktop. The list is read when the view shows,
  * every two minutes while it is on screen and the page is visible, when the page or window comes
  * back, and again on Refresh. Marking is immediate and tells the server.
  *

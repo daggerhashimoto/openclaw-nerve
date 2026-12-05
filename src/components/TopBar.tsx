@@ -287,14 +287,14 @@ export function TopBar({
           <div className="seg-track order-3 flex w-full items-center sm:order-none sm:w-auto">
             <button
               onClick={() => onViewModeChange("attention")}
-              title="Attention view"
-              aria-label="Switch to attention view"
+              title="Desk view"
+              aria-label="Switch to desk view"
               aria-pressed={viewMode === "attention"}
               data-active={viewMode === "attention"}
               style={viewMode === "attention" ? { viewTransitionName: "seg-active" } : undefined}
               className="shell-chip flex-1 sm:flex-none"
             >
-              Attention
+              Desk
             </button>
             <button
               onClick={() => onViewModeChange("chat")}

@@ -1727,7 +1727,7 @@ describe('App compact Sessions panel', () => {
   });
 });
 
-describe('App attention landing and Back to Attention', () => {
+describe('App Desk landing and Back to Desk', () => {
   beforeEach(() => {
     localStorage.clear();
     settingsContext.kanbanVisible = true;
@@ -1743,7 +1743,7 @@ describe('App attention landing and Back to Attention', () => {
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'true');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
   it('opens a session from the brief on the Chat tab and comes back to it', async () => {
@@ -1759,10 +1759,10 @@ describe('App attention landing and Back to Attention', () => {
     // The brief stays mounted, only hidden
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'false');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Attention' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Desk' }));
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
   it('picking a session from the command palette while on the brief shows it in Chat', async () => {
@@ -1776,7 +1776,7 @@ describe('App attention landing and Back to Attention', () => {
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
     // Not opened from a brief item, so there is no way back to offer
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
   it('stays on the brief when the unsaved-workspace dialog is cancelled, and leaves it once confirmed', async () => {
@@ -1795,7 +1795,7 @@ describe('App attention landing and Back to Attention', () => {
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
     expect(setActiveFileTab).not.toHaveBeenCalled();
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention other agent' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
@@ -1803,7 +1803,7 @@ describe('App attention landing and Back to Attention', () => {
     await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
-    expect(screen.getByRole('button', { name: 'Back to Attention' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to Desk' })).toBeInTheDocument();
   });
 
   it('opens a proposal in the board, and choosing a view chip ends the trip from the brief', () => {
@@ -1811,11 +1811,11 @@ describe('App attention landing and Back to Attention', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention proposal' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
-    expect(screen.getByRole('button', { name: 'Back to Attention' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to Desk' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
   it('does nothing for a proposal while kanban is hidden', () => {
@@ -1825,7 +1825,7 @@ describe('App attention landing and Back to Attention', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open attention proposal' }));
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Attention' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 });
 

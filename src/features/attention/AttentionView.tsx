@@ -2,7 +2,7 @@
  * The Attention Switchboard: one page ordered by operator action on the left and live fleet
  * execution on the right.
  *
- * At the desk:
+ * On desktop:
  * - Header: urgency-ordered mono counts ("1 failing · 4 waiting on you · 8 working slots · 2 later"),
  *   a collapsible two-sentence Day Brief (or the composed "Since HH:MM" catch-up line when back
  *   from >= 30 minutes away), Refresh, and `?` keyboard shortcuts.
@@ -1090,7 +1090,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // Desk & phone navigation jumps (`g n`, `g s`, `g t`, and Command Palette `Go to Today`)
   const [todayOpen, setTodayOpen] = useState<{ section: TodaySection; n: number } | undefined>(undefined);
   const openToday = (section: TodaySection) => setTodayOpen((prev) => ({ section, n: (prev?.n ?? 0) + 1 }));
-  // Phones show the whole board in one scroll too, so a jump scrolls there as at the desk.
+  // Phones show the whole board in one scroll too, so a jump scrolls there as on desktop.
   const jumpScope = (): HTMLElement | null => rootRef.current;
 
   const jumpTo = (next: AttentionSegment) => {

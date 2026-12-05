@@ -63,6 +63,17 @@ describe('parseQuestionRecord', () => {
     expect(draftFromTypedAnswer(p.questions[0], '1').selected).toEqual(['1']);
   });
 
+  it('trims a padded recommended label and lets a shown label beat another option\'s value', () => {
+    const p = parseQuestionRecord(lifestyleRecord({
+      questions: [{
+        questionId: 'q', header: 'Q', question: 'Which?',
+        options: [{ label: 'A', value: '2' }, { label: '  2 (Recommended)  ' }],
+      }],
+    }))!;
+    expect(p.questions[0].options[1]).toEqual({ label: '2', value: '  2 (Recommended)  ', recommended: true });
+    expect(draftFromTypedAnswer(p.questions[0], '2').selected).toEqual(['  2 (Recommended)  ']);
+  });
+
   it('keeps an explicit value and a label that is only the suffix', () => {
     const p = parseQuestionRecord(lifestyleRecord({
       questions: [{

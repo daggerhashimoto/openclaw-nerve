@@ -1482,6 +1482,20 @@ describe('SessionContext', () => {
     await waitFor(() => expect(screen.getByTestId('worker-row')).toHaveTextContent('failed@2000'));
   });
 
+  it('opens the default agent\'s main chat on a new gateway that lists no session yet, so the first message has a chat to go to', async () => {
+    rpcMock.mockImplementation(async (method: string) => (method === 'sessions.list' ? { sessions: [] } : {}));
+
+    render(
+      <SessionProvider>
+        <SessionLabels />
+      </SessionProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('current-session')).toHaveTextContent('agent:main:main');
+    });
+  });
+
   it('uses the full gateway session list for sidebar refreshes so older agent chats stay visible', async () => {
     render(
       <SessionProvider>

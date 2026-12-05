@@ -422,6 +422,22 @@ describe('Attention Switchboard features', () => {
     expect(box).toHaveValue('Plan the 1.8');
   });
 
+  it('an agent waiting on its question counts as waiting only, not as working too', () => {
+    questionsWith([makePrompt()]);
+    // The ask_user call keeps Linus's run open while it waits.
+    sessionMock.mockReturnValue({
+      sessions: FLEET,
+      sessionsLoading: false,
+      agentStatus: { 'agent:linus:main': { status: 'THINKING', since: NOW - MINUTE, toolName: 'ask_user' } },
+      busyState: { 'agent:linus:main': true },
+    } as never);
+    renderSwitchboard();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+    expect(screen.getByTestId('attention-slots-count')).toHaveTextContent('0 active');
+    // Not free either: the idle roster offers work to the other two only.
+    expect(screen.getByTestId('slot-idle-roster')).not.toHaveTextContent('Linus');
+  });
+
   it('on a new gateway with no chat yet, the box reaches the default agent and the slots say so', () => {
     sessionMock.mockReturnValue({ sessions: [], sessionsLoading: false, agentStatus: {}, busyState: {} });
     const rpc = vi.fn(async () => ({ status: 'started' }));

@@ -80,6 +80,11 @@ export interface WorkingSlotsInput {
   summaries?: Record<string, ThreadSummary>;
   /** Keys hidden because a sent Stop action has not yet been answered by a source refresh. */
   isHidden?: (item: AttentionItem) => boolean;
+  /**
+   * Sessions blocked on an `ask_user` question. Their run stays open while they wait, but they
+   * wait on the operator: no slot, and their agent is not free either.
+   */
+  awaiting?: ReadonlySet<string>;
 }
 
 const UNASSIGNED_KEY = '__unassigned__';
@@ -133,7 +138,8 @@ export function slotNavKey(slot: WorkingSlot): string {
 }
 
 export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
-  const { brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden } = input;
+  const { brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden, awaiting } = input;
+  const awaitingAgents = new Set([...awaiting ?? []].map((key) => getSessionAgentId(key)));
   const byKey = new Map<string, Session>();
   for (const session of sessions) {
     const key = getSessionKey(session);
@@ -144,7 +150,7 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
     ...brief.progress,
     ...brief.blocked.filter((item) => item.kind === 'gone-quiet'),
     ...brief.seen.blocked.filter((item) => item.kind === 'gone-quiet'),
-  ].filter((item) => !isHidden?.(item));
+  ].filter((item) => !isHidden?.(item) && !awaiting?.has(item.detail.sessionKey ?? ''));
 
   const placedItemKeys = new Set<string>();
   const groups: AgentSlotGroup[] = [];
@@ -200,7 +206,7 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
       }
     }
 
-    if (isSessionLive(root, busyState, agentStatus)) {
+    if (isSessionLive(root, busyState, agentStatus) && !awaiting?.has(rootKey)) {
       const granular = agentStatus[rootKey];
       const ch = channelOf(root);
       slots.push({
@@ -227,7 +233,7 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
         contextPct: contextPercentOf(root, streamedTokens),
         slots,
       });
-    } else {
+    } else if (!awaitingAgents.has(agentId)) {
       idle.push({ agentId, name, open: roomOpen });
     }
   }

@@ -681,8 +681,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         agentNames,
         summaries,
         isHidden,
+        awaiting: promptSessionKeys,
       }),
-    [brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden],
+    [brief, sessions, agentStatus, busyState, streamedTokens, agentNames, summaries, isHidden, promptSessionKeys],
   );
 
   // Top-level agent targets for the AskBox

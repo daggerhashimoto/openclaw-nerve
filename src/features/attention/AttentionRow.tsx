@@ -366,7 +366,9 @@ export function AttentionRow({
         <div
           data-testid="attention-row-quiet"
           className={cn(
-            'attention-row-quiet absolute top-1/2 z-20 flex -translate-y-1/2 items-center gap-3 rounded-[3px] bg-raised pl-3 pr-1 transition-opacity duration-[120ms]',
+            'attention-row-quiet absolute top-1/2 flex -translate-y-1/2 items-center gap-3 rounded-[3px] bg-raised pl-3 pr-1 transition-opacity duration-[120ms]',
+            // An open Later menu hangs below the row: above the sticky Ask dock (z-20), not under it.
+            later?.open ? 'z-30' : 'z-20',
             hints || later?.open
               ? 'opacity-100'
               : 'pointer-events-none opacity-0 group-hover/head:pointer-events-auto group-hover/head:opacity-100 group-has-[:focus-visible]/head:pointer-events-auto group-has-[:focus-visible]/head:opacity-100',

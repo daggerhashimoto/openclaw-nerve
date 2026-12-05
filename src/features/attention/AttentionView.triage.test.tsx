@@ -496,6 +496,9 @@ describe('keyboard triage', () => {
       press('?');
       const panel = screen.getByTestId('attention-shortcuts');
       expect(panel.parentElement).toHaveClass('absolute');
+      // It says what a and x do on a question card too.
+      expect(within(panel).getByText(/on a question, Next or Submit$/)).toBeInTheDocument();
+      expect(within(panel).getByText(/on a question, Skip \(with Undo\)$/)).toBeInTheDocument();
       press('?');
       expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
 

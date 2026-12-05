@@ -157,7 +157,6 @@ export default function App({ onLogout }: AppProps) {
   const {
     sessions, sessionsLoading, sessionsReady, currentSession, setCurrentSession,
     busyState, agentStatus, streamedTokens, unreadSessions, refreshSessions, deleteSession, removeAgent, getAgentRemovalInfo, abortSession, spawnSession, renameSession,
-    agentLogEntries,
     agentName,
   } = useSessionContext();
 
@@ -303,8 +302,7 @@ export default function App({ onLogout }: AppProps) {
     wakeWordEnabled, handleToggleWakeWord, handleWakeWordState,
     liveTranscriptionPreview, toggleLiveTranscriptionPreview,
     panelRatio, setPanelRatio,
-    eventsVisible, logVisible,
-    toggleEvents, toggleLog, toggleTelemetry,
+    toggleTelemetry,
     setTheme, setFont,
     kanbanVisible,
     commandPaletteButtonVisible,
@@ -457,10 +455,8 @@ export default function App({ onLogout }: AppProps) {
   // Set while Settings was opened on the Host tab (the status bar readout); each click sends a new id.
   const [settingsFocus, setSettingsFocus] = useState<{ id: number; section: 'host' } | null>(null);
   const [booted, setBooted] = useState(false);
-  const [logGlow, setLogGlow] = useState(false);
   const [isMobileTopBarHidden, setIsMobileTopBarHidden] = useState(false);
   const [desktopRightPanelWidth, setDesktopRightPanelWidth] = useState<number | null>(null);
-  const prevLogCount = useRef(0);
   const chatPanelRef = useRef<ChatPanelHandle>(null);
 
   // Gateway restart
@@ -807,8 +803,6 @@ export default function App({ onLogout }: AppProps) {
     onSetFont: setFont,
     onTtsProviderChange: setTtsProvider,
     onToggleWakeWord: handleToggleWakeWord,
-    onToggleEvents: toggleEvents,
-    onToggleLog: toggleLog,
     onToggleTelemetry: toggleTelemetry,
     onOpenSettings: openSettings,
     onRefreshSessions: refreshSessions,
@@ -817,7 +811,7 @@ export default function App({ onLogout }: AppProps) {
     onOpenToday: openToday,
     canShowKanban: kanbanVisible,
   }), [openSpawnDialog, handleReset, toggleSound, handleAbort, openSettings, openSearch,
-    setTheme, setFont, setTtsProvider, handleToggleWakeWord, toggleEvents, toggleLog, toggleTelemetry,
+    setTheme, setFont, setTtsProvider, handleToggleWakeWord, toggleTelemetry,
     refreshSessions, refreshMemories, chooseViewMode, openToday, kanbanVisible]);
 
   // Keyboard shortcut handlers with useCallback
@@ -1163,20 +1157,6 @@ export default function App({ onLogout }: AppProps) {
     }
   }, [connectionState, booted]);
 
-  // Log header glow when new entries arrive
-  // This effect legitimately needs to set state in response to prop changes
-  // (visual feedback for new log entries)
-  useEffect(() => {
-    const currentCount = agentLogEntries.length;
-    if (currentCount > prevLogCount.current) {
-      setLogGlow(true);
-      const timer = setTimeout(() => setLogGlow(false), 500);
-      prevLogCount.current = currentCount;
-      return () => clearTimeout(timer);
-    }
-    prevLogCount.current = currentCount;
-  }, [agentLogEntries.length]);
-
   const handleCompactLayoutChange = useCallback((nextIsCompactLayout: boolean) => {
     setIsCompactLayout(nextIsCompactLayout);
     if (!nextIsCompactLayout) {
@@ -1520,13 +1500,9 @@ export default function App({ onLogout }: AppProps) {
       {(!isCompactLayout || !isMobileTopBarHidden || fullAreaView) && (
         <TopBar
           onSettings={openSettings}
-          agentLogEntries={agentLogEntries}
           tokenData={tokenData}
           tokenRange={tokenRange}
           onTokenRangeChange={setTokenRange}
-          logGlow={logGlow}
-          eventsVisible={eventsVisible}
-          logVisible={logVisible}
           mobilePanelButtonsVisible={isCompactLayout}
           sessionsPanel={compactSessionsPanel}
           workspacePanel={compactWorkspacePanel}

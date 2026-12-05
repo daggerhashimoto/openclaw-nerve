@@ -188,7 +188,7 @@ An in-memory sliding-window limiter, attached per route.
 | Transcribe | 30 requests | 60 seconds | `POST /api/transcribe` |
 | General | 60 requests | 60 seconds | Most other API routes |
 
-Routes without a limiter: `/health`, `GET /api/files`, the file browser routes (`/api/files/tree`, `read`, `write`, `rename`, `move`, `trash`, `restore`, `raw`, `resolve`), the `/api/events` stream, `GET /api/agentlog`, `/api/auth/logout`, `/api/auth/status`, `/api/transcribe/config`, `/api/voice-phrases/*`, `/api/codex-limits` and `/api/claude-code-limits`.
+Routes without a limiter: `/health`, `GET /api/files`, the file browser routes (`/api/files/tree`, `read`, `write`, `rename`, `move`, `trash`, `restore`, `raw`, `resolve`), the `/api/events` stream, `/api/auth/logout`, `/api/auth/status`, `/api/transcribe/config`, `/api/voice-phrases/*`, `/api/codex-limits` and `/api/claude-code-limits`.
 
 ### Implementation details
 
@@ -227,7 +227,6 @@ Most mutating endpoints validate bodies with [Zod](https://zod.dev/) schemas; a 
 | `POST /api/tts` | `text` 1 to 5000 chars and not blank, `provider` one of `openai`, `replicate`, `qwen`, `edge`, `xiaomi`, optional `voice` and `model` (Zod) |
 | `PUT /api/tts/config` | Known sections and keys only, string values, each at most 2000 chars (hand-written) |
 | `POST /api/transcribe` | File present, at most 12 MB, MIME type on the audio allowlist when the browser sends one |
-| `POST /api/agentlog` | Optional typed fields `ts`, `type`, `message`, `level`, `icon`, `text`, `data`, `key` (Zod) |
 | `POST /api/memories` | `text` 1 to 10000 chars, `section` at most 200, `category` enum, `importance` 0 to 1 (Zod) |
 | `PUT /api/memories/section` | `title` 1 to 200, `content` at most 50000, optional `baseContent` at most 50000, `date` at most 100 (Zod) |
 | `DELETE /api/memories` | `query` 1 to 1000, `type` one of `section`, `item`, `daily`, `date` at most 100 (Zod) |

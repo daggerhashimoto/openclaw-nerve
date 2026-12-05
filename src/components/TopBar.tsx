@@ -9,28 +9,19 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Activity,
   BarChart3,
   Settings,
-  Radio,
   Users,
   Brain,
 } from "lucide-react";
 import type { ViewMode } from "@/features/command-palette/commands";
-import type { AgentLogEntry, TokenData, TokenRange } from "@/types";
-import { useEventCount } from "@/features/activity/eventLogStore";
+import type { TokenData, TokenRange } from "@/types";
 import { rangePhrase, totalUnreadable } from "@/features/dashboard/usageWords";
 import { Pane } from "@/components/ui/Pane";
 import NerveLogo from "./NerveLogo";
 import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
 import { useBackHandler } from "@/hooks/useBackHandler";
 
-const AgentLog = lazy(() =>
-  import("@/features/activity/AgentLog").then((m) => ({ default: m.AgentLog })),
-);
-const EventLog = lazy(() =>
-  import("@/features/activity/EventLog").then((m) => ({ default: m.GatewayEventLog })),
-);
 const TokenUsage = lazy(() =>
   import("@/features/dashboard/TokenUsage").then((m) => ({
     default: m.TokenUsage,
@@ -39,9 +30,7 @@ const TokenUsage = lazy(() =>
 
 /** Identifies which dropdown panel is currently open, or `null` for none. */
 type PanelId =
-  | "agent-log"
   | "usage"
-  | "events"
   | "sessions"
   | "workspace"
   | null;
@@ -63,17 +52,7 @@ const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
     heightClass: "max-h-[75dvh] opacity-100",
     contentClass: "h-[70dvh] max-h-[70dvh] overflow-hidden",
   },
-  "agent-log": {
-    boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[400px] opacity-100",
-    contentClass: "max-h-[400px] overflow-y-auto",
-  },
   usage: {
-    boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[400px] opacity-100",
-    contentClass: "max-h-[400px] overflow-y-auto",
-  },
-  events: {
     boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
     heightClass: "max-h-[400px] opacity-100",
     contentClass: "max-h-[400px] overflow-y-auto",
@@ -93,20 +72,12 @@ let lastOpenedPanelNonce: number | null = null;
 interface TopBarProps {
   /** Callback to open the settings modal. */
   onSettings: () => void;
-  /** Agent log entries rendered in the dropdown log panel. */
-  agentLogEntries: AgentLogEntry[];
   /** Token usage data for the usage panel (null while loading). */
   tokenData: TokenData | null;
   /** The date range `tokenData` covers. The figure beside "Usage" is that range's spend. */
   tokenRange?: TokenRange;
   /** Called when the usage panel's range switch changes the range. */
   onTokenRangeChange?: (range: TokenRange) => void;
-  /** Whether the agent-log icon should pulse green to indicate recent activity. */
-  logGlow: boolean;
-  /** Whether the Events button/panel should be shown (feature flag). */
-  eventsVisible: boolean;
-  /** Whether the Log button/panel should be shown (feature flag). */
-  logVisible: boolean;
   /** Show compact-layout panel launchers (Sessions/Workspace). */
   mobilePanelButtonsVisible?: boolean;
   /**
@@ -154,18 +125,13 @@ const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
  * Top navigation bar for the Nerve cockpit.
  *
  * Displays the Nerve wordmark, and provides toggle buttons for the
- * Agent Log, Events, Token Usage, and (in compact mode) Sessions +
- * Workspace panels.
+ * Token Usage and (in compact mode) Sessions + Workspace panels.
  */
 export function TopBar({
   onSettings,
-  agentLogEntries,
   tokenData,
   tokenRange,
   onTokenRangeChange,
-  logGlow,
-  eventsVisible,
-  logVisible,
   mobilePanelButtonsVisible = false,
   sessionsPanel,
   workspacePanel,
@@ -178,8 +144,6 @@ export function TopBar({
   extraActions,
 }: TopBarProps) {
   const [activePanel, setActivePanel] = useState<PanelId>(null);
-  // The count alone: the entries are read by the Events panel while it is open.
-  const eventCount = useEventCount();
   const panelRef = useRef<HTMLDivElement>(null);
   const buttonsRef = useRef<HTMLDivElement>(null);
 
@@ -200,8 +164,6 @@ export function TopBar({
   const isPanelAvailable = useCallback(
     (panel: PanelId) => {
       if (!panel) return true;
-      if (panel === "events") return eventsVisible;
-      if (panel === "agent-log") return logVisible;
       if (panel === "sessions")
         return mobilePanelButtonsVisible && Boolean(sessionsPanel);
       if (panel === "workspace")
@@ -209,8 +171,6 @@ export function TopBar({
       return true;
     },
     [
-      eventsVisible,
-      logVisible,
       mobilePanelButtonsVisible,
       sessionsPanel,
       workspacePanel,
@@ -297,7 +257,6 @@ export function TopBar({
   const panelContentClass = panelConfig.contentClass;
 
   const buttonBase = "shell-icon-button px-2 max-[371px]:gap-0.5 max-[371px]:px-1.5";
-  const countClass = "hidden min-w-4 items-center justify-center rounded-[2px] bg-raised px-1 font-mono text-[0.733rem] leading-4 tabular text-muted-foreground md:inline-flex";
 
   return (
     <div className="relative z-40 shrink-0">
@@ -397,53 +356,6 @@ export function TopBar({
             </button>
           )}
 
-          {/* Agent Log button */}
-          {logVisible && (
-            <button
-              onClick={() => togglePanel("agent-log")}
-              title="Agent log"
-              aria-label="Toggle agent log panel"
-              aria-expanded={visiblePanel === "agent-log"}
-              aria-haspopup="true"
-              aria-controls="topbar-panel"
-              data-active={visiblePanel === "agent-log"}
-              className={buttonBase}
-            >
-              {logGlow ? (
-                <Pane state="live" size="sm" label="Agent active" />
-              ) : null}
-              <Activity size={14} aria-hidden="true" />
-              <span className="hidden sm:inline">Log</span>
-              {agentLogEntries.length > 0 && (
-                <span className={countClass}>
-                  {agentLogEntries.length}
-                </span>
-              )}
-            </button>
-          )}
-
-          {/* Events button */}
-          {eventsVisible && (
-            <button
-              onClick={() => togglePanel("events")}
-              title="Events"
-              aria-label="Toggle events panel"
-              aria-expanded={visiblePanel === "events"}
-              aria-haspopup="true"
-              aria-controls="topbar-panel"
-              data-active={visiblePanel === "events"}
-              className={buttonBase}
-            >
-              <Radio size={14} aria-hidden="true" />
-              <span className="hidden sm:inline">Events</span>
-              {eventCount > 0 && (
-                <span className={countClass}>
-                  {eventCount}
-                </span>
-              )}
-            </button>
-          )}
-
           {/* Usage button */}
           <button
             onClick={() => togglePanel("usage")}
@@ -494,10 +406,6 @@ export function TopBar({
               <div className="p-3 text-[0.8rem] text-muted-foreground">Loading…</div>
             }
           >
-            {visiblePanel === "agent-log" && (
-              <AgentLog entries={agentLogEntries} glow={logGlow} />
-            )}
-            {visiblePanel === "events" && <EventLog />}
             {visiblePanel === "usage" && (
               <TokenUsage data={tokenData} range={tokenRange} onRangeChange={onTokenRangeChange} />
             )}

@@ -400,7 +400,7 @@ function describeToolScript(script: string): string {
 
 /**
  * Generate a short human-readable description for a tool invocation.
- * Used in the agent activity log. Returns `null` if tool name is empty.
+ * Returns `null` if tool name is empty.
  */
 export function describeToolUse(toolName: string, input: Record<string, unknown>): string | null {
   if (!toolName) return null;

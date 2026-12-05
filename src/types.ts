@@ -65,23 +65,6 @@ export function getSessionKey(s: Session): string {
   return s.sessionKey || s.key || s.id || '';
 }
 
-/** A single entry in the agent activity log (displayed in the TopBar). */
-export interface AgentLogEntry {
-  icon: string;
-  text: string;
-  ts: number;
-  /** Names the gateway event behind the line, the same in every tab, so the line is kept once. */
-  key?: string;
-}
-
-/** A gateway event entry shown in the events panel. */
-export interface EventEntry {
-  badge: string;
-  badgeCls: string;
-  desc: string;
-  ts: Date;
-}
-
 export interface Memory {
   type: 'section' | 'item' | 'daily';
   text: string;

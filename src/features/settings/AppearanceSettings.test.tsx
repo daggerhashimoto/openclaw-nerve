@@ -12,10 +12,6 @@ let theme = 'nerve-dark';
 
 vi.mock('@/contexts/SettingsContext', () => ({
   useSettings: () => ({
-    eventsVisible: false,
-    toggleEvents: vi.fn(),
-    logVisible: false,
-    toggleLog: vi.fn(),
     showHiddenWorkspaceEntries: false,
     toggleShowHiddenWorkspaceEntries: vi.fn(),
     commandPaletteButtonVisible: true,

@@ -105,7 +105,7 @@ describe('CommandPalette session entries', () => {
     const sessionAction = vi.fn();
     const staticAction = vi.fn();
     const commands = [
-      staticCommand('toggle-log', 'Toggle Log Panel', staticAction),
+      staticCommand('toggle-telemetry', 'Toggle Usage Panel', staticAction),
       sessionCommand('agent:reviewer:main', 'Reviewer Bot', {
         keywords: ['Reviewer'],
         action: sessionAction,
@@ -113,7 +113,7 @@ describe('CommandPalette session entries', () => {
     ];
     renderPalette(commands);
     // Sessions group sorts before actions per CATEGORY_ORDER, so index 0 is
-    // Reviewer Bot and ArrowDown advances to index 1, Toggle Log Panel.
+    // Reviewer Bot and ArrowDown advances to index 1, Toggle Usage Panel.
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
     fireEvent.keyDown(input(), { key: 'Enter' });
     act(() => { vi.advanceTimersByTime(100); });
@@ -125,7 +125,7 @@ describe('CommandPalette session entries', () => {
     const sessionAction = vi.fn();
     const staticAction = vi.fn();
     const commands = [
-      staticCommand('toggle-log', 'Toggle Log Panel', staticAction),
+      staticCommand('toggle-telemetry', 'Toggle Usage Panel', staticAction),
       sessionCommand('agent:reviewer:main', 'Reviewer Bot', {
         keywords: ['Reviewer'],
         action: sessionAction,

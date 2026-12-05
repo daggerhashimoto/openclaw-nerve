@@ -483,7 +483,7 @@ The Settings drawer has five sections: **Connection**, **Audio**, **Appearance**
 | Theme: Night, Daylight, Workbench Night (default) or Workbench Paper | Appearance | Browser (`oc-theme`) |
 | UI font: Nerve default (Atkinson Hyperlegible Next), Instrument Sans, Space Grotesk or JetBrains Mono | Appearance | Browser |
 | Font size, editor font size | Appearance | Browser |
-| Show events, activity log, hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
+| Show hidden workspace entries, chatbox Commands button, workspace tasks | Appearance | Browser |
 | Show system resources in the status bar (`CPU 23% · RAM 61% · Disk 48%`, off by default; a click opens the Host tab) | Appearance | Browser (`nerve:showSystemResources`), synced across tabs |
 | Install app (where the browser offers it) | App | Browser |
 | Notifications on this device, and a test notification | App | Browser push subscription, plus the server's `push/subscriptions.json` |

@@ -15,14 +15,6 @@ export interface TtsCacheEntry {
   lastAccess: number;
 }
 
-/** A single entry in the agent activity log (persisted to agent-log.json). */
-export interface AgentLogEntry {
-  /** Epoch ms timestamp of the log entry. */
-  ts: number;
-  /** Arbitrary additional fields. */
-  [key: string]: unknown;
-}
-
 /**
  * Parsed memory item returned by GET /api/memories.
  *

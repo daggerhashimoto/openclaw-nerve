@@ -3,8 +3,6 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 import { SessionProvider, useSessionContext } from './SessionContext';
 import { getSessionKey, type GatewayEvent } from '@/types';
 import { getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
-import { EventLog } from '@/features/activity/EventLog';
-import { useEventEntries } from '@/features/activity/eventLogStore';
 import { sessionPaneState } from '@/lib/paneState';
 import { PINNED_SESSIONS_STORAGE_KEY, resetPinnedSessionsCache } from '@/features/sessions/pinnedSessions';
 
@@ -87,10 +85,6 @@ function SessionUnreadProbe() {
   );
 }
 
-function SessionEventLog() {
-  return <EventLog entries={useEventEntries()} />;
-}
-
 function SessionStatusProbe() {
   const { agentStatus } = useSessionContext();
   return <div data-testid="reviewer-status">{agentStatus['agent:reviewer:main']?.status ?? 'NONE'}</div>;
@@ -149,7 +143,6 @@ describe('SessionContext', () => {
           : input.url;
 
       if (url.includes('/api/server-info')) return Promise.resolve(jsonResponse({ agentName: 'Jen' }));
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -207,7 +200,6 @@ describe('SessionContext', () => {
         } as Response);
       }
       if (url.includes('/api/server-info')) return Promise.resolve(jsonResponse({ agentName: 'Jen' }));
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -286,7 +278,6 @@ describe('SessionContext', () => {
         } as Response);
       }
       if (url.includes('/api/server-info')) return Promise.resolve(jsonResponse({ agentName: 'Jen' }));
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -342,7 +333,6 @@ describe('SessionContext', () => {
           ? input.toString()
           : input.url;
       if (url.includes('/api/server-info')) return Promise.resolve(jsonResponse({ agentName: 'Jen' }));
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -493,7 +483,6 @@ describe('SessionContext', () => {
           defaultAgentWorkspaceRoot: '/managed/workspaces',
         }));
       }
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -599,7 +588,6 @@ describe('SessionContext', () => {
       if (url.includes('/api/server-info')) {
         return Promise.resolve(jsonResponse({ agentName: 'Jen', defaultAgentWorkspaceRoot: '/managed/workspaces/' }));
       }
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -1533,7 +1521,6 @@ describe('SessionContext', () => {
       if (url.includes('/api/workspace/identity?agentId=reviewer')) {
         return Promise.resolve(jsonResponse({ ok: true, content: '# IDENTITY.md\n- Name: Reviewer Prime\n- Role: Review agent\n' }));
       }
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -1575,7 +1562,6 @@ describe('SessionContext', () => {
       if (url.includes('/api/workspace/identity?agentId=reviewer')) {
         return Promise.resolve(jsonResponse({ ok: true, content: '# IDENTITY.md\n- Role: Review agent\n' }));
       }
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -1618,7 +1604,6 @@ describe('SessionContext', () => {
       if (url.includes('/api/workspace/identity?agentId=reviewer')) {
         return Promise.resolve(jsonResponse({ ok: true, content: '# IDENTITY.md\n- Role: Review agent\n' }));
       }
-      if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
       if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse({ ok: true, sessions: [] }));
       return Promise.resolve(jsonResponse({}));
     }) as typeof fetch;
@@ -2253,27 +2238,6 @@ describe('SessionContext', () => {
     expect(rpcAfterReconnect).not.toHaveBeenCalledWith('sessions.list', expect.anything());
   });
 
-  it('records a chat error as a failure in the event log', async () => {
-    render(
-      <SessionProvider>
-        <SessionEventLog />
-      </SessionProvider>,
-    );
-    await waitFor(() => expect(subscribedHandler).not.toBeNull());
-
-    act(() => {
-      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:main:main', state: 'final' } });
-    });
-    expect(screen.getByText('Response complete')).toHaveClass('text-foreground');
-    expect(screen.queryByLabelText('Failed')).toBeNull();
-
-    act(() => {
-      subscribedHandler?.({ type: 'event', event: 'chat', payload: { sessionKey: 'agent:main:main', state: 'error' } });
-    });
-    expect(screen.getByText('Chat error')).toHaveClass('text-destructive');
-    expect(screen.getByLabelText('Failed')).toHaveAttribute('data-state', 'error');
-  });
-
   it('keeps the main session dark while a heartbeat runs on it', async () => {
     const MAIN = 'agent:main:main';
     function MainPaneProbe() {
@@ -2819,7 +2783,6 @@ describe('SessionContext', () => {
       const fetchMock = vi.fn((input: string | URL | Request) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         if (url.includes('/api/server-info')) return Promise.resolve(jsonResponse({ agentName: 'Jen' }));
-        if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
         if (url.includes('/api/sessions/hidden')) return Promise.resolve(jsonResponse(answer));
         return Promise.resolve(jsonResponse({}));
       });
@@ -2865,7 +2828,6 @@ describe('SessionContext', () => {
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         if (url.includes('/api/server-info')) return Promise.resolve(jsonResponse({ agentName: 'Jen' }));
-        if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
         if (url.includes('/api/sessions/hidden')) {
           hiddenCount += 1;
           // The second request (refresh A) answers "missing" only after refresh B found the file
@@ -2907,7 +2869,6 @@ describe('SessionContext', () => {
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         if (url.includes('/api/server-info')) return Promise.resolve(jsonResponse({ agentName: 'Jen' }));
-        if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
         if (url.includes('/api/sessions/hidden')) {
           const answer = answers[Math.min(hiddenCount, answers.length - 1)];
           hiddenCount += 1;
@@ -2940,7 +2901,6 @@ describe('SessionContext', () => {
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         if (url.includes('/api/server-info')) return Promise.resolve(jsonResponse({ agentName: 'Jen' }));
-        if (url.includes('/api/agentlog')) return Promise.resolve(jsonResponse([]));
         if (url.includes('/api/sessions/hidden')) {
           hiddenCount += 1;
           // The first request (mount) finds the file only after the second one reported it missing
@@ -2988,95 +2948,6 @@ describe('SessionContext', () => {
 
       await waitFor(() => expect(hiddenCalls()).toBe(before + 1));
       expect(screen.getByText('Cron: Nightly')).toBeInTheDocument();
-    });
-  });
-  describe('the agent log with Nerve open in more than one tab', () => {
-    const main = 'agent:main:main';
-    let posted: Array<Record<string, unknown>>;
-    let handlers: Array<(msg: GatewayEvent) => void>;
-
-    function AgentLogLines({ id }: { id: string }) {
-      const { agentLogEntries } = useSessionContext();
-      return <div data-testid={id}>{agentLogEntries.map((entry) => entry.text).join(' | ')}</div>;
-    }
-
-    beforeEach(() => {
-      posted = [];
-      handlers = [];
-      subscribeMock.mockImplementation((handler: (msg: GatewayEvent) => void) => {
-        handlers.push(handler);
-        return () => { handlers.splice(handlers.indexOf(handler), 1); };
-      });
-      const answer = globalThis.fetch;
-      globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        if (url.includes('/api/agentlog') && init?.method === 'POST') {
-          posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-          return Promise.resolve(jsonResponse({ ok: true }));
-        }
-        return (answer as typeof fetch)(input, init);
-      }) as typeof fetch;
-    });
-
-    function deliver(event: GatewayEvent) {
-      act(() => { for (const handler of handlers) handler(event); });
-    }
-
-    it('gives every tab the same key for a run\'s lines, so the server keeps each once', async () => {
-      render(
-        <>
-          <SessionProvider><AgentLogLines id="tab-a" /></SessionProvider>
-          <SessionProvider><AgentLogLines id="tab-b" /></SessionProvider>
-        </>,
-      );
-      await waitFor(() => expect(handlers).toHaveLength(2));
-
-      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'delta', runId: 'run-1' } });
-      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'final', runId: 'run-1' } });
-
-      await waitFor(() => expect(screen.getByTestId('tab-a').textContent).toBe('finished response | thinking…'));
-      expect(screen.getByTestId('tab-b').textContent).toBe('finished response | thinking…');
-      expect(posted.map((entry) => entry.key)).toEqual([
-        `start|${main}|run-1`, `start|${main}|run-1`,
-        `end|${main}|run-1`, `end|${main}|run-1`,
-      ]);
-    });
-
-    it('logs a finished run once when both its lifecycle end and its chat final arrive', async () => {
-      render(<SessionProvider><AgentLogLines id="tab" /></SessionProvider>);
-      await waitFor(() => expect(handlers).toHaveLength(1));
-
-      deliver({ type: 'event', event: 'agent', payload: { sessionKey: main, runId: 'run-1', stream: 'lifecycle', data: { phase: 'start' } } });
-      deliver({ type: 'event', event: 'agent', payload: { sessionKey: main, runId: 'run-1', stream: 'lifecycle', data: { phase: 'end' } } });
-      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'final', runId: 'run-1' } });
-
-      await waitFor(() => expect(screen.getByTestId('tab').textContent).toBe('finished response | thinking…'));
-    });
-
-    it('logs the next run again, and a tool call once under its call id', async () => {
-      render(<SessionProvider><AgentLogLines id="tab" /></SessionProvider>);
-      await waitFor(() => expect(handlers).toHaveLength(1));
-
-      const call = { type: 'toolCall', id: 'call_1', name: 'exec', arguments: { command: 'ls' } };
-      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'delta', runId: 'run-1', content: [call] } });
-      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'final', runId: 'run-1' } });
-      deliver({ type: 'event', event: 'chat', payload: { sessionKey: main, state: 'delta', runId: 'run-2' } });
-
-      await waitFor(() => expect(screen.getByTestId('tab').textContent?.split(' | ')).toHaveLength(4));
-      expect(posted.find((entry) => entry.icon === '🔧')?.key).toBe(`tool|${main}|call_1`);
-      expect(posted.filter((entry) => entry.text === 'thinking…').map((entry) => entry.key))
-        .toEqual([`start|${main}|run-1`, `start|${main}|run-2`]);
-    });
-
-    it('sends no key for an event that carries no id', async () => {
-      render(<SessionProvider><AgentLogLines id="tab" /></SessionProvider>);
-      await waitFor(() => expect(handlers).toHaveLength(1));
-
-      deliver({ type: 'event', event: 'connect.challenge', payload: {} });
-      deliver({ type: 'event', event: 'connect.challenge', payload: {} });
-
-      await waitFor(() => expect(screen.getByTestId('tab').textContent).toBe('connected to gateway | connected to gateway'));
-      expect(posted.every((entry) => entry.key === undefined)).toBe(true);
     });
   });
 });

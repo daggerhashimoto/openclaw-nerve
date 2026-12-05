@@ -100,6 +100,22 @@ function broadcastWorkspaceMemoryChanged(agentId: string, file: string): void {
   });
 }
 
+function announceMemoryFileChanged(agentId: string): void {
+  broadcastSoon(getScopedSourceKey(agentId, 'MEMORY.md'), () => {
+    console.log(`[file-watcher] ${agentId}: MEMORY.md changed`);
+    broadcastWorkspaceMemoryChanged(agentId, 'MEMORY.md');
+    broadcastWorkspaceFileChanged(agentId, 'MEMORY.md');
+  });
+}
+
+function announceDailyMemoryChanged(agentId: string, file: string): void {
+  broadcastSoon(getScopedSourceKey(agentId, `daily:${file}`), () => {
+    console.log(`[file-watcher] ${agentId}: ${file} changed`);
+    broadcastWorkspaceMemoryChanged(agentId, file);
+    broadcastWorkspaceFileChanged(agentId, `memory/${file}`);
+  });
+}
+
 function discoverWorkspaces(): AgentWorkspace[] {
   const workspaces = new Map<string, AgentWorkspace>();
   const mainWorkspace = resolveAgentWorkspace('main');
@@ -165,11 +181,7 @@ function watchWorkspaceMemoryFile(workspace: AgentWorkspace): void {
   try {
     const watcher = watch(workspace.memoryPath, (eventType) => {
       if (eventType !== 'change') return;
-      broadcastSoon(getScopedSourceKey(workspace.agentId, 'MEMORY.md'), () => {
-        console.log(`[file-watcher] ${workspace.agentId}: MEMORY.md changed`);
-        broadcastWorkspaceMemoryChanged(workspace.agentId, 'MEMORY.md');
-        broadcastWorkspaceFileChanged(workspace.agentId, 'MEMORY.md');
-      });
+      announceMemoryFileChanged(workspace.agentId);
     });
 
     memoryWatchers.set(workspace.agentId, watcher);
@@ -187,11 +199,7 @@ function watchWorkspaceMemoryDir(workspace: AgentWorkspace): void {
     const watcher = watch(workspace.memoryDir, (_eventType, filename) => {
       const file = getWatchFilename(filename);
       if (!file?.endsWith('.md')) return;
-      broadcastSoon(getScopedSourceKey(workspace.agentId, `daily:${file}`), () => {
-        console.log(`[file-watcher] ${workspace.agentId}: ${file} changed`);
-        broadcastWorkspaceMemoryChanged(workspace.agentId, file);
-        broadcastWorkspaceFileChanged(workspace.agentId, `memory/${file}`);
-      });
+      announceDailyMemoryChanged(workspace.agentId, file);
     });
 
     memoryDirWatchers.set(workspace.agentId, watcher);
@@ -215,7 +223,24 @@ function watchWorkspaceTree(workspace: AgentWorkspace): void {
       const segments = normalized.split('/');
       if (segments.some(seg => seg && (isExcluded(seg) || seg.startsWith('.')))) return;
 
-      if (normalized === 'MEMORY.md' || normalized.startsWith('memory/')) return;
+      // MEMORY.md and memory/*.md have watchers of their own. One the agent wrote after Nerve started (a new
+      // install has neither until the first memory) has none yet: it is watched from now on, and this change,
+      // which that watcher never saw, is sent under the same key, so the next one is not sent twice.
+      if (normalized === 'MEMORY.md') {
+        if (!memoryWatchers.has(workspace.agentId)) {
+          watchWorkspaceMemoryFile(workspace);
+          announceMemoryFileChanged(workspace.agentId);
+        }
+        return;
+      }
+      if (normalized.startsWith('memory/')) {
+        const file = normalized.slice('memory/'.length);
+        if (!memoryDirWatchers.has(workspace.agentId) && file.endsWith('.md') && !file.includes('/')) {
+          watchWorkspaceMemoryDir(workspace);
+          announceDailyMemoryChanged(workspace.agentId, file);
+        }
+        return;
+      }
       queueWorkspaceFileChanged(workspace.agentId, normalized);
     });
 

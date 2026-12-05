@@ -139,6 +139,8 @@ const HIT_MS = 1_600;
 const MAX_SUMMARY_KEYS = 50;
 const ACTIVITY_STEP_MS = 60_000;
 const BRIEF_HIDDEN_KEY = 'nerve:attention:briefHidden';
+/** The default agent's main chat, which the gateway creates with its first message. */
+const DEFAULT_AGENT_MAIN_KEY = 'agent:main:main';
 /** A receipt among the phone's cards stands as a card of its own. */
 const PHONE_RECEIPT = 'attention-card border-b-0';
 
@@ -714,6 +716,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const { hueFor } = useAgentHues(ownerIds);
 
   const askTargets = useMemo<AskTarget[]>(() => {
+    // A new gateway lists no chat until the first message, yet its default agent is there to ask.
+    if (topSessions.length === 0) return sessionsLoading ? [] : [{ sessionKey: DEFAULT_AGENT_MAIN_KEY, agentId: 'main' }];
     return topSessions.flatMap((session) => {
       const sessionKey = getSessionKey(session);
       if (!sessionKey) return [];
@@ -727,7 +731,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             : agentId;
       return [{ sessionKey, agentId, name, hue: agentId ? hueFor(agentId) : undefined }];
     });
-  }, [topSessions, agentNames, hueFor]);
+  }, [topSessions, agentNames, hueFor, sessionsLoading]);
 
   const [selectedAskKey, setSelectedAskKey] = useState<string>('');
   // On phones the box under the lead question answers it: an `ask_user` prompt from an agent's

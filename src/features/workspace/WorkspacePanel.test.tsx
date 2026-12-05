@@ -26,9 +26,9 @@ vi.mock('./tabs', () => ({
   CronsTab: ({ crons, focusCronId, focusNonce }: { crons: { activeCount: number }; focusCronId?: string | null; focusNonce?: number }) => (
     <div data-testid="crons-tab" data-active-count={crons.activeCount} data-focus-cron={focusCronId ?? ''} data-focus-nonce={focusNonce ?? ''} />
   ),
-  ConfigTab: ({ agentId, lastChangedEvent }: { agentId: string; lastChangedEvent?: { path: string } | null }) => {
+  ConfigTab: ({ agentId, fileChanges }: { agentId: string; fileChanges?: Array<{ path: string }> }) => {
     configTabRenderLog.push({ agentId });
-    return <div data-testid="config-tab" data-changed-path={lastChangedEvent?.path ?? ''}>config:{agentId}</div>;
+    return <div data-testid="config-tab" data-changed-path={fileChanges?.map((change) => change.path).join(',') ?? ''}>config:{agentId}</div>;
   },
   SkillsTab: ({ agentId }: { agentId: string }) => {
     skillsTabRenderLog.push(agentId);
@@ -85,15 +85,18 @@ describe('WorkspacePanel', () => {
     expect(skillsTabRenderLog).toEqual(['alpha']);
   });
 
-  it('hands the latest file.changed event to the Config tab', () => {
+  it('hands the recent file.changed events to the Config tab', () => {
     localStorage.setItem('nerve-workspace-tab', 'config');
     const props = { workspaceAgentId: 'alpha', memories: [], onRefreshMemories: vi.fn() };
 
     const { rerender } = render(<WorkspacePanel {...props} />);
     expect(screen.getByTestId('config-tab')).toHaveAttribute('data-changed-path', '');
 
-    rerender(<WorkspacePanel {...props} lastChangedEvent={{ path: 'SOUL.md', agentId: 'alpha', sequence: 1 }} />);
-    expect(screen.getByTestId('config-tab')).toHaveAttribute('data-changed-path', 'SOUL.md');
+    rerender(<WorkspacePanel {...props} fileChanges={[
+      { path: 'notes/today.md', agentId: 'alpha', sequence: 1 },
+      { path: 'SOUL.md', agentId: 'alpha', sequence: 2 },
+    ]} />);
+    expect(screen.getByTestId('config-tab')).toHaveAttribute('data-changed-path', 'notes/today.md,SOUL.md');
   });
 
   it('falls back to memory when kanban is hidden but persisted as active', () => {

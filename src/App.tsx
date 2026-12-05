@@ -138,6 +138,8 @@ function nextOpenRequestNonce(): number {
 }
 
 const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
+/** Recent file changes kept for the tree and the Config tab; each handles those it has not seen yet. */
+const MAX_RECENT_FILE_CHANGES = 500;
 
 /** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
 function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue>) {
@@ -320,8 +322,10 @@ export default function App({ onLogout }: AppProps) {
     serverSideAuth,
   } = useConnectionManager();
 
-  // Track file change events for tree refresh. Sequence keeps repeated same-path updates visible.
-  const [lastChangedEvent, setLastChangedEvent] = useState<FileTreeChangeEvent | null>(null);
+  // Recent file change events for the tree and the Config tab, oldest first. A list, not the latest one: changes
+  // that land together (an agent's new folder and its first file) would otherwise leave only the last.
+  // Sequence keeps repeated same-path updates visible.
+  const [fileChanges, setFileChanges] = useState<FileTreeChangeEvent[]>([]);
   const [revealRequest, setRevealRequest] = useState<{
     id: number;
     path: string;
@@ -428,11 +432,8 @@ export default function App({ onLogout }: AppProps) {
   // Single file.changed handler, feeds both open files and tree refresh.
   const onFileChanged = useCallback((path: string, targetAgentId: string) => {
     handleFileChanged(path, targetAgentId);
-    setLastChangedEvent({
-      path,
-      agentId: targetAgentId,
-      sequence: ++fileTreeChangeSequenceRef.current,
-    });
+    const change = { path, agentId: targetAgentId, sequence: ++fileTreeChangeSequenceRef.current };
+    setFileChanges((prev) => [...prev, change].slice(-MAX_RECENT_FILE_CHANGES));
   }, [handleFileChanged]);
 
   // The event stream is back after a drop: file changes sent meanwhile are lost, so read the open tabs and the tree again.
@@ -1363,7 +1364,7 @@ export default function App({ onLogout }: AppProps) {
               onOpenBoard={() => setViewMode('kanban')}
               onOpenTask={openTaskInBoard}
               focusRequest={workspaceFocusRequest}
-              lastChangedEvent={lastChangedEvent}
+              fileChanges={fileChanges}
             />
           </PanelErrorBoundary>
         </div>
@@ -1416,7 +1417,7 @@ export default function App({ onLogout }: AppProps) {
           onOpenBoard={() => setViewMode('kanban')}
           onOpenTask={openTaskInBoard}
           focusRequest={workspaceFocusRequest}
-          lastChangedEvent={lastChangedEvent}
+          fileChanges={fileChanges}
         />
       </PanelErrorBoundary>
     </Suspense>
@@ -1603,7 +1604,7 @@ export default function App({ onLogout }: AppProps) {
                 onOpenFile={openFile}
                 onAddToChat={(path, kind, agentId) => chatPanelRef.current?.addWorkspacePath(path, kind, agentId ?? workspaceAgentId)}
                 addToChatEnabled={addToChatEnabled}
-                lastChangedEvent={lastChangedEvent}
+                fileChanges={fileChanges}
                 resyncRequest={fileTreeResyncRequest}
                 revealRequest={revealRequest}
                 onRemapOpenPaths={remapOpenPaths}
@@ -1634,7 +1635,7 @@ export default function App({ onLogout }: AppProps) {
                     onOpenFile={openFile}
                     onAddToChat={(path, kind, agentId) => chatPanelRef.current?.addWorkspacePath(path, kind, agentId ?? workspaceAgentId)}
                     addToChatEnabled={addToChatEnabled}
-                    lastChangedEvent={lastChangedEvent}
+                    fileChanges={fileChanges}
                     resyncRequest={fileTreeResyncRequest}
                     revealRequest={revealRequest}
                     onRemapOpenPaths={remapOpenPaths}

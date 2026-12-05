@@ -23,6 +23,7 @@ import {
 } from './configFiles';
 
 const NO_VIEW_OPTIONS: InlineSelectOption[] = [];
+const NO_FILE_CHANGES: FileTreeChangeEvent[] = [];
 
 function getConfigDraftKind(fileKey: string): string {
   return `config-editor:${fileKey}`;
@@ -64,8 +65,8 @@ async function createSeededChatPathLinksTemplate(agentId: string): Promise<strin
 
 interface ConfigTabProps {
   agentId: string;
-  /** The latest file.changed event (SSE). The shown file reloads when the agent changes it, unless an edit is open. */
-  lastChangedEvent?: FileTreeChangeEvent | null;
+  /** Recent file.changed events (SSE), oldest first. The shown file reloads when the agent changes it, unless an edit is open. */
+  fileChanges?: FileTreeChangeEvent[];
   /** Extra entries at the end of the file picker that switch the panel to another view. */
   viewOptions?: InlineSelectOption[];
   /** Called with the chosen view option's value; unsaved edits are guarded first. */
@@ -73,7 +74,12 @@ interface ConfigTabProps {
 }
 
 /** Workspace tab displaying an editable agent config file (YAML/TOML). */
-export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPTIONS, onViewChange }: ConfigTabProps) {
+export function ConfigTab({
+  agentId,
+  fileChanges = NO_FILE_CHANGES,
+  viewOptions = NO_VIEW_OPTIONS,
+  onViewChange,
+}: ConfigTabProps) {
   const [selectedKey, setSelectedKey] = useState(() => getInitialSelectedKey(agentId));
   const { content, isLoading, error, exists, load, save } = useWorkspaceFile(agentId);
   const initialDraft = readPersistedDraft<string>(getConfigDraftKind(getInitialSelectedKey(agentId)), agentId);
@@ -83,8 +89,8 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
   const [pendingSwitchKey, setPendingSwitchKey] = useState<string | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  // A mount loads the file anyway, so an event already in hand is not replayed
-  const lastHandledChangeRef = useRef<number | null>(lastChangedEvent?.sequence ?? null);
+  // A mount loads the file anyway, so events already in hand are not replayed
+  const lastHandledChangeRef = useRef(fileChanges.at(-1)?.sequence ?? 0);
   // The shown file changed on disk while an edit or a request kept the reload back
   const pendingReloadRef = useRef(false);
 
@@ -221,16 +227,19 @@ export function ConfigTab({ agentId, lastChangedEvent, viewOptions = NO_VIEW_OPT
 
   // The agent rewrote the file on disk: show it. A change to the shown file is remembered, and the
   // file reloads once no edit is open and no request is running, so Edit never seeds from an old copy.
-  // Each event is handled once; a later event for another file cannot cancel the remembered reload.
+  // Each event is handled once, every one of those that land together; a later event for another file cannot
+  // cancel the remembered reload.
   useEffect(() => {
-    if (lastChangedEvent && lastChangedEvent.agentId === agentId
-      && lastHandledChangeRef.current !== lastChangedEvent.sequence) {
-      lastHandledChangeRef.current = lastChangedEvent.sequence;
-      if (lastChangedEvent.path === selectedLabel) pendingReloadRef.current = true;
+    const fresh = fileChanges.filter((change) => change.sequence > lastHandledChangeRef.current);
+    if (fresh.length > 0) {
+      lastHandledChangeRef.current = fresh[fresh.length - 1].sequence;
+      if (fresh.some((change) => change.agentId === agentId && change.path === selectedLabel)) {
+        pendingReloadRef.current = true;
+      }
     }
     if (!pendingReloadRef.current || editing || isLoading) return;
     loadFile();
-  }, [agentId, editing, isLoading, lastChangedEvent, loadFile, selectedLabel]);
+  }, [agentId, editing, isLoading, fileChanges, loadFile, selectedLabel]);
 
   return (
     <div className="h-full flex flex-col min-h-0">

@@ -99,7 +99,9 @@ const {
   const setActiveFileTab = vi.fn();
   const resyncOpenFiles = vi.fn();
   const closeFileSpy = vi.fn();
-  const dashboardOptions: { current: { onReconnect?: () => void } | undefined } = { current: undefined };
+  const dashboardOptions: {
+    current: { onReconnect?: () => void; onFileChanged?: (path: string, agentId: string) => void } | undefined;
+  } = { current: undefined };
 
   const useOpenFilesMock = vi.fn((agentId: string) => ({
     openFiles: [{ path: 'shared.md', name: 'shared.md', content: 'draft', savedContent: 'draft', dirty: dirtyStateByAgent[agentId] ?? false }],
@@ -223,7 +225,7 @@ vi.mock('@/hooks/useConnectionManager', () => ({
 }));
 
 vi.mock('@/hooks/useDashboardData', () => ({
-  useDashboardData: (options: { onReconnect?: () => void }) => {
+  useDashboardData: (options: { onReconnect?: () => void; onFileChanged?: (path: string, agentId: string) => void }) => {
     dashboardOptions.current = options;
     return {
       memories: [],
@@ -268,10 +270,11 @@ vi.mock('@/features/command-palette/commands', () => ({
 
 vi.mock('@/features/file-browser', () => ({
   useOpenFiles: useOpenFilesMock,
-  FileTreePanel: ({ onAddToChat, addToChatEnabled, resyncRequest }: {
+  FileTreePanel: ({ onAddToChat, addToChatEnabled, resyncRequest, fileChanges }: {
     onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => void | Promise<void>;
     addToChatEnabled?: boolean;
     resyncRequest?: number;
+    fileChanges?: Array<{ path: string }>;
   }) => (
     <>
       {addToChatEnabled ? (
@@ -280,6 +283,7 @@ vi.mock('@/features/file-browser', () => ({
         </button>
       ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>}
       <span data-testid="file-tree-resync-request">{resyncRequest}</span>
+      <span data-testid="file-tree-changes">{(fileChanges ?? []).map((change) => change.path).join(',')}</span>
     </>
   ),
   TabbedContentArea: ({ workspaceAgentId, onSaveFile, onCloseTab, onOverwriteFile, chatPanel, openBeads, onOpenBeadId }: {
@@ -722,6 +726,18 @@ describe('App file workspace scoping', () => {
 
     expect(resyncOpenFiles).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('file-tree-resync-request')).toHaveTextContent('1');
+  });
+
+  it('hands the tree every file change that lands together, not only the last', async () => {
+    render(<App />);
+    await screen.findByTestId('file-tree-changes');
+
+    act(() => {
+      dashboardOptions.current?.onFileChanged?.('reports', 'main');
+      dashboardOptions.current?.onFileChanged?.('reports/today.md', 'main');
+    });
+
+    expect(screen.getByTestId('file-tree-changes')).toHaveTextContent('reports,reports/today.md');
   });
 
   // The conflict notice itself lives on the tab (TabbedContentArea and useOpenFiles tests); here only the wiring.

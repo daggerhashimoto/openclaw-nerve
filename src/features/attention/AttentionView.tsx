@@ -2174,7 +2174,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               {dayHeading(now)}
             </p>
             {pill}
-            <button type="button" onClick={onRefresh} className={cn(variantClass('text', true), 'shrink-0 text-[0.867rem]')}>
+            <button
+              type="button"
+              onClick={onRefresh}
+              aria-busy={waiting || undefined}
+              className={cn(variantClass('text', true), 'shrink-0 text-[0.867rem]', waiting && 'opacity-60')}
+            >
               Refresh
             </button>
           </div>

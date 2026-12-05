@@ -1077,6 +1077,20 @@ describe('AttentionView', () => {
     expect(screen.queryByText('New')).not.toBeInTheDocument();
   });
 
+  it('the phone Refresh button says the read is out too', () => {
+    const first = task({ id: 't1', title: 'First review', resultAt: NOW - HOUR });
+    const value = setSources({ tasks: [first], sources: allLive() });
+    const { rerenderWith } = renderView({ compact: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(value.refresh).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveAttribute('aria-busy', 'true');
+
+    setSources({ tasks: [first], sources: allLive(), refresh: value.refresh });
+    rerenderWith({});
+    expect(screen.getByRole('button', { name: 'Refresh' })).not.toHaveAttribute('aria-busy');
+  });
+
   describe('per-item Mark seen', () => {
     it('per-item Mark seen hides only that failure', () => {
       setSources({

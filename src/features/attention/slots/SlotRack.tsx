@@ -436,7 +436,7 @@ export function SlotRack({
     writeStoredDensity(next);
   };
 
-  const totalAgents = slotsBoard.agentCount + slotsBoard.idle.length;
+  const totalAgents = slotsBoard.agentCount + slotsBoard.idle.length + slotsBoard.waiting;
 
   const idleRosterLine = slotsBoard.idle.length > 0 && (
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[0.8rem]">
@@ -806,7 +806,7 @@ export function PhoneMotion({
   onGiveWork: (agentId: string) => void;
 }) {
   const { groups, idle } = slotsBoard;
-  const noAgents = groups.length === 0 && idle.length === 0 && !sessionsLoading && !hasAgentError;
+  const noAgents = groups.length === 0 && idle.length === 0 && slotsBoard.waiting === 0 && !sessionsLoading && !hasAgentError;
   return (
     <>
       <section

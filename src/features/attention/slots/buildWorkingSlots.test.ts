@@ -146,5 +146,6 @@ describe('buildWorkingSlots', () => {
     expect(board.groups).toEqual([]);
     // Waiting is not free: only Jen is offered work.
     expect(board.idle.map((agent) => agent.name)).toEqual(['Jen']);
+    expect(board.waiting).toBe(2);
   });
 });

@@ -68,6 +68,8 @@ export interface WorkingSlotsBoard {
   agentCount: number;
   groups: AgentSlotGroup[];
   idle: IdleAgent[];
+  /** Agents left out of both because they wait on the operator's answer (see `awaiting`). */
+  waiting: number;
 }
 
 export interface WorkingSlotsInput {
@@ -155,6 +157,7 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
   const placedItemKeys = new Set<string>();
   const groups: AgentSlotGroup[] = [];
   const idle: IdleAgent[] = [];
+  let waiting = 0;
 
   for (const root of getTopLevelAgentSessions(sessions as Session[])) {
     const rootKey = getSessionKey(root);
@@ -235,6 +238,8 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
       });
     } else if (!awaitingAgents.has(agentId)) {
       idle.push({ agentId, name, open: roomOpen });
+    } else {
+      waiting += 1;
     }
   }
 
@@ -299,5 +304,6 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
     agentCount: orderedGroups.length,
     groups: orderedGroups,
     idle,
+    waiting,
   };
 }

@@ -96,9 +96,12 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
 
   /* Populate fields when a task opens. When the open task changes underneath (an action, its
      run, another device), refresh them too, unless the operator has unsaved edits: Save then
-     meets the version conflict, which shows the latest. */
+     meets the version conflict, which keeps the edits and takes the rest from the latest. */
   const shownTaskIdRef = useRef<string | null>(null);
   const dirtyRef = useRef(false);
+  /* The task the fields were last filled from: on a version conflict, a field still equal to it
+     was not edited and takes the latest value, and an edited one is kept. */
+  const formBaseRef = useRef<KanbanTask | null>(null);
   useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   useEffect(() => {
     if (!task) {
@@ -108,6 +111,7 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
     const opened = task.id !== shownTaskIdRef.current;
     shownTaskIdRef.current = task.id;
     if (!opened && dirtyRef.current) return;
+    formBaseRef.current = task;
     setEditTitle(task.title);
     setEditDescription(task.description || '');
     setEditStatus(task.status);
@@ -166,23 +170,26 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
         version: editVersion,
       });
       // The board may have shown this save while the form was still dirty; edit on from it.
+      formBaseRef.current = saved;
       setEditVersion(saved.version);
       setDirty(false);
     } catch (err) {
       if (err instanceof Error && err.message === 'version_conflict') {
         const latest = (err as VersionConflictError).latest;
+        const base = formBaseRef.current;
         if (latest) {
-          // Refresh drawer fields with latest server state so user can retry
-          setEditTitle(latest.title);
-          setEditDescription(latest.description || '');
-          setEditStatus(latest.status);
-          setEditPriority(getTaskPriority(latest.priority));
-          setEditLabels(latest.labels.join(', '));
-          setEditAssignee(latest.assignee || '');
+          // Keep what the operator typed; a field they did not touch follows the task. Status
+          // above all: the old one would pull a task that went on to Review back on the next Save.
+          if (!base || editTitle === base.title) setEditTitle(latest.title);
+          if (!base || editDescription === (base.description || '')) setEditDescription(latest.description || '');
+          if (!base || editStatus === base.status) setEditStatus(latest.status);
+          if (!base || editPriority === getTaskPriority(base.priority)) setEditPriority(getTaskPriority(latest.priority));
+          if (!base || editLabels === base.labels.join(', ')) setEditLabels(latest.labels.join(', '));
+          if (!base || editAssignee === (base.assignee || '')) setEditAssignee(latest.assignee || '');
           setEditVersion(latest.version);
+          formBaseRef.current = latest;
         }
-        setError('Task was modified elsewhere. Fields refreshed to latest version -- review and save again.');
-        setDirty(false);
+        setError('This task changed while you were editing. Your changes are still here. Save again to apply them.');
       } else {
         setError(err instanceof Error ? err.message : 'Save failed');
       }

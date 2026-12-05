@@ -2112,6 +2112,30 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     expect((await storedTask(stranded.id)).result).toBe('Listed and done');
   });
 
+  it('fails an unassigned task whose subagent is listed as timed out at once, not at the polling limit', async () => {
+    const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+      if (tool === 'subagents') {
+        return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, runId: 'run-primary-listed', status: 'timeout' }] };
+      }
+      return {};
+    });
+    const app = await buildApp({ invokeGatewayToolMock, executionMode: 'primary' });
+    const stranded = await strandRun(app, {
+      ranForMs: 5 * MINUTE,
+      childSessionKey: PRIMARY_CHILD,
+      runId: 'run-primary-listed',
+    });
+    const mod = await import('./kanban.js');
+
+    await mod.resumeKanbanRuns();
+    await pollOnce(3_000, async () => {
+      expect((await storedTask(stranded.id)).status).toBe('todo');
+    });
+    const failed = await storedTask(stranded.id);
+    expect(failed.run?.status).toBe('error');
+    expect(failed.run?.error).toBe('Agent run timed out');
+  });
+
   it('reads a run that is past the 60 minute limit before it counts, and fails it only if it is still going', async () => {
     const gatewayRpcMock = vi.fn(async (method: string) => {
       if (method === 'sessions.list') {
@@ -4060,6 +4084,54 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     expect(String((parentReportCall?.[1] as Record<string, unknown>).message ?? '')).toContain('Failed task');
     expect(String((parentReportCall?.[1] as Record<string, unknown>).message ?? '')).toContain(childSessionKey);
     expect(String((parentReportCall?.[1] as Record<string, unknown>).message ?? '')).toContain('Worker crashed');
+  });
+
+  it.each([
+    { status: 'timeout', error: 'Agent run timed out', reported: true },
+    { status: 'interrupted', error: 'Agent run was interrupted', reported: true },
+    { status: 'killed', error: 'Agent run was stopped', reported: false },
+  ])('ends a run whose child is $status at once with its real reason', async ({ status, error, reported }) => {
+    vi.useFakeTimers();
+    const childSessionKey = 'agent:reviewer:subagent:ended-child';
+    // Shaped like a production row: no error, agentState, busy or processing, only the status and when it ended
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') {
+        return {
+          sessions: [
+            { sessionKey: 'agent:reviewer:main' },
+            { key: childSessionKey, status, endedAt: 1_796_475_048_511, hasActiveRun: false },
+          ],
+        };
+      }
+      return {};
+    });
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: buildMockRootSessionKey,
+      launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
+        sessionKey: buildMockRootSessionKey(label),
+        parentSessionKey,
+        childSessionKey,
+        knownSessionKeysBefore: [parentSessionKey],
+      })),
+    }));
+
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const task = await createTask(app, { status: 'todo', title: 'Ended task', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+
+    await runFirstPoll(async () => {
+      const res = await app.request(`/api/kanban/tasks/${task.id}`);
+      expect((await res.json() as KanbanTask).status).toBe('todo');
+    });
+
+    const ended = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+    expect(ended.run?.status).toBe('error');
+    expect(ended.run?.error).toBe(error);
+    const parentReports = (gatewayRpcMock as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([method, params]) => method === 'sessions.send' && params?.key === 'agent:reviewer:main',
+    );
+    expect(parentReports).toHaveLength(reported ? 1 : 0);
+    if (reported) expect(String((parentReports[0][1] as Record<string, unknown>).message)).toContain(error);
   });
 
   it('ignores late stale poller completion from run 1 after run 2 is active', async () => {

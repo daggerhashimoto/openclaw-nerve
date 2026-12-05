@@ -353,6 +353,27 @@ function endsWithFinalReply(messages: Array<Record<string, unknown>>): boolean {
   return meta?.runTerminal === true || last.stopReason === 'stop';
 }
 
+/** A child's run status in lower case, as its session row or the subagent list gives it. */
+function runStatusWord(row: { status?: unknown }): string {
+  return String(row.status ?? '').toLowerCase();
+}
+
+/**
+ * The error a child's run ended with when it did not finish, or null while it is going or once it
+ * is done. Besides `failed`, a run ends `timeout` (the agent timeout), `interrupted` (a gateway
+ * restart) or `killed` (a Stop on the child): without these the card kept showing Running until
+ * the polling limit failed it an hour later.
+ */
+function unfinishedRunError(row: { status?: unknown; error?: unknown }, failedText: string): string | null {
+  const status = runStatusWord(row);
+  if (status === 'killed') return 'Agent run was stopped';
+  if (!['error', 'failed', 'timeout', 'interrupted'].includes(status)) return null;
+  if (typeof row.error === 'string' && row.error) return row.error;
+  if (status === 'timeout') return 'Agent run timed out';
+  if (status === 'interrupted') return 'Agent run was interrupted';
+  return failedText;
+}
+
 /**
  * Read `sessions.list` for a poller: the sessions active in the last day, 200 to a page. A poller
  * that must not take a session missing from the first page for a gone one passes `found`: the
@@ -510,8 +531,8 @@ function pollSessionCompletion(
         return;
       }
 
-      if (status === 'error' || status === 'failed') {
-        const errorMsg = (match.error as string) || 'Agent session failed';
+      const errorMsg = unfinishedRunError(match, 'Agent session failed');
+      if (errorMsg) {
         await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch(() => {});
         return;
       }
@@ -617,10 +638,11 @@ function pollFallbackSessionCompletion(
       }
 
       const status = session.status;
-      if (status === 'error' || status === 'failed') {
-        const errorMsg = session.error || 'Session failed';
+      const errorMsg = unfinishedRunError(session, 'Session failed');
+      if (errorMsg) {
         const failedTask = await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch(() => null);
-        if (failedTask) {
+        // A Stop sends the parent no report: the operator already knows, and it would wake the agent for nothing
+        if (failedTask && runStatusWord(session) !== 'killed') {
           try {
             await reportKanbanChildCompletionToParent({
               task: failedTask,

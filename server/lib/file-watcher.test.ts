@@ -330,6 +330,27 @@ describe('workspace tree watcher', () => {
     expect(paths).toContain('reports/today.md');
   });
 
+  it('a bulk change does not overflow a page\'s bounded event stream', async () => {
+    const { BoundedSSEWriter } = await import('./sse-backpressure.js');
+    const onDisconnect = vi.fn();
+    const written: string[] = [];
+    // A page that takes each message a millisecond after it is written.
+    const writer = new BoundedSSEWriter(
+      { writeSSE: (message) => new Promise<void>((resolve) => setTimeout(() => { written.push(message.data); resolve(); }, 1)) },
+      { label: 'test', onDisconnect, logger: { warn: vi.fn(), debug: vi.fn() } },
+    );
+    vi.mocked(broadcast).mockImplementation((event, data) => {
+      writer.enqueue({ event, data: JSON.stringify(data) });
+    });
+    const tree = await startTreeWatcher();
+
+    for (let i = 0; i < 300; i++) tree.callback('rename', `reports/batch/page_${i}.md`);
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(onDisconnect).not.toHaveBeenCalled();
+    expect(written).toHaveLength(300);
+  });
+
   it('does not log each changed workspace path', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {

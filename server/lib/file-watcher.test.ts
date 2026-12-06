@@ -180,6 +180,9 @@ describe('workspace tree watcher', () => {
       tree.callback('rename', file);
     }
     vi.advanceTimersByTime(500);
+    // The first folder's change goes at once; the others, whose windows end with it, follow in the next chunk.
+    expect(vi.mocked(broadcast).mock.calls).toEqual([['file.changed', { path: 'charts/q4.png', agentId: 'main' }]]);
+    vi.advanceTimersByTime(50);
 
     expect(vi.mocked(broadcast).mock.calls).toEqual([
       ['file.changed', { path: 'charts/q4.png', agentId: 'main' }],
@@ -310,8 +313,15 @@ describe('workspace tree watcher', () => {
     tree.callback('rename', 'reports/batch');
     tree.callback('rename', 'reports/today.md');
     vi.advanceTimersByTime(500);
+    // A page's event stream queues 64 messages and is closed past that, so the paths go out a few at a time.
+    expect(vi.mocked(broadcast).mock.calls.length).toBeGreaterThan(0);
+    expect(vi.mocked(broadcast).mock.calls.length).toBeLessThanOrEqual(16);
+    vi.advanceTimersByTime(100);
+    expect(vi.mocked(broadcast).mock.calls.length).toBeLessThanOrEqual(48);
+    vi.advanceTimersByTime(2000);
 
     const paths = vi.mocked(broadcast).mock.calls.map(([, data]) => (data as { path: string }).path);
+    expect(paths).toHaveLength(302);
     const inBatch = paths.filter((p) => p.startsWith('reports/batch/'));
     expect(inBatch).toHaveLength(300);
     expect(new Set(inBatch).size).toBe(300);

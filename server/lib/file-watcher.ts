@@ -42,6 +42,14 @@ const WORKSPACE_PREFIX = 'workspace-';
 // often it was written. Every path is sent, because an open tab and the Config tab reload only on their own path.
 const pendingWorkspacePaths = new Map<string, Set<string>>();
 
+// A page's event stream queues 64 messages and is closed when that overflows (see sse-backpressure), so a
+// bulk change is not broadcast in one go: its paths go out WORKSPACE_SEND_CHUNK at a time with a pause between
+// chunks, across all folders and agents, and a path queued twice is sent once.
+const WORKSPACE_SEND_CHUNK = 16;
+const WORKSPACE_SEND_PAUSE_MS = 50;
+const outgoingWorkspaceChanges = new Map<string, { agentId: string; filePath: string }>();
+let outgoingWorkspaceTimer: NodeJS.Timeout | null = null;
+
 // Node's own recursive watcher, the one Linux uses, throws some watch failures from inside its callbacks (a folder
 // that is already unreadable when it appears, the system's limit on watches), where no `error` listener can catch
 // them, so they would end the server. While a recursive workspace watch runs there, a process-level listener keeps
@@ -95,6 +103,32 @@ function clearPendingBroadcasts(): void {
   for (const timer of pendingBySource.values()) clearTimeout(timer);
   pendingBySource.clear();
   pendingWorkspacePaths.clear();
+  if (outgoingWorkspaceTimer) clearTimeout(outgoingWorkspaceTimer);
+  outgoingWorkspaceTimer = null;
+  outgoingWorkspaceChanges.clear();
+}
+
+function sendWorkspaceChangeChunk(): void {
+  let sent = 0;
+  for (const [key, change] of outgoingWorkspaceChanges) {
+    if (sent >= WORKSPACE_SEND_CHUNK) break;
+    outgoingWorkspaceChanges.delete(key);
+    broadcastWorkspaceFileChanged(change.agentId, change.filePath);
+    sent += 1;
+  }
+  // The pause holds even when nothing is left, so what arrives during it waits its turn.
+  outgoingWorkspaceTimer = setTimeout(() => {
+    outgoingWorkspaceTimer = null;
+    if (outgoingWorkspaceChanges.size > 0) sendWorkspaceChangeChunk();
+  }, WORKSPACE_SEND_PAUSE_MS);
+}
+
+/** Queues a folder's changed paths; the first chunk goes at once unless a pause is running. */
+function sendWorkspaceFilesChangedPaced(agentId: string, filePaths: Iterable<string>): void {
+  for (const filePath of filePaths) {
+    outgoingWorkspaceChanges.set(getScopedSourceKey(agentId, filePath), { agentId, filePath });
+  }
+  if (!outgoingWorkspaceTimer && outgoingWorkspaceChanges.size > 0) sendWorkspaceChangeChunk();
 }
 
 function queueWorkspaceFileChanged(agentId: string, filePath: string): void {
@@ -110,7 +144,7 @@ function queueWorkspaceFileChanged(agentId: string, filePath: string): void {
   broadcastSoon(source, () => {
     const batch = pendingWorkspacePaths.get(source);
     pendingWorkspacePaths.delete(source);
-    for (const changedPath of batch ?? []) broadcastWorkspaceFileChanged(agentId, changedPath);
+    sendWorkspaceFilesChangedPaced(agentId, batch ?? []);
   });
 }
 

@@ -1176,6 +1176,19 @@ describe('file-browser routes', () => {
       expect(res.status).toBe(400);
     });
 
+    it('returns 404 for a file that is gone, so an open viewer can say so', async () => {
+      const app = await buildApp();
+      const res = await app.request('/api/files/raw?path=renders/gone.png');
+      expect(res.status).toBe(404);
+      expect(((await res.json()) as { error: string }).error).toBe('File not found');
+    });
+
+    it('still returns 403 for an excluded raw path that does not exist', async () => {
+      const app = await buildApp();
+      const res = await app.request('/api/files/raw?path=node_modules/nope.png');
+      expect(res.status).toBe(403);
+    });
+
     it('returns 415 for unsupported file types', async () => {
       await fs.writeFile(path.join(tmpDir, 'file.txt'), 'hello');
       const app = await buildApp();

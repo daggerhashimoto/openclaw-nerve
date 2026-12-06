@@ -37,6 +37,8 @@ export interface OpenFile {
   errorStatus?: number;
   /** The file changed on disk while this tab had unsaved edits, which were kept, or a save of them met a newer version. */
   changedOnDisk?: boolean;
+  /** Why the last save the operator asked for failed (not a conflict). The edits stay; the next edit or save clears it. */
+  saveError?: string;
   /** Version counter for raw asset viewers (images, PDFs, video, audio) to trigger remount. */
   viewerVersion?: number;
 }

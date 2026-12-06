@@ -35,6 +35,7 @@ const MENU_ROW_TOP_OFFSET = 2;
 const TOUCH_MENU_OFFSET_X = 0;
 const TOUCH_MENU_OFFSET_Y = 0;
 const UNDO_TOAST_TTL_MS = 10_000;
+const NO_FILE_CHANGES: FileTreeChangeEvent[] = [];
 /** Requests that change a path the watcher then reports under both names. */
 const PATH_CHANGE_ENDPOINTS = new Set(['/api/files/rename', '/api/files/move', '/api/files/restore']);
 
@@ -73,8 +74,8 @@ interface FileTreePanelProps {
   /** Called before a rename, move or restore request is sent, so its own file.changed events can be told from an agent's edits. */
   onPathChangeStart?: (path: string, targetAgentId?: string) => void;
   onCloseOpenPaths?: (pathPrefix: string, targetAgentId?: string) => void;
-  /** Called externally when a file changes (SSE); refreshes affected directory. */
-  lastChangedEvent?: FileTreeChangeEvent | null;
+  /** Recent external file changes (SSE), oldest first; each refreshes the folder that holds it, once. */
+  fileChanges?: FileTreeChangeEvent[];
   /** Changes when the server-events stream is back after a drop: the tree lists what it shows again. */
   resyncRequest?: number;
   /** Ask the tree to reveal and select a workspace path. */
@@ -128,7 +129,7 @@ export function FileTreePanel({
   onRemapOpenPaths,
   onPathChangeStart,
   onCloseOpenPaths,
-  lastChangedEvent,
+  fileChanges = NO_FILE_CHANGES,
   resyncRequest = 0,
   revealRequest,
   isCompactLayout = false,
@@ -142,23 +143,38 @@ export function FileTreePanel({
     loadingPaths, workspaceInfo, toggleDirectory, selectFile, refresh, applyPathChange, handleFileChange, refreshOpenDirectories, revealPath,
   } = useFileTree(workspaceAgentId, showHiddenWorkspaceEntries);
 
-  // React to external file changes. Sequence keeps repeated same-path events distinct,
-  // and agentId prevents a stale event from one workspace from replaying in another.
-  const lastHandledChangeSequenceRef = useRef<number | null>(null);
+  // React to external file changes. Every change newer than the last one handled counts, so changes that land
+  // together (a new folder and its first file) all refresh; sequence keeps repeated same-path events distinct,
+  // and agentId prevents a stale event from one workspace from replaying in another. On mount only the
+  // latest change is handled, not the ones before it.
+  const lastHandledChangeSequenceRef = useRef((fileChanges.at(-1)?.sequence ?? 1) - 1);
   // The file the running agent last changed: lit with a live pane until the run ends.
   const [livePath, setLivePath] = useState<string | null>(null);
   // A change that arrives a beat before the run state does: remembered, and lit once the run shows.
   const pendingChangeRef = useRef<{ path: string; at: number } | null>(null);
   useEffect(() => {
-    if (!lastChangedEvent) return;
-    if (lastChangedEvent.agentId !== workspaceAgentId) return;
-    if (lastHandledChangeSequenceRef.current === lastChangedEvent.sequence) return;
+    const fresh = fileChanges.filter((change) => change.sequence > lastHandledChangeSequenceRef.current);
+    if (fresh.length === 0) return;
+    lastHandledChangeSequenceRef.current = fresh[fresh.length - 1].sequence;
 
-    lastHandledChangeSequenceRef.current = lastChangedEvent.sequence;
-    handleFileChange(lastChangedEvent.path);
-    if (agentRunning) setLivePath(lastChangedEvent.path);
-    else pendingChangeRef.current = { path: lastChangedEvent.path, at: Date.now() };
-  }, [agentRunning, handleFileChange, lastChangedEvent, workspaceAgentId]);
+    const changedPaths = fresh
+      .filter((change) => change.agentId === workspaceAgentId)
+      .map((change) => change.path);
+    if (changedPaths.length === 0) return;
+
+    // One listing per folder, however many of its files changed.
+    const listedFolders = new Set<string>();
+    for (const changedPath of changedPaths) {
+      const folder = getParentDir(changedPath);
+      if (listedFolders.has(folder)) continue;
+      listedFolders.add(folder);
+      handleFileChange(changedPath);
+    }
+
+    const latestPath = changedPaths[changedPaths.length - 1];
+    if (agentRunning) setLivePath(latestPath);
+    else pendingChangeRef.current = { path: latestPath, at: Date.now() };
+  }, [agentRunning, fileChanges, handleFileChange, workspaceAgentId]);
 
   // The stream dropped and came back: what changed meanwhile never sent an event, so list the open folders again.
   // The value at mount is already handled, so a panel that opens later does not read twice.

@@ -388,6 +388,152 @@ describe('Later', () => {
   });
 });
 
+describe('Dismiss', () => {
+  const ASKED = NOW - 20 * MINUTE;
+  const kim = (updatedAt = ASKED): Session => ({ ...KIM, updatedAt });
+  const asking = (ask: string, lastAt = ASKED) => {
+    summariesMock.mockImplementation(() => ({
+      [FORGE.key]: { status: 'ready', text: 'Done.', lastSpeaker: 'operator', judged: true },
+      [KIM.key]: { status: 'ready', text: 'Asked.', lastSpeaker: 'agent', lastAt, judged: true, ask },
+    }));
+  };
+  const askKey = `asks:${KIM.key}:ask:${ASKED}`;
+
+  it('takes the lead question out of Needs you through the undo window; only a new question brings Kim back', async () => {
+    setSessions([FORGE, kim()]);
+    asking('Should I post the notes?');
+    setSources();
+    const { rerender } = await renderView();
+    expect(heading()).toHaveAccessibleName('1 waiting on you');
+
+    fireEvent.click(within(plate()).getByRole('button', { name: 'Dismiss' }));
+    const receipt = screen.getByTestId('attention-receipt');
+    expect(receipt).toHaveTextContent('Dismissed ‘Kim’');
+    expect(within(receipt).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(screen.getByTestId('attention-announcer')).toHaveTextContent('Dismissed ‘Kim’.');
+    expect(posts()).toEqual([]);
+
+    await pass();
+    expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: askKey, wake: 'change', stamp: Number.MAX_SAFE_INTEGER } }]);
+    // Dismissed is not later: the headline is clear.
+    expect(heading()).toHaveAccessibleName('Nothing needs you');
+
+    // The chat's stamp moves with no new message (a model switch): the question stays out.
+    setSessions([FORGE, kim(Date.now())]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(heading()).toHaveAccessibleName('Nothing needs you');
+
+    // Bring back is the way to it again, from the group that says what it holds.
+    fireEvent.click(screen.getByRole('button', { name: 'Dismissed (1)' }));
+    const line = screen.getByTestId('later-line');
+    expect(line).toHaveTextContent('Kim');
+    expect(within(line).getByText('dismissed')).toBeInTheDocument();
+    expect(within(line).getByRole('button', { name: 'Bring back Kim' })).toBeInTheDocument();
+
+    // Kim asks something new: a new item, on the board at once.
+    setSessions([FORGE, kim(Date.now())]);
+    asking('Tag the release now?', Date.now());
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(plate()).toHaveTextContent('Tag the release now?');
+  });
+
+  it('Undo before the window closes sends nothing and the question is back', async () => {
+    setSessions([FORGE, kim()]);
+    asking('Should I post the notes?');
+    setSources();
+    await renderView();
+    fireEvent.click(within(plate()).getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(within(screen.getByTestId('attention-receipt')).getByRole('button', { name: 'Undo' }));
+    await pass();
+    expect(posts()).toEqual([]);
+    expect(plate()).toHaveTextContent('Should I post the notes?');
+    expect(heading()).toHaveAccessibleName('1 waiting on you');
+  });
+
+  it('a dismissed review is kept under its task version, so a new result brings it back', async () => {
+    settledChats();
+    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
+    const { rerender } = await renderView();
+    fireEvent.click(within(itemOf('Second review')).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed ‘Second review’');
+    await pass();
+    expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: 'tasks:t2:review:v1', wake: 'change', stamp: Number.MAX_SAFE_INTEGER } }]);
+    expect(heading()).toHaveAccessibleName('1 waiting on you');
+    expect(screen.getByRole('button', { name: 'Dismissed (1)' })).toBeInTheDocument();
+
+    // The task is only touched (its run's chat, a reorder elsewhere): still out.
+    setSessions([FORGE, { key: 'agent:forge:subagent:keys', updatedAt: Date.now() } as Session]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(heading()).toHaveAccessibleName('1 waiting on you');
+
+    // Sent back and finished again: a new version, a new review.
+    setSources({ tasks: [task(), task({ id: 't2', title: 'Second review', version: 2, resultAt: Date.now(), updatedAt: Date.now() })] });
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(heading()).toHaveAccessibleName('2 waiting on you');
+  });
+
+  it('is on reviews and proposals, and not on exec approvals (Deny) or failures (Mark seen)', async () => {
+    rpcMock.mockImplementation(async (method: string) => (method === 'exec.approval.list'
+      ? [{ id: 'a1', createdAtMs: NOW - 9 * MINUTE, request: { command: 'git push', agentId: 'forge', allowedDecisions: ['allow-once', 'deny'] } }]
+      : {}));
+    setSources({ tasks: [task()], proposals: [proposal()], crons: [cron()] });
+    await renderView();
+    await pass(0);
+
+    // The approval leads (it holds an agent): Later, but no Dismiss.
+    expect(within(plate()).getByRole('button', { name: 'Later' })).toBeInTheDocument();
+    expect(within(plate()).queryByRole('button', { name: 'Dismiss' })).toBeNull();
+    expect(within(itemOf('Rotate the API keys')).getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    expect(within(itemOf('Write release notes')).getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    const failure = itemOf('location-watch');
+    expect(within(failure).getByRole('button', { name: 'Later' })).toBeInTheDocument();
+    expect(within(failure).queryByRole('button', { name: 'Dismiss' })).toBeNull();
+  });
+
+  it('e dismisses the focused row, and u takes it back', async () => {
+    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
+    await renderView();
+    within(itemOf('Second review')).getByTestId('attention-row').focus();
+    fireEvent.keyDown(document.activeElement!, { key: 'e' });
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed ‘Second review’');
+    fireEvent.keyDown(document.activeElement!, { key: 'u' });
+    expect(screen.queryByTestId('attention-receipt')).toBeNull();
+    await pass();
+    expect(posts()).toEqual([]);
+    expect(itemOf('Second review')).toBeInTheDocument();
+  });
+
+  it('with something parked too, the group stays Later and counts only what is parked', async () => {
+    parked = [
+      { key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE },
+      { key: 'tasks:t2:review:v1', wake: 'change', stamp: Number.MAX_SAFE_INTEGER, parkedAt: NOW - MINUTE },
+    ];
+    settledChats();
+    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
+    await renderView();
+    expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
+    fireEvent.click(screen.getByRole('button', { name: 'Later (2)' }));
+    expect(screen.getAllByTestId('later-line').map((line) => line.textContent)).toEqual([
+      expect.stringContaining('until 12:22'),
+      expect.stringContaining('dismissed'),
+    ]);
+  });
+
+  it('the phone lead card has Dismiss beside Later', async () => {
+    setSessions([FORGE, kim()]);
+    asking('Should I post the notes?');
+    setSources();
+    await renderView({ compact: true });
+    const lead = screen.getByRole('region', { name: 'Start here' });
+    expect(within(lead).getByRole('button', { name: 'Later' })).toBeInTheDocument();
+    fireEvent.click(within(lead).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Dismissed ‘Kim’');
+    await pass();
+    expect(posts()).toEqual([{ url: '/api/attention/later', method: 'POST', body: { key: askKey, wake: 'change', stamp: Number.MAX_SAFE_INTEGER } }]);
+  });
+});
+
 describe('Mark seen', () => {
   const FAILED_KEY = `tasks:f1:task-failed:${NOW - 3 * HOUR}`;
   const SEEN_URL = '/api/attention/seen';

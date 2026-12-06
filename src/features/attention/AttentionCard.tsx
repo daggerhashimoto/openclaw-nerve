@@ -279,6 +279,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     reply,
     replyIsMain: replyMain,
     later: later ? () => later.setOpen(true) : undefined,
+    dismiss: later?.dismiss,
   }));
 
   const openButton = open && (

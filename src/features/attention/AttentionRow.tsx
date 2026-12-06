@@ -213,6 +213,7 @@ export function AttentionRow({
     hidePrimary,
     replyIsMain: replyMain,
     later: later ? () => later.setOpen(true) : undefined,
+    dismiss: later?.dismiss,
     openIsMain: openMain,
   }));
 

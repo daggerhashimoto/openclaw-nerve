@@ -18,6 +18,8 @@ export interface CommandTarget {
   /** Opens the item's source, when it has one. */
   openSource?: () => void;
   markSeen?: () => void;
+  /** Dismisses a question, review or proposal; e runs it where there is no Mark seen. */
+  dismiss?: () => void;
   reply?: { enabled: boolean; openField: () => void };
   /** Allow waits until the whole command shows: the first a opens the row instead. */
   hidePrimary?: boolean;
@@ -46,10 +48,12 @@ export function runItemCommand(command: ItemCommand, target: CommandTarget): boo
       if (!target.openSource) return false;
       target.openSource();
       return true;
-    case 'seen':
-      if (!target.markSeen) return false;
-      target.markSeen();
+    case 'seen': {
+      const run = target.markSeen ?? target.dismiss;
+      if (!run) return false;
+      run();
       return true;
+    }
     case 'later':
       if (!target.later) return false;
       target.later();

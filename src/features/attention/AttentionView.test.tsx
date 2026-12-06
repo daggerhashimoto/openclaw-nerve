@@ -706,7 +706,7 @@ describe('AttentionView', () => {
     const start = screen.getByRole('region', { name: 'Start here' });
     const startButtons = within(start).getAllByRole('button');
     expect(startButtons.filter((button) => button.className.includes('bg-primary')).map((b) => b.textContent)).toEqual(['Approve']);
-    expect(startButtons.map((button) => button.textContent)).toEqual(['Details', 'Approve', 'Request changes', 'Reply', 'Open review', 'Later']);
+    expect(startButtons.map((button) => button.textContent)).toEqual(['Details', 'Approve', 'Request changes', 'Reply', 'Open review', 'Later', 'Dismiss']);
     expect(within(start).getByRole('button', { name: 'Request changes' }).className).toContain('border-input');
     for (const button of startButtons) expect(button.className).toMatch(/min-h-\[(2\.933rem|44px|46px)\]/);
     fireEvent.click(within(start).getByRole('button', { name: 'Details' }));
@@ -1408,8 +1408,8 @@ describe('AttentionView', () => {
       renderView({ kanbanEnabled: false });
 
       const start = screen.getByRole('region', { name: 'Start here' });
-      // Later is the board's, not the item's: it stays with the tasks turned off.
-      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Run session', 'Open review', 'Reply', 'Later']);
+      // Later and Dismiss are the board's, not the item's: they stay with the tasks turned off.
+      expect(within(start).getAllByRole('button').map((button) => button.textContent)).toEqual(['Run session', 'Open review', 'Reply', 'Later', 'Dismiss']);
       for (const name of ['Approve', 'Reject', 'Request changes', 'Retry', 'Stop']) {
         expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
       }

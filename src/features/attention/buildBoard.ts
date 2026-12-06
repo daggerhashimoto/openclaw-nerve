@@ -31,7 +31,7 @@ import { getSessionAgentId, isPlaceholderIdentityName, isTopLevelAgentSessionKey
 import { isSessionLive } from '@/lib/paneState';
 import { getSessionKey, type Session } from '@/types';
 import { buildAttention, sourcesAllLive } from './buildAttention';
-import { changeStamp, isParked, laterKeyOf, type LaterEntry } from './later';
+import { changeStamp, dismissKeyOf, isParked, laterKeyOf, type LaterEntry } from './later';
 import { buildAgents, type AgentLine } from './buildAgents';
 import { failingItems } from './briefCopy';
 import { KIND_WORD } from './itemPresentation';
@@ -331,8 +331,11 @@ export function buildBoard(input: BoardInput): Board {
   const stampOf = (item: AttentionItem) => changeStamp(item, byKey, tasksById);
   const later: ParkedItem[] = [];
   const parkedIn = (lane: ParkedItem['lane']) => (item: AttentionItem) => {
-    const entry = input.later?.get(laterKeyOf(item));
-    if (!entry || !isParked(entry, stampOf(item), now)) return true;
+    // Its Later entry, or its dismissal (a review's is kept under the task version it showed).
+    const entry = [laterKeyOf(item), dismissKeyOf(item)]
+      .map((key) => input.later?.get(key))
+      .find((candidate) => candidate && isParked(candidate, stampOf(item), now));
+    if (!entry) return true;
     later.push({ item, entry, lane });
     return false;
   };

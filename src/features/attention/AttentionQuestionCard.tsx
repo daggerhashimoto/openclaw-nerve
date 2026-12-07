@@ -27,7 +27,6 @@ import { timeAgo } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 import { OUTLINE_BUTTON, PRIMARY_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
 import { WhatHappened } from './AttentionCard';
-import { headlineSize } from './itemPresentation';
 import { KeyHint } from './KeyHint';
 import { questionNavKey } from './itemCommands';
 import { LaterMenu, type LaterControl } from './LaterMenu';
@@ -270,9 +269,9 @@ export function AttentionQuestionCard({
             onClick={() => choose(question, value)}
             onKeyDown={(event) => optionArrows(event, idx)}
             className={cn(
-              'flex w-full cursor-pointer items-start gap-2.5 bg-card/55 px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50',
+              'flex w-full cursor-pointer items-start gap-2.5 bg-card/55 px-3 py-2 text-left transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50',
               chosen && 'bg-raised',
-              compact ? 'min-h-11' : 'min-h-[var(--row-unit)]',
+              compact ? 'min-h-[2.933rem]' : 'min-h-[var(--row-unit)]',
             )}
           >
             <Pane state={chosen ? 'operator' : 'off'} size="sm" className="mt-[0.3rem] shrink-0" />
@@ -315,7 +314,7 @@ export function AttentionQuestionCard({
           disabled={submitting}
           placeholder="Enter secret value…"
           onChange={(e) => questionsApi.setFreeText(prompt.id, question.questionId, e.target.value)}
-          className="nerve-question-other h-11 w-full rounded-[3px] border border-input bg-background px-2.5 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:h-8 sm:text-[0.867rem]"
+          className="nerve-question-other min-h-[2.933rem] h-[2.933rem] w-full rounded-[3px] border border-input bg-background px-2.5 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:min-h-8 sm:h-8 sm:text-[0.867rem]"
         />
       ) : (
         <textarea
@@ -332,7 +331,7 @@ export function AttentionQuestionCard({
             el.style.height = 'auto';
             el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
           }}
-          className="nerve-question-other block min-h-11 w-full resize-none rounded-[3px] border border-input bg-background px-2.5 py-2 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:min-h-[2.133rem] sm:py-1.5 sm:text-[0.867rem]"
+          className="nerve-question-other block min-h-[2.933rem] w-full resize-none rounded-[3px] border border-input bg-background px-2.5 py-2 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:min-h-[2.133rem] sm:py-1.5 sm:text-[0.867rem]"
         />
       )}
     </div>
@@ -381,7 +380,7 @@ export function AttentionQuestionCard({
             {nameEl('text-[0.867rem]')}
             <span className="min-w-0 truncate">{`asks you · ${whenWords}${stepWords}`}</span>
           </div>
-          <h3 id={headingId} className="attention-serif m-0 line-clamp-2 text-[1.067rem] font-medium leading-snug text-foreground">
+          <h3 id={headingId} className="m-0 line-clamp-2 text-[1rem] font-medium leading-snug text-foreground">
             {question.question}
           </h3>
         </div>
@@ -434,7 +433,7 @@ export function AttentionQuestionCard({
               aria-expanded={detailsOpen}
               aria-controls={detailId}
               onClick={() => setDetailsOpen((value) => !value)}
-              className={cn(TEXT_BUTTON, 'inline-flex min-h-[2.933rem] shrink-0 items-center text-[0.867rem]')}
+              className={cn(TEXT_BUTTON, 'inline-flex min-h-[2.933rem] min-w-[2.933rem] shrink-0 items-center justify-center text-[0.867rem]')}
             >
               {detailsOpen ? 'Hide details' : 'Details'}
             </button>
@@ -469,10 +468,7 @@ export function AttentionQuestionCard({
           id={headingId}
           data-nav-head=""
           tabIndex={-1}
-          className={cn(
-            'attention-serif m-0 font-medium text-foreground outline-none [text-wrap:balance]',
-            warmPrimary ? headlineSize(question.question) : 'text-[1.133rem] leading-snug',
-          )}
+          className="m-0 text-[1rem] font-semibold leading-snug text-foreground outline-none [text-wrap:balance]"
         >
           {question.question}
         </h3>
@@ -492,7 +488,7 @@ export function AttentionQuestionCard({
             type="button"
             disabled={primaryDisabled}
             onClick={goNext}
-            className={cn(warmPrimary ? PRIMARY_BUTTON : OUTLINE_BUTTON, 'min-h-[46px] w-full text-[1rem]')}
+            className={cn(warmPrimary ? PRIMARY_BUTTON : OUTLINE_BUTTON, 'min-h-[2.933rem] w-full text-[1rem]')}
           >
             {primaryLabel}
           </button>

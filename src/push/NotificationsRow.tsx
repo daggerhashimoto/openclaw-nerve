@@ -1,6 +1,6 @@
 import { Bell, BellOff } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
-import { isNerveAndroidApp } from '@/pwa/nerveAndroid';
+import { isNerveNativeApp } from '@/pwa/nerveAndroid';
 import type { PushSnapshot, PushUnsupportedReason } from './subscription';
 import { usePushNotifications, type PushBusy, type PushNotice } from './usePushNotifications';
 
@@ -155,5 +155,5 @@ function WebNotificationsSettings() {
 
 /** The live Settings row, wired to this device's push state. */
 export function NotificationsSettings() {
-  return isNerveAndroidApp() ? <AppNotificationsRow /> : <WebNotificationsSettings />;
+  return isNerveNativeApp() ? <AppNotificationsRow /> : <WebNotificationsSettings />;
 }

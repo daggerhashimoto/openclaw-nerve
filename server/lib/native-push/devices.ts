@@ -1,8 +1,9 @@
 /**
- * Registered native devices (the Android app), one per app installation.
+ * Registered native devices (the Android and iOS apps), one per app
+ * installation.
  *
  * Stored in `${NERVE_DATA_DIR:-~/.nerve}/native/devices.json` with mode 0600:
- * each record holds an FCM token and the device's payload key. Writes are
+ * each record holds a push token and the device's payload key. Writes are
  * atomic (temp file + rename) and serialised.
  * @module
  */
@@ -14,8 +15,9 @@ import { randomBytes } from 'node:crypto';
 export const MAX_NATIVE_DEVICES = 10;
 const STORE_VERSION = 1;
 
-export type NativePlatform = 'android';
-export type NativeProviderName = 'fcm';
+export type NativePlatform = 'android' | 'ios';
+export type NativeProviderName = 'fcm' | 'apns';
+export type NativePushEnvironment = 'sandbox' | 'production';
 
 export interface NativeDevice {
   /** Server id, `dev_<random>`. */
@@ -25,6 +27,8 @@ export interface NativeDevice {
   platform: NativePlatform;
   provider: NativeProviderName;
   token: string;
+  /** APNs build environment; absent for Android/FCM. */
+  environment?: NativePushEnvironment;
   /** Payload key, base64 (32 bytes). */
   key: string;
   name?: string;
@@ -41,6 +45,7 @@ export interface PublicNativeDevice {
   id: string;
   platform: NativePlatform;
   provider: NativeProviderName;
+  environment?: NativePushEnvironment;
   name?: string;
   appVersion?: string;
   createdAt: number;
@@ -55,6 +60,7 @@ export interface RegisterDeviceInput {
   platform: NativePlatform;
   provider: NativeProviderName;
   token: string;
+  environment?: NativePushEnvironment;
   key: string;
   name?: string;
   appVersion?: string;
@@ -67,6 +73,7 @@ export function toPublicDevice(device: NativeDevice): PublicNativeDevice {
     id: device.id,
     platform: device.platform,
     provider: device.provider,
+    ...(device.environment ? { environment: device.environment } : {}),
     ...(device.name ? { name: device.name } : {}),
     ...(device.appVersion ? { appVersion: device.appVersion } : {}),
     createdAt: device.createdAt,
@@ -81,8 +88,8 @@ function isDevice(value: unknown): value is NativeDevice {
   return Boolean(d)
     && typeof d.id === 'string' && DEVICE_ID_RE.test(d.id)
     && typeof d.installationId === 'string' && d.installationId.length > 0
-    && d.platform === 'android'
-    && d.provider === 'fcm'
+    && ((d.platform === 'android' && d.provider === 'fcm') || (d.platform === 'ios' && d.provider === 'apns'))
+    && (d.environment === undefined || d.environment === 'sandbox' || d.environment === 'production')
     && typeof d.token === 'string' && d.token.length > 0
     && typeof d.key === 'string' && d.key.length > 0
     && typeof d.createdAt === 'number'
@@ -127,11 +134,13 @@ export class NativeDeviceStore {
         platform: input.platform,
         provider: input.provider,
         token: input.token,
+        ...(input.environment ? { environment: input.environment } : {}),
         key: input.key,
         name: input.name ?? existing.name,
         appVersion: input.appVersion ?? existing.appVersion,
         updatedAt: now,
       };
+      if (!input.environment) delete device.environment;
       // A fresh token clears the previous delivery error.
       if (existing.token !== input.token) {
         delete device.lastError;
@@ -144,6 +153,7 @@ export class NativeDeviceStore {
         platform: input.platform,
         provider: input.provider,
         token: input.token,
+        ...(input.environment ? { environment: input.environment } : {}),
         key: input.key,
         ...(input.name ? { name: input.name } : {}),
         ...(input.appVersion ? { appVersion: input.appVersion } : {}),

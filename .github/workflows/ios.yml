@@ -1,0 +1,159 @@
+name: iOS
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'server/lib/native-push/**'
+      - 'server/routes/native.ts'
+      - 'src/pwa/**'
+      - 'src/features/calls/**'
+      - 'src/features/voice-call/**'
+      - 'src/push/**'
+      - '.github/workflows/ios.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'ios/**'
+      - 'server/lib/native-push/**'
+      - 'server/routes/native.ts'
+      - 'src/pwa/**'
+      - 'src/features/calls/**'
+      - 'src/features/voice-call/**'
+      - 'src/push/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+    inputs:
+      upload_to_testflight:
+        description: 'Build, sign, and upload to TestFlight'
+        type: boolean
+        default: false
+      changelog:
+        description: 'TestFlight "What to test" notes'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build and test on the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          DESTINATION="platform=iOS Simulator,name=iPhone 16"
+          if ! xcrun simctl list devices available | grep -q "iPhone 16"; then
+            DESTINATION="platform=iOS Simulator,name=iPhone 15"
+          fi
+          xcodebuild \
+            -project Nerve.xcodeproj \
+            -scheme Nerve \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "$DESTINATION" \
+            -derivedDataPath build \
+            -resultBundlePath build/Nerve.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            test | tee xcodebuild.log
+
+      - name: Upload Xcode logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-failure
+          path: |
+            ios/xcodebuild.log
+            ios/build/Nerve.xcresult
+          retention-days: 7
+
+  testflight:
+    name: Upload to TestFlight
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: testflight
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require App Store Connect credentials
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          missing=0
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing repository secret $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Add the four secrets in Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Install fastlane
+        run: gem install fastlane --no-document
+
+      - name: Write the App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      - name: Build, sign, and upload
+        working-directory: ios
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          TESTFLIGHT_CHANGELOG: ${{ inputs.changelog }}
+          FASTLANE_SKIP_UPDATE_CHECK: '1'
+          FASTLANE_DISABLE_COLLECTING_METRICS: '1'
+        run: |
+          if [ -z "$TESTFLIGHT_CHANGELOG" ]; then
+            export TESTFLIGHT_CHANGELOG="Build $BUILD_NUMBER"
+          fi
+          fastlane beta

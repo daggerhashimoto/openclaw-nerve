@@ -8,7 +8,7 @@
  */
 
 import { Workbox } from 'workbox-window';
-import { isNerveAndroidApp } from './nerveAndroid';
+import { isNerveNativeApp } from './nerveAndroid';
 import { readOnlineStatus } from './online';
 import { reloadPage } from './reload';
 
@@ -109,7 +109,7 @@ export function registerServiceWorker(): void {
 
   const hasServiceWorker =
     typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
-  if (hasServiceWorker && isNerveAndroidApp()) {
+  if (hasServiceWorker && isNerveNativeApp()) {
     navigator.serviceWorker
       .getRegistration('/')
       .then((existing) => existing?.unregister())

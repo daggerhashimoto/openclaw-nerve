@@ -1,8 +1,8 @@
 /**
- * Native app (Android) device registration and push status.
+ * Native app (Android and iOS) device registration and push status.
  * All routes sit behind the normal `/api` auth middleware.
  *
- * GET    /api/native/config            — provider status and the Firebase client settings
+ * GET    /api/native/config            — provider status and public client settings
  * GET    /api/native/devices           — registered devices (no tokens or keys)
  * POST   /api/native/devices           — register or refresh this installation
  * DELETE /api/native/devices/:id       — unregister a device
@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { rateLimit, rateLimitGeneral } from '../middleware/rate-limit.js';
 import {
   getNativeDeviceStore,
-  getNativePushDelivery,
+  getNativePushDeliveryFor,
   getNativePushStatus,
 } from '../lib/native-push/index.js';
 import { DEVICE_ID_RE, toPublicDevice } from '../lib/native-push/devices.js';
@@ -27,19 +27,37 @@ import { buildTestCallMessage } from '../lib/native-push/payload.js';
 
 const app = new Hono();
 
-/** A test ring is a real FCM round trip and rings a phone; keep it deliberate. */
+/** A test ring is a real push round trip and rings a phone; keep it deliberate. */
 const rateLimitNativeTest = rateLimit({ maxRequests: 5, windowMs: 60 * 1000 });
 
-const registerSchema = z.object({
-  installationId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
-  platform: z.literal('android'),
-  provider: z.literal('fcm'),
-  // FCM registration tokens are printable ASCII without spaces.
-  token: z.string().min(16).max(4096).regex(/^[\x21-\x7e]+$/),
-  key: z.string().min(40).max(64),
-  name: z.string().trim().min(1).max(80).optional(),
-  appVersion: z.string().trim().min(1).max(40).optional(),
-});
+const installationId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
+const payloadKey = z.string().min(40).max(64);
+const displayName = z.string().trim().min(1).max(80).optional();
+const appVersion = z.string().trim().min(1).max(40).optional();
+
+const registerSchema = z.union([
+  z.object({
+    installationId,
+    platform: z.literal('android'),
+    provider: z.literal('fcm'),
+    // FCM registration tokens are printable ASCII without spaces.
+    token: z.string().min(16).max(4096).regex(/^[\x21-\x7e]+$/),
+    key: payloadKey,
+    name: displayName,
+    appVersion,
+  }),
+  z.object({
+    installationId,
+    platform: z.literal('ios'),
+    provider: z.literal('apns'),
+    // PushKit hands the app a 32-byte token; it registers the hex form.
+    token: z.string().regex(/^[0-9a-fA-F]{64}$/),
+    key: payloadKey,
+    environment: z.enum(['sandbox', 'production']).optional(),
+    name: displayName,
+    appVersion,
+  }),
+]);
 
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
   try {
@@ -52,7 +70,14 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<u
 app.get('/api/native/config', rateLimitGeneral, (c) => {
   const status = getNativePushStatus();
   if (!status.enabled) return c.json({ enabled: false, reason: status.reason });
-  return c.json({ enabled: true, provider: status.provider, fcm: status.fcm.client });
+  return c.json({
+    enabled: true,
+    provider: status.providers.join(','),
+    providers: status.providers,
+    ...(status.fcm ? { fcm: status.fcm.client } : {}),
+    // Public APNs metadata. The key, Key ID and Team ID stay on the server.
+    ...(status.apns ? { apns: { topic: status.apns.topic, environment: status.apns.environment } } : {}),
+  });
 });
 
 app.get('/api/native/devices', rateLimitGeneral, (c) => {
@@ -67,6 +92,12 @@ app.post('/api/native/devices', rateLimitGeneral, async (c) => {
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     return c.json({ error: `Invalid registration: ${issue?.path.join('.') || 'body'}`, code: 'invalid_request' }, 400);
+  }
+  if (!status.providers.includes(parsed.data.provider)) {
+    return c.json({
+      error: `Native push for ${parsed.data.provider} is off on this server.`,
+      code: 'native_push_disabled',
+    }, 503);
   }
   const key = decodePayloadKey(parsed.data.key);
   if (!key) return c.json({ error: 'Invalid registration: key must be 32 bytes, base64', code: 'invalid_request' }, 400);
@@ -91,18 +122,19 @@ app.post('/api/native/devices/:id/test', rateLimitNativeTest, async (c) => {
 
   const status = getNativePushStatus();
   if (!status.enabled) return c.json({ error: status.reason, code: 'native_push_disabled' }, 503);
-  const delivery = getNativePushDelivery();
-  if (!delivery) return c.json({ error: 'Native push is unavailable', code: 'native_push_disabled' }, 503);
-  const device = delivery.store.get(id);
+  const device = getNativeDeviceStore().get(id);
   if (!device) return c.json({ error: 'This device is not registered. Open the app to register it again.', code: 'not_found' }, 404);
+
+  const delivery = getNativePushDeliveryFor(device.provider);
+  if (!delivery) return c.json({ error: `Native push for ${device.provider} is off on this server.`, code: 'native_push_disabled' }, 503);
 
   const outcome = await delivery.sendToDevice(device, buildTestCallMessage());
   if (outcome.ok) return c.json({ ok: true });
   return c.json({
     ok: false,
     error: outcome.removed
-      ? 'Firebase no longer accepts this device\'s token, so it was removed. Open the app to register again.'
-      : `Firebase did not accept the test push (${outcome.error ?? 'unknown error'})`,
+      ? 'The push service no longer accepts this device\'s token, so it was removed. Open the app to register again.'
+      : `The push service did not accept the test push (${outcome.error ?? 'unknown error'})`,
     removed: outcome.removed,
   }, 502);
 });

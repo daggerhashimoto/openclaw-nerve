@@ -130,6 +130,41 @@ describe('NativePushDelivery', () => {
     expect(push.sent.map((sent) => open(sent, a.key).agentName)).toEqual(['Kim', 'Kim', 'Linus', 'Ops bot']);
   });
 
+  it('routes each provider to its own devices and passes the APNs environment', async () => {
+    const store = new NativeDeviceStore();
+    const android = register(store, 'android');
+    const iosKey = randomBytes(32);
+    const ios = store.upsert({
+      installationId: 'install-ios',
+      platform: 'ios',
+      provider: 'apns',
+      token: 'b'.repeat(64),
+      environment: 'production',
+      key: iosKey.toString('base64'),
+    }, NOW).device;
+    const fcm = provider();
+    const apns = provider();
+    const fcmDelivery = new NativePushDelivery({ store, provider: fcm, now: () => NOW, deviceFilter: (device) => device.provider === 'fcm' });
+    const apnsDelivery = new NativePushDelivery({
+      store,
+      provider: apns,
+      now: () => NOW,
+      deviceFilter: (device) => device.provider === 'apns',
+      messageFilter: (message) => message.type !== 'call-ended',
+    });
+
+    await fcmDelivery.sendToAll(buildTestCallMessage(NOW));
+    await apnsDelivery.sendToAll(buildTestCallMessage(NOW));
+    await apnsDelivery.sendToAll({
+      v: 1, type: 'call-ended', id: 'call_x1234567', agentId: 'linus', agentName: 'Linus', state: 'missed', endedAt: NOW, sentAt: NOW,
+    });
+
+    expect(fcm.sent.map((sent) => sent.token)).toEqual([android.device.token]);
+    expect(apns.sent.map((sent) => sent.token)).toEqual([ios.token]);
+    expect(apns.sent[0].options.environment).toBe('production');
+    expect(open(apns.sent[0], iosKey).type).toBe('test');
+  });
+
   it('does not ring for a request that already stopped ringing', async () => {
     const store = new NativeDeviceStore();
     register(store, 'a');

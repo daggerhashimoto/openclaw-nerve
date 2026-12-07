@@ -1,0 +1,56 @@
+default_platform(:ios)
+
+platform :ios do
+  desc "Build Nerve for iOS and upload the build to TestFlight"
+  lane :beta do
+    app_identifier = ENV.fetch("APP_IDENTIFIER", "io.github.daggerhashimoto.nerve")
+    app_name = ENV.fetch("TESTFLIGHT_APP_NAME", "Nerve: Agent Cockpit")
+    team_id = ENV.fetch("APPLE_TEAM_ID")
+    key_id = ENV.fetch("ASC_KEY_ID")
+    issuer_id = ENV.fetch("ASC_ISSUER_ID")
+    key_path = ENV.fetch("ASC_KEY_PATH")
+
+    api_key = app_store_connect_api_key(
+      key_id: key_id,
+      issuer_id: issuer_id,
+      key_filepath: key_path,
+      duration: 1200,
+      in_house: false
+    )
+
+    # Creates the App Store Connect app record if it does not exist yet. If it
+    # does, produce() finds it by bundle id and leaves it alone.
+    produce(
+      app_identifier: app_identifier,
+      app_name: app_name,
+      team_id: team_id,
+      sku: ENV.fetch("TESTFLIGHT_SKU", "nerve-ios"),
+      language: "en-US",
+      api_key: api_key
+    )
+
+    build_app(
+      project: "Nerve.xcodeproj",
+      scheme: "Nerve",
+      configuration: "Release",
+      export_method: "app-store",
+      output_directory: "build",
+      clean: true,
+      xcargs: [
+        "-allowProvisioningUpdates",
+        "-authenticationKeyPath #{key_path}",
+        "-authenticationKeyID #{key_id}",
+        "-authenticationKeyIssuerID #{issuer_id}",
+        "DEVELOPMENT_TEAM=#{team_id}",
+        "CURRENT_PROJECT_VERSION=#{ENV.fetch('BUILD_NUMBER', '1')}"
+      ].join(" ")
+    )
+
+    upload_to_testflight(
+      api_key: api_key,
+      app_identifier: app_identifier,
+      skip_waiting_for_build_processing: true,
+      changelog: ENV.fetch("TESTFLIGHT_CHANGELOG", "Nerve for iOS")
+    )
+  end
+end

@@ -1,12 +1,14 @@
 /**
- * Native push settings: which provider is on and the Firebase credentials it
- * needs. Read from `config.nativePush` (env) and the files it points at.
+ * Native push settings: which providers are on and the credentials they need.
+ * Read from `config.nativePush` (env) and the files it points at.
  *
- * - The service-account JSON is a secret: only `fcm.ts` uses it, to sign the
- *   OAuth assertion. Nothing from it is ever sent to a client.
- * - The client settings (project id, app id, API key, sender id) are public
- *   identifiers. The Android app fetches them from `GET /api/native/config` and
- *   starts Firebase in code, so the APK needs no `google-services.json`.
+ * Android uses Firebase Cloud Messaging and needs the service-account JSON
+ * (secret) plus the app's public client settings. iOS uses APNs token auth and
+ * needs the Apple `.p8` key (secret), its Key ID and the Team ID.
+ *
+ * - Nothing secret is ever sent to a client. The Android app fetches only the
+ *   public Firebase identifiers from `GET /api/native/config`.
+ * - `NERVE_NATIVE_PUSH` accepts `fcm`, `apns`, or both (`fcm,apns`).
  * @module
  */
 
@@ -21,6 +23,9 @@ export class NativePushConfigError extends Error {
     this.name = 'NativePushConfigError';
   }
 }
+
+export type NativePushProviderName = 'fcm' | 'apns';
+export type ApnsEnvironment = 'production' | 'sandbox';
 
 /** Firebase settings the Android app needs to start Firebase Messaging. */
 export interface FcmClientConfig {
@@ -44,8 +49,24 @@ export interface FcmSettings {
   serviceAccount: FcmServiceAccount;
 }
 
+/** APNs token-auth settings. The private key never leaves the server. */
+export interface ApnsSettings {
+  keyId: string;
+  teamId: string;
+  privateKey: string;
+  /** APNs topic for the VoIP push, normally `<bundle id>.voip`. */
+  topic: string;
+  /** Default environment for devices that do not report one. */
+  environment: ApnsEnvironment;
+}
+
 export type NativePushStatus =
-  | { enabled: true; provider: 'fcm'; fcm: FcmSettings }
+  | {
+    enabled: true;
+    providers: NativePushProviderName[];
+    fcm?: FcmSettings;
+    apns?: ApnsSettings;
+  }
   | { enabled: false; reason: string };
 
 /** The env-derived input, shaped like `config.nativePush`. */
@@ -57,10 +78,18 @@ export interface NativePushEnv {
   fcmApiKey: string;
   fcmSenderId: string;
   androidPackage: string;
+  apnsKeyFile: string;
+  apnsKeyId: string;
+  apnsTeamId: string;
+  apnsTopic: string;
+  apnsEnvironment: string;
+  iosBundleId: string;
 }
 
 const GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 const GOOGLE_TOKEN_ORIGIN = 'https://oauth2.googleapis.com';
+const APNS_KEY_ID_RE = /^[A-Z0-9]{10}$/;
+const APNS_TOPIC_RE = /^[A-Za-z0-9.-]+$/;
 
 /**
  * The service account's private key, signed with RS256 to get access tokens.
@@ -156,6 +185,38 @@ export function validateClientConfig(client: FcmClientConfig): void {
   if (!/^\d+$/.test(client.senderId)) throw new NativePushConfigError('Firebase sender id must be the numeric project number');
 }
 
+/**
+ * Validate an APNs auth key (`.p8`). Token auth needs an EC P-256 key; an RSA
+ * or truncated key would only fail at send time, so reject it at startup.
+ */
+export function parseApnsKey(pem: string): string {
+  if (!pem.includes('PRIVATE KEY')) {
+    throw new NativePushConfigError('NERVE_APNS_KEY_FILE is not a PEM private key');
+  }
+  let key;
+  try {
+    key = createPrivateKey(pem);
+  } catch {
+    throw new NativePushConfigError('NERVE_APNS_KEY_FILE is not a valid PEM private key');
+  }
+  if (key.asymmetricKeyType !== 'ec') {
+    throw new NativePushConfigError(`NERVE_APNS_KEY_FILE must be an EC key (got ${key.asymmetricKeyType ?? 'unknown'})`);
+  }
+  const curve = key.asymmetricKeyDetails?.namedCurve;
+  if (curve && curve !== 'prime256v1' && curve !== 'P-256') {
+    throw new NativePushConfigError(`NERVE_APNS_KEY_FILE must use P-256 (got ${curve})`);
+  }
+  return pem;
+}
+
+export function parseApnsEnvironment(value: string): ApnsEnvironment {
+  const environment = value.trim().toLowerCase() || 'production';
+  if (environment !== 'production' && environment !== 'sandbox') {
+    throw new NativePushConfigError('NERVE_APNS_ENVIRONMENT must be production or sandbox');
+  }
+  return environment;
+}
+
 type ReadFile = (filePath: string) => string;
 
 const defaultReadFile: ReadFile = (filePath) => fs.readFileSync(filePath, 'utf8');
@@ -165,13 +226,16 @@ export function expandHome(filePath: string): string {
   return filePath === '~' || filePath.startsWith('~/') ? path.join(os.homedir(), filePath.slice(1)) : filePath;
 }
 
-function readJsonFile(filePath: string, label: string, readFile: ReadFile): unknown {
-  let raw: string;
+function readFileText(filePath: string, label: string, readFile: ReadFile): string {
   try {
-    raw = readFile(expandHome(filePath));
+    return readFile(expandHome(filePath));
   } catch (err) {
     throw new NativePushConfigError(`Could not read ${label} (${filePath}): ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`);
   }
+}
+
+function readJsonFile(filePath: string, label: string, readFile: ReadFile): unknown {
+  const raw = readFileText(filePath, label, readFile);
   try {
     return JSON.parse(raw) as unknown;
   } catch {
@@ -179,50 +243,96 @@ function readJsonFile(filePath: string, label: string, readFile: ReadFile): unkn
   }
 }
 
+function resolveFcm(env: NativePushEnv, readFile: ReadFile): FcmSettings {
+  if (!env.fcmServiceAccountFile) {
+    throw new NativePushConfigError('NERVE_FCM_SERVICE_ACCOUNT is not set');
+  }
+  const serviceAccount = parseServiceAccount(
+    readJsonFile(env.fcmServiceAccountFile, 'NERVE_FCM_SERVICE_ACCOUNT', readFile),
+  );
+
+  let client: FcmClientConfig;
+  if (env.fcmClientConfigFile) {
+    client = parseGoogleServices(
+      readJsonFile(env.fcmClientConfigFile, 'NERVE_FCM_CLIENT_CONFIG', readFile),
+      env.androidPackage,
+    );
+  } else if (env.fcmAppId || env.fcmApiKey || env.fcmSenderId) {
+    client = {
+      projectId: serviceAccount.projectId,
+      applicationId: env.fcmAppId.trim(),
+      apiKey: env.fcmApiKey.trim(),
+      senderId: env.fcmSenderId.trim(),
+    };
+    validateClientConfig(client);
+  } else {
+    throw new NativePushConfigError(
+      'Set NERVE_FCM_CLIENT_CONFIG to the app\'s google-services.json, or NERVE_FCM_APP_ID, NERVE_FCM_API_KEY and NERVE_FCM_SENDER_ID',
+    );
+  }
+
+  if (client.projectId !== serviceAccount.projectId) {
+    throw new NativePushConfigError(
+      `The service account belongs to project ${serviceAccount.projectId}, but the app settings are for ${client.projectId}`,
+    );
+  }
+  return { client, serviceAccount };
+}
+
+function resolveApns(env: NativePushEnv, readFile: ReadFile): ApnsSettings {
+  if (!env.apnsKeyFile) throw new NativePushConfigError('NERVE_APNS_KEY_FILE is not set');
+  if (!env.apnsKeyId) throw new NativePushConfigError('NERVE_APNS_KEY_ID is not set');
+  if (!env.apnsTeamId) throw new NativePushConfigError('NERVE_APNS_TEAM_ID is not set');
+
+  const keyId = env.apnsKeyId.trim();
+  const teamId = env.apnsTeamId.trim();
+  if (!APNS_KEY_ID_RE.test(keyId)) {
+    throw new NativePushConfigError('NERVE_APNS_KEY_ID must be the 10-character Key ID from the Apple Developer portal');
+  }
+  if (!APNS_KEY_ID_RE.test(teamId)) {
+    throw new NativePushConfigError('NERVE_APNS_TEAM_ID must be the 10-character Apple Developer Team ID');
+  }
+
+  const bundleId = env.iosBundleId.trim();
+  if (!bundleId || !APNS_TOPIC_RE.test(bundleId)) {
+    throw new NativePushConfigError('NERVE_IOS_BUNDLE_ID must be the app bundle id, for example io.github.daggerhashimoto.nerve');
+  }
+  const topic = env.apnsTopic.trim() || `${bundleId}.voip`;
+  if (!APNS_TOPIC_RE.test(topic)) {
+    throw new NativePushConfigError('NERVE_APNS_TOPIC must look like <bundle id>.voip');
+  }
+
+  const privateKey = parseApnsKey(readFileText(env.apnsKeyFile, 'NERVE_APNS_KEY_FILE', readFile).replace(/\\n/g, '\n'));
+  return {
+    keyId,
+    teamId,
+    privateKey,
+    topic,
+    environment: parseApnsEnvironment(env.apnsEnvironment),
+  };
+}
+
 /** Resolve the native push status from env settings. Never throws. */
 export function resolveNativePushStatus(env: NativePushEnv, readFile: ReadFile = defaultReadFile): NativePushStatus {
-  const provider = env.provider.trim().toLowerCase();
-  if (!provider || provider === 'off' || provider === 'false' || provider === 'none') {
-    return { enabled: false, reason: 'Native push is off. Set NERVE_NATIVE_PUSH=fcm to turn it on.' };
+  const raw = env.provider.trim().toLowerCase();
+  if (!raw || raw === 'off' || raw === 'false' || raw === 'none') {
+    return { enabled: false, reason: 'Native push is off. Set NERVE_NATIVE_PUSH=fcm, apns, or fcm,apns to turn it on.' };
   }
-  if (provider !== 'fcm') {
-    return { enabled: false, reason: `Unknown NERVE_NATIVE_PUSH provider "${env.provider}". Supported: fcm.` };
+
+  const requested = [...new Set(raw.split(',').map((part) => part.trim()).filter(Boolean))];
+  const unknown = requested.filter((part) => part !== 'fcm' && part !== 'apns');
+  if (unknown.length > 0) {
+    return {
+      enabled: false,
+      reason: `Unknown NERVE_NATIVE_PUSH provider "${unknown.join(', ')}". Supported: fcm, apns.`,
+    };
   }
 
   try {
-    if (!env.fcmServiceAccountFile) {
-      throw new NativePushConfigError('NERVE_FCM_SERVICE_ACCOUNT is not set');
-    }
-    const serviceAccount = parseServiceAccount(
-      readJsonFile(env.fcmServiceAccountFile, 'NERVE_FCM_SERVICE_ACCOUNT', readFile),
-    );
-
-    let client: FcmClientConfig;
-    if (env.fcmClientConfigFile) {
-      client = parseGoogleServices(
-        readJsonFile(env.fcmClientConfigFile, 'NERVE_FCM_CLIENT_CONFIG', readFile),
-        env.androidPackage,
-      );
-    } else if (env.fcmAppId || env.fcmApiKey || env.fcmSenderId) {
-      client = {
-        projectId: serviceAccount.projectId,
-        applicationId: env.fcmAppId.trim(),
-        apiKey: env.fcmApiKey.trim(),
-        senderId: env.fcmSenderId.trim(),
-      };
-      validateClientConfig(client);
-    } else {
-      throw new NativePushConfigError(
-        'Set NERVE_FCM_CLIENT_CONFIG to the app\'s google-services.json, or NERVE_FCM_APP_ID, NERVE_FCM_API_KEY and NERVE_FCM_SENDER_ID',
-      );
-    }
-
-    if (client.projectId !== serviceAccount.projectId) {
-      throw new NativePushConfigError(
-        `The service account belongs to project ${serviceAccount.projectId}, but the app settings are for ${client.projectId}`,
-      );
-    }
-    return { enabled: true, provider: 'fcm', fcm: { client, serviceAccount } };
+    const status: Extract<NativePushStatus, { enabled: true }> = { enabled: true, providers: requested as NativePushProviderName[] };
+    if (requested.includes('fcm')) status.fcm = resolveFcm(env, readFile);
+    if (requested.includes('apns')) status.apns = resolveApns(env, readFile);
+    return status;
   } catch (err) {
     return { enabled: false, reason: `Native push is misconfigured: ${(err as Error).message}` };
   }

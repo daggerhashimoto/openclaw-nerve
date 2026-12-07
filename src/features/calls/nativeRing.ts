@@ -17,7 +17,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { getAndroidAudioBridge } from '@/features/voice-call/androidAudioRoute';
-import { isNerveAndroidApp } from '@/pwa/nerveAndroid';
+import { isNerveNativeApp } from '@/pwa/nerveAndroid';
 
 export const NATIVE_RING_EVENT = 'nerve-android:native-ring';
 
@@ -34,7 +34,7 @@ function onNativeRing(event: Event): void {
 
 /** At boot, inside the app: listen for the app's answer, and ask for it. */
 export function watchNativeRinging(win: Window = window): void {
-  if (!isNerveAndroidApp(win.navigator.userAgent)) return;
+  if (!isNerveNativeApp(win.navigator.userAgent)) return;
   const bridge = getAndroidAudioBridge(win);
   if (!bridge) return;
   if (watching !== win) {

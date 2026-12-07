@@ -128,8 +128,8 @@ export const config = {
     dataDir: path.join(process.env.NERVE_DATA_DIR || path.join(os.homedir() || HOME, '.nerve'), 'calls'),
   },
 
-  // Native Android app push (server/lib/native-push, docs/ANDROID-APP.md).
-  // Off unless NERVE_NATIVE_PUSH=fcm.
+  // Native app push (server/lib/native-push, docs/ANDROID-APP.md, docs/IOS-APP.md).
+  // Off unless NERVE_NATIVE_PUSH=fcm, apns, or fcm,apns.
   nativePush: {
     provider: (process.env.NERVE_NATIVE_PUSH || '').trim().toLowerCase(),
     fcmServiceAccountFile: process.env.NERVE_FCM_SERVICE_ACCOUNT || '',
@@ -138,6 +138,14 @@ export const config = {
     fcmApiKey: process.env.NERVE_FCM_API_KEY || '',
     fcmSenderId: process.env.NERVE_FCM_SENDER_ID || '',
     androidPackage: process.env.NERVE_ANDROID_PACKAGE || 'io.github.daggerhashimoto.nerve',
+    // APNs token auth for the iOS app: the .p8 key from the Apple Developer
+    // portal, its Key ID, and the Apple Developer Team ID.
+    apnsKeyFile: process.env.NERVE_APNS_KEY_FILE || '',
+    apnsKeyId: process.env.NERVE_APNS_KEY_ID || '',
+    apnsTeamId: process.env.NERVE_APNS_TEAM_ID || '',
+    apnsTopic: process.env.NERVE_APNS_TOPIC || '',
+    apnsEnvironment: process.env.NERVE_APNS_ENVIRONMENT || 'production',
+    iosBundleId: process.env.NERVE_IOS_BUNDLE_ID || 'io.github.daggerhashimoto.nerve',
     dataDir: path.join(process.env.NERVE_DATA_DIR || path.join(HOME, '.nerve'), 'native'),
   },
 } as const;

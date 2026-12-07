@@ -13,7 +13,9 @@ import {
 
 const PACKAGE = 'io.github.daggerhashimoto.nerve';
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const { privateKey: apnsPrivateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+const apnsKeyPem = apnsPrivateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 
 const serviceAccount = {
   type: 'service_account',
@@ -53,6 +55,12 @@ function env(overrides: Partial<NativePushEnv> = {}): NativePushEnv {
     fcmApiKey: '',
     fcmSenderId: '',
     androidPackage: PACKAGE,
+    apnsKeyFile: '/secrets/apns.p8',
+    apnsKeyId: 'ABC123DEFG',
+    apnsTeamId: 'TEAM123456',
+    apnsTopic: '',
+    apnsEnvironment: 'production',
+    iosBundleId: PACKAGE,
     ...overrides,
   };
 }
@@ -72,6 +80,7 @@ function files(map: Record<string, unknown>) {
 const goodFiles = files({
   '/secrets/sa.json': serviceAccount,
   '/secrets/google-services.json': googleServices,
+  '/secrets/apns.p8': apnsKeyPem,
 });
 
 describe('resolveNativePushStatus', () => {
@@ -83,7 +92,7 @@ describe('resolveNativePushStatus', () => {
   });
 
   it('rejects an unknown provider', () => {
-    const status = resolveNativePushStatus(env({ provider: 'apns' }), goodFiles);
+    const status = resolveNativePushStatus(env({ provider: 'pigeon' }), goodFiles);
     expect(status).toMatchObject({ enabled: false });
     expect(!status.enabled && status.reason).toMatch(/Unknown NERVE_NATIVE_PUSH provider/);
   });
@@ -92,13 +101,70 @@ describe('resolveNativePushStatus', () => {
     const status = resolveNativePushStatus(env(), goodFiles);
     expect(status.enabled).toBe(true);
     if (!status.enabled) return;
-    expect(status.fcm.client).toEqual({
+    expect(status.providers).toEqual(['fcm']);
+    expect(status.fcm!.client).toEqual({
       projectId: 'nerve-calls',
       applicationId: '1:123456789012:android:abcdef0123456789',
       apiKey: 'AIzaSyTestKey',
       senderId: '123456789012',
     });
-    expect(status.fcm.serviceAccount.clientEmail).toBe(serviceAccount.client_email);
+    expect(status.fcm!.serviceAccount.clientEmail).toBe(serviceAccount.client_email);
+    expect(status.apns).toBeUndefined();
+  });
+
+  it('loads APNs token-auth settings for iOS', () => {
+    const status = resolveNativePushStatus(env({ provider: 'apns' }), goodFiles);
+    expect(status.enabled).toBe(true);
+    if (!status.enabled) return;
+    expect(status.providers).toEqual(['apns']);
+    expect(status.apns).toMatchObject({
+      keyId: 'ABC123DEFG',
+      teamId: 'TEAM123456',
+      topic: `${PACKAGE}.voip`,
+      environment: 'production',
+    });
+    expect(status.apns!.privateKey).toContain('PRIVATE KEY');
+    expect(status.fcm).toBeUndefined();
+  });
+
+  it('loads both providers from fcm,apns', () => {
+    const status = resolveNativePushStatus(env({ provider: 'fcm, apns' }), goodFiles);
+    expect(status.enabled).toBe(true);
+    if (!status.enabled) return;
+    expect(status.providers).toEqual(['fcm', 'apns']);
+    expect(status.fcm).toBeDefined();
+    expect(status.apns).toBeDefined();
+  });
+
+  it('honours an explicit APNs topic and sandbox environment', () => {
+    const status = resolveNativePushStatus(env({
+      provider: 'apns',
+      apnsTopic: 'zone.nerve.ios.voip',
+      apnsEnvironment: 'sandbox',
+    }), goodFiles);
+    expect(status.enabled).toBe(true);
+    if (status.enabled) expect(status.apns).toMatchObject({ topic: 'zone.nerve.ios.voip', environment: 'sandbox' });
+  });
+
+  it('explains a missing or invalid APNs key setup', () => {
+    const missing = resolveNativePushStatus(env({ provider: 'apns', apnsKeyFile: '' }), goodFiles);
+    expect(!missing.enabled && missing.reason).toMatch(/NERVE_APNS_KEY_FILE is not set/);
+
+    const noKeyId = resolveNativePushStatus(env({ provider: 'apns', apnsKeyId: '' }), goodFiles);
+    expect(!noKeyId.enabled && noKeyId.reason).toMatch(/NERVE_APNS_KEY_ID is not set/);
+
+    const badKeyId = resolveNativePushStatus(env({ provider: 'apns', apnsKeyId: 'short' }), goodFiles);
+    expect(!badKeyId.enabled && badKeyId.reason).toMatch(/10-character Key ID/);
+
+    const badEnv = resolveNativePushStatus(env({ provider: 'apns', apnsEnvironment: 'staging' }), goodFiles);
+    expect(!badEnv.enabled && badEnv.reason).toMatch(/NERVE_APNS_ENVIRONMENT must be production or sandbox/);
+  });
+
+  it('rejects an RSA APNs key', () => {
+    const status = resolveNativePushStatus(env({ provider: 'apns' }), files({
+      '/secrets/apns.p8': privateKeyPem,
+    }));
+    expect(!status.enabled && status.reason).toMatch(/must be an EC key/);
   });
 
   it('accepts explicit app settings instead of google-services.json', () => {
@@ -109,7 +175,7 @@ describe('resolveNativePushStatus', () => {
       fcmSenderId: '123456789012',
     }), goodFiles);
     expect(status.enabled).toBe(true);
-    if (status.enabled) expect(status.fcm.client.projectId).toBe('nerve-calls');
+    if (status.enabled) expect(status.fcm!.client.projectId).toBe('nerve-calls');
   });
 
   it('explains a missing or unreadable service account', () => {

@@ -8,10 +8,12 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 
 const PACKAGE = 'io.github.daggerhashimoto.nerve';
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const { privateKey: apnsKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 
 let dir: string;
 
 function writeFirebaseFiles() {
+  fs.writeFileSync(path.join(dir, 'apns.p8'), apnsKey.export({ type: 'pkcs8', format: 'pem' }).toString());
   fs.writeFileSync(path.join(dir, 'sa.json'), JSON.stringify({
     type: 'service_account',
     project_id: 'nerve-calls',
@@ -31,19 +33,25 @@ function writeFirebaseFiles() {
   }));
 }
 
-function mockDeps(options: { enabled: boolean; auth?: boolean }) {
+function mockDeps(options: { enabled: boolean; auth?: boolean; providers?: string }) {
   vi.doMock('../lib/config.js', () => ({
     config: {
       auth: options.auth ?? false,
       sessionSecret: 'test-secret',
       nativePush: {
-        provider: options.enabled ? 'fcm' : '',
+        provider: options.providers ?? (options.enabled ? 'fcm' : ''),
         fcmServiceAccountFile: path.join(dir, 'sa.json'),
         fcmClientConfigFile: path.join(dir, 'google-services.json'),
         fcmAppId: '',
         fcmApiKey: '',
         fcmSenderId: '',
         androidPackage: PACKAGE,
+        apnsKeyFile: path.join(dir, 'apns.p8'),
+        apnsKeyId: 'ABC123DEFG',
+        apnsTeamId: 'TEAM123456',
+        apnsTopic: '',
+        apnsEnvironment: 'production',
+        iosBundleId: PACKAGE,
         dataDir: path.join(dir, 'native'),
       },
     },
@@ -89,6 +97,20 @@ function post(app: Hono, url: string, body: unknown) {
   });
 }
 
+function iosRegistration(overrides: Record<string, unknown> = {}) {
+  return {
+    installationId: '2f1d5c3e-8a7b-4c6d-9e0f-1a2b3c4d5e6f',
+    platform: 'ios',
+    provider: 'apns',
+    token: 'a'.repeat(64),
+    key: randomBytes(32).toString('base64'),
+    environment: 'production',
+    name: 'iPhone',
+    appVersion: '0.1.0',
+    ...overrides,
+  };
+}
+
 describe('native routes', () => {
   beforeEach(() => {
     vi.resetModules();
@@ -113,7 +135,7 @@ describe('native routes', () => {
     expect(config.status).toBe(200);
     expect(await config.json()).toEqual({
       enabled: false,
-      reason: 'Native push is off. Set NERVE_NATIVE_PUSH=fcm to turn it on.',
+      reason: 'Native push is off. Set NERVE_NATIVE_PUSH=fcm, apns, or fcm,apns to turn it on.',
     });
 
     const res = await post(app, '/api/native/devices', registration());
@@ -133,6 +155,7 @@ describe('native routes', () => {
     expect(body).toEqual({
       enabled: true,
       provider: 'fcm',
+      providers: ['fcm'],
       fcm: {
         projectId: 'nerve-calls',
         applicationId: '1:123456789012:android:abcdef0123456789',
@@ -144,8 +167,39 @@ describe('native routes', () => {
     expect(JSON.stringify(body)).not.toContain('client_email');
   });
 
-  it('registers, refreshes, lists and removes a device', async () => {
-    mockDeps({ enabled: true });
+  it('returns APNs settings and registers an iOS device when APNs is on', async () => {
+    mockDeps({ enabled: true, providers: 'fcm,apns' });
+    const app = await buildApp();
+
+    const config = await app.request('/api/native/config');
+    expect(await config.json()).toMatchObject({
+      enabled: true,
+      provider: 'fcm,apns',
+      providers: ['fcm', 'apns'],
+      apns: { topic: `${PACKAGE}.voip`, environment: 'production' },
+    });
+
+    const created = await post(app, '/api/native/devices', iosRegistration());
+    expect(created.status).toBe(201);
+    const { device } = await created.json() as { device: { id: string; platform: string; provider: string; environment: string } };
+    expect(device).toMatchObject({ platform: 'ios', provider: 'apns', environment: 'production' });
+
+    const list = await app.request('/api/native/devices');
+    const listed = await list.json() as { devices: Array<Record<string, unknown>> };
+    expect(listed.devices).toHaveLength(1);
+    expect(listed.devices[0]).toMatchObject({ id: device.id, platform: 'ios', provider: 'apns', name: 'iPhone' });
+    expect(JSON.stringify(listed)).not.toContain('a'.repeat(64));
+  });
+
+  it('refuses an iOS registration while APNs is off', async () => {
+    mockDeps({ enabled: true, providers: 'fcm' });
+    const app = await buildApp();
+    const res = await post(app, '/api/native/devices', iosRegistration());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: 'native_push_disabled' });
+  });
+
+  it('registers, refreshes, lists and removes a device', async () => {    mockDeps({ enabled: true });
     const app = await buildApp();
 
     const created = await post(app, '/api/native/devices', registration());

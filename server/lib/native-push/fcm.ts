@@ -13,7 +13,7 @@
  */
 
 import { createSign } from 'node:crypto';
-import type { FcmServiceAccount } from './settings.js';
+import type { ApnsEnvironment, FcmServiceAccount } from './settings.js';
 
 export const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
 const TOKEN_LIFETIME_SECONDS = 3600;
@@ -27,6 +27,8 @@ export interface PushSendOptions {
   ttlSeconds: number;
   collapseKey?: string;
   priority?: PushPriority;
+  /** APNs only: the build environment the device registered from. */
+  environment?: ApnsEnvironment;
 }
 
 export type PushSendResult =
@@ -40,9 +42,9 @@ export type PushSendResult =
     status?: number;
   };
 
-/** A native push provider. FCM today; UnifiedPush could implement the same. */
+/** A native push provider. FCM for Android, APNs for iOS. */
 export interface NativePushProvider {
-  readonly name: 'fcm';
+  readonly name: 'fcm' | 'apns';
   send(token: string, data: Record<string, string>, options: PushSendOptions): Promise<PushSendResult>;
 }
 

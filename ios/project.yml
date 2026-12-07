@@ -1,0 +1,85 @@
+name: Nerve
+options:
+  bundleIdPrefix: io.github.daggerhashimoto
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  developmentLanguage: en
+  generateEmptyDirectories: true
+
+configs:
+  Debug: debug
+  Release: release
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.1.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_BITCODE: NO
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CLANG_ENABLE_MODULES: YES
+    SWIFT_EMIT_LOC_STRINGS: YES
+
+targets:
+  Nerve:
+    type: application
+    platform: iOS
+    sources:
+      - path: Nerve/Sources
+      - path: Nerve/Resources/Assets.xcassets
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.daggerhashimoto.nerve
+        PRODUCT_NAME: Nerve
+        INFOPLIST_FILE: Nerve/Resources/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_ENTITLEMENTS: Nerve/Resources/Nerve.entitlements
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Nerve/Resources/Nerve.debug.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Nerve/Resources/Nerve.entitlements
+
+  NerveTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: NerveTests
+    dependencies:
+      - target: Nerve
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.daggerhashimoto.nerve.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+
+schemes:
+  Nerve:
+    build:
+      targets:
+        Nerve: all
+        NerveTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: true
+      targets:
+        - name: NerveTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

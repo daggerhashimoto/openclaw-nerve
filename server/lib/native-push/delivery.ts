@@ -47,17 +47,25 @@ export interface NativePushDeliveryOptions {
   store: NativeDeviceStore;
   provider: NativePushProvider;
   now?: () => number;
+  /** Which devices this delivery serves (one delivery runs per provider). */
+  deviceFilter?: (device: NativeDevice) => boolean;
+  /** Which messages this provider accepts. APNs skips `call-ended`. */
+  messageFilter?: (message: NativeMessage) => boolean;
 }
 
 export class NativePushDelivery {
   readonly store: NativeDeviceStore;
   private readonly provider: NativePushProvider;
   private readonly now: () => number;
+  private readonly deviceFilter: (device: NativeDevice) => boolean;
+  private readonly messageFilter: (message: NativeMessage) => boolean;
 
   constructor(options: NativePushDeliveryOptions) {
     this.store = options.store;
     this.provider = options.provider;
     this.now = options.now ?? Date.now;
+    this.deviceFilter = options.deviceFilter ?? (() => true);
+    this.messageFilter = options.messageFilter ?? (() => true);
   }
 
   async sendToDevice(device: NativeDevice, message: NativeMessage): Promise<DeviceSendOutcome> {
@@ -68,6 +76,7 @@ export class NativePushDelivery {
         ttlSeconds,
         collapseKey,
         priority: 'high',
+        ...(device.environment ? { environment: device.environment } : {}),
       });
     } catch (err) {
       result = { ok: false, tokenInvalid: false, error: `Send failed: ${(err as Error).message}` };
@@ -100,7 +109,9 @@ export class NativePushDelivery {
   }
 
   async sendToAll(message: NativeMessage): Promise<SendSummary> {
-    const devices = this.store.list();
+    const empty = { attempted: 0, delivered: 0, failed: 0, removed: 0, results: [] as DeviceSendOutcome[] };
+    if (!this.messageFilter(message)) return empty;
+    const devices = this.store.list().filter((device) => this.deviceFilter(device));
     const results = await Promise.all(devices.map((device) => this.sendToDevice(device, message)));
     return {
       attempted: devices.length,

@@ -557,7 +557,13 @@ function pollSessionCompletion(
 
       const errorMsg = unfinishedRunError(match, 'Agent session failed');
       if (errorMsg) {
-        await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch(() => {});
+        const failedTask = await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch((err) => {
+          console.error(`[kanban] Failed to complete run for task ${taskId}:`, err);
+          return null;
+        });
+        // A store that could not save the end keeps the run going: poll again, and the task check
+        // above ends this poller once the completion has landed
+        if (!failedTask) trackTimeout(poll, intervalMs);
         return;
       }
 
@@ -665,8 +671,14 @@ function pollFallbackSessionCompletion(
       const errorMsg = unfinishedRunError(session, 'Session failed');
       if (errorMsg) {
         const failedTask = await store.completeRun(taskId, identity.correlationKey, undefined, errorMsg).catch(() => null);
+        // A store that could not save the end keeps the run going: poll again, and the task check
+        // above ends this poller once the completion has landed
+        if (!failedTask) {
+          trackTimeout(poll, intervalMs);
+          return;
+        }
         // A Stop sends the parent no report: the operator already knows, and it would wake the agent for nothing
-        if (failedTask && runStatusWord(session) !== 'killed') {
+        if (runStatusWord(session) !== 'killed') {
           try {
             await reportKanbanChildCompletionToParent({
               task: failedTask,

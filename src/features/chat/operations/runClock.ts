@@ -27,14 +27,16 @@ export interface RunClockEntry {
   source: RunStartSource;
   /** Snapshot or event run id, when known. */
   runId: string | null;
+  /** Timestamp of the most recent activity/poll confirming this run is still live. */
+  lastTouchedAt: number;
 }
 
 const CRON_RUN_RE = /^(.+:cron:[^:]+):run:.+$/;
 const MAX_TRACKED_SESSIONS = 64;
 /** Window within which a gateway start frame adopts an optimistic `handleSend` clock instead of resetting it. */
 const SEND_HANDOFF_MS = 15_000;
-/** Prune abandoned entries that never saw a terminal frame. */
-const MAX_CLOCK_AGE_MS = 12 * 60 * 60 * 1000;
+/** Prune abandoned entries that have received no activity or poll updates. */
+const MAX_CLOCK_IDLE_MS = 12 * 60 * 60 * 1000;
 
 const SOURCE_RANK: Record<RunStartSource, number> = {
   observed: 1,
@@ -81,12 +83,12 @@ export class RunClocks {
   /** Timestamp through which a session's previous run was cleared, so stale `sessions.list` rows are ignored. */
   private readonly clearedThrough = new Map<string, number>();
 
-  /** Read the tracked active run clock for `sessionKey` (pruning expired entries). */
+  /** Read the tracked active run clock for `sessionKey` (pruning inactive entries). */
   get(sessionKey: string, now = Date.now()): RunClockEntry | null {
     if (!sessionKey) return null;
     const entry = this.active.get(sessionKey);
     if (!entry) return null;
-    if (now - entry.startedAt > MAX_CLOCK_AGE_MS) {
+    if (now - entry.lastTouchedAt > MAX_CLOCK_IDLE_MS) {
       this.active.delete(sessionKey);
       return null;
     }
@@ -96,7 +98,7 @@ export class RunClocks {
   /** Record an optimistic send starting a fresh turn on `sessionKey`. */
   noteSend(sessionKey: string, now = Date.now(), runId: string | null = null): number {
     if (!sessionKey) return now;
-    this.setEntry(sessionKey, { startedAt: now, source: 'send', runId });
+    this.setEntry(sessionKey, { startedAt: now, source: 'send', runId, lastTouchedAt: now });
     return now;
   }
 
@@ -124,10 +126,11 @@ export class RunClocks {
         startedAt: existing.startedAt,
         source: 'start',
         runId: runId ?? existing.runId,
+        lastTouchedAt: now,
       });
       return existing.startedAt;
     }
-    this.setEntry(sessionKey, { startedAt: at, source: 'start', runId });
+    this.setEntry(sessionKey, { startedAt: at, source: 'start', runId, lastTouchedAt: now });
     return at;
   }
 
@@ -139,25 +142,45 @@ export class RunClocks {
   noteActive(sessionKey: string, now = Date.now(), runId: string | null = null): number {
     if (!sessionKey) return now;
     const existing = this.get(sessionKey, now);
-    if (existing) return existing.startedAt;
-    this.setEntry(sessionKey, { startedAt: now, source: 'observed', runId });
+    if (existing) {
+      this.setEntry(sessionKey, {
+        ...existing,
+        runId: existing.runId ?? runId,
+        lastTouchedAt: now,
+      });
+      return existing.startedAt;
+    }
+    this.setEntry(sessionKey, { startedAt: now, source: 'observed', runId, lastTouchedAt: now });
     return now;
   }
 
   /**
    * Record a `startedAt` reported by a live `sessions.list` row.
-   * Only seeds empty or mid-flight `observed` entries, and ignores rows whose
-   * `startedAt` is at or before the last cleared run on this session.
+   * Seeds empty or mid-flight `observed` entries, updates an earlier `session`
+   * entry when a strictly newer run starts, and ignores rows whose `startedAt`
+   * is at or before the last cleared run on this session.
    */
   noteSession(sessionKey: string, startedAt: number, now = Date.now()): number | null {
     if (!sessionKey || !isValidTimestamp(startedAt)) return null;
     const cutoff = this.clearedThrough.get(sessionKey);
     if (cutoff !== undefined && startedAt <= cutoff) return null;
     const existing = this.get(sessionKey, now);
-    if (existing && SOURCE_RANK[existing.source] >= SOURCE_RANK.session) {
-      return existing.startedAt;
+    if (existing) {
+      if (existing.source === 'session' && startedAt > existing.startedAt) {
+        this.setEntry(sessionKey, { startedAt, source: 'session', runId: null, lastTouchedAt: now });
+        return startedAt;
+      }
+      if (SOURCE_RANK[existing.source] >= SOURCE_RANK.session) {
+        this.setEntry(sessionKey, { ...existing, lastTouchedAt: now });
+        return existing.startedAt;
+      }
     }
-    this.setEntry(sessionKey, { startedAt, source: 'session', runId: existing?.runId ?? null });
+    this.setEntry(sessionKey, {
+      startedAt,
+      source: 'session',
+      runId: existing?.runId ?? null,
+      lastTouchedAt: now,
+    });
     return startedAt;
   }
 
@@ -168,7 +191,7 @@ export class RunClocks {
   noteSnapshot(sessionKey: string, startedAt: number, runId: string, now = Date.now()): number {
     const at = isValidTimestamp(startedAt) ? startedAt : now;
     if (!sessionKey) return at;
-    this.setEntry(sessionKey, { startedAt: at, source: 'snapshot', runId });
+    this.setEntry(sessionKey, { startedAt: at, source: 'snapshot', runId, lastTouchedAt: now });
     return at;
   }
 
@@ -181,16 +204,29 @@ export class RunClocks {
     if (!sessionKey) return now;
     const existing = this.get(sessionKey, now);
     if (existing && !(existing.source === 'snapshot' && existing.runId !== null && existing.runId !== runId)) {
+      this.setEntry(sessionKey, {
+        ...existing,
+        runId: existing.runId ?? runId,
+        lastTouchedAt: now,
+      });
       return existing.startedAt;
     }
-    this.setEntry(sessionKey, { startedAt: now, source: 'observed', runId });
+    this.setEntry(sessionKey, { startedAt: now, source: 'observed', runId, lastTouchedAt: now });
     return now;
   }
 
-  /** Clear the active run clock for `sessionKey` (run ended, aborted, reset, or confirmed idle). */
-  clear(sessionKey: string, now = Date.now()): void {
+  /**
+   * Clear the active run clock for `sessionKey` (run ended, aborted, reset, or confirmed idle).
+   * When `runId` is provided and the stored clock belongs to a different known `runId`,
+   * leaves both the entry and `clearedThrough` untouched so a late terminal frame
+   * from an earlier run cannot reset a newer run's timer.
+   */
+  clear(sessionKey: string, now = Date.now(), runId: string | null = null): void {
     if (!sessionKey) return;
     const prev = this.active.get(sessionKey);
+    if (runId !== null && prev && prev.runId !== null && prev.runId !== runId) {
+      return;
+    }
     this.active.delete(sessionKey);
     const prevCutoff = this.clearedThrough.get(sessionKey) ?? 0;
     const cutoff = Math.max(prevCutoff, now, prev?.startedAt ?? 0);
@@ -236,22 +272,38 @@ export class RunClocks {
     for (const key of keys) {
       const existing = this.get(key, now);
       if (existing) {
+        const refreshed: RunClockEntry = {
+          ...existing,
+          runId: existing.runId ?? runId,
+          lastTouchedAt: now,
+        };
         for (const other of keys) {
-          if (!this.get(other, now)) this.setEntry(other, { ...existing });
+          const otherExisting = this.get(other, now);
+          this.setEntry(
+            other,
+            otherExisting
+              ? { ...otherExisting, runId: otherExisting.runId ?? runId, lastTouchedAt: now }
+              : { ...refreshed },
+          );
         }
-        return existing.startedAt;
+        return refreshed.startedAt;
       }
     }
     for (const key of keys) {
-      this.setEntry(key, { startedAt: now, source: 'observed', runId });
+      this.setEntry(key, { startedAt: now, source: 'observed', runId, lastTouchedAt: now });
     }
     return now;
   }
 
   /** Clear every room key matched by `frameKey` (plus `roomKey` if provided). */
-  clearForFrame(frameKey: string | undefined, roomKey?: string, now = Date.now()): void {
+  clearForFrame(
+    frameKey: string | undefined,
+    roomKey?: string,
+    now = Date.now(),
+    runId: string | null = null,
+  ): void {
     for (const key of this.collectKeys(frameKey, roomKey)) {
-      this.clear(key, now);
+      this.clear(key, now, runId);
     }
   }
 

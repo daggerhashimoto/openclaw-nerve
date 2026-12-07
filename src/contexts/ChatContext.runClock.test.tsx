@@ -66,7 +66,8 @@ describe('ChatContext run clock across session switches', () => {
           };
         };
         if (hold.reads) {
-          return new Promise((resolve) => held.push(() => resolve(answerNow())));
+          const captured = answerNow();
+          return new Promise((resolve) => held.push(() => resolve(captured)));
         }
         return answerNow();
       }
@@ -286,5 +287,68 @@ describe('ChatContext run clock across session switches', () => {
     t.emit('chat', { runId: 'run-2', sessionKey: MAIN, state: 'status', seq: 1, phase: 'thinking' });
     await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
     expect(t.getChat().runStartedAt).toBe(NOW + 35_000);
+  });
+
+  it('does not reset a newer background run timer when a late final arrives for an earlier run', async () => {
+    const t = await setup(LINUS);
+
+    // Run B starts in the background on MAIN at NOW + 10s.
+    const runBStart = NOW + 10_000;
+    vi.setSystemTime(runBStart);
+    t.emit('agent', { runId: 'run-B', sessionKey: MAIN, stream: 'lifecycle', data: { phase: 'start', startedAt: runBStart } });
+    t.rooms[MAIN].sessionInfo = { hasActiveRun: true };
+
+    // A late chat_final from an earlier run-A arrives at NOW + 15s while still on LINUS.
+    vi.setSystemTime(NOW + 15_000);
+    t.emit('chat', {
+      runId: 'run-A',
+      sessionKey: MAIN,
+      state: 'final',
+      seq: 9,
+      stopReason: 'stop',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Earlier reply.' }], timestamp: NOW + 9_000 },
+    });
+
+    // Returning to MAIN at NOW + 30s with a bare hasActiveRun: true keeps run-B's start time.
+    vi.setSystemTime(NOW + 30_000);
+    await t.goTo(MAIN);
+    await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+    expect(t.getChat().runStartedAt).toBe(runBStart);
+  });
+
+  it('rejects a stale subagent poll that returns an older run after a newer run became active', async () => {
+    const t = await setup(SUB, [
+      { key: SUB, status: 'running', hasActiveRun: true, startedAt: NOW },
+    ]);
+    t.rooms[SUB].inFlightRun = { runId: 'run-1', text: 'Old run output', startedAt: NOW, events: [] };
+    t.rooms[SUB].sessionInfo = { hasActiveRun: true };
+
+    // Hold the next subagent poll (fires every 3s) so it captures run-1's snapshot.
+    t.hold.reads = true;
+    await waitFor(() => expect(t.held.length).toBeGreaterThan(0), { timeout: 5_000 });
+
+    // While the poll is in flight, a newer run (run-2) streams live on SUB.
+    t.emit('chat', {
+      runId: 'run-2',
+      sessionKey: SUB,
+      state: 'delta',
+      seq: 1,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'New run part 1' }] },
+    });
+    await waitFor(() => expect(t.getChat().stream.html).toContain('New run part 1'));
+
+    // Now the stale poll returns run-1's snapshot — it must be ignored.
+    await t.releaseReads();
+    expect(t.getChat().stream.html).toContain('New run part 1');
+
+    // Subsequent deltas for run-2 must continue streaming normally.
+    t.emit('chat', {
+      runId: 'run-2',
+      sessionKey: SUB,
+      state: 'delta',
+      seq: 2,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'New run part 1 + part 2' }] },
+    });
+    await waitFor(() => expect(t.getChat().stream.html).toContain('New run part 1 + part 2'));
   });
 });

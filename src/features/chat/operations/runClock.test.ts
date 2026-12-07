@@ -28,6 +28,7 @@ describe('RunClocks', () => {
       startedAt: T0,
       source: 'start',
       runId: 'gw-run-1',
+      lastTouchedAt: T0 + 120,
     });
   });
 
@@ -86,14 +87,56 @@ describe('RunClocks', () => {
     expect(clocks.get(CRON_RUN, T0 + 20_000)).toBeNull();
   });
 
-  it('prunes abandoned entries older than 12 hours and clears everything on disconnect', () => {
+  it('prunes inactive entries after 12 hours while preserving long-running active runs', () => {
     const clocks = new RunClocks();
+    // Abandoned entry with no updates for > 12h is pruned.
     clocks.noteSend(MAIN, T0);
     expect(clocks.get(MAIN, T0 + 13 * 60 * 60 * 1000)).toBeNull();
 
-    clocks.noteSend(SUB, T0);
+    // Long-running live run that keeps reporting activity retains its original startedAt past 12h.
+    clocks.noteStart(SUB, T0, 'long-run', T0);
+    expect(clocks.noteActive(SUB, T0 + 8 * 60 * 60 * 1000)).toBe(T0);
+    expect(clocks.noteSession(SUB, T0, T0 + 13 * 60 * 60 * 1000)).toBe(T0);
+    expect(clocks.get(SUB, T0 + 14 * 60 * 60 * 1000)?.startedAt).toBe(T0);
+
     clocks.clearAll();
-    expect(clocks.get(SUB, T0 + 1_000)).toBeNull();
+    expect(clocks.get(SUB, T0 + 14 * 60 * 60 * 1000 + 1_000)).toBeNull();
+  });
+
+  it('allows a strictly newer sessions.list startedAt to replace a prior session-sourced run', () => {
+    const clocks = new RunClocks();
+    // Run A started at T0, observed via sessions.list.
+    expect(clocks.noteSession(SUB, T0, T0 + 5_000)).toBe(T0);
+    // Same or older poll row keeps T0.
+    expect(clocks.noteSession(SUB, T0, T0 + 10_000)).toBe(T0);
+    expect(clocks.noteSession(SUB, T0 - 5_000, T0 + 12_000)).toBe(T0);
+    // Run A ended silently and run B started at T0 + 60s -> adopts run B's startedAt.
+    expect(clocks.noteSession(SUB, T0 + 60_000, T0 + 65_000)).toBe(T0 + 60_000);
+    expect(clocks.get(SUB, T0 + 70_000)?.startedAt).toBe(T0 + 60_000);
+
+    // An optimistic send is still protected from older or newer sessions.list rows.
+    clocks.noteSend(MAIN, T0 + 100_000);
+    expect(clocks.noteSession(MAIN, T0 + 90_000, T0 + 101_000)).toBe(T0 + 100_000);
+    expect(clocks.noteSession(MAIN, T0 + 101_000, T0 + 102_000)).toBe(T0 + 100_000);
+  });
+
+  it('ignores a terminal clear whose runId belongs to a different run than the tracked clock', () => {
+    const clocks = new RunClocks();
+    clocks.noteStart(MAIN, T0 + 10_000, 'run-B', T0 + 10_000);
+
+    // Late terminal frame for run-A leaves run-B and clearedThrough untouched.
+    clocks.clear(MAIN, T0 + 12_000, 'run-A');
+    expect(clocks.get(MAIN, T0 + 15_000)?.startedAt).toBe(T0 + 10_000);
+    expect(clocks.get(MAIN, T0 + 15_000)?.runId).toBe('run-B');
+
+    // Terminal frame for run-B clears it cleanly.
+    clocks.clear(MAIN, T0 + 20_000, 'run-B');
+    expect(clocks.get(MAIN, T0 + 20_000)).toBeNull();
+
+    // Entries with a null runId (e.g. session-seeded) still clear on a terminal frame.
+    clocks.noteSession(SUB, T0 + 30_000, T0 + 31_000);
+    clocks.clear(SUB, T0 + 35_000, 'run-sub');
+    expect(clocks.get(SUB, T0 + 35_000)).toBeNull();
   });
 });
 

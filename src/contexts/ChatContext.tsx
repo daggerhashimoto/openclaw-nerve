@@ -738,15 +738,24 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       try {
         const sk = currentSessionRef.current;
         const capturedGeneration = getGeneration();
+        const capturedRunEpoch = getRunEpoch();
+        const capturedRestoredRunId = restoredRunIdRef.current;
         // A read put on screen while this one is out (a refresh) is newer than what this one answers
         const readsBefore = readsApplied();
         const read = await readTail(sk, 100);
         if (sk === currentSessionRef.current) recordHistoryHeartbeat(read.heartbeatAt);
         if (sk !== currentSessionRef.current) return;
+        const stalePoll = readsApplied() !== readsBefore
+          || capturedRunEpoch !== getRunEpoch()
+          || restoredRunIdRef.current !== capturedRestoredRunId;
         // Nothing is shown when the read says nothing new; prompts not sent yet are kept
         stageRead(sk, read).apply({ after: readsBefore });
         const report = read.run;
-        if (report && (report.run || (report.active === true && endedRunsRef.current.size === 0) || report.active === false)) {
+        if (
+          !stalePoll
+          && report
+          && (report.run || (report.active === true && endedRunsRef.current.size === 0) || report.active === false)
+        ) {
           restoreRun(sk, report, capturedGeneration);
         }
       } catch { /* best-effort */ } finally {
@@ -758,7 +767,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       clearInterval(pollInterval);
       subagentPollInFlightRef.current = false;
     };
-  }, [isSubagentActive, connectionState, currentSession, readTail, readsApplied, stageRead, recordHistoryHeartbeat, getGeneration, restoreRun]);
+  }, [isSubagentActive, connectionState, currentSession, readTail, readsApplied, stageRead, recordHistoryHeartbeat, getGeneration, getRunEpoch, restoreRun]);
 
   // ─── Watchdog: if stream stalls, recover once ─────────────────────────────
   useEffect(() => {
@@ -871,7 +880,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             || classified.type === 'chat_aborted'
             || classified.type === 'chat_error'
           ) {
-            runClocks.clearForFrame(classified.sessionKey);
+            runClocks.clearForFrame(classified.sessionKey, undefined, Date.now(), classified.runId ?? null);
           }
         }
         if (

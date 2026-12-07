@@ -33,7 +33,8 @@ describe('what kind of file it is', () => {
     expect(isImageFile({ name: 'paper.pdf', type: 'application/pdf' })).toBe(false);
   });
 
-  it('sends audio and video as such and everything else as a file', () => {
+  it('sends images, audio and video as such and everything else as a file', () => {
+    expect(attachmentType('image/png')).toBe('image');
     expect(attachmentType('audio/mpeg')).toBe('audio');
     expect(attachmentType('video/mp4')).toBe('video');
     expect(attachmentType('application/pdf')).toBe('file');
@@ -53,6 +54,17 @@ describe('the Gateway\'s limits', () => {
     expect(checkFileAgainstPolicy({ name: 'ok.zip', size: 20 * MB }, policy)).toBeNull();
     expect(checkFileAgainstPolicy({ name: 'big.zip', size: 31.2 * MB }, policy))
       .toBe('"big.zip" is 31.2 MB, over the Gateway\'s limit of 20 MB for one attachment.');
+  });
+
+  it('holds an image to the image limit, which can be below the file limit, and names that limit', () => {
+    expect(checkFileAgainstPolicy({ name: 'photo.png', type: 'image/png', size: 6 * MB }, policy)).toBeNull();
+    expect(checkFileAgainstPolicy({ name: 'huge.png', type: 'image/png', size: 7 * MB }, policy))
+      .toBe('"huge.png" is 7 MB, over the Gateway\'s limit of 6 MB for one image.');
+    // A document between the image limit and the file limit still passes.
+    expect(checkFileAgainstPolicy({ name: 'report.pdf', type: 'application/pdf', size: 7 * MB }, policy)).toBeNull();
+    // The name is enough when the browser gives no type.
+    expect(checkFileAgainstPolicy({ name: 'huge.PNG', size: 7 * MB }, policy))
+      .toBe('"huge.PNG" is 7 MB, over the Gateway\'s limit of 6 MB for one image.');
   });
 
   it('counts the request as base64 plus the text, and refuses one over the frame limit with that limit in the message', () => {
@@ -101,15 +113,18 @@ describe('reading a file for chat.send', () => {
   it('builds the attachments of a send: type, name, MIME type, origin, size and bytes', async () => {
     const csv = new File(['fruit,count\napple,3\n'], 'probe.csv', { type: 'text/csv' });
     const song = new File(['abc'], 'clip.mp3', { type: '' });
+    const shot = new File(['png'], 'shot.png', { type: 'image/png' });
 
     const attachments = await buildGatewayAttachments([
       { descriptorId: 'a', file: csv, origin: 'file' },
       { descriptorId: 'b', file: song, origin: 'paste' },
+      { descriptorId: 'c', file: shot, origin: 'file' },
     ]);
 
     expect(attachments).toEqual([
       { type: 'file', mimeType: 'text/csv', fileName: 'probe.csv', origin: 'file', content: btoa('fruit,count\napple,3\n'), sizeBytes: 20 },
       { type: 'audio', mimeType: 'audio/mpeg', fileName: 'clip.mp3', origin: 'paste', content: btoa('abc'), sizeBytes: 3 },
+      { type: 'image', mimeType: 'image/png', fileName: 'shot.png', origin: 'file', content: btoa('png'), sizeBytes: 3 },
     ]);
   });
 });

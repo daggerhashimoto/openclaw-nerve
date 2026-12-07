@@ -2814,7 +2814,7 @@ Checks run in this order: path shape (400), gateway token (503), trusted client 
 
 ## Uploads
 
-These routes support chat attachments. The client reads the upload policy from `GET /api/upload-config`, and can ask `POST /api/upload-reference/resolve` to turn a workspace file, or an uploaded file, into a canonical file reference. That reference path is for images and for a Gateway that advertises no attachment limits: with limits, a non-image file is sent to the Gateway in `chat.send` and never reaches these routes. `GET /api/chat-attachment` downloads a file that came with a prompt.
+These routes support chat attachments. The client reads the upload policy from `GET /api/upload-config`, and can ask `POST /api/upload-reference/resolve` to turn a workspace file, or an uploaded file, into a canonical file reference. That reference path is for workspace files attached with "Add to chat" and for every file with a Gateway that advertises no attachment limits: with limits, browser uploads (images included) are sent to the Gateway in `chat.send` and never reach these routes. `GET /api/chat-attachment` downloads a file that came with a prompt.
 
 ### `GET /api/upload-config`
 

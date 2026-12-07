@@ -1,8 +1,8 @@
 /**
  * The composer with a Gateway that advertises its attachment limits: any file can be
- * attached, a file over a limit is refused before it is sent, and a send the Gateway
- * refuses keeps its draft. Without those limits (an older Gateway) the staged-file path
- * of InputBar.test.tsx stays as it was.
+ * attached, images included, a file over a limit is refused before it is sent, and a
+ * send the Gateway refuses keeps its draft. Without those limits (an older Gateway) the
+ * staged-file path of InputBar.test.tsx stays as it was.
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -176,7 +176,7 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(screen.queryByText('report.pdf')).not.toBeInTheDocument();
     });
 
-    it('keeps an image on the staged path, beside a document that goes by attachment', async () => {
+    it('takes an image by attachment beside a document, and uploads nothing to Nerve\'s server', async () => {
       render(<InputBar onSend={vi.fn()} isGenerating={false} />);
 
       pick(fileOf('shot.png', 'image/png', 50_000), fileOf('report.pdf', 'application/pdf', 100));
@@ -185,8 +185,8 @@ describe('InputBar with a Gateway that takes files', () => {
         expect(screen.getByText('shot.png')).toBeInTheDocument();
         expect(screen.getByText('report.pdf')).toBeInTheDocument();
       });
-      const uploaded = (resolveCalls()[0][1]?.body as FormData).getAll('files') as File[];
-      expect(uploaded.map((file) => file.name)).toEqual(['shot.png']);
+      expect(screen.getByAltText('shot.png')).toHaveAttribute('src', 'blob:preview');
+      expect(resolveCalls()).toHaveLength(0);
     });
   });
 
@@ -353,10 +353,12 @@ describe('InputBar with a Gateway that takes files', () => {
       expect(onSend.mock.calls[0][0]).toBe('');
     });
 
-    it('sends an image by path and a document by attachment in one message', async () => {
+    it('sends an image and a document as attachments in one message', async () => {
       const onSend = vi.fn().mockResolvedValue({ ok: true });
       render(<InputBar onSend={onSend} isGenerating={false} />);
-      pick(fileOf('shot.png', 'image/png', 50_000), fileOf('report.pdf', 'application/pdf', 100));
+      const shot = fileOf('shot.png', 'image/png', 50_000);
+      const report = fileOf('report.pdf', 'application/pdf', 100);
+      pick(shot, report);
       await waitFor(() => {
         expect(screen.getByText('shot.png')).toBeInTheDocument();
         expect(screen.getByText('report.pdf')).toBeInTheDocument();
@@ -366,8 +368,32 @@ describe('InputBar with a Gateway that takes files', () => {
 
       await waitFor(() => expect(onSend).toHaveBeenCalled());
       const payload = sentPayload(onSend);
-      expect(payload.descriptors.map((d) => [d.name, d.mode])).toEqual([['shot.png', 'file_reference'], ['report.pdf', 'gateway_attachment']]);
-      expect(payload.gatewayFiles?.map((f) => f.file.name)).toEqual(['report.pdf']);
+      expect(payload.descriptors.map((d) => [d.name, d.mode])).toEqual([
+        ['shot.png', 'gateway_attachment'],
+        ['report.pdf', 'gateway_attachment'],
+      ]);
+      expect(payload.gatewayFiles?.map((f) => f.file)).toEqual([shot, report]);
+      expect(resolveCalls()).toHaveLength(0);
+    });
+
+    it('sends an image within the image limit as a Gateway attachment, with its preview and no server upload', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: true });
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      const shot = fileOf('shot.png', 'image/png', 2 * MB);
+      pick(shot);
+      await waitFor(() => expect(screen.getByText('shot.png')).toBeInTheDocument());
+      expect(screen.getByAltText('shot.png')).toHaveAttribute('src', 'blob:preview');
+      expect(document.querySelector('[data-attachment-state="error"]')).toBeNull();
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      const payload = sentPayload(onSend);
+      expect(payload.descriptors.map((d) => [d.name, d.mode, d.mimeType])).toEqual([
+        ['shot.png', 'gateway_attachment', 'image/png'],
+      ]);
+      expect(payload.gatewayFiles?.map((f) => f.file)).toEqual([shot]);
+      expect(resolveCalls()).toHaveLength(0);
     });
 
     it('empties the composer once the message is sent', async () => {
@@ -411,6 +437,25 @@ describe('InputBar with a Gateway that takes files', () => {
       await waitFor(() => expect(screen.getAllByText(/over the Gateway's limit of 20 MB/).length).toBeGreaterThan(0));
       expect(screen.getAllByText(/"big.zip" is 21 MB/).length).toBeGreaterThan(0);
       expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(resolveCalls()).toHaveLength(0);
+    });
+
+    it('refuses an image over the image limit, even under the file limit, and stages nothing', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('big.png', 'image/png', 7 * MB));
+
+      await waitFor(() => expect(screen.getByText(/"big.png" is 7 MB, over the Gateway's limit of 6 MB for one image/)).toBeInTheDocument());
+      expect(screen.queryByText('big.png')).not.toBeInTheDocument();
+      expect(resolveCalls()).toHaveLength(0);
+    });
+
+    it('still refuses a non-image over the file limit', async () => {
+      render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+      pick(fileOf('big.zip', 'application/zip', 21 * MB));
+
+      await waitFor(() => expect(screen.getAllByText(/"big.zip" is 21 MB, over the Gateway's limit of 20 MB for one attachment/).length).toBeGreaterThan(0));
       expect(resolveCalls()).toHaveLength(0);
     });
 
@@ -701,6 +746,24 @@ describe('InputBar with a Gateway that takes files', () => {
       await waitFor(() => expect(onSend).toHaveBeenCalled());
       const payload = sentPayload(onSend);
       expect(payload.descriptors.map((d) => [d.mode, d.reference?.path])).toEqual([['file_reference', '/workspace/.temp/nerve-uploads/1-notes.pdf']]);
+      expect(payload.gatewayFiles).toBeUndefined();
+      expect(resolveCalls()).toHaveLength(1);
+    });
+
+    it('still stages an image by path when the Gateway advertises no limits', async () => {
+      const onSend = vi.fn();
+      render(<InputBar onSend={onSend} isGenerating={false} />);
+      await waitFor(() => expect(fileInput().accept).toBe('*/*'));
+      pick(fileOf('shot.png', 'image/png', 50_000));
+      await waitFor(() => expect(screen.getByText('shot.png')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByLabelText('Send message'));
+
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      const payload = sentPayload(onSend);
+      expect(payload.descriptors.map((d) => [d.mode, d.reference?.path])).toEqual([
+        ['file_reference', '/workspace/.temp/nerve-uploads/1-shot.png'],
+      ]);
       expect(payload.gatewayFiles).toBeUndefined();
       expect(resolveCalls()).toHaveLength(1);
     });

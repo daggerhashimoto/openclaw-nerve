@@ -320,6 +320,9 @@ export function resolveNativePushStatus(env: NativePushEnv, readFile: ReadFile =
   }
 
   const requested = [...new Set(raw.split(',').map((part) => part.trim()).filter(Boolean))];
+  if (requested.length === 0) {
+    return { enabled: false, reason: 'NERVE_NATIVE_PUSH names no provider. Use fcm, apns, or fcm,apns.' };
+  }
   const unknown = requested.filter((part) => part !== 'fcm' && part !== 'apns');
   if (unknown.length > 0) {
     return {

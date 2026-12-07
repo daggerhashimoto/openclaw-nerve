@@ -21,7 +21,7 @@ final class PayloadCryptoTests: XCTestCase {
             nonce: try XCTUnwrap(sealed["n"]),
             ciphertext: try XCTUnwrap(sealed["c"])
         )
-        XCTAssertEqual(plaintext, vector["plaintext"] as? String)
+        XCTAssertEqual(plaintext, try XCTUnwrap(vector["plaintext"] as? String))
     }
 
     func testParsesTheServerVectorIntoACall() throws {

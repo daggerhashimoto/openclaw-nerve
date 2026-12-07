@@ -30,7 +30,7 @@ final class WebShellController: UIViewController {
     private var webView: WKWebView!
     private var hangupPending = false
     private var documentPickerCompletion: (([URL]?) -> Void)?
-    private var downloadDestinations: [WKDownload: URL] = [:]
+    private var downloadDestinations: [ObjectIdentifier: URL] = [:]
 
     init(origin: String, model: WebShellModel) {
         self.origin = origin
@@ -166,7 +166,7 @@ final class WebShellController: UIViewController {
               let type = object["type"] as? String else { return }
         switch type {
         case "call-active":
-            let active = (object["active"] as? Bool) ?? ((object["active"] as? NSNumber)?.boolValue ?? false)
+            let active = bool(object["active"])
             if active {
                 // Answering in the web call sheet must stop the CallKit ring.
                 CallKitManager.shared.silence(id: nil)
@@ -179,8 +179,8 @@ final class WebShellController: UIViewController {
                 }
             }
         case "audio-route":
-            if let speaker = object["speaker"] as? Bool {
-                AudioSessionManager.shared.setSpeaker(speaker)
+            if object["speaker"] != nil {
+                AudioSessionManager.shared.setSpeaker(bool(object["speaker"]))
                 reportAudioRoute()
             }
         case "audio-route-query":
@@ -192,6 +192,12 @@ final class WebShellController: UIViewController {
         default:
             break
         }
+    }
+
+    private func bool(_ value: Any?) -> Bool {
+        if let value = value as? Bool { return value }
+        if let value = value as? NSNumber { return value.boolValue }
+        return false
     }
 
     // MARK: - Links and downloads
@@ -413,17 +419,17 @@ extension WebShellController: WKDownloadDelegate {
             return
         }
         let url = directory.appendingPathComponent(filename(suggestedFilename))
-        downloadDestinations[download] = url
+        downloadDestinations[ObjectIdentifier(download)] = url
         completionHandler(url)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        guard let url = downloadDestinations.removeValue(forKey: download) else { return }
+        guard let url = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
         presentShareSheet(url)
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        downloadDestinations.removeValue(forKey: download)
+        downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
         let alert = UIAlertController(title: "Couldn't download this file", message: error.localizedDescription, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert, animated: true)

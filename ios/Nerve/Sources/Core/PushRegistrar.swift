@@ -10,7 +10,6 @@ import Foundation
 /// Runs on every Nerve page load (throttled), on token rotation, and from the
 /// setup screen. Unregister is remembered: only Register starts registering
 /// again. Main-thread only.
-@MainActor
 final class PushRegistrar: ObservableObject {
     static let shared = PushRegistrar()
 
@@ -47,7 +46,7 @@ final class PushRegistrar: ObservableObject {
             return
         }
         running = true
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
             await self.perform(force: force, explicit: explicit)
             self.running = false
@@ -75,7 +74,7 @@ final class PushRegistrar: ObservableObject {
             report(Self.statusOptedOut)
             return
         }
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let response = try await NerveAPI.request(origin: origin, method: "DELETE", path: "/api/native/devices/\(id)")
@@ -114,6 +113,7 @@ final class PushRegistrar: ObservableObject {
     }
 
     /// Ring this phone through Nerve, the same FCM/APNs path a real call takes.
+    @MainActor
     func testViaNerve() async -> String {
         guard let origin = settings.origin, let id = settings.deviceId else {
             return "Register first: open Nerve (and log in, if it asks)."

@@ -230,7 +230,7 @@ struct SetupView: View {
     private func testViaNerve() {
         isTesting = true
         testStatus = "Sending a test call through Nerve…"
-        Task {
+        Task { @MainActor in
             let result = await registrar.testViaNerve()
             testStatus = result
             isTesting = false

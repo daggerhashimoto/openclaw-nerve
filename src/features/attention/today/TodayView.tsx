@@ -810,7 +810,7 @@ function SeenFold({ count, compact, children }: { count: number; compact: boolea
         onClick={() => setOpen((value) => !value)}
         className={cn(
           'flex cursor-pointer items-center self-start text-[0.8rem] text-muted-foreground hover:text-foreground',
-          compact ? 'min-h-[2.933rem] px-4' : 'min-h-[var(--row-unit)]',
+          compact ? 'min-h-[max(2.933rem,44px)] px-4' : 'min-h-[var(--row-unit)]',
         )}
       >
         {`Seen (${count})`}

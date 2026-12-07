@@ -513,7 +513,7 @@ describe('Dismiss', () => {
     setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
     await renderView();
     expect(heading()).toHaveAccessibleName('Nothing needs you now · 1 later');
-    fireEvent.click(screen.getByRole('button', { name: 'Later (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Later (1) · Dismissed (1)' }));
     expect(screen.getAllByTestId('later-line').map((line) => line.textContent)).toEqual([
       expect.stringContaining('until 12:22'),
       expect.stringContaining('dismissed'),

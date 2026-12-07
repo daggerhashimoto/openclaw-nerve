@@ -45,6 +45,17 @@ describe('TopBar', () => {
     expect(screen.getByTestId('fleet-words')).toHaveTextContent('1 failing, 1 waiting on you, 2 working');
   });
 
+  it('shows fleet-words when sessions are empty (total === 0) but failing or waiting items exist (F20)', () => {
+    renderTopBar({
+      activity: 'error',
+      fleet: { total: 0, running: 0, waiting: 2, failed: 1 },
+    });
+    const words = screen.queryByTestId('fleet-words');
+    expect(words).not.toBeNull();
+    expect(words).toHaveTextContent('1 failing, 2 waiting on you');
+    expect(words).toHaveClass('text-destructive');
+  });
+
   it('keeps the brand pane dark and silent when the house is quiet', () => {
     const { container } = renderTopBar();
     const pane = container.querySelector('.nerve-brand-pane');

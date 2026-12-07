@@ -430,8 +430,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
   const uploadsEnabled = isUploadsEnabled(uploadConfig);
   const attachByPathEnabled = uploadConfig.fileReferenceEnabled;
-  // A Gateway that advertised attachment limits takes any file in `chat.send` itself; images
-  // and a Gateway that says nothing keep the staged-file path.
+  // A Gateway that advertised attachment limits takes any file in `chat.send` itself, images
+  // included; a Gateway that says nothing keeps the staged-file path.
   const attachmentPolicy = useGatewayAttachmentPolicy();
   const gatewayFilesEnabled = attachmentPolicy !== null && uploadConfig.inlineEnabled;
 
@@ -797,9 +797,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         continue;
       }
 
-      // With the Gateway's limits known a file that is not an image goes in the message itself,
+      // With the Gateway's limits known every file, images included, goes in the message itself,
       // checked against those limits; the staged-file cap below is for the older path.
-      if (attachmentPolicy && !isImageFile(file)) {
+      if (attachmentPolicy) {
         gatewayFiles.push(file);
         continue;
       }
@@ -825,9 +825,14 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         .filter((item) => item.mode === 'gateway_attachment' && !item.error)
         .map((item) => item.file.size);
       for (const file of gatewayFiles) {
-        // The file is checked alone, then with the files already in the composer
-        const error = checkFileAgainstPolicy(file, attachmentPolicy)
-          ?? checkRequestAgainstPolicy([...okSizes, file.size], textBytes, attachmentPolicy);
+        // The file is checked alone, then with the files already in the composer. An image over
+        // the image limit is refused outright; other files stay marked so they can be removed.
+        const fileError = checkFileAgainstPolicy(file, attachmentPolicy);
+        if (fileError && isImageFile(file)) {
+          firstError ||= fileError;
+          continue;
+        }
+        const error = fileError ?? checkRequestAgainstPolicy([...okSizes, file.size], textBytes, attachmentPolicy);
         if (!error) okSizes.push(file.size);
         else firstError ||= error;
         stagedByFile.set(file, {
@@ -835,6 +840,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
           file,
           origin: 'upload',
           mode: 'gateway_attachment',
+          ...(isImageFile(file) ? { previewUrl: URL.createObjectURL(file) } : {}),
           ...(options.fromPaste ? { fromPaste: true } : {}),
           ...(error ? { error } : {}),
         });

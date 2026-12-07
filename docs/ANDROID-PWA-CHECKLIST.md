@@ -121,9 +121,9 @@ setting before running rows 43–45.
 | 43 | Attach → pick a photo from the gallery. | Photo stages with its file name and size. |
 | 44 | Attach → pick a non-image document (PDF/CSV/ZIP). | Stages with its real name, type and size; Send carries it. |
 | 45 | Attach → take a photo (when the Android chooser offers the camera) → confirm. | Photo stages with the name Android gives it and its size. If the chooser has no camera entry for `*/*`, the photo is attached from the gallery instead. |
-| 46 | Attempt a file over the inline/Gateway limit. | Over the Gateway limit (the Gateway advertises an attachment policy): the staged card names the file and the limit, and Send refuses until the card is removed. Over the inline limit (a non-image file with no Gateway attachment policy): the composer error line names the file and the limit, no card is staged, and Send is not blocked. |
+| 46 | Attempt a file over the inline/Gateway limit. | Over the Gateway limit (the Gateway advertises an attachment policy): a non-image stays as a staged card naming the file and the limit, and Send refuses until it is removed; an image over the image limit is refused in the composer error line, with no card staged. Over the inline limit (a non-image file with no Gateway attachment policy): the composer error line names the file and the limit, no card is staged, and Send is not blocked. |
 | 47 | Send the upload. | The bubble carries the attachment; the agent receives it (path or Gateway attachment, depending on config). |
-| 48 | With files already staged, go offline and press Send. | The offline send message appears; the staged files remain. Then reconnect before the entry-link checks, since row 51 needs the gateway. (A selected non-image file can still stage offline while a previously advertised Gateway attachment policy is retained; uploads that need server staging cannot.) |
+| 48 | With files already staged, go offline and press Send. | The offline send message appears; the staged files remain. Then reconnect before the entry-link checks, since row 51 needs the gateway. (A selected file can still stage offline while a previously advertised Gateway attachment policy is retained; uploads that need server staging cannot.) |
 
 ## Entry links
 

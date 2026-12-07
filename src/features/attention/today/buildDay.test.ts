@@ -438,7 +438,7 @@ describe('sessions that ended', () => {
   });
 
   it('does not count a session that is running again', () => {
-    expect(sessionEnd(subagent({ hasActiveRun: true }), input())).toBeNull();
+    expect(sessionEnd(subagent({ status: 'running', hasActiveRun: true }), input())).toBeNull();
     expect(sessionEnd(subagent(), input({ busyState: { 'agent:forge:subagent:fix': true } }))).toBeNull();
     expect(sessionEnd(subagent(), input({ agentStatus: { 'agent:forge:subagent:fix': { status: 'THINKING', since: at(14) } } }))).toBeNull();
   });

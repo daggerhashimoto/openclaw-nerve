@@ -83,6 +83,39 @@ export async function readChatHistory(params: {
   };
 }
 
+/**
+ * Whether a history read holds the prompt a `chat.send` carried, under the key the
+ * Gateway records it by. A 2026.9 gateway names the user row `<idempotency key>:user`;
+ * the bare key is accepted as well, as an older gateway records it that way and the
+ * key is unique to one send.
+ */
+export function historyRecordsSend(entries: readonly ChatMessage[], idempotencyKey: string): boolean {
+  return entries.some((entry) => {
+    if (entry.role !== 'user') return false;
+    const key = entry.idempotencyKey ?? entry.__openclaw?.idempotencyKey;
+    return key === `${idempotencyKey}:user` || key === idempotencyKey;
+  });
+}
+
+/**
+ * Whether the rows of a read hold the reply that ended the run of the prompt a `chat.send`
+ * carried: a reply the gateway marked as ending a run (see terminalRunId) under the send
+ * key, or one after the prompt's recorded row and before the next prompt. Narration between
+ * tool calls is not marked, so a run still going has none.
+ */
+export function rowsHoldSendReply(rows: readonly ChatMsg[], idempotencyKey: string): boolean {
+  const endsRun = (row: ChatMsg) => row.role === 'assistant' && !row.isThinking && Boolean(row.terminalRunId);
+  if (rows.some((row) => endsRun(row) && row.terminalRunId === idempotencyKey)) return true;
+  let asked = -1;
+  rows.forEach((row, i) => {
+    if (row.role === 'user' && (row.idempotencyKey === `${idempotencyKey}:user` || row.idempotencyKey === idempotencyKey)) asked = i;
+  });
+  if (asked < 0) return false;
+  // The copy of the prompt a Claude CLI import adds is part of the same prompt
+  const next = rows.findIndex((row, i) => i > asked && row.role === 'user' && !row.importedPromptCopy);
+  return rows.slice(asked + 1, next < 0 ? undefined : next).some(endsRun);
+}
+
 // ─── The room's transcript ─────────────────────────────────────────────────────
 
 /** The entries held for a room, and what was made of them. */
@@ -278,6 +311,25 @@ export function prependPage(
     sessionId: held.sessionId ?? page.sessionId,
     pages: fresh.length > 0 ? held.pages + 1 : held.pages,
   };
+}
+
+/**
+ * The transcript with one entry held replaced by another copy of it (a message read whole): the
+ * entry with the same transcript id takes `entry`'s place, and only its turn is processed again.
+ * The same object when no entry held has that id.
+ */
+export function withEntry(held: RoomHistory, entry: ChatMessage, options: BuildOptions = {}): RoomHistory {
+  const id = entryId(entry);
+  const at = id ? held.raw.findIndex((message) => entryId(message) === id) : -1;
+  if (at < 0) return held;
+  const raw = [...held.raw];
+  raw[at] = entry;
+  return { ...held, ...build(raw, held, options) };
+}
+
+/** The entry held with the transcript id `id`, or null. */
+export function heldEntry(held: RoomHistory, id: string): ChatMessage | null {
+  return held.raw.find((message) => entryId(message) === id) ?? null;
 }
 
 // ─── Rows ──────────────────────────────────────────────────────────────────────

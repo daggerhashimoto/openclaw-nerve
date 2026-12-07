@@ -633,6 +633,24 @@ describe('buildAttention', () => {
     expect(buildAttention(input({ crons: [job], now: NOW + HOUR })).blocked.map((i) => i.key)).toEqual(['crons:c1:cron-failed:unknown']);
   });
 
+  it('does not count a failed task run as both session-failed and task-running (F13)', () => {
+    const key = 'agent:forge:subagent:build-42';
+    const t = task({
+      id: 't-fail-slot',
+      title: 'Run release verification',
+      status: 'in-progress',
+      assignee: 'agent:forge',
+      run: run({ sessionKey: key, startedAt: NOW - 20 * 60_000, status: 'running' }),
+    });
+    const brief = buildAttention(input({
+      tasks: [t],
+      sessions: [session({ key, status: 'failed', endedAt: NOW - 2 * 60_000, updatedAt: NOW - 2 * 60_000 })],
+      agentStatus: { [key]: { status: 'ERROR', since: NOW - 2 * 60_000 } },
+    }));
+    expect(brief.blocked.some((i) => i.kind === 'session-failed')).toBe(true);
+    expect(brief.progress.filter((i) => i.kind === 'task-running' && i.sourceId === 't-fail-slot')).toHaveLength(0);
+  });
+
   it('uses lastLook for since and falls back to the last 24 hours', () => {
     expect(buildAttention(input({ lastLook: NOW - HOUR })).since).toBe(NOW - HOUR);
     expect(buildAttention(input({ lastLook: null })).since).toBe(NOW - DAY);
@@ -676,5 +694,53 @@ describe('rankItems', () => {
       'newer-normal',
     ]);
     expect(items[0].key).toBe('newer-normal');
+  });
+});
+
+describe('buildAttention failed linked session absent from sessions list', () => {
+  it('keeps the failed run visible as session-failed without counting it as working or offering broken Retry', () => {
+    const now = Date.UTC(2026, 11, 7, 14, 0, 0);
+    const childKey = 'agent:linus:subagent:absent-failed';
+    const brief = buildAttention({
+      tasks: [
+        {
+          id: 't-absent-fail',
+          title: 'Absent session failure',
+          status: 'in-progress',
+          priority: 'high',
+          createdBy: 'operator',
+          createdAt: now - 30 * 60_000,
+          updatedAt: now - 5 * 60_000,
+          version: 1,
+          labels: [],
+          columnOrder: 0,
+          feedback: [],
+          run: {
+            sessionKey: childKey,
+            startedAt: now - 20 * 60_000,
+            status: 'running',
+          },
+        },
+      ],
+      proposals: [],
+      crons: [],
+      sessions: [],
+      agentStatus: { [childKey]: { status: 'ERROR', since: now - 2 * 60_000 } },
+      busyState: {},
+      approvals: [],
+      seen: new Set(),
+      now,
+      lastLook: now - 3_600_000,
+      sources: {
+        tasks: { state: 'live' },
+        proposals: { state: 'live' },
+        crons: { state: 'live' },
+        sessions: { state: 'live' },
+      },
+    });
+    expect(brief.progress).toHaveLength(0);
+    expect(brief.allClear).toBe(false);
+    expect(brief.blocked.filter((i) => i.kind === 'session-failed')).toHaveLength(1);
+    expect(brief.blocked[0]?.sourceId).toBe('t-absent-fail');
   });
 });

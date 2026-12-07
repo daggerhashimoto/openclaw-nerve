@@ -9,6 +9,7 @@ import { isUnsentPrompt, keepUnsentMessages, mergeRecoveredTail, processChatMess
 import {
   absorbTail,
   hasEntryIds,
+  heldEntry,
   historyRows,
   holdsRecordedLiveFinal,
   joinsHeld,
@@ -18,7 +19,9 @@ import {
   screenRows,
   startHistory,
   uniteEntries,
+  withEntry,
 } from '@/features/chat/operations/historyPaging';
+import { readWholeMessage } from '@/features/chat/operations/oversizedRows';
 import type { ChatHistoryRead, RoomHistory } from '@/features/chat/operations/historyPaging';
 import { generateMsgId, systemNotice } from '@/features/chat/types';
 import type { ChatMsg } from '@/features/chat/types';
@@ -99,6 +102,8 @@ const NO_OLDER: OlderHistoryStatus = { state: 'idle', error: null, start: false,
 export interface StagedRead {
   /** The rows of the transcript held with the read united to it */
   rows: ChatMsg[];
+  /** The read joins nothing held: applying it starts the transcript over, and the rows and pages held go */
+  replaces: boolean;
   /** Show them: with what only this screen holds put back on top. Returns the rows now on screen. */
   apply: (options?: {
     /** The window shows the newest rows again (a room with nothing on screen) */
@@ -496,6 +501,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
       const fresh = processChatMessages(read.raw, { sessionKey: sk });
       return {
         rows: fresh,
+        replaces: false,
         apply: ({ resetVisible = false, merge = false, after } = {}) => {
           if (after !== undefined && after !== appliedReadsRef.current) return allMessagesRef.current;
           appliedReadsRef.current += 1;
@@ -514,10 +520,11 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
 
     const held = heldFor(sk);
     // Nothing is held for the room to say another conversation is meant, and an empty read says nothing else: it changes nothing
-    if (!held && read.raw.length === 0) return { rows: [], apply: () => allMessagesRef.current };
+    if (!held && read.raw.length === 0) return { rows: [], replaces: false, apply: () => allMessagesRef.current };
     const { history, dropped, replaced } = absorbTail(held, read, { sessionKey: sk });
     return {
       rows: historyRows(history),
+      replaces: replaced,
       apply: ({ resetVisible = false, force = false, without, after } = {}) => {
         if (after !== undefined && after !== appliedReadsRef.current) return allMessagesRef.current;
         // A read that says nothing new changes nothing, unless a live final on screen is the copy of a reply it holds
@@ -656,6 +663,26 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
   fetchOlderRef.current = fetchOlder;
   const loadHistoryRef = useRef(loadHistory);
   loadHistoryRef.current = loadHistory;
+
+  /**
+   * Read the rest of a row chat.history cut short ("Show more"), and put the message whole in its
+   * place. Throws when the gateway cannot give it whole; a room switch or reload meanwhile drops it.
+   */
+  const showFullMessage = useCallback(async (row: ChatMsg): Promise<void> => {
+    const room = bufferRoomRef.current;
+    const id = rowEntryId(row);
+    const held = heldFor(room);
+    const reference = held && id ? heldEntry(held, id) : null;
+    if (!room || !held || !reference) throw new Error('This message is no longer loaded');
+    const epoch = heldEpochRef.current;
+    const whole = await readWholeMessage(rpc, room, held.sessionId ?? undefined, reference);
+    const now = heldEpochRef.current === epoch ? heldFor(room) : null;
+    if (!now) return;
+    const next = withEntry(now, whole, { sessionKey: room });
+    if (next === now) return;
+    heldRef.current = { room, history: next };
+    applyMessageWindow(screenRows(allMessagesRef.current, next), false);
+  }, [applyMessageWindow, heldFor, rpc]);
 
   /**
    * Show older messages: reveal the rows buffered above the window, and read the
@@ -836,6 +863,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     retryOlder,
     readOlder,
     showFrom,
+    showFullMessage,
     dismissReloaded,
     readsApplied,
     getAllMessages,
@@ -859,6 +887,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     retryOlder,
     readOlder,
     showFrom,
+    showFullMessage,
     dismissReloaded,
     readsApplied,
     getAllMessages,

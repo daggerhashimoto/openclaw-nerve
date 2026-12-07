@@ -122,6 +122,8 @@ interface ChatContextValue {
   readOlderHistory: () => boolean;
   /** Widen the visible window so it starts at the held row `index` */
   showRowsFrom: (index: number) => void;
+  /** Read the rest of a row history cut short ("Show more"); throws when the gateway cannot give it */
+  showFullMessage: (row: ChatMsg) => Promise<void>;
   /** The reader has seen that loaded pages were dropped: stop saying so */
   dismissReloadedHistory: () => void;
   /** True once the current room's history has been fetched, so an empty room can say so */
@@ -1558,6 +1560,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     rowsAbove: msgHook.rowsAbove,
     readOlderHistory: msgHook.readOlder,
     showRowsFrom: msgHook.showFrom,
+    showFullMessage: msgHook.showFullMessage,
     dismissReloadedHistory: msgHook.dismissReloaded,
     historyLoaded: msgHook.historyLoaded,
     showResetConfirm,
@@ -1580,6 +1583,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.rowsAbove,
     msgHook.readOlder,
     msgHook.showFrom,
+    msgHook.showFullMessage,
     msgHook.dismissReloaded,
     msgHook.historyLoaded,
     showResetConfirm,

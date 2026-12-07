@@ -33,6 +33,7 @@ import { LaterMenu, type LaterControl } from './LaterMenu';
 import { useHints, useItemCommands } from './triage';
 import type { OpenTarget } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
+import { hasBlockingOverlay, isTypingTarget } from './useBoardKeys';
 
 const isMac =
   typeof navigator !== 'undefined' &&
@@ -169,15 +170,25 @@ export function AttentionQuestionCard({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLElement>) => {
-      if (!question || e.nativeEvent.isComposing) return;
-      const target = e.target as HTMLElement;
-      const inField = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
+      if (e.defaultPrevented || !question || e.nativeEvent.isComposing) return;
+      const target = e.target instanceof Element ? e.target : null;
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         goNext();
         return;
       }
-      if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        isTypingTarget(target) ||
+        isTypingTarget(document.activeElement) ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey ||
+        e.repeat ||
+        hasBlockingOverlay()
+      ) {
+        return;
+      }
       if (/^[1-9]$/u.test(e.key)) {
         const option = question.options[Number(e.key) - 1];
         if (option) {
@@ -356,6 +367,7 @@ export function AttentionQuestionCard({
       <article
         data-testid="attention-question-card"
         data-nav-key={navKey}
+        data-question-collapsed=""
         data-jump={jumpId}
         data-agent={prompt.agentId}
         data-tone="waiting"

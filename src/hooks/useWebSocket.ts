@@ -425,6 +425,9 @@ export function useWebSocket(): UseWebSocketReturn {
     // Store credentials for reconnection
     credentialsRef.current = { url, token };
     intentionalDisconnectRef.current = false;
+    // This is a first connect again: a page that reconnects after an accepted session must still
+    // hear why when the address it is given is refused.
+    hasConnectedRef.current = false;
     clearReconnectTimeout();
     reconnectAttemptRef.current = 0;
     setReconnectAttempt(0);

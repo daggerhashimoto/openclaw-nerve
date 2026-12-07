@@ -117,4 +117,20 @@ describe('a cut message read whole', () => {
     expect(reply.rawText).toBe(LONG);
     expect(reply.cutShort).toBeUndefined();
   });
+
+  it('leaves an unanswered toolResult row untouched even when its entry carries the cut marker', () => {
+    const cutToolResult = {
+      role: 'assistant',
+      content: [
+        { type: 'tool_result', tool_use_id: 'call-orphan', name: 'exec', content: `${'x'.repeat(200)}\n...(truncated)...` },
+      ],
+      timestamp: 0,
+      __openclaw: { id: 'tr-1', truncated: true, truncationReason: 'display-cap' },
+    } as ChatMessage;
+    const rows = historyRows(startHistory(read([prompt, cutToolResult]), OPTIONS));
+    const toolRow = rows.find((r) => r.role === 'toolResult' || r.role === 'tool');
+    expect(toolRow).toBeDefined();
+    expect(toolRow!.cutShort).toBeUndefined();
+    expect(toolRow!.rawText).toContain('...(truncated)...');
+  });
 });

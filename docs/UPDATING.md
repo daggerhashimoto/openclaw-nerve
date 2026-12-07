@@ -203,7 +203,7 @@ The updater that runs is the one you already have, so the update from 1.6.0 runs
   npm run skills:install
   ```
 
-  It installs all three skills in `~/.openclaw/skills` and removes the old `nerve-kanban` copy.
+  It installs all three skills in the gateway's state directory (`~/.openclaw/skills` by default) and removes the old `nerve-kanban` copy. Run it with the gateway's `OPENCLAW_STATE_DIR` or `OPENCLAW_PROFILE=<name>` when the gateway sets one, and on the gateway host when `GATEWAY_URL` points at another machine; [Configuration](CONFIGURATION.md#6-advanced-settings-optional) covers both.
 
 From the next update on, the updater does both itself.
 

@@ -823,6 +823,51 @@ describe('SessionContext', () => {
       expect(deleteCalls()).toEqual(['agent:ops:cron:nightly:run:r1', 'agent:ops:cron:nightly']);
     });
 
+    it('stays on a remaining chat of the same agent when the open chat is deleted and no main chat is listed', async () => {
+      installDeleteGateway([
+        { sessionKey: 'agent:ops:cron:a', label: 'Cron A' },
+        { sessionKey: 'agent:ops:cron:b', label: 'Cron B' },
+      ], () => null);
+      const onError = vi.fn();
+
+      render(<SessionProvider><DeleteProbe target="agent:ops:cron:a" select="agent:ops:cron:a" onError={onError} /></SessionProvider>);
+      await screen.findByText('agent:ops:cron:b');
+      await act(async () => {
+        screen.getByTestId('select').click();
+      });
+      await waitFor(() => expect(screen.getByTestId('current-session').textContent).toBe('agent:ops:cron:a'));
+
+      await act(async () => {
+        screen.getByTestId('delete').click();
+      });
+
+      await waitFor(() => expect(listedKeys()).toEqual(['agent:ops:cron:b']));
+      expect(onError).not.toHaveBeenCalled();
+      expect(screen.getByTestId('current-session').textContent).toBe('agent:ops:cron:b');
+    });
+
+    it("opens the default agent's main chat when deleting the open chat empties the list", async () => {
+      installDeleteGateway([
+        { sessionKey: 'agent:ops:cron:a', label: 'Cron A' },
+      ], () => null);
+      const onError = vi.fn();
+
+      render(<SessionProvider><DeleteProbe target="agent:ops:cron:a" select="agent:ops:cron:a" onError={onError} /></SessionProvider>);
+      await screen.findByText('agent:ops:cron:a');
+      await act(async () => {
+        screen.getByTestId('select').click();
+      });
+      await waitFor(() => expect(screen.getByTestId('current-session').textContent).toBe('agent:ops:cron:a'));
+
+      await act(async () => {
+        screen.getByTestId('delete').click();
+      });
+
+      await waitFor(() => expect(screen.queryAllByRole('listitem')).toHaveLength(0));
+      expect(onError).not.toHaveBeenCalled();
+      expect(screen.getByTestId('current-session').textContent).toBe('agent:main:main');
+    });
+
     it('keeps a deleted session gone when a refresh that started before the delete lands after it', async () => {
       installDeleteGateway([
         { sessionKey: 'agent:main:main', label: 'Main' },

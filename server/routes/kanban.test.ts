@@ -569,6 +569,21 @@ describe('PATCH /api/kanban/tasks/:id', () => {
     expect(fresh?.run).toBeUndefined();
   });
 
+  it('keeps the sent-back result on a feedback entry a client resends', async () => {
+    const app = await buildApp();
+    const task = await createTask(app);
+
+    const res = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+      version: task.version,
+      feedback: [{ at: 1, by: 'operator', note: 'Try again', result: 'Draft of the result' }],
+    }));
+    expect(res.status).toBe(200);
+    const updated = await res.json() as KanbanTask;
+    expect(updated.feedback).toEqual([
+      { at: 1, by: 'operator', note: 'Try again', result: 'Draft of the result' },
+    ]);
+  });
+
   it('canonicalizes assignee in the response', async () => {
     const app = await buildApp();
     const task = await createTask(app, { assignee: 'agent:codex' });
@@ -4294,6 +4309,7 @@ describe('the completion report to the parent agent', () => {
     const { buildKanbanParentCompletionMessage } = await import('./kanban.js');
     const base = {
       id: 'haiku', title: 'Write a haiku about rain', description: 'Three lines.', status: 'in-progress',
+      run: { sessionKey: 'kanban-root:kb-haiku', startedAt: 1_000, status: 'done' },
     } as unknown as KanbanTask;
     const params = {
       parentSessionKey: 'agent:linus:main',
@@ -4303,15 +4319,37 @@ describe('the completion report to the parent agent', () => {
     };
 
     const first = buildKanbanParentCompletionMessage({ ...params, task: { ...base, feedback: [] } });
-    expect(first).not.toContain('sent this task back');
+    expect(first).not.toContain("instructions carried the operator's notes");
 
     const rerun = buildKanbanParentCompletionMessage({
       ...params,
       task: { ...base, feedback: [{ at: 1, by: 'operator', note: 'Make it about snow', result: 'Rain on the tin roof' }] },
     });
     expect(rerun).toContain(
-      'The operator sent this task back from review. This run was asked to follow their notes, oldest first:\n- Make it about snow',
+      "This run's instructions carried the operator's notes on the task, oldest first:\n- Make it about snow",
     );
     expect(rerun.indexOf('Make it about snow')).toBeLessThan(rerun.indexOf('Result:'));
+  });
+
+  it('leaves out a note written after the run started, which its instructions never carried', async () => {
+    const { buildKanbanParentCompletionMessage } = await import('./kanban.js');
+    const task = {
+      id: 'haiku', title: 'Write a haiku about rain', description: 'Three lines.', status: 'review',
+      run: { sessionKey: 'kanban-root:kb-haiku', startedAt: 2_000, status: 'done' },
+      feedback: [
+        { at: 1_000, by: 'operator', note: 'Make it about snow' },
+        { at: 3_000, by: 'operator', note: 'Also mention the moon' },
+      ],
+    } as unknown as KanbanTask;
+
+    const message = buildKanbanParentCompletionMessage({
+      task,
+      parentSessionKey: 'agent:linus:main',
+      childSessionKey: 'agent:linus:subagent:1',
+      outcome: 'completed',
+      result: 'Snow, and the moon',
+    });
+    expect(message).toContain('- Make it about snow');
+    expect(message).not.toContain('Also mention the moon');
   });
 });

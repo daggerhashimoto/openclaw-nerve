@@ -1,6 +1,5 @@
 import Combine
 import UIKit
-import UniformTypeIdentifiers
 import WebKit
 
 /// Shell state the SwiftUI layer observes (the error panel and reload).
@@ -29,7 +28,6 @@ final class WebShellController: UIViewController {
     private var origin: String
     private var webView: WKWebView!
     private var hangupPending = false
-    private var documentPickerCompletion: (([URL]?) -> Void)?
     private var downloadDestinations: [ObjectIdentifier: URL] = [:]
 
     init(origin: String, model: WebShellModel) {
@@ -330,24 +328,6 @@ extension WebShellController: WKNavigationDelegate {
 extension WebShellController: WKUIDelegate {
     func webView(
         _ webView: WKWebView,
-        runOpenPanelWith parameters: WKOpenPanelParameters,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping ([URL]?) -> Void
-    ) {
-        guard isNerveFrame(frame) else {
-            completionHandler(nil)
-            return
-        }
-        documentPickerCompletion?(nil)
-        documentPickerCompletion = completionHandler
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
-        picker.delegate = self
-        picker.allowsMultipleSelection = parameters.allowsMultipleSelection
-        present(picker, animated: true)
-    }
-
-    func webView(
-        _ webView: WKWebView,
         requestMediaCapturePermissionFor origin: WKSecurityOrigin,
         initiatedByFrame frame: WKFrameInfo,
         type: WKMediaCaptureType,
@@ -386,20 +366,6 @@ extension WebShellController: WKScriptMessageHandler {
               isNerveFrame(message.frameInfo),
               let body = message.body as? String else { return }
         handlePageMessage(body)
-    }
-}
-
-// MARK: - UIDocumentPickerDelegate
-
-extension WebShellController: UIDocumentPickerDelegate {
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        documentPickerCompletion?(urls)
-        documentPickerCompletion = nil
-    }
-
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        documentPickerCompletion?(nil)
-        documentPickerCompletion = nil
     }
 }
 

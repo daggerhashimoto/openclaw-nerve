@@ -97,6 +97,25 @@ export function historyRecordsSend(entries: readonly ChatMessage[], idempotencyK
   });
 }
 
+/**
+ * Whether the rows of a read hold the reply that ended the run of the prompt a `chat.send`
+ * carried: a reply the gateway marked as ending a run (see terminalRunId) under the send
+ * key, or one after the prompt's recorded row and before the next prompt. Narration between
+ * tool calls is not marked, so a run still going has none.
+ */
+export function rowsHoldSendReply(rows: readonly ChatMsg[], idempotencyKey: string): boolean {
+  const endsRun = (row: ChatMsg) => row.role === 'assistant' && !row.isThinking && Boolean(row.terminalRunId);
+  if (rows.some((row) => endsRun(row) && row.terminalRunId === idempotencyKey)) return true;
+  let asked = -1;
+  rows.forEach((row, i) => {
+    if (row.role === 'user' && (row.idempotencyKey === `${idempotencyKey}:user` || row.idempotencyKey === idempotencyKey)) asked = i;
+  });
+  if (asked < 0) return false;
+  // The copy of the prompt a Claude CLI import adds is part of the same prompt
+  const next = rows.findIndex((row, i) => i > asked && row.role === 'user' && !row.importedPromptCopy);
+  return rows.slice(asked + 1, next < 0 ? undefined : next).some(endsRun);
+}
+
 // ─── The room's transcript ─────────────────────────────────────────────────────
 
 /** The entries held for a room, and what was made of them. */

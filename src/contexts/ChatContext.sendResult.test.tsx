@@ -24,18 +24,19 @@ describe('ChatContext handleSend result', () => {
     chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>,
     currentSession = SESSION,
     connectionState: 'connected' | 'reconnecting' = 'connected',
-    history: () => Record<string, unknown> = () => ({ messages: [] }),
+    history: (params: Record<string, unknown>) => unknown = () => ({ messages: [] }),
   ) {
+    let handler: ((msg: GatewayEvent) => void) | null = null;
     const rpcMock = vi.fn(async (method: string, params?: Record<string, unknown>, options?: unknown) => {
       if (method === 'chat.send') return chatSend(params ?? {}, options);
-      if (method === 'chat.history') return history();
+      if (method === 'chat.history') return history(params ?? {});
       return {};
     });
     vi.doMock('./GatewayContext', () => ({
       useGateway: () => ({
         connectionState,
         rpc: rpcMock,
-        subscribe: (handler: (msg: GatewayEvent) => void) => { void handler; return () => {}; },
+        subscribe: (h: (msg: GatewayEvent) => void) => { handler = h; return () => {}; },
       }),
     }));
     vi.doMock('./SessionContext', () => ({
@@ -54,7 +55,17 @@ describe('ChatContext handleSend result', () => {
     }
     render(<ChatProvider><Consumer /></ChatProvider>);
     await waitFor(() => expect(chat).not.toBeNull());
-    return { rpcMock, getChat: () => chat! };
+    const emit = (event: string, payload: Record<string, unknown>) => {
+      act(() => { handler!({ type: 'event', event, payload }); });
+    };
+    const historyReads = () => rpcMock.mock.calls.filter(([method]) => method === 'chat.history');
+    // The first load and the read that follows the subscription are done: reads from here on are the send's
+    const settled = async () => {
+      await waitFor(() => expect(getChatOrNull()?.historyLoaded).toBe(true));
+      await waitFor(() => expect(historyReads().length).toBeGreaterThanOrEqual(2));
+    };
+    const getChatOrNull = () => chat as ChatApi | null;
+    return { rpcMock, getChat: () => chat!, emit, historyReads, settled };
   }
 
   const withFile = (): OutgoingUploadPayload => ({
@@ -223,5 +234,155 @@ describe('ChatContext handleSend result', () => {
     expect(result!).toEqual({ ok: false, error: 'WebSocket disconnected', unconfirmed: true });
     expect(getChat().messages.find((m) => m.role === 'user')?.failed).toBe(true);
     expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.startsWith('Send error'))).toBe(true);
+  });
+
+  /** The lookup read a lost send makes asks for this many entries; the reads that follow ask for fewer. */
+  const LOOKUP_LIMIT = 500;
+  const recordedPrompt = (key: string, id = 'u1') => ({
+    role: 'user', content: 'Hello', timestamp: Date.now(), idempotencyKey: `${key}:user`, __openclaw: { id, seq: 3 },
+  });
+  const endingReply = (id = 'a1') => ({
+    role: 'assistant', content: [{ type: 'text', text: 'Hi there' }], timestamp: Date.now(), __openclaw: { id, seq: 4, runId: 'run-1', runTerminal: true },
+  });
+  const over = { key: SESSION, hasActiveRun: false, status: 'done' };
+  const lostAnswer = (keep: (key: string) => void) => async (params: Record<string, unknown>) => {
+    keep(String(params.idempotencyKey));
+    throw new Error('WebSocket disconnected');
+  };
+
+  it('settles a recorded send at once when the read reports its run over and holds its reply', async () => {
+    let sentKey = '';
+    const { getChat, settled, historyReads } = await setup(
+      lostAnswer((key) => { sentKey = key; }),
+      SESSION,
+      'connected',
+      () => (sentKey ? { messages: [recordedPrompt(sentKey), endingReply()], sessionInfo: over } : { messages: [] }),
+    );
+    await settled();
+    const readsBefore = historyReads().length;
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!).toEqual({ ok: true });
+    expect(getChat().isGenerating).toBe(false);
+    expect(getChat().runStartedAt).toBeNull();
+    expect(getChat().messages.some((m) => m.role === 'assistant' && m.rawText === 'Hi there')).toBe(true);
+    // The one lookup read settled it
+    expect(historyReads().length - readsBefore).toBe(1);
+  });
+
+  it('keeps a recorded send\'s run up when the read reports it over without its reply, and settles on a read after', async () => {
+    let sentKey = '';
+    const { getChat, settled, historyReads } = await setup(
+      lostAnswer((key) => { sentKey = key; }),
+      SESSION,
+      'connected',
+      (params) => {
+        if (!sentKey) return { messages: [] };
+        // The gateway read the transcript, the run finished, then the gateway sampled the run state:
+        // the lookup read says it is over without the reply; the reads after hold it.
+        const rows = params.limit === LOOKUP_LIMIT ? [recordedPrompt(sentKey)] : [recordedPrompt(sentKey), endingReply()];
+        return { messages: rows, sessionInfo: over };
+      },
+    );
+    await settled();
+    const readsBefore = historyReads().length;
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!).toEqual({ ok: true });
+    expect(getChat().messages.find((m) => m.role === 'user')?.failed).toBeFalsy();
+    // Nothing is settled on that read: the reply would stay missing
+    expect(getChat().isGenerating).toBe(true);
+
+    await waitFor(() => {
+      expect(getChat().messages.some((m) => m.role === 'assistant' && m.rawText === 'Hi there')).toBe(true);
+      expect(getChat().isGenerating).toBe(false);
+    }, { timeout: 3000 });
+    expect(getChat().runStartedAt).toBeNull();
+    expect(getChat().messages.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(historyReads().length - readsBefore).toBeGreaterThan(1);
+  });
+
+  it('does not let a lookup read that joins nothing held replace the transcript, and reads back to it', async () => {
+    let sentKey = '';
+    const earlier = [
+      { role: 'user', content: 'Earlier question', timestamp: 1, __openclaw: { id: 'e1', seq: 1 } },
+      { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer' }], timestamp: 2, __openclaw: { id: 'e2', seq: 2, runId: 'run-0', runTerminal: true } },
+    ];
+    const going = { key: SESSION, hasActiveRun: true, status: 'running' };
+    const { getChat, settled, historyReads } = await setup(
+      lostAnswer((key) => { sentKey = key; }),
+      SESSION,
+      'connected',
+      (params) => {
+        if (!sentKey) return { messages: earlier, hasMore: false };
+        // The rows before the prompt are big: a size-limited tail holds the prompt alone
+        if (params.cursor === 'c1') return { messages: earlier, hasMore: false };
+        return { messages: [recordedPrompt(sentKey)], hasMore: true, olderCursor: 'c1', sessionInfo: going };
+      },
+    );
+    await settled();
+    expect(getChat().messages.map((m) => m.rawText)).toEqual(['Earlier question', 'Earlier answer']);
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!).toEqual({ ok: true });
+    // The rows held stay: the lookup tail does not start the transcript over
+    expect(getChat().messages.map((m) => m.rawText)).toEqual(['Earlier question', 'Earlier answer', 'Hello']);
+    expect(getChat().messages.find((m) => m.role === 'user' && m.rawText === 'Hello')?.failed).toBeFalsy();
+    expect(getChat().isGenerating).toBe(true);
+
+    // A refresh reads back through the cursor until it joins, and the recorded prompt takes the bubble's place
+    await waitFor(() => expect(historyReads().some(([, params]) => (params as { cursor?: string }).cursor === 'c1')).toBe(true));
+    await waitFor(() => {
+      const rows = getChat().messages;
+      expect(rows.map((m) => m.rawText)).toEqual(['Earlier question', 'Earlier answer', 'Hello']);
+      expect(rows[2].pending).toBeFalsy();
+    });
+  });
+
+  it('leaves a run that started while the lookup read was out to its live frames', async () => {
+    let sentKey = '';
+    let release: (() => void) | null = null;
+    const { getChat, settled, emit } = await setup(
+      lostAnswer((key) => { sentKey = key; }),
+      SESSION,
+      'connected',
+      (params) => {
+        if (!sentKey) return { messages: [] };
+        const answer = { messages: [recordedPrompt(sentKey)], sessionInfo: over };
+        // The lookup read's snapshot is taken before the run starts
+        if (params.limit === LOOKUP_LIMIT) return new Promise((resolve) => { release = () => resolve(answer); });
+        return answer;
+      },
+    );
+    await settled();
+
+    let pending: Promise<Awaited<ReturnType<ChatApi['handleSend']>>> | null = null;
+    await act(async () => { pending = getChat().handleSend('Hello'); });
+    await waitFor(() => expect(release).not.toBeNull());
+
+    // The run starts live while the read is out
+    emit('chat', { runId: 'run-live', sessionKey: SESSION, state: 'status', seq: 1, phase: 'preparing_workspace' });
+    expect(getChat().isGenerating).toBe(true);
+    const startedAt = getChat().runStartedAt;
+    expect(startedAt).not.toBeNull();
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { release!(); result = await pending!; });
+
+    // The prompt is confirmed all the same
+    expect(result!).toEqual({ ok: true });
+    const bubble = getChat().messages.find((m) => m.role === 'user');
+    expect(bubble?.pending).toBe(false);
+    expect(bubble?.failed).toBe(false);
+    expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.startsWith('Send error'))).toBe(false);
+    // ...but the read's "over" does not take the live run down
+    expect(getChat().isGenerating).toBe(true);
+    expect(getChat().runStartedAt).toBe(startedAt);
   });
 });

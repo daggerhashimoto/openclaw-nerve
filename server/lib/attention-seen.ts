@@ -11,6 +11,7 @@
  * @module
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,40 +45,58 @@ export function createAttentionSeen({ filePath }: AttentionSeenOptions = {}): At
     loaded ??= (async () => {
       if (!filePath) return;
       try {
-        const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { keys?: unknown };
+        const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { keys?: unknown } | null;
+        if (!raw || typeof raw !== 'object') throw new Error('Expected JSON object');
         keys = (Array.isArray(raw.keys) ? raw.keys : []).filter((key): key is string => typeof key === 'string').slice(-SEEN_MAX_KEYS);
-      } catch {
-        // Missing or unreadable: nothing is seen.
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          console.warn('[attention-seen] could not read:', err instanceof Error ? err.message : String(err));
+        }
       }
     })();
     return loaded;
   };
 
-  const persist = () => {
+  const writeToDisk = async () => {
     if (!filePath) return;
     const body = JSON.stringify({ version: 1, keys });
-    writeChain = writeChain.then(async () => {
-      try {
-        await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-        const tmp = `${filePath}.tmp`;
-        await fs.promises.writeFile(tmp, body);
-        await fs.promises.rename(tmp, filePath);
-      } catch (err) {
-        console.warn('[attention-seen] could not save:', (err as Error).message);
-      }
-    });
+    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.promises.writeFile(tmp, body);
+      await fs.promises.rename(tmp, filePath);
+    } catch (err) {
+      await fs.promises.unlink(tmp).catch(() => {});
+      console.warn('[attention-seen] could not save:', (err as Error).message);
+      throw err;
+    }
+  };
+
+  /** Serializes snapshot, mutation, persistence, and rollback on writeChain. */
+  const serialize = <T>(op: () => Promise<T>): Promise<T> => {
+    const run = writeChain.then(op);
+    writeChain = run.then(() => undefined, () => undefined);
+    return run;
   };
 
   return {
     list: async () => {
       await load();
-      return [...keys];
+      return serialize(async () => [...keys]);
     },
     add: async (incoming) => {
       await load();
-      const added = new Set(incoming);
-      keys = [...keys.filter((key) => !added.has(key)), ...added].slice(-SEEN_MAX_KEYS);
-      persist();
+      return serialize(async () => {
+        const snapshot = keys;
+        const added = new Set(incoming);
+        keys = [...keys.filter((key) => !added.has(key)), ...added].slice(-SEEN_MAX_KEYS);
+        try {
+          await writeToDisk();
+        } catch (err) {
+          keys = snapshot;
+          throw err;
+        }
+      });
     },
     whenIdle: async () => {
       await writeChain;

@@ -1,4 +1,4 @@
-/** Tests for root workspace watcher discovery. */
+/** Tests for the workspace file watchers: discovery, the tree watch, memory watchers and what they broadcast. */
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,12 +10,18 @@ type WatchRecord = {
   callback: WatchCallback;
   close: ReturnType<typeof vi.fn>;
   emitter: EventEmitter;
+  /** On a workspace tree watch: the names it leaves out. */
+  skip?: (name: string) => boolean;
 };
 
 const runtime = vi.hoisted(() => ({
   workspaceWatchRecursive: false,
   configPath: '/tmp/home/.openclaw/openclaw.json',
   existing: new Set<string>(),
+  /** What readdirSync lists for a folder: a name ending in `/` is a sub-folder. Any other folder lists nothing. */
+  listings: new Map<string, string[]>(),
+  /** Paths that are files, so readdirSync fails on them. */
+  files: new Set<string>(),
   watched: [] as WatchRecord[],
   listConfiguredAgentWorkspaces: vi.fn(() => [] as Array<{ agentId: string; workspaceRoot: string }>),
 }));
@@ -25,7 +31,16 @@ vi.mock('node:fs', async (importOriginal) => {
   const mock = {
     ...actual,
     existsSync: (target: actual.PathLike) => runtime.existing.has(String(target)),
-    readdirSync: vi.fn(() => []),
+    readdirSync: vi.fn((target: actual.PathLike) => {
+      if (runtime.files.has(String(target))) {
+        throw Object.assign(new Error(`ENOTDIR: not a directory, scandir '${String(target)}'`), { code: 'ENOTDIR' });
+      }
+      return (runtime.listings.get(String(target)) ?? []).map((name) => ({
+        name: name.replace(/\/$/, ''),
+        isFile: () => !name.endsWith('/'),
+        isDirectory: () => name.endsWith('/'),
+      }));
+    }),
     watch: ((target: actual.PathLike, optionsOrListener: unknown, maybeListener?: unknown) => {
       const callback = (typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener) as WatchCallback;
       const close = vi.fn();
@@ -40,6 +55,23 @@ vi.mock('node:fs', async (importOriginal) => {
 
 vi.mock('../routes/events.js', () => ({
   broadcast: vi.fn(),
+}));
+
+// The workspace tree watch (tree-watcher, tested on a real file system on its own) as a single record whose
+// callback takes a path relative to the workspace, the way its native mode does: skipped segments are left out.
+vi.mock('./tree-watcher.js', () => ({
+  watchTree: (root: string, options: { skip: (name: string) => boolean; onChange: (rel: string) => void; onError: (err: Error) => void }) => {
+    const close = vi.fn();
+    const emitter = Object.assign(new EventEmitter(), { close });
+    emitter.on('error', (err: Error) => options.onError(err));
+    const callback: WatchCallback = (_eventType, filename) => {
+      const rel = filename?.toString().replace(/\\/g, '/');
+      if (!rel || rel.split('/').some((segment) => segment && options.skip(segment))) return;
+      options.onChange(rel);
+    };
+    runtime.watched.push({ target: root, callback, close, emitter, skip: options.skip });
+    return { close, folderCount: 1 };
+  },
 }));
 
 vi.mock('./config.js', () => ({
@@ -95,6 +127,8 @@ afterEach(async () => {
   mod.stopFileWatcher();
   runtime.watched = [];
   runtime.existing.clear();
+  runtime.listings.clear();
+  runtime.files.clear();
   runtime.workspaceWatchRecursive = false;
   runtime.listConfiguredAgentWorkspaces.mockReset();
   runtime.listConfiguredAgentWorkspaces.mockReturnValue([]);
@@ -231,6 +265,7 @@ describe('workspace tree watcher', () => {
     const tree = await startTreeWatcher();
 
     runtime.existing.add('/tmp/home/workspace/memory');
+    runtime.listings.set('/tmp/home/workspace/memory', ['2026-12-06.md']);
     tree.callback('rename', 'memory');
     tree.callback('rename', 'memory/2026-12-06.md');
     vi.advanceTimersByTime(500);
@@ -248,6 +283,64 @@ describe('workspace tree watcher', () => {
     tree.callback('change', 'memory/2026-12-06.md');
     vi.advanceTimersByTime(500);
     expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends the first note of a new memory/ folder when the tree reports only the folder, as on Linux', async () => {
+    const tree = await startTreeWatcher();
+
+    // `mkdir memory && write memory/2026-12-07.md`: the note is written before the folder is watched itself.
+    runtime.existing.add('/tmp/home/workspace/memory');
+    runtime.listings.set('/tmp/home/workspace/memory', ['2026-12-07.md', 'scratch.txt', 'archive/']);
+    tree.callback('rename', 'memory');
+    vi.advanceTimersByTime(500);
+
+    expect(vi.mocked(broadcast).mock.calls).toEqual([
+      ['file.changed', { path: 'memory', agentId: 'main' }],
+      ['memory.changed', { source: 'file', file: '2026-12-07.md', agentId: 'main' }],
+      ['file.changed', { path: 'memory/2026-12-07.md', agentId: 'main' }],
+    ]);
+    const memoryDir = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace/memory');
+    if (!memoryDir) throw new Error('memory/ was not watched');
+
+    // The next write is reported by both watchers and sent once.
+    vi.mocked(broadcast).mockClear();
+    memoryDir.callback('change', '2026-12-07.md');
+    tree.callback('change', 'memory/2026-12-07.md');
+    vi.advanceTimersByTime(500);
+    expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not watch a file named memory as the memory/ folder, and watches the folder that replaces it', async () => {
+    const tree = await startTreeWatcher();
+
+    runtime.existing.add('/tmp/home/workspace/memory');
+    runtime.files.add('/tmp/home/workspace/memory');
+    tree.callback('rename', 'memory');
+    vi.advanceTimersByTime(500);
+
+    expect(vi.mocked(broadcast).mock.calls).toEqual([['file.changed', { path: 'memory', agentId: 'main' }]]);
+    const memoryWatches = () => runtime.watched.filter((entry) => entry.target === '/tmp/home/workspace/memory');
+    expect(memoryWatches().every((entry) => entry.close.mock.calls.length > 0)).toBe(true);
+
+    vi.mocked(broadcast).mockClear();
+    runtime.files.delete('/tmp/home/workspace/memory');
+    runtime.listings.set('/tmp/home/workspace/memory', ['2026-12-07.md']);
+    tree.callback('rename', 'memory');
+    vi.advanceTimersByTime(500);
+
+    expect(broadcast).toHaveBeenCalledWith('memory.changed', { source: 'file', file: '2026-12-07.md', agentId: 'main' });
+    expect(memoryWatches().filter((entry) => entry.close.mock.calls.length === 0)).toHaveLength(1);
+  });
+
+  it('does not resend the notes of a memory/ folder watched since startup', async () => {
+    runtime.listings.set('/tmp/home/workspace/memory', ['2026-12-05.md', '2026-12-06.md']);
+    const tree = await startTreeWatcher(['/tmp/home/workspace/memory']);
+    vi.advanceTimersByTime(500);
+    expect(broadcast).not.toHaveBeenCalled();
+
+    tree.callback('change', 'memory');
+    vi.advanceTimersByTime(500);
+    expect(vi.mocked(broadcast).mock.calls).toEqual([['file.changed', { path: 'memory', agentId: 'main' }]]);
   });
 
   it('sends one event per path inside the debounce window', async () => {
@@ -450,124 +543,85 @@ describe('watch errors', () => {
   });
 });
 
-describe('errors thrown from inside the recursive watcher', () => {
-  /** The error Node 24.22.3 threw on Linux for `sudo mkdir -m 700 locked2` in a watched folder. */
-  function recursiveWatchError(message = "EACCES: permission denied, watch '/tmp/ws/locked2'") {
-    return Object.assign(new Error(message), {
-      errno: -13,
-      syscall: 'watch',
-      code: 'EACCES',
-      stack: [
-        `Error: ${message}`,
-        '    at FSWatcher.<computed> (node:internal/fs/watchers:323:19)',
-        '    at watch (node:fs:2608:36)',
-        '    at #watch (node:internal/fs/recursive_watch:171:17)',
-        '    at #scanFolder (node:internal/fs/recursive_watch:187:21)',
-        '    at #addEntry (node:internal/fs/recursive_watch:237:23)',
-        '    at #onFolderEvent (node:internal/fs/recursive_watch:270:23)',
-      ].join('\n'),
-    });
-  }
-
-  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-  function setPlatform(platform: NodeJS.Platform) {
-    Object.defineProperty(process, 'platform', { ...realPlatform, value: platform });
-  }
+describe('the workspace tree watch', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
 
   afterEach(() => {
-    Object.defineProperty(process, 'platform', realPlatform);
+    vi.useRealTimers();
   });
 
-  async function startRecursiveWatch(recursive = true) {
-    runtime.workspaceWatchRecursive = recursive;
-    runtime.existing = new Set(['/tmp/home/workspace', '/tmp/home/workspace-research']);
-    runtime.listConfiguredAgentWorkspaces.mockReturnValue([
-      { agentId: 'research', workspaceRoot: '/tmp/home/workspace-research' },
-    ]);
+  async function startTreeWatch() {
+    runtime.workspaceWatchRecursive = true;
+    runtime.existing = new Set(['/tmp/home/workspace']);
     const mod = await loadWatcherModule();
     await mod.startFileWatcher();
-    return mod;
+    const tree = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace');
+    if (!tree) throw new Error('workspace tree was not watched');
+    return { mod, tree };
   }
 
-  function addedListeners(before: ReturnType<typeof process.listeners>) {
-    return process.listeners('uncaughtException').filter((listener) => !before.includes(listener));
-  }
+  it('leaves out what the file browser hides and dot paths, so their folders are never watched', async () => {
+    const { tree } = await startTreeWatch();
 
-  it('recognizes only a failed system call thrown from inside Node\'s recursive watcher', async () => {
-    const { isRecursiveWatchInternalError } = await loadWatcherModule();
-
-    expect(isRecursiveWatchInternalError(recursiveWatchError())).toBe(true);
-    expect(isRecursiveWatchInternalError(new Error('boom'))).toBe(false);
-    expect(isRecursiveWatchInternalError(Object.assign(new Error("EACCES: permission denied, open '/etc/shadow'"), {
-      syscall: 'open',
-      code: 'EACCES',
-      stack: "Error: EACCES: permission denied, open '/etc/shadow'\n    at Object.readFileSync (node:fs:441:20)\n    at readConfig (/srv/nerve/server/lib/config.js:12:3)",
-    }))).toBe(false);
-    // A bug in code the watcher calls back into is not a watch failure.
-    const bug = new TypeError("Cannot read properties of undefined (reading 'split')");
-    bug.stack = `${bug.message}\n    at onChange (/srv/nerve/server/lib/file-watcher.js:200:5)\n    at #emit (node:internal/fs/recursive_watch:120:10)`;
-    expect(isRecursiveWatchInternalError(bug)).toBe(false);
-    expect(isRecursiveWatchInternalError('EACCES')).toBe(false);
-    expect(isRecursiveWatchInternalError(null)).toBe(false);
+    expect(tree.skip?.('node_modules')).toBe(true);
+    expect(tree.skip?.('.git')).toBe(true);
+    expect(tree.skip?.('.cache')).toBe(true);
+    expect(tree.skip?.('tmp')).toBe(false);
+    expect(tree.skip?.('notes')).toBe(false);
   });
 
-  it('installs one process listener while a recursive workspace watch runs on Linux, and removes it on stop', async () => {
-    setPlatform('linux');
-    const before = process.listeners('uncaughtException');
-
-    const mod = await startRecursiveWatch();
-    expect(runtime.watched.filter((entry) => entry.target.startsWith('/tmp/home/workspace'))).toHaveLength(2);
-    expect(addedListeners(before)).toHaveLength(1);
-
-    await mod.startFileWatcher();
-    expect(addedListeners(before)).toHaveLength(1);
-
-    mod.stopFileWatcher();
-    expect(addedListeners(before)).toHaveLength(0);
+  it('installs no process-wide error listener', async () => {
+    const before = process.listeners('uncaughtException').length;
+    await startTreeWatch();
+    expect(process.listeners('uncaughtException')).toHaveLength(before);
   });
 
-  it('installs nothing without a recursive watch, or where Node watches recursively itself', async () => {
-    const before = process.listeners('uncaughtException');
-
-    setPlatform('linux');
-    await startRecursiveWatch(false);
-    expect(addedListeners(before)).toHaveLength(0);
-
-    setPlatform('darwin');
-    await startRecursiveWatch(true);
-    expect(addedListeners(before)).toHaveLength(0);
-  });
-
-  it('keeps the server up for a recursive watch failure, logged once per message, and exits for anything else', async () => {
-    setPlatform('linux');
-    const before = process.listeners('uncaughtException');
-    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+  it('stops a workspace watch that held the server up while it had changes, and watches again after the cooldown', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      await startRecursiveWatch();
-      const [guard] = addedListeners(before) as Array<(err: unknown, origin: string) => void>;
+      const { tree } = await startTreeWatch();
+      tree.callback('rename', 'tmp/clone/a.txt');
+      // The loop was held: the next check runs 3 s late
+      vi.setSystemTime(Date.now() + 3000);
+      vi.advanceTimersByTime(500);
 
-      guard(recursiveWatchError(), 'uncaughtException');
-      guard(recursiveWatchError(), 'uncaughtException');
-      guard(recursiveWatchError("ENOSPC: System limit for number of file watchers reached, watch '/tmp/ws/repo'"), 'uncaughtException');
-
-      expect(exit).not.toHaveBeenCalled();
-      expect(error).not.toHaveBeenCalled();
+      expect(tree.close).toHaveBeenCalled();
       expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
-        '[file-watcher] part of a workspace cannot be watched, use manual refresh there:',
-        '[file-watcher] part of a workspace cannot be watched, use manual refresh there:',
+        '[file-watcher] main: watching the workspace held the server up for 3000 ms; stopped for 10 minutes, use manual refresh there meanwhile',
       ]);
+      const trees = () => runtime.watched.filter((entry) => entry.target === '/tmp/home/workspace');
+      // A refresh during the cooldown does not watch it again
+      runtime.watched.find((entry) => entry.target === '/tmp/home/.openclaw')?.callback('rename', 'openclaw.json');
+      expect(trees()).toHaveLength(1);
 
-      const crash = new Error('boom');
-      guard(crash, 'uncaughtException');
-      expect(error).toHaveBeenCalledWith(crash);
-      expect(exit).toHaveBeenCalledWith(1);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(trees()).toHaveLength(2);
     } finally {
-      exit.mockRestore();
       warn.mockRestore();
-      error.mockRestore();
     }
+  });
+
+  it('keeps a workspace watch that had no changes while the server was held up', async () => {
+    const { tree } = await startTreeWatch();
+    vi.setSystemTime(Date.now() + 3000);
+    vi.advanceTimersByTime(500);
+    expect(tree.close).not.toHaveBeenCalled();
+
+    // Changes with the loop running on time are ordinary
+    tree.callback('rename', 'notes/plan.md');
+    vi.advanceTimersByTime(500);
+    expect(tree.close).not.toHaveBeenCalled();
+    expect(broadcast).toHaveBeenCalledWith('file.changed', { path: 'notes/plan.md', agentId: 'main' });
+  });
+
+  it('watches nothing of the tree when NERVE_WATCH_WORKSPACE_RECURSIVE is off', async () => {
+    runtime.workspaceWatchRecursive = false;
+    runtime.existing = new Set(['/tmp/home/workspace']);
+    const mod = await loadWatcherModule();
+    await mod.startFileWatcher();
+    expect(runtime.watched.some((entry) => entry.target === '/tmp/home/workspace')).toBe(false);
   });
 });
 

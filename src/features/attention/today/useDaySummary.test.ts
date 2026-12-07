@@ -1,0 +1,147 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DAY_SUMMARY_MAX_POLLS,
+  DAY_SUMMARY_POLL_DELAYS_MS,
+  useDaySummary,
+} from './useDaySummary';
+
+const NOW = new Date(2026, 11, 7, 16, 0, 0).getTime();
+const MINUTE = 60_000;
+
+const BASE_FACTS = {
+  day: '2026-12-07',
+  counts: { sessions: 1, done: 3, merged: 1, cronFailed: 0 },
+  waiting: [],
+  failing: [],
+  done: ['15:00 Task done: Ship patch'],
+  chats: [],
+  missing: [],
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('useDaySummary regressions (D-05, D-46)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('D-05a: keeps polling with bounded backoff when server returns status=ready with stale=true', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({
+        summary: { status: 'ready', stale: true, text: 'Stale 11:07 brief.', updatedAt: NOW - 49 * MINUTE },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        summary: { status: 'ready', text: 'Fresh 11:56 brief.', updatedAt: NOW },
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig-1' }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current?.stale).toBe(true);
+
+    // Must retry within 65s and recover to the fresh brief without freezing.
+    await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current?.status).toBe('ready');
+    expect(result.current?.stale).toBeUndefined();
+    expect(result.current?.text).toBe('Fresh 11:56 brief.');
+  });
+
+  it('D-05b: recovers when Day Brief stays pending past DAY_SUMMARY_MAX_POLLS and later becomes ready', async () => {
+    let calls = 0;
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      calls += 1;
+      if (calls <= DAY_SUMMARY_MAX_POLLS + 1) {
+        return jsonResponse({ summary: { status: 'pending', text: 'Old brief.', updatedAt: NOW - 40 * MINUTE } });
+      }
+      return jsonResponse({ summary: { status: 'ready', text: 'Fresh updated brief.', updatedAt: NOW } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig-1' }));
+    const totalDelay = DAY_SUMMARY_POLL_DELAYS_MS.reduce((a, b) => a + b, 0) + 15 * 30_000;
+    await act(async () => { await vi.advanceTimersByTimeAsync(totalDelay); });
+
+    expect(result.current?.status).toBe('ready');
+    expect(result.current?.text).toBe('Fresh updated brief.');
+  });
+
+  it('D-46a: settles to status=error when pending exceeds DAY_SUMMARY_MAX_POLLS forever', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ summary: { status: 'pending' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig-1' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400_000); });
+
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(DAY_SUMMARY_MAX_POLLS);
+    expect(result.current?.status).toBe('error');
+  });
+
+  it('D-46b: treats 200 OK {} as status=error instead of leaving summary undefined/shimmering forever', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({}));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig-1' }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    expect(result.current?.status).toBe('error');
+  });
+
+  it('D-46c: aborts a hung request after timeout and settles to status=error', async () => {
+    let observedSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn<typeof fetch>((_url, init) => {
+      observedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig-1' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(observedSignal).toBeDefined();
+    expect(observedSignal?.aborted).toBe(false);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(35_000); });
+    expect(observedSignal?.aborted).toBe(true);
+    expect(result.current?.status).toBe('error');
+  });
+
+  it('D-46d: preserves previous brief text while surfacing error on HTTP 500 and clears error on recovery', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ summary: { status: 'ready', text: 'Initial brief.', updatedAt: NOW - 5 * MINUTE } }))
+      .mockResolvedValueOnce(jsonResponse({ error: 'boom' }, 500))
+      .mockResolvedValueOnce(jsonResponse({ summary: { status: 'ready', text: 'Recovered brief.', updatedAt: NOW } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result, rerender } = renderHook(
+      ({ signal }) => useDaySummary({ active: true, facts: BASE_FACTS, signal }),
+      { initialProps: { signal: 'sig-1' } },
+    );
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current).toMatchObject({ status: 'ready', text: 'Initial brief.' });
+
+    rerender({ signal: 'sig-2' });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current?.status).toBe('error');
+    expect(result.current?.text).toBe('Initial brief.');
+    expect((result.current as { error?: string } | undefined)?.error).toBeTruthy();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+    expect(result.current).toMatchObject({ status: 'ready', text: 'Recovered brief.' });
+    expect((result.current as { error?: string } | undefined)?.error).toBeUndefined();
+  });
+});

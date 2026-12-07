@@ -52,7 +52,7 @@ interface ChatPanelProps {
   stream: ChatStreamState;
   processingStage?: ProcessingStage;
   lastEventTimestamp?: number;
-  /** When the run on screen started, when it began before the room opened; the clock counts from it */
+  /** When the run on screen started (epoch ms); the clock counts from it */
   runStartedAt?: number | null;
   currentToolDescription?: string | null;
   activityLog?: ActivityLogEntry[];
@@ -197,8 +197,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   const lastScrollTop = useRef(0);
   const [collapsed, setCollapsed] = useState<Record<string | number, boolean>>({});
   const [unreadCount, setUnreadCount] = useState(0);
-  const [processingTime, setProcessingTime] = useState(0);
-  const processingStart = useRef<number | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  const [fallbackStart, setFallbackStart] = useState<{ roomKey: string | undefined; at: number } | null>(null);
   const prevMessageCount = useRef(0);
   const prevNewestKey = useRef('');
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -592,22 +592,36 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     prevNewestKey.current = rowKeyOf(messages[messages.length - 1]);
   }, [messages, autoScroll]);
 
-  // Processing timer: from the run's own start when it began before the room
-  // opened, else from when it came on screen
-  useEffect(() => {
-    if (isGenerating) {
-      processingStart.current = runStartedAt ?? processingStart.current ?? Date.now();
-      const iv = setInterval(() => {
-        if (processingStart.current) {
-          setProcessingTime(Math.max(0, Date.now() - processingStart.current));
-        }
-      }, 250);
-      return () => clearInterval(iv);
-    } else {
-      processingStart.current = null;
-      setProcessingTime(0);
+  // Processing timer: counts from the run's start while generating. When a caller
+  // omits runStartedAt, falls back to when the open room began generating.
+  useLayoutEffect(() => {
+    if (!isGenerating) {
+      setFallbackStart(null);
+      return;
     }
-  }, [isGenerating, runStartedAt]);
+    const syncNow = () => setClockNow(Date.now());
+    const now = Date.now();
+    setClockNow(now);
+    if (runStartedAt === null) {
+      setFallbackStart((prev) => (prev !== null && prev.roomKey === roomKey ? prev : { roomKey, at: now }));
+    } else {
+      setFallbackStart(null);
+    }
+    const iv = setInterval(syncNow, 250);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncNow();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(iv);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isGenerating, runStartedAt, roomKey, backEnabled]);
+
+  const activeRunStart = isGenerating
+    ? (runStartedAt ?? (fallbackStart !== null && fallbackStart.roomKey === roomKey ? fallbackStart.at : null))
+    : null;
+  const processingTime = activeRunStart !== null ? Math.max(0, clockNow - activeRunStart) : 0;
 
   const handleScroll = () => {
     if (!scrollRef.current) return;

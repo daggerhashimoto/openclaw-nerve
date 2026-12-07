@@ -256,7 +256,7 @@ export function TopBar({
     : "max-h-0 opacity-0 pointer-events-none";
   const panelContentClass = panelConfig.contentClass;
 
-  const buttonBase = "shell-icon-button px-2 max-[371px]:gap-0.5 max-[371px]:px-1.5";
+  const buttonBase = "shell-icon-button shrink-0 px-2 max-[371px]:gap-0.5 max-[371px]:px-1.5";
 
   return (
     <div className="relative z-40 shrink-0">
@@ -284,7 +284,7 @@ export function TopBar({
         )}
         {/* View mode toggle */}
         {onViewModeChange && (
-          <div className="seg-track order-3 flex w-full items-center sm:order-none sm:w-auto">
+          <div className="seg-track order-3 flex w-full shrink-0 items-center sm:order-none sm:w-auto">
             <button
               onClick={() => onViewModeChange("attention")}
               title="Desk view"
@@ -333,10 +333,10 @@ export function TopBar({
               aria-haspopup="true"
               aria-controls="topbar-panel"
               data-active={visiblePanel === "sessions"}
-              className={buttonBase}
+              className={`${buttonBase} px-0 lg:px-2`}
             >
               <Users size={14} aria-hidden="true" />
-              <span className="hidden sm:inline">Sessions</span>
+              <span className="hidden lg:inline">Sessions</span>
             </button>
           )}
 
@@ -349,10 +349,10 @@ export function TopBar({
               aria-haspopup="true"
               aria-controls="topbar-panel"
               data-active={visiblePanel === "workspace"}
-              className={buttonBase}
+              className={`${buttonBase} px-0 lg:px-2`}
             >
               <Brain size={14} aria-hidden="true" />
-              <span className="hidden sm:inline">Workspace</span>
+              <span className="hidden lg:inline">Workspace</span>
             </button>
           )}
 
@@ -365,10 +365,10 @@ export function TopBar({
             aria-haspopup="true"
             aria-controls="topbar-panel"
             data-active={visiblePanel === "usage"}
-            className={`${buttonBase} gap-2 sm:px-2.5`}
+            className={`${buttonBase} gap-2 px-0 lg:px-2.5`}
           >
-            <BarChart3 size={14} aria-hidden="true" className="sm:hidden" />
-            <span className="hidden text-[0.867rem] font-normal text-muted-foreground sm:inline">Usage</span>
+            <BarChart3 size={14} aria-hidden="true" className="lg:hidden" />
+            <span className="hidden text-[0.867rem] font-normal text-muted-foreground lg:inline">Usage</span>
             {totalCost && (
               <span className="hidden font-mono text-[0.867rem] font-normal tabular text-foreground lg:inline">
                 {totalCost}
@@ -383,7 +383,7 @@ export function TopBar({
             onClick={onSettings}
             title="Settings"
             aria-label="Open settings"
-            className="shell-icon-button px-0"
+            className="shell-icon-button shrink-0 px-0"
           >
             <Settings size={16} aria-hidden="true" />
           </button>

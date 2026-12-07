@@ -308,4 +308,33 @@ describe('TopBar', () => {
     });
     expect(screen.getByRole('button', { name: /toggle usage panel/i })).toHaveTextContent('$3.50');
   });
+
+  it("keeps compact launchers and Usage shrink-0 and icon-only below lg so 768px-899px never collides (D-14 / UX-45)", () => {
+    renderTopBar({
+      mobilePanelButtonsVisible: true,
+      sessionsPanel: <div />,
+      workspacePanel: <div />,
+      tokenData: { totalCost: 3.5, range: "30d", entries: [] },
+      fleet: { total: 5, running: 5, waiting: 6, failed: 2 },
+    });
+
+    const sessionsBtn = screen.getByRole("button", { name: /toggle sessions panel/i });
+    const workspaceBtn = screen.getByRole("button", { name: /toggle workspace panel/i });
+    const usageBtn = screen.getByRole("button", { name: /toggle usage panel/i });
+    const settingsBtn = screen.getByRole("button", { name: /open settings/i });
+
+    for (const btn of [sessionsBtn, workspaceBtn, usageBtn, settingsBtn]) {
+      expect(btn.className).toContain("shrink-0");
+    }
+
+    // Labels must stay hidden below lg (1024px) so Sessions/Workspace/Usage never collide with fleet-words at 768px-899px
+    const sessionsLabel = sessionsBtn.querySelector("span");
+    if (sessionsLabel) expect(sessionsLabel.className).not.toContain("sm:inline");
+    const workspaceLabel = workspaceBtn.querySelector("span");
+    if (workspaceLabel) expect(workspaceLabel.className).not.toContain("sm:inline");
+    const usageLabel = [...usageBtn.querySelectorAll("span")].find((el) => el.textContent === "Usage");
+    expect(usageLabel).toBeTruthy();
+    expect(usageLabel!.className).not.toContain("sm:inline");
+    expect(usageLabel!.className).toContain("lg:inline");
+  });
 });

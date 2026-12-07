@@ -566,8 +566,7 @@ export function TodayView({
   const doneSection = (
     <DaySection
       id="today-done"
-      // On the phone's one scroll this is what landed, as its counts line says.
-      title={`${compact ? 'Landed' : 'Done'} ${word.lower}`}
+      title={`Done ${word.lower}`}
       count={doneCount}
       open={sections.open.done}
       onToggle={() => sections.toggle('done')}

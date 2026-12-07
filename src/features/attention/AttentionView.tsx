@@ -22,12 +22,13 @@
  *   automatic 2-up shard grid at 4+ slots, inline task Stop, and a single quiet idle-agent bar.
  *
  * On phones, one scroll organized by work (no tabs; jumps scroll to a section):
- * - The date and the counts, then the lead decision on the warm card (an `ask_user` prompt, or
- *   the StartHerePlate with its evidence behind Details).
- * - Also waiting: failures and other decisions as tinted cards with one button each, swipeable.
- * - In motion (PhoneMotion), Free now with Give work, then Landed today and the rest of Today.
+ * - The date and the counts, then the lead item on the warm card (an `ask_user` prompt, the lead
+ *   decision, or when nothing else waits, the lead unseen failure on StartHerePlate with its
+ *   evidence behind Details).
+ * - Also waiting (or Failing): remaining items as tinted cards with one button each, swipeable.
+ * - Working slots (PhoneMotion), Idle with Give work, then Done today and the rest of Today.
  * - The AskBox docked at the bottom; it reads "Reply to X" when X's question is waiting, since
- *   what is typed goes into that answer. With nothing to decide, the top card holds it instead.
+ *   what is typed goes into that answer. When nothing waits or fails, the top card holds it instead.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -61,8 +62,6 @@ import { useAttentionJump, useAttentionSegment, type AttentionSegment } from './
 import { readLastLook, writeLastLook } from './attentionStorage';
 import { publishBoardFleet } from './boardFleet';
 import {
-  checkedAt as checkedAtOf,
-  checkedWords,
   failingItems,
   formatClock,
   headlineFor,
@@ -135,7 +134,6 @@ const TICK_MS = 30_000;
 const LOADING: SourceStatus = { state: 'loading' };
 const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 const DISCONNECTED: SourceStatus = { state: 'error', error: NOT_CONNECTED };
-const RANKED = 'Ranked: questions and approvals first, then failures, deadlines, priority and age';
 const SWIPE_ACTIONS = new Set<ActionId>(['approve', 'approve-proposal', 'allow-once', 'retry', 'run-cron']);
 const HIT_MS = 1_600;
 const MAX_SUMMARY_KEYS = 50;
@@ -848,9 +846,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   );
 
   const [preferPlate, setPreferPlate] = useState<string | null>(null);
-  const plateCandidates = actionable(decide)
+  const decidePlateCandidates = actionable(decide)
     .filter((item) => !board.answered.has(item.key))
     .map((item) => item.key);
+  const failingPlateCandidates = actionable(failing).map((item) => item.key);
+  // Promote the lead unseen failure onto StartHerePlate when there are no pending decisions.
+  const plateCandidates = decidePlateCandidates.length > 0 ? decidePlateCandidates : failingPlateCandidates;
   const plateKey = usePlateKey(plateCandidates, decideEpoch, preferPlate);
 
   // Working slots derivation (replaces the hourly Facade)
@@ -1242,19 +1243,21 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     };
   });
 
-  const checkedAt = checkedAtOf(brief, now);
-  const checkedClock = formatClock(checkedAt);
   const boardAllClear = brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
   const allClear = boardAllClear && connected && isOnline;
   const disconnectedSince = connected ? null : link.lostAt;
 
   // When an `ask_user` prompt sits first in Needs you, it holds the one warm primary button;
-  // StartHerePlate only claims the warm surface when no `ask_user` card precedes it.
+  // StartHerePlate claims the warm surface for the top decision, or for the lead unseen failure
+  // when there are no pending decisions (The One Warm Control Rule).
   const hasQuestionLead = actionableQuestions.length > 0;
   const plate =
     allClear || hasQuestionLead
       ? undefined
-      : decide.find((item) => item.key === plateKey && !board.answered.has(item.key));
+      : decide.find((item) => item.key === plateKey && !board.answered.has(item.key))
+        ?? (decidePlateCandidates.length === 0 ? failing.find((item) => item.key === plateKey) : undefined);
+  const isFailurePlate = Boolean(plate && failing.includes(plate));
+  const remainingFailing = isFailurePlate ? failing.filter((item) => item !== plate) : failing;
   const rows = decide.filter((item) => item !== plate);
   const answeredRows = decide.filter((item) => board.answered.has(item.key));
   const seenFailing = failingItems(brief.seen.blocked);
@@ -1264,6 +1267,16 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     focusRequest.current = { leaving: item.key, fallback: ['attention-needs-you', 'attention-headline'] };
     markSeen([item]);
   };
+  const plateLater = plate
+    ? isFailurePlate
+      ? {
+          ...laterFor(plate),
+          dismiss: () => markOneSeen(plate),
+          dismissLabel: 'Mark seen',
+          dismissAriaLabel: `Mark ${plate.title} seen`,
+        }
+      : laterFor(plate)
+    : undefined;
 
   // Summary requests for the plate and open rows. A question card shows none: `ask_user` is a tool
   // call, so its chat's summary still tells the turn before the question, not what it is about.
@@ -1322,14 +1335,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     announce(heldCount === 1 ? 'Showing 1 new item.' : `Showing ${heldCount} new items.`);
   };
 
-  // A free agent's last turn, for the phone's Free now card
+  // An idle agent's last turn, for the phone's Idle card
   const lastActiveOf = useCallback(
     (agent: IdleAgent) => {
-      if (agent.open.type !== 'session') return 'Free';
+      if (agent.open.type !== 'session') return 'Idle';
       const key = agent.open.key;
       const session = sessions.find((candidate) => getSessionKey(candidate) === key);
       const at = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0);
-      if (!at) return 'Free';
+      if (!at) return 'Idle';
       const age = timeAgo(at, now);
       return age === 'now' ? 'Last active just now' : `Last active ${age} ago`;
     },
@@ -1646,7 +1659,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     </button>
   ) : null;
 
-  const plateReceipts = rows.filter((item) => pendingOf(item) && plateCommitted.has(item.key));
+  const plateReceipts = [...rows, ...remainingFailing].filter((item) => pendingOf(item) && plateCommitted.has(item.key));
+  const failingRows = remainingFailing.filter((item) => !plateReceipts.includes(item));
   const rowItems = rows.filter((item) => !plateReceipts.includes(item));
 
   const questionEntries = activeQuestions.map((prompt, index) => {
@@ -1706,21 +1720,28 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const allClearBlock = (
     <section aria-label="Nothing needs you" className="plate flex flex-col gap-1.5 px-3.5 py-3">
-      <p className="m-0 text-[0.933rem] text-foreground">
-        <Clocked text={`Nothing needs you. Checked ${checkedWords(brief)} at ${checkedClock}.`} />
-      </p>
+      <p className="m-0 text-[0.933rem] text-foreground">Nothing needs you.</p>
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
       {answeredRows.length > 0 && renderRows(answeredRows, undefined, { nav: true })}
       {laterGroup}
     </section>
   );
 
+  const renderFailingRows = () =>
+    failingRows.length > 0 &&
+    renderRows(failingRows, blocked, {
+      seen: true,
+      placement: compact ? 'detail' : 'row',
+      nav: true,
+      later: true,
+      swipe: true,
+    });
+
   const needsYouSection = (
     <Section
       id="attention-needs-you"
       title="Needs you"
       count={needsYouCount}
-      countTitle={RANKED}
       compact={compact}
       hideHeader={!desk}
       aside={desk ? needsYouHeaderAside : undefined}
@@ -1732,14 +1753,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         <>
           <div data-nav-group="work" className="flex flex-col gap-2">
             {questionEntries}
-            {failing.length > 0 &&
-              renderRows(failing, blocked, {
-                seen: true,
-                placement: compact ? 'detail' : 'row',
-                nav: true,
-                later: true,
-                swipe: true,
-              })}
+            {!isFailurePlate && renderFailingRows()}
             {plateReceipts.length > 0 && (
               <div className="flex flex-col">{plateReceipts.map((item) => receiptFor(pendingOf(item)!))}</div>
             )}
@@ -1748,17 +1762,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
                 <StartHerePlate
                   key={plate.key}
                   item={plate}
-                  view={viewOf(plate, decideNew)}
+                  view={viewOf(plate, isFailurePlate ? blocked.newKeys : decideNew)}
                   compact={compact}
                   onOpen={onOpen}
                   actions={actions}
                   replies={replies}
                   summary={summaryOf(plate)}
                   summaryAwaited={summaryAwaitedOf(plate)}
-                  later={laterFor(plate)}
+                  later={plateLater}
                 />
               </div>
             )}
+            {isFailurePlate && renderFailingRows()}
             {rowItems.length > 0 && renderDecideRows(rowItems, { newKeys: decideNew })}
           </div>
           {activeQuestions.length === 0 && failing.length === 0 && decide.length === 0 && (
@@ -1859,9 +1874,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const headlineAllClear =
     boardAllClear ||
     (sourcesAllLive(boardSources) && counts.failing === 0 && counts.waiting === 0 && counts.working === 0);
+  // A dismissed item is not coming back by itself, so the headline does not count it as later.
+  const laterCount = allParkedItems.filter((parked) => !isDismissal(parked.entry)).length;
   const { parts, text: headlineText, lead: headlineLead } = headlineFor(
-    // A dismissed item is not coming back by itself, so the headline does not count it as later.
-    { ...counts, later: allParkedItems.filter((parked) => !isDismissal(parked.entry)).length, workingWord },
+    { ...counts, later: laterCount, workingWord },
     headlineAllClear,
     Object.values(boardSources).some((status) => status?.state === 'loading'),
   );
@@ -2112,6 +2128,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const askDock = (warm: boolean) => (
     <div className="attention-grid pointer-events-none sticky bottom-0 z-20 mt-auto">
       <div
+        data-testid="attention-ask-dock"
         className={cn(
           'pointer-events-auto border-t border-border bg-card',
           compact ? 'px-3 pb-3 pt-2.5' : 'pb-4 pt-3',
@@ -2270,9 +2287,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   };
 
   // Phones: the whole board in one scroll, organized by the work. The date and the counts; the
-  // lead decision on the warm plate (or, with nothing to decide, the card where new work starts);
-  // what else waits or fails as one card each with one button; work in motion per agent; who is
-  // free; what landed today. The box at the bottom answers the lead, or asks any agent.
+  // lead item on the warm plate (or, when nothing waits or fails, the card where new work starts);
+  // what else waits or fails as one card each with one button; Working slots per agent; Idle;
+  // Done today. The box at the bottom answers the lead, or asks any agent.
   const renderPhoneBoard = (today: TodayParts) => {
     const leadIndex = actionableQuestions.length > 0 ? activeQuestions.indexOf(actionableQuestions[0]) : -1;
     const leadEl =
@@ -2282,29 +2299,31 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         <StartHerePlate
           key={plate.key}
           item={plate}
-          view={viewOf(plate, decideNew)}
+          view={viewOf(plate, isFailurePlate ? blocked.newKeys : decideNew)}
           compact
           onOpen={onOpen}
           actions={actions}
           replies={replies}
           summary={summaryOf(plate)}
           summaryAwaited={summaryAwaitedOf(plate)}
-          later={laterFor(plate)}
+          later={plateLater}
           folded={crowded}
         />
       ) : null;
     const otherQuestions = questionEntries.filter((_, index) => index !== leadIndex);
-    const hasOthers = otherQuestions.length > 0 || failing.length > 0 || plateReceipts.length > 0 || rowItems.length > 0;
+    const hasOthers = otherQuestions.length > 0 || failingRows.length > 0 || plateReceipts.length > 0 || rowItems.length > 0;
     const othersCount = Math.max(0, needsYouCount - (leadEl ? 1 : 0));
     const othersTitle = leadEl
-      ? 'Also waiting'
+      ? isFailurePlate
+        ? 'Failing'
+        : 'Also waiting'
       : failingLive.length > 0
         ? 'Failing'
         : rowItems.every((item) => board.answered.has(item.key)) && otherQuestions.length === 0
           ? 'Answered'
           : 'Waiting';
     const decisionsLive = actionableQuestions.length + decideLive.length;
-    const clear = !leadEl && decisionsLive === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
+    const clear = !leadEl && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
     const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
     const free = slotsBoard.idle;
 
@@ -2332,7 +2351,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         {free.length > 0 && (
           <>
             {names(free)}
-            {free.length > 1 ? ' are free.' : ' is free.'}
+            {free.length > 1 ? ' are idle.' : ' is idle.'}
           </>
         )}
       </p>
@@ -2348,12 +2367,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           id="attention-clear-title"
           className="attention-serif m-0 text-[1.867rem] font-medium leading-[1.1] text-foreground [text-wrap:balance]"
         >
-          {failingLive.length > 0 ? 'No questions waiting.' : 'Nothing needs you right now.'}
+          Nothing needs you right now.
         </h2>
         {fleetSentence}
-        <p className="m-0 text-[0.8rem] text-muted-foreground">
-          <Clocked text={`Checked ${checkedWords(brief)} at ${checkedClock}.`} />
-        </p>
         <p className="attention-serif m-0 mt-2 text-[1.067rem] italic text-foreground">What should happen next?</p>
         <AskBox
           config={replies}
@@ -2403,15 +2419,28 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       </button>
     );
 
-    const phoneParts = [
-      ...(counts.failing > 0 ? [{ key: 'failing', n: counts.failing, word: 'failing', tone: 'text-destructive' }] : []),
+    const phoneActiveParts = [
+      ...(counts.failing > 0 ? [{ key: 'failing', n: counts.failing, word: 'failing', tone: 'text-destructive', quiet: false }] : []),
       ...(counts.waiting > 0
-        ? [{ key: 'waiting', n: counts.waiting, word: counts.waiting === 1 ? 'needs you' : 'need you', tone: 'text-operator-text' }]
+        ? [{ key: 'waiting', n: counts.waiting, word: 'waiting on you', tone: 'text-operator-text', quiet: false }]
         : []),
-      ...(slotsBoard.slotCount > 0 ? [{ key: 'motion', n: slotsBoard.slotCount, word: 'in motion', tone: 'text-live-text' }] : []),
-      ...((today.doneCount ?? 0) > 0 ? [{ key: 'landed', n: today.doneCount ?? 0, word: 'landed', tone: 'text-foreground' }] : []),
+      ...(slotsBoard.slotCount > 0
+        ? [{ key: 'working', n: slotsBoard.slotCount, word: workingWord, tone: 'text-live-text', quiet: false }]
+        : []),
+      ...((today.doneCount ?? 0) > 0
+        ? [{ key: 'done', n: today.doneCount ?? 0, word: 'done', tone: 'text-foreground', quiet: false }]
+        : []),
     ];
-    const phoneText = phoneParts.length > 0 ? phoneParts.map((part) => `${part.n} ${part.word}`).join(' · ') : headlineText;
+    const phoneLead =
+      phoneActiveParts.length === 0 && laterCount > 0 && headlineAllClear ? 'Nothing needs you now' : undefined;
+    const phoneParts = [
+      ...phoneActiveParts,
+      ...(laterCount > 0 ? [{ key: 'later', n: laterCount, word: 'later', tone: 'text-muted-foreground', quiet: true }] : []),
+    ];
+    const phoneText =
+      phoneParts.length > 0
+        ? [phoneLead, ...phoneParts.map((part) => `${part.n} ${part.word}`)].filter(Boolean).join(' · ')
+        : headlineText;
 
     return (
       <div data-testid="attention-phone" className="mx-auto flex w-full max-w-[40rem] flex-1 flex-col">
@@ -2439,15 +2468,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           >
             {phoneParts.length > 0 ? (
               <DotRow
-                items={phoneParts.map((part) => ({
-                  key: part.key,
-                  node: (
-                    <span>
-                      <span className={cn('font-mono font-medium tabular', part.tone)}>{part.n}</span>
-                      {` ${part.word}`}
-                    </span>
-                  ),
-                }))}
+                items={[
+                  ...(phoneLead ? [{ key: 'lead', node: phoneLead }] : []),
+                  ...phoneParts.map((part) => ({
+                    key: part.key,
+                    node: (
+                      <span className={cn(part.quiet && 'font-normal text-muted-foreground')}>
+                        <span className={cn('font-mono font-medium tabular', part.tone)}>{part.n}</span>
+                        {` ${part.word}`}
+                      </span>
+                    ),
+                  })),
+                ]}
               />
             ) : (
               headlineText
@@ -2480,7 +2512,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             id="attention-needs-you"
             title="Needs you"
             count={needsYouCount}
-            countTitle={RANKED}
             compact={compact}
             hideHeader
           >
@@ -2498,8 +2529,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
                   />
                   <div className="flex min-w-0 flex-col gap-2 px-4">
                     {otherQuestions}
-                    {failing.length > 0 &&
-                      renderRows(failing, blocked, {
+                    {failingRows.length > 0 &&
+                      renderRows(failingRows, blocked, {
                         seen: true,
                         placement: 'detail',
                         nav: true,
@@ -2653,7 +2684,6 @@ function Section({
   title,
   count,
   countLabel,
-  countTitle,
   aside,
   compact,
   hideHeader = false,
@@ -2663,7 +2693,6 @@ function Section({
   title: string;
   count?: number;
   countLabel?: string;
-  countTitle?: string;
   aside?: React.ReactNode;
   compact: boolean;
   hideHeader?: boolean;
@@ -2677,7 +2706,7 @@ function Section({
             {title}
           </h2>
           {count !== undefined && (
-            <span data-testid={`${id}-count`} title={countTitle} className="sr-only">
+            <span data-testid={`${id}-count`} className="sr-only">
               {countLabel ? `${count} ${countLabel}` : count}
             </span>
           )}
@@ -2690,7 +2719,6 @@ function Section({
           {count !== undefined && (
             <span
               data-testid={`${id}-count`}
-              title={countTitle}
               className="font-mono text-[0.8rem] tabular text-muted-foreground"
             >
               {countLabel ? `${count} ${countLabel}` : count}

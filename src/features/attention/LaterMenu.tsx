@@ -8,7 +8,7 @@
  * the arrow keys, and closes on Escape or a click elsewhere, giving focus back to the button.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { cn } from '@/lib/utils';
@@ -25,8 +25,12 @@ export interface LaterControl {
   setOpen: (open: boolean) => void;
   choose: (choice: LaterChoice) => void;
   now: number;
-  /** Dismisses the item (a question, a review, a proposal): a Dismiss button sits beside Later. */
+  /** Dismisses the item (a question, a review, a proposal), or marks a promoted failure seen. */
   dismiss?: () => void;
+  /** Optional label override for the e-key action button (e.g. "Mark seen" on a promoted failure). */
+  dismissLabel?: string;
+  /** Optional accessible label override for the e-key action button. */
+  dismissAriaLabel?: string;
 }
 
 /** The time a choice means, beside it in the menu: "19:42", "Mon 09:00". */
@@ -47,9 +51,10 @@ export function LaterMenu({
   hint?: boolean;
   className?: string;
 }) {
-  const { open, setOpen, choose, now, dismiss } = control;
+  const { open, setOpen, choose, now, dismiss, dismissLabel, dismissAriaLabel } = control;
   const rootRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const close = (restore = true) => {
     setOpen(false);
     if (restore) buttonRef.current?.focus();
@@ -58,6 +63,43 @@ export function LaterMenu({
   // Android hardware back closes the Later menu before it leaves the brief, and like
   // Escape it puts focus back on the Later button.
   useBackHandler(open, () => close());
+
+  // On phones, measure the docked AskBox so the sheet always sits cleanly above it.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !compact || !menu) return;
+    const findDock = () =>
+      document.querySelector<HTMLElement>('[data-testid="attention-ask-dock"]') ??
+      document.querySelector<HTMLElement>('section[aria-label="Ask the agent"]');
+    const updateBottom = () => {
+      const dock = findDock();
+      if (!dock) {
+        menu.style.removeProperty('bottom');
+        return;
+      }
+      const rect = dock.getBoundingClientRect();
+      if (rect.height > 0 && window.innerHeight > 0 && rect.top > window.innerHeight * 0.4 && rect.top < window.innerHeight) {
+        const clearance = Math.ceil(window.innerHeight - rect.top) + 8;
+        menu.style.bottom = `${Math.max(clearance, 113)}px`;
+      } else {
+        menu.style.removeProperty('bottom');
+      }
+    };
+    updateBottom();
+    window.addEventListener('resize', updateBottom);
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      const dock = findDock();
+      if (dock) {
+        observer = new ResizeObserver(updateBottom);
+        observer.observe(dock);
+      }
+    }
+    return () => {
+      window.removeEventListener('resize', updateBottom);
+      observer?.disconnect();
+    };
+  }, [open, compact]);
 
   // A click anywhere else closes it.
   useEffect(() => {
@@ -103,6 +145,7 @@ export function LaterMenu({
         </button>
         {open && (
           <div
+            ref={menuRef}
             role="menu"
             aria-label="Later"
             data-testid="later-menu"
@@ -110,8 +153,8 @@ export function LaterMenu({
             className={cn(
               'nerve-menu-shadow flex flex-col rounded-[3px] border border-border bg-popover py-1 animate-slide-down',
               // On a phone the button can sit anywhere along a row, so the menu spans the screen
-              // above the thumb instead of hanging off the button.
-              compact ? 'fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] z-50' : 'absolute right-0 top-full z-30 mt-1 min-w-[15rem]',
+              // above the docked AskBox and status bar instead of hanging off the button.
+              compact ? 'fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom,0px)+7.5rem)] z-50' : 'absolute right-0 top-full z-30 mt-1 min-w-[15rem]',
             )}
           >
             {LATER_CHOICES.map(({ choice, label }, index) => (
@@ -140,13 +183,14 @@ export function LaterMenu({
       {dismiss && (
         <button
           type="button"
+          aria-label={dismissAriaLabel}
           onClick={(event) => {
             event.stopPropagation();
             dismiss();
           }}
           className={cn(variantClass('text', compact), 'shrink-0', compact && 'inline-flex items-center')}
         >
-          Dismiss
+          {dismissLabel ?? 'Dismiss'}
           <KeyHint show={hint && !compact} k="e" />
         </button>
       )}

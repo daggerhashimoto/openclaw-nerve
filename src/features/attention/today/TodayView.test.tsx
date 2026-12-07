@@ -298,11 +298,11 @@ describe('the phone board, one scroll', () => {
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Today' })).toBeNull();
     const start = screen.getByRole('region', { name: 'Start here' });
-    const done = screen.getByRole('heading', { level: 2, name: /^Landed today/ });
+    const done = screen.getByRole('heading', { level: 2, name: /^Done today/ });
     expect(start.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The date leads the page; Landed today is open at its foot.
+    // The date leads the page; Done today is open at its foot.
     expect(screen.getByText('Today, Sat 28 Nov')).toBeInTheDocument();
-    expect(within(section('Landed today')).getAllByTestId('today-row')).toHaveLength(1);
+    expect(within(section('Done today')).getAllByTestId('today-row')).toHaveLength(1);
   });
 
   it('follows a request from outside the view, as the palette sends: it scrolls to what landed', () => {
@@ -328,7 +328,7 @@ describe('the phone board, one scroll', () => {
       setSources({ tasks: [task({ status: 'review' })] });
       renderView({ compact: true });
       expect(screen.getByRole('region', { name: 'Start here' })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { level: 2, name: /^Landed today/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
     } finally {
       getItem.mockRestore();
     }
@@ -655,10 +655,10 @@ describe('Today: sections', () => {
     expect(forge).toHaveTextContent(/30m ago/);
   });
 
-  it('opens Chats and Landed today on phones (Done on desktop), with counts and 44px targets', () => {
+  it('opens Chats and Done today on phones and desktop, with counts and 44px targets', () => {
     renderToday({ compact: true, sessions: [FORGE_MAIN], tasks: [task()] });
     expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
-    const done = section('Landed today');
+    const done = section('Done today');
     const header = within(done).getByRole('button', { expanded: true });
     expect(header.className).toContain('min-h-[2.933rem]');
     expect(within(done).getByTestId('today-done-count')).toHaveTextContent('1');
@@ -672,12 +672,12 @@ describe('Today: sections', () => {
 
   it('remembers a toggled section per layout across reloads, and survives storage that throws', () => {
     const phone = renderToday({ compact: true, tasks: [task()] });
-    fireEvent.click(within(section('Landed today')).getByRole('button', { expanded: true }));
+    fireEvent.click(within(section('Done today')).getByRole('button', { expanded: true }));
     expect(JSON.parse(localStorage.getItem(TODAY_SECTIONS_KEY)!)).toEqual({ phone: { done: false } });
     phone.unmount();
 
     const again = renderToday({ compact: true, tasks: [task()] });
-    expect(within(section('Landed today')).queryAllByTestId('today-row')).toHaveLength(0);
+    expect(within(section('Done today')).queryAllByTestId('today-row')).toHaveLength(0);
     again.unmount();
 
     // The desktop keeps its own default.
@@ -689,7 +689,7 @@ describe('Today: sections', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
     renderToday({ compact: true, tasks: [task()] });
-    const done = section('Landed today');
+    const done = section('Done today');
     expect(within(done).getAllByTestId('today-row')).toHaveLength(1);
     fireEvent.click(within(done).getByRole('button', { expanded: true }));
     expect(within(done).queryAllByTestId('today-row')).toHaveLength(0);

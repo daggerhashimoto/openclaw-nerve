@@ -818,14 +818,14 @@ export function PhoneMotion({
         {groups.length > 0 ? (
           <PhoneHead
             id="attention-slots-title"
-            title="In motion"
+            title="Working slots"
             count={slotsBoard.slotCount}
             tone="live"
             countTestId="attention-slots-count"
           />
         ) : (
           <h2 id="attention-slots-title" tabIndex={-1} className="sr-only">
-            In motion
+            Working slots
           </h2>
         )}
         {noAgents && <p className="m-0 px-4 text-[0.867rem] text-muted-foreground">{NO_CHATS_YET}</p>}
@@ -877,7 +877,7 @@ export function PhoneMotion({
 
       {showFree && idle.length > 0 && (
         <section aria-labelledby="attention-free-title" data-testid="slot-idle-roster" className="flex min-w-0 flex-col gap-2">
-          <PhoneHead id="attention-free-title" title="Free now" count={idle.length} />
+          <PhoneHead id="attention-free-title" title="Idle" count={idle.length} />
           <div className="attention-card mx-4 flex flex-col px-3">
             {idle.map((agent, index) => {
               const hue = hueFor(agent.agentId);
@@ -886,7 +886,7 @@ export function PhoneMotion({
                   key={agent.agentId}
                   className={cn('flex min-w-0 items-center gap-2.5 py-2', index > 0 && 'border-t border-border/60')}
                 >
-                  <Pane state="off" hue={hue} label="Free" className="shrink-0" />
+                  <Pane state="off" hue={hue} label="Idle" className="shrink-0" />
                   <button
                     type="button"
                     onClick={() => onOpen(agent.open)}

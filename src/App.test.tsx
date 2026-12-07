@@ -396,6 +396,8 @@ vi.mock('@/features/chat/ChatPanel', () => ({
     onOpenBeadId?: (target: { beadId: string; workspaceAgentId?: string }) => void;
     showCommandPaletteButton?: boolean;
     onOpenCommandPalette?: () => void;
+    isMobileTopBarHidden?: boolean;
+    onToggleMobileTopBar?: () => void;
     agentName?: string;
     sessionName?: string;
     agentHue?: string;
@@ -415,6 +417,9 @@ vi.mock('@/features/chat/ChatPanel', () => ({
         />
         {props.showCommandPaletteButton
           ? <button type="button" data-testid="chatbox-command-trigger" aria-label="Open command palette" onClick={() => props.onOpenCommandPalette?.()}>Open Commands From Composer</button>
+          : null}
+        {props.onToggleMobileTopBar
+          ? <button type="button" aria-label="Hide header controls" onClick={() => props.onToggleMobileTopBar?.()}>Hide header controls</button>
           : null}
       </>
     );
@@ -1822,6 +1827,22 @@ describe('App Desk landing', () => {
     pressBack();
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+  });
+
+  it('shows the view chips when a session opens from the brief on a phone with a hidden top bar', async () => {
+    mockViewport(true);
+    render(<App />);
+    expect(screen.getByTestId('topbar-view-mode')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide header controls' }));
+    expect(screen.queryByTestId('topbar-view-mode')).not.toBeInTheDocument();
+
+    // The Desk stays mounted under Chat. Opening one of its sessions starts the trip
+    // back, and the chips above the chat are now the only on-screen way to take it.
+    fireEvent.click(screen.getByRole('button', { name: 'Open attention session' }));
+
+    await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
   });
 
   it('picking a session from the command palette while on the brief shows it in Chat, with no trip back to the Desk', async () => {

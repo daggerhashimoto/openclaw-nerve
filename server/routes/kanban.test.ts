@@ -2168,6 +2168,37 @@ describe('resumeKanbanRuns: tasks that were running when the server restarted', 
     expect(failed.run?.error).toBe('Agent run timed out');
   });
 
+  it('polls again when the store cannot save a timed-out run end', async () => {
+    const invokeGatewayToolMock = vi.fn(async (tool: string) => {
+      if (tool === 'subagents') {
+        return { active: [], recent: [{ childSessionKey: PRIMARY_CHILD, runId: 'run-primary-listed', status: 'timeout' }] };
+      }
+      return {};
+    });
+    const app = await buildApp({ invokeGatewayToolMock, executionMode: 'primary' });
+    const stranded = await strandRun(app, {
+      ranForMs: 5 * MINUTE,
+      childSessionKey: PRIMARY_CHILD,
+      runId: 'run-primary-listed',
+    });
+    const mod = await import('./kanban.js');
+    // The first attempt to save the end fails, as a full disk would fail it
+    const { KanbanStore } = await import('../lib/kanban-store.js');
+    const completeRun = vi.spyOn(KanbanStore.prototype, 'completeRun').mockRejectedValueOnce(new Error('disk full'));
+
+    await mod.resumeKanbanRuns();
+    await pollOnce(3_000, () => {
+      expect(completeRun).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+    });
+
+    await pollOnce(5_000, async () => {
+      expect((await storedTask(stranded.id)).status).toBe('todo');
+    });
+    expect(completeRun).toHaveBeenCalledTimes(2);
+    expect((await storedTask(stranded.id)).run?.error).toBe('Agent run timed out');
+  });
+
   it('reads a run that is past the 60 minute limit before it counts, and fails it only if it is still going', async () => {
     const gatewayRpcMock = vi.fn(async (method: string) => {
       if (method === 'sessions.list') {
@@ -4179,6 +4210,57 @@ describe('POST /api/kanban/tasks/:id/complete — run key integrity', () => {
     );
     expect(parentReports).toHaveLength(reported ? 1 : 0);
     if (reported) expect(String((parentReports[0][1] as Record<string, unknown>).message)).toContain(error);
+  });
+
+  it('polls again when the store cannot save the run end, instead of leaving the card in Running', async () => {
+    vi.useFakeTimers();
+    const childSessionKey = 'agent:reviewer:subagent:ended-child';
+    const gatewayRpcMock = vi.fn(async (method: string) => {
+      if (method === 'sessions.list') {
+        return {
+          sessions: [
+            { sessionKey: 'agent:reviewer:main' },
+            { key: childSessionKey, status: 'timeout', endedAt: 1_796_475_048_511, hasActiveRun: false },
+          ],
+        };
+      }
+      return {};
+    });
+    vi.doMock('../lib/kanban-subagent-fallback.js', () => ({
+      buildKanbanFallbackRunKey: buildMockRootSessionKey,
+      launchKanbanFallbackSubagentViaRpc: vi.fn(async ({ label, parentSessionKey }: { label: string; parentSessionKey: string }) => ({
+        sessionKey: buildMockRootSessionKey(label),
+        parentSessionKey,
+        childSessionKey,
+        knownSessionKeysBefore: [parentSessionKey],
+      })),
+    }));
+
+    const app = await buildApp({ gatewayRpcMock, executionMode: 'fallback' });
+    const task = await createTask(app, { status: 'todo', title: 'Ended task', assignee: 'agent:reviewer' });
+    expect((await app.request(`/api/kanban/tasks/${task.id}/execute`, json({}))).status).toBe(200);
+
+    // The first attempt to save the end fails, as a full disk would fail it
+    const { KanbanStore } = await import('../lib/kanban-store.js');
+    const completeRun = vi.spyOn(KanbanStore.prototype, 'completeRun').mockRejectedValueOnce(new Error('disk full'));
+
+    await runFirstPoll(async () => {
+      expect(completeRun).toHaveBeenCalledTimes(1);
+      const res = await app.request(`/api/kanban/tasks/${task.id}`);
+      expect((await res.json() as KanbanTask).status).toBe('in-progress');
+    });
+
+    // The next poll reads the same terminal child and saves the end
+    await waitInRealTime(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await waitInRealTime(async () => {
+      const res = await app.request(`/api/kanban/tasks/${task.id}`);
+      expect((await res.json() as KanbanTask).status).toBe('todo');
+    });
+    expect(completeRun).toHaveBeenCalledTimes(2);
+    const ended = await (await app.request(`/api/kanban/tasks/${task.id}`)).json() as KanbanTask;
+    expect(ended.run?.status).toBe('error');
+    expect(ended.run?.error).toBe('Agent run timed out');
   });
 
   it('ignores late stale poller completion from run 1 after run 2 is active', async () => {

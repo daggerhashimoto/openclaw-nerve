@@ -203,9 +203,26 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
     }
 
     if (run.status === 'running') {
-      // When the linked session has already failed, sessionItems emits session-failed; never also
-      // count the same crashed run as a live working slot.
-      if (linkedKey && isLinkedSessionFailed(linkedKey, sessionsByKey, input)) continue;
+      // When the linked session has already failed, never count the crashed run as a live working
+      // slot. If the session is listed, sessionItems emits the single session-failed item; if an
+      // error event arrived before the session appeared in the list, surface it here as task-failed
+      // so the failure stays visible without leaving the Desk all-clear.
+      if (linkedKey && isLinkedSessionFailed(linkedKey, sessionsByKey, input)) {
+        if (!sessionsByKey.has(linkedKey) && !CLOSED_TASK_STATUSES.has(task.status)) {
+          const failedAt = input.agentStatus[linkedKey]?.since ?? run.endedAt ?? task.updatedAt;
+          if (now - failedAt <= FAILURE_WINDOW_MS) {
+            items.push({
+              ...base,
+              key: `tasks:${task.id}:task-failed:${run.startedAt}`,
+              kind: 'task-failed',
+              section: 'blocked',
+              updatedAt: failedAt,
+              detail: { runStatus: 'error', runEndedAt: failedAt, sessionKey: linkedKey, error: run.error },
+            });
+          }
+        }
+        continue;
+      }
       // Quiet time counts from this run's start, and only while session activity can be observed.
       const activity = Math.max(run.startedAt, sessionActivity(sessionsByKey.get(linkedKey ?? '')) ?? task.updatedAt);
       const quiet = sources.sessions.state === 'live' && now - activity > GONE_QUIET_MS;

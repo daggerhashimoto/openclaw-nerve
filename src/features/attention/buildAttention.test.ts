@@ -696,3 +696,51 @@ describe('rankItems', () => {
     expect(items[0].key).toBe('newer-normal');
   });
 });
+
+describe('buildAttention failed linked session absent from sessions list', () => {
+  it('keeps the failed run visible as task-failed without counting it as working', () => {
+    const now = Date.UTC(2026, 11, 7, 14, 0, 0);
+    const childKey = 'agent:linus:subagent:absent-failed';
+    const brief = buildAttention({
+      tasks: [
+        {
+          id: 't-absent-fail',
+          title: 'Absent session failure',
+          status: 'in-progress',
+          priority: 'high',
+          createdBy: 'operator',
+          createdAt: now - 30 * 60_000,
+          updatedAt: now - 5 * 60_000,
+          version: 1,
+          labels: [],
+          columnOrder: 0,
+          feedback: [],
+          run: {
+            sessionKey: childKey,
+            startedAt: now - 20 * 60_000,
+            status: 'running',
+          },
+        },
+      ],
+      proposals: [],
+      crons: [],
+      sessions: [],
+      agentStatus: { [childKey]: { status: 'ERROR', since: now - 2 * 60_000 } },
+      busyState: {},
+      approvals: [],
+      seen: new Set(),
+      now,
+      since: now - 3_600_000,
+      sources: {
+        tasks: { state: 'live' },
+        proposals: { state: 'live' },
+        crons: { state: 'live' },
+        sessions: { state: 'live' },
+      },
+    });
+    expect(brief.progress).toHaveLength(0);
+    expect(brief.allClear).toBe(false);
+    expect(brief.blocked.filter((i) => i.kind === 'task-failed')).toHaveLength(1);
+    expect(brief.blocked[0]?.sourceId).toBe('t-absent-fail');
+  });
+});

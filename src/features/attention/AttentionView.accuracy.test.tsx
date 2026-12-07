@@ -198,6 +198,29 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     expect(screen.queryByTestId('attention-since-line')).not.toBeNull();
   });
 
+  it('prefers recorded inactiveAt over a slightly later stored lastLook timestamp at exact AWAY_MS boundary', () => {
+    const { rerender } = render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+
+    rerender(<AttentionView active={false} compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    // Simulate cleanup writing lastLook 5ms after inactiveAt was captured.
+    localStorage.setItem('nerve:attention:lastLook', String(NOW + 5));
+
+    act(() => {
+      vi.advanceTimersByTime(AWAY_MS);
+    });
+    sourcesMock.mockReturnValue({
+      tasks: [makeTask({ id: 't-exact-away', title: 'Boundary PR review', updatedAt: NOW + 10 * MINUTE, resultAt: NOW + 10 * MINUTE })],
+      proposals: [],
+      crons: [],
+      sources: { tasks: LIVE, proposals: LIVE, crons: LIVE },
+      refresh: vi.fn(),
+    });
+
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+
+    expect(screen.queryByTestId('attention-since-line')).not.toBeNull();
+  });
+
   it('reports newly arrived ask_user prompts in Since HH:MM and jumps to their card (F11)', () => {
     localStorage.setItem('nerve:attention:lastLook', String(NOW - AWAY_MS - 15 * MINUTE));
 

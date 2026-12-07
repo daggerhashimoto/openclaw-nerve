@@ -730,3 +730,54 @@ describe('splitDeskChats', () => {
     expect(keys).not.toContain('agent:tuna:telegram');
   });
 });
+
+describe('PR attribution and timezone facts regressions (D-08, D-16)', () => {
+  it('D-08a: does not steal PR #550 from PR #550 task when PR #553 result mentions "after #550"', () => {
+    const pr550Task = task({
+      id: 'finish-and-merge-nerve-pr-550',
+      title: 'Finish and merge Nerve PR #550',
+      status: 'done',
+      completedAt: at(15, 17),
+      updatedAt: at(15, 17),
+      result: 'PR #550 merged cleanly to master.',
+      resultAt: at(15, 17),
+    });
+    const pr553Task = task({
+      id: 'finish-and-merge-nerve-pr-553',
+      title: 'Finish and merge Nerve PR #553',
+      status: 'done',
+      completedAt: at(15, 23),
+      updatedAt: at(15, 23),
+      result: 'PR #553 rebase-merged to master after #550 landed.',
+      resultAt: at(15, 23),
+    });
+
+    const day = buildDay(input({ now: at(16, 0), tasks: [pr550Task, pr553Task] }));
+    const row550 = day.done.find((r) => r.taskId === 'finish-and-merge-nerve-pr-550');
+    const row553 = day.done.find((r) => r.taskId === 'finish-and-merge-nerve-pr-553');
+    const facts = dayFacts(day, [], [], NAMES);
+
+    expect(row550?.prs?.map((p) => p.number)).toEqual([550]);
+    expect(row553?.prs?.map((p) => p.number)).toEqual([553]);
+    expect(facts.done.some((line) => line.includes('PR #550 merged (Finish and merge Nerve PR #553)'))).toBe(false);
+    expect(facts.done.some((line) => line.includes('PR #550 merged (Finish and merge Nerve PR #550)'))).toBe(true);
+  });
+
+  it('D-08b: ignores contextual PR references in merge notes and preserves title-owned PRs', () => {
+    const merged = mergedPrs(task({
+      result: 'Merged #553 into master (rebased on #550, follow-up to PR #549, closes #120).',
+      resultAt: at(14, 10),
+      feedback: [
+        { at: at(14, 15), by: 'agent:linus', note: 'PR #554 merged cleanly; stacked on #551.' },
+      ],
+    }), at(14, 20));
+    expect(merged.map((pr) => pr.number)).toEqual([553, 554]);
+  });
+
+  it('D-16: dayFacts includes a non-empty viewer timezone tag (tz)', () => {
+    const day = buildDay(input({ tasks: [task({ title: 'Ship it', updatedAt: at(14) })] }));
+    const facts = dayFacts(day, [], [], NAMES) as Record<string, unknown>;
+    expect(typeof facts.tz).toBe('string');
+    expect(String(facts.tz).length).toBeGreaterThan(0);
+  });
+});

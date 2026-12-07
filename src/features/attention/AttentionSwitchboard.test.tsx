@@ -246,7 +246,7 @@ describe('Attention Switchboard features', () => {
     const group = screen.getByTestId('slot-agent-group');
     expect(within(group).getAllByTestId('working-slot')).toHaveLength(4);
     const slotContainer = within(group).getAllByTestId('working-slot')[0].parentElement!;
-    expect(slotContainer.className).toContain('sm:grid-cols-2');
+    expect(slotContainer.className).toContain('@[28rem]:grid-cols-2');
 
     // Operator switches to Detailed slot list -> persists in localStorage and switches to 1-column list.
     const listBtn = screen.getByRole('button', { name: 'Detailed slot list' });

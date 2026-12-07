@@ -92,6 +92,7 @@ const line = z.string().trim().max(300);
 const count = z.number().int().min(0).max(1_000_000);
 const factsSchema = z.object({
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  tz: z.string().trim().max(64).optional(),
   counts: z.object({
     sessions: count,
     done: count,

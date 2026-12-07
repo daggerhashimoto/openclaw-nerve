@@ -2019,6 +2019,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     );
   };
 
+  const dayBriefSourcesReady =
+    boardSources.proposals.state !== 'loading'
+    && (boardSources.approvals?.state !== 'loading' || !connected)
+    && boardSources.asks?.state !== 'loading'
+    && laterList.status.state !== 'loading';
+
   const todayProps = {
     compact,
     now,
@@ -2043,6 +2049,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     hideHeading: true,
     sourceNotes: false,
     openSignal: todayOpen,
+    actionableQuestions,
+    sourcesReady: dayBriefSourcesReady,
   };
 
   const renderDeskSwitchboard = (today: TodayParts) => {
@@ -2067,7 +2075,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             {helpButton}
           </div>
 
-          <SourceLine sources={boardSources} cronRuns={cronRuns.status} summariesError={chatSummariesError} compact={compact} onOpen={onOpen} />
+          <SourceLine
+            sources={boardSources}
+            cronRuns={cronRuns.status}
+            summariesError={chatSummariesError}
+            daySummaryError={today.daySummaryError}
+            compact={compact}
+            onOpen={onOpen}
+          />
           {disconnectedSince !== null && (
             <p className="cockpit-note m-0" role="status">
               <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
@@ -2390,12 +2405,14 @@ function SourceLine({
   sources,
   cronRuns,
   summariesError = false,
+  daySummaryError,
   compact,
   onOpen,
 }: {
   sources: AttentionSources;
   cronRuns: SourceStatus;
   summariesError?: boolean;
+  daySummaryError?: string;
   compact: boolean;
   onOpen: (target: OpenTarget) => void;
 }) {
@@ -2408,6 +2425,9 @@ function SourceLine({
   }
   if (cronRuns.state === 'error' && sources.crons.state === 'live' && cronRuns.error !== NOT_CONNECTED) {
     named.push({ name: 'Cron runs', error: cronRuns.error?.trim() });
+  }
+  if (daySummaryError !== undefined) {
+    named.push({ name: 'Day brief', error: daySummaryError.trim() || undefined });
   }
   const tasksOff = sources.tasks.state === 'off';
   if (named.length === 0 && !tasksOff) return null;

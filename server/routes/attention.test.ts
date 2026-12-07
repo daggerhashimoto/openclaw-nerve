@@ -107,7 +107,33 @@ describe('attention routes', () => {
       expect((await postDay(app, { facts: { ...facts, day: 'today' } })).status).toBe(400);
       expect((await postDay(app, { facts: { ...facts, done: Array.from({ length: 61 }, () => 'x') } })).status).toBe(400);
       expect((await postDay(app, { facts: { ...facts, chats: ['x'.repeat(301)] } })).status).toBe(400);
+      expect((await postDay(app, { facts: { ...facts, tz: 'x'.repeat(65) } })).status).toBe(400);
       expect(gatewayRpcCallMock).not.toHaveBeenCalled();
+    });
+
+    it('preserves optional facts.tz through schema validation to isolate cross-timezone caches while still accepting requests without tz', async () => {
+      const app = await buildApp();
+      const emptyDone = { ...facts, done: [] };
+
+      // Viewer A (UTC) with empty done list (so only facts.tz distinguishes timezones).
+      const utcFirst = await postDay(app, { facts: { ...emptyDone, tz: '  UTC (UTC+00:00)  ' } });
+      expect(utcFirst.status).toBe(200);
+      await idle?.();
+      const utcReady = await (await postDay(app, { facts: { ...emptyDone, tz: 'UTC (UTC+00:00)' } })).json() as { summary: { status: string; text?: string } };
+      expect(utcReady.summary).toMatchObject({ status: 'ready', text: 'It said hello.' });
+
+      // Viewer B (Istanbul) must NOT hit Viewer A's cached entry when tz is preserved.
+      const istFirst = await (await postDay(app, { facts: { ...emptyDone, tz: 'Europe/Istanbul (UTC+03:00)' } })).json() as { summary: { status: string } };
+      expect(istFirst.summary.status).toBe('pending');
+      await idle?.();
+
+      const agentCalls = gatewayRpcCallMock.mock.calls.filter(([method]) => method === 'agent');
+      expect(agentCalls).toHaveLength(2);
+
+      // Older clients omitting tz still validate cleanly.
+      const legacy = await postDay(app, { facts });
+      expect(legacy.status).toBe(200);
+      await idle?.();
     });
 
     it('answers pending, then the text, then the cache for the same facts, with the env model', async () => {

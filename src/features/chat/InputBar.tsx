@@ -671,6 +671,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       if (input) {
         input.value = [input.value.trim() ? input.value : '', text].filter(Boolean).join('\n\n');
         input.setSelectionRange(input.value.length, input.value.length);
+        // A programmatic value change fires no onChange: re-read the slash query, so a menu opened
+        // for an earlier `/` draft cannot apply its command over the recovered words.
+        syncSlashStateFromInput(input);
         setDraftText(input.value);
         resizeInput();
       }

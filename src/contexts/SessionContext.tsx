@@ -1131,8 +1131,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUnreadSessionKeys(next);
     }
     if (shouldReplaceCurrent) {
-      // Never back onto a chat that was just deleted (the main agent's own, when it was removed)
-      const fallback = openableSessionKey(remaining);
+      // Stay on a chat that is still listed (the same agent's, when it has one), so the open
+      // workspace and its unsaved files do not switch agents without the switch guard. Only an
+      // empty list falls back to the default agent's main chat. Never back onto a chat that was
+      // just deleted (the main agent's own, when it was removed).
+      const fallback = remaining.length > 0 ? pickDefaultSessionKey(remaining) : MAIN_SESSION_KEY;
       setCurrentSession(deletedKeys.includes(fallback) ? pickDefaultSessionKey(remaining) : fallback);
     }
   }, [setCurrentSession]);

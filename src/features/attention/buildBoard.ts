@@ -220,7 +220,7 @@ export function askChatKeys(sessions: readonly Session[], now: number, later?: R
 
 /** A summary that has settled whether its chat asks the operator something. */
 function askSettled(summary: ThreadSummary): boolean {
-  return summary.status === 'empty' || summary.lastSpeaker === 'operator' || summary.judged === true;
+  return summary.status !== 'error' && (summary.status === 'empty' || summary.lastSpeaker === 'operator' || summary.judged === true);
 }
 
 /** `read` with every chat whose summary has settled its ask added; `read` itself when none is new. */
@@ -286,9 +286,12 @@ export function buildBoard(input: BoardInput): Board {
       else if (!read) loading = true;
       continue;
     }
-    if (!askSettled(summary)) {
+    if (summary.status === 'error') {
+      unreadable = true;
+      if (!summary.judged || summary.lastSpeaker !== 'agent' || !summary.ask) continue;
+    } else if (!askSettled(summary)) {
       // Out of the request, a pending answer will never be written over: not read.
-      if (summary.status === 'error' || summary.status === 'ready' || !asked) unreadable = true;
+      if (summary.status === 'ready' || !asked) unreadable = true;
       else if (!read) loading = true;
       continue;
     }

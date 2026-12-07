@@ -92,6 +92,7 @@ const line = z.string().trim().max(300);
 const count = z.number().int().min(0).max(1_000_000);
 const factsSchema = z.object({
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  tz: z.string().trim().max(64).optional(),
   counts: z.object({
     sessions: count,
     done: count,
@@ -114,7 +115,7 @@ const laterSchema = z.discriminatedUnion('wake', [
   z.object({ key: laterKey, wake: z.literal('change'), stamp: z.number().int().nonnegative().optional() }),
 ]);
 
-const seenSchema = z.object({ keys: z.array(z.string().min(1).max(1024)).min(1).max(SEEN_MAX_KEYS) });
+const seenSchema = z.object({ keys: z.array(z.string().trim().min(1).max(1024)).min(1).max(SEEN_MAX_KEYS) });
 
 let service: AttentionSummaries | null = null;
 let daySummary: DaySummary | null = null;
@@ -205,13 +206,23 @@ app.post('/api/attention/later', rateLimitGeneral, async (c) => {
     if (request.until <= now) return c.json({ error: 'until must be in the future' }, 400);
     if (request.until > now + LATER_MAX_AHEAD_MS) return c.json({ error: 'until must be within a week' }, 400);
   }
-  return c.json({ entry: await getLater().park(request) });
+  try {
+    return c.json({ entry: await getLater().park(request) });
+  } catch (err) {
+    console.error('[attention-later] could not save entry:', err);
+    return c.json({ error: 'Could not save later entry' }, 500);
+  }
 });
 
 app.delete('/api/attention/later', rateLimitGeneral, async (c) => {
   const key = laterKey.safeParse(c.req.query('key'));
   if (!key.success) return c.json({ error: 'Expected ?key=<item key>' }, 400);
-  return c.json({ ok: true, removed: await getLater().remove(key.data) });
+  try {
+    return c.json({ ok: true, removed: await getLater().remove(key.data) });
+  } catch (err) {
+    console.error('[attention-later] could not remove entry:', err);
+    return c.json({ error: 'Could not save later entry' }, 500);
+  }
 });
 
 app.get('/api/attention/seen', rateLimitGeneral, async (c) => {
@@ -222,8 +233,13 @@ app.post('/api/attention/seen', rateLimitGeneral, async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = seenSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: `Expected { keys: string[] } with 1 to ${SEEN_MAX_KEYS} keys` }, 400);
-  await getSeen().add(parsed.data.keys);
-  return c.json({ ok: true });
+  try {
+    await getSeen().add(parsed.data.keys);
+    return c.json({ ok: true });
+  } catch (err) {
+    console.error('[attention-seen] could not save keys:', err);
+    return c.json({ error: 'Could not save seen keys' }, 500);
+  }
 });
 
 export default app;

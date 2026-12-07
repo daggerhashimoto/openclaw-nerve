@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
-import { composeSinceLine, sinceSentence, type SinceInput } from './sinceLine';
+import { AWAY_MS, composeSinceLine, sinceSentence, type SinceInput } from './sinceLine';
 import type { AttentionItem } from './types';
 
 const at = (hour: number, minute = 0) => new Date(2026, 10, 28, hour, minute).getTime();
@@ -141,6 +141,17 @@ describe('composeSinceLine', () => {
     const now = at(2) + 24 * 3_600_000;
     const line = compose({ lastLook, now, tasks: [doneTask('late', at(23))] })!;
     expect(sinceSentence(line)).toBe('Since Sat 18:40: 1 task done.');
+  });
+
+  it('triggers at the exact 30-minute away boundary (F12a)', () => {
+    const line = compose({
+      lastLook: NOW - AWAY_MS,
+      lookStart: NOW,
+      now: NOW,
+      waiting: [item('r1', 'review', NOW - 5 * 60_000)],
+    });
+    expect(line).not.toBeNull();
+    expect(line?.clauses.length).toBeGreaterThan(0);
   });
 
   it('says one task in the singular', () => {

@@ -188,6 +188,33 @@ describe('StatusBar', () => {
     expect(clearIntervalSpy).toHaveBeenCalledWith(intervalId);
   });
 
+  it('excludes ask_user-blocked awaitingSessions from running and unread counts (F15)', () => {
+    const sessions = [
+      { key: 'agent:kim:main', hasActiveRun: true },
+      { key: 'agent:linus:main', hasActiveRun: true },
+    ];
+    const { unmount } = renderStatusBar({
+      sessionCount: 2,
+      sessions,
+      busyState: {},
+      unreadSessions: {},
+      agentStatus: {},
+      awaitingSessions: new Set(['agent:kim:main']),
+    });
+    expect(screen.getByTitle(/2 sessions/)).toHaveAttribute('title', '2 sessions: 1 running');
+    unmount();
+
+    renderStatusBar({
+      sessionCount: 2,
+      sessions,
+      busyState: {},
+      unreadSessions: {},
+      agentStatus: {},
+      awaitingSessions: { 'agent:kim:main': true },
+    });
+    expect(screen.getByTitle(/2 sessions/)).toHaveAttribute('title', '2 sessions: 1 running');
+  });
+
   describe('host readout', () => {
     afterEach(() => {
       resetSystemResourcesStore();

@@ -185,3 +185,23 @@ describe('paneActivity', () => {
     expect(paneActivityLabel(null)).toBe('Running');
   });
 });
+
+describe('terminal session status precedence (F14) and zero-agent fleetWords (F20)', () => {
+  it('does not classify terminal failed or done sessions with stale hasActiveRun or busy as live (F14)', () => {
+    const staleFailed = session({ key: 'agent:forge:subagent:crashed', status: 'failed', hasActiveRun: true } as Partial<Session>);
+    const staleBusyFailed = session({ key: 'agent:forge:subagent:crashed-busy', status: 'failed', busy: true } as Partial<Session>);
+    const staleDone = session({ key: 'agent:forge:subagent:done', status: 'done', hasActiveRun: true, busy: true } as Partial<Session>);
+
+    expect(isSessionLive(staleFailed, {}, {})).toBe(false);
+    expect(isSessionRunning(staleBusyFailed)).toBe(false);
+    expect(isSessionLive(staleBusyFailed, {}, {})).toBe(false);
+    expect(isSessionLive(staleDone, {}, {})).toBe(false);
+    expect(sessionPaneState(staleFailed, { busyState: {}, unreadSessions: {}, agentStatus: {} })).toBe('error');
+    expect(sessionPaneState(staleDone, { busyState: {}, unreadSessions: {}, agentStatus: {} })).toBe('off');
+  });
+
+  it('renders active failing or waiting counts in fleetWords even when total sessions is 0 (F20)', () => {
+    expect(fleetWords({ total: 0, running: 0, waiting: 2, failed: 1 })).toBe('1 failing, 2 waiting on you');
+    expect(fleetWords({ total: 0, running: 0, waiting: 0, failed: 0 })).toBe('No agents');
+  });
+});

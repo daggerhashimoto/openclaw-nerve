@@ -1,6 +1,6 @@
 /**
  * Since you looked, as one line: when the operator comes back after being away (the last look
- * more than 30 minutes ago) and things changed, one sentence under the heading says what
+ * at least 30 minutes ago) and things changed, one sentence under the heading says what
  * changed, "Since 18:40: Linus sent 4 reviews, location-watch started failing, 2 tasks done."
  * It is composed from the board, never by a model, so it is the same sentence for the same
  * board. Each clause names the items it stands for (as `source:sourceId`), so the page can jump
@@ -71,7 +71,7 @@ function waitingClause(kind: AttentionItem['kind'], count: number, who: string |
 
 export function composeSinceLine(input: SinceInput): SinceLine | null {
   const { lastLook, now } = input;
-  if (lastLook === null || (input.lookStart ?? now) - lastLook <= AWAY_MS) return null;
+  if (lastLook === null || (input.lookStart ?? now) - lastLook < AWAY_MS) return null;
   const isNew = (item: AttentionItem) => item.updatedAt > lastLook && item.updatedAt <= now + 60_000;
   const clauses: SinceClause[] = [];
 

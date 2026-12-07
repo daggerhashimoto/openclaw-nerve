@@ -274,7 +274,7 @@ export function TopBar({
         </span>
         {/* The fleet in words: red when a run stands failed, Cantaloupe when anything waits on you, the live
             tone only when work runs and nothing waits, quiet when all is idle */}
-        {fleet && fleet.total > 0 && (
+        {fleet && (fleet.total > 0 || fleet.failed > 0 || fleet.waiting > 0 || fleet.running > 0) && (
           <span
             className={`nerve-fleet-words mr-3 hidden md:inline-flex ${fleet.failed > 0 ? "text-destructive" : fleet.waiting > 0 ? "text-operator-text" : fleet.running > 0 ? "text-live-text" : ""}`}
             data-testid="fleet-words"

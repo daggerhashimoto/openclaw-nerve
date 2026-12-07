@@ -102,6 +102,8 @@ const NO_OLDER: OlderHistoryStatus = { state: 'idle', error: null, start: false,
 export interface StagedRead {
   /** The rows of the transcript held with the read united to it */
   rows: ChatMsg[];
+  /** The read joins nothing held: applying it starts the transcript over, and the rows and pages held go */
+  replaces: boolean;
   /** Show them: with what only this screen holds put back on top. Returns the rows now on screen. */
   apply: (options?: {
     /** The window shows the newest rows again (a room with nothing on screen) */
@@ -499,6 +501,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
       const fresh = processChatMessages(read.raw, { sessionKey: sk });
       return {
         rows: fresh,
+        replaces: false,
         apply: ({ resetVisible = false, merge = false, after } = {}) => {
           if (after !== undefined && after !== appliedReadsRef.current) return allMessagesRef.current;
           appliedReadsRef.current += 1;
@@ -517,10 +520,11 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
 
     const held = heldFor(sk);
     // Nothing is held for the room to say another conversation is meant, and an empty read says nothing else: it changes nothing
-    if (!held && read.raw.length === 0) return { rows: [], apply: () => allMessagesRef.current };
+    if (!held && read.raw.length === 0) return { rows: [], replaces: false, apply: () => allMessagesRef.current };
     const { history, dropped, replaced } = absorbTail(held, read, { sessionKey: sk });
     return {
       rows: historyRows(history),
+      replaces: replaced,
       apply: ({ resetVisible = false, force = false, without, after } = {}) => {
         if (after !== undefined && after !== appliedReadsRef.current) return allMessagesRef.current;
         // A read that says nothing new changes nothing, unless a live final on screen is the copy of a reply it holds

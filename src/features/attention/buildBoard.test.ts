@@ -625,7 +625,7 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     // A stop that left error text behind is still a stop.
     const stopped: Session = { ...FAILED_RUN, status: 'killed', lastRunError: 'Stopped by operator' };
     const yesterday: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:old', startedAt: at(2), endedAt: at(3), updatedAt: at(3) };
-    const again: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:again', hasActiveRun: true };
+    const again: Session = { ...FAILED_RUN, key: 'agent:linus:subagent:again', status: 'running', hasActiveRun: true };
     const board = buildBoard(input({ sessions: [LINUS, stopped, yesterday, again] }));
     expect(board.lanes.failing).toEqual([]);
     expect(board.counts.failing).toBe(0);
@@ -672,5 +672,48 @@ describe('buildBoard: a failed run is a failure everywhere', () => {
     expect(flattenChats(day.chats).find((row) => row.key === FAILED_RUN.key)).toMatchObject({ failed: false, parked: true });
     const { working, earlier } = splitDeskChats(day.chats);
     expect(flattenChats([...working, ...earlier]).map((row) => row.key)).not.toContain(FAILED_RUN.key);
+  });
+});
+
+describe('buildBoard: awaitingSessions (F16)', () => {
+  it('does not count an ask_user-blocked live session as working (F16)', () => {
+    const kimAwaiting: Session = {
+      key: 'agent:kim:main',
+      identityName: 'Kim',
+      hasActiveRun: true,
+      updatedAt: NOW - 60_000,
+    };
+    const board = buildBoard({
+      ...input({ sessions: [kimAwaiting] }),
+      awaitingSessions: new Set(['agent:kim:main']),
+    });
+    expect(board.counts.working).toBe(0);
+    expect(board.chats.get('agent:kim:main')?.lane).not.toBe('working');
+  });
+
+  it('does not classify a terminal failed session with stale hasActiveRun as working in buildDay (F14)', () => {
+    const staleFailed: Session = {
+      key: 'agent:forge:subagent:crashed',
+      identityName: 'Forge',
+      status: 'failed',
+      hasActiveRun: true,
+      updatedAt: NOW - 180_000,
+    };
+    const day = buildDay({
+      now: NOW,
+      tasks: [],
+      crons: [],
+      cronRuns: {},
+      sessions: [staleFailed],
+      agentStatus: {},
+      busyState: {},
+      chatStates: new Map(),
+      agentNames: new Map(),
+      summaries: {},
+      failingItems: [],
+      sources: { tasks: LIVE, crons: LIVE, cronRuns: LIVE, sessions: LIVE },
+    });
+    const row = day.chats.find((c) => c.key === staleFailed.key);
+    expect(row?.turn).not.toBe('working');
   });
 });

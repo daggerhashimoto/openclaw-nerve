@@ -3,7 +3,10 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
 import type { BackHandler, BackNavigator } from '@/pwa/backNavigation';
-import { LaterMenu } from './LaterMenu';
+import { DISMISS_STAMP } from './later';
+import type { ParkedItem } from './buildBoard';
+import type { AttentionItem } from './types';
+import { LaterGroup, LaterMenu } from './LaterMenu';
 
 function createRecordingNavigator() {
   const handlers: BackHandler[] = [];
@@ -72,5 +75,56 @@ describe('LaterMenu Dismiss', () => {
     expect(dismiss).toHaveBeenCalledTimes(1);
     expect(setOpen).not.toHaveBeenCalled();
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+});
+
+describe('LaterGroup count separation (F19)', () => {
+  const itemOf = (id: string): AttentionItem => ({
+    key: `tasks:${id}:review`,
+    source: 'tasks',
+    sourceId: id,
+    kind: 'review',
+    section: 'decide',
+    title: `Item ${id}`,
+    updatedAt: NOW - 60_000,
+    priority: 'normal',
+    freshness: 'live',
+    open: { type: 'task', id },
+    detail: {},
+  });
+
+  it('distinguishes parked Later items from Dismissed items when both are present (F19)', () => {
+    const parkedItems: ParkedItem[] = [
+      {
+        item: itemOf('p1'),
+        entry: { key: 'tasks:p1:review', wake: 'time', until: NOW + 3_600_000, parkedAt: NOW - 300_000 },
+        lane: 'waiting',
+      },
+      {
+        item: itemOf('d1'),
+        entry: { key: 'tasks:d1:review', wake: 'change', stamp: DISMISS_STAMP, parkedAt: NOW - 600_000 },
+        lane: 'waiting',
+      },
+      {
+        item: itemOf('d2'),
+        entry: { key: 'tasks:d2:review', wake: 'change', stamp: DISMISS_STAMP, parkedAt: NOW - 660_000 },
+        lane: 'waiting',
+      },
+      {
+        item: itemOf('d3'),
+        entry: { key: 'tasks:d3:review', wake: 'change', stamp: DISMISS_STAMP, parkedAt: NOW - 720_000 },
+        lane: 'waiting',
+      },
+    ];
+    const { rerender } = render(<LaterGroup items={parkedItems} now={NOW} compact={false} onBringBack={vi.fn()} />);
+    const btn = screen.getByRole('button');
+    expect(btn.textContent).not.toMatch(/^Later\s*\(4\)$/);
+    expect(btn).toHaveTextContent('Later (1) · Dismissed (3)');
+
+    rerender(<LaterGroup items={[parkedItems[0]]} now={NOW} compact={false} onBringBack={vi.fn()} />);
+    expect(screen.getByRole('button')).toHaveTextContent('Later (1)');
+
+    rerender(<LaterGroup items={parkedItems.slice(1)} now={NOW} compact={false} onBringBack={vi.fn()} />);
+    expect(screen.getByRole('button')).toHaveTextContent('Dismissed (3)');
   });
 });

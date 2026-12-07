@@ -203,6 +203,27 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
     }
 
     if (run.status === 'running') {
+      // When the linked session has already failed, never count the crashed run as a live working
+      // slot. If the session is listed, sessionItems emits the single session-failed item; if an
+      // error event arrived before the session appeared in the list, surface it here as task-failed
+      // so the failure stays visible without leaving the Desk all-clear.
+      if (linkedKey && isLinkedSessionFailed(linkedKey, sessionsByKey, input)) {
+        if (!sessionsByKey.has(linkedKey) && !CLOSED_TASK_STATUSES.has(task.status)) {
+          const failedAt = input.agentStatus[linkedKey]?.since ?? run.endedAt ?? task.updatedAt;
+          if (now - failedAt <= FAILURE_WINDOW_MS) {
+            items.push({
+              ...base,
+              key: `sessions:${linkedKey}:session-failed:${run.startedAt}`,
+              kind: 'session-failed',
+              section: 'blocked',
+              updatedAt: failedAt,
+              open: { type: 'session' as const, key: linkedKey },
+              detail: { runStatus: 'error', runEndedAt: failedAt, sessionKey: linkedKey, error: run.error },
+            });
+          }
+        }
+        continue;
+      }
       // Quiet time counts from this run's start, and only while session activity can be observed.
       const activity = Math.max(run.startedAt, sessionActivity(sessionsByKey.get(linkedKey ?? '')) ?? task.updatedAt);
       const quiet = sources.sessions.state === 'live' && now - activity > GONE_QUIET_MS;
@@ -403,6 +424,15 @@ function runFailure(session: Session, input: AttentionInput): { at: number; erro
   return { at: failure, ...(error ? { error } : {}) };
 }
 
+function isLinkedSessionFailed(
+  key: string,
+  sessionsByKey: Map<string, Session>,
+  input: AttentionInput,
+): boolean {
+  const session = sessionsByKey.get(key);
+  return session ? runFailure(session, input) !== null : input.agentStatus[key]?.status === 'ERROR';
+}
+
 function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): AttentionItem[] {
   const items: AttentionItem[] = [];
   const freshness = freshnessOf(input.sources.sessions);
@@ -494,9 +524,7 @@ export function buildAttention(input: AttentionInput): AttentionBrief {
       // listed run that ended failed while the task's snapshot still says running.
       for (const key of [task.run.sessionKey, task.run.childSessionKey]) {
         if (!key) continue;
-        const session = sessionsByKey.get(key);
-        const failed = session ? runFailure(session, input) !== null : input.agentStatus[key]?.status === 'ERROR';
-        if (!failed) linkedKeys.add(key);
+        if (!isLinkedSessionFailed(key, sessionsByKey, input)) linkedKeys.add(key);
       }
     }
   }

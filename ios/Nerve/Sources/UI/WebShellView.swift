@@ -70,7 +70,7 @@ private struct ErrorPanel: View {
         VStack(spacing: 14) {
             Image(systemName: "wifi.exclamationmark")
                 .font(.system(size: 34, weight: .light))
-                .foregroundStyle(.nerveOrange)
+                .foregroundStyle(Color.nerveOrange)
             Text("Can't reach Nerve")
                 .font(.headline)
             Text(message)

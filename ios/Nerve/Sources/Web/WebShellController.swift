@@ -79,6 +79,9 @@ final class WebShellController: UIViewController {
         configuration.websiteDataStore = .default()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.applicationNameForUserAgent = "NerveiOS/\(NerveSettings.shared.appVersion)"
         configuration.userContentController.addUserScript(WKUserScript(
             source: Self.bridgeScript,
             injectionTime: .atDocumentStart,
@@ -91,9 +94,6 @@ final class WebShellController: UIViewController {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
-        webView.allowsInlineMediaPlayback = true
-        webView.mediaTypesRequiringUserActionForPlayback = []
-        webView.applicationNameForUserAgent = "NerveiOS/\(NerveSettings.shared.appVersion)"
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.keyboardDismissMode = .interactive
         webView.isOpaque = false

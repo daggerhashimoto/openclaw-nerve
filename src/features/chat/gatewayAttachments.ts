@@ -52,8 +52,9 @@ export function isImageFile(file: Pick<File, 'name' | 'type'>): boolean {
   return fileMimeType(file).startsWith('image/');
 }
 
-/** The `type` a `chat.send` attachment carries: `audio` and `video` for media, `file` for the rest. */
-export function attachmentType(mimeType: string): 'audio' | 'video' | 'file' {
+/** The `type` a `chat.send` attachment carries: `image`, `audio` and `video` for those media, `file` for the rest. */
+export function attachmentType(mimeType: string): 'image' | 'audio' | 'video' | 'file' {
+  if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('audio/')) return 'audio';
   if (mimeType.startsWith('video/')) return 'video';
   return 'file';
@@ -68,9 +69,14 @@ export function fileTypeLabel(file: Pick<File, 'name' | 'type'>): string {
 }
 
 /** The reason a file cannot go as an attachment, naming the limit, or null when it can. */
-export function checkFileAgainstPolicy(file: Pick<File, 'name' | 'size'>, policy: GatewayAttachmentPolicy): string | null {
-  if (file.size <= policy.maxBytes) return null;
-  return `"${file.name}" is ${formatByteLimit(file.size)}, over the Gateway's limit of ${formatByteLimit(policy.maxBytes)} for one attachment.`;
+export function checkFileAgainstPolicy(
+  file: Pick<File, 'name' | 'size'> & { type?: string },
+  policy: GatewayAttachmentPolicy,
+): string | null {
+  const image = isImageFile({ name: file.name, type: file.type ?? '' });
+  const limit = image ? policy.maxImageBytes : policy.maxBytes;
+  if (file.size <= limit) return null;
+  return `"${file.name}" is ${formatByteLimit(file.size)}, over the Gateway's limit of ${formatByteLimit(limit)} for one ${image ? 'image' : 'attachment'}.`;
 }
 
 /** The size of the request that carries these files and this text, as the Gateway counts it (base64, then the frame). */
@@ -113,7 +119,7 @@ export async function readFileBase64(file: Blob): Promise<string> {
 }
 
 export interface GatewayAttachmentPayload {
-  type: 'audio' | 'video' | 'file';
+  type: 'image' | 'audio' | 'video' | 'file';
   mimeType: string;
   fileName: string;
   origin: 'file' | 'paste';

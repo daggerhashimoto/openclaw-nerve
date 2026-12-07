@@ -209,9 +209,10 @@ card).
 ### Uploads and photos
 
 One attach button opens the system file picker on every layout. Its input takes
-`accept="*/*"` (images included) when the Gateway advertises attachment limits, or
-when file-reference or two-mode uploads are enabled; otherwise it falls back to
-`accept="image/*"`. It allows multiple files and carries no `capture` attribute.
+`accept="*/*"` (images included) when inline uploads are enabled and the Gateway
+advertises attachment limits, or when file-reference or two-mode uploads are enabled;
+otherwise it falls back to `accept="image/*"`. It allows multiple files and carries no
+`capture` attribute.
 On iOS the sheet offers the photo library, the camera and file browsers in
 one place; Android's chooser adds the camera when it maps the accepted types to an
 image source. Photos, camera captures and documents share the same staging pipeline.

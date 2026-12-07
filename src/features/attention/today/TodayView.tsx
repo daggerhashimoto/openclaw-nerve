@@ -28,6 +28,8 @@ import { dayHeading, dayWord } from './dayHeading';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import type { KanbanTask } from '@/features/kanban/types';
+import type { QuestionPrompt } from '@/features/questions/questionModel';
+import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { useAgentHues, nameHueStyle } from '@/lib/agentColors';
 import { timeAgo } from '@/lib/formatting';
@@ -99,6 +101,8 @@ export interface TodayParts {
   noParagraph: boolean;
   /** No paragraph yet and one is coming: `paragraph` is its shimmer. */
   paragraphLoading: boolean;
+  /** Set when the Day Brief request failed; rendered in the board's quiet SourceLine. */
+  daySummaryError?: string;
   working: ReactNode;
   earlier: ReactNode;
   done: ReactNode;
@@ -154,6 +158,10 @@ export interface TodayViewProps {
   render?: (parts: TodayParts) => ReactNode;
   /** Asks for the day's paragraph; off where nothing shows it (the phone board). */
   summarize?: boolean;
+  /** Active structured `ask_user` prompts waiting on the operator, included in Day Brief facts. */
+  actionableQuestions?: readonly QuestionPrompt[];
+  /** False while board-level sources (proposals, approvals, asks, later) are still loading. */
+  sourcesReady?: boolean;
 }
 
 function joinWords(words: string[]): string {
@@ -215,6 +223,8 @@ export function TodayView({
   openSignal,
   render,
   summarize = true,
+  actionableQuestions = [],
+  sourcesReady = true,
 }: TodayViewProps) {
   const daySources = useMemo<Record<DaySource, SourceStatus>>(() => ({
     tasks: sources.tasks,
@@ -267,9 +277,9 @@ export function TodayView({
   const agentIds = useMemo(() => (agentIdsKey ? agentIdsKey.split('|') : []), [agentIdsKey]);
   const { hueFor } = useAgentHues(agentIds);
 
-  // The paragraph is asked only once every source has answered, so a half-read day is never
-  // summarized as the whole day.
-  const allAnswered = (Object.keys(daySources) as DaySource[]).every((source) => daySources[source].state !== 'loading');
+  // The paragraph is asked only once every source (including proposals, approvals, asks and later)
+  // has answered, so a half-read day is never summarized as the whole day.
+  const allAnswered = sourcesReady && (Object.keys(daySources) as DaySource[]).every((source) => daySources[source].state !== 'loading');
   const missing = (Object.keys(daySources) as DaySource[])
     .filter((source) => daySources[source].state === 'error')
     .map((source) => SOURCE_NAMES[source].toLowerCase());
@@ -284,7 +294,39 @@ export function TodayView({
     }));
     return settle(day.chats);
   }, [day.chats, board.failingNow, seenFailingKeys]);
-  const facts = allAnswered ? dayFacts({ ...day, failing: unseenFailing, chats: factChats }, missing, board.lanes.waiting, agentNames) : null;
+  // Include active ask_user prompts and exclude suppressed stale chat asks on those same sessions.
+  const promptSessionKeys = useMemo(
+    () => new Set(actionableQuestions.flatMap((prompt) => (prompt.sessionKey ? [prompt.sessionKey] : []))),
+    [actionableQuestions],
+  );
+  const waitingForFacts = useMemo<AttentionItem[]>(() => {
+    const questionItems: AttentionItem[] = actionableQuestions.map((prompt) => {
+      const ownerId =
+        prompt.agentId ?? (prompt.sessionKey ? getSessionAgentId(prompt.sessionKey) ?? undefined : undefined);
+      const who = (ownerId ? agentNames.get(ownerId) ?? ownerId : undefined) ?? 'An agent';
+      const ask = prompt.questions.map((q) => q.question.trim()).filter(Boolean).join(' / ') || 'Agent question';
+      return {
+        key: `question:${prompt.id}`,
+        source: 'asks',
+        sourceId: prompt.id,
+        kind: 'ask',
+        section: 'decide',
+        title: who,
+        ownerId,
+        updatedAt: prompt.createdAtMs,
+        deadline: prompt.expiresAtMs,
+        priority: 'high',
+        freshness: 'live',
+        open: prompt.sessionKey ? { type: 'session', key: prompt.sessionKey } : null,
+        detail: { ask, sessionKey: prompt.sessionKey },
+      };
+    });
+    const boardWaiting = board.lanes.waiting.filter(
+      (item) => !(item.kind === 'ask' && promptSessionKeys.has(item.detail.sessionKey ?? '')),
+    );
+    return [...questionItems, ...boardWaiting];
+  }, [actionableQuestions, agentNames, board.lanes.waiting, promptSessionKeys]);
+  const facts = allAnswered ? dayFacts({ ...day, failing: unseenFailing, chats: factChats }, missing, waitingForFacts, agentNames) : null;
   const summary = useDaySummary({
     active: active && summarize,
     facts,
@@ -606,12 +648,17 @@ export function TodayView({
     const doneTaskIds = new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : [])));
     const doneCronIds = new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : [])));
     const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
+    const daySummaryError =
+      summary?.status === 'error' && (disconnectedSince === null || Boolean(summary.error))
+        ? (summary.error ?? '')
+        : undefined;
     return (
       <>
         {render({
           paragraph,
           noParagraph,
           paragraphLoading,
+          daySummaryError,
           working: workingSection,
           earlier: earlierSection,
           done: doneSection,

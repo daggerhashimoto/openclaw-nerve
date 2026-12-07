@@ -49,7 +49,7 @@ import { nameHueStyle, useAgentHues } from '@/lib/agentColors';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { timeAgo } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
-import { getSessionKey } from '@/types';
+import { getSessionKey, type Session } from '@/types';
 import { OUTLINE_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
 import { commandInSight } from './approvalCommand';
 import { placeArrivals } from './arrivals';
@@ -139,7 +139,29 @@ const RANKED = 'Ranked: questions and approvals first, then failures, deadlines,
 const SWIPE_ACTIONS = new Set<ActionId>(['approve', 'approve-proposal', 'allow-once', 'retry', 'run-cron']);
 const HIT_MS = 1_600;
 const MAX_SUMMARY_KEYS = 50;
-const ACTIVITY_STEP_MS = 60_000;
+function parseSessionTimestamp(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value > 0 && value < 1e12 ? value * 1000 : value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const asNumber = Number(trimmed);
+    if (Number.isFinite(asNumber)) return asNumber > 0 && asNumber < 1e12 ? asNumber * 1000 : asNumber;
+    const ms = Date.parse(trimmed);
+    return Number.isFinite(ms) ? ms : undefined;
+  }
+  return undefined;
+}
+
+function sessionActivityMs(session: Session | undefined): number {
+  if (!session) return 0;
+  const times = [
+    parseSessionTimestamp(session.updatedAt),
+    parseSessionTimestamp(session.lastActivityAt),
+    parseSessionTimestamp(session.lastActivity),
+    parseSessionTimestamp(session.endedAt),
+  ].filter((t): t is number => t !== undefined);
+  return times.length > 0 ? Math.max(...times) : 0;
+}
 const BRIEF_HIDDEN_KEY = 'nerve:attention:briefHidden';
 /** The default agent's main chat, which the gateway creates with its first message. */
 const DEFAULT_AGENT_MAIN_KEY = 'agent:main:main';
@@ -312,6 +334,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const jumpNonce = useAttentionJump();
   const desk = !compact;
   const [refreshSignal, setRefreshSignal] = useState(0);
+  const [reconnectSignal, setReconnectSignal] = useState(0);
+  const prevConnectedRef = useRef(connected);
   const [briefHidden, setBriefHidden] = useState(() => readBriefHidden());
   const [completedFilter, setCompletedFilter] = useState<CompletedFilter>('all');
 
@@ -388,6 +412,14 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const now = Math.max(tick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
   const dayStart = startOfWorkingDay(now);
+
+  useEffect(() => {
+    const wasConnected = prevConnectedRef.current;
+    prevConnectedRef.current = connected;
+    if (!wasConnected && connected) {
+      setReconnectSignal((n) => n + 1);
+    }
+  }, [connected]);
 
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
@@ -482,6 +514,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const replyStore = useInlineReplies();
   const chatKeys = useMemo(() => chatKeysToday(sessions, now), [sessions, now]);
   const askKeys = useMemo(() => askChatKeys(sessions, now, laterList.entries), [sessions, now, laterList.entries]);
+  const trackedChatKeys = useMemo(() => [...new Set([...askKeys, ...chatKeys])], [askKeys, chatKeys]);
+  const baseSummaryKeySet = useMemo(
+    () => new Set(trackedChatKeys.slice(0, MAX_SUMMARY_KEYS)),
+    [trackedChatKeys],
+  );
   const [itemSummaryId, setItemSummaryId] = useState('');
   const summaryKeys = useMemo(() => {
     const items = itemSummaryId ? itemSummaryId.split('\n').map((entry) => entry.slice(0, entry.lastIndexOf('@'))) : [];
@@ -491,21 +528,46 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     replyStore.subscribe,
     () => summaryKeys.map((key) => replyStore.get(key)?.endedAt ?? '').join('|'),
   );
-  const chatsSignal = useMemo(() => {
+  const { chatsSignal, summaryKeySignals } = useMemo(() => {
     const byKey = new Map(sessions.map((session) => [getSessionKey(session), session] as const));
-    return chatKeys
-      .map((key) => {
-        const session = byKey.get(key);
-        const at = Math.max(session?.updatedAt ?? 0, session?.lastActivityAt ?? 0);
-        return `${key}:${Math.floor(at / ACTIVITY_STEP_MS)}:${session && isSessionLive(session, busyState, agentStatus) ? 1 : 0}`;
-      })
-      .join('|');
-  }, [chatKeys, sessions, busyState, agentStatus]);
+    const itemStamps = new Map<string, string>();
+    if (itemSummaryId) {
+      for (const entry of itemSummaryId.split('\n')) {
+        const cut = entry.lastIndexOf('@');
+        if (cut > 0) itemStamps.set(entry.slice(0, cut), entry.slice(cut + 1));
+      }
+    }
+    const endedList = repliesEnded.split('|');
+    const endedByKey = new Map<string, string>();
+    summaryKeys.forEach((key, index) => {
+      if (endedList[index]) endedByKey.set(key, endedList[index]);
+    });
+    const chatParts = trackedChatKeys.map((key) => {
+      const session = byKey.get(key);
+      const at = sessionActivityMs(session);
+      return `${key}:${at}:${session && isSessionLive(session, busyState, agentStatus) ? 1 : 0}`;
+    });
+    const perKey: Record<string, string> = {};
+    for (const key of summaryKeys) {
+      const session = byKey.get(key);
+      const at = sessionActivityMs(session);
+      const live = session && isSessionLive(session, busyState, agentStatus) ? 1 : 0;
+      const ended = endedByKey.get(key) ?? '';
+      const itemAt = itemStamps.get(key) ?? '';
+      perKey[key] = `${at}:${live}:${ended}:${itemAt}`;
+    }
+    return { chatsSignal: chatParts.join('|'), summaryKeySignals: perKey };
+  }, [trackedChatKeys, summaryKeys, itemSummaryId, repliesEnded, sessions, busyState, agentStatus]);
+  const summaryForceSignal = `${refreshSignal}|${reconnectSignal}`;
   const summaries = useAttentionSummaries({
     active,
     sessionKeys: summaryKeys,
-    signal: `${currentEpoch}|${refreshSignal}|${link.reconnects}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
+    signal: `${refreshSignal}|${reconnectSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
+    forceSignal: summaryForceSignal,
+    keySignals: summaryKeySignals,
   });
+  const chatSummariesError = effectiveSources.sessions.state === 'live'
+    && trackedChatKeys.some((key) => summaries[key]?.status === 'error');
 
   const itemSendsId = useSyncExternalStore(replyStore.subscribe, () =>
     JSON.stringify(
@@ -1152,7 +1214,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
-  const boardAllClear = brief.allClear && activeQuestions.length === 0;
+  const boardAllClear = brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
   const allClear = boardAllClear && connected && isOnline;
   const disconnectedSince = connected ? null : link.lostAt;
 
@@ -1182,7 +1244,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       expanded.has(entry.key),
     ),
   ]) {
-    if (item?.detail.sessionKey) summaryEntries.push(`${item.detail.sessionKey}@${item.updatedAt}`);
+    const key = item?.detail.sessionKey;
+    if (key && !baseSummaryKeySet.has(key)) summaryEntries.push(`${key}@${item.updatedAt}`);
   }
   const nextItemSummaryId = [...new Set(summaryEntries)].slice(0, MAX_SUMMARY_KEYS).join('\n');
   if (nextItemSummaryId !== itemSummaryId) setItemSummaryId(nextItemSummaryId);
@@ -2053,6 +2116,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     );
   };
 
+  const dayBriefSourcesReady =
+    boardSources.proposals.state !== 'loading'
+    && (boardSources.approvals?.state !== 'loading' || !connected)
+    && boardSources.asks?.state !== 'loading'
+    && laterList.status.state !== 'loading';
+
   const todayProps = {
     compact,
     now,
@@ -2077,6 +2146,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     hideHeading: true,
     sourceNotes: false,
     openSignal: todayOpen,
+    actionableQuestions,
+    sourcesReady: dayBriefSourcesReady,
   };
 
   const renderDeskSwitchboard = (today: TodayParts) => {
@@ -2106,6 +2177,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             cronRuns={cronRuns.status}
             later={laterList.status}
             seen={seenStatus}
+            summariesError={chatSummariesError}
+            daySummaryError={today.daySummaryError}
             offline={!isOnline}
             compact={compact}
             onOpen={onOpen}
@@ -2177,7 +2250,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           ? 'Answered'
           : 'Waiting';
     const decisionsLive = actionableQuestions.length + decideLive.length;
-    const clear = !leadEl && decisionsLive === 0 && connected && isOnline && sourcesAllLive(boardSources);
+    const clear = !leadEl && decisionsLive === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
     const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
     const free = slotsBoard.idle;
 
@@ -2331,6 +2404,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             cronRuns={cronRuns.status}
             later={laterList.status}
             seen={seenStatus}
+            summariesError={chatSummariesError}
             offline={!isOnline}
             compact={compact}
             onOpen={onOpen}
@@ -2450,6 +2524,8 @@ function SourceLine({
   later,
   seen,
   offline = false,
+  summariesError = false,
+  daySummaryError,
   compact,
   onOpen,
 }: {
@@ -2458,6 +2534,8 @@ function SourceLine({
   later?: SourceStatus;
   seen?: SourceStatus;
   offline?: boolean;
+  summariesError?: boolean;
+  daySummaryError?: string;
   compact: boolean;
   onOpen: (target: OpenTarget) => void;
 }) {
@@ -2466,6 +2544,9 @@ function SourceLine({
     .map((source) => ({ source, status: statusOf(sources, source) }))
     .filter(({ status }) => status.state === 'error' && status.error !== NOT_CONNECTED);
   const named = unreadable.map(({ source, status }) => ({ name: SOURCE_NAMES[source], error: status.error?.trim() }));
+  if (summariesError && !unreadable.some(({ source }) => source === 'asks')) {
+    named.push({ name: SOURCE_NAMES.asks, error: undefined });
+  }
   if (cronRuns.state === 'error' && sources.crons.state === 'live' && cronRuns.error !== NOT_CONNECTED) {
     named.push({ name: 'Cron runs', error: cronRuns.error?.trim() });
   }
@@ -2474,6 +2555,9 @@ function SourceLine({
   }
   if (seen?.state === 'error' && seen.error !== NOT_CONNECTED) {
     named.push({ name: 'Seen', error: seen.error?.trim() });
+  }
+  if (daySummaryError !== undefined) {
+    named.push({ name: 'Day brief', error: daySummaryError.trim() || undefined });
   }
   const tasksOff = sources.tasks.state === 'off';
   if (named.length === 0 && !tasksOff) return null;

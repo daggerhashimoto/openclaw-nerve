@@ -2,7 +2,12 @@
  * The Today paragraph: the day's compact facts posted to the server, which answers cached text
  * for facts it has seen and writes new text in the background. While it is `pending` the hook
  * polls with a back-off. New facts, or a new `signal` (Refresh, a periodic re-ask), ask again.
- * A failed request keeps what was shown and stops quietly; the facts strip does not depend on it.
+ *
+ * When a request fails (HTTP error, timeout, malformed JSON, unexpected `{}` shape), when the
+ * server returns `stale: true` or `status: 'error'`, or when fast polling exceeds
+ * `DAY_SUMMARY_MAX_POLLS`, the hook settles cleanly out of infinite shimmer, preserves any prior
+ * text for today, surfaces an error message for the quiet SourceLine, and keeps polling on a
+ * bounded recovery cadence until the server recovers.
  */
 
 import { useEffect, useState } from 'react';
@@ -12,16 +17,24 @@ export const DAY_SUMMARY_URL = '/api/attention/day-summary';
 /** Waits between polls while the text is being written; the last one repeats. */
 export const DAY_SUMMARY_POLL_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
 export const DAY_SUMMARY_MAX_POLLS = 12;
+/** Per-request timeout so a hung /api/attention/day-summary never stalls forever. */
+export const DAY_SUMMARY_TIMEOUT_MS = 15_000;
+/** Bounded recovery waits when stale, errored, or slow past fast polls; the last one repeats. */
+export const DAY_SUMMARY_RECOVERY_DELAYS_MS = [60_000, 60_000, 120_000, 180_000, 300_000];
 
 /**
- * `stale`: ready, but written for older facts that matter and not yet written again (the server
- * is backing off after a failed run); shown like a pending one, as the previous reading.
+ * `stale`: text was written for older facts that matter and not yet written again (the server is
+ * backing off or a refresh request failed); shown like a pending one, as the previous reading.
  */
-export type DaySummaryState = Omit<ThreadSummary, 'status'> & { status: 'ready' | 'pending' | 'error'; stale?: boolean };
+export type DaySummaryState = Omit<ThreadSummary, 'status'> & {
+  status: 'ready' | 'pending' | 'error';
+  stale?: boolean;
+  error?: string;
+};
 
 const STATUSES = new Set(['ready', 'pending', 'error']);
 
-export async function fetchDaySummary(facts: unknown, signal?: AbortSignal): Promise<DaySummaryState | null> {
+export async function fetchDaySummary(facts: unknown, signal?: AbortSignal): Promise<DaySummaryState> {
   const res = await fetch(DAY_SUMMARY_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -31,7 +44,9 @@ export async function fetchDaySummary(facts: unknown, signal?: AbortSignal): Pro
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { summary?: Record<string, unknown> } | null;
   const summary = data?.summary;
-  if (!summary || typeof summary.status !== 'string' || !STATUSES.has(summary.status)) return null;
+  if (!summary || typeof summary.status !== 'string' || !STATUSES.has(summary.status)) {
+    throw new Error('Unexpected response');
+  }
   return {
     status: summary.status as DaySummaryState['status'],
     ...(typeof summary.text === 'string' && summary.text.trim() ? { text: summary.text.trim() } : {}),
@@ -58,22 +73,77 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let polls = 0;
+    let recoveryPolls = 0;
+
+    const scheduleRecovery = () => {
+      const delay = DAY_SUMMARY_RECOVERY_DELAYS_MS[Math.min(recoveryPolls, DAY_SUMMARY_RECOVERY_DELAYS_MS.length - 1)];
+      recoveryPolls += 1;
+      timer = setTimeout(() => { void run(); }, delay);
+    };
 
     const run = async () => {
+      const reqController = new AbortController();
+      let timedOut = false;
+      const onParentAbort = () => reqController.abort();
+      controller.signal.addEventListener('abort', onParentAbort, { once: true });
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        reqController.abort();
+      }, DAY_SUMMARY_TIMEOUT_MS);
+
       try {
-        const next = await fetchDaySummary(body, controller.signal);
-        if (controller.signal.aborted || !next) return;
-        setState({ day: body.day, summary: next });
-        if (next.status === 'pending' && polls < DAY_SUMMARY_MAX_POLLS) {
-          const delay = DAY_SUMMARY_POLL_DELAYS_MS[Math.min(polls, DAY_SUMMARY_POLL_DELAYS_MS.length - 1)];
-          polls += 1;
-          timer = setTimeout(() => { void run(); }, delay);
-        }
-      } catch {
-        // Quiet: the facts strip stands alone. A day with no text yet reads as an error, so its
-        // placeholder never waits on a request that failed; text already shown stays.
+        const next = await fetchDaySummary(body, reqController.signal);
         if (controller.signal.aborted) return;
-        setState((prev) => (prev.day === body.day && prev.summary?.text ? prev : { day: body.day, summary: { status: 'error' } }));
+
+        if (next.status === 'pending') {
+          if (polls < DAY_SUMMARY_MAX_POLLS) {
+            setState({ day: body.day, summary: next });
+            const delay = DAY_SUMMARY_POLL_DELAYS_MS[Math.min(polls, DAY_SUMMARY_POLL_DELAYS_MS.length - 1)];
+            polls += 1;
+            timer = setTimeout(() => { void run(); }, delay);
+          } else {
+            // Fast polls exhausted: stop infinite shimmer while continuing bounded recovery polling.
+            setState((prev) => {
+              const keptText = next.text ?? (prev.day === body.day ? prev.summary?.text : undefined);
+              const keptAt = next.updatedAt ?? (prev.day === body.day ? prev.summary?.updatedAt : undefined);
+              return {
+                day: body.day,
+                summary: {
+                  status: 'error',
+                  error: 'Timed out',
+                  ...(keptText ? { text: keptText, stale: true } : {}),
+                  ...(keptAt !== undefined ? { updatedAt: keptAt } : {}),
+                },
+              };
+            });
+            scheduleRecovery();
+          }
+          return;
+        }
+
+        polls = 0;
+        setState({ day: body.day, summary: next });
+        if (next.stale || next.status === 'error') {
+          scheduleRecovery();
+        } else {
+          recoveryPolls = 0;
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        const reason = timedOut
+          ? 'Timed out'
+          : err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : 'Request failed';
+        setState((prev) => (
+          prev.day === body.day && prev.summary?.text
+            ? { day: body.day, summary: { ...prev.summary, status: 'error', stale: true, error: reason } }
+            : { day: body.day, summary: { status: 'error', error: reason } }
+        ));
+        scheduleRecovery();
+      } finally {
+        clearTimeout(timeoutId);
+        controller.signal.removeEventListener('abort', onParentAbort);
       }
     };
     void run();

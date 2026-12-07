@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import type { Session } from '@/types';
+import { EMPTY_QUESTIONS_STATE, type QuestionPrompt } from '@/features/questions/questionModel';
+import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { OpenTarget, SourceStatus } from '../types';
 import type { ThreadSummary } from '../useAttentionSummaries';
 import { jumpAttention, setAttentionSegment } from '../attentionSegment';
@@ -48,6 +50,7 @@ const subscribe = vi.fn((handler: (event: { type: 'event'; event: string; payloa
   return () => { handlers.delete(handler); };
 });
 const gatewayMock = vi.fn(() => ({ connectionState: 'connected' as string, rpc, subscribe }));
+const questionsMock = vi.fn<() => QuestionsApi | null>(() => null);
 
 interface SummariesArgs {
   active: boolean;
@@ -67,6 +70,9 @@ vi.mock('@/contexts/SessionContext', () => ({
 }));
 vi.mock('@/contexts/GatewayContext', () => ({
   useGateway: () => gatewayMock(),
+}));
+vi.mock('@/features/questions/QuestionsContext', () => ({
+  useQuestionsContext: () => questionsMock(),
 }));
 
 function task(overrides: Partial<KanbanTask> = {}): KanbanTask {
@@ -271,6 +277,7 @@ beforeEach(() => {
   rpc.mockClear();
   setSessions([]);
   gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe });
+  questionsMock.mockReturnValue(null);
   summariesMock.mockReset();
   summariesMock.mockImplementation(() => ({}));
   stubFetch();
@@ -1036,6 +1043,7 @@ describe('Today with the gateway lost', () => {
     localStorage.setItem(SEGMENT_KEY, 'today');
     setSources({ tasks: [task()] });
     gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe });
+  questionsMock.mockReturnValue(null);
     const view = renderView();
     gatewayMock.mockReturnValue({ connectionState: 'disconnected', rpc, subscribe });
     view.rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
@@ -1067,5 +1075,179 @@ describe('Today: failing on a phone', () => {
       expect.stringContaining('Forge'),
       expect.stringContaining('fix-retry'),
     ]);
+  });
+});
+
+describe('Day Brief wiring and fault surfacing in AttentionView (D-05, D-46)', () => {
+  function makeQuestionPrompt(overrides: Partial<QuestionPrompt> = {}): QuestionPrompt {
+    return {
+      id: 'q-kim',
+      agentId: 'main',
+      sessionKey: 'agent:main:main',
+      createdAtMs: NOW - 5 * 60_000,
+      expiresAtMs: NOW + 25 * 60_000,
+      status: 'pending',
+      questions: [
+        {
+          questionId: 'deploy',
+          header: 'Deploy',
+          question: 'Should Kim deploy the production build now?',
+          options: [
+            { label: 'Deploy now', recommended: true },
+            { label: 'Wait' },
+          ],
+        },
+      ],
+      ...overrides,
+    };
+  }
+
+  function makeQuestionsApi(prompts: QuestionPrompt[]): QuestionsApi {
+    return {
+      state: {
+        ...EMPTY_QUESTIONS_STATE,
+        prompts: Object.fromEntries(prompts.map((p) => [p.id, p])),
+      },
+      toggleOption: vi.fn(),
+      setFreeText: vi.fn(),
+      setStep: vi.fn(),
+      submit: vi.fn(async () => true),
+      skip: vi.fn(async () => true),
+      routeComposerMessage: vi.fn(() => false),
+      dismissNotice: vi.fn(),
+      refresh: vi.fn(async () => {}),
+    };
+  }
+
+  function stubAttentionFetch(dayHandler: (url: string, init?: RequestInit) => Promise<Response>) {
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (url === '/api/attention/later') return json({ later: [] });
+      if (url === '/api/attention/seen') return json({ seen: [] });
+      if (/^\/api\/crons\/[^/]+\/runs$/.test(url)) return json({ ok: true, result: { entries: [] } });
+      if (url === '/api/attention/day-summary') return dayHandler(url, init);
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('D-05c: includes active ask_user prompts in dayFacts.waiting and excludes suppressed yieldsToPrompt stale chat asks', async () => {
+    const kimMain: Session = { key: 'agent:main:main', identityName: 'Kim', updatedAt: at(14, 30) };
+    setSessions([kimMain]);
+    setSources({ tasks: [task()] });
+    questionsMock.mockReturnValue(makeQuestionsApi([makeQuestionPrompt()]));
+    summariesMock.mockImplementation(() => ({
+      'agent:main:main': {
+        status: 'ready',
+        text: 'Prior turn summary.',
+        updatedAt: NOW - 20 * 60_000,
+        lastSpeaker: 'agent',
+        lastAt: NOW - 20 * 60_000,
+        judged: true,
+        ask: 'Stale prior-turn question that must be suppressed.',
+      },
+    }));
+    const fetchMock = stubAttentionFetch(async () => new Response(
+      JSON.stringify({ summary: { status: 'ready', text: 'Kim asks about deploying.', updatedAt: NOW } }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+
+    renderView();
+    const dayCall = await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => String(url) === '/api/attention/day-summary');
+      expect(call).toBeDefined();
+      return call!;
+    });
+    const body = JSON.parse(String(dayCall[1]?.body)) as { facts: { waiting: string[] } };
+    expect(body.facts.waiting.some((line) => line.includes('Should Kim deploy the production build now?'))).toBe(true);
+    expect(body.facts.waiting.some((line) => line.includes('Stale prior-turn question'))).toBe(false);
+  });
+
+  it('D-05d: waits until proposals, approvals, asks, and later finish loading before requesting Day Brief', async () => {
+    const kimMain: Session = { key: 'agent:main:main', identityName: 'Kim', updatedAt: at(14, 30) };
+    setSessions([kimMain]);
+    sourcesMock.mockReturnValue({
+      tasks: [],
+      proposals: [],
+      crons: [],
+      sources: { tasks: live(), proposals: { state: 'loading' }, crons: live() },
+      refresh: vi.fn(),
+    });
+    gatewayMock.mockReturnValue({
+      connectionState: 'connected',
+      rpc: vi.fn((method: string) => (method === 'exec.approval.list' ? new Promise(() => {}) : Promise.resolve({}))),
+      subscribe,
+    });
+    summariesMock.mockImplementation(() => ({}));
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === '/api/attention/later') return new Promise<Response>(() => {});
+      return new Response(JSON.stringify({ seen: [], summary: { status: 'ready', text: 'Premature brief.' } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderView();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/attention/day-summary')).toBe(false);
+  });
+
+  it('D-46e: HTTP 500 on /api/attention/day-summary shows quiet SourceLine while preserving brief, and clears on recovery', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    localStorage.setItem('nerve:attention:introduced', '1');
+    setSessions([FORGE_MAIN]);
+    setSources({ tasks: [task()] });
+    summariesMock.mockImplementation(() => ({ 'agent:forge:main': { status: 'empty' } }));
+    let dayMode: 'ok' | '500' | 'recovered' = 'ok';
+    stubAttentionFetch(async () => {
+      if (dayMode === '500') return new Response(JSON.stringify({ error: 'boom' }), { status: 500 });
+      const text = dayMode === 'recovered' ? 'Recovered brief.' : 'Initial brief.';
+      return new Response(JSON.stringify({ summary: { status: 'ready', text, updatedAt: NOW } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    renderView();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.getByTestId('today-paragraph')).toHaveTextContent('Initial brief.');
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+
+    dayMode = '500';
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.getByTestId('today-paragraph')).toHaveTextContent('Initial brief.');
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/day brief/i);
+
+    dayMode = 'recovered';
+    await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+    expect(screen.getByTestId('today-paragraph')).toHaveTextContent('Recovered brief.');
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+  });
+
+  it('D-46f: initial 200 OK {} on /api/attention/day-summary stops shimmer and surfaces quiet SourceLine', async () => {
+    localStorage.setItem('nerve:attention:introduced', '1');
+    setSessions([FORGE_MAIN]);
+    setSources({ tasks: [task()] });
+    summariesMock.mockImplementation(() => ({ 'agent:forge:main': { status: 'empty' } }));
+    stubAttentionFetch(async () => new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+
+    renderView();
+    await waitFor(() => {
+      expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/day brief/i);
+    });
+    expect(screen.queryByTestId('today-paragraph-shimmer')).toBeNull();
   });
 });

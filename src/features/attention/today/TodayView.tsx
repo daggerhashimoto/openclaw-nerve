@@ -47,6 +47,7 @@ import { useInlineReply } from '../useInlineReplies';
 import { useAttentionSummaries, type ThreadSummary } from '../useAttentionSummaries';
 import { gistShimmerWidth, summaryAwaited } from '../summaryShimmer';
 import { useItemActions, type AttentionActionsConfig } from '../useAttentionActions';
+import { scrollBehavior } from '../useBoardKeys';
 import { useStableOrder } from '../useStableOrder';
 import type { AttentionItem, OpenTarget, SourceStatus } from '../types';
 import type { Board } from '../buildBoard';
@@ -418,7 +419,7 @@ export function TodayView({
   const jump = (section: TodaySection) => {
     sections.set(section, true);
     // After the section renders open.
-    requestAnimationFrame(() => document.getElementById(`today-${section}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+    requestAnimationFrame(() => document.getElementById(`today-${section}`)?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() }));
   };
   const applyFilter = (next: Exclude<TodayFilter, null>) => {
     const value = filter === next ? null : next;

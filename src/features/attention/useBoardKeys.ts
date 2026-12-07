@@ -15,6 +15,8 @@ export interface BoardKeyHandlers {
   move: (delta: 1 | -1) => void;
   /** Runs a command on the focused item; false when it had nothing for it. */
   command: (command: ItemCommand) => boolean;
+  /** Selects option `index` (0-based) on the focused or lead ask_user card; false when none applies. */
+  pickOption?: (index: number, focusedQuestionKey: string | null) => boolean;
   undo: () => void;
   showNew: () => void;
   focusAsk: () => void;
@@ -38,10 +40,31 @@ const ITEM_KEYS: Record<string, ItemCommand> = {
   h: 'later',
 };
 
+const MODAL_OVERLAY =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"], [role="dialog"][data-slot="dialog-content"], dialog[open]';
+
+/** True when a modal dialog, popover menu, or the shortcuts panel is open over the board. */
+export function hasBlockingOverlay(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.querySelector(MODAL_OVERLAY) ||
+    document.querySelector('[role="menu"]') ||
+    document.querySelector('[data-testid="attention-shortcuts"]'),
+  );
+}
+
+/** Scroll behavior for keyboard jumps and section navigation; instant under prefers-reduced-motion. */
+export function scrollBehavior(): ScrollBehavior {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'smooth';
+  return window.matchMedia('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth';
+}
+
 /** Text fields own their keys. */
 export function isTypingTarget(el: Element | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   if (el.isContentEditable) return true;
+  const editable = el.closest('[contenteditable]');
+  if (editable && editable.getAttribute('contenteditable') !== 'false') return true;
   const tag = el.tagName;
   if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (tag !== 'INPUT') return false;
@@ -155,6 +178,15 @@ export function useBoardKeys({
           h.focusAsk();
           return;
         default: {
+          if (/^[1-9]$/u.test(key)) {
+            if (hasBlockingOverlay()) return;
+            const card = target?.closest<HTMLElement>('[data-testid="attention-question-card"]');
+            if (card?.hasAttribute('data-question-collapsed')) return;
+            if (event.repeat) return;
+            const focusedKey = card?.dataset.navKey ?? null;
+            if (h.pickOption?.(Number(key) - 1, focusedKey)) handled();
+            return;
+          }
           const command = ITEM_KEYS[key];
           if (!command) return;
           handled();

@@ -31,7 +31,7 @@ final class CallKitManager: NSObject {
     private var pendingPath: String?
 
     private override init() {
-        let configuration = CXProviderConfiguration(localizedName: "Nerve")
+        let configuration = CXProviderConfiguration()
         configuration.supportsVideo = false
         configuration.maximumCallGroups = 1
         configuration.maximumCallsPerCallGroup = 1
@@ -211,7 +211,6 @@ extension CallKitManager: CXProviderDelegate {
         calls[action.callUUID] = call
         timeouts.removeValue(forKey: action.callUUID)?.cancel()
         action.fulfill()
-        provider.reportCall(with: action.callUUID, connectedAt: Date())
         AudioSessionManager.shared.beginCall()
         openPath(call.message.answerPath ?? "/")
         notifyRingingChanged()

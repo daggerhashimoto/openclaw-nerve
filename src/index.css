@@ -281,7 +281,7 @@ html[data-theme="light"] {
   transition:
     background-color var(--switch-duration) var(--switch-ease),
     box-shadow var(--switch-duration) var(--switch-ease),
-    opacity 160ms var(--switch-ease);
+    opacity var(--switch-duration) var(--switch-ease);
 }
 /* Lights come on in the light's own order; the morph itself never waits */
 .pane-morph .pane-body[data-state="live"],
@@ -309,7 +309,7 @@ html[data-theme="light"] {
   opacity: 0;
   background-color: color-mix(in srgb, var(--color-live) 32%, var(--color-pane-off));
   box-shadow: var(--bloom-live);
-  transition: opacity 160ms var(--switch-ease);
+  transition: opacity var(--switch-duration) var(--switch-ease);
 }
 .pane-morph[data-activity="tool"] .pane-track {
   opacity: 1;
@@ -1024,6 +1024,12 @@ html[data-performance="on"] .meta-swap-out { display: none; }
   background: var(--color-raised);
   box-shadow: var(--plate-shadow);
 }
+@media (max-width: 640px) {
+  .seg-track .shell-chip {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 
 /* A plate is a raised surface read by value and edge light, never by a drawn border */
 .plate {
@@ -1145,11 +1151,22 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
     display: none;
   }
 }
-/* The rail's rows (Since you looked) are history with no main action and nothing to line up
-   with, so the slot gives its width back to the title. */
+/* The rail's rows (Since you looked) are history with no main action, so the empty main slot
+   collapses and their chevrons align in the same column as Done today. */
 .attention-rail-column {
-  --attention-main: max-content;
+  --attention-main: 0px;
   --attention-main-offset: 0px;
+}
+.attention-rail-column .attention-row-head:has([data-testid="attention-row-main"]:empty) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding-right: 0;
+}
+.attention-rail-column [data-testid="attention-row-main"]:empty {
+  display: none;
+}
+.attention-rail-column .attention-row-quiet {
+  right: calc(0.75rem + 16px);
 }
 
 /* The Attention Switchboard: the work column (Needs you, Completed today, Ask dock) and the
@@ -1157,11 +1174,20 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
    to a single column below 54rem and on phones. */
 .attention-board {
   container-type: inline-size;
+  --default-transition-timing-function: var(--switch-ease);
+  --default-transition-duration: var(--switch-duration);
   --attention-rail: minmax(22rem, 1fr);
   /* A row's main action slot at the desk: every main action ends on its right edge, so the
      chevrons before it fall in one column (Run now, Reply, Approve, Approve all 12). */
   --attention-main: 9rem;
   --attention-gap: 28px;
+}
+/* Desktop fold rows sit on the same 44px (2.933rem) Two-Line Row rhythm as decision rows. */
+.attention-board:not([data-compact="true"]) [data-testid="attention-fold-toggle"] {
+  min-height: 2.933rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  line-height: 1.35;
 }
 .attention-grid {
   display: grid;
@@ -1184,12 +1210,7 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 
 /* Attention on phones, organized by work: one scroll of cards in the order the operator acts
    (the lead decision, what else waits or fails, work in motion, who is free, what landed).
-   Cards are plates tinted from the theme's own state colours; the display serif carries the
-   headlines, at a lighter weight than the names it sets elsewhere. */
-.attention-serif {
-  font-family: var(--font-display);
-  letter-spacing: -0.012em;
-}
+   Cards are plates tinted from the theme's own state colours; headings stay in the reading face. */
 /* The edge is drawn over the card's content, so a part that moves (a swiping row) keeps it. */
 .attention-card {
   --card-ground: var(--color-plate);
@@ -1229,36 +1250,6 @@ html[data-theme="light"] .summary-shimmer-line > span::after {
 /* The lead's decision sits under a warm hairline on the operator plate. */
 .attention-lead-ask {
   border-top: 1px solid color-mix(in srgb, var(--color-operator) 30%, transparent);
-}
-/* A running tool's line: a thin live track that fills once every few seconds while the tool runs.
-   Still (half full) under reduced motion and in performance mode. */
-.attention-gauge {
-  position: relative;
-  height: 2px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--color-live) 20%, transparent);
-}
-.attention-gauge::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--color-live);
-  transform-origin: left;
-  animation: attention-gauge 7s linear infinite;
-}
-@keyframes attention-gauge {
-  from { transform: scaleX(0.04); }
-  to { transform: scaleX(1); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .attention-gauge::after {
-    animation: none;
-    transform: scaleX(0.5);
-  }
-}
-html[data-performance="on"] .attention-gauge::after {
-  animation: none;
-  transform: scaleX(0.5);
 }
 
 /* Tool rows stack on one plate, separated by hairlines */

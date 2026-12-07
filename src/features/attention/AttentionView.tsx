@@ -35,7 +35,7 @@ import { ChevronRight } from 'lucide-react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useSessionContext } from '@/contexts/SessionContext';
-import type { QuestionPrompt } from '@/features/questions/questionModel';
+import { optionValue, type QuestionPrompt } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import {
   getSessionAgentId,
@@ -120,7 +120,7 @@ import {
 } from './useAttentionActions';
 import { useAttentionSources } from './useAttentionSources';
 import { useAttentionSummaries } from './useAttentionSummaries';
-import { useBoardKeys } from './useBoardKeys';
+import { scrollBehavior, useBoardKeys } from './useBoardKeys';
 import { useInlineReplies, type InlineReply } from './useInlineReplies';
 import { useLater } from './useLater';
 import { useSeen } from './useSeen';
@@ -1359,24 +1359,29 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const jumpTo = (next: AttentionSegment) => {
     const root = rootRef.current;
     if (!root) return;
+    const behavior = scrollBehavior();
     if (next === 'now') {
-      root.scrollTo?.({ top: 0, behavior: 'smooth' });
+      root.scrollTo?.({ top: 0, behavior });
       document.getElementById('attention-headline')?.focus({ preventScroll: true });
       return;
     }
     if (next === 'slots') {
       const slotsEl = document.getElementById('attention-slots-title');
-      slotsEl?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+      slotsEl?.scrollIntoView?.({ block: 'start', behavior });
       slotsEl?.focus({ preventScroll: true });
       return;
     }
     openToday('earlier');
     requestAnimationFrame(() => {
+      const scope = rootRef.current;
+      if (!scope) return;
       const target =
         document.getElementById('attention-completed') ??
         document.getElementById('today-earlier') ??
         document.getElementById('today-done');
-      target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+      if (!target || !scope.contains(target)) return;
+      target.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() });
+      target.focus({ preventScroll: true });
     });
   };
 
@@ -1429,6 +1434,28 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         const key = current?.dataset.navKey;
         if (!key) return false;
         return registry.current.get(key)?.(command) ?? false;
+      },
+      pickOption: (index, focusedKey) => {
+        if (helpOpen || !questions) return false;
+        const prompt = focusedKey
+          ? actionableQuestions.find((p) => questionNavKey(p.id) === focusedKey)
+          : actionableQuestions[0];
+        if (!prompt) return false;
+        const card = findNavItem(rootRef.current, questionNavKey(prompt.id));
+        if (!card || card.hasAttribute('data-question-collapsed')) return false;
+        const { state } = questions;
+        if (state.submitting[prompt.id]) return false;
+        const step = Math.min(state.steps[prompt.id] ?? 0, Math.max(0, prompt.questions.length - 1));
+        const question = prompt.questions[step];
+        const option = question?.options[index];
+        if (!question || !option) return false;
+        const value = optionValue(option);
+        const wasChosen = state.drafts[prompt.id]?.[question.questionId]?.selected.includes(value);
+        questions.toggleOption(prompt.id, question.questionId, value);
+        if (!question.multiSelect && !wasChosen && step < prompt.questions.length - 1) {
+          questions.setStep(prompt.id, step + 1);
+        }
+        return true;
       },
       undo: () => undo(),
       showNew,
@@ -1706,7 +1733,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const allClearBlock = (
     <section aria-label="Nothing needs you" className="plate flex flex-col gap-1.5 px-3.5 py-3">
-      <p className="m-0 text-[0.933rem] text-foreground">
+      <p className="m-0 text-[1rem] text-foreground">
         <Clocked text={`Nothing needs you. Checked ${checkedWords(brief)} at ${checkedClock}.`} />
       </p>
       <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
@@ -1785,7 +1812,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       return null;
     }
     return (
-      <section aria-labelledby="attention-since" className="flex min-w-0 flex-col gap-2">
+      <section aria-labelledby="attention-since" className="attention-rail-column flex min-w-0 flex-col gap-2">
         <div
           className={cn(
             'flex flex-wrap items-center gap-x-3 border-b border-border',
@@ -1811,7 +1838,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               <ChevronRight
                 size={14}
                 aria-hidden="true"
-                className={cn('shrink-0 transition-transform duration-[120ms]', sinceOpen && 'rotate-90')}
+                className={cn('shrink-0 transition-transform duration-[120ms] ease-[var(--switch-ease)]', sinceOpen && 'rotate-90')}
               />
             </button>
           ) : (
@@ -1972,7 +1999,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         announce('Those rows are no longer on the board.');
         return;
       }
-      hits[0].scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      hits[0].scrollIntoView?.({ block: 'center', behavior: scrollBehavior() });
       for (const el of hits) {
         el.classList.add('attention-hit');
         window.setTimeout(() => el.classList.remove('attention-hit'), HIT_MS);
@@ -1994,7 +2021,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     <p
       data-testid="attention-since-line"
       className={cn(
-        'm-0 max-w-[75ch] text-[0.933rem] leading-relaxed text-foreground [text-wrap:pretty]',
+        'm-0 max-w-[75ch] text-[1rem] leading-relaxed text-foreground [text-wrap:pretty]',
         compact && 'mt-1.5',
       )}
     >
@@ -2144,7 +2171,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     // The filter holds only while its control shows; when one side empties, everything shows again.
     const filter: CompletedFilter = hasBoth ? completedFilter : 'all';
     return (
-      <div id="attention-completed" className="flex min-w-0 scroll-mt-4 flex-col gap-4">
+      <div id="attention-completed" tabIndex={-1} className="flex min-w-0 scroll-mt-4 flex-col gap-4 outline-none">
         {hasBoth && (
           <div className={cn('flex items-center justify-end', compact && 'px-4')}>
             <div className="seg-track" role="group" aria-label="Completed filter">
@@ -2320,7 +2347,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         </span>,
       ]);
     const fleetSentence = (working.length > 0 || free.length > 0) && (
-      <p className="attention-serif m-0 text-[1.133rem] leading-[1.4] text-foreground [text-wrap:pretty]">
+      <p className="m-0 text-[1rem] leading-[1.4] text-foreground [text-wrap:pretty]">
         {working.length > 0 && (
           <>
             {names(working)}
@@ -2346,7 +2373,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       >
         <h2
           id="attention-clear-title"
-          className="attention-serif m-0 text-[1.867rem] font-medium leading-[1.1] text-foreground [text-wrap:balance]"
+          className="m-0 text-[1.2rem] font-semibold leading-tight text-foreground [text-wrap:balance]"
         >
           {failingLive.length > 0 ? 'No questions waiting.' : 'Nothing needs you right now.'}
         </h2>
@@ -2354,7 +2381,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         <p className="m-0 text-[0.8rem] text-muted-foreground">
           <Clocked text={`Checked ${checkedWords(brief)} at ${checkedClock}.`} />
         </p>
-        <p className="attention-serif m-0 mt-2 text-[1.067rem] italic text-foreground">What should happen next?</p>
+        <p className="m-0 mt-2 text-[1rem] text-foreground">What should happen next?</p>
         <AskBox
           config={replies}
           target={askTarget}
@@ -2417,25 +2444,18 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       <div data-testid="attention-phone" className="mx-auto flex w-full max-w-[40rem] flex-1 flex-col">
         <header className="flex flex-col gap-1 px-4 pb-1 pt-3">
           <div className="flex min-w-0 items-center gap-2">
-            <p className="attention-serif m-0 min-w-0 flex-1 truncate text-[1.267rem] font-medium leading-tight text-foreground">
+            <p className="m-0 min-w-0 flex-1 truncate text-[0.867rem] font-medium leading-tight text-muted-foreground">
               {dayHeading(now)}
             </p>
             {pill}
-            <button
-              type="button"
-              onClick={onRefresh}
-              aria-busy={waiting || undefined}
-              className={cn(variantClass('text', true), 'shrink-0 text-[0.867rem]', waiting && 'opacity-60')}
-            >
-              Refresh
-            </button>
+            {refreshButton}
           </div>
           <h1
             id="attention-headline"
             data-testid="attention-headline"
             tabIndex={-1}
             aria-label={phoneText}
-            className="m-0 -mt-1.5 min-w-0 text-[0.867rem] font-normal leading-normal text-muted-foreground outline-none"
+            className="m-0 min-w-0 text-[1.2rem] font-semibold leading-tight text-foreground outline-none"
           >
             {phoneParts.length > 0 ? (
               <DotRow
@@ -2443,7 +2463,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
                   key: part.key,
                   node: (
                     <span>
-                      <span className={cn('font-mono font-medium tabular', part.tone)}>{part.n}</span>
+                      <span className={cn('font-mono tabular', part.tone)}>{part.n}</span>
                       {` ${part.word}`}
                     </span>
                   ),
@@ -2474,6 +2494,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           ) : null}
           {/* No Since line here: the cards below carry what is new, so the lead is the first thing. */}
         </header>
+        {helpOpen && (
+          <div data-owns-escape="" className="fixed inset-x-0 top-14 z-40 mx-auto max-h-[calc(100dvh-5rem)] max-w-[34rem] overflow-y-auto">
+            <ShortcutsPanel compact={compact} onClose={() => setHelpOpen(false)} />
+          </div>
+        )}
 
         <div className="flex flex-1 flex-col gap-6 pb-5 pt-3">
           <Section
@@ -2683,7 +2708,7 @@ function Section({
           )}
         </>
       ) : (
-        <div className={cn('flex flex-wrap items-center gap-x-2 border-b border-border', compact ? 'min-h-11 px-4' : 'min-h-7')}>
+        <div className={cn('flex flex-wrap items-center gap-x-2 border-b border-border', compact ? 'min-h-[2.933rem] px-4' : 'min-h-[var(--row-unit)]')}>
           <h2 id={id} tabIndex={-1} className="m-0 text-[0.867rem] font-semibold text-foreground outline-none">
             {title}
           </h2>
@@ -2758,7 +2783,7 @@ function SeenLine({
         onClick={() => setOpen((value) => !value)}
         className={cn(
           'flex cursor-pointer items-center self-start text-[0.8rem] text-muted-foreground hover:text-foreground',
-          compact ? 'min-h-11 px-4' : 'min-h-7',
+          compact ? 'min-h-[2.933rem] px-4' : 'min-h-[var(--row-unit)]',
         )}
       >
         {`Seen (${items.length})`}

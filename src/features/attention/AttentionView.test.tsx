@@ -712,13 +712,14 @@ describe('AttentionView', () => {
     const detail = within(itemOf('Rebuild the index')).getByTestId('attention-row-detail');
     expect(within(detail).getByRole('button', { name: 'Mark Rebuild the index seen' })).toBeInTheDocument();
 
-    // On phones Start here has one filled button, the decision, beside its outline alternative; the
-    // rest are text buttons. With more waiting, its details fold behind one toggle.
+    // On phones Start here has one filled button, the decision; every second action is muted
+    // underlined text (Action Tier Rule). With more waiting, its details fold behind one toggle.
     const start = screen.getByRole('region', { name: 'Start here' });
     const startButtons = within(start).getAllByRole('button');
     expect(startButtons.filter((button) => button.className.includes('bg-primary')).map((b) => b.textContent)).toEqual(['Approve']);
     expect(startButtons.map((button) => button.textContent)).toEqual(['Details', 'Approve', 'Request changes', 'Reply', 'Open review', 'Later', 'Dismiss']);
-    expect(within(start).getByRole('button', { name: 'Request changes' }).className).toContain('border-input');
+    expect(within(start).getByRole('button', { name: 'Request changes' }).className).toContain('underline');
+    expect(within(start).getByRole('button', { name: 'Request changes' }).className).not.toContain('border-input');
     for (const button of startButtons) expect(button.className).toMatch(/min-h-\[(2\.933rem|44px|46px)\]/);
     fireEvent.click(within(start).getByRole('button', { name: 'Details' }));
     expect(within(start).getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true');

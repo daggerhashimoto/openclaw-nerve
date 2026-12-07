@@ -47,6 +47,7 @@ import { useInlineReply } from '../useInlineReplies';
 import { useAttentionSummaries, type ThreadSummary } from '../useAttentionSummaries';
 import { gistShimmerWidth, summaryAwaited } from '../summaryShimmer';
 import { useItemActions, type AttentionActionsConfig } from '../useAttentionActions';
+import { scrollBehavior } from '../useBoardKeys';
 import { useStableOrder } from '../useStableOrder';
 import type { AttentionItem, OpenTarget, SourceStatus } from '../types';
 import type { Board } from '../buildBoard';
@@ -418,7 +419,7 @@ export function TodayView({
   const jump = (section: TodaySection) => {
     sections.set(section, true);
     // After the section renders open.
-    requestAnimationFrame(() => document.getElementById(`today-${section}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+    requestAnimationFrame(() => document.getElementById(`today-${section}`)?.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() }));
   };
   const applyFilter = (next: Exclude<TodayFilter, null>) => {
     const value = filter === next ? null : next;
@@ -772,7 +773,7 @@ function DaySection({
               <ChevronRight
                 size={14}
                 aria-hidden="true"
-                className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+                className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms] ease-[var(--switch-ease)]', open && 'rotate-90')}
               />
             )}
             <span id={`${id}-title`}>{title}</span>
@@ -786,7 +787,7 @@ function DaySection({
               <ChevronRight
                 size={14}
                 aria-hidden="true"
-                className={cn('ml-auto shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+                className={cn('ml-auto shrink-0 text-muted-foreground transition-transform duration-[120ms] ease-[var(--switch-ease)]', open && 'rotate-90')}
               />
             )}
           </button>
@@ -810,7 +811,7 @@ function SeenFold({ count, compact, children }: { count: number; compact: boolea
         onClick={() => setOpen((value) => !value)}
         className={cn(
           'flex cursor-pointer items-center self-start text-[0.8rem] text-muted-foreground hover:text-foreground',
-          compact ? 'min-h-11 px-4' : 'min-h-7',
+          compact ? 'min-h-[max(2.933rem,44px)] px-4' : 'min-h-[var(--row-unit)]',
         )}
       >
         {`Seen (${count})`}
@@ -890,7 +891,7 @@ interface RowCommon {
   awaitingSummary: (sessionKey: string | undefined) => boolean;
 }
 
-const ROW_BUTTON = 'flex min-w-0 flex-1 cursor-pointer items-start text-left transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
+const ROW_BUTTON = 'flex min-w-0 flex-1 cursor-pointer items-start text-left transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
 
 /** Left padding of a row's toggle, in rem: phones pad 16px, the desktop 4px; nesting adds an indent. */
 function rowInset(compact: boolean, depth = 0): number {
@@ -904,7 +905,7 @@ function titleInset(compact: boolean, { time, depth = 0 }: { time: boolean; dept
 }
 
 function rowButtonClass(compact: boolean) {
-  return cn(ROW_BUTTON, compact ? 'min-h-[60px] gap-3 py-2.5 pr-4' : 'min-h-[44px] gap-2.5 rounded-[3px] py-2 pr-1');
+  return cn(ROW_BUTTON, compact ? 'min-h-[60px] gap-3 py-1.5 pr-4 leading-snug' : 'min-h-[2.933rem] gap-2.5 rounded-[3px] py-[0.333rem] pr-1 leading-[1.35]');
 }
 
 function Chevron({ open, compact }: { open: boolean; compact: boolean }) {
@@ -914,7 +915,7 @@ function Chevron({ open, compact }: { open: boolean; compact: boolean }) {
     <ChevronRight
       size={16}
       aria-hidden="true"
-      className={cn('mt-0.5 shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+      className={cn('mt-0.5 shrink-0 text-muted-foreground transition-transform duration-[120ms] ease-[var(--switch-ease)]', open && 'rotate-90')}
     />
   );
 }
@@ -930,7 +931,7 @@ function TimeCell({ at, show }: { at: number; show: boolean }) {
 
 function PaneSlot({ children }: { children: React.ReactNode }) {
   // Lines the pane up with the first line of text.
-  return <span className="flex h-[1.3rem] shrink-0 items-center">{children}</span>;
+  return <span className="flex h-[1.15rem] shrink-0 items-center">{children}</span>;
 }
 
 /** The way to message from a row: Reply when it waits on the operator, Ask <parent> for an ended session, else Nudge. */
@@ -1091,9 +1092,9 @@ function FailingRow({
         >
           <TimeCell at={row.at} show />
           <PaneSlot><Pane state="error" label="Failed" /></PaneSlot>
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className={cn('min-w-0 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>{row.title}</span>
-            <span className={cn('min-w-0 text-destructive', compact ? 'text-[0.867rem]' : 'text-[0.8rem]')}><Clocked text={sub} /></span>
+          <span className={cn('flex min-w-0 flex-1 flex-col', compact && 'gap-0.5')}>
+            <span className={cn('min-w-0 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]', !open && (compact ? 'line-clamp-2' : 'truncate'))}>{row.title}</span>
+            <span className={cn('min-w-0 text-destructive', compact ? 'text-[0.867rem]' : 'text-[0.8rem]', !open && 'truncate')}><Clocked text={sub} /></span>
           </span>
           <Chevron open={open} compact={compact} />
         </button>
@@ -1174,12 +1175,12 @@ function DoneRowView({
         <TimeCell at={row.at} show={showTime} />
         {/* Finished work keeps a dark pane; the agent's hue is on its name. */}
         <PaneSlot><Pane state="off" label="Finished" /></PaneSlot>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className={cn('flex min-w-0 flex-1 flex-col', compact && 'gap-0.5')}>
           <span className="flex min-w-0 items-start gap-2">
-            <span className={cn('min-w-0 flex-1 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>{row.title}</span>
+            <span className={cn('min-w-0 flex-1 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]', !open && (compact ? 'line-clamp-2' : 'truncate'))}>{row.title}</span>
             {isNew && <NewTag />}
           </span>
-          <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.867rem]' : 'text-[0.8rem]')}>
+          <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.867rem]' : 'text-[0.8rem]', !open && 'truncate')}>
             {ownerName && <><OwnerName name={ownerName} hue={hue} />{' · '}</>}
             <Clocked text={doneSub(row, now)} />
           </span>
@@ -1191,7 +1192,7 @@ function DoneRowView({
           {row.kind === 'cron' && <CronFacts row={row} now={now} />}
           {/* Six lines in the rail at most; the rest opens in place. */}
           {row.detail && (
-            <ClampedText text={row.detail} chars={DONE_DETAIL_CHARS} measure className="max-w-[72ch] text-[0.867rem] leading-relaxed text-foreground" />
+            <ClampedText text={row.detail} chars={DONE_DETAIL_CHARS} measure compact={compact} className="max-w-[72ch] text-[0.867rem] leading-relaxed text-foreground" />
           )}
           <WhatHappened summary={summary} awaiting={common.awaitingSummary(row.sessionKey)} />
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -1257,7 +1258,7 @@ function CronsOk({
         style={{ paddingLeft: `${titleInset(compact, { time: true })}rem` }}
       >
         <span className="min-w-0 flex-1">{label}</span>
-        <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms]', open && 'rotate-90')} />
+        <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms] ease-[var(--switch-ease)]', open && 'rotate-90')} />
       </button>
       {open && rows.map((row, index) => {
         const rowOpen = expanded.has(`done:${row.key}`);
@@ -1274,9 +1275,9 @@ function CronsOk({
             >
               <TimeCell at={row.at} show={index === 0 || formatClock(rows[index - 1].at) !== formatClock(row.at)} />
               <PaneSlot><Pane state="off" label="Ran fine" /></PaneSlot>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className={cn('min-w-0 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]')}>{row.title}</span>
-                <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.867rem]' : 'text-[0.8rem]')}>
+              <span className={cn('flex min-w-0 flex-1 flex-col', compact && 'gap-0.5')}>
+                <span className={cn('min-w-0 text-foreground', compact ? 'text-[1rem] leading-snug' : 'text-[0.867rem]', !rowOpen && (compact ? 'line-clamp-2' : 'truncate'))}>{row.title}</span>
+                <span className={cn('min-w-0 text-muted-foreground', compact ? 'text-[0.867rem]' : 'text-[0.8rem]', !rowOpen && 'truncate')}>
                   {`${count}${row.cron?.partial ? '+' : ''} ${count === 1 && !row.cron?.partial ? 'run' : 'runs'} ok`}
                 </span>
               </span>
@@ -1420,7 +1421,7 @@ function ChatRowView({
               </span>
               {/* The first sentence of what happened, whole; the open row shows all of it. */}
               {gist && !open && (
-                <span data-testid="today-gist" className={cn('min-w-0 animate-fade-in leading-snug text-foreground', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')}>
+                <span data-testid="today-gist" className="min-w-0 animate-fade-in text-[0.867rem] leading-snug text-foreground">
                   {gist}
                 </span>
               )}
@@ -1428,7 +1429,7 @@ function ChatRowView({
                 <span className="min-w-0 font-mono text-[0.8rem] text-destructive">{row.end.error}</span>
               )}
               {!gist && !open && !row.end?.error && awaiting && (
-                <SummaryShimmer className={cn('leading-snug', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')} widths={[gistShimmerWidth(row.key)]} />
+                <SummaryShimmer className="text-[0.867rem] leading-snug" widths={[gistShimmerWidth(row.key)]} />
               )}
               {meta && (
                 <span className="min-w-0 text-[0.8rem] text-muted-foreground">
@@ -1449,7 +1450,7 @@ function ChatRowView({
           <Detail inset={inset} compact={compact}>
             {row.end?.error && <p className="m-0 whitespace-pre-wrap break-words font-mono text-[0.8rem] text-destructive">{row.end.error}</p>}
             {row.ask && (
-              <p data-testid="today-ask" className="m-0 max-w-[72ch] text-[0.933rem] leading-relaxed text-foreground">{row.ask}</p>
+              <p data-testid="today-ask" className="m-0 max-w-[72ch] text-[1rem] leading-relaxed text-foreground">{row.ask}</p>
             )}
             <WhatHappened summary={summary} awaiting={awaiting} />
             {composing ? (
@@ -1531,7 +1532,7 @@ function FinishedRuns({
         style={{ paddingLeft: `${titleInset(compact, { time: false, depth })}rem` }}
       >
         <span className="min-w-0 flex-1"><Clocked text={label} /></span>
-        <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms]', open && 'rotate-90')} />
+        <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms] ease-[var(--switch-ease)]', open && 'rotate-90')} />
       </button>
       {open && runs.map((run) => (
         <ChatRowView

@@ -361,7 +361,7 @@ REPLICATE_BASE_URL=https://api.replicate.com/v1
 | `MEMORY_DIR` | `~/.openclaw/workspace/memory` | Main agent's daily memory files (`YYYY-MM-DD.md`) |
 | `SESSIONS_DIR` | `~/.openclaw/agents/main/sessions` | Main agent's session transcript directory, read for session lookups. Token usage reads it only from a Gateway without `sessions.usage` |
 | `NERVE_VOICE_PHRASES_PATH` | `~/.nerve/voice-phrases.json` | Location of the per-language voice phrase overrides |
-| `NERVE_WATCH_WORKSPACE_RECURSIVE` | `true` | Recursive `fs.watch` for workspace `file.changed` events outside `MEMORY.md` and `memory/`. Set to `false` if Linux runs out of inotify watchers (`ENOSPC`). Memory watchers stay on. |
+| `NERVE_WATCH_WORKSPACE_RECURSIVE` | `true` | Live workspace `file.changed` events outside `MEMORY.md` and `memory/`. On Linux each folder gets its own watch, skipping excluded and dot folders, up to 4,000 folders per workspace. Set to `false` if Linux runs out of inotify watchers (`ENOSPC`). Memory watchers stay on. |
 
 ```bash
 FILE_BROWSER_ROOT=/home/user

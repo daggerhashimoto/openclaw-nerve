@@ -261,7 +261,7 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | Host metrics | `system-resources/`: `sampler.ts` (the shared sampler: starts on the first read, stops 30 s after the last, deltas, history ring), `collectors.ts` (Linux `/proc`, macOS system tools, a generic `os` fallback), `linux-parsers.ts`, `darwin-parsers.ts`, `calc.ts` |
 | Usage, voice, utilities | `gateway-usage.ts` (`sessions.usage` and `usage.status` readers, and the rule for plan versus per-token billing), `token-usage.ts` (the legacy transcript scan), `claude-cli.ts` (finds the `claude` CLI without starting it), `tts-config.ts`, `language.ts`, `voice-phrases.ts`, `cached-fetch.ts`, `mutex.ts`, `sse-backpressure.ts`, `release-source.ts` |
 
-`file-watcher.ts` watches each agent's `MEMORY.md` and `memory/` directory, and the whole workspace recursively unless `NERVE_WATCH_WORKSPACE_RECURSIVE=false`. It broadcasts agent-tagged `memory.changed` and `file.changed` SSE events.
+`file-watcher.ts` watches each agent's `MEMORY.md` and `memory/` directory, and the whole workspace recursively unless `NERVE_WATCH_WORKSPACE_RECURSIVE=false`. It broadcasts agent-tagged `memory.changed` and `file.changed` SSE events. The workspace tree is watched through `tree-watcher.ts`: natively on macOS and Windows, and on Linux one folder at a time, never entering excluded or dot folders, with at most 4,000 folders per workspace. Node's own recursive watcher on Linux held the event loop for minutes while a big tree was deleted. If a workspace's watch still holds the event loop up (a check runs 2 s late while it had changes), it is stopped for 10 minutes and that workspace falls back to manual refresh.
 
 ### Services (`server/services/`)
 

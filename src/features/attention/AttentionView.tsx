@@ -327,11 +327,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [completedFilter, setCompletedFilter] = useState<CompletedFilter>('all');
 
   const [prevActive, setPrevActive] = useState(active);
+  const [inactiveAt, setInactiveAt] = useState<number | null>(() => (active ? null : Date.now()));
   const [gate, setGate] = useState<Gate>(() => ({ armed: active, baseline: null, awaitSessions: false }));
   const [epoch, setEpoch] = useState(0);
   const [lastLook, setLastLook] = useState(() => readLastLook());
   const [lookStart, setLookStart] = useState(() => Date.now());
-  const awayAtOpen = lastLook !== null && lookStart - lastLook > AWAY_MS;
+  const [sinceDone, setSinceDone] = useState(false);
   const [runWindow] = useState(() => lastLook ?? Date.now() - FIRST_RUN_WINDOW_MS);
   const [tick, setTick] = useState(() => Date.now());
   const [link, setLink] = useState<Link>(() => ({ seen: connected ? 'connected' : 'none', lostAt: null }));
@@ -339,12 +340,33 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [sinceOpen, setSinceOpen] = useState(false);
 
   let currentGate = gate;
+  let currentLastLook = lastLook;
+  let currentLookStart = lookStart;
+  let currentTick = tick;
+  let currentSinceDone = sinceDone;
   if (active !== prevActive) {
     setPrevActive(active);
     if (active) {
+      const nowMs = Date.now();
       currentGate = { armed: true, baseline: polled, awaitSessions: false };
+      currentTick = nowMs;
+      setTick(nowMs);
+      const awaySince = inactiveAt ?? readLastLook();
+      setInactiveAt(null);
+      if (awaySince !== null && nowMs - awaySince >= AWAY_MS) {
+        const previousLook = readLastLook() ?? awaySince;
+        currentLastLook = previousLook;
+        currentLookStart = nowMs;
+        currentSinceDone = false;
+        setLastLook(previousLook);
+        setLookStart(nowMs);
+        setSinceDone(false);
+      }
+    } else {
+      setInactiveAt(Date.now());
     }
   }
+  const awayAtOpen = currentLastLook !== null && currentLookStart - currentLastLook >= AWAY_MS;
   const sessionsAnswered = !sessionsLoading || !connected;
   const answered = (source: Polled) => hasAnswered(polled[source], currentGate.baseline?.[source]);
   let currentEpoch = epoch;
@@ -359,6 +381,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   if (currentEpoch !== epoch) setEpoch(currentEpoch);
   const waiting = currentGate.armed;
   const hideNew = waiting || currentGate.awaitSessions;
+  const sourcesReady = POLLED.every((source) => polled[source].state !== 'loading') && sessionsAnswered;
 
   const newLook = useRef<() => void>(() => {});
   const hiddenAt = useRef<number | null>(null);
@@ -372,7 +395,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       }
       const away = hiddenAt.current === null ? 0 : Date.now() - hiddenAt.current;
       hiddenAt.current = null;
-      if (away > AWAY_MS) newLook.current();
+      if (away >= AWAY_MS) newLook.current();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
@@ -407,7 +430,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [connected]);
 
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
-  const dayStart = startOfWorkingDay(tick);
+  const dayStart = startOfWorkingDay(currentTick);
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
   const laterList = useLater({ active, signal: refreshSignal });
   const { seen, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
@@ -422,7 +445,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     approvals: approvals.status.state === 'off' ? approvals.status : outage ? DISCONNECTED : approvals.status,
   }), [polled, sessionsLoading, outage, approvals.status]);
 
-  const now = Math.max(tick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
+  const now = Math.max(currentTick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
 
   const agentNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -524,11 +547,26 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const nextAskRead = asksRead(askRead, summaries);
   if (nextAskRead !== askRead) setAskRead(nextAskRead);
 
+  // Sessions currently holding a structured `ask_user` prompt in QuestionsContext: those sessions
+  // speak through AttentionQuestionCard directly, so duplicate summary-inferred chat asks yield to them
+  // and buildBoard treats them as waiting rather than working.
+  const allPendingPrompts = useMemo(() => {
+    if (!questions) return [];
+    return Object.values(questions.state.prompts)
+      .filter((p) => p.status === 'pending' && (p.expiresAtMs === undefined || p.expiresAtMs > now))
+      .sort((a, b) => a.createdAtMs - b.createdAtMs);
+  }, [questions, now]);
+
+  const promptSessionKeys = useMemo(
+    () => new Set(allPendingPrompts.flatMap((p) => (p.sessionKey ? [p.sessionKey] : []))),
+    [allPendingPrompts],
+  );
+
   const board = useMemo(
     () =>
       buildBoard({
         now,
-        lastLook,
+        lastLook: currentLastLook,
         seen,
         tasks,
         proposals,
@@ -546,10 +584,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         agentNames,
         later: laterList.entries,
         answering,
+        awaitingSessions: promptSessionKeys,
       }),
     [
       now,
-      lastLook,
+      currentLastLook,
       seen,
       tasks,
       proposals,
@@ -567,26 +606,13 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       agentNames,
       laterList.entries,
       answering,
+      promptSessionKeys,
     ],
   );
   const nextAnswering = answeringAsks(answering, itemSends, board.brief.decide);
   if (nextAnswering !== answering) setAnswering(nextAnswering);
   const brief = board.brief;
   const boardSources = brief.sources;
-
-  // Sessions currently holding a structured `ask_user` prompt in QuestionsContext: those sessions
-  // speak through AttentionQuestionCard directly, so duplicate summary-inferred chat asks yield to them.
-  const allPendingPrompts = useMemo(() => {
-    if (!questions) return [];
-    return Object.values(questions.state.prompts)
-      .filter((p) => p.status === 'pending' && (p.expiresAtMs === undefined || p.expiresAtMs > now))
-      .sort((a, b) => a.createdAtMs - b.createdAtMs);
-  }, [questions, now]);
-
-  const promptSessionKeys = useMemo(
-    () => new Set(allPendingPrompts.flatMap((p) => (p.sessionKey ? [p.sessionKey] : []))),
-    [allPendingPrompts],
-  );
 
   const approvalsSettled = approvals.status.state !== 'loading' || !connected;
   const [asksSettledIn, setAsksSettledIn] = useState<number | null>(null);
@@ -913,7 +939,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     ...actionableQuestions.map((prompt) => questionAttentionItem(prompt, prompt.agentId)),
     ...actionable(decide),
   ];
-  const [sinceDone, setSinceDone] = useState(false);
 
   const commitNow = (item: AttentionItem, action: ActionId, said?: string) => {
     const spoken = said ?? receiptText(action, item.title);
@@ -1080,6 +1105,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const markSeen = useCallback(
     (items: AttentionItem[]) => {
+      setSinceDone(true);
       markSeenKeys(items.map((item) => item.key));
     },
     [markSeenKeys],
@@ -1108,8 +1134,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   useEffect(() => {
     newLook.current = () => {
+      const nowMs = Date.now();
       setLastLook(readLastLook());
-      setLookStart(Date.now());
+      setLookStart(nowMs);
+      setTick(nowMs);
       setSinceDone(false);
       onRefresh();
     };
@@ -1551,7 +1579,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           onSkip={() => skipQuestion(prompt, ownerId)}
           onOpen={onOpen}
           folded={compact && crowded}
-          jumpId={chatAsk && `${chatAsk.source}:${chatAsk.sourceId}`}
+          jumpId={[`asks:${prompt.id}`, ...(chatAsk ? [`${chatAsk.source}:${chatAsk.sourceId}`] : [])].join(' ')}
         />
       </div>
     );
@@ -1721,21 +1749,21 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     );
   };
 
-  // Counts for headline & TopBar fleet readout
-  const counted = (items: AttentionItem[]) => items.filter((item) => !pendingOf(item) && !isHidden(item));
-  const nonDuplicateBoardWaiting = counted(board.lanes.waiting).filter(
-    (item) => !yieldsToPrompt(item, promptSessionKeys),
-  );
+  // Counts for headline, Phone header, and TopBar fleet readout match the rendered Needs you queue
+  // (excluding held arrivals behind the "N new · Show" pill until shown).
   const counts = {
-    failing: counted(board.lanes.failing).length,
-    waiting: actionableQuestions.length + nonDuplicateBoardWaiting.length,
+    failing: failingLive.length,
+    waiting: actionableQuestions.length + decideLive.length,
     working: slotsBoard.slotCount,
   };
   const workingWord = counts.working === 1 ? 'working slot' : 'working slots';
+  const headlineAllClear =
+    boardAllClear ||
+    (sourcesAllLive(boardSources) && counts.failing === 0 && counts.waiting === 0 && counts.working === 0);
   const { parts, text: headlineText, lead: headlineLead } = headlineFor(
     // A dismissed item is not coming back by itself, so the headline does not count it as later.
     { ...counts, later: allParkedItems.filter((parked) => !isDismissal(parked.entry)).length, workingWord },
-    boardAllClear,
+    headlineAllClear,
     Object.values(boardSources).some((status) => status?.state === 'loading'),
   );
 
@@ -1791,19 +1819,43 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     />
   );
 
-  // Composed Since-you-looked line when returning from >= 30m away. A chat ask that yields to a
-  // prompt is named only while a question card of that session is on the board to jump to, so not
-  // while its prompts are parked in Later or on their way out.
+  // Composed Since-you-looked line when returning from >= 30m away. Excludes arrivals still held
+  // behind the "N new · Show" pill so every clause jumps to a visible row, and includes active
+  // ask_user prompts that arrived while away (without duplicating sessions already covered by a
+  // newly yielded chat ask).
+  const visibleSinceWaiting = board.lanes.waiting.filter(
+    (item) =>
+      !held.has(item.key) &&
+      !isHidden(item) &&
+      (!yieldsToPrompt(item, promptSessionKeys) || replyTo.has(item.detail.sessionKey ?? '')),
+  );
+  const coveredPromptSessions = new Set(
+    visibleSinceWaiting
+      .filter(
+        (item) =>
+          yieldsToPrompt(item, promptSessionKeys) &&
+          currentLastLook !== null &&
+          item.updatedAt > currentLastLook &&
+          item.updatedAt <= now + 60_000,
+      )
+      .map((item) => item.detail.sessionKey)
+      .filter((key): key is string => Boolean(key)),
+  );
+  const sinceQuestions = actionableQuestions
+    .filter((prompt) => !prompt.sessionKey || !coveredPromptSessions.has(prompt.sessionKey))
+    .map((prompt) => {
+      const ownerId =
+        prompt.agentId ?? (prompt.sessionKey ? getSessionAgentId(prompt.sessionKey) ?? undefined : undefined);
+      return questionAttentionItem(prompt, ownerId);
+    });
   const sinceLine =
-    !hideNew && !sinceDone
+    (!hideNew || sourcesReady) && !currentSinceDone
       ? composeSinceLine({
-          lastLook,
+          lastLook: currentLastLook,
           now,
-          lookStart,
-          waiting: board.lanes.waiting.filter(
-            (item) => !yieldsToPrompt(item, promptSessionKeys) || replyTo.has(item.detail.sessionKey ?? ''),
-          ),
-          failing: board.lanes.failing,
+          lookStart: currentLookStart,
+          waiting: [...sinceQuestions, ...visibleSinceWaiting],
+          failing: board.lanes.failing.filter((item) => !held.has(item.key) && !isHidden(item)),
           done: brief.finished,
           tasks,
           nameOf: agentName,
@@ -1986,7 +2038,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   );
 
   const handledList = handled.length > 0 && <HandledList receipts={handled} compact={compact} />;
-  const awayHold = awayAtOpen && !sinceDone && (hideNew || !approvalsSettled || !asksSettled);
+  const awayHold = awayAtOpen && !currentSinceDone && (hideNew || !approvalsSettled || !asksSettled);
 
   const renderCompletedTrail = (today: TodayParts) => {
     const hasBoth = (today.doneCount ?? 0) > 0 && (today.earlierCount ?? 0) > 0;

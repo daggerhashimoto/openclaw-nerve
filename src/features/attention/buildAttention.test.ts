@@ -633,6 +633,24 @@ describe('buildAttention', () => {
     expect(buildAttention(input({ crons: [job], now: NOW + HOUR })).blocked.map((i) => i.key)).toEqual(['crons:c1:cron-failed:unknown']);
   });
 
+  it('does not count a failed task run as both session-failed and task-running (F13)', () => {
+    const key = 'agent:forge:subagent:build-42';
+    const t = task({
+      id: 't-fail-slot',
+      title: 'Run release verification',
+      status: 'in-progress',
+      assignee: 'agent:forge',
+      run: run({ sessionKey: key, startedAt: NOW - 20 * 60_000, status: 'running' }),
+    });
+    const brief = buildAttention(input({
+      tasks: [t],
+      sessions: [session({ key, status: 'failed', endedAt: NOW - 2 * 60_000, updatedAt: NOW - 2 * 60_000 })],
+      agentStatus: { [key]: { status: 'ERROR', since: NOW - 2 * 60_000 } },
+    }));
+    expect(brief.blocked.some((i) => i.kind === 'session-failed')).toBe(true);
+    expect(brief.progress.filter((i) => i.kind === 'task-running' && i.sourceId === 't-fail-slot')).toHaveLength(0);
+  });
+
   it('uses lastLook for since and falls back to the last 24 hours', () => {
     expect(buildAttention(input({ lastLook: NOW - HOUR })).since).toBe(NOW - HOUR);
     expect(buildAttention(input({ lastLook: null })).since).toBe(NOW - DAY);

@@ -354,7 +354,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       const awaySince = inactiveAt ?? readLastLook();
       setInactiveAt(null);
       if (awaySince !== null && nowMs - awaySince >= AWAY_MS) {
-        const previousLook = readLastLook() ?? awaySince;
+        const previousLook = awaySince;
         currentLastLook = previousLook;
         currentLookStart = nowMs;
         currentSinceDone = false;

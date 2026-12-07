@@ -1001,6 +1001,8 @@ export default function App({ onLogout }: AppProps) {
           setActiveTab('chat');
           setViewMode('chat');
           setCameFromAttention(true);
+          // The chips are the only on-screen way back now, so a hidden top bar must show again
+          setIsMobileTopBarHidden(false);
         });
         return;
       case 'source':
@@ -1013,6 +1015,7 @@ export default function App({ onLogout }: AppProps) {
         break;
     }
     setCameFromAttention(true);
+    setIsMobileTopBarHidden(false);
   }, [kanbanVisible, openCronsTab, openTaskInBoard, setActiveTab, setViewMode, switchSession]);
 
   // Apply an entry link once its target exists. A session link waits for the first

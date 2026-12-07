@@ -167,7 +167,10 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
   // Intermediate assistant messages: narration between tool calls, not the final answer
   const isIntermediate = msg.intermediate && isAssistant;
 
+  // Keys on the toggle itself only: a control inside it (Show more, Retry, a link) keeps its own
+  // Enter and Space
   const toggleOnKey = (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggleCollapse(index); }
   };
 

@@ -378,6 +378,41 @@ describe('useWebSocket', () => {
         expect(result.current.connectError).toBe('');
       });
 
+      it('says why an explicit reconnect is refused after a session that was accepted', async () => {
+        const wsInstances = trackSockets();
+        const { result } = renderHook(() => useWebSocket());
+
+        act(() => {
+          result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        act(() => {
+          simulateAuthHandshake(wsInstances[0]);
+        });
+        // The connect form's Reconnect: a clean disconnect, then a new address.
+        act(() => {
+          result.current.disconnect();
+        });
+        act(() => {
+          result.current.connect('ws://localhost:8080', 'test-token').catch(() => {});
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        act(() => {
+          const ws = wsInstances[wsInstances.length - 1];
+          ws.readyState = MockWebSocket.CLOSED;
+          ws.onerror?.(new Event('error'));
+          ws.onclose?.(new CloseEvent('close', { code: 1006 }));
+        });
+
+        // The socket error, not the generic "Gateway unreachable" close fallback.
+        expect(result.current.connectError).toBe(socketErrorText(window.location));
+        expect(result.current.connectError).not.toContain('Gateway unreachable');
+      });
+
       it('stays quiet when a reconnect after a lost connection fails', async () => {
         const wsInstances = trackSockets();
         const { result } = renderHook(() => useWebSocket());

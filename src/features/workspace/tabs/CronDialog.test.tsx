@@ -156,6 +156,112 @@ describe('CronDialog', () => {
     expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ kind: 'agentTurn', model: MODEL_WITH_PROFILE });
   });
 
+  it('keeps the account pin when another model from the same provider is picked', async () => {
+    const claudeCode = { id: 'claude-cli', label: 'Claude Code' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/gateway/models') {
+        return {
+          ok: true,
+          json: async () => ({
+            models: [
+              { id: 'anthropic/claude-sonnet-5-5', label: 'Sonnet 5.5', provider: 'anthropic', runtime: claudeCode },
+              { id: 'anthropic/claude-opus-5-5', label: 'Opus 5.5', provider: 'anthropic', runtime: claudeCode },
+            ],
+          }),
+        };
+      }
+      if (url === '/api/channels') return { ok: true, json: async () => ({ channels: [] }) };
+      return { ok: false, json: async () => null };
+    }));
+    const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob() });
+
+    await screen.findByRole('option', { name: 'Claude Code - Opus 5.5' });
+    const select = screen.getByLabelText('Model');
+    // The saved pin is not a second option beside the catalog's bare model.
+    expect(Array.from(select.querySelectorAll('option')).map((option) => option.value)).toEqual([
+      '',
+      'anthropic/claude-sonnet-5-5',
+      'anthropic/claude-opus-5-5',
+    ]);
+
+    await userEvent.selectOptions(select, 'anthropic/claude-opus-5-5');
+    await save(/save changes/i);
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({
+      kind: 'agentTurn',
+      model: 'anthropic/claude-opus-5-5@anthropic:default',
+    });
+  });
+
+  it('refuses to move a pinned job to another provider and explains the escape hatch', async () => {
+    const claudeCode = { id: 'claude-cli', label: 'Claude Code' };
+    const codex = { id: 'codex', label: 'Codex' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/gateway/models') {
+        return {
+          ok: true,
+          json: async () => ({
+            models: [
+              { id: 'anthropic/claude-sonnet-5-5', label: 'Sonnet 5.5', provider: 'anthropic', runtime: claudeCode },
+              { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', provider: 'openai', runtime: codex },
+            ],
+          }),
+        };
+      }
+      if (url === '/api/channels') return { ok: true, json: async () => ({ channels: [] }) };
+      return { ok: false, json: async () => null };
+    }));
+    const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob() });
+
+    await screen.findByRole('option', { name: 'Codex - GPT-6 Luna' });
+    await userEvent.selectOptions(screen.getByLabelText('Model'), 'openai/gpt-6-luna');
+    await save(/save changes/i);
+
+    expect(await screen.findByText(/pinned to the account "anthropic:default"/)).toBeInTheDocument();
+    expect(screen.getByText(/serves only anthropic models/)).toBeInTheDocument();
+    expect(screen.getByText(/openai\/gpt-6-luna is from openai/)).toBeInTheDocument();
+    expect(screen.getByText(/openclaw automations edit job-1 --model openai\/gpt-6-luna@<profileId>/)).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('round-trips the pin of a saved model that the catalog does not list', async () => {
+    const { onSubmit } = renderDialog({
+      mode: 'edit',
+      initialData: makeJob({ model: 'anthropic/claude-opus-5-5@anthropic:default' }),
+    });
+
+    expect(await screen.findByRole('option', { name: 'Anthropic - claude-opus-5-5' })).toBeInTheDocument();
+    const select = screen.getByLabelText('Model');
+    expect(select).toHaveValue('anthropic/claude-opus-5-5');
+    // The missing saved model is added once, even though its bare ref is not a catalog row.
+    expect(Array.from(select.querySelectorAll('option')).map((option) => option.value)).toEqual([
+      '',
+      'anthropic/claude-sonnet-5-5',
+      'anthropic/claude-opus-5-5',
+    ]);
+
+    await save(/save changes/i);
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({
+      kind: 'agentTurn',
+      model: 'anthropic/claude-opus-5-5@anthropic:default',
+    });
+  });
+
+  it('clears the pin when the operator picks the default model', async () => {
+    const { onSubmit } = renderDialog({ mode: 'edit', initialData: makeJob() });
+    await screen.findByRole('option', { name: 'Claude Code - Sonnet 5.5' });
+
+    await userEvent.selectOptions(screen.getByLabelText('Model'), '');
+    await save(/save changes/i);
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ kind: 'agentTurn' });
+    expect(onSubmit.mock.calls[0]![0].payload).not.toHaveProperty('model');
+  });
+
   it('reads every model as <Harness> - <Model>, and saves the exact provider/model id of the one picked', async () => {
     const claudeCode = { id: 'claude-cli', label: 'Claude Code' };
     const openCodeGo = { id: 'openclaw', label: 'OpenCode Go' };

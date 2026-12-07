@@ -1,6 +1,57 @@
-import { act, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SUMMARIES_URL, SUMMARY_REASK_MS, useAttentionSummaries } from './useAttentionSummaries';
+import type { GatewayEvent, Session } from '@/types';
+import type { KanbanTask } from '@/features/kanban/types';
+import { AttentionView } from './AttentionView';
+import { publishBoardFleet } from './boardFleet';
+import { SUMMARIES_URL, SUMMARY_CLIENT_BATCH_SIZE, SUMMARY_REASK_MS, useAttentionSummaries } from './useAttentionSummaries';
+
+const gatewaySubscribers = new Set<(event: GatewayEvent) => void>();
+const rpcMock = vi.fn(async (method: string) => {
+  if (method === 'exec.approval.list') return { approvals: [] };
+  if (method === 'question.list') return { questions: [] };
+  return {};
+});
+
+let gatewayState: {
+  connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+  rpc: typeof rpcMock;
+  subscribe: (fn: (event: GatewayEvent) => void) => () => void;
+} = {
+  connectionState: 'connected',
+  rpc: rpcMock,
+  subscribe: (fn) => {
+    gatewaySubscribers.add(fn);
+    return () => { gatewaySubscribers.delete(fn); };
+  },
+};
+
+let sessionState: {
+  sessions: Session[];
+  sessionsLoading: boolean;
+  agentStatus: Record<string, unknown>;
+  busyState: Record<string, boolean>;
+  streamedTokens: Record<string, number>;
+} = {
+  sessions: [],
+  sessionsLoading: false,
+  agentStatus: {},
+  busyState: {},
+  streamedTokens: {},
+};
+
+vi.mock('@/contexts/GatewayContext', () => ({
+  useGateway: () => gatewayState,
+}));
+
+vi.mock('@/contexts/SessionContext', () => ({
+  useSessionContext: () => sessionState,
+}));
+
+vi.mock('@/features/questions/QuestionsContext', () => ({
+  useQuestionsContext: () => null,
+}));
 
 const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 
@@ -235,9 +286,9 @@ describe('useAttentionSummaries', () => {
     expect(result.current).toEqual({ a: { status: 'error' }, b: { status: 'error' }, c: { status: 'ready', text: 'C.' } });
   });
 
-  it('a failed refresh keeps the text but drops the judgment, so an earlier all-clear cannot stand', async () => {
+  it('a failed refresh drops an earlier all-clear judgment so a newer agent question cannot be hidden', async () => {
     fetchMock.mockResolvedValueOnce(respond(200, { summaries: {
-      a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, updatedAt: 9 },
+      a: { status: 'ready', text: 'A.', lastSpeaker: 'operator', lastAt: 5, judged: true, updatedAt: 9 },
     } }));
     const { result, rerender } = renderHook(({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal }), { initialProps: { signal: '1' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -248,7 +299,7 @@ describe('useAttentionSummaries', () => {
     expect(result.current).toEqual({ a: { status: 'error', text: 'A.', updatedAt: 9 } });
   });
 
-  it('a refresh that leaves a key out, or sends it malformed, drops its earlier judgment too', async () => {
+  it('a refresh that leaves a key out or sends it malformed preserves confirmed asks while dropping earlier all-clear judgments', async () => {
     fetchMock.mockResolvedValueOnce(respond(200, { summaries: {
       a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Ship it?', updatedAt: 9 },
       b: { status: 'ready', text: 'B.', lastSpeaker: 'operator', judged: true, updatedAt: 7 },
@@ -257,12 +308,12 @@ describe('useAttentionSummaries', () => {
     const { result, rerender } = renderHook(({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a', 'b', 'c'], signal }), { initialProps: { signal: '1' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current.a).toMatchObject({ status: 'ready', judged: true });
-    // a is left out, b comes malformed, c is answered afresh
+    // a is left out (confirmed ask preserved), b comes malformed (all-clear dropped), c is answered afresh
     fetchMock.mockResolvedValueOnce(respond(200, { summaries: { b: { status: 'weird' }, c: { status: 'ready', text: 'C again.', judged: true } } }));
     rerender({ signal: '2' });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(result.current).toEqual({
-      a: { status: 'error', text: 'A.', updatedAt: 9 },
+      a: { status: 'error', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Ship it?', updatedAt: 9 },
       b: { status: 'error', text: 'B.', updatedAt: 7 },
       c: { status: 'ready', text: 'C again.', judged: true },
     });
@@ -279,5 +330,537 @@ describe('useAttentionSummaries', () => {
       a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Should I merge it?' },
       b: { status: 'ready', text: 'B.' },
     });
+  });
+});
+
+describe('desk hardening regressions — hook', () => {
+  it('[D-20/H1] preserves ask, judged, lastSpeaker and lastAt alongside status error on HTTP 500 or unexpected {}', async () => {
+    fetchMock.mockResolvedValueOnce(respond(200, {
+      summaries: {
+        a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Ship it?', updatedAt: 9 },
+      },
+    }));
+    const { result, rerender } = renderHook(
+      ({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal }),
+      { initialProps: { signal: '1' } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toMatchObject({ status: 'ready', judged: true, ask: 'Ship it?' });
+
+    fetchMock.mockResolvedValueOnce(respond(500, { error: 'boom' }));
+    rerender({ signal: '2' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toEqual({
+      status: 'error',
+      text: 'A.',
+      updatedAt: 9,
+      lastSpeaker: 'agent',
+      lastAt: 5,
+      judged: true,
+      ask: 'Ship it?',
+    });
+
+    fetchMock.mockResolvedValueOnce(respond(200, {}));
+    rerender({ signal: '3' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toEqual({
+      status: 'error',
+      text: 'A.',
+      updatedAt: 9,
+      lastSpeaker: 'agent',
+      lastAt: 5,
+      judged: true,
+      ask: 'Ship it?',
+    });
+  });
+
+  it('[D-20/timeout] aborts a hung /api/attention/summaries request and marks keys error while preserving prior fields', async () => {
+    fetchMock.mockResolvedValueOnce(respond(200, {
+      summaries: {
+        a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 5, judged: true, ask: 'Ship it?', updatedAt: 9 },
+      },
+    }));
+    const { result, rerender } = renderHook(
+      ({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal }),
+      { initialProps: { signal: '1' } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    let hungSignal: AbortSignal | undefined;
+    fetchMock.mockImplementationOnce((_url, init) => {
+      hungSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      });
+    });
+
+    rerender({ signal: '2' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(hungSignal).toBeDefined();
+    expect(hungSignal!.aborted).toBe(false);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(35_000); });
+    expect(hungSignal!.aborted).toBe(true);
+    expect(result.current.a).toEqual({
+      status: 'error',
+      text: 'A.',
+      updatedAt: 9,
+      lastSpeaker: 'agent',
+      lastAt: 5,
+      judged: true,
+      ask: 'Ship it?',
+    });
+  });
+
+  it('[D-21/PERF-05] skips already-settled keys when keySignals narrows the update and preserves ref on unchanged poll', async () => {
+    fetchMock
+      .mockResolvedValueOnce(respond(200, {
+        summaries: {
+          a: { status: 'ready', text: 'A.', lastSpeaker: 'agent', lastAt: 1, judged: true },
+          b: { status: 'pending', text: 'Old B.', lastSpeaker: 'agent', lastAt: 2 },
+        },
+      }))
+      .mockResolvedValueOnce(respond(200, {
+        summaries: {
+          b: { status: 'pending', text: 'Old B.', lastSpeaker: 'agent', lastAt: 2 },
+        },
+      }))
+      .mockResolvedValueOnce(respond(200, {
+        summaries: {
+          b: { status: 'ready', text: 'B.', lastSpeaker: 'agent', lastAt: 2, judged: true },
+        },
+      }))
+      .mockResolvedValueOnce(respond(200, {
+        summaries: {
+          c: { status: 'ready', text: 'C.', lastSpeaker: 'operator', lastAt: 3, judged: true },
+        },
+      }));
+
+    const opts = (sessionKeys: string[], keySignals: Record<string, string>) => ({
+      active: true,
+      sessionKeys,
+      signal: '0|0|' + Object.entries(keySignals).map(([k, v]) => `${k}:${v}`).join('|'),
+      forceSignal: '0|0',
+      keySignals,
+    });
+
+    const { result, rerender } = renderHook(
+      ({ sessionKeys, keySignals }) => useAttentionSummaries(opts(sessionKeys, keySignals)),
+      { initialProps: { sessionKeys: ['a', 'b'], keySignals: { a: '10', b: '20' } } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(bodies()[0]).toEqual({ sessionKeys: ['a', 'b'] });
+    const afterFirst = result.current;
+
+    // Poll 1: b is still pending with identical fields -> only b is polled, and state ref stays identical
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(bodies()[1]).toEqual({ sessionKeys: ['b'] });
+    expect(result.current).toBe(afterFirst);
+
+    // Poll 2: b settles
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(result.current.b).toMatchObject({ status: 'ready', text: 'B.', judged: true });
+
+    // Adding a new key c must ONLY fetch c (not re-fetch settled a and b)
+    rerender({ sessionKeys: ['a', 'b', 'c'], keySignals: { a: '10', b: '20', c: '30' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(bodies().at(-1)).toEqual({ sessionKeys: ['c'] });
+  });
+
+  it('[CR#6] chunks large key lists to SUMMARY_CLIENT_BATCH_SIZE (8) with independent timeouts and partial progress', async () => {
+    const keys = Array.from({ length: 18 }, (_, i) => `k${i}`);
+    expect(SUMMARY_CLIENT_BATCH_SIZE).toBe(8);
+
+    let callNum = 0;
+    fetchMock.mockImplementation((_url, init) => {
+      callNum += 1;
+      const batch = (JSON.parse(String(init?.body ?? '{}')) as { sessionKeys: string[] }).sessionKeys;
+      if (callNum === 2) {
+        // Chunk 2 hangs and times out independently; chunks 1 and 3 must still deliver fresh summaries
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        });
+      }
+      const out = Object.fromEntries(
+        batch.map((k) => [k, { status: 'ready', text: `Summary ${k}`, lastSpeaker: 'operator', lastAt: 10, judged: true }]),
+      );
+      return Promise.resolve(respond(200, { summaries: out }));
+    });
+
+    const { result } = renderHook(() => useAttentionSummaries({ active: true, sessionKeys: keys, signal: '1' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // Chunk 1 already merged partial progress while chunk 2 is still in flight
+    expect(result.current.k0).toMatchObject({ status: 'ready', text: 'Summary k0' });
+    expect(result.current.k7).toMatchObject({ status: 'ready', text: 'Summary k7' });
+
+    // Advance past chunk 2's 15s timeout so chunk 2 fails and chunk 3 completes
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(bodies().map((b) => b.sessionKeys.length)).toEqual([8, 8, 2]);
+    expect(result.current.k0.status).toBe('ready');
+    expect(result.current.k8.status).toBe('error');
+    expect(result.current.k15.status).toBe('error');
+    expect(result.current.k16).toMatchObject({ status: 'ready', text: 'Summary k16' });
+    expect(result.current.k17).toMatchObject({ status: 'ready', text: 'Summary k17' });
+  });
+
+  it('[CR#8] preserves confirmed ask and judged across pending and server error responses until a new judgment arrives', async () => {
+    fetchMock
+      .mockResolvedValueOnce(respond(200, {
+        summaries: {
+          a: { status: 'ready', text: 'Drafted hotfix.', lastSpeaker: 'agent', lastAt: 100, judged: true, ask: 'Ship it?', updatedAt: 100 },
+        },
+      }))
+      // Refresh returns pending without judged/ask, then next poll fails with HTTP 500
+      .mockResolvedValueOnce(respond(200, {
+        summaries: {
+          a: { status: 'pending', text: 'Drafted hotfix.', lastSpeaker: 'agent', lastAt: 200 },
+        },
+      }))
+      .mockResolvedValueOnce(respond(500, { error: 'boom' }))
+      // Server-side error response without judged/ask still retains confirmed ask
+      .mockResolvedValueOnce(respond(200, {
+        summaries: {
+          a: { status: 'error', text: 'Drafted hotfix.', lastSpeaker: 'agent', lastAt: 250 },
+        },
+      }))
+      // New successful judgment replaces the old ask
+      .mockResolvedValueOnce(respond(200, {
+        summaries: {
+          a: { status: 'ready', text: 'Merged hotfix.', lastSpeaker: 'agent', lastAt: 300, judged: true },
+        },
+      }));
+
+    const { result, rerender } = renderHook(
+      ({ signal }) => useAttentionSummaries({ active: true, sessionKeys: ['a'], signal }),
+      { initialProps: { signal: '1' } },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toMatchObject({ status: 'ready', judged: true, ask: 'Ship it?' });
+
+    rerender({ signal: '2' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toMatchObject({ status: 'pending', judged: true, ask: 'Ship it?' });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(result.current.a).toMatchObject({ status: 'error', judged: true, ask: 'Ship it?' });
+
+    rerender({ signal: '3' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toMatchObject({ status: 'error', judged: true, ask: 'Ship it?' });
+
+    rerender({ signal: '4' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.a).toEqual({ status: 'ready', text: 'Merged hotfix.', lastSpeaker: 'agent', lastAt: 300, judged: true });
+  });
+});
+
+describe('desk hardening regressions — AttentionView integration', () => {
+  const BASE_NOW = new Date(2026, 11, 7, 15, 0, 5).getTime(); // :05 of the minute
+  const MINUTE = 60_000;
+  const HOUR = 3_600_000;
+
+  let summaryCalls: Array<{ keys: string[]; signal?: AbortSignal }>;
+  let summariesFault: 'ok' | '500' | 'hang';
+  let summaryPayloads: Record<string, unknown>;
+
+  async function flushMs(ms = 50) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  function setupViewFetch(tasks: KanbanTask[] = []) {
+    summaryCalls = [];
+    summariesFault = 'ok';
+    summaryPayloads = {
+      'agent:linus:main': {
+        status: 'ready',
+        text: 'Linus finished telemetry and asked about deploying.',
+        updatedAt: BASE_NOW - 5 * MINUTE,
+        lastSpeaker: 'agent',
+        lastAt: BASE_NOW - 6 * MINUTE,
+        judged: true,
+        ask: 'Should I deploy the checkout fix now?',
+      },
+    };
+    fetchMock.mockImplementation((url: string, init?: RequestInit): Promise<Response> => {
+      if (url.startsWith('/api/kanban/tasks')) {
+        return Promise.resolve(respond(200, { items: tasks, total: tasks.length, limit: 200, offset: 0, hasMore: false }));
+      }
+      if (url.startsWith('/api/kanban/proposals')) return Promise.resolve(respond(200, { proposals: [] }));
+      if (url === '/api/crons') return Promise.resolve(respond(200, { ok: true, result: { jobs: [] } }));
+      if (url.startsWith('/api/attention/later')) return Promise.resolve(respond(200, { later: [] }));
+      if (url.startsWith('/api/attention/seen')) return Promise.resolve(respond(200, { seen: [] }));
+      if (url.startsWith('/api/attention/day-summary')) {
+        return Promise.resolve(respond(200, { summary: { status: 'ready', text: 'Quiet.', updatedAt: BASE_NOW } }));
+      }
+      if (url.startsWith('/api/attention/summaries')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { sessionKeys?: string[] };
+        summaryCalls.push({ keys: body.sessionKeys ?? [], signal: init?.signal ?? undefined });
+        if (summariesFault === '500') return Promise.resolve(respond(500, { error: 'Simulated 500' }));
+        if (summariesFault === 'hang') {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            });
+          });
+        }
+        const out: Record<string, unknown> = {};
+        for (const k of body.sessionKeys ?? []) out[k] = summaryPayloads[k] ?? { status: 'empty' };
+        return Promise.resolve(respond(200, { summaries: out }));
+      }
+      return Promise.resolve(respond(200, {}));
+    });
+  }
+
+  beforeEach(() => {
+    vi.setSystemTime(BASE_NOW);
+    localStorage.clear();
+    localStorage.setItem('nerve:attention:lastLook', String(BASE_NOW - 5 * MINUTE));
+    gatewaySubscribers.clear();
+    rpcMock.mockClear();
+    gatewayState = {
+      connectionState: 'connected',
+      rpc: rpcMock,
+      subscribe: (fn) => {
+        gatewaySubscribers.add(fn);
+        return () => { gatewaySubscribers.delete(fn); };
+      },
+    };
+    sessionState = {
+      sessions: [
+        {
+          sessionKey: 'agent:linus:main',
+          key: 'agent:linus:main',
+          identityName: 'Linus',
+          state: 'idle',
+          updatedAt: BASE_NOW - 6 * MINUTE,
+          lastActivityAt: BASE_NOW - 6 * MINUTE,
+        },
+      ],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: {},
+      streamedTokens: {},
+    };
+  });
+
+  afterEach(() => {
+    cleanup();
+    publishBoardFleet(null);
+  });
+
+  it('[D-17/F6a] re-fetches chat summaries when session.updatedAt advances within the same 60-second bucket', async () => {
+    const bucketBase = Math.floor(BASE_NOW / MINUTE) * MINUTE + 5_000;
+    sessionState = {
+      ...sessionState,
+      sessions: [{ key: 'agent:kim:main', identityName: 'Kim', updatedAt: bucketBase } as Session],
+    };
+    setupViewFetch();
+    summaryPayloads['agent:kim:main'] = { status: 'ready', text: 'Turn 1.', lastSpeaker: 'operator', lastAt: bucketBase, judged: true };
+
+    const { rerender } = render(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+    const beforeCount = summaryCalls.length;
+
+    // 20 seconds later in the SAME 60s bucket
+    sessionState = {
+      ...sessionState,
+      sessions: [{ key: 'agent:kim:main', identityName: 'Kim', updatedAt: bucketBase + 20_000 } as Session],
+    };
+    rerender(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+
+    expect(summaryCalls.length).toBeGreaterThan(beforeCount);
+    expect(summaryCalls.at(-1)?.keys).toContain('agent:kim:main');
+  });
+
+  it('[D-17/F6b] re-fetches chat summaries when ISO lastActivity or endedAt advances', async () => {
+    const t1 = BASE_NOW - 5 * MINUTE;
+    const t2 = BASE_NOW - MINUTE;
+    sessionState = {
+      ...sessionState,
+      sessions: [
+        {
+          key: 'agent:kim:main',
+          identityName: 'Kim',
+          lastActivity: new Date(t1).toISOString(),
+        } as unknown as Session,
+      ],
+    };
+    setupViewFetch();
+    summaryPayloads['agent:kim:main'] = { status: 'ready', text: 'Turn 1.', lastSpeaker: 'operator', lastAt: t1, judged: true };
+
+    const { rerender } = render(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+    const beforeCount = summaryCalls.length;
+
+    sessionState = {
+      ...sessionState,
+      sessions: [
+        {
+          key: 'agent:kim:main',
+          identityName: 'Kim',
+          lastActivity: new Date(t2).toISOString(),
+          endedAt: t2,
+        } as unknown as Session,
+      ],
+    };
+    rerender(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+
+    expect(summaryCalls.length).toBeGreaterThan(beforeCount);
+    expect(summaryCalls.at(-1)?.keys).toContain('agent:kim:main');
+  });
+
+  it('[D-20/H1-F5] HTTP 500 on /api/attention/summaries preserves live chat-ask row AND shows quiet source line', async () => {
+    setupViewFetch();
+    const { rerender } = render(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+    expect(screen.getByText('Should I deploy the checkout fix now?')).toBeInTheDocument();
+
+    await flushMs(90_000);
+    summariesFault = '500';
+    const nowAt = Date.now();
+    sessionState = {
+      ...sessionState,
+      sessions: [{ ...sessionState.sessions[0], updatedAt: nowAt, lastActivityAt: nowAt }],
+    };
+    rerender(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/chats/i);
+    expect(screen.getByText('Should I deploy the checkout fix now?')).toBeInTheDocument();
+  });
+
+  it('[D-20/F4b] indefinite hang on /api/attention/summaries times out, aborts, and surfaces quiet source line', async () => {
+    setupViewFetch();
+    summariesFault = 'hang';
+    render(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+
+    const hungSignal = summaryCalls.at(-1)?.signal;
+    expect(hungSignal).toBeDefined();
+
+    await flushMs(35_000);
+    expect(hungSignal!.aborted).toBe(true);
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/chats/i);
+  });
+
+  it('[D-21/PERF-05-load] fires at most 1 /api/attention/summaries request during initial load settle', async () => {
+    setupViewFetch();
+    render(createElement(AttentionView, { active: true, compact: true, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(100);
+
+    expect(summaryCalls.length).toBeLessThanOrEqual(1);
+  });
+
+  it('[D-21/PERF-05-reply] does not re-fetch /api/attention/summaries for already-ready sessions when opening Reply', async () => {
+    const reviewTask: KanbanTask = {
+      id: 't-review',
+      title: 'Review PR #410',
+      status: 'review',
+      priority: 'high',
+      assignee: 'agent:forge',
+      createdBy: 'operator',
+      createdAt: BASE_NOW - 2 * HOUR,
+      updatedAt: BASE_NOW - 10 * MINUTE,
+      version: 2,
+      labels: [],
+      columnOrder: 0,
+      feedback: [],
+      result: 'Opened PR #410.',
+      resultAt: BASE_NOW - 10 * MINUTE,
+    };
+    setupViewFetch([reviewTask]);
+    render(createElement(AttentionView, { active: true, compact: true, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(100);
+
+    const beforeReply = summaryCalls.length;
+    const replyBtn = screen.getAllByRole('button', { name: 'Reply' })[0];
+    await act(async () => {
+      fireEvent.focusIn(replyBtn);
+      fireEvent.click(replyBtn);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(summaryCalls.length).toBe(beforeReply);
+  });
+
+  it('[D-31/H5-F9b] resyncs failed summaries immediately on gateway WS reconnect instead of waiting 5 minutes', async () => {
+    setupViewFetch();
+    const { rerender } = render(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(50);
+    expect(screen.getByText('Should I deploy the checkout fix now?')).toBeInTheDocument();
+
+    await flushMs(90_000);
+    gatewayState = { ...gatewayState, connectionState: 'reconnecting' };
+    summariesFault = '500';
+    const nowAt = Date.now();
+    sessionState = {
+      ...sessionState,
+      sessions: [{ ...sessionState.sessions[0], updatedAt: nowAt, lastActivityAt: nowAt }],
+    };
+    rerender(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(100);
+
+    summariesFault = 'ok';
+    const callsBeforeReconnect = summaryCalls.length;
+    gatewayState = { ...gatewayState, connectionState: 'connected' };
+    rerender(createElement(AttentionView, { active: true, compact: false, kanbanEnabled: true, onOpen: vi.fn() }));
+    await flushMs(500);
+
+    expect(summaryCalls.length).toBeGreaterThan(callsBeforeReconnect);
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+  });
+
+  it('[CR#9] failed refresh after newer activity on a previously operator-settled chat blocks all-clear on desktop and phone', async () => {
+    for (const compact of [false, true]) {
+      cleanup();
+      setupViewFetch();
+      summaryPayloads['agent:linus:main'] = {
+        status: 'ready',
+        text: 'Linus synced.',
+        updatedAt: BASE_NOW - 5 * MINUTE,
+        lastSpeaker: 'operator',
+        lastAt: BASE_NOW - 6 * MINUTE,
+        judged: true,
+      };
+      sessionState = {
+        ...sessionState,
+        sessions: [{
+          sessionKey: 'agent:linus:main',
+          key: 'agent:linus:main',
+          identityName: 'Linus',
+          state: 'idle',
+          updatedAt: BASE_NOW - 6 * MINUTE,
+          lastActivityAt: BASE_NOW - 6 * MINUTE,
+        }],
+      };
+
+      const { rerender } = render(createElement(AttentionView, { active: true, compact, kanbanEnabled: true, onOpen: vi.fn() }));
+      await flushMs(50);
+      expect(screen.queryByTestId('attention-source-line')).toBeNull();
+
+      // Newer turn arrives on Linus's chat, but the summaries refresh fails with 500
+      await flushMs(90_000);
+      summariesFault = '500';
+      const nowAt = Date.now();
+      sessionState = {
+        ...sessionState,
+        sessions: [{ ...sessionState.sessions[0], updatedAt: nowAt, lastActivityAt: nowAt }],
+      };
+      rerender(createElement(AttentionView, { active: true, compact, kanbanEnabled: true, onOpen: vi.fn() }));
+      await flushMs(50);
+
+      expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/chats/i);
+      expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
+      expect(screen.queryByTestId('attention-clear-title')).toBeNull();
+    }
   });
 });

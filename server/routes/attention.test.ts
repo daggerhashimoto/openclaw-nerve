@@ -1,6 +1,7 @@
 /** Tests for POST /api/attention/summaries, POST /api/attention/day-summary, GET /api/attention/activity, /api/attention/later and /api/attention/seen. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Hono } from 'hono';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -305,9 +306,69 @@ describe('attention routes', () => {
       expect((await postSeen(app, {})).status).toBe(400);
       expect((await postSeen(app, { keys: [] })).status).toBe(400);
       expect((await postSeen(app, { keys: [''] })).status).toBe(400);
+      expect((await postSeen(app, { keys: ['   '] })).status).toBe(400);
       expect((await postSeen(app, { keys: [1] })).status).toBe(400);
       expect((await postSeen(app, { keys: Array.from({ length: 501 }, (_, index) => `k${index}`) })).status).toBe(400);
       expect(await listSeen(app)).toEqual([]);
     });
+  });
+
+  it('[D-48/M6 + CR#7] returns 500 with fixed non-leaking error messages and server logs when later/seen persistence fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const blocker = path.join(tmpDir, 'blocker-file');
+      await fs.writeFile(blocker, 'not a directory');
+      process.env.NERVE_DATA_DIR = blocker;
+      const app = await buildApp();
+
+      const laterRes = await app.request('/api/attention/later', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'tasks:t1:review', wake: 'change', stamp: 1 }),
+      });
+      expect(laterRes.status).toBe(500);
+      const laterBody = (await laterRes.json()) as { error: string };
+      expect(laterBody).toEqual({ error: 'Could not save later entry' });
+      expect(laterBody.error).not.toContain(tmpDir);
+
+      const seenRes = await app.request('/api/attention/seen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys: ['tasks:t1:task-failed:5'] }),
+      });
+      expect(seenRes.status).toBe(500);
+      const seenBody = (await seenRes.json()) as { error: string };
+      expect(seenBody).toEqual({ error: 'Could not save seen keys' });
+      expect(seenBody.error).not.toContain(tmpDir);
+
+      expect(errSpy).toHaveBeenCalledWith('[attention-later] could not save entry:', expect.any(Error));
+      expect(errSpy).toHaveBeenCalledWith('[attention-seen] could not save keys:', expect.any(Error));
+
+      // Also cover DELETE /api/attention/later persistence failure
+      vi.resetModules();
+      process.env.NERVE_DATA_DIR = tmpDir;
+      const app2 = await buildApp();
+      const parked = await app2.request('/api/attention/later', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'tasks:t-del:review', wake: 'change', stamp: 1 }),
+      });
+      expect(parked.status).toBe(200);
+      const writeSpy = vi.spyOn(fsSync.promises, 'writeFile').mockRejectedValueOnce(new Error(`EACCES: ${tmpDir}/secret.tmp`));
+      try {
+        const delRes = await app2.request('/api/attention/later?key=tasks%3At-del%3Areview', { method: 'DELETE' });
+        expect(delRes.status).toBe(500);
+        const delBody = (await delRes.json()) as { error: string };
+        expect(delBody).toEqual({ error: 'Could not save later entry' });
+        expect(delBody.error).not.toContain(tmpDir);
+        expect(errSpy).toHaveBeenCalledWith('[attention-later] could not remove entry:', expect.any(Error));
+      } finally {
+        writeSpy.mockRestore();
+      }
+    } finally {
+      errSpy.mockRestore();
+      warn.mockRestore();
+    }
   });
 });

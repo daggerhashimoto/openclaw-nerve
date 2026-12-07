@@ -234,7 +234,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
 
     await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
     expect(t.getChat().processingStage).toBe('thinking');
-    expect(t.getChat().runStartedAt).toBeNull();
+    expect(t.getChat().runStartedAt).toBe(NOW);
     expect(t.getChat().stream.html).toBe('');
   });
 

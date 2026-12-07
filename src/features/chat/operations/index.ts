@@ -31,6 +31,13 @@ export { isUnsentPrompt, keepUnsentMessages, mergeRecoveredTail, withoutStreamed
 export { HeartbeatRuns } from './heartbeatRuns';
 export type { HeartbeatFrame } from './heartbeatRuns';
 export {
+  RunClocks,
+  activeSessionStartedAt,
+  extractLifecycleStartedAt,
+  roomKeysForFrame,
+} from './runClock';
+export type { RunClockEntry, RunStartSource } from './runClock';
+export {
   createFallbackRunId,
   getOrCreateRunState,
   hasSeqGap,

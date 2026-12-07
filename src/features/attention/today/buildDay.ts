@@ -54,7 +54,7 @@ const PR_LINK_RE = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 const PR_REF_RE = /(?:^|[^\w&/])#(\d{1,6})\b/g;
 const MERGED_RE = /\bmerged\b/i;
 /** Phrases that introduce a referenced/contextual PR or issue rather than the PR this task merged. */
-const CONTEXT_REF_RE = /\b(?:after|before|since|from|via|per|see|refs?|related\s+to|follow[- ]?up\s+(?:to|from|of)|stacked\s+on|based\s+on|rebased\s+(?:on|onto|over|after)|depends?\s+on|blocked\s+by|supersedes?|replaces?|instead\s+of|closes?|fixes?|resolves?|addresses?)\s+(?:(?:PR|pull(?:\s+request)?)\s+)?$/i;
+const CONTEXT_REF_RE = /\b(?:after|before|since|from|per|see|refs?|related\s+to|follow[- ]?up\s+(?:to|from|of)|stacked\s+on|based\s+on|rebased\s+(?:on|onto|over|after)|depends?\s+on|blocked\s+by|supersedes?|replaces?|instead\s+of|closes?|fixes?|resolves?|addresses?)\s+(?:(?:PR|pull(?:\s+request)?)\s+)?$/i;
 
 export type DaySource = 'tasks' | 'crons' | 'cronRuns' | 'sessions';
 export type DayKind = 'task' | 'cron' | 'session';
@@ -313,7 +313,13 @@ export function doneTimeOf(task: KanbanTask): number | undefined {
  */
 function mergedPrMentions(text: string, allowFullLinksWithoutMerged: boolean): PrMention[] {
   const found = new Map<number, PrMention>();
-  const clauses = text.split(/(?<=[.!?])\s+|\s*;\s*|\n+/);
+  // Normalize single wrapped line breaks into spaces so wrapped prose ("PR #553\nmerged cleanly.")
+  // stays intact while preserving sentence, semicolon, bullet-list, and paragraph boundaries.
+  const normalized = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]*\n[ \t]*\n[ \t\n]*/g, '\n\n')
+    .replace(/(?<!\n)\n(?!\n|[\t ]*[-*•]\s)/g, ' ');
+  const clauses = normalized.split(/(?<=[.!?])\s+|\s*;\s*|\n{2,}|\n(?=[\t ]*[-*•]\s)/);
   for (const clause of clauses) {
     if (!clause.trim()) continue;
     const hasMerged = MERGED_RE.test(clause);

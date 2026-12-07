@@ -35,7 +35,7 @@ import { ChevronRight } from 'lucide-react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useSessionContext } from '@/contexts/SessionContext';
-import type { QuestionPrompt } from '@/features/questions/questionModel';
+import { optionValue, type QuestionPrompt } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
 import {
   getSessionAgentId,
@@ -120,7 +120,7 @@ import {
 } from './useAttentionActions';
 import { useAttentionSources } from './useAttentionSources';
 import { useAttentionSummaries } from './useAttentionSummaries';
-import { useBoardKeys } from './useBoardKeys';
+import { scrollBehavior, useBoardKeys } from './useBoardKeys';
 import { useInlineReplies, type InlineReply } from './useInlineReplies';
 import { useLater } from './useLater';
 import { useSeen } from './useSeen';
@@ -1359,24 +1359,29 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const jumpTo = (next: AttentionSegment) => {
     const root = rootRef.current;
     if (!root) return;
+    const behavior = scrollBehavior();
     if (next === 'now') {
-      root.scrollTo?.({ top: 0, behavior: 'smooth' });
+      root.scrollTo?.({ top: 0, behavior });
       document.getElementById('attention-headline')?.focus({ preventScroll: true });
       return;
     }
     if (next === 'slots') {
       const slotsEl = document.getElementById('attention-slots-title');
-      slotsEl?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+      slotsEl?.scrollIntoView?.({ block: 'start', behavior });
       slotsEl?.focus({ preventScroll: true });
       return;
     }
     openToday('earlier');
     requestAnimationFrame(() => {
+      const scope = rootRef.current;
+      if (!scope) return;
       const target =
         document.getElementById('attention-completed') ??
         document.getElementById('today-earlier') ??
         document.getElementById('today-done');
-      target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+      if (!target || !scope.contains(target)) return;
+      target.scrollIntoView?.({ block: 'start', behavior: scrollBehavior() });
+      target.focus({ preventScroll: true });
     });
   };
 
@@ -1429,6 +1434,28 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         const key = current?.dataset.navKey;
         if (!key) return false;
         return registry.current.get(key)?.(command) ?? false;
+      },
+      pickOption: (index, focusedKey) => {
+        if (helpOpen || !questions) return false;
+        const prompt = focusedKey
+          ? actionableQuestions.find((p) => questionNavKey(p.id) === focusedKey)
+          : actionableQuestions[0];
+        if (!prompt) return false;
+        const card = findNavItem(rootRef.current, questionNavKey(prompt.id));
+        if (!card || card.hasAttribute('data-question-collapsed')) return false;
+        const { state } = questions;
+        if (state.submitting[prompt.id]) return false;
+        const step = Math.min(state.steps[prompt.id] ?? 0, Math.max(0, prompt.questions.length - 1));
+        const question = prompt.questions[step];
+        const option = question?.options[index];
+        if (!question || !option) return false;
+        const value = optionValue(option);
+        const wasChosen = state.drafts[prompt.id]?.[question.questionId]?.selected.includes(value);
+        questions.toggleOption(prompt.id, question.questionId, value);
+        if (!question.multiSelect && !wasChosen && step < prompt.questions.length - 1) {
+          questions.setStep(prompt.id, step + 1);
+        }
+        return true;
       },
       undo: () => undo(),
       showNew,
@@ -1972,7 +1999,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         announce('Those rows are no longer on the board.');
         return;
       }
-      hits[0].scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      hits[0].scrollIntoView?.({ block: 'center', behavior: scrollBehavior() });
       for (const el of hits) {
         el.classList.add('attention-hit');
         window.setTimeout(() => el.classList.remove('attention-hit'), HIT_MS);
@@ -2144,7 +2171,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     // The filter holds only while its control shows; when one side empties, everything shows again.
     const filter: CompletedFilter = hasBoth ? completedFilter : 'all';
     return (
-      <div id="attention-completed" className="flex min-w-0 scroll-mt-4 flex-col gap-4">
+      <div id="attention-completed" tabIndex={-1} className="flex min-w-0 scroll-mt-4 flex-col gap-4 outline-none">
         {hasBoth && (
           <div className={cn('flex items-center justify-end', compact && 'px-4')}>
             <div className="seg-track" role="group" aria-label="Completed filter">
@@ -2474,6 +2501,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           ) : null}
           {/* No Since line here: the cards below carry what is new, so the lead is the first thing. */}
         </header>
+        {helpOpen && (
+          <div data-owns-escape="" className="fixed inset-x-0 top-14 z-40 mx-auto max-h-[calc(100dvh-5rem)] max-w-[34rem] overflow-y-auto">
+            <ShortcutsPanel compact={compact} onClose={() => setHelpOpen(false)} />
+          </div>
+        )}
 
         <div className="flex flex-1 flex-col gap-6 pb-5 pt-3">
           <Section

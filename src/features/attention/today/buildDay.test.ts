@@ -774,6 +774,28 @@ describe('PR attribution and timezone facts regressions (D-08, D-16)', () => {
     expect(merged.map((pr) => pr.number)).toEqual([553, 554]);
   });
 
+  it('D-08c: preserves explicit "Merged via PR #456" while still excluding contextual refs like "after #450"', () => {
+    const simple = mergedPrs(task({ result: 'Merged via PR #456', resultAt: at(14, 10) }), at(14, 10));
+    expect(simple.map((pr) => pr.number)).toEqual([456]);
+
+    const withContext = mergedPrs(task({ result: 'Merged via PR #456 after #450.', resultAt: at(14, 10) }), at(14, 10));
+    expect(withContext.map((pr) => pr.number)).toEqual([456]);
+  });
+
+  it('D-08d: handles single wrapped newlines in merge prose while preserving paragraph boundaries', () => {
+    const wrapped = mergedPrs(task({ result: 'PR #553\nmerged cleanly.', resultAt: at(14, 10) }), at(14, 10));
+    expect(wrapped.map((pr) => pr.number)).toEqual([553]);
+
+    const crlfWrapped = mergedPrs(task({ result: 'PR #554\r\nmerged cleanly.', resultAt: at(14, 10) }), at(14, 10));
+    expect(crlfWrapped.map((pr) => pr.number)).toEqual([554]);
+
+    const paragraphs = mergedPrs(task({
+      result: 'PR #550 waiting review\n\nPR #553\nmerged cleanly.',
+      resultAt: at(14, 10),
+    }), at(14, 10));
+    expect(paragraphs.map((pr) => pr.number)).toEqual([553]);
+  });
+
   it('D-16: dayFacts includes a non-empty viewer timezone tag (tz)', () => {
     const day = buildDay(input({ tasks: [task({ title: 'Ship it', updatedAt: at(14) })] }));
     const facts = dayFacts(day, [], [], NAMES) as Record<string, unknown>;

@@ -1445,7 +1445,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             // holds the reply, and otherwise let recovery read again and settle on that read (a
             // recovery already under way decides for itself).
             if (recorded.run.active === false && !runOnScreen) {
-              if (rowsHoldSendReply(staged.rows, idempotencyKey)) {
+              if (!staged.replaces && rowsHoldSendReply(staged.rows, idempotencyKey)) {
                 runClocks.clear(sendSession);
                 setIsGenerating(false);
                 setRunStartedAt(null);

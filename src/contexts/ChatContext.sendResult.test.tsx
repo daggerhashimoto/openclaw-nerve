@@ -385,4 +385,42 @@ describe('ChatContext handleSend result', () => {
     expect(getChat().isGenerating).toBe(true);
     expect(getChat().runStartedAt).toBe(startedAt);
   });
+
+  it('does not settle the run while a disjoint lookup tail with the reply is waiting for refresh', async () => {
+    let sentKey = '';
+    let refreshAttempted = false;
+    const earlier = [
+      { role: 'user', content: 'Earlier question', timestamp: 1, __openclaw: { id: 'e1', seq: 1 } },
+      { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer' }], timestamp: 2, __openclaw: { id: 'e2', seq: 2, runId: 'run-0', runTerminal: true } },
+    ];
+    const reply = { role: 'assistant', content: [{ type: 'text', text: 'Reply in disjoint tail' }], timestamp: 4, __openclaw: { id: 'a-new', seq: 4, runId: 'run-new', runTerminal: true } };
+    const { getChat, settled } = await setup(
+      lostAnswer((key) => { sentKey = key; }),
+      SESSION,
+      'connected',
+      (params) => {
+        if (!sentKey) return { messages: earlier, hasMore: false };
+        if (params.limit === LOOKUP_LIMIT) {
+          return { messages: [recordedPrompt(sentKey), reply], hasMore: true, olderCursor: 'c1', sessionInfo: over };
+        }
+        // Fail the first scheduled refresh, then succeed when recovery reads again.
+        if (!refreshAttempted) {
+          refreshAttempted = true;
+          return Promise.reject(new Error('transient refresh failure'));
+        }
+        return { messages: [...earlier, recordedPrompt(sentKey), reply], hasMore: false, sessionInfo: over };
+      },
+    );
+    await settled();
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!).toEqual({ ok: true });
+    // Even if the initial refresh fails, recovery keeps running and brings the reply on screen before settling.
+    await waitFor(() => {
+      expect(getChat().messages.map((m) => m.rawText)).toContain('Reply in disjoint tail');
+      expect(getChat().isGenerating).toBe(false);
+    }, { timeout: 3000 });
+  });
 });

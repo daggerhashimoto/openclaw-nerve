@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  HISTORY_LIMIT,
+  SUMMARY_RETRY_MS,
   buildAgentParams,
   buildPrompt,
   buildTranscript,
@@ -62,7 +64,7 @@ describe('buildTranscript', () => {
       { role: 'custom', content: [{ type: 'text', text: 'internal' }] },
     ]);
     expect(transcript?.text).toBe('User: Fix the login bug\nAgent used tools: exec, read\nAgent: Fixed it and opened a PR.');
-    expect(transcript?.fingerprint).toBe('v5:e:25');
+    expect(transcript?.fingerprint).toMatch(/^v6:[0-9a-f]{64}$/);
   });
 
   it('does not change the fingerprint for tool-only activity after the last text', () => {
@@ -420,5 +422,223 @@ describe('createAttentionSummaries', () => {
     const second = createAttentionSummaries({ rpc: gw.rpc, filePath });
     expect((await second.get(['k'])).k).toMatchObject({ status: 'ready', text: 'Saved.' });
     expect(gw.runs).toHaveLength(1);
+  });
+});
+
+describe('desk hardening regressions', () => {
+  let tmpDir: string;
+  let warn: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'attention-summaries-reg-'));
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    warn.mockRestore();
+    vi.useRealTimers();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('[D-18/F7a] changes transcript fingerprint when text changes past char 500', () => {
+    const prefix = 'Reviewed the telemetry pipeline and checked every retry branch carefully. '.repeat(8);
+    expect(prefix.length).toBeGreaterThan(500);
+    const before = buildTranscript([
+      { ...msg('user', 'Check the deploy', 'u1'), timestamp: 1_000 },
+      { ...msg('assistant', `${prefix}Everything looks clean and ready.`, 'a1'), timestamp: 2_000 },
+    ]);
+    const after = buildTranscript([
+      { ...msg('user', 'Check the deploy', 'u1'), timestamp: 1_000 },
+      { ...msg('assistant', `${prefix}Should I roll this out to production right now?`, 'a1'), timestamp: 3_000 },
+    ]);
+    expect(before?.newest).toContain('Everything looks clean');
+    expect(after?.newest).toContain('Should I roll this out to production right now?');
+    expect(after?.fingerprint).not.toBe(before?.fingerprint);
+  });
+
+  it('[D-18/F7b] changes transcript fingerprint when an un-IDd message shifts a full 40-message history window with matching length', () => {
+    const unIdMsg = (role: 'user' | 'assistant', text: string) => ({
+      role,
+      content: [{ type: 'text', text }],
+    });
+    const base = Array.from({ length: HISTORY_LIMIT }, (_, i) =>
+      unIdMsg(i % 2 === 0 ? 'user' : 'assistant', i === HISTORY_LIMIT - 1 ? 'All good' : `Turn ${i}`),
+    );
+    const shifted = [...base.slice(1), unIdMsg('assistant', 'Ship it?')];
+    const before = buildTranscript(base);
+    const after = buildTranscript(shifted);
+    expect(before?.newest).toBe('All good');
+    expect(after?.newest).toBe('Ship it?');
+    expect(after?.fingerprint).not.toBe(before?.fingerprint);
+  });
+
+  it('[D-19/F8] does not return status ready with an older turn summary during error backoff after a new turn arrives', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 11, 7, 12, 0, 0));
+    const gw = fakeGateway();
+    const svc = createAttentionSummaries({
+      rpc: gw.rpc,
+      now: () => Date.now(),
+      retryMs: SUMMARY_RETRY_MS,
+      minIntervalMs: 0,
+    });
+
+    gw.histories.set('agent:kim:main', [
+      { ...msg('user', 'Draft the release note', 'u1'), timestamp: 1_000 },
+      { ...msg('assistant', 'Should I archive the old Q3 draft?', 'a1'), timestamp: 2_000 },
+    ]);
+    await svc.get(['agent:kim:main']);
+    await flush();
+    gw.runs[0].deferred.resolve(final('SUMMARY: Kim drafted the release note.\nASK: Should I archive the old Q3 draft?'));
+    await svc.whenIdle();
+
+    vi.advanceTimersByTime(60_000);
+    gw.histories.set('agent:kim:main', [
+      { ...msg('user', 'Draft the release note', 'u1'), timestamp: 1_000 },
+      { ...msg('assistant', 'Should I archive the old Q3 draft?', 'a1'), timestamp: 2_000 },
+      { ...msg('user', 'Yes, now check production SSL certs', 'u2'), timestamp: 61_000 },
+      { ...msg('assistant', 'Cert expires in 2 hours - renew immediately?', 'a2'), timestamp: 62_000 },
+    ]);
+    await svc.get(['agent:kim:main']);
+    await flush();
+    expect(gw.runs).toHaveLength(2);
+    gw.runs[1].deferred.reject(new Error('gateway timeout'));
+    await svc.whenIdle();
+
+    vi.advanceTimersByTime(5_000);
+    const duringBackoff = (await svc.get(['agent:kim:main']))['agent:kim:main'];
+    expect(duringBackoff.status).not.toBe('ready');
+    expect(duringBackoff.status).toBe('error');
+    expect(duringBackoff.ask).toBeUndefined();
+    expect(duringBackoff.judged).toBeUndefined();
+  });
+
+  it('[D-40/F9] parses numeric string timestamps in buildTranscript', () => {
+    const epochMs = 1_796_667_941_339;
+    const msTranscript = buildTranscript([
+      { ...msg('assistant', 'Ready for review?', 'a1'), timestamp: String(epochMs) },
+    ]);
+    expect(msTranscript?.turn.lastAt).toBe(epochMs);
+
+    const epochSec = 1_796_667_941;
+    const secTranscript = buildTranscript([
+      { ...msg('assistant', 'Ready for review?', 'a2'), timestamp: String(epochSec) },
+    ]);
+    expect(secTranscript?.turn.lastAt).toBe(epochSec * 1_000);
+  });
+
+  it('[D-40/F4b] cleanSummary clips cleanly on a sentence boundary instead of truncating mid-sentence with ellipsis', () => {
+    const s1 = 'Kim asks whether to deploy the hotfix now and nightly-sync is failing on auth timeout.';
+    const s2 = 'Later in the morning Linus finished migrating the kanban store pagination endpoints, verified every integration fixture across the build matrix, updated the telemetry counters for agent sessions, cleaned up the legacy retry backoff queues, and prepared release notes for the upcoming deployment window tomorrow morning.';
+    expect(s1.length).toBeLessThanOrEqual(180);
+    expect(`${s1} ${s2}`.length).toBeGreaterThan(360);
+
+    const cleaned = cleanSummary(`${s1} ${s2}`, 360);
+    expect(cleaned).toBe(s1);
+    expect(cleaned).not.toMatch(/\.\.\.$/);
+  });
+
+  it('[D-21/H6-S1] treats malformed chat.history payload as error preserving cached summary instead of status empty', async () => {
+    let historyCalls = 0;
+    const rpc = vi.fn<RpcCall>(async (method) => {
+      if (method === 'chat.history') {
+        historyCalls += 1;
+        if (historyCalls <= 2) {
+          return {
+            messages: [
+              { ...msg('user', 'Deploy?', 'm1'), timestamp: 1_700_000_000_000 },
+              { ...msg('assistant', 'Should I deploy now?', 'm2'), timestamp: 1_700_000_001_000 },
+            ],
+          };
+        }
+        return { unexpected: true };
+      }
+      return final('SUMMARY: Ready to deploy.\nASK: Should I deploy now?');
+    });
+
+    const svc = createAttentionSummaries({ rpc });
+    await svc.get(['agent:linus:main']);
+    await svc.whenIdle();
+
+    const healthy = await svc.get(['agent:linus:main']);
+    expect(healthy['agent:linus:main'].status).toBe('ready');
+    expect(healthy['agent:linus:main'].text).toContain('Ready to deploy');
+
+    const degraded = await svc.get(['agent:linus:main']);
+    expect(degraded['agent:linus:main'].status).toBe('error');
+    expect(degraded['agent:linus:main'].text).toContain('Ready to deploy');
+  });
+
+  it('[D-21/H6-S2] times out a hung chat.history RPC independently without stalling healthy keys', async () => {
+    vi.useFakeTimers();
+    const rpc = vi.fn<RpcCall>((method, params) => {
+      if (method === 'chat.history' && params.sessionKey === 'agent:hung:main') {
+        return new Promise(() => {});
+      }
+      return Promise.resolve({ messages: [] });
+    });
+
+    const svc = createAttentionSummaries({ rpc });
+    let settled = false;
+    const promise = svc.get(['agent:hung:main', 'agent:healthy:main']).then((res) => {
+      settled = true;
+      return res;
+    });
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(settled).toBe(true);
+    const result = await promise;
+    expect(result['agent:hung:main'].status).toBe('error');
+    expect(result['agent:healthy:main'].status).toBe('empty');
+  });
+
+  it('[D-21/PERF-05] bounds concurrent chat.history RPC fan-out to at most 8 across 50 keys', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const rpc = vi.fn<RpcCall>(async (method) => {
+      if (method !== 'chat.history') return {};
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 10));
+      inFlight -= 1;
+      return { messages: [] };
+    });
+
+    const svc = createAttentionSummaries({ rpc });
+    const keys = Array.from({ length: 50 }, (_, i) => `agent:main:chat:s${i}`);
+    await svc.get(keys);
+    expect(maxInFlight).toBeLessThanOrEqual(8);
+  });
+
+  it('[D-48/M3] logs a warning when summaries.json on disk contains corrupt JSON', async () => {
+    const filePath = path.join(tmpDir, 'summaries.json');
+    await fs.writeFile(filePath, '{corrupt-json-truncated');
+    const svc = createAttentionSummaries({
+      rpc: vi.fn<RpcCall>(async () => ({ messages: [] })),
+      filePath,
+    });
+    await svc.get(['agent:main:main']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[attention-summaries]'), expect.any(String));
+  });
+
+  it('[D-48/M4] concurrent writes from two instances targeting the same summaries file do not collide on .tmp', async () => {
+    const filePath = path.join(tmpDir, 'summaries.json');
+    const makeGw = () => vi.fn<RpcCall>(async (method, params) => {
+      if (method === 'chat.history') {
+        return { messages: [msg('user', `Msg ${params.sessionKey as string}`, String(params.sessionKey))] };
+      }
+      return final(`SUMMARY: Done ${params.sessionKey as string}.\nASK: NONE`);
+    });
+    const a = createAttentionSummaries({ rpc: makeGw(), filePath, concurrency: 4 });
+    const b = createAttentionSummaries({ rpc: makeGw(), filePath, concurrency: 4 });
+
+    await Promise.all([
+      a.get(Array.from({ length: 8 }, (_, i) => `a:${i}`)),
+      b.get(Array.from({ length: 8 }, (_, i) => `b:${i}`)),
+    ]);
+    await Promise.all([a.whenIdle(), b.whenIdle()]);
+
+    const saveWarnings = warn.mock.calls.filter(([message]) => String(message).includes('could not save'));
+    expect(saveWarnings).toEqual([]);
   });
 });

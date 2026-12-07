@@ -17,6 +17,7 @@
  * @module
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -93,30 +94,37 @@ export function createAttentionLater({ filePath, now = Date.now }: AttentionLate
     loaded ??= (async () => {
       if (!filePath) return;
       try {
-        const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { entries?: unknown };
+        const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { entries?: unknown } | null;
+        if (!raw || typeof raw !== 'object') throw new Error('Expected JSON object');
         for (const entry of Array.isArray(raw.entries) ? raw.entries : []) {
           if (isEntry(entry)) entries.set(entry.key, entry);
         }
-      } catch {
-        // Missing or unreadable: nothing is parked.
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          console.warn('[attention-later] could not read:', err instanceof Error ? err.message : String(err));
+        }
       }
     })();
     return loaded;
   };
 
-  const persist = () => {
-    if (!filePath) return;
+  const persist = (): Promise<void> => {
+    if (!filePath) return Promise.resolve();
     const body = JSON.stringify({ version: 1, entries: [...entries.values()] });
-    writeChain = writeChain.then(async () => {
+    const write = writeChain.then(async () => {
+      const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
       try {
         await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-        const tmp = `${filePath}.tmp`;
         await fs.promises.writeFile(tmp, body);
         await fs.promises.rename(tmp, filePath);
       } catch (err) {
+        await fs.promises.unlink(tmp).catch(() => {});
         console.warn('[attention-later] could not save:', (err as Error).message);
+        throw err;
       }
     });
+    writeChain = write.catch(() => {});
+    return write;
   };
 
   /** Drops what has expired; true when anything went. */
@@ -135,11 +143,12 @@ export function createAttentionLater({ filePath, now = Date.now }: AttentionLate
   return {
     list: async () => {
       await load();
-      if (prune()) persist();
+      if (prune()) void persist().catch(() => {});
       return [...entries.values()].sort((a, b) => a.parkedAt - b.parkedAt || a.key.localeCompare(b.key));
     },
     park: async ({ key, wake, until, stamp }) => {
       await load();
+      const prevEntry = entries.get(key);
       const parkedAt = now();
       const entry: LaterEntry = wake === 'time'
         ? { key, wake, until: Math.min(until ?? parkedAt, parkedAt + LATER_MAX_AHEAD_MS), parkedAt }
@@ -149,7 +158,15 @@ export function createAttentionLater({ filePath, now = Date.now }: AttentionLate
       prune();
       // The oldest go first when the cap is hit (Map keeps insertion order).
       for (const old of [...entries.keys()].slice(0, Math.max(0, entries.size - LATER_MAX_ENTRIES))) entries.delete(old);
-      persist();
+      try {
+        await persist();
+      } catch (err) {
+        if (entries.get(key) === entry) {
+          if (prevEntry) entries.set(key, prevEntry);
+          else entries.delete(key);
+        }
+        throw err;
+      }
       return entry;
     },
     remove: async (key) => {
@@ -157,8 +174,14 @@ export function createAttentionLater({ filePath, now = Date.now }: AttentionLate
       const entry = entries.get(key);
       const at = now();
       if (!entry || (entry.wake === 'time' && (entry.until ?? 0) <= at)) return false;
-      entries.set(key, { key, wake: 'time', until: at, parkedAt: entry.parkedAt });
-      persist();
+      const wokenEntry: LaterEntry = { key, wake: 'time', until: at, parkedAt: entry.parkedAt };
+      entries.set(key, wokenEntry);
+      try {
+        await persist();
+      } catch (err) {
+        if (entries.get(key) === wokenEntry) entries.set(key, entry);
+        throw err;
+      }
       return true;
     },
     whenIdle: async () => {

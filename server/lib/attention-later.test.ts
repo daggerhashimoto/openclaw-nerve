@@ -1,5 +1,5 @@
 /** Tests for the Later store: park, list, bring back, expiry and the file it keeps. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -108,5 +108,54 @@ describe('createAttentionLater', () => {
     expect(keys).toHaveLength(LATER_MAX_ENTRIES);
     expect(keys).not.toContain('k0');
     expect(keys).toContain(`k${LATER_MAX_ENTRIES}`);
+  });
+
+  it('[D-48/M3] logs a warning when later.json on disk contains corrupt JSON', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, '{corrupt-json');
+      const later = createAttentionLater({ filePath, now: () => clock });
+      expect(await later.list()).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[attention-later]'), expect.any(String));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[D-48/M4] concurrent writes from two instances targeting the same filePath do not collide on .tmp', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const a = createAttentionLater({ filePath, now: () => clock });
+      const b = createAttentionLater({ filePath, now: () => clock });
+      await Promise.all([
+        ...Array.from({ length: 10 }, (_, i) => a.park({ key: `a:${i}`, wake: 'change', stamp: i })),
+        ...Array.from({ length: 10 }, (_, i) => b.park({ key: `b:${i}`, wake: 'change', stamp: i })),
+      ]);
+      await Promise.all([a.whenIdle(), b.whenIdle()]);
+      const saveWarnings = warn.mock.calls.filter(([message]) => String(message).includes('could not save'));
+      expect(saveWarnings).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[D-48/M6] rejects park() when disk path is unwritable instead of silently succeeding', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const blocker = path.join(tmpDir, 'not-a-dir');
+      await fs.writeFile(blocker, 'block');
+      const impossiblePath = path.join(blocker, 'sub', 'later.json');
+      const later = createAttentionLater({ filePath: impossiblePath, now: () => clock });
+      await expect(
+        later.park({ key: 'tasks:t1:review', wake: 'change', stamp: 100 }).then(async (entry) => {
+          await later.whenIdle();
+          return entry;
+        }),
+      ).rejects.toThrow();
+      expect(await later.list()).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

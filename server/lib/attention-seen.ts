@@ -11,6 +11,7 @@
  * @module
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,28 +45,35 @@ export function createAttentionSeen({ filePath }: AttentionSeenOptions = {}): At
     loaded ??= (async () => {
       if (!filePath) return;
       try {
-        const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { keys?: unknown };
+        const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { keys?: unknown } | null;
+        if (!raw || typeof raw !== 'object') throw new Error('Expected JSON object');
         keys = (Array.isArray(raw.keys) ? raw.keys : []).filter((key): key is string => typeof key === 'string').slice(-SEEN_MAX_KEYS);
-      } catch {
-        // Missing or unreadable: nothing is seen.
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          console.warn('[attention-seen] could not read:', err instanceof Error ? err.message : String(err));
+        }
       }
     })();
     return loaded;
   };
 
-  const persist = () => {
-    if (!filePath) return;
+  const persist = (): Promise<void> => {
+    if (!filePath) return Promise.resolve();
     const body = JSON.stringify({ version: 1, keys });
-    writeChain = writeChain.then(async () => {
+    const write = writeChain.then(async () => {
+      const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
       try {
         await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-        const tmp = `${filePath}.tmp`;
         await fs.promises.writeFile(tmp, body);
         await fs.promises.rename(tmp, filePath);
       } catch (err) {
+        await fs.promises.unlink(tmp).catch(() => {});
         console.warn('[attention-seen] could not save:', (err as Error).message);
+        throw err;
       }
     });
+    writeChain = write.catch(() => {});
+    return write;
   };
 
   return {
@@ -75,9 +83,16 @@ export function createAttentionSeen({ filePath }: AttentionSeenOptions = {}): At
     },
     add: async (incoming) => {
       await load();
+      const prevKeys = keys;
       const added = new Set(incoming);
-      keys = [...keys.filter((key) => !added.has(key)), ...added].slice(-SEEN_MAX_KEYS);
-      persist();
+      const nextKeys = [...keys.filter((key) => !added.has(key)), ...added].slice(-SEEN_MAX_KEYS);
+      keys = nextKeys;
+      try {
+        await persist();
+      } catch (err) {
+        if (keys === nextKeys) keys = prevKeys;
+        throw err;
+      }
     },
     whenIdle: async () => {
       await writeChain;

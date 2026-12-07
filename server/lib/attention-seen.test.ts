@@ -1,5 +1,5 @@
 /** Tests for the seen store: add, list, the cap and the file it keeps. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,5 +58,48 @@ describe('createAttentionSeen', () => {
     expect(keys).toHaveLength(SEEN_MAX_KEYS);
     expect(keys).not.toContain('k0');
     expect(keys.at(-1)).toBe('newest');
+  });
+
+  it('[D-48/M3] logs a warning when seen.json on disk contains corrupt JSON', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, '{corrupt-json');
+      expect(await createAttentionSeen({ filePath }).list()).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[attention-seen]'), expect.any(String));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[D-48/M4] concurrent writes from two instances targeting the same filePath do not collide on .tmp', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const a = createAttentionSeen({ filePath });
+      const b = createAttentionSeen({ filePath });
+      await Promise.all([
+        ...Array.from({ length: 10 }, (_, i) => a.add([`a:${i}`])),
+        ...Array.from({ length: 10 }, (_, i) => b.add([`b:${i}`])),
+      ]);
+      await Promise.all([a.whenIdle(), b.whenIdle()]);
+      const saveWarnings = warn.mock.calls.filter(([message]) => String(message).includes('could not save'));
+      expect(saveWarnings).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[D-48/M6] rejects add() when disk path is unwritable instead of silently succeeding', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const blocker = path.join(tmpDir, 'not-a-dir');
+      await fs.writeFile(blocker, 'block');
+      const impossiblePath = path.join(blocker, 'sub', 'seen.json');
+      const seen = createAttentionSeen({ filePath: impossiblePath });
+      await expect(seen.add(['tasks:t1:task-failed:5'])).rejects.toThrow();
+      expect(await seen.list()).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

@@ -21,7 +21,7 @@
  * @module
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,6 +65,8 @@ export interface AttentionSummariesOptions {
   /** A thread that keeps changing is summarized again at most this often. */
   minIntervalMs?: number;
   concurrency?: number;
+  historyTimeoutMs?: number;
+  historyConcurrency?: number;
 }
 
 export interface AttentionSummaries {
@@ -82,8 +84,9 @@ export const SUMMARY_CONCURRENCY = 2;
 export const SUMMARY_TARGET_CHARS = 450;
 export const SUMMARY_MAX_CHARS = 600;
 /** Bumped when the prompt changes, so summaries written under the old one are redone. */
-const SUMMARY_VERSION = 'v5';
-const HISTORY_TIMEOUT_MS = 10_000;
+const SUMMARY_VERSION = 'v6';
+export const HISTORY_TIMEOUT_MS = 10_000;
+export const HISTORY_CONCURRENCY = 8;
 const MESSAGE_MAX_CHARS = 500;
 /** The newest message is given whole up to this length (its end kept), since a question closes it. */
 const NEWEST_MAX_CHARS = 1_500;
@@ -162,19 +165,52 @@ function squash(text: string, max: number): string {
 
 function timestampMs(value: HistoryMessage['timestamp']): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
-  if (typeof value === 'string' && value) {
-    const ms = Date.parse(value);
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const asNumber = Number(trimmed);
+    if (Number.isFinite(asNumber)) return asNumber < 1e12 ? asNumber * 1000 : asNumber;
+    const ms = Date.parse(trimmed);
     return Number.isFinite(ms) ? ms : undefined;
   }
   return undefined;
 }
 
-function markerOf(message: HistoryMessage, index: number): string {
+function stableIdOf(message: HistoryMessage): string {
   const meta = message.__openclaw;
-  if (meta?.id) return meta.id;
-  if (typeof meta?.seq === 'number') return `seq${meta.seq}`;
-  if (message.timestamp !== undefined) return `ts${message.timestamp}`;
-  return `i${index}`;
+  if (meta?.id) return `id:${meta.id}`;
+  if (typeof meta?.seq === 'number') return `seq:${meta.seq}`;
+  return '';
+}
+
+interface TextTurnSnapshot {
+  id: string;
+  role: 'user' | 'assistant';
+  tsKey: string;
+  turn: Turn;
+  raw: string;
+}
+
+function fingerprintOf(newest: TextTurnSnapshot, previous: TextTurnSnapshot | null): string {
+  const hash = createHash('sha256');
+  hash.update(newest.id);
+  hash.update('\0');
+  hash.update(newest.role);
+  hash.update('\0');
+  hash.update(newest.tsKey);
+  hash.update('\0');
+  hash.update(newest.raw);
+  if (previous) {
+    hash.update('\0');
+    hash.update(previous.id);
+    hash.update('\0');
+    hash.update(previous.role);
+    hash.update('\0');
+    hash.update(previous.tsKey);
+    hash.update('\0');
+    hash.update(previous.raw);
+  }
+  return `${SUMMARY_VERSION}:${hash.digest('hex')}`;
 }
 
 /**
@@ -186,7 +222,8 @@ export function buildTranscript(messages: unknown): Transcript | null {
   if (!Array.isArray(messages)) return null;
   const lines: string[] = [];
   let pendingTools: string[] = [];
-  let lastText: { marker: string; length: number; turn: Turn; raw: string } | null = null;
+  let prevText: TextTurnSnapshot | null = null;
+  let lastText: TextTurnSnapshot | null = null;
 
   const flushTools = () => {
     if (pendingTools.length === 0) return;
@@ -195,28 +232,31 @@ export function buildTranscript(messages: unknown): Transcript | null {
     pendingTools = [];
   };
 
-  (messages as HistoryMessage[]).forEach((message, index) => {
-    if (!message || (message.role !== 'user' && message.role !== 'assistant')) return;
+  for (const message of messages as HistoryMessage[]) {
+    if (!message || (message.role !== 'user' && message.role !== 'assistant')) continue;
     const raw = blockText(message.content, message.text);
     const text = squash(raw, MESSAGE_MAX_CHARS);
     if (message.role === 'assistant' && !text) {
       pendingTools.push(...toolNames(message.content));
-      return;
+      continue;
     }
-    if (!text) return;
+    if (!text) continue;
     flushTools();
     lines.push(`${message.role === 'user' ? 'User' : 'Agent'}: ${text}`);
     const agent = message.role === 'assistant';
+    const lastAt = timestampMs(message.timestamp);
+    prevText = lastText;
     lastText = {
-      marker: markerOf(message, index),
-      length: text.length,
-      turn: { lastSpeaker: agent ? 'agent' : 'operator', lastAt: timestampMs(message.timestamp) },
+      id: stableIdOf(message),
+      role: message.role,
+      tsKey: lastAt !== undefined ? String(lastAt) : typeof message.timestamp === 'string' ? message.timestamp.trim() : '',
+      turn: { lastSpeaker: agent ? 'agent' : 'operator', lastAt },
       raw,
     };
-  });
+  }
   flushTools();
 
-  const newest = lastText as { marker: string; length: number; turn: Turn; raw: string } | null;
+  const newest = lastText;
   if (!newest) return null;
 
   // Keep the newest lines that fit.
@@ -233,7 +273,7 @@ export function buildTranscript(messages: unknown): Transcript | null {
   // Read from the whole message: the question usually closes it, past the transcript's cut.
   const flat = newest.raw.replace(/\s+/g, ' ').trim();
   const whole = flat.length > NEWEST_MAX_CHARS ? `...${flat.slice(-NEWEST_MAX_CHARS).trimStart()}` : flat;
-  return { text: kept.join('\n'), fingerprint: `${SUMMARY_VERSION}:${newest.marker}:${newest.length}`, turn, newest: whole };
+  return { text: kept.join('\n'), fingerprint: fingerprintOf(newest, prevText), turn, newest: whole };
 }
 
 // ── Model run ────────────────────────────────────────────────────────
@@ -398,8 +438,9 @@ export function cleanSummary(raw: string, maxChars = SUMMARY_MAX_CHARS): string 
   if (text.length > maxChars) {
     // Over the cap: end on the last finished sentence; cut mid-sentence only when there is none.
     const cut = text.slice(0, maxChars);
-    const sentenceEnd = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
-    if (sentenceEnd > maxChars / 2) {
+    const window = text.slice(0, maxChars + 1);
+    const sentenceEnd = Math.max(window.lastIndexOf('. '), window.lastIndexOf('! '), window.lastIndexOf('? '));
+    if (sentenceEnd >= 0) {
       text = cut.slice(0, sentenceEnd + 1);
     } else {
       const space = cut.lastIndexOf(' ');
@@ -482,6 +523,45 @@ export function defaultSummariesPath(): string {
   return path.join(root, 'attention', 'summaries.json');
 }
 
+async function fetchHistory(rpc: RpcCall, sessionKey: string, timeoutMs: number): Promise<unknown[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`chat.history timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs);
+  });
+  try {
+    const history = await Promise.race([
+      rpc('chat.history', { sessionKey, limit: HISTORY_LIMIT }, timeoutMs),
+      timeout,
+    ]);
+    if (!history || typeof history !== 'object' || !Array.isArray((history as { messages?: unknown }).messages)) {
+      throw new Error('Malformed chat.history response');
+    }
+    return (history as { messages: unknown[] }).messages;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      results[current] = await fn(items[current]);
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
+}
+
 export function createAttentionSummaries(options: AttentionSummariesOptions): AttentionSummaries {
   const {
     rpc,
@@ -492,6 +572,8 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
     retryMs = SUMMARY_RETRY_MS,
     minIntervalMs = SUMMARY_MIN_INTERVAL_MS,
     concurrency = SUMMARY_CONCURRENCY,
+    historyTimeoutMs = HISTORY_TIMEOUT_MS,
+    historyConcurrency = HISTORY_CONCURRENCY,
   } = options;
 
   const cache = new Map<string, CacheEntry>();
@@ -508,7 +590,8 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
       loaded = (async () => {
         if (!filePath) return;
         try {
-          const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { entries?: Record<string, CacheEntry> };
+          const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf-8')) as { entries?: Record<string, CacheEntry> } | null;
+          if (!raw || typeof raw !== 'object') throw new Error('Expected JSON object');
           for (const [key, entry] of Object.entries(raw.entries ?? {})) {
             if (entry && typeof entry.fingerprint === 'string' && typeof entry.text === 'string' && typeof entry.updatedAt === 'number') {
               cache.set(key, {
@@ -519,8 +602,10 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
               });
             }
           }
-        } catch {
-          // Missing or unreadable: start empty.
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+            console.warn('[attention-summaries] could not read summaries:', err instanceof Error ? err.message : String(err));
+          }
         }
       })();
     }
@@ -535,12 +620,13 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
     }
     const body = JSON.stringify({ version: 1, entries: Object.fromEntries(cache) });
     writeChain = writeChain.then(async () => {
+      const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
       try {
         await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-        const tmp = `${filePath}.tmp`;
         await fs.promises.writeFile(tmp, body);
         await fs.promises.rename(tmp, filePath);
       } catch (err) {
+        await fs.promises.unlink(tmp).catch(() => {});
         console.warn('[attention-summaries] could not save summaries:', (err as Error).message);
       }
     });
@@ -591,10 +677,10 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
 
     let transcript: Transcript | null;
     try {
-      const history = await rpc('chat.history', { sessionKey, limit: HISTORY_LIMIT }, HISTORY_TIMEOUT_MS) as { messages?: unknown };
-      transcript = buildTranscript(history?.messages);
+      const messages = await fetchHistory(rpc, sessionKey, historyTimeoutMs);
+      transcript = buildTranscript(messages);
     } catch {
-      return cached ? { status: 'ready', ...previous } : { status: 'error' };
+      return { status: 'error', ...previous };
     }
     if (!transcript) return { status: 'empty' };
     // Who spoke last comes from this read, whatever the state of the text.
@@ -607,7 +693,7 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
     if (inFlight.has(sessionKey)) return { status: 'pending', ...known };
 
     const failed = errors.get(sessionKey);
-    if (failed && now() < failed.retryAt) return { status: cached ? 'ready' : 'error', ...known };
+    if (failed && now() < failed.retryAt) return { status: 'error', ...known };
     // Too soon after the last summary: keep the old text and let the client poll past the interval.
     if (cached && now() - cached.updatedAt < minIntervalMs) return { status: 'pending', ...known };
 
@@ -624,7 +710,12 @@ export function createAttentionSummaries(options: AttentionSummariesOptions): At
   return {
     get: async (sessionKeys) => {
       await load();
-      const entries = await Promise.all(sessionKeys.map(async (key) => [key, await one(key)] as const));
+      const uniqueKeys = [...new Set(sessionKeys)];
+      const entries = await mapWithConcurrency(
+        uniqueKeys,
+        historyConcurrency,
+        async (key) => [key, await one(key)] as const,
+      );
       return Object.fromEntries(entries);
     },
     whenIdle: async () => {

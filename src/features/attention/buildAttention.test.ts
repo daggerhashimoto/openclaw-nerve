@@ -698,7 +698,7 @@ describe('rankItems', () => {
 });
 
 describe('buildAttention failed linked session absent from sessions list', () => {
-  it('keeps the failed run visible as task-failed without counting it as working', () => {
+  it('keeps the failed run visible as session-failed without counting it as working or offering broken Retry', () => {
     const now = Date.UTC(2026, 11, 7, 14, 0, 0);
     const childKey = 'agent:linus:subagent:absent-failed';
     const brief = buildAttention({
@@ -730,7 +730,7 @@ describe('buildAttention failed linked session absent from sessions list', () =>
       approvals: [],
       seen: new Set(),
       now,
-      since: now - 3_600_000,
+      lastLook: now - 3_600_000,
       sources: {
         tasks: { state: 'live' },
         proposals: { state: 'live' },
@@ -740,7 +740,7 @@ describe('buildAttention failed linked session absent from sessions list', () =>
     });
     expect(brief.progress).toHaveLength(0);
     expect(brief.allClear).toBe(false);
-    expect(brief.blocked.filter((i) => i.kind === 'task-failed')).toHaveLength(1);
+    expect(brief.blocked.filter((i) => i.kind === 'session-failed')).toHaveLength(1);
     expect(brief.blocked[0]?.sourceId).toBe('t-absent-fail');
   });
 });

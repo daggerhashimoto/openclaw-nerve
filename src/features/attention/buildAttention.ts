@@ -213,10 +213,11 @@ function taskItems(input: AttentionInput, sessionsByKey: Map<string, Session>): 
           if (now - failedAt <= FAILURE_WINDOW_MS) {
             items.push({
               ...base,
-              key: `tasks:${task.id}:task-failed:${run.startedAt}`,
-              kind: 'task-failed',
+              key: `sessions:${linkedKey}:session-failed:${run.startedAt}`,
+              kind: 'session-failed',
               section: 'blocked',
               updatedAt: failedAt,
+              open: { type: 'session' as const, key: linkedKey },
               detail: { runStatus: 'error', runEndedAt: failedAt, sessionKey: linkedKey, error: run.error },
             });
           }

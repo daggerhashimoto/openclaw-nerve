@@ -365,6 +365,33 @@ describe('InputBar Better button', () => {
     expect(textarea().value).toBe('keep me');
   });
 
+  it('keeps a result taken while Cancel was pending when Cancel comes back false', async () => {
+    const taken = deferred<unknown>();
+    const cancelled = deferred<unknown>();
+    gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
+      if (params.op === 'start') return { runId: 'run-1', token: 'token-1', startedAt: 1 };
+      if (params.op === 'active') return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done: true } };
+      if (params.op === 'take') return taken.promise;
+      if (params.op === 'cancel') return cancelled.promise;
+      throw new Error(`unexpected ${String(params.op)}`);
+    });
+    bar();
+    type('my draft');
+    fireEvent.click(betterButton());
+    await waitFor(() => expect(rpcOps()).toContain('take'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('Stopping Better…')).toBeInTheDocument();
+    await act(async () => { taken.resolve({ improved: 'the late rewrite' }); });
+    expect(textarea().value).toBe('my draft');
+
+    await act(async () => { cancelled.resolve({ cancelled: false }); });
+    expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
+    expect(textarea().value).toBe('my draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
+    expect(textarea().value).toBe('the late rewrite');
+  });
+
   it('leaves a changed draft alone and applies the rewrite only through Use this', async () => {
     let phase: 'running' | 'done' = 'running';
     gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {

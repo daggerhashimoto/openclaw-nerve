@@ -42,6 +42,8 @@ export interface BetterRun {
   cancelRequested?: boolean;
   /** A cancel request is in flight; a reconnect or a retry must not send a second one. */
   cancelSent?: boolean;
+  /** A `take` answer that arrived while Cancel was pending; Cancel false adopts it. */
+  pendingResult?: BetterResult;
   /** Restored from localStorage rather than watched from its start in this page. */
   recovered?: boolean;
   /** This page saw the run still working, so its finish is one this page watched. */
@@ -297,7 +299,19 @@ async function takeResult(sessionKey: string) {
   try {
     const result = await transport.rpc(BETTER_METHOD, requestParams(run, 'take', receipt)) as BetterResult;
     if (runs.get(sessionKey) !== run) return;
-    if (!isBusy(run) || isCancelling(run)) return;
+    if (isCancelling(run)) {
+      // Cancel was pressed while this take was in flight and the plugin may have
+      // consumed the run. Keep the answer; `{cancelled:false}` uses it.
+      run.pendingResult = result;
+      if (result.improved) {
+        run.improved = result.improved;
+        run.readOnly = result.readOnly === true;
+        writeReceipt(run);
+      }
+      changed();
+      return;
+    }
+    if (!isBusy(run)) return;
     if (result.improved) {
       run.improved = result.improved;
       run.readOnly = result.readOnly === true;
@@ -425,11 +439,38 @@ export function cancelBetter(sessionKey: string): void {
     if (cancelled) {
       run.phase = 'cancelled';
       run.cancelRequested = false;
+      run.pendingResult = undefined;
       clearReceipt(sessionKey);
       changed();
       return;
     }
     // The helper had already finished: collect what it made.
+    const pending = run.pendingResult;
+    run.pendingResult = undefined;
+    if (pending) {
+      if (pending.improved) {
+        run.improved = pending.improved;
+        run.readOnly = pending.readOnly === true;
+        run.phase = 'done';
+        run.needsApply = true;
+        run.cancelRequested = false;
+        writeReceipt(run);
+        changed();
+        return;
+      }
+      if (pending.cancelled) {
+        run.phase = 'cancelled';
+        run.cancelRequested = false;
+        clearReceipt(sessionKey);
+        changed();
+        return;
+      }
+      run.phase = 'error';
+      run.cancelRequested = false;
+      run.error = pending.error || 'The helper failed without an error message.';
+      changed();
+      return;
+    }
     run.phase = 'running';
     run.cancelRequested = false;
     changed();
@@ -574,6 +615,7 @@ function adoptStoredResult(sessionKey: string, existing: BetterRun | undefined, 
   run.appliedAt = undefined;
   run.undoText = held.undoText ?? held.original;
   run.needsApply = true;
+  run.pendingResult = undefined;
   run.recovered = true;
   if (!existing) runs.set(sessionKey, run);
   changed();

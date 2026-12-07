@@ -4,7 +4,7 @@
  * cannot lose a run; this hook only wires the page's Gateway connection and the
  * mounted composer into it.
  */
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import { useGatewayMethod, useGatewayOptional } from '@/contexts/GatewayContext';
 import { BETTER_METHOD } from './contract';
 import {
@@ -41,7 +41,9 @@ export function useBetterPrompt({ sessionKey, getDraft, setDraft, getComposer, i
   const run = getBetterRun(sessionKey);
 
   // The mounted composer, read at action time rather than captured.
-  useEffect(
+  // A layout effect publishes the current recording lock during commit, before a
+  // pending take's promise can apply into a textarea that just went read-only.
+  useLayoutEffect(
     () => registerBetterDraft({ getDraft, setDraft, getComposer, isLocked }),
     [getDraft, setDraft, getComposer, isLocked],
   );

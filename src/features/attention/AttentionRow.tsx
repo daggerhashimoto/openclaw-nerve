@@ -77,7 +77,7 @@ function MetaLine({ item, view, now, open, inline = false }: { item: AttentionIt
   // An agent's question is titled with its name already: the line says where and when.
   if (item.kind === 'ask') {
     return (
-      <span className={cn(inline ? 'shrink-0' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
+      <span className={cn(inline ? 'min-w-0 max-w-[45%] shrink truncate' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
         <Clocked text={[item.detail.chatName, ageWords].filter(Boolean).join(' · ')} />
       </span>
     );
@@ -85,7 +85,7 @@ function MetaLine({ item, view, now, open, inline = false }: { item: AttentionIt
   const reasonFirst = item.kind === 'cron-recovered' || item.kind === 'cron-failed' || item.kind === 'session-failed' || item.kind === 'task-failed';
   const parts = reasonFirst ? [view.reason] : [ageWords, kindWord(item)];
   return (
-    <span className={cn(inline ? 'shrink-0' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
+    <span className={cn(inline ? 'min-w-0 max-w-[45%] shrink truncate' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
       {view.ownerName && (
         <>
           <span className={cn('font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(view.hue)}>

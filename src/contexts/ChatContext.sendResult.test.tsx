@@ -24,10 +24,11 @@ describe('ChatContext handleSend result', () => {
     chatSend: (params: Record<string, unknown>, options?: unknown) => Promise<unknown>,
     currentSession = SESSION,
     connectionState: 'connected' | 'reconnecting' = 'connected',
+    history: () => Record<string, unknown> = () => ({ messages: [] }),
   ) {
     const rpcMock = vi.fn(async (method: string, params?: Record<string, unknown>, options?: unknown) => {
       if (method === 'chat.send') return chatSend(params ?? {}, options);
-      if (method === 'chat.history') return { messages: [] };
+      if (method === 'chat.history') return history();
       return {};
     });
     vi.doMock('./GatewayContext', () => ({
@@ -133,4 +134,94 @@ describe('ChatContext handleSend result', () => {
       expect(notice?.rawText).toContain('It may have gone through: check the chat before sending it again.');
     },
   );
+
+  it('confirms a send the Gateway recorded when the send answer was lost, without a send error', async () => {
+    let sentKey = '';
+    let accepted = false;
+    const { getChat, rpcMock } = await setup(
+      async (params) => {
+        // The Gateway took the prompt and recorded it; the answer was lost with the connection.
+        sentKey = String(params.idempotencyKey);
+        accepted = true;
+        throw new Error('WebSocket disconnected');
+      },
+      SESSION,
+      'connected',
+      () => (accepted
+        ? {
+            messages: [{
+              role: 'user',
+              content: 'Hello',
+              timestamp: Date.now(),
+              idempotencyKey: `${sentKey}:user`,
+              __openclaw: { id: 'u1', seq: 1 },
+            }],
+            sessionInfo: { key: SESSION, hasActiveRun: true, status: 'running' },
+          }
+        : { messages: [] }),
+    );
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!).toEqual({ ok: true });
+    const bubble = getChat().messages.find((m) => m.role === 'user');
+    expect(bubble?.pending).toBeFalsy();
+    expect(bubble?.failed).toBeFalsy();
+    expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.startsWith('Send error'))).toBe(false);
+    // The Gateway has it: the prompt is not sent again.
+    expect(rpcMock.mock.calls.filter(([method]) => method === 'chat.send')).toHaveLength(1);
+    // The run the read reported is on screen, so its reply has somewhere to land.
+    expect(getChat().isGenerating).toBe(true);
+  });
+
+  it('marks a lost send failed when the Gateway has no record of it, and reads history first', async () => {
+    let sendFailed = false;
+    let historyReadsAfterFailure = 0;
+    const { getChat } = await setup(
+      async () => {
+        sendFailed = true;
+        throw new Error('WebSocket disconnected');
+      },
+      SESSION,
+      'connected',
+      () => {
+        if (sendFailed) historyReadsAfterFailure += 1;
+        return { messages: [] };
+      },
+    );
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!).toEqual({ ok: false, error: 'WebSocket disconnected', unconfirmed: true });
+    const bubble = getChat().messages.find((m) => m.role === 'user');
+    expect(bubble?.pending).toBe(false);
+    expect(bubble?.failed).toBe(true);
+    expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.startsWith('Send error'))).toBe(true);
+    expect(historyReadsAfterFailure).toBe(1);
+  });
+
+  it('keeps a lost send failed when the reconciliation read cannot answer', async () => {
+    let sendFailed = false;
+    const { getChat } = await setup(
+      async () => {
+        sendFailed = true;
+        throw new Error('WebSocket disconnected');
+      },
+      SESSION,
+      'connected',
+      () => {
+        if (sendFailed) throw new Error('Not connected');
+        return { messages: [] };
+      },
+    );
+
+    let result: Awaited<ReturnType<ChatApi['handleSend']>>;
+    await act(async () => { result = await getChat().handleSend('Hello'); });
+
+    expect(result!).toEqual({ ok: false, error: 'WebSocket disconnected', unconfirmed: true });
+    expect(getChat().messages.find((m) => m.role === 'user')?.failed).toBe(true);
+    expect(getChat().messages.some((m) => m.role === 'system' && m.rawText.startsWith('Send error'))).toBe(true);
+  });
 });

@@ -14,6 +14,7 @@ import { clearRecoveredRows } from './oversizedRows';
 import {
   absorbTail,
   hasEntryIds,
+  historyRecordsSend,
   historyRows,
   holdsRecordedLiveFinal,
   joinsHeld,
@@ -554,5 +555,24 @@ describe('reading a page', () => {
     const reset = await readChatHistory({ rpc: answer({ messages: entries, windowReset: true, olderCursor: 'n' }), sessionKey: 'k', limit: 200, cursor: 'x' });
     expect(reset.windowReset).toBe(true);
     expect((await readChatHistory({ rpc: answer(null as unknown as object), sessionKey: 'k', limit: 2 })).raw).toEqual([]);
+  });
+});
+
+describe('recognising a send history recorded', () => {
+  const row = (extra: Partial<ChatMessage>): ChatMessage => ({ role: 'user', content: 'Hello', timestamp: 1, ...extra });
+
+  it('knows the row a 2026.9 gateway records for a chat.send prompt', () => {
+    expect(historyRecordsSend([row({ idempotencyKey: 'send-1:user' })], 'send-1')).toBe(true);
+  });
+
+  it('accepts the bare key and the key the gateway copies into the entry metadata', () => {
+    expect(historyRecordsSend([row({ idempotencyKey: 'send-1' })], 'send-1')).toBe(true);
+    expect(historyRecordsSend([row({ __openclaw: { idempotencyKey: 'send-1:user' } })], 'send-1')).toBe(true);
+  });
+
+  it('does not mistake another send, or a reply, for this prompt', () => {
+    expect(historyRecordsSend([row({ idempotencyKey: 'send-2:user' })], 'send-1')).toBe(false);
+    expect(historyRecordsSend([{ role: 'assistant', content: 'Sure', idempotencyKey: 'send-1:user' }], 'send-1')).toBe(false);
+    expect(historyRecordsSend([row({ content: 'Hello' })], 'send-1')).toBe(false);
   });
 });

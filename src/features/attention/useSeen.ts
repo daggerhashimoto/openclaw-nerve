@@ -1,26 +1,38 @@
 /**
  * The board's seen keys, kept on the server beside Later (`/api/attention/seen`) so a failure
  * marked seen on the phone also leaves Failing on desktop. The list is read when the view shows,
- * every two minutes while it is on screen and the page is visible, when the page or window comes
+ * every two minutes while it is on screen, visible and online, when the page or window comes
  * back, and again on Refresh. Marking is immediate and tells the server.
  *
  * This browser's own copy (localStorage) stands in until the server answers, so a reload does not
  * flash seen failures back. An answer is joined to it, never swapped in, because a key is only
  * ever added: what this browser marked before the server kept any, or while it could not be
  * reached, is sent up on the next answer instead of lost. When the list cannot be read, this
- * browser's own marks stand.
+ * browser's own marks stand and `status` reports the degraded state until recovery.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { addSeen, readSeen, SEEN_CAP } from './attentionStorage';
+import type { SourceStatus } from './types';
 
 const SEEN_URL = '/api/attention/seen';
 const SEEN_POLL_MS = 2 * 60_000;
+export const SEEN_TIMEOUT_MS = 15_000;
+const RESUME_COALESCE_MS = 250;
+
+function isPageVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+function canPoll(): boolean {
+  return isPageVisible() && readOnlineStatus();
+}
 
 async function fetchSeen(signal: AbortSignal): Promise<string[]> {
   const res = await fetch(SEEN_URL, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json() as { seen?: unknown };
+  const data = await res.json() as { seen?: unknown } | null;
   if (!Array.isArray(data?.seen)) throw new Error('Unexpected answer');
   return data.seen.filter((key): key is string => typeof key === 'string');
 }
@@ -36,51 +48,155 @@ async function postSeen(keys: string[]): Promise<void> {
 
 export interface SeenList {
   seen: ReadonlySet<string>;
+  status: SourceStatus;
   /** Marks board item keys seen now, and tells the server. */
   mark: (keys: string[]) => void;
 }
 
 export function useSeen({ active, signal = 0 }: { active: boolean; signal?: number }): SeenList {
   const [seen, setSeen] = useState<ReadonlySet<string>>(readSeen);
+  const [status, setStatus] = useState<SourceStatus>({ state: 'loading' });
+  const askRef = useRef<((force?: boolean) => void) | null>(null);
+  const lastVisibilityResumeAt = useRef<number | null>(null);
+  const prevSignalRef = useRef(signal);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      askRef.current = null;
+      return;
+    }
     let cancelled = false;
     let controller: AbortController | null = null;
-    const ask = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let inFlight = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let paused = false;
+
+    const clearReqTimeout = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    const abortRequest = () => {
+      clearReqTimeout();
       controller?.abort();
-      controller = new AbortController();
+      controller = null;
+      inFlight = false;
+    };
+
+    const ask = async (force = false) => {
+      if (cancelled || !canPoll()) return;
+      if (!force && inFlight) return;
+      abortRequest();
+      const nextController = new AbortController();
+      controller = nextController;
+      inFlight = true;
+      let timedOut = false;
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          nextController.abort();
+          reject(new Error('Timed out'));
+        }, SEEN_TIMEOUT_MS);
+      });
       try {
-        const keys = await fetchSeen(controller.signal);
-        if (cancelled) return;
+        const keys = await Promise.race([fetchSeen(nextController.signal), timeoutPromise]);
+        if (cancelled || nextController.signal.aborted) return;
         const onServer = new Set(keys);
         // A key the server lacks was marked here before it kept any, or while it was out of reach.
         // Once its list is full, a missing key has aged out instead: sending it back would push
         // newer marks out, and two devices would trade them on every read.
         const unsent = keys.length < SEEN_CAP ? [...readSeen()].filter((key) => !onServer.has(key)) : [];
         setSeen(addSeen(keys));
+        setStatus({ state: 'live', checkedAt: Date.now() });
         if (unsent.length > 0) postSeen(unsent).catch(() => {});
-      } catch {
-        // Unread: this browser's own marks stand.
+      } catch (err) {
+        if (cancelled || (nextController.signal.aborted && !timedOut)) return;
+        const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
+        setStatus({ state: 'error', error });
+      } finally {
+        if (controller === nextController) {
+          clearReqTimeout();
+          controller = null;
+          inFlight = false;
+        }
       }
     };
-    void ask();
-    const timer = setInterval(() => { void ask(); }, SEEN_POLL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void ask();
+
+    askRef.current = (force = false) => { void ask(force); };
+
+    const stopPolling = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+      abortRequest();
+      paused = true;
     };
-    // Coming back to the window (a desktop window switch does not change visibility) reads too.
-    const onFocus = () => { void ask(); };
+
+    const startPolling = (fromVisibility: boolean) => {
+      if (timer !== null) return;
+      paused = false;
+      if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
+      void ask(false);
+      timer = setInterval(() => { void ask(false); }, SEEN_POLL_MS);
+    };
+
+    if (canPoll()) startPolling(false);
+    else paused = true;
+
+    const onVisible = () => {
+      if (!isPageVisible()) {
+        stopPolling();
+      } else if (paused && canPoll()) {
+        startPolling(true);
+      }
+    };
+    // Coming back to the window (a desktop window switch does not change visibility) reads too,
+    // coalesced with a visibilitychange resume that just ran.
+    const onFocus = () => {
+      if (!canPoll()) return;
+      if (
+        lastVisibilityResumeAt.current !== null &&
+        Date.now() - lastVisibilityResumeAt.current < RESUME_COALESCE_MS
+      ) {
+        return;
+      }
+      void ask(false);
+    };
+    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
+      if (!online) {
+        stopPolling();
+      } else if (paused && canPoll()) {
+        startPolling(false);
+      }
+    });
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
-      controller?.abort();
-      clearInterval(timer);
+      askRef.current = null;
+      if (timer !== null) clearInterval(timer);
+      abortRequest();
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onFocus);
+      unsubscribeOnline();
     };
+  }, [active]);
+
+  useEffect(() => {
+    const signalChanged = signal !== prevSignalRef.current;
+    prevSignalRef.current = signal;
+    if (!active || !signalChanged) return;
+    if (
+      lastVisibilityResumeAt.current !== null &&
+      Date.now() - lastVisibilityResumeAt.current < RESUME_COALESCE_MS
+    ) {
+      return;
+    }
+    askRef.current?.(true);
   }, [active, signal]);
 
   const mark = useCallback((keys: string[]) => {
@@ -89,5 +205,5 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
     postSeen(keys).catch(() => {});
   }, []);
 
-  return { seen, mark };
+  return { seen, status, mark };
 }

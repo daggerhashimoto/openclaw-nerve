@@ -1,0 +1,170 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useSeen } from './useSeen';
+
+const NOW = Date.UTC(2026, 11, 7, 16, 0, 0);
+const MINUTE = 60_000;
+const POLL_MS = 2 * MINUTE;
+
+function makeResponse(body: string, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => JSON.parse(body),
+    text: async () => body,
+  } as Response;
+}
+
+function setVisibility(state: 'visible' | 'hidden') {
+  act(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+function setOnline(online: boolean) {
+  act(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+    window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+  });
+}
+
+async function flush(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+describe('useSeen fault tolerance', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    localStorage.clear();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    Reflect.deleteProperty(document, 'visibilityState');
+    Reflect.deleteProperty(navigator, 'onLine');
+  });
+
+  it('exposes degraded status on HTTP 500, malformed JSON, empty body, and unexpected {}, preserves seen keys, and clears on recovery', async () => {
+    const key = 'tasks:t1:task-failed:100';
+    localStorage.setItem('nerve:attention:seen', JSON.stringify([key]));
+
+    const responses: Response[] = [
+      makeResponse('{"error":"down"}', 500),
+      makeResponse('<html>502</html>', 200),
+      makeResponse('', 200),
+      makeResponse('{}', 200),
+      makeResponse(JSON.stringify({ seen: [key] }), 200),
+    ];
+    let idx = 0;
+    global.fetch = vi.fn(async () => responses[Math.min(idx++, responses.length - 1)]) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useSeen({ active: true }));
+    await flush();
+
+    const statusOf = () => (result.current as { status?: { state: string } }).status;
+
+    // HTTP 500
+    expect(statusOf()?.state).toBe('error');
+    expect(result.current.seen.has(key)).toBe(true);
+
+    // Malformed JSON
+    await flush(POLL_MS);
+    expect(statusOf()?.state).toBe('error');
+    expect(result.current.seen.has(key)).toBe(true);
+
+    // Empty body
+    await flush(POLL_MS);
+    expect(statusOf()?.state).toBe('error');
+
+    // Unexpected {}
+    await flush(POLL_MS);
+    expect(statusOf()?.state).toBe('error');
+
+    // Recovery
+    await flush(POLL_MS);
+    expect(statusOf()?.state).toBe('live');
+    expect(result.current.seen.has(key)).toBe(true);
+  });
+
+  it('aborts hung requests on timeout, preserves seen keys, sets error status, and recovers cleanly', async () => {
+    const key = 'tasks:t1:task-failed:100';
+    let hang = false;
+    const signals: AbortSignal[] = [];
+
+    global.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      if (hang) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        });
+      }
+      return Promise.resolve(makeResponse(JSON.stringify({ seen: [key] }), 200));
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useSeen({ active: true }));
+    await flush();
+    expect(result.current.seen.has(key)).toBe(true);
+
+    hang = true;
+    await flush(POLL_MS);
+    const hungSignal = signals.at(-1);
+    expect(hungSignal).toBeDefined();
+
+    await flush(20_000);
+    expect(hungSignal!.aborted).toBe(true);
+    expect((result.current as { status?: { state: string } }).status?.state).toBe('error');
+    expect(result.current.seen.has(key)).toBe(true);
+
+    hang = false;
+    await flush(POLL_MS);
+    expect((result.current as { status?: { state: string } }).status?.state).toBe('live');
+  });
+
+  it('pauses while hidden and coalesces visibilitychange + window.focus + signal bump to exactly one catch-up fetch', async () => {
+    const fetchMock = vi.fn(async () => makeResponse(JSON.stringify({ seen: [] }), 200));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const { rerender } = renderHook(({ signal }) => useSeen({ active: true, signal }), { initialProps: { signal: 0 } });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    setVisibility('hidden');
+    fetchMock.mockClear();
+    await flush(6 * MINUTE);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    setVisibility('visible');
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    rerender({ signal: 1 });
+    await flush(50);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('pauses while offline and triggers one immediate recovery fetch on online', async () => {
+    const fetchMock = vi.fn(async () => makeResponse(JSON.stringify({ seen: [] }), 200));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    renderHook(() => useSeen({ active: true }));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    setOnline(false);
+    fetchMock.mockClear();
+    await flush(6 * MINUTE);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    setOnline(true);
+    await flush(50);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

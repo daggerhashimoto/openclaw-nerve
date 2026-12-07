@@ -1,7 +1,7 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
 import { readGatewayAttachmentPolicy, readGatewayMethods, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
-import { subscribeToOnlineStatus } from '@/pwa/online';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
@@ -163,6 +163,7 @@ export function useWebSocket(): UseWebSocketReturn {
 
   /** One reconnect attempt with the stored credentials: the backoff timer and retryNow both start it here. */
   const reconnectNow = useCallback(() => {
+    if (!readOnlineStatus()) return;
     const creds = credentialsRef.current;
     if (creds && !intentionalDisconnectRef.current && doConnectRef.current) {
       doConnectRef.current(creds.url, creds.token, true).catch(() => {
@@ -365,9 +366,15 @@ export function useWebSocket(): UseWebSocketReturn {
           return;
         }
 
-        // Attempt auto-reconnect
+        // Attempt auto-reconnect (paused while browser reports offline; online event resumes immediately)
         const attempt = ++reconnectAttemptRef.current;
         setReconnectAttempt(attempt);
+        setConnectionState('reconnecting');
+
+        if (!readOnlineStatus()) {
+          clearReconnectTimeout();
+          return;
+        }
 
         // The first close is the drop itself, so the third is the second failed reconnect. By then
         // the session may be gone (signed out elsewhere, expired): the proxy refuses the socket with
@@ -377,12 +384,11 @@ export function useWebSocket(): UseWebSocketReturn {
         const delay = reconnectDelayMs(attempt);
 
         console.debug(`[WS] Reconnecting in ${Math.round(delay)}ms (attempt ${attempt})`);
-        setConnectionState('reconnecting');
 
         reconnectTimeoutRef.current = setTimeout(reconnectNow, delay);
       };
     });
-  }, [clearConnectTimeout, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
+  }, [clearConnectTimeout, clearReconnectTimeout, reconnectNow, rejectPending, settleConnectFailure, settleConnectSuccess]);
   
   // Store doConnect in ref so it can reference itself for reconnection
   useEffect(() => {
@@ -437,6 +443,7 @@ export function useWebSocket(): UseWebSocketReturn {
   // The attempt counter is above zero for as long as a reconnect is under way, and only then.
   const retryNow = useCallback(() => {
     if (reconnectAttemptRef.current === 0) return;
+    if (!readOnlineStatus()) return;
     clearReconnectTimeout();
     // The backoff starts over: if this attempt fails too, the next waits one second again.
     reconnectAttemptRef.current = 0;
@@ -444,10 +451,14 @@ export function useWebSocket(): UseWebSocketReturn {
     reconnectNow();
   }, [clearReconnectTimeout, reconnectNow]);
 
-  // A reconnect that is waiting out its backoff goes at once when the network returns or the page is shown again.
+  // A reconnect pauses while offline and goes at once when the network returns or the page is shown again.
   useEffect(() => {
     const unsubscribeOnline = subscribeToOnlineStatus((online) => {
-      if (online) retryNow();
+      if (!online) {
+        clearReconnectTimeout();
+        return;
+      }
+      retryNow();
     });
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') retryNow();
@@ -457,7 +468,7 @@ export function useWebSocket(): UseWebSocketReturn {
       unsubscribeOnline();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [retryNow]);
+  }, [clearReconnectTimeout, retryNow]);
 
   return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods };
 }

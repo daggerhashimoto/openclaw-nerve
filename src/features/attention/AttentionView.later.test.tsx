@@ -304,12 +304,15 @@ describe('Later', () => {
     expect(screen.getByRole('button', { name: 'Later (1)' })).toBeInTheDocument();
   });
 
-  it('a Later list that cannot be read parks nothing', async () => {
+  it('a Later list that cannot be read keeps last known parked items and shows a quiet source line', async () => {
     localStorage.setItem('nerve:attention:later', JSON.stringify([{ key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE }]));
     fetchMock.mockImplementation(async (url, init) => (url === '/api/attention/later' && !init?.method ? json({ error: 'down' }, 500) : fakeServer(url, init)));
     setSources({ tasks: [task()] });
     await renderView();
-    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the API keys');
+    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Later (1)' })).toBeInTheDocument();
+    expect(localStorage.getItem('nerve:attention:later')).toContain('tasks:t1:review');
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/later/i);
   });
 
   it('Bring back returns the item at once and tells the server', async () => {
@@ -1138,5 +1141,81 @@ describe('the desktop Working slots rack', () => {
     expect(within(groups[0]).getAllByTestId('working-slot')).toHaveLength(1);
     expect(within(rack).getByTestId('slot-idle-roster')).toHaveTextContent('1 idle:');
     expect(within(rack).getByTestId('slot-idle-roster')).toHaveTextContent('Kim');
+  });
+});
+
+describe('Desk fault tolerance: Later/Seen degraded source line and 04:00 clock rollover', () => {
+  it('surfaces Later HTTP 500 in the quiet SourceLine while preserving parked entries and localStorage, and clears on recovery', async () => {
+    parked = [{ key: 'tasks:t1:review', wake: 'time', until: NOW + HOUR, parkedAt: NOW - MINUTE }];
+    setSources({ tasks: [task(), review('t2', 'Second review', 20)] });
+    await renderView();
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+    expect(localStorage.getItem('nerve:attention:later')).toContain('tasks:t1:review');
+
+    let failLater = true;
+    fetchMock.mockImplementation(async (url, init) => (
+      url === '/api/attention/later' && !init?.method && failLater
+        ? json({ error: 'down' }, 500)
+        : fakeServer(url, init)
+    ));
+
+    await pass(2 * MINUTE + 100);
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/later/i);
+    expect(localStorage.getItem('nerve:attention:later')).toContain('tasks:t1:review');
+    expect(screen.getByRole('button', { name: 'Later (1)' })).toBeInTheDocument();
+
+    failLater = false;
+    await pass(2 * MINUTE + 100);
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+  });
+
+  it('surfaces Seen HTTP 500 in the quiet SourceLine and clears on recovery', async () => {
+    setSources({ tasks: [failedTask()] });
+    await renderView();
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+
+    let failSeen = true;
+    fetchMock.mockImplementation(async (url, init) => (
+      url === '/api/attention/seen' && !init?.method && failSeen
+        ? json({ error: 'down' }, 500)
+        : fakeServer(url, init)
+    ));
+
+    await pass(2 * MINUTE + 100);
+    expect(screen.getByTestId('attention-source-line')).toHaveTextContent(/seen/i);
+
+    failSeen = false;
+    await pass(2 * MINUTE + 100);
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+  });
+
+  it('wakes scheduled Later item promptly at 04:00 and admits it directly into Needs you (not behind new pill)', async () => {
+    const T_035950 = new Date(2026, 11, 5, 3, 59, 50).getTime();
+    const T_040000 = new Date(2026, 11, 5, 4, 0, 0).getTime();
+    vi.setSystemTime(T_035950);
+
+    parked = [{ key: 'tasks:t-parked:review', wake: 'time', until: T_040000, parkedAt: T_035950 - HOUR }];
+    setSources({
+      tasks: [
+        { ...review('t-active', 'Active checkout fix', 10), updatedAt: T_035950 - 10 * MINUTE, resultAt: T_035950 - 10 * MINUTE },
+        { ...review('t-parked', 'Parked audit report', 20), updatedAt: T_035950 - 20 * MINUTE, resultAt: T_035950 - 20 * MINUTE },
+      ],
+      sources: {
+        tasks: { state: 'live', checkedAt: T_035950 },
+        proposals: { state: 'live', checkedAt: T_035950 },
+        crons: { state: 'live', checkedAt: T_035950 },
+      },
+    });
+    await renderView();
+
+    expect(screen.getByRole('button', { name: 'Later (1)' })).toBeInTheDocument();
+    expect(document.querySelector('[data-nav-group="work"]')?.textContent).not.toContain('Parked audit report');
+
+    // Advance only 12s (03:59:50 -> 04:00:02), well short of TICK_MS (30s), with no kanban poll updates
+    await pass(12_000);
+
+    expect(screen.queryByRole('button', { name: /^Later \(/ })).toBeNull();
+    expect(document.querySelector('[data-nav-group="work"]')?.textContent).toContain('Parked audit report');
+    expect(screen.queryByTestId('attention-new-pill')).toBeNull();
   });
 });

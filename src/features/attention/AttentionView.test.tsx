@@ -52,9 +52,20 @@ function boardSummaryCall(): SummariesArgs {
 vi.mock('./useAttentionSummaries', () => ({
   useAttentionSummaries: (args: SummariesArgs) => summariesMock(args),
 }));
-// The Later list has its own tests (AttentionView.later.test.tsx); here nothing is parked.
+// The Later and Seen HTTP sync have their own tests (AttentionView.later.test.tsx, useLater.test.ts, useSeen.test.ts).
 const NO_LATER = { entries: new Map(), status: { state: 'live' as const }, put: vi.fn(), bringBack: vi.fn(), reload: vi.fn() };
 vi.mock('./useLater', () => ({ useLater: () => NO_LATER }));
+vi.mock('./useSeen', async () => {
+  const React = await import('react');
+  const { addSeen, readSeen } = await import('./attentionStorage');
+  return {
+    useSeen: () => {
+      const [seen, setSeen] = React.useState<ReadonlySet<string>>(readSeen);
+      const mark = React.useCallback((keys: string[]) => { setSeen(addSeen(keys)); }, []);
+      return { seen, status: { state: 'live' as const }, mark };
+    },
+  };
+});
 vi.mock('./today/useDaySummary', () => ({ useDaySummary: () => undefined }));
 vi.mock('./useAttentionSources', () => ({
   useAttentionSources: () => sourcesMock(),
@@ -2543,5 +2554,112 @@ describe('asks after a reopen', () => {
     summariesMock.mockImplementation(() => fresh);
     rerenderWith({ active: true });
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
+  });
+});
+
+describe('Desk fault tolerance: initial WS outage, unified offline line, and hidden-tab tick pause', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(document, 'visibilityState');
+    Reflect.deleteProperty(navigator, 'onLine');
+  });
+
+  it('does not stay stuck showing "Loading sessions and chats." when initial WS connection fails', () => {
+    gatewayMock.mockReturnValue({ connectionState: 'connecting' });
+    sessionMock.mockReturnValue({ sessions: [], sessionsLoading: true, agentStatus: {}, busyState: {} });
+    setSources({ tasks: [task()] });
+    const { rerenderWith } = renderView();
+
+    gatewayMock.mockReturnValue({ connectionState: 'disconnected' });
+    rerenderWith({});
+
+    expect(screen.getByText(hasText(/Not connected since/))).toBeInTheDocument();
+    expect(screen.queryByText(/Loading.*sessions/i)).toBeNull();
+    expect(screen.getByText('Fix the flaky retry test')).toBeInTheDocument();
+  });
+
+  it('shows ONE unified quiet offline line on Desk (desktop and phone) instead of stacking SourceLine and Not connected', () => {
+    setSources({
+      tasks: [task()],
+      sources: {
+        tasks: { state: 'error', error: 'Failed to fetch' },
+        proposals: { state: 'live', checkedAt: NOW },
+        crons: { state: 'live', checkedAt: NOW },
+      },
+    });
+    gatewayMock.mockReturnValue({ connectionState: 'reconnecting' });
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+
+    const { rerenderWith } = renderView({ compact: false });
+    expect(screen.getByText(/Offline\./i)).toBeInTheDocument();
+    expect(screen.queryByText(hasText(/Not connected since/))).toBeNull();
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+
+    // Phone layout too
+    rerenderWith({ compact: true });
+    expect(screen.getByText(/Offline\./i)).toBeInTheDocument();
+    expect(screen.queryByText(hasText(/Not connected since/))).toBeNull();
+    expect(screen.queryByTestId('attention-source-line')).toBeNull();
+  });
+
+  it('bumps summaries signal immediately when WS reconnects after an outage', () => {
+    sessionMock.mockReturnValue({ sessions: FLEET, sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
+    setSources({ tasks: [task()] });
+    const { rerenderWith } = renderView();
+
+    gatewayMock.mockReturnValue({ connectionState: 'reconnecting' });
+    rerenderWith({});
+    const signalWhileDown = boardSummaryCall().signal;
+
+    gatewayMock.mockReturnValue({ connectionState: 'connected' });
+    rerenderWith({});
+    const signalAfterReconnect = boardSummaryCall().signal;
+
+    expect(signalAfterReconnect).not.toBe(signalWhileDown);
+  });
+
+  it('pauses the 30s tick interval while the tab is hidden and catches up on return to visible', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(NOW);
+    setSources({ tasks: [task({ resultAt: NOW - 2 * MINUTE })] });
+    renderView();
+    expect(screen.getByText(/Ready 2m ago/)).toBeInTheDocument();
+
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    // Advance 5 minutes while hidden: UI tick must NOT advance while hidden
+    act(() => { vi.advanceTimersByTime(5 * MINUTE); });
+    expect(screen.getByText(/Ready 2m ago/)).toBeInTheDocument();
+
+    // Return to visible: tick immediately catches up
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByText(/Ready 7m ago/)).toBeInTheDocument();
+  });
+
+  it('fires exact 04:00 working-day rollover promptly at 04:00 even without 5s kanban polls', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const T_035950 = new Date(2026, 11, 5, 3, 59, 50).getTime();
+    vi.setSystemTime(T_035950);
+    setSources({
+      tasks: [
+        task({ id: 't-done', title: 'Friday deploy', status: 'done', completedAt: T_035950 - 30 * MINUTE, updatedAt: T_035950 - 30 * MINUTE }),
+      ],
+      sources: {
+        tasks: { state: 'live', checkedAt: T_035950 },
+        proposals: { state: 'live', checkedAt: T_035950 },
+        crons: { state: 'live', checkedAt: T_035950 },
+      },
+    });
+    renderView();
+    expect(document.querySelector('#today-done-title')?.textContent).toMatch(/Friday/i);
+
+    // Advance only 12s (03:59:50 -> 04:00:02), well before 30s TICK_MS
+    act(() => { vi.advanceTimersByTime(12_000); });
+    expect(document.querySelector('#today-done-title')?.textContent).toMatch(/today/i);
   });
 });

@@ -33,6 +33,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useGateway } from '@/contexts/GatewayContext';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useSessionContext } from '@/contexts/SessionContext';
 import type { QuestionPrompt } from '@/features/questions/questionModel';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
@@ -95,7 +96,7 @@ import { PhoneMotion, SlotRack, type LiveSlotWork } from './slots/SlotRack';
 import { summaryAwaited } from './summaryShimmer';
 import type { SwipeConfig } from './SwipeRow';
 import { Clocked, DotRow } from './textBits';
-import { startOfWorkingDay } from './today/buildDay';
+import { startOfWorkingDay, WORKING_DAY_HOUR } from './today/buildDay';
 import { dayHeading } from './today/dayHeading';
 import type { TodaySection } from './today/todaySections';
 import { TodayView, type TodayParts } from './today/TodayView';
@@ -185,6 +186,17 @@ const OPEN_GATE_AWAITING_SESSIONS: Gate = { armed: false, baseline: null, awaitS
 interface Link {
   seen: 'none' | 'attempted' | 'connected';
   lostAt: number | null;
+  reconnects: number;
+}
+
+function nextLocalHour(after: number, hour: number): number {
+  const date = new Date(after);
+  date.setHours(hour, 0, 0, 0);
+  if (date.getTime() <= after) {
+    date.setDate(date.getDate() + 1);
+    date.setHours(hour, 0, 0, 0);
+  }
+  return date.getTime();
 }
 
 function readBriefHidden(): boolean {
@@ -295,6 +307,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const gateway = useGateway();
   const { connectionState } = gateway;
   const connected = connectionState === 'connected';
+  const isOnline = useOnlineStatus();
   const [segment] = useAttentionSegment();
   const jumpNonce = useAttentionJump();
   const desk = !compact;
@@ -310,7 +323,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const awayAtOpen = lastLook !== null && lookStart - lastLook > AWAY_MS;
   const [runWindow] = useState(() => lastLook ?? Date.now() - FIRST_RUN_WINDOW_MS);
   const [tick, setTick] = useState(() => Date.now());
-  const [link, setLink] = useState<Link>(() => ({ seen: connected ? 'connected' : 'none', lostAt: null }));
+  const [link, setLink] = useState<Link>(() => ({ seen: connected ? 'connected' : 'none', lostAt: null, reconnects: 0 }));
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [sinceOpen, setSinceOpen] = useState(false);
 
@@ -358,27 +371,90 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [active]);
 
   useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => setTick(Date.now()), TICK_MS);
-    return () => clearInterval(id);
-  }, [active]);
-
-  useEffect(() => {
     setLink((prev) => {
       if (connectionState === 'connected') {
-        return prev.seen === 'connected' && prev.lostAt === null ? prev : { seen: 'connected', lostAt: null };
+        if (prev.seen === 'connected' && prev.lostAt === null) return prev;
+        return {
+          seen: 'connected',
+          lostAt: null,
+          reconnects: prev.lostAt !== null ? prev.reconnects + 1 : prev.reconnects,
+        };
       }
-      if (connectionState === 'connecting' && prev.seen === 'none') return { seen: 'attempted', lostAt: null };
+      if (connectionState === 'connecting' && prev.seen === 'none') return { ...prev, seen: 'attempted', lostAt: null };
       const failed = prev.seen === 'connected' || (prev.seen === 'attempted' && connectionState === 'disconnected');
       return failed && prev.lostAt === null ? { ...prev, lostAt: Date.now() } : prev;
     });
   }, [connectionState]);
 
+  const now = Math.max(tick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
+  const dayStart = startOfWorkingDay(now);
+
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
-  const dayStart = startOfWorkingDay(tick);
   const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
   const laterList = useLater({ active, signal: refreshSignal });
-  const { seen, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
+  const { seen, status: seenStatus, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
+
+  const nextBoundary = useMemo(() => {
+    let nextWake: number | null = null;
+    for (const entry of laterList.entries.values()) {
+      if (entry.wake === 'time' && typeof entry.until === 'number' && entry.until > now) {
+        if (nextWake === null || entry.until < nextWake) nextWake = entry.until;
+      }
+    }
+    return Math.min(
+      nextLocalHour(now, 0),
+      nextLocalHour(now, WORKING_DAY_HOUR),
+      ...(nextWake !== null ? [nextWake] : []),
+    );
+  }, [laterList.entries, now]);
+
+  useEffect(() => {
+    if (!active) return;
+    let tickId: ReturnType<typeof setInterval> | null = null;
+    let boundaryId: ReturnType<typeof setTimeout> | null = null;
+
+    const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+
+    const stop = () => {
+      if (tickId !== null) {
+        clearInterval(tickId);
+        tickId = null;
+      }
+      if (boundaryId !== null) {
+        clearTimeout(boundaryId);
+        boundaryId = null;
+      }
+    };
+
+    const start = () => {
+      if (tickId === null) {
+        tickId = setInterval(() => setTick(Date.now()), TICK_MS);
+      }
+      if (boundaryId === null) {
+        const delay = Math.min(Math.max(0, nextBoundary - Date.now()), 2_147_000_000);
+        boundaryId = setTimeout(() => {
+          boundaryId = null;
+          setTick(Date.now());
+        }, delay);
+      }
+    };
+
+    if (isVisible()) start();
+
+    const onVisibility = () => {
+      if (!isVisible()) {
+        stop();
+      } else {
+        setTick(Date.now());
+        start();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
+  }, [active, nextBoundary]);
 
   const outage = !connected && link.lostAt !== null;
   // The gate holds the order, not the board: asked again, a source keeps its last answer on screen.
@@ -386,11 +462,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     tasks: polled.tasks,
     proposals: polled.proposals,
     crons: polled.crons,
-    sessions: sessionsLoading ? LOADING : outage ? DISCONNECTED : SESSIONS_LIVE,
+    sessions: outage ? DISCONNECTED : sessionsLoading ? LOADING : SESSIONS_LIVE,
     approvals: approvals.status.state === 'off' ? approvals.status : outage ? DISCONNECTED : approvals.status,
   }), [polled, sessionsLoading, outage, approvals.status]);
-
-  const now = Math.max(tick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
 
   const agentNames = useMemo(() => {
     const names = new Map<string, string>();
@@ -430,7 +504,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const summaries = useAttentionSummaries({
     active,
     sessionKeys: summaryKeys,
-    signal: `${currentEpoch}|${refreshSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
+    signal: `${currentEpoch}|${refreshSignal}|${link.reconnects}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
   });
 
   const itemSendsId = useSyncExternalStore(replyStore.subscribe, () =>
@@ -617,6 +691,23 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     });
   }, [allPendingPrompts, laterList.entries, now]);
 
+  // Track items parked during this epoch so a scheduled Later wake-up auto-admits directly into Needs you.
+  const [parkedSeen, setParkedSeen] = useState<{ epoch: number; keys: ReadonlySet<string> }>(
+    () => ({ epoch: currentEpoch, keys: new Set() }),
+  );
+  const currentParkedKeys = board.later.map((p) => p.item.key);
+  let knownParked = parkedSeen.epoch === currentEpoch ? parkedSeen.keys : new Set<string>();
+  if (parkedSeen.epoch !== currentEpoch || currentParkedKeys.some((key) => !knownParked.has(key))) {
+    const nextParked = new Set([...knownParked, ...currentParkedKeys]);
+    setParkedSeen({ epoch: currentEpoch, keys: nextParked });
+    knownParked = nextParked;
+  }
+  const isWokenLater = (item: AttentionItem) => {
+    if (knownParked.has(item.key)) return true;
+    const entry = laterList.entries.get(laterKeyOf(item));
+    return Boolean(entry && !isDismissal(entry));
+  };
+
   // Arrivals holding pill
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
   const holding = !hideNew;
@@ -635,9 +726,15 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const nextQuestions = decideStable
     .filter((item) => item.kind === 'ask' && replyingIn.has(item.detail.sessionKey ?? '') && heldDecide.includes(item.key))
     .map((item) => item.key);
+  const wokenFailing = failingStable
+    .filter((item) => heldFailing.includes(item.key) && isWokenLater(item))
+    .map((item) => item.key);
+  const wokenDecide = decideStable
+    .filter((item) => heldDecide.includes(item.key) && isWokenLater(item))
+    .map((item) => item.key);
   const autoReveal = [
-    ...(heldFailing.length > 0 && settledCount(failingStable, blocked.newKeys) === 0 ? heldFailing : []),
-    ...(heldDecide.length > 0 && settledCount(decideStable, decideNew) === 0 ? heldDecide : nextQuestions),
+    ...(heldFailing.length > 0 && settledCount(failingStable, blocked.newKeys) === 0 ? heldFailing : wokenFailing),
+    ...(heldDecide.length > 0 && settledCount(decideStable, decideNew) === 0 ? heldDecide : [...nextQuestions, ...wokenDecide]),
   ];
   if (autoReveal.length > 0) {
     const next = new Set([...revealed, ...autoReveal]);
@@ -1056,7 +1153,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
   const boardAllClear = brief.allClear && activeQuestions.length === 0;
-  const allClear = boardAllClear && connected;
+  const allClear = boardAllClear && connected && isOnline;
   const disconnectedSince = connected ? null : link.lostAt;
 
   // When an `ask_user` prompt sits first in Needs you, it holds the one warm primary button;
@@ -1717,7 +1814,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       slotsBoard={slotsBoard}
       now={now}
       compact={compact}
-      sessionsLoading={sessionsLoading}
+      sessionsLoading={sessionsLoading && !outage}
       hasAgentError={hasNotes(boardSources, 'agents')}
       hueFor={hueFor}
       liveOf={liveOf}
@@ -2004,12 +2101,24 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             {helpButton}
           </div>
 
-          <SourceLine sources={boardSources} cronRuns={cronRuns.status} compact={compact} onOpen={onOpen} />
-          {disconnectedSince !== null && (
+          <SourceLine
+            sources={boardSources}
+            cronRuns={cronRuns.status}
+            later={laterList.status}
+            seen={seenStatus}
+            offline={!isOnline}
+            compact={compact}
+            onOpen={onOpen}
+          />
+          {!isOnline ? (
+            <p className="cockpit-note m-0" role="status">
+              Offline. Showing the last known state.
+            </p>
+          ) : disconnectedSince !== null ? (
             <p className="cockpit-note m-0" role="status">
               <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
             </p>
-          )}
+          ) : null}
 
           {hasBriefSlot && !briefHidden && (
             <div data-testid="attention-day-slot" className="pt-0.5">
@@ -2068,7 +2177,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           ? 'Answered'
           : 'Waiting';
     const decisionsLive = actionableQuestions.length + decideLive.length;
-    const clear = !leadEl && decisionsLive === 0 && connected && sourcesAllLive(boardSources);
+    const clear = !leadEl && decisionsLive === 0 && connected && isOnline && sourcesAllLive(boardSources);
     const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
     const free = slotsBoard.idle;
 
@@ -2217,12 +2326,24 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               headlineText
             )}
           </h1>
-          <SourceLine sources={boardSources} cronRuns={cronRuns.status} compact={compact} onOpen={onOpen} />
-          {disconnectedSince !== null && (
+          <SourceLine
+            sources={boardSources}
+            cronRuns={cronRuns.status}
+            later={laterList.status}
+            seen={seenStatus}
+            offline={!isOnline}
+            compact={compact}
+            onOpen={onOpen}
+          />
+          {!isOnline ? (
+            <p className="cockpit-note m-0" role="status">
+              Offline. Showing the last known state.
+            </p>
+          ) : disconnectedSince !== null ? (
             <p className="cockpit-note m-0" role="status">
               <Clocked text={`Not connected since ${formatClock(disconnectedSince)}. Showing the last known state.`} />
             </p>
-          )}
+          ) : null}
           {/* No Since line here: the cards below carry what is new, so the lead is the first thing. */}
         </header>
 
@@ -2275,7 +2396,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           <PhoneMotion
             slotsBoard={slotsBoard}
             now={now}
-            sessionsLoading={sessionsLoading}
+            sessionsLoading={sessionsLoading && !outage}
             hasAgentError={hasNotes(boardSources, 'agents')}
             hueFor={hueFor}
             liveOf={liveOf}
@@ -2326,20 +2447,33 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 function SourceLine({
   sources,
   cronRuns,
+  later,
+  seen,
+  offline = false,
   compact,
   onOpen,
 }: {
   sources: AttentionSources;
   cronRuns: SourceStatus;
+  later?: SourceStatus;
+  seen?: SourceStatus;
+  offline?: boolean;
   compact: boolean;
   onOpen: (target: OpenTarget) => void;
 }) {
+  if (offline) return null;
   const unreadable = (['tasks', 'proposals', 'crons', 'approvals', 'asks'] as AttentionSource[])
     .map((source) => ({ source, status: statusOf(sources, source) }))
     .filter(({ status }) => status.state === 'error' && status.error !== NOT_CONNECTED);
   const named = unreadable.map(({ source, status }) => ({ name: SOURCE_NAMES[source], error: status.error?.trim() }));
   if (cronRuns.state === 'error' && sources.crons.state === 'live' && cronRuns.error !== NOT_CONNECTED) {
     named.push({ name: 'Cron runs', error: cronRuns.error?.trim() });
+  }
+  if (later?.state === 'error' && later.error !== NOT_CONNECTED) {
+    named.push({ name: 'Later', error: later.error?.trim() });
+  }
+  if (seen?.state === 'error' && seen.error !== NOT_CONNECTED) {
+    named.push({ name: 'Seen', error: seen.error?.trim() });
   }
   const tasksOff = sources.tasks.state === 'off';
   if (named.length === 0 && !tasksOff) return null;

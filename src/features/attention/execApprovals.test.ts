@@ -1,5 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
-import { isUnsupportedError, normalizeApproval, normalizeApprovalList, resolveApproval } from './execApprovals';
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { APPROVALS_POLL_MS, isUnsupportedError, normalizeApproval, normalizeApprovalList, resolveApproval, useExecApprovals } from './execApprovals';
+
+const gatewayRpcMock = vi.fn(async () => ({ approvals: [] }));
+vi.mock('@/contexts/GatewayContext', () => ({
+  useGateway: () => ({
+    rpc: gatewayRpcMock,
+    subscribe: () => () => {},
+  }),
+}));
 
 const NOW = 1_795_865_000_000;
 
@@ -80,5 +89,64 @@ describe('isUnsupportedError', () => {
   it('reads an unknown method as a gateway without approvals', () => {
     expect(isUnsupportedError(new Error('unknown method: exec.approval.list'))).toBe(true);
     expect(isUnsupportedError(new Error('Timeout'))).toBe(false);
+  });
+});
+
+describe('useExecApprovals hidden-tab and offline gating', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    gatewayRpcMock.mockClear();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, 'visibilityState');
+    Reflect.deleteProperty(navigator, 'onLine');
+  });
+
+  it('pauses exec.approval.list polling while hidden and catches up once on visible', async () => {
+    renderHook(() => useExecApprovals({ active: true, connected: true }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    gatewayRpcMock.mockClear();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(APPROVALS_POLL_MS * 3 + 5_000); });
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(0);
+
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('pauses exec.approval.list polling while offline and catches up once on online', async () => {
+    renderHook(() => useExecApprovals({ active: true, connected: true }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+      window.dispatchEvent(new Event('offline'));
+    });
+    gatewayRpcMock.mockClear();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(APPROVALS_POLL_MS * 2 + 5_000); });
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(0);
+
+    act(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+      window.dispatchEvent(new Event('online'));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(1);
   });
 });

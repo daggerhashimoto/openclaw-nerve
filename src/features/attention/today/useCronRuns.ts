@@ -1,18 +1,29 @@
 /**
- * Run history for the cron jobs that ran today, for the Today digest. Only jobs whose last run
- * falls on or after `dayStart` are asked, each with `GET /api/crons/:id/runs`, and again when
- * that last run changes. Read-only. A job that could not be read, or that ran today by its own
- * state but returned no runs for today, makes the source an error that names it; runs already
- * read are kept.
+ * Run history for the cron jobs that ran today, for the Today digest. Every job whose last run
+ * falls on or after `dayStart` is asked in bounded batches, each with `GET /api/crons/:id/runs`
+ * and its own request timeout, and again when that last run changes. Read-only. A job that could
+ * not be read, returned a malformed payload, or returned no runs for today makes the source an
+ * error that names it; runs already read are kept. Fetching pauses while hidden or offline.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { SourceStatus } from '../types';
 import type { CronRunEntry } from './buildDay';
 
-/** At most this many jobs are asked per load. */
+/** Legacy export kept for compatibility; all jobs that ran today are now loaded in bounded batches. */
 export const MAX_CRON_JOBS = 30;
+const CRON_RUNS_BATCH_SIZE = 20;
+export const CRON_RUNS_TIMEOUT_MS = 15_000;
+
+function isPageVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+function canPoll(): boolean {
+  return isPageVisible() && readOnlineStatus();
+}
 
 function toMs(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -40,20 +51,53 @@ export function normalizeCronRun(raw: Record<string, unknown>): CronRunEntry | n
   };
 }
 
-/** Unlike `useCrons().fetchRuns`, a failure throws, so the digest can say the job was not read. */
+/** Unlike `useCrons().fetchRuns`, a failure or malformed payload throws, so the digest can say the job was not read. */
 export async function loadCronRuns(id: string, signal?: AbortSignal): Promise<CronRunEntry[]> {
   const res = await fetch(`/api/crons/${encodeURIComponent(id)}/runs`, { signal });
   const data = await res.json().catch(() => null) as {
     ok?: boolean;
-    result?: { entries?: unknown[]; runs?: unknown[] } | unknown[];
+    result?: { entries?: unknown; runs?: unknown } | unknown[];
     error?: string;
   } | null;
   if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   const result = data.result;
-  const raw = Array.isArray(result) ? result : result?.entries ?? result?.runs ?? [];
-  return (raw as Record<string, unknown>[])
-    .map((entry) => (entry && typeof entry === 'object' ? normalizeCronRun(entry) : null))
+  const raw = Array.isArray(result)
+    ? result
+    : result && typeof result === 'object' && Array.isArray(result.entries)
+      ? result.entries
+      : result && typeof result === 'object' && Array.isArray(result.runs)
+        ? result.runs
+        : null;
+  if (!raw) throw new Error('Unexpected response');
+  return (raw as unknown[])
+    .map((entry) => (entry && typeof entry === 'object' && !Array.isArray(entry) ? normalizeCronRun(entry as Record<string, unknown>) : null))
     .filter((entry): entry is CronRunEntry => entry !== null);
+}
+
+/** Fetches one job's runs with an independent timeout linked to `parentSignal`. */
+async function loadCronRunsWithTimeout(id: string, parentSignal: AbortSignal): Promise<CronRunEntry[]> {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parentSignal.aborted) {
+    controller.abort();
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  }
+  parentSignal.addEventListener('abort', onParentAbort, { once: true });
+
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timeoutId = setTimeout(() => {
+      controller.abort();
+      reject(new Error('Timed out'));
+    }, CRON_RUNS_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([loadCronRuns(id, controller.signal), timeoutPromise]);
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+    parentSignal.removeEventListener('abort', onParentAbort);
+  }
 }
 
 interface Options {
@@ -71,37 +115,96 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart }: Options): 
   const [runs, setRuns] = useState<Record<string, CronRunEntry[]>>({});
   const [fetchStatus, setFetchStatus] = useState<SourceStatus>({ state: 'loading' });
   const [answered, setAnswered] = useState<string | null>(null);
+  const liveSignatureRef = useRef<string | null>(null);
 
-  const jobs = useMemo(() => crons
-    .filter((job) => (toMs(job.lastRun) ?? 0) >= dayStart)
-    .slice(0, MAX_CRON_JOBS), [crons, dayStart]);
+  const jobs = useMemo(
+    () => crons.filter((job) => (toMs(job.lastRun) ?? 0) >= dayStart),
+    [crons, dayStart],
+  );
   const signature = jobs.length > 0 ? JSON.stringify(jobs.map((job) => [job.id, job.name || job.id, job.lastRun ?? ''])) : '';
 
   useEffect(() => {
     if (!active || !signature) return;
-    const controller = new AbortController();
+    let cancelled = false;
+    let controller: AbortController | null = null;
+    let inFlight = false;
     const asked = (JSON.parse(signature) as [string, string, string][]).map(([id, name]) => ({ id, name }));
-    void (async () => {
-      const results = await Promise.allSettled(asked.map(({ id }) => loadCronRuns(id, controller.signal)));
-      if (controller.signal.aborted) return;
-      const failures: string[] = [];
-      const next: Record<string, CronRunEntry[]> = {};
-      results.forEach((result, index) => {
-        const { id, name } = asked[index];
-        if (result.status === 'rejected') {
-          failures.push(name);
-          return;
+
+    const run = async () => {
+      if (cancelled || !canPoll() || inFlight) return;
+      controller?.abort();
+      const nextController = new AbortController();
+      controller = nextController;
+      inFlight = true;
+      try {
+        const failures: string[] = [];
+        const next: Record<string, CronRunEntry[]> = {};
+        for (let i = 0; i < asked.length; i += CRON_RUNS_BATCH_SIZE) {
+          const batch = asked.slice(i, i + CRON_RUNS_BATCH_SIZE);
+          const results = await Promise.allSettled(
+            batch.map(({ id }) => loadCronRunsWithTimeout(id, nextController.signal)),
+          );
+          if (cancelled || nextController.signal.aborted) return;
+          results.forEach((result, offset) => {
+            const { id, name } = batch[offset];
+            if (result.status === 'rejected') {
+              failures.push(name);
+              return;
+            }
+            if (!result.value.some((entry) => entry.at >= dayStart)) {
+              failures.push(name);
+              return;
+            }
+            next[id] = result.value;
+          });
         }
-        if (!result.value.some((entry) => entry.at >= dayStart)) failures.push(name);
-        next[id] = result.value;
-      });
-      setRuns((prev) => ({ ...prev, ...next }));
-      setFetchStatus(failures.length > 0
-        ? { state: 'error', error: failures.join(', ') }
-        : { state: 'live', checkedAt: Date.now() });
-      setAnswered(signature);
-    })();
-    return () => controller.abort();
+        if (cancelled || nextController.signal.aborted) return;
+        if (Object.keys(next).length > 0) {
+          setRuns((prev) => ({ ...prev, ...next }));
+        }
+        if (failures.length > 0) {
+          liveSignatureRef.current = null;
+          setFetchStatus({ state: 'error', error: failures.join(', ') });
+        } else {
+          liveSignatureRef.current = signature;
+          setFetchStatus({ state: 'live', checkedAt: Date.now() });
+        }
+        setAnswered(signature);
+      } finally {
+        if (controller === nextController) {
+          controller = null;
+          inFlight = false;
+        }
+      }
+    };
+
+    const abortActive = () => {
+      controller?.abort();
+      controller = null;
+      inFlight = false;
+    };
+
+    if (canPoll()) void run();
+
+    const maybeResume = () => {
+      if (!canPoll()) {
+        abortActive();
+        return;
+      }
+      if (liveSignatureRef.current !== signature) {
+        void run();
+      }
+    };
+
+    const onVisibility = () => { maybeResume(); };
+    const unsubscribeOnline = subscribeToOnlineStatus(() => { maybeResume(); });
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      abortActive();
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribeOnline();
+    };
   }, [active, signature, dayStart]);
 
   // Only the jobs still in today's list count.

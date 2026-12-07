@@ -151,6 +151,32 @@ describe('useQuestions', () => {
     expect(hook.result.current.state.drafts['q-1']?.glance_job?.selected ?? []).toEqual([]);
   });
 
+  it('clears stuck submitting state when connectionState transitions connected -> reconnecting', async () => {
+    const handlers = new Set<(msg: GatewayEvent) => void>();
+    const rpc = vi.fn((method: string) => {
+      if (method === 'question.list') return Promise.resolve({ questions: [lifestyleRecord({ questions: lifestyleRecord().questions.slice(0, 1) })] });
+      if (method === 'question.resolve') return new Promise(() => {});
+      return Promise.resolve({});
+    });
+    const subscribe = (fn: (msg: GatewayEvent) => void) => {
+      handlers.add(fn);
+      return () => { handlers.delete(fn); };
+    };
+    const { result, rerender } = renderHook(
+      ({ connectionState }: { connectionState: UseQuestionsInput['connectionState'] }) =>
+        useQuestions({ rpc, subscribe, connectionState, currentSessionKey: SESSION, now: () => 10_000 }),
+      { initialProps: { connectionState: 'connected' as UseQuestionsInput['connectionState'] } },
+    );
+    await waitFor(() => expect(pendingForSession(result.current.state, SESSION)).toHaveLength(1));
+
+    act(() => { result.current.toggleOption('q-1', 'use_moment', 'Evenings'); });
+    act(() => { void result.current.submit('q-1'); });
+    expect(result.current.state.submitting['q-1']).toBe(true);
+
+    rerender({ connectionState: 'reconnecting' });
+    await waitFor(() => expect(result.current.state.submitting['q-1']).toBeFalsy());
+  });
+
   it('expires a question when its time runs out', async () => {
     vi.useFakeTimers();
     try {

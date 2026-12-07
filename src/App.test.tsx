@@ -2241,6 +2241,14 @@ describe('App connectivity banners', () => {
     mockViewport(true);
   });
 
+  it('suppresses the floating offline banner on Desk so only one quiet offline line renders', () => {
+    localStorage.setItem('nerve:viewMode', 'attention');
+    onlineStatus.value = false;
+    render(<App />);
+
+    expect(screen.queryByText(/Offline\. The gateway is unreachable/)).toBeNull();
+  });
+
   it('places the offline notice below the compact two-row top bar', () => {
     onlineStatus.value = false;
     render(<App />);

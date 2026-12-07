@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { GatewayEvent } from '@/types';
 import type { SourceStatus } from './types';
 
@@ -34,9 +35,18 @@ export interface ExecApproval {
 }
 
 const DECISIONS: ApprovalDecision[] = ['allow-once', 'allow-always', 'deny'];
-/** Re-read this often while the board is open, in case an event was missed. */
+/** Re-read this often while the board is open, visible and online, in case an event was missed. */
 export const APPROVALS_POLL_MS = 30_000;
+const RESUME_COALESCE_MS = 250;
 const UNSUPPORTED = /unknown method|method not found|does not support|missing scope|not authorized|unauthorized|forbidden/i;
+
+function isPageVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+function canPoll(): boolean {
+  return isPageVisible() && readOnlineStatus();
+}
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -112,7 +122,8 @@ export interface ExecApprovalsState {
 
 /**
  * Pending exec approvals while the board is open and the socket is up. Expired entries are
- * dropped on every read. `signal` changes (Refresh) read the list again.
+ * dropped on every read. `signal` changes (Refresh) read the list again. Polling pauses while
+ * the tab is hidden or the browser is offline.
  */
 export function useExecApprovals({ active, connected, signal }: { active: boolean; connected: boolean; signal?: unknown }): ExecApprovalsState {
   const gateway = useGateway() as Partial<ReturnType<typeof useGateway>>;
@@ -123,6 +134,10 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
   const [reloads, setReloads] = useState(0);
   const rpcRef = useRef(rpc);
   useEffect(() => { rpcRef.current = rpc; }, [rpc]);
+  const readRef = useRef<((force?: boolean) => void) | null>(null);
+  const lastVisibilityResumeAt = useRef<number | null>(null);
+  const prevReloadsRef = useRef(reloads);
+  const prevSignalRef = useRef(signal);
 
   const reload = useCallback(() => setReloads((n) => n + 1), []);
   const forget = useCallback((id: string) => {
@@ -131,11 +146,20 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
 
   const hasRpc = Boolean(rpc);
   useEffect(() => {
-    if (!active || !connected || !hasRpc) return;
+    if (!active || !connected || !hasRpc) {
+      readRef.current = null;
+      return;
+    }
     let cancelled = false;
-    const read = async () => {
+    let inFlight = false;
+    let id: ReturnType<typeof setInterval> | null = null;
+    let paused = false;
+
+    const read = async (force = false) => {
       const call = rpcRef.current;
-      if (!call) return;
+      if (cancelled || !call || !canPoll()) return;
+      if (!force && inFlight) return;
+      inFlight = true;
       try {
         const answer = await call('exec.approval.list', {});
         if (cancelled) return;
@@ -150,14 +174,71 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
         } else {
           setStatus({ state: 'error', error: error instanceof Error ? error.message : String(error) });
         }
+      } finally {
+        inFlight = false;
       }
     };
-    void read();
-    const id = setInterval(() => { void read(); }, APPROVALS_POLL_MS);
+
+    readRef.current = (force = false) => { void read(force); };
+
+    const stop = () => {
+      if (id !== null) {
+        clearInterval(id);
+        id = null;
+      }
+      paused = true;
+    };
+
+    const start = (fromVisibility: boolean) => {
+      if (id !== null) return;
+      paused = false;
+      if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
+      void read(false);
+      id = setInterval(() => { void read(false); }, APPROVALS_POLL_MS);
+    };
+
+    if (canPoll()) start(false);
+    else paused = true;
+
+    const onVisibility = () => {
+      if (!isPageVisible()) {
+        stop();
+      } else if (paused && canPoll()) {
+        start(true);
+      }
+    };
+    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
+      if (!online) {
+        stop();
+      } else if (paused && canPoll()) {
+        start(false);
+      }
+    });
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
-      clearInterval(id);
+      readRef.current = null;
+      if (id !== null) clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribeOnline();
     };
+  }, [active, connected, hasRpc]);
+
+  useEffect(() => {
+    const reloadsChanged = reloads !== prevReloadsRef.current;
+    const signalChanged = signal !== prevSignalRef.current;
+    prevReloadsRef.current = reloads;
+    prevSignalRef.current = signal;
+    if (!active || !connected || !hasRpc || (!reloadsChanged && !signalChanged)) return;
+    if (
+      signalChanged &&
+      !reloadsChanged &&
+      lastVisibilityResumeAt.current !== null &&
+      Date.now() - lastVisibilityResumeAt.current < RESUME_COALESCE_MS
+    ) {
+      return;
+    }
+    readRef.current?.(true);
   }, [active, connected, hasRpc, reloads, signal]);
 
   // A request lands at once; a resolve (from here, a channel or another client) reads the list again.

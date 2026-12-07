@@ -974,6 +974,48 @@ describe('useWebSocket', () => {
       expect(result.current.connectionState).toBe('reconnecting');
     });
 
+    it('does not schedule or attempt reconnects while navigator.onLine is false, and reconnects immediately on online', async () => {
+      const sockets = trackSockets();
+      const { result } = await connectHook(sockets);
+      expect(sockets).toHaveLength(1);
+
+      const onLineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      act(() => {
+        window.dispatchEvent(new Event('offline'));
+      });
+      await loseSocket(sockets);
+      await settle(15_000);
+
+      expect(sockets).toHaveLength(1);
+      expect(result.current.connectionState).toBe('reconnecting');
+
+      onLineSpy.mockReturnValue(true);
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+      expect(sockets).toHaveLength(2);
+    });
+
+    it('cancels a pending backoff reconnect timer if the browser goes offline before it fires', async () => {
+      const sockets = trackSockets();
+      await connectHook(sockets);
+      await loseSocket(sockets);
+      expect(sockets).toHaveLength(1);
+
+      const onLineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      act(() => {
+        window.dispatchEvent(new Event('offline'));
+      });
+      await settle(15_000);
+      expect(sockets).toHaveLength(1);
+
+      onLineSpy.mockReturnValue(true);
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+      expect(sockets).toHaveLength(2);
+    });
+
     it('does not retry when the browser goes offline', async () => {
       const sockets = trackSockets();
       await connectHook(sockets);

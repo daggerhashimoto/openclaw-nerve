@@ -1,8 +1,10 @@
 /**
  * Read-only polling of the three HTTP sources behind the Attention brief.
- * While the view is active: tasks and proposals every 5 s, crons every 60 s,
+ * While the view is active, visible and online: tasks and proposals every 5 s, crons every 60 s,
  * all fetched at once on activation. A tick is skipped while that source's
- * previous request is still pending. While inactive nothing is requested.
+ * previous request is still pending. Requests time out cleanly via AbortController.
+ * While inactive, hidden or offline nothing is requested; returning to visible or online
+ * performs one coalesced catch-up refresh per enabled source.
  * Only GET requests are made, and a failed poll keeps the last good data.
  */
 
@@ -10,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { AttentionSource, SourceStatus } from './types';
 
 type PolledSource = Exclude<AttentionSource, 'sessions' | 'approvals' | 'asks'>;
@@ -19,6 +22,8 @@ const PROPOSALS_URL = '/api/kanban/proposals?status=pending';
 const CRONS_URL = '/api/crons';
 const KANBAN_POLL_MS = 5_000;
 const CRONS_POLL_MS = 60_000;
+export const REQUEST_TIMEOUT_MS = 20_000;
+const RESUME_COALESCE_MS = 250;
 
 const LOADING: SourceStatus = { state: 'loading' };
 const OFF: SourceStatus = { state: 'off' };
@@ -28,7 +33,7 @@ export interface AttentionSources {
   proposals: KanbanProposal[];
   crons: CronJob[];
   sources: Record<PolledSource, SourceStatus>;
-  /** Fetch every enabled source now. Does nothing while inactive. */
+  /** Fetch every enabled source now. Does nothing while inactive, hidden or offline. */
   refresh: () => void;
 }
 
@@ -37,22 +42,58 @@ interface TasksPage {
   hasMore: boolean;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidTask(value: unknown): value is KanbanTask {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === 'string' &&
+    value.id.length > 0 &&
+    typeof value.title === 'string' &&
+    typeof value.status === 'string'
+  );
+}
+
+function isValidProposal(value: unknown): value is KanbanProposal {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === 'string' &&
+    value.id.length > 0 &&
+    typeof value.status === 'string' &&
+    isRecord(value.payload)
+  );
+}
+
+function isPageVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+function canPoll(): boolean {
+  return isPageVisible() && readOnlineStatus();
+}
+
 async function readTasksPage(res: Response): Promise<TasksPage> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { items?: unknown; hasMore?: unknown } | null;
   if (!Array.isArray(data?.items)) throw new Error('Unexpected response');
-  return { items: data.items as KanbanTask[], hasMore: data.hasMore === true };
+  const rawItems = data.items as unknown[];
+  if (!rawItems.every(isValidTask)) throw new Error('Unexpected response');
+  return { items: rawItems, hasMore: data.hasMore === true };
 }
 
-/** Every task, following `offset` until the server reports no more pages. */
+/** Every task, following `offset` until the server reports no more pages, deduplicated by id. */
 async function loadTasks(signal: AbortSignal): Promise<KanbanTask[]> {
-  const tasks: KanbanTask[] = [];
+  const byId = new Map<string, KanbanTask>();
   let offset = 0;
   for (;;) {
     const url = offset === 0 ? TASKS_URL : `${TASKS_URL}&offset=${offset}`;
     const page = await readTasksPage(await fetch(url, { signal }));
-    tasks.push(...page.items);
-    if (!page.hasMore || page.items.length === 0) return tasks;
+    for (const item of page.items) {
+      byId.set(item.id, item);
+    }
+    if (!page.hasMore || page.items.length === 0) return [...byId.values()];
     offset += page.items.length;
   }
 }
@@ -62,16 +103,30 @@ async function loadProposals(signal: AbortSignal): Promise<KanbanProposal[]> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { proposals?: unknown } | null;
   if (!Array.isArray(data?.proposals)) throw new Error('Unexpected response');
-  return data.proposals as KanbanProposal[];
+  const rawProposals = data.proposals as unknown[];
+  if (!rawProposals.every(isValidProposal)) throw new Error('Unexpected response');
+  return rawProposals;
 }
 
-/** Parsed the way `useCrons.fetchJobs` parses the same endpoint. */
+/** Parsed the way `useCrons.fetchJobs` parses the same endpoint, rejecting missing jobs arrays. */
 async function loadCrons(signal: AbortSignal): Promise<CronJob[]> {
   const res = await fetch(CRONS_URL, { signal });
-  const data = await res.json().catch(() => null) as { ok?: boolean; result?: { jobs?: unknown[]; details?: { jobs?: unknown[] } }; error?: string } | null;
+  const data = await res.json().catch(() => null) as {
+    ok?: boolean;
+    result?: { jobs?: unknown; details?: { jobs?: unknown } } | unknown[];
+    error?: string;
+  } | null;
   if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
-  const rawJobs = data.result?.jobs || data.result?.details?.jobs || (Array.isArray(data.result) ? data.result : []);
-  return (rawJobs as Record<string, unknown>[]).map(normalizeCronJob);
+  const result = data.result;
+  const rawJobs = Array.isArray(result)
+    ? result
+    : isRecord(result) && Array.isArray(result.jobs)
+      ? result.jobs
+      : isRecord(result) && isRecord(result.details) && Array.isArray(result.details.jobs)
+        ? result.details.jobs
+        : null;
+  if (!rawJobs || !rawJobs.every(isRecord)) throw new Error('Unexpected response');
+  return rawJobs.map(normalizeCronJob);
 }
 
 export function useAttentionSources(
@@ -86,17 +141,29 @@ export function useAttentionSources(
     crons: LOADING,
   });
   const controllers = useRef<Partial<Record<PolledSource, AbortController>>>({});
+  const timers = useRef<Partial<Record<PolledSource, ReturnType<typeof setTimeout>>>>({});
   const inFlight = useRef<Partial<Record<PolledSource, boolean>>>({});
+  const lastVisibilityResumeAt = useRef<number | null>(null);
+
+  const clearTimer = useCallback((source: PolledSource) => {
+    const timer = timers.current[source];
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      delete timers.current[source];
+    }
+  }, []);
 
   const abort = useCallback((source: PolledSource) => {
+    clearTimer(source);
     controllers.current[source]?.abort();
+    delete controllers.current[source];
     inFlight.current[source] = false;
-  }, []);
+  }, [clearTimer]);
 
   /**
    * One load. An explicit request (activation, Refresh) replaces an older one in flight; an
    * automatic poll tick is skipped while the previous request is still pending, so a slow
-   * source can finish instead of being aborted by every tick.
+   * source can finish instead of being aborted by every tick. Hung requests time out cleanly.
    */
   const poll = useCallback(async <T,>(
     source: PolledSource,
@@ -104,24 +171,36 @@ export function useAttentionSources(
     apply: (value: T) => void,
     automatic: boolean,
   ) => {
+    if (!canPoll()) return;
     if (automatic && inFlight.current[source]) return;
     abort(source);
     const controller = new AbortController();
     controllers.current[source] = controller;
     inFlight.current[source] = true;
+    let timedOut = false;
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timers.current[source] = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+        reject(new Error('Timed out'));
+      }, REQUEST_TIMEOUT_MS);
+    });
     try {
-      const value = await load(controller.signal);
+      const value = await Promise.race([load(controller.signal), timeoutPromise]);
       if (controller.signal.aborted) return;
       apply(value);
       setFetchStatus((prev) => ({ ...prev, [source]: { state: 'live', checkedAt: Date.now() } }));
     } catch (err) {
-      if (controller.signal.aborted) return;
-      const error = err instanceof Error ? err.message : String(err);
+      if (controller.signal.aborted && !timedOut) return;
+      const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
       setFetchStatus((prev) => ({ ...prev, [source]: { state: 'error', error } }));
     } finally {
-      if (controllers.current[source] === controller) inFlight.current[source] = false;
+      if (controllers.current[source] === controller) {
+        clearTimer(source);
+        inFlight.current[source] = false;
+      }
     }
-  }, [abort]);
+  }, [abort, clearTimer]);
 
   const fetchTasks = useCallback(
     (automatic = false) => poll('tasks', loadTasks, setTasks, automatic),
@@ -138,14 +217,53 @@ export function useAttentionSources(
 
   useEffect(() => {
     if (!active || !kanbanEnabled) return;
-    void fetchTasks();
-    void fetchProposals();
-    const id = setInterval(() => {
+    let id: ReturnType<typeof setInterval> | null = null;
+    let paused = false;
+
+    const stop = () => {
+      if (id !== null) {
+        clearInterval(id);
+        id = null;
+      }
+      abort('tasks');
+      abort('proposals');
+      paused = true;
+    };
+
+    const start = (fromVisibility: boolean) => {
+      if (id !== null) return;
+      paused = false;
+      if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
       void fetchTasks(true);
       void fetchProposals(true);
-    }, KANBAN_POLL_MS);
+      id = setInterval(() => {
+        void fetchTasks(true);
+        void fetchProposals(true);
+      }, KANBAN_POLL_MS);
+    };
+
+    if (canPoll()) start(false);
+    else paused = true;
+
+    const onVisibility = () => {
+      if (!isPageVisible()) {
+        stop();
+      } else if (paused && canPoll()) {
+        start(true);
+      }
+    };
+    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
+      if (!online) {
+        stop();
+      } else if (paused && canPoll()) {
+        start(false);
+      }
+    });
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribeOnline();
+      if (id !== null) clearInterval(id);
       abort('tasks');
       abort('proposals');
     };
@@ -153,18 +271,62 @@ export function useAttentionSources(
 
   useEffect(() => {
     if (!active) return;
-    void fetchCrons();
-    const id = setInterval(() => {
+    let id: ReturnType<typeof setInterval> | null = null;
+    let paused = false;
+
+    const stop = () => {
+      if (id !== null) {
+        clearInterval(id);
+        id = null;
+      }
+      abort('crons');
+      paused = true;
+    };
+
+    const start = (fromVisibility: boolean) => {
+      if (id !== null) return;
+      paused = false;
+      if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
       void fetchCrons(true);
-    }, CRONS_POLL_MS);
+      id = setInterval(() => {
+        void fetchCrons(true);
+      }, CRONS_POLL_MS);
+    };
+
+    if (canPoll()) start(false);
+    else paused = true;
+
+    const onVisibility = () => {
+      if (!isPageVisible()) {
+        stop();
+      } else if (paused && canPoll()) {
+        start(true);
+      }
+    };
+    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
+      if (!online) {
+        stop();
+      } else if (paused && canPoll()) {
+        start(false);
+      }
+    });
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribeOnline();
+      if (id !== null) clearInterval(id);
       abort('crons');
     };
   }, [active, fetchCrons, abort]);
 
   const refresh = useCallback(() => {
-    if (!active) return;
+    if (!active || !canPoll()) return;
+    if (
+      lastVisibilityResumeAt.current !== null &&
+      Date.now() - lastVisibilityResumeAt.current < RESUME_COALESCE_MS
+    ) {
+      return;
+    }
     if (kanbanEnabled) {
       void fetchTasks();
       void fetchProposals();

@@ -831,12 +831,16 @@ const thinkingSchema = z.enum([
   'ultra',
 ]);
 
+/** The longest result a reject keeps: `rejectTask`'s 4,000 characters and its "[truncated]" marker. */
+const FEEDBACK_RESULT_MAX_CHARS = 4_000 + '\n\n[truncated]'.length;
+
 const feedbackSchema = z.object({
   at: z.number(),
   by: taskActorSchema,
   note: z.string(),
-  // A reject keeps the result it sent back; a client that resends feedback must not drop it
-  result: z.string().max(50_000).optional(),
+  // A reject keeps the result it sent back; a client that resends feedback must not drop it, nor
+  // store a longer one than a reject can
+  result: z.string().max(FEEDBACK_RESULT_MAX_CHARS).optional(),
 });
 
 const runLinkSchema = z.object({

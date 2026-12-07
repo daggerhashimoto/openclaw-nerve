@@ -64,7 +64,7 @@ interface NavState {
 export const BACK_PRIORITY_OVERLAY = 40;
 /** An app view (Attention, Tasks) yields to Chat. */
 export const BACK_PRIORITY_VIEW = 20;
-/** A temporary return path such as "Back to Attention". */
+/** A temporary return path such as returning to the Desk. */
 export const BACK_PRIORITY_RETURN = 25;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

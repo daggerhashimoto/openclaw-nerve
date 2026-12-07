@@ -6,7 +6,6 @@
  * Dashboard data fetching is handled by useDashboardData.
  */
 import { flushSync } from 'react-dom';
-import { ArrowLeft } from 'lucide-react';
 import {
   useState,
   useEffect,
@@ -480,7 +479,7 @@ export default function App({ onLogout }: AppProps) {
   const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible));
   // Attention stays mounted once it has been shown, so its scroll and frozen order survive a visit elsewhere
   const [attentionMounted, setAttentionMounted] = useState(() => viewMode === 'attention');
-  // Set when an item opened from the brief; the Back to Attention bar shows while it is set
+  // Set when an item opened from the brief; hardware back returns to the Desk while it is set
   const [cameFromAttention, setCameFromAttention] = useState(false);
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
   const [pendingProposalId, setPendingProposalId] = useState<string | null>(null);
@@ -1591,19 +1590,6 @@ export default function App({ onLogout }: AppProps) {
         </Suspense>
       </PanelErrorBoundary>
       
-      {cameFromAttention && viewMode !== 'attention' && (
-        <div className="relative z-30 flex shrink-0 items-center border-b border-border bg-card px-2 max-[900px]:min-h-[44px]">
-          <button
-            type="button"
-            onClick={backToAttention}
-            className="shell-icon-button px-2 text-foreground max-[900px]:min-h-[44px]"
-          >
-            <ArrowLeft size={14} aria-hidden="true" />
-            Back to Desk
-          </button>
-        </div>
-      )}
-
       <div className="nerve-shell-main flex-1 flex overflow-hidden min-h-0">
         {/* File tree: desktop inline, mobile drawer */}
         {!isCompactLayout && (

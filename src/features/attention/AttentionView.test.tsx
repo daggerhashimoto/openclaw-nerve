@@ -1058,10 +1058,11 @@ describe('AttentionView', () => {
     rerenderWith({});
     expect(decideTitles()).toEqual(['First review']);
     expect(screen.getByTestId('attention-new-pill')).toHaveTextContent('1 new · Show');
-    // The heading counts it: it is real, only held back.
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
+    // The heading matches the rendered Needs you count while the arrival is held behind the pill.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
 
     fireEvent.click(screen.getByTestId('attention-new-pill'));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 waiting on you');
     expect(decideTitles()).toEqual(['First review', 'Earlier review']);
     expect(screen.getByText('New')).toBeInTheDocument();
     expect(screen.queryByTestId('attention-new-pill')).toBeNull();
@@ -1181,7 +1182,7 @@ describe('AttentionView', () => {
       expect(receipt).toHaveTextContent('Approved \u2018Fix the flaky retry test\u2019');
       expect(within(receipt).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
       expect(within(receipt).getByTestId('receipt-countdown')).toHaveTextContent('6s');
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing to show');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
 
       await pass(UNDO_WINDOW_MS - 1000);
       expect(within(screen.getByTestId('attention-receipt')).getByTestId('receipt-countdown')).toHaveTextContent('1s');

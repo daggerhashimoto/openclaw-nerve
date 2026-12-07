@@ -134,6 +134,8 @@ export interface BoardInput extends Omit<AttentionInput, 'asks'> {
   later?: ReadonlyMap<string, LaterEntry>;
   /** The questions the operator is answering, by session key (see {@link answeringAsks}). */
   answering?: ReadonlyMap<string, AnsweredAsk>;
+  /** Sessions blocked on an active ask_user prompt; they wait on the operator rather than working. */
+  awaitingSessions?: ReadonlySet<string> | Record<string, boolean>;
 }
 
 /**
@@ -242,7 +244,13 @@ export function buildBoard(input: BoardInput): Board {
     const key = getSessionKey(session);
     if (key) byKey.set(key, session);
   }
-  const live = new Set([...byKey].filter(([, session]) => isSessionLive(session, busyState, agentStatus)).map(([key]) => key));
+  const awaitingKeys: ReadonlySet<string> | undefined = !input.awaitingSessions
+    ? undefined
+    : input.awaitingSessions instanceof Set
+      ? input.awaitingSessions
+      : new Set(Object.entries(input.awaitingSessions as Record<string, boolean>).filter(([, value]) => value).map(([key]) => key));
+  const rawLive = new Set([...byKey].filter(([, session]) => isSessionLive(session, busyState, agentStatus)).map(([key]) => key));
+  const live = awaitingKeys?.size ? new Set([...rawLive].filter((key) => !awaitingKeys.has(key))) : rawLive;
   // Spawned sessions under each session: a chat with a working one under it is working.
   const spawnedUnder = new Map<string, string[]>();
   for (const [key, session] of byKey) {
@@ -267,7 +275,7 @@ export function buildBoard(input: BoardInput): Board {
   let unreadable = false;
   for (const key of askChatKeys(sessions, now, input.later)) {
     const session = byKey.get(key)!;
-    if (live.has(key) || workingBelow(key)) continue;
+    if (rawLive.has(key) || workingBelow(key)) continue;
     if (agentStatus[key]?.status === 'ERROR') continue;
     // Loading is a chat's first read only; read before, its last answer stands meanwhile.
     const read = input.asksRead?.has(key) ?? false;
@@ -358,7 +366,7 @@ export function buildBoard(input: BoardInput): Board {
   const lanes: Record<Lane, AttentionItem[]> = {
     failing: failingItems(brief.blocked),
     waiting: brief.decide.filter((item) => !answered.has(item.key)),
-    working: [...brief.progress, ...quiet],
+    working: [...brief.progress, ...quiet].filter((item) => !awaitingKeys?.has(item.detail.sessionKey ?? '')),
     done: brief.finished,
   };
 
@@ -375,6 +383,11 @@ export function buildBoard(input: BoardInput): Board {
   for (const item of lanes.waiting) {
     if (item.kind !== 'ask') set(item.detail.sessionKey, { lane: 'waiting', why: KIND_WORD[item.kind] });
   }
+  if (awaitingKeys?.size) {
+    for (const key of byKey.keys()) {
+      if (awaitingKeys.has(key)) set(key, { lane: 'waiting', why: 'Question' });
+    }
+  }
   for (const key of byKey.keys()) {
     if (live.has(key) || workingBelow(key)) set(key, { lane: 'working' });
   }
@@ -382,7 +395,40 @@ export function buildBoard(input: BoardInput): Board {
     if (!parkedKeys.has(item.key) && !answered.has(item.key)) set(item.detail.sessionKey, { lane: 'waiting', ask: item.detail.ask });
   }
 
-  const agents = buildAgents({ brief, sessions, agentStatus, busyState, agentNames, now });
+  const agents = awaitingKeys?.size
+    ? buildAgents({
+        brief: {
+          ...brief,
+          progress: brief.progress.filter((item) => !awaitingKeys.has(item.detail.sessionKey ?? '')),
+          blocked: brief.blocked.filter((item) => item.kind !== 'gone-quiet' || !awaitingKeys.has(item.detail.sessionKey ?? '')),
+          seen: {
+            ...brief.seen,
+            blocked: brief.seen.blocked.filter((item) => item.kind !== 'gone-quiet' || !awaitingKeys.has(item.detail.sessionKey ?? '')),
+          },
+        },
+        sessions: sessions.map((session) => {
+          const key = getSessionKey(session);
+          if (!key || !awaitingKeys.has(key)) return session;
+          return {
+            ...session,
+            hasActiveRun: false,
+            busy: false,
+            processing: false,
+            state: session.state === 'running' ? undefined : session.state,
+            agentState: session.agentState === 'running' ? undefined : session.agentState,
+            status: session.status === 'running' || session.status === 'busy' || session.status === 'queued' ? undefined : session.status,
+          };
+        }),
+        agentStatus: Object.fromEntries(
+          Object.entries(agentStatus).filter(([key, value]) => !awaitingKeys.has(key) || value.status === 'ERROR'),
+        ),
+        busyState: Object.fromEntries(
+          Object.entries(busyState).filter(([key]) => !awaitingKeys.has(key)),
+        ),
+        agentNames,
+        now,
+      })
+    : buildAgents({ brief, sessions, agentStatus, busyState, agentNames, now });
 
   const entries: BoardEntry[] = [];
   for (const lane of LANES) {

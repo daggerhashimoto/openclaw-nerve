@@ -30,6 +30,8 @@ import {
   processChatMessages,
   buildUserMessage,
   sendChatMessage,
+  historyRecordsSend,
+  rowsHoldSendReply,
   classifyCommittedRow,
   classifyStreamEvent,
   extractStreamDelta,
@@ -61,7 +63,7 @@ import { isSessionLive } from '@/lib/paneState';
 import type { ImageAttachment, ChatMsg, OutgoingUploadPayload, SendResult } from '@/features/chat/types';
 import type { RecoveryReason, RunReport, RunState } from '@/features/chat/operations';
 
-import { useChatMessages, markLiveFinal, mergeFinalMessages, patchThinkingDuration } from '@/hooks/useChatMessages';
+import { useChatMessages, markLiveFinal, mergeFinalMessages, patchThinkingDuration, HISTORY_LIMIT } from '@/hooks/useChatMessages';
 import type { OlderHistoryStatus } from '@/hooks/useChatMessages';
 import { useChatStreaming } from '@/hooks/useChatStreaming';
 import { useChatRecovery } from '@/hooks/useChatRecovery';
@@ -120,6 +122,8 @@ interface ChatContextValue {
   readOlderHistory: () => boolean;
   /** Widen the visible window so it starts at the held row `index` */
   showRowsFrom: (index: number) => void;
+  /** Read the rest of a row history cut short ("Show more"); throws when the gateway cannot give it */
+  showFullMessage: (row: ChatMsg) => Promise<void>;
   /** The reader has seen that loaded pages were dropped: stop saying so */
   dismissReloadedHistory: () => void;
   /** True once the current room's history has been fetched, so an empty room can say so */
@@ -1399,11 +1403,70 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
       return { ok: true };
     } catch (e) {
+      const errMsg = e instanceof Error ? e.message : String(e);
+
+      // The Gateway may have taken the prompt while the answer was lost with the connection.
+      // Read the session's history for the row the send key records before calling it a
+      // failure: the reply can already be on its way, and sending it again would run it twice.
+      const token = getGeneration();
+      // A run frame on this session after the read goes out (a run starting) is newer than
+      // what the read can say of the run.
+      const runEpoch = runEpochRef.current;
+      let recorded: Awaited<ReturnType<typeof readTail>> | null = null;
+      try {
+        const read = await readTail(sendSession, HISTORY_LIMIT, { join: false });
+        if (historyRecordsSend(read.raw, idempotencyKey)) recorded = read;
+      } catch {
+        // The read failed (still offline, say): this tab cannot vouch for the send.
+      }
+
+      if (recorded) {
+        const confirmMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: false } : m;
+        msgHook.setAllMessages(prev => prev.map(confirmMsg));
+        msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
+        try {
+          if (sendSession === currentSessionRef.current && token === getGeneration()) {
+            recordHistoryHeartbeat(recorded.heartbeatAt);
+          }
+          // The live frames of a run that started after the read went out speak for it, and for
+          // the transcript past what the read holds.
+          if (sendSession === currentSessionRef.current && token === getGeneration() && runEpoch === runEpochRef.current) {
+            // Put the recorded prompt (and anything the run committed) on screen as a history
+            // read would, and restore the run it reports so the reply has somewhere to land.
+            // A size-limited tail that joins nothing held would start the transcript over and
+            // drop the rows and pages held: a refresh, which reads back until it joins, brings it.
+            const staged = stageRead(sendSession, recorded);
+            if (staged.replaces) scheduleHistoryRefresh();
+            else staged.apply({ force: true });
+            restoreRun(sendSession, recorded.run, token);
+            const runId = recorded.run.active === true ? recorded.run.run?.runId : undefined;
+            if (isVoice && runId && voiceSendSeqRef.current === sendSeq) voiceRunRef.current = { runId };
+            // The run is over and nothing was on screen before the send. The gateway reads the
+            // transcript before it samples the run state, so a run that finished in between is
+            // reported over while its reply is not in this read: settle now only when the read
+            // holds the reply, and otherwise let recovery read again and settle on that read (a
+            // recovery already under way decides for itself).
+            if (recorded.run.active === false && !runOnScreen) {
+              if (!staged.replaces && rowsHoldSendReply(staged.rows, idempotencyKey)) {
+                runClocks.clear(sendSession);
+                setIsGenerating(false);
+                setRunStartedAt(null);
+                setProcessingStage(null);
+              } else if (!isRecoveryInFlight() && !isRecoveryPending()) {
+                triggerRecovery('chat-gap');
+              }
+            }
+          }
+        } catch {
+          // The prompt is confirmed either way; a later read reconciles the transcript.
+        }
+        return { ok: true };
+      }
+
       if (voiceSendSeqRef.current === sendSeq) {
         clearVoiceMessage();
         voiceRunRef.current = null;
       }
-      const errMsg = e instanceof Error ? e.message : String(e);
 
       const failMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: true } : m;
       msgHook.setAllMessages(prev => prev.map(failMsg));
@@ -1426,7 +1489,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
       return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true } : { ok: false, error: errMsg };
     }
-  }, [rpc, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking, runClocks]);
+  }, [rpc, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking, runClocks, readTail, stageRead, restoreRun, recordHistoryHeartbeat, getGeneration, scheduleHistoryRefresh, triggerRecovery, isRecoveryInFlight, isRecoveryPending]);
 
   // ─── Abort / Reset ────────────────────────────────────────────────────────
   const handleAbort = useCallback(async () => {
@@ -1497,6 +1560,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     rowsAbove: msgHook.rowsAbove,
     readOlderHistory: msgHook.readOlder,
     showRowsFrom: msgHook.showFrom,
+    showFullMessage: msgHook.showFullMessage,
     dismissReloadedHistory: msgHook.dismissReloaded,
     historyLoaded: msgHook.historyLoaded,
     showResetConfirm,
@@ -1519,6 +1583,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     msgHook.rowsAbove,
     msgHook.readOlder,
     msgHook.showFrom,
+    msgHook.showFullMessage,
     msgHook.dismissReloaded,
     msgHook.historyLoaded,
     showResetConfirm,

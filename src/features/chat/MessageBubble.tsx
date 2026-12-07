@@ -13,6 +13,7 @@ import { decodeHtmlEntities } from '@/lib/formatting';
 import type { ChatMsg } from './types';
 import type { BeadLinkTarget } from '@/features/beads';
 import { QuestionSummary } from '@/features/questions/QuestionSummary';
+import { ShowMoreButton } from './components/ShowMoreButton';
 
 // Lazy-load markdown renderer (includes highlight.js)
 const MarkdownRenderer = lazy(() => import('@/features/markdown/MarkdownRenderer').then(m => ({ default: m.MarkdownRenderer })));
@@ -43,6 +44,8 @@ interface MessageBubbleProps {
   pathLinkPrefixes?: string[];
   pathLinkAliases?: Record<string, string>;
   onOpenBeadId?: (target: BeadLinkTarget) => void | Promise<void>;
+  /** Read the rest of a message history cut short; shown as "Show more" when `msg.cutShort`. */
+  onShowMore?: (row: ChatMsg) => Promise<void>;
 }
 
 /** Accessible names for the assistant pane when it is lit. */
@@ -66,7 +69,7 @@ const timeClass = 'shrink-0 font-mono text-[0.8rem] tabular text-muted-foregroun
 /** Matches a fenced code block marker in raw message text. */
 const CODE_FENCE = /`{3}/;
 
-function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memoryKey, onToggleCollapse, onToggleMemory, searchQuery, isCurrentMatch, agentName, agentHue, onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId }: MessageBubbleProps) {
+function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memoryKey, onToggleCollapse, onToggleMemory, searchQuery, isCurrentMatch, agentName, agentHue, onOpenWorkspacePath, pathLinkPrefixes, pathLinkAliases, onOpenBeadId, onShowMore }: MessageBubbleProps) {
   const isUser = msg.role === 'user';
   const isAssistant = msg.role === 'assistant';
   const isSystem = msg.role === 'system' || msg.role === 'event';
@@ -87,6 +90,9 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
       console.warn('Clipboard copy failed', err);
     }
   }, [msg.rawText]);
+
+  // History cut the message short: the rest is read when asked
+  const showMore = msg.cutShort && onShowMore ? <ShowMoreButton onShowMore={() => onShowMore(msg)} /> : null;
 
   // An ended ask_user prompt: each question beside its answer, always open and compact.
   if (msg.questionSummary) {
@@ -116,6 +122,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
         {sysExpanded && (
           <div className="mb-2 max-h-[300px] overflow-y-auto rounded-[3px] border border-border bg-card px-3 py-2">
             <pre className="whitespace-pre-wrap font-mono text-[0.8rem] leading-relaxed text-muted-foreground"><SearchHighlight text={msg.rawText} query={searchQuery} /></pre>
+            {showMore}
           </div>
         )}
       </div>
@@ -160,7 +167,10 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
   // Intermediate assistant messages: narration between tool calls, not the final answer
   const isIntermediate = msg.intermediate && isAssistant;
 
+  // Keys on the toggle itself only: a control inside it (Show more, Retry, a link) keeps its own
+  // Enter and Space
   const toggleOnKey = (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggleCollapse(index); }
   };
 
@@ -230,6 +240,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
               <Suspense fallback={<span className="text-[0.8rem] text-muted-foreground">Loading</span>}>
                 <MarkdownRenderer content={displayContent} searchQuery={searchQuery} suppressImages={isAssistant} embedGoogleMaps onOpenWorkspacePath={onOpenWorkspacePath} pathLinkPrefixes={pathLinkPrefixes} pathLinkAliases={pathLinkAliases} onOpenBeadId={onOpenBeadId} />
               </Suspense>
+              {showMore}
             </div>
           )}
           <span className={timeClass}>{timeStr}</span>
@@ -282,6 +293,7 @@ function MessageBubbleInner({ msg, index, isCollapsed, isMemoryCollapsed, memory
           <MarkdownRenderer content={displayContent} searchQuery={searchQuery} suppressImages={isAssistant} embedGoogleMaps onOpenWorkspacePath={onOpenWorkspacePath} pathLinkPrefixes={pathLinkPrefixes} pathLinkAliases={pathLinkAliases} onOpenBeadId={onOpenBeadId} />
         </Suspense>
       )}
+      {showMore}
     </div>
   );
 
@@ -457,6 +469,8 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   // Content changes (for streaming updates)
   if (prev.msg.rawText !== next.msg.rawText) return false;
   if (prev.msg.html !== next.msg.html) return false;
+  if (prev.msg.cutShort !== next.msg.cutShort) return false;
+  if (prev.onShowMore !== next.onShowMore) return false;
   
   // System notification fields
   if (prev.msg.isSystemNotification !== next.msg.isSystemNotification) return false;

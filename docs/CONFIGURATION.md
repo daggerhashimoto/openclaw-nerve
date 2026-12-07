@@ -361,7 +361,7 @@ REPLICATE_BASE_URL=https://api.replicate.com/v1
 | `MEMORY_DIR` | `~/.openclaw/workspace/memory` | Main agent's daily memory files (`YYYY-MM-DD.md`) |
 | `SESSIONS_DIR` | `~/.openclaw/agents/main/sessions` | Main agent's session transcript directory, read for session lookups. Token usage reads it only from a Gateway without `sessions.usage` |
 | `NERVE_VOICE_PHRASES_PATH` | `~/.nerve/voice-phrases.json` | Location of the per-language voice phrase overrides |
-| `NERVE_WATCH_WORKSPACE_RECURSIVE` | `true` | Recursive `fs.watch` for workspace `file.changed` events outside `MEMORY.md` and `memory/`. Set to `false` if Linux runs out of inotify watchers (`ENOSPC`). Memory watchers stay on. |
+| `NERVE_WATCH_WORKSPACE_RECURSIVE` | `true` | Live workspace `file.changed` events outside `MEMORY.md` and `memory/`. On Linux each folder gets its own watch, skipping excluded and dot folders, up to 4,000 folders per workspace. Set to `false` if Linux runs out of inotify watchers (`ENOSPC`). Memory watchers stay on. |
 
 ```bash
 FILE_BROWSER_ROOT=/home/user
@@ -376,8 +376,8 @@ NERVE_WATCH_WORKSPACE_RECURSIVE=false
 
 Any file can be attached in the chat composer (paperclip, drag and drop, paste). How it reaches the agent depends on the Gateway:
 
-- **A Gateway that advertises attachment limits** (`policy.attachments` in its connect reply, current OpenClaw) takes each non-image file in `chat.send` itself. The Gateway stores the file where the agent reads it, so this works when Nerve runs on another host, for sandboxed agents, and wherever the agent's workspace is. Its limits apply: one attachment up to `agents.defaults.mediaMaxMb` (20 MB by default), and the whole request within the Gateway's frame limit (25 MB by default, with files about a third larger as base64). Nerve refuses a file over a limit in the composer, before sending, and names the limit. Nothing on the Nerve side caps the size. To allow bigger files, raise `agents.defaults.mediaMaxMb` in OpenClaw's configuration; the frame limit also has to allow them.
-- **Images** keep going through the server as before: saved in the main workspace and sent to the agent as a file reference.
+- **A Gateway that advertises attachment limits** (`policy.attachments` in its connect reply, current OpenClaw) takes every browser upload in `chat.send` itself, images included. The Gateway stores the file where the agent reads it, so this works when Nerve runs on another host, for sandboxed agents, and wherever the agent's workspace is. Its limits apply: a non-image file up to `agents.defaults.mediaMaxMb` (20 MB by default), an image up to the Gateway's image limit (6 MB by default, OpenClaw's agent-hydration cap), and the whole request within the Gateway's frame limit (25 MB by default, with files about a third larger as base64). Nerve refuses a file over a limit in the composer, before sending, and names the limit. Nothing on the Nerve side caps the size. To allow bigger files, raise `agents.defaults.mediaMaxMb` in OpenClaw's configuration; the frame limit also has to allow them.
+- **Workspace files attached with "Add to chat"** keep going through the server as before: saved in the main workspace and sent to the agent as a file reference.
 - **An older Gateway** that advertises no limits keeps the old way for every file: uploaded to the server, saved in the main workspace, and sent as a file reference. The flags below then decide what the picker offers, and the inline cap applies.
 
 The browser reads these flags from `GET /api/upload-config`. Boolean flags accept `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off`; invalid values fall back to the default.
@@ -388,10 +388,10 @@ The browser reads these flags from `GET /api/upload-config`. Boolean flags accep
 | `NERVE_UPLOAD_FILE_REFERENCE_ENABLED` | `false` | Allow attaching existing workspace files with the file browser's "Add to chat" action. With browser uploads off, that is the only way to attach a file. Also widens the picker to all file types on a Gateway without attachment limits. |
 | `NERVE_UPLOAD_TWO_MODE_ENABLED` | `false` | Only for a Gateway without attachment limits: widens the file picker from images to all file types. A current Gateway needs no flag, since its picker always offers every type. |
 | `NERVE_UPLOAD_INLINE_ATTACHMENT_MAX_MB` | `4` | Only for a Gateway without attachment limits: size cap for non-image browser uploads, in MB. A current Gateway's limits replace it. Images are not capped by this. |
-| `NERVE_UPLOAD_STAGING_TEMP_DIR` | `<workspace>/.temp/nerve-uploads` | Where browser uploads that go as file references (images, and every file with an older Gateway) are saved, in dated subfolders. Must be inside the main workspace root, or uploads fail. `~` is expanded. |
+| `NERVE_UPLOAD_STAGING_TEMP_DIR` | `<workspace>/.temp/nerve-uploads` | Where browser uploads that go as file references (every file with an older Gateway) are saved, in dated subfolders. Must be inside the main workspace root, or uploads fail. `~` is expanded. |
 | `NERVE_INBOUND_MEDIA_DIR` | `<OpenClaw state dir>/media/inbound` | Where the Gateway keeps the files that came with chat prompts, for the download links in the chat. Set it only when that directory is mounted on this server at another path. |
 
-A message can carry up to 4 attachments. Each file that goes as a file reference (images, or every file with an older Gateway) goes to the server in its own request, so the request body limit (about 13 MB) applies to each file, not to the pick; a file over it is refused with a message naming it, and the others of the pick are still attached. Files that go as attachments are sent to the Gateway directly and are not bound by it.
+A message can carry up to 4 attachments. Each browser upload that goes as a file reference (every file with an older Gateway) goes to the server in its own request, so the request body limit (about 13 MB) applies to each file, not to the pick; a file over it is refused with a message naming it, and the others of the pick are still attached. Workspace files attached with "Add to chat" are sent by path, not uploaded, so the limit does not apply to them. Files that go as attachments are sent to the Gateway directly and are not bound by it.
 
 #### Downloading attached files from the chat
 

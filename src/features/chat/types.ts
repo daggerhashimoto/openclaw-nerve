@@ -241,4 +241,9 @@ export interface ChatMsg {
   systemLabel?: string;
   /** An ended ask_user prompt shown as a compact question-and-answer summary (see QuestionSummary). */
   questionSummary?: QuestionPrompt;
+  /**
+   * On a row from history: chat.history cut the message's words short (past 8000 characters), and
+   * the row shows only the start. "Show more" reads the rest (see oversizedRows).
+   */
+  cutShort?: boolean;
 }

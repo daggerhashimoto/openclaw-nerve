@@ -65,9 +65,10 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          DESTINATION="platform=iOS Simulator,name=iPhone 15"
-          if ! xcrun simctl list devices available | grep -q "iPhone 15"; then
-            DESTINATION="platform=iOS Simulator,name=iPhone 14"
+          DESTINATION="platform=iOS Simulator,name=iPhone 16,OS=latest"
+          DEVICE=$(xcrun simctl list devices available | sed -n 's/^[[:space:]]*\(iPhone[^(]*\) (.*/\1/p' | head -1 | xargs)
+          if [ -n "$DEVICE" ]; then
+            DESTINATION="platform=iOS Simulator,name=$DEVICE,OS=latest"
           fi
           xcodebuild \
             -project Nerve.xcodeproj \

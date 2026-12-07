@@ -43,8 +43,8 @@ extension PushKitManager: PKPushRegistryDelegate {
     ) {
         // The registry was created with `.main`, so this callback is on main.
         let data = payload.dictionaryPayload.reduce(into: [String: String]()) { result, entry in
-            if let value = entry.value as? String {
-                result[entry.key] = value
+            if let key = entry.key as? String, let value = entry.value as? String {
+                result[key] = value
             }
         }
         let settings = NerveSettings.shared

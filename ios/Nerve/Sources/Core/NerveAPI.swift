@@ -30,6 +30,7 @@ enum NerveAPIError: Error, LocalizedError {
 /// Small JSON client for Nerve's API, authenticated with the WebView's
 /// session cookie, so the app has a single login. The cookie jar belongs to
 /// `WKWebsiteDataStore`, so it is read from there and attached manually.
+@MainActor
 enum NerveAPI {
     static func sessionCookie(for origin: String) async -> String? {
         guard let url = URL(string: origin), let host = url.host?.lowercased() else { return nil }

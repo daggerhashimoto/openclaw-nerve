@@ -258,9 +258,14 @@ function getLastAssistantText(
 /** The notes from earlier rounds a run's instructions and its report carry, the newest ones. */
 const KANBAN_PROMPT_MAX_NOTES = 5;
 
-function operatorNotesFor(task: KanbanTask): string[] {
+/**
+ * The feedback notes a task had at `before`, or all of them when no time is given (a launch builds
+ * the instructions from the task as it stands). A note written after a run started — a client can
+ * PATCH feedback while the child runs — was in no prompt, so a report of that run must not name it.
+ */
+function operatorNotesFor(task: KanbanTask, before?: number): string[] {
   return (task.feedback ?? [])
-    .filter((entry) => entry.note?.trim())
+    .filter((entry) => entry.note?.trim() && (before === undefined || entry.at <= before))
     .slice(-KANBAN_PROMPT_MAX_NOTES)
     .map((entry) => entry.note.trim());
 }
@@ -293,10 +298,12 @@ export function buildKanbanParentCompletionMessage(params: {
   ];
 
   // A run that followed the operator's review notes says so: the parent saw the task's first brief
-  // only, and would otherwise read the changed result as a run that went off the brief.
-  const notes = operatorNotesFor(params.task);
+  // only, and would otherwise read the changed result as a run that went off the brief. Only the
+  // notes the run's launch instructions carried count: feedback can be PATCHed while the child runs.
+  const startedAt = params.task.run?.startedAt;
+  const notes = startedAt === undefined ? [] : operatorNotesFor(params.task, startedAt);
   if (notes.length > 0) {
-    lines.push('', 'The operator sent this task back from review. This run was asked to follow their notes, oldest first:', ...notes.map((note) => `- ${note}`));
+    lines.push('', 'This run\'s instructions carried the operator\'s notes on the task, oldest first:', ...notes.map((note) => `- ${note}`));
   }
 
   if (params.outcome === 'completed') {
@@ -828,6 +835,8 @@ const feedbackSchema = z.object({
   at: z.number(),
   by: taskActorSchema,
   note: z.string(),
+  // A reject keeps the result it sent back; a client that resends feedback must not drop it
+  result: z.string().max(50_000).optional(),
 });
 
 const runLinkSchema = z.object({

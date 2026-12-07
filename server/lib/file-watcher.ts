@@ -15,7 +15,7 @@
  */
 
 import path from 'node:path';
-import { existsSync, readdirSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, readdirSync, watch, type Dirent, type FSWatcher } from 'node:fs';
 import { broadcast } from '../routes/events.js';
 import { config } from './config.js';
 import { resolveAgentWorkspace, type AgentWorkspace } from './agent-workspace.js';
@@ -302,6 +302,31 @@ function watchWorkspaceMemoryDir(workspace: AgentWorkspace): void {
   }
 }
 
+/**
+ * A memory/ folder the agent made after Nerve started. On Linux the workspace tree reports the folder but not a
+ * note written into it straight away, before the folder is watched itself, so the folder is watched from now on
+ * and each note already in it is sent, under the same key its watcher uses so the next change is not sent twice.
+ * The notes are listed after the watch is in place, so one written in between is not missed.
+ */
+function watchNewMemoryDir(workspace: AgentWorkspace): void {
+  watchWorkspaceMemoryDir(workspace);
+  const watcher = memoryDirWatchers.get(workspace.agentId);
+  if (!watcher) return;
+
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(workspace.memoryDir, { withFileTypes: true });
+  } catch {
+    // A file named memory, or a folder that went again: it is not watched, so a memory/ made later still is
+    memoryDirWatchers.delete(workspace.agentId);
+    watcher.close();
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.endsWith('.md')) announceDailyMemoryChanged(workspace.agentId, entry.name);
+  }
+}
+
 /** A folder or file the workspace watch leaves out: what the file browser hides, and dot paths. */
 function isSkippedInWorkspace(name: string): boolean {
   return isExcluded(name) || name.startsWith('.');
@@ -348,6 +373,7 @@ function watchWorkspaceTree(workspace: AgentWorkspace): void {
           return;
         }
         queueWorkspaceFileChanged(workspace.agentId, normalized);
+        if (normalized === 'memory' && !memoryDirWatchers.has(workspace.agentId)) watchNewMemoryDir(workspace);
       },
     });
 

@@ -2313,14 +2313,22 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     const otherQuestions = questionEntries.filter((_, index) => index !== leadIndex);
     const hasOthers = otherQuestions.length > 0 || failingRows.length > 0 || plateReceipts.length > 0 || rowItems.length > 0;
     const othersCount = Math.max(0, needsYouCount - (leadEl ? 1 : 0));
-    const othersTitle = leadEl
-      ? isFailurePlate
-        ? 'Failing'
-        : 'Also waiting'
-      : failingLive.length > 0
-        ? 'Failing'
-        : rowItems.every((item) => board.answered.has(item.key)) && otherQuestions.length === 0
-          ? 'Answered'
+    const onlyAnsweredOthers =
+      otherQuestions.length === 0 &&
+      failingRows.length === 0 &&
+      plateReceipts.length === 0 &&
+      rowItems.length > 0 &&
+      rowItems.every((item) => board.answered.has(item.key));
+    const othersTitle = onlyAnsweredOthers
+      ? 'Answered'
+      : leadEl
+        ? isFailurePlate
+          ? failingRows.length > 0
+            ? 'Failing'
+            : 'Also waiting'
+          : 'Also waiting'
+        : failingRows.length > 0
+          ? 'Failing'
           : 'Waiting';
     const decisionsLive = actionableQuestions.length + decideLive.length;
     const clear = !leadEl && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;

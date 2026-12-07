@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { QuestionsApi } from '@/features/questions/useQuestions';
@@ -207,6 +207,20 @@ beforeEach(() => {
     bringBack: vi.fn(),
     reload: vi.fn(),
   });
+  summariesMock.mockImplementation((args) => {
+    const out: Record<string, unknown> = {};
+    for (const key of args.sessionKeys) {
+      out[key] = {
+        status: 'ready',
+        text: 'Checked workspace state.',
+        updatedAt: NOW - 10 * MINUTE,
+        lastSpeaker: 'agent',
+        lastAt: NOW - 10 * MINUTE,
+        judged: true,
+      };
+    }
+    return out;
+  });
   approvalsMock.mockReturnValue({
     approvals: [],
     status: { state: 'live' as const, checkedAt: NOW },
@@ -403,6 +417,62 @@ describe('D-13 (UX-10, UX-14): failing-only Desk promotes lead failure to StartH
     plate.focus();
     fireEvent.keyDown(plate, { key: 'a' });
     expect(onOpen).toHaveBeenCalledWith({ type: 'session', key: 'agent:forge:sub:crashed' });
+  });
+
+  it('on phone, labels a remaining answered chat row "Answered" (not "Failing") when a sole failure holds StartHerePlate', async () => {
+    const rpc = vi.fn(async (method: string, params?: Record<string, unknown>) =>
+      method === 'chat.send' ? { runId: params?.idempotencyKey ?? 'run-1', status: 'started' } : {},
+    );
+    gatewayMock.mockReturnValue({
+      connectionState: 'connected',
+      rpc,
+      subscribe: vi.fn(() => () => {}),
+    });
+    summariesMock.mockImplementation((args) => {
+      const out: Record<string, unknown> = {};
+      for (const key of args.sessionKeys) {
+        if (key === 'agent:linus:main') {
+          out[key] = {
+            status: 'ready',
+            text: 'Drafted the release notes.',
+            updatedAt: NOW - 5 * MINUTE,
+            lastSpeaker: 'agent',
+            lastAt: NOW - 5 * MINUTE,
+            judged: true,
+            ask: 'Should I ship the release notes?',
+          };
+        } else {
+          out[key] = {
+            status: 'ready',
+            text: 'Checked workspace state.',
+            updatedAt: NOW - 10 * MINUTE,
+            lastSpeaker: 'agent',
+            lastAt: NOW - 10 * MINUTE,
+            judged: true,
+          };
+        }
+      }
+      return out;
+    });
+    setSources({ tasks: [failedTask()] });
+
+    render(<AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />);
+
+    // Lead starts on the chat question; answer it so it becomes an answered row and the sole failure takes StartHerePlate.
+    const initialLead = screen.getByTestId('attention-lead');
+    expect(initialLead).toHaveTextContent('Should I ship the release notes?');
+    fireEvent.click(within(initialLead).getByRole('button', { name: 'Reply' }));
+    const field = within(initialLead).getByRole('textbox', { name: 'Reply to Linus' });
+    fireEvent.change(field, { target: { value: 'Yes, ship them.' } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: 'Enter' });
+      await Promise.resolve();
+    });
+
+    const lead = screen.getByTestId('attention-lead');
+    expect(lead).toHaveTextContent('Deploy nightly search index');
+    expect(screen.getByRole('heading', { level: 2, name: 'Answered' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 2, name: /^Failing/ })).toBeNull();
   });
 });
 

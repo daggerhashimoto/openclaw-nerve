@@ -230,6 +230,8 @@ async function pollOnce(sessionKey: string) {
   try {
     const active = await transport.rpc(BETTER_METHOD, requestParams(run, 'active', receipt)) as BetterActive;
     if (runs.get(sessionKey) !== run) return;
+    // Cancel or Dismiss may have won while this poll was in flight.
+    if (!isBusy(run)) return;
     if (!active || !active.runId) {
       run.phase = 'error';
       run.error = 'This Better run is unavailable; run Better again.';
@@ -265,10 +267,11 @@ async function pollOnce(sessionKey: string) {
 async function takeResult(sessionKey: string) {
   const run = runs.get(sessionKey);
   const receipt = run ? receiptOf(run) : null;
-  if (!run || !receipt || !transport?.connected) return;
+  if (!run || !receipt || !isBusy(run) || !transport?.connected) return;
   try {
     const result = await transport.rpc(BETTER_METHOD, requestParams(run, 'take', receipt)) as BetterResult;
     if (runs.get(sessionKey) !== run) return;
+    if (!isBusy(run)) return;
     if (result.improved) {
       run.improved = result.improved;
       run.readOnly = result.readOnly === true;

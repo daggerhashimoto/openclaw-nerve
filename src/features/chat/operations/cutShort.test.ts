@@ -50,6 +50,25 @@ describe('rows of a cut message', () => {
     expect(rows.every((row) => !row.rawText.endsWith('...(truncated)...'))).toBe(true);
   });
 
+  it('are marked when a cut text block is followed by another, which joins it in one row', () => {
+    // chat.history cuts each text block on its own, so the marker can sit mid-row
+    const twoBlocks = (role: 'assistant' | 'user', id: string) => ({
+      role,
+      content: [{ type: 'text', text: cutText(LONG) }, { type: 'text', text: 'The closing words.' }],
+      timestamp: 2,
+      __openclaw: { id, truncated: true, reason: 'display-cap' },
+    }) as ChatMessage;
+    const rows = processChatMessages([twoBlocks('user', 'u-3'), twoBlocks('assistant', 'a-4')], OPTIONS);
+
+    expect(rows.map((row) => [row.role, row.cutShort])).toEqual([['user', true], ['assistant', true]]);
+    for (const row of rows) {
+      expect(row.rawText).not.toContain('(truncated)');
+      expect(row.html).not.toContain('(truncated)');
+      expect(row.rawText.endsWith('The closing words.')).toBe(true);
+      expect(LONG.startsWith(row.rawText.slice(0, -'\nThe closing words.'.length))).toBe(true);
+    }
+  });
+
   it('are left as they are when only tool output was cut, or nothing was', () => {
     const toolCut = {
       role: 'assistant',

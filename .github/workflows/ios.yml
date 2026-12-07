@@ -81,6 +81,19 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             test | tee xcodebuild.log
 
+      - name: Archive the App Store build (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project Nerve.xcodeproj \
+            -scheme Nerve \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Nerve.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            archive
+
       - name: Upload Xcode logs on failure
         if: failure()
         uses: actions/upload-artifact@v4

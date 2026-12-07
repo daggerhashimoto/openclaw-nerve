@@ -76,6 +76,7 @@ describe('useModelEffort', () => {
         { key: 'agent:main:subagent:preview-run', model: 'openrouter/xiaomi/mimo-v2-pro' },
       ],
       updateSession: vi.fn(),
+      refreshSessions: vi.fn().mockResolvedValue(undefined),
     });
 
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
@@ -571,6 +572,7 @@ describe('useModelEffort', () => {
         currentSession: TELEGRAM_SESSION,
         sessions: [{ key: TELEGRAM_SESSION, model: opts.sessionModel }],
         updateSession: vi.fn(),
+        refreshSessions: vi.fn().mockResolvedValue(undefined),
       });
       globalThis.fetch = vi.fn((input: string | URL | Request) => {
         const url = String(input);
@@ -746,7 +748,8 @@ describe('useModelEffort', () => {
         state.sessions = state.sessions.map((row) => (row.key === key ? { ...row, ...updates } : row));
       });
       mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: GLM.id, thinking: '--' });
-      mockUseSessionContext.mockImplementation(() => ({ ...state, updateSession }));
+      const refreshSessions = vi.fn().mockResolvedValue(undefined);
+      mockUseSessionContext.mockImplementation(() => ({ ...state, updateSession, refreshSessions }));
       return state;
     }
 
@@ -1165,6 +1168,57 @@ describe('useModelEffort', () => {
 
       expect(result.current.selectedModel).toBe(QWEN.id);
     });
+
+    it('offers the picked model\'s own effort levels and default right after the pick, and keeps the pick on the button', async () => {
+      stubRuntime({});
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const level = (id: string) => ({ id, label: id });
+      const state = {
+        currentSession: MAIN,
+        sessions: [{
+          key: MAIN,
+          model: GLM.id,
+          thinkingDefault: 'medium',
+          thinkingLevels: ['off', 'low', 'medium', 'high'].map(level),
+        }] as Array<Record<string, unknown>>,
+      };
+      // What the gateway lists once the room runs on the new model: that model's ladder and default
+      const refreshSessions = vi.fn(async () => {
+        state.sessions = [{
+          key: MAIN,
+          model: QWEN.id,
+          thinkingDefault: 'high',
+          thinkingLevels: ['off', 'low', 'high', 'max', 'ultra'].map(level),
+        }];
+      });
+      const updateSession = vi.fn((key: string, updates: Record<string, unknown>) => {
+        state.sessions = state.sessions.map((row) => (row.key === key ? { ...row, ...updates } : row));
+      });
+      mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: GLM.id, thinking: '--' });
+      mockUseSessionContext.mockImplementation(() => ({ ...state, updateSession, refreshSessions }));
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.modelOptions.map((option) => option.value)).toContain(QWEN.id);
+      });
+      expect(result.current.effortOptions[0]).toEqual({ value: 'thinkingDefault', label: 'medium (default)' });
+
+      await act(async () => {
+        await result.current.handleModelChange(QWEN.id);
+      });
+      rerender();
+
+      expect(refreshSessions).toHaveBeenCalled();
+      expect(result.current.selectedModel).toBe(QWEN.id);
+      expect(result.current.effortOptions).toEqual([
+        { value: 'thinkingDefault', label: 'high (default)' },
+        { value: 'off', label: 'off' },
+        { value: 'low', label: 'low' },
+        { value: 'high', label: 'high' },
+        { value: 'max', label: 'max' },
+        { value: 'ultra', label: 'ultra' },
+      ]);
+    });
   });
 });
 
@@ -1195,6 +1249,7 @@ describe('useModelEffort harness labels', () => {
       currentSession: ROOM,
       sessions: [{ key: ROOM, model: sessionModel }],
       updateSession: vi.fn(),
+      refreshSessions: vi.fn().mockResolvedValue(undefined),
     });
     return rpc;
   }
@@ -1336,6 +1391,97 @@ describe('useModelEffort harness labels', () => {
 
     expect(result.current.selectedModel).toBe(HAIKU_GO.id);
     expect(result.current.selectedModelLabel).toBe('OpenCode Go - Claude Haiku 5.5');
+  });
+
+  describe('a session row that names its model as sessions.list does, a bare id and its provider', () => {
+    // What OpenClaw lists for a chat moved to OpenCode Go's Claude Haiku 5.5
+    const GO_HAIKU_ROW = { model: 'claude-haiku-5-5', modelProvider: 'opencode-go' };
+
+    it('shows the harness the session runs on, after a reload', async () => {
+      mockUseGateway.mockReturnValue({ rpc: vi.fn(), connectionState: 'connected', model: SONNET.id, thinking: '--' });
+      mockUseSessionContext.mockReturnValue({
+        currentSession: ROOM,
+        sessions: [{ key: ROOM, ...GO_HAIKU_ROW }],
+        updateSession: vi.fn(),
+        refreshSessions: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.selectedModel).toBe(HAIKU_GO.id);
+      });
+      expect(result.current.selectedModelLabel).toBe('OpenCode Go - Claude Haiku 5.5');
+    });
+
+    it('does not read the primary model\'s twin as the inherited primary', async () => {
+      globalThis.fetch = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.split('?')[0] === '/api/gateway/models') {
+          return Promise.resolve(jsonResponse({ models: [{ ...HAIKU_CC, role: 'primary' }, HAIKU_GO], error: null }));
+        }
+        if (url.startsWith('/api/gateway/session-info?sessionKey=')) return Promise.resolve(jsonResponse({}));
+        if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+          return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof globalThis.fetch;
+      mockUseGateway.mockReturnValue({ rpc: vi.fn(), connectionState: 'connected', model: HAIKU_CC.id, thinking: '--' });
+      mockUseSessionContext.mockReturnValue({
+        currentSession: ROOM,
+        sessions: [{ key: ROOM, ...GO_HAIKU_ROW }],
+        updateSession: vi.fn(),
+        refreshSessions: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const { result } = renderHook(() => useModelEffort());
+
+      await waitFor(() => {
+        expect(result.current.modelOptions).toHaveLength(3);
+        expect(result.current.selectedModel).toBe(HAIKU_GO.id);
+      });
+      expect(result.current.selectedModelLabel).toBe('OpenCode Go - Claude Haiku 5.5');
+    });
+
+    it.each([
+      ['with its provider', { model: 'claude-haiku-5-5', modelProvider: 'opencode-go' }],
+      ['as a bare id only', { model: 'claude-haiku-5-5' }],
+    ])('keeps the picked twin on the button after the gateway lists the row and the confirmation poll reports it %s', async (_how, reported) => {
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const state = { currentSession: ROOM, sessions: [{ key: ROOM, model: SONNET.id }] as Array<Record<string, unknown>> };
+      const refreshSessions = vi.fn(async () => { state.sessions = [{ key: ROOM, ...GO_HAIKU_ROW }]; });
+      const updateSession = vi.fn((key: string, updates: Record<string, unknown>) => {
+        state.sessions = state.sessions.map((row) => (row.key === key ? { ...row, ...updates } : row));
+      });
+      mockUseGateway.mockReturnValue({ rpc, connectionState: 'connected', model: SONNET.id, thinking: '--' });
+      mockUseSessionContext.mockImplementation(() => ({ ...state, updateSession, refreshSessions }));
+      globalThis.fetch = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.split('?')[0] === '/api/gateway/models') return Promise.resolve(jsonResponse({ models: CATALOG, error: null }));
+        if (url.startsWith('/api/gateway/session-info?sessionKey=')) return Promise.resolve(jsonResponse(reported));
+        if (url.startsWith('/api/sessions/runtime?sessionKey=')) {
+          return Promise.resolve(jsonResponse({ ok: true, model: null, thinking: null, missing: true }));
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof globalThis.fetch;
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.modelOptions.length).toBeGreaterThan(CATALOG.length);
+      });
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => {
+        await result.current.handleModelChange(HAIKU_GO.id);
+      });
+      rerender();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      rerender();
+
+      expect(result.current.selectedModel).toBe(HAIKU_GO.id);
+      expect(result.current.selectedModelLabel).toBe('OpenCode Go - Claude Haiku 5.5');
+    });
   });
 
   describe('a session that reports its model after a reload', () => {

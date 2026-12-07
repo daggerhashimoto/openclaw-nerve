@@ -75,6 +75,8 @@ interface GatewaySessionSummary {
   sessionKey?: string;
   key?: string;
   model?: string;
+  /** The provider of `model`, which the gateway lists as a bare id. */
+  modelProvider?: string;
   thinking?: string;
   thinkingLevel?: string;
 }
@@ -630,7 +632,7 @@ function pickPreferredSessionKey(sessions: GatewaySessionSummary[]): string {
 
 app.get('/api/gateway/session-info', rateLimitGeneral, async (c) => {
   const requestedSessionKey = c.req.query('sessionKey')?.trim() || '';
-  const info: { model?: string; thinking?: string } = {};
+  const info: { model?: string; modelProvider?: string; thinking?: string } = {};
 
   // Primary: fetch per-session data from sessions.list (source of truth for per-session state)
   try {
@@ -653,6 +655,8 @@ app.get('/api/gateway/session-info', rateLimitGeneral, async (c) => {
     const session = sessions.find(s => (s.sessionKey || s.key) === sessionKey);
     if (session) {
       if (session.model) info.model = session.model;
+      // A bare id needs its provider to tell a model from its twin on another harness
+      if (session.model && session.modelProvider) info.modelProvider = session.modelProvider;
       const thinking = session.thinking || session.thinkingLevel;
       if (thinking) info.thinking = thinking.toLowerCase();
     }

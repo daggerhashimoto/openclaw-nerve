@@ -68,10 +68,12 @@ vi.mock('@/features/voice/useVoiceInput', () => ({
   },
 }));
 
+const { tabCompletionResetMock } = vi.hoisted(() => ({ tabCompletionResetMock: vi.fn() }));
+
 vi.mock('@/hooks/useTabCompletion', () => ({
   useTabCompletion: () => ({
     handleKeyDown: vi.fn(() => false),
-    reset: vi.fn(),
+    reset: tabCompletionResetMock,
   }),
 }));
 
@@ -1284,6 +1286,44 @@ describe('InputBar', () => {
       expect(onSend.mock.calls[1][0]).toBe('half-written thought');
       expect(onSend.mock.calls[1][2].descriptors[0]).toMatchObject({ name: 'keep-me.png' });
       expect(addToHistory).toHaveBeenCalledWith('half-written thought');
+    });
+
+    it('keeps a spoken message the send refused, after the typed draft, and says why', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' });
+      const { textarea } = renderComposer(onSend);
+      typeDraft(textarea, 'half-written thought');
+      tabCompletionResetMock.mockClear();
+
+      act(() => {
+        voiceMock.onTranscription?.('turn on the lights');
+      });
+      await flushPendingSends();
+
+      expect(onSend.mock.calls[0]).toEqual(['[voice] turn on the lights']);
+      expect(textarea.value).toBe('half-written thought\n\nturn on the lights');
+      // A Tab completion from before cannot put its old text back over the recovered words.
+      expect(tabCompletionResetMock).toHaveBeenCalled();
+      expect(screen.getByText('The Gateway did not take this message: Not connected')).toBeInTheDocument();
+    });
+
+    it('closes a slash menu over a refused spoken message, so Enter cannot replace the recovered words', async () => {
+      const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' });
+      const { textarea } = renderComposer(onSend);
+      typeDraft(textarea, '/mo');
+      expect(screen.getByRole('listbox', { name: 'Slash commands' })).toBeInTheDocument();
+
+      act(() => {
+        voiceMock.onTranscription?.('turn on the lights');
+      });
+      await flushPendingSends();
+
+      expect(textarea.value).toBe('/mo\n\nturn on the lights');
+      expect(screen.queryByRole('listbox', { name: 'Slash commands' })).not.toBeInTheDocument();
+      // Enter sends the recovered draft as typed; no command is applied over it.
+      onSend.mockResolvedValue({ ok: true });
+      fireEvent.keyDown(textarea, { key: 'Enter' });
+      await flushPendingSends();
+      expect(onSend.mock.calls[1][0]).toBe('/mo\n\nturn on the lights');
     });
 
     it.each([

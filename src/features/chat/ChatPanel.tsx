@@ -524,6 +524,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
 
   // Content that grows after it rendered (a lazy chart, an image that loads, an embed)
   // changes no message, so follow it here while the chat follows the conversation.
+  // The same when the list itself gets shorter (the phone keyboard, a taller composer,
+  // the question dock): nothing scrolls and no row changes, so only this sees it.
   useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
@@ -538,6 +540,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       lastScrollTop.current = el.scrollTop;
     });
     observer.observe(content);
+    observer.observe(el);
     return () => observer.disconnect();
   }, [restoreAnchor]);
 

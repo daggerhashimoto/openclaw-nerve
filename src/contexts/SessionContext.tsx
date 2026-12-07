@@ -38,6 +38,30 @@ const TERMINAL_PING_DEDUP_MS = 5_000;
 // Use the full session list for the sidebar so older root chats stay visible.
 const FULL_SESSIONS_LIMIT = 1000;
 const MAIN_SESSION_KEY = 'agent:main:main';
+/**
+ * The chat open in this browser tab, so a reload reopens it. Per tab (sessionStorage), so two tabs
+ * can sit in different chats. It is only a preference: the first list decides whether it still exists.
+ */
+const OPEN_SESSION_STORAGE_KEY = 'nerve:openSession';
+
+/**
+ * The chat to have open after a list: the preferred one while the list has it, else the first
+ * agent's main chat. With no agent's main chat listed (a new gateway lists none until the first
+ * message), the default agent's main chat: a message sent there creates it.
+ */
+function openableSessionKey(sessions: Session[], preferredKey?: string): string {
+  const listed = Boolean(preferredKey) && sessions.some((session) => getSessionKey(session) === preferredKey);
+  if (!listed && getTopLevelAgentSessions(sessions).length === 0) return MAIN_SESSION_KEY;
+  return pickDefaultSessionKey(sessions, preferredKey);
+}
+
+function readStoredOpenSession(): string {
+  try {
+    return sessionStorage.getItem(OPEN_SESSION_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
 const SESSIONS_SPAWNED_LIMIT = 500;
 /** How long a reported missing sessions.json holds before the hidden cron list is asked again. */
 const HIDDEN_STORE_RECHECK_MS = 5 * 60_000;
@@ -52,7 +76,7 @@ const IDENTITY_FILE_RETRY_MS = 60_000;
 // column, the fleet pane and the session info panel read has to be here (run state included).
 const DIFFED_SESSION_FIELDS = [
   'state', 'agentState', 'status', 'busy', 'processing', 'hasActiveRun', 'startedAt', 'updatedAt',
-  'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'thinking', 'thinkingLevel', 'thinkingDefault',
+  'totalTokens', 'inputTokens', 'outputTokens', 'contextTokens', 'model', 'modelProvider', 'thinking', 'thinkingLevel', 'thinkingDefault',
   'label', 'displayName', 'channel', 'parentSessionKey', 'parentId', 'endedAt',
 ] as const satisfies readonly (keyof Session)[];
 
@@ -285,6 +309,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     currentSessionRef.current = key;
     setCurrentSessionRaw(key);
     markSessionRead(key);
+    if (key) {
+      try { sessionStorage.setItem(OPEN_SESSION_STORAGE_KEY, key); } catch { /* ignore storage errors */ }
+    }
   }, [markSessionRead]);
 
   // Cron sessions read from the gateway's sessions.json, for older gateways that leave them out
@@ -692,7 +719,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       for (const [agentId, startedBy] of removedAgentsBefore) {
         if (startedBy <= refreshId) removedAgentsBefore.delete(agentId);
       }
-      const nextCurrentSession = pickDefaultSessionKey(newSessions, currentSessionRef.current);
+      // Until a chat is open, the one this tab had open before a reload is preferred, if the list has it.
+      const preferredSession = currentSessionRef.current || readStoredOpenSession();
+      const nextCurrentSession = openableSessionKey(newSessions, preferredSession);
 
       // This answer carries the totals an estimate stood in for, so a session that is not writing drops
       // its estimate (after a reconnect too, where no last frame came). One still writing keeps it.
@@ -1102,7 +1131,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUnreadSessionKeys(next);
     }
     if (shouldReplaceCurrent) {
-      setCurrentSession(pickDefaultSessionKey(remaining));
+      // Stay on a chat that is still listed (the same agent's, when it has one), so the open
+      // workspace and its unsaved files do not switch agents without the switch guard. An empty
+      // list falls back to the default agent's main chat, so a message there creates it, unless
+      // that chat is among the deleted (the main agent removed with its chats): then nothing is
+      // open until the next list picks a chat, never a chat that was just deleted.
+      const fallback = remaining.length > 0 ? pickDefaultSessionKey(remaining) : MAIN_SESSION_KEY;
+      setCurrentSession(deletedKeys.includes(fallback) ? pickDefaultSessionKey(remaining) : fallback);
     }
   }, [setCurrentSession]);
 

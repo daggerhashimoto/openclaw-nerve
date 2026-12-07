@@ -847,6 +847,26 @@ describe('gateway routes', () => {
       expect(json.thinking).toBe('high');
     });
 
+    it('passes on the provider of a model the gateway lists as a bare id', async () => {
+      setDefaults();
+      invokeGatewayImpl = (tool: string) => {
+        if (tool === 'sessions_list') {
+          return {
+            sessions: [{
+              sessionKey: 'agent:main:main',
+              model: 'claude-haiku-5-5',
+              modelProvider: 'opencode-go',
+            }],
+          };
+        }
+        return {};
+      };
+      const app = buildApp();
+      const res = await app.request('/api/gateway/session-info');
+      const json = (await res.json()) as Record<string, unknown>;
+      expect(json).toEqual({ model: 'claude-haiku-5-5', modelProvider: 'opencode-go' });
+    });
+
     it('returns empty object when gateway is unreachable', async () => {
       setDefaults();
       invokeGatewayImpl = () => { throw new Error('ECONNREFUSED'); };

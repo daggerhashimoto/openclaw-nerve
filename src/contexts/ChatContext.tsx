@@ -147,6 +147,10 @@ function showsRunGoing(classified: NonNullable<ReturnType<typeof classifyStreamE
   return true;
 }
 
+/** What the socket rejects a request with when it went out and its answer was lost (see useWebSocket). */
+const UNCONFIRMED_SEND_ERRORS = new Set(['WebSocket disconnected', 'Disconnected', 'Timeout']);
+const MAY_HAVE_GONE_THROUGH = 'It may have gone through: check the chat before sending it again.';
+
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { connectionState, rpc, subscribe } = useGateway();
   const { currentSession, sessions } = useSessionContext();
@@ -164,13 +168,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const isGeneratingRef = useRef(isGenerating);
   const soundEnabledRef = useRef(soundEnabled);
   const speakRef = useRef(speak);
+  const connectionStateRef = useRef(connectionState);
 
   useEffect(() => {
     currentSessionRef.current = currentSession;
     isGeneratingRef.current = isGenerating;
     soundEnabledRef.current = soundEnabled;
     speakRef.current = speak;
-  }, [currentSession, isGenerating, soundEnabled, speak]);
+    connectionStateRef.current = connectionState;
+  }, [currentSession, isGenerating, soundEnabled, speak, connectionState]);
 
   // ─── Run state management ─────────────────────────────────────────────────
   const runsRef = useRef<Map<string, RunState>>(new Map());
@@ -1178,6 +1184,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // ─── Send message ─────────────────────────────────────────────────────────
   const handleSend = useCallback(async (text: string, images?: ImageAttachment[], uploadPayload?: OutgoingUploadPayload): Promise<SendResult> => {
+    // Before the session list has answered no chat is open, and the gateway refuses a send without
+    // one: the message stays with the operator and nothing goes into the transcript.
+    if (!currentSessionRef.current) return { ok: false, error: 'No chat is open yet. Send it again in a moment.' };
+    // While Nerve is reconnecting the socket cannot take the message: it stays in the composer, and
+    // the transcript gets no "Not sent" copy that would stay there after it is sent again.
+    if (connectionStateRef.current === 'reconnecting') return { ok: false, error: 'Not connected' };
     const sendSeq = ++voiceSendSeqRef.current;
     const isVoice = text.startsWith('[voice] ');
     // A newer send owns the pending voice flag; the previous run can no longer clear it.
@@ -1256,12 +1268,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => prev.map(failMsg));
       msgHook.setMessages((prev: ChatMsg[]) => prev.map(failMsg));
 
-      const errMsgBubble = systemNotice(`Send error: ${errMsg}`);
+      // The message went out and its answer was lost: the gateway may have taken it.
+      const unconfirmed = UNCONFIRMED_SEND_ERRORS.has(errMsg);
+      const errMsgBubble = systemNotice(unconfirmed
+        ? `Send error: no answer came from the Gateway for this message. ${MAY_HAVE_GONE_THROUGH}`
+        : `Send error: ${errMsg}`);
       msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
       // A run that was on screen before this send is still going
       if (!runOnScreen) setIsGenerating(false);
-      return { ok: false, error: errMsg };
+      return unconfirmed ? { ok: false, error: errMsg, unconfirmed: true } : { ok: false, error: errMsg };
     }
   }, [rpc, msgHook, ttsHook, clearVoiceMessage, incrementGeneration, setStream, setProcessingStage, startThinking]);
 

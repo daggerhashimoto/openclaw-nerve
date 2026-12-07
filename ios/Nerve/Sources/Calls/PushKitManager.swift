@@ -10,11 +10,17 @@ final class PushKitManager: NSObject {
     private var registry: PKPushRegistry?
 
     func start() {
+        #if targetEnvironment(simulator)
+        // PushKit has no tokens on the simulator; the setup screen stays on
+        // "waiting for Apple's push token" instead of failing.
+        return
+        #else
         guard registry == nil else { return }
         let registry = PKPushRegistry(queue: .main)
         registry.delegate = self
         registry.desiredPushTypes = [.voIP]
         self.registry = registry
+        #endif
     }
 }
 

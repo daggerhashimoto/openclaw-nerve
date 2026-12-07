@@ -35,6 +35,8 @@ targets:
       - path: Nerve/Sources
       - path: Nerve/Resources/Assets.xcassets
         buildPhase: resources
+      - path: Nerve/Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.daggerhashimoto.nerve

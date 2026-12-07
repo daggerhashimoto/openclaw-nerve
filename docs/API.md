@@ -3839,15 +3839,15 @@ A transition on a request that is no longer ringing returns `409 { code: "not_ri
 
 **Deep links.** `/?call=<id>&action=answer|decline` answers or declines on load and is removed from the URL. An open window also accepts the push worker's `postMessage({ type: "nerve:push-action", callId, action, ... })` (the older `{ type: "nerve:call-action", callId, action }` shape is still read). A body click posts `action: "default"` and opens the call without answering; the app shows its own Answer / Decline.
 
-**Server hooks.** Delivery is pluggable through `addCallRequestNotifier({ onIncomingCall, onCallRequestEnded, onCallRequestUpdated })` in `server/lib/call-requests.ts`; Nerve registers the SSE stream, Web Push (`server/lib/push/call-notifier.ts`) and native FCM as notifiers. `onIncomingCall` fires once when a request starts ringing and `onCallRequestEnded` once when it leaves `ringing`. `buildCallDeepLink(id, action)` builds the link a notification should open.
+**Server hooks.** Delivery is pluggable through `addCallRequestNotifier({ onIncomingCall, onCallRequestEnded, onCallRequestUpdated })` in `server/lib/call-requests.ts`; Nerve registers the SSE stream, Web Push (`server/lib/push/call-notifier.ts`) and the native FCM/APNs channel as notifiers. `onIncomingCall` fires once when a request starts ringing and `onCallRequestEnded` once when it leaves `ringing`. `buildCallDeepLink(id, action)` builds the link a notification should open.
 
 ---
 
 ## Native app push
 
-Device registration for the Nerve Android app, which rings like a phone call when an agent calls (see [ANDROID-APP.md](./ANDROID-APP.md)). Native push is off unless `NERVE_NATIVE_PUSH=fcm`. All routes need the session cookie when auth is on; the app sends the cookie of its own WebView login. With `NERVE_AUTH=false` they need nothing, and the app registers without a cookie. Agent calls (`POST /api/calls`) ring the registered phones, and the call's end stops them.
+Device registration for the Nerve Android and iOS apps, which ring like a phone call when an agent calls (see [ANDROID-APP.md](./ANDROID-APP.md) and [IOS-APP.md](./IOS-APP.md)). Native push is off unless `NERVE_NATIVE_PUSH` names a provider: `fcm` for Android, `apns` for iOS, or `fcm,apns` for both. All routes need the session cookie when auth is on; the apps send the cookie of their own WebView login. With `NERVE_AUTH=false` they need nothing, and the app registers without a cookie. Agent calls (`POST /api/calls`) ring the registered phones, and the call's end stops them.
 
-Calls are pushed by the call-request notifier, not through an HTTP route: each registered device gets an FCM high-priority data message sealed with its own AES-256-GCM key, so Firebase sees no call details.
+Calls are pushed by the call-request notifier, not through an HTTP route: each registered device gets a high-priority FCM data message or an APNs VoIP push sealed with its own AES-256-GCM key, so neither Firebase nor Apple sees call details.
 
 ### `GET /api/native/config`
 
@@ -3856,15 +3856,22 @@ Provider status and the Firebase client settings the app starts Firebase with. T
 ```json
 {
   "enabled": true,
-  "provider": "fcm",
+  "provider": "fcm,apns",
+  "providers": ["fcm", "apns"],
   "fcm": {
     "projectId": "nerve-calls",
     "applicationId": "1:123456789012:android:abcdef0123456789",
     "apiKey": "AIza…",
     "senderId": "123456789012"
+  },
+  "apns": {
+    "topic": "io.github.daggerhashimoto.nerve.voip",
+    "environment": "production"
   }
 }
 ```
+
+`fcm` appears only when Android push is on; `apns` only when iOS push is on. The APNs key, Key ID and Team ID never leave the server.
 
 When off or misconfigured: `{ "enabled": false, "reason": "…" }` (still `200`).
 
@@ -3896,9 +3903,10 @@ Register this installation, or refresh it (same `installationId`).
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `installationId` | `string` | Yes | The app's random install id, 8–64 of `A-Z a-z 0-9 _ -` |
-| `platform` | `"android"` | Yes | |
-| `provider` | `"fcm"` | Yes | |
-| `token` | `string` | Yes | FCM registration token |
+| `platform` | `"android"` or `"ios"` | Yes | |
+| `provider` | `"fcm"` or `"apns"` | Yes | Must match the platform |
+| `token` | `string` | Yes | FCM registration token, or the 64-hex PushKit VoIP token on iOS |
+| `environment` | `"sandbox"` or `"production"` | iOS only | The build's APNs host; omitted defaults to the server's `NERVE_APNS_ENVIRONMENT` |
 | `key` | `string` | Yes | 32-byte payload key, base64 or base64url |
 | `name` | `string` | No | Device name, up to 80 characters |
 | `appVersion` | `string` | No | Up to 40 characters |
@@ -3916,13 +3924,13 @@ Unregister a device. Idempotent: `{ "ok": true, "removed": false }` for an unkno
 
 ### `POST /api/native/devices/:id/test`
 
-Ring that device with a 20-second test call through FCM. Limited to 5 requests per minute.
+Ring that device with a 20-second test call through FCM or APNs, whichever it registered with. Limited to 5 requests per minute.
 
 | Status | Body | Condition |
 |--------|------|-----------|
-| 200 | `{ "ok": true }` | FCM accepted the message |
+| 200 | `{ "ok": true }` | The push service accepted the message |
 | 404 | `{ "code": "not_found" }` | Unknown device |
-| 502 | `{ "ok": false, "error": "…", "removed": true }` | FCM refused it; `removed` when the token is dead and the device was dropped |
+| 502 | `{ "ok": false, "error": "…", "removed": true }` | The push service refused it; `removed` when the token is dead and the device was dropped |
 | 503 | `{ "code": "native_push_disabled" }` | Native push is off |
 
 ---

@@ -110,7 +110,6 @@ jobs:
     needs: test
     runs-on: macos-15-intel
     timeout-minutes: 60
-    environment: testflight
     steps:
       - uses: actions/checkout@v4
 

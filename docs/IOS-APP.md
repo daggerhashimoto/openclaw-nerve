@@ -233,11 +233,14 @@ The **Upload to TestFlight** job is manual:
    - `ASC_KEY_ID`
    - `ASC_ISSUER_ID`
    - `ASC_PRIVATE_KEY` — the full `.p8` contents, including the BEGIN/END lines.
-2. Optionally create an environment named `testflight` with required reviewers.
-3. Run **Actions → iOS → Run workflow**, set `upload_to_testflight` to true, and
+2. Run **Actions → iOS → Run workflow**, set `upload_to_testflight` to true, and
    optionally fill in `changelog`.
-4. The build number is the GitHub run number. When processing finishes, the
+3. The build number is the GitHub run number. When processing finishes, the
    build appears under TestFlight in App Store Connect.
+
+If you want a required reviewer before an upload, create an environment named
+`testflight` with that rule and add `environment: testflight` to the upload job
+in `.github/workflows/ios.yml`.
 
 Without those four secrets the upload job fails before it contacts Apple with
 a clear `Missing repository secret …` message. The build/test job needs no
@@ -308,7 +311,6 @@ ring:
    restarted, startup log says APNs is on.
 2. Mac: Xcode 16+, XcodeGen, Apple Developer team.
 3. App Store Connect: app record, API key, app name.
-4. GitHub: four secrets, `testflight` environment, run the workflow with
-   `upload_to_testflight`.
+4. GitHub: four secrets, run the workflow with `upload_to_testflight`.
 5. Phone: install the TestFlight build, enter the Nerve URL, log in, finish
    **Call setup**, then **Ring this phone (via Nerve)** with the phone locked.

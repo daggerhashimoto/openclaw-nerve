@@ -289,6 +289,31 @@ describe('buildBoard: a question asked before the working day', () => {
     expect(failed.brief.sources.asks).toEqual({ state: 'error' });
   });
 
+  it('[CR#9] treats status error summaries as unreadable even when cached lastSpeaker/judged remain, while keeping fallback asks', () => {
+    const staleOperator = buildBoard(input({
+      sessions: [LINUS],
+      summaries: {
+        [LINUS.key]: { status: 'error', text: 'Synced.', lastSpeaker: 'operator', lastAt: at(14, 0), judged: true },
+      },
+      asksRead: new Set([LINUS.key]),
+    }));
+    expect(staleOperator.brief.sources.asks).toEqual({ state: 'error' });
+    expect(staleOperator.brief.allClear).toBe(false);
+    expect(staleOperator.lanes.waiting).toEqual([]);
+    expect(asksRead(new Set(), { [LINUS.key]: { status: 'error', lastSpeaker: 'operator', judged: true } }).size).toBe(0);
+
+    const fallbackAsk = buildBoard(input({
+      sessions: [LINUS],
+      summaries: {
+        [LINUS.key]: { status: 'error', text: 'Asked.', lastSpeaker: 'agent', lastAt: at(14, 30), judged: true, ask: 'Deploy now?' },
+      },
+      asksRead: new Set([LINUS.key]),
+    }));
+    expect(fallbackAsk.brief.sources.asks).toEqual({ state: 'error' });
+    expect(fallbackAsk.brief.allClear).toBe(false);
+    expect(fallbackAsk.lanes.waiting.map((item) => item.detail.ask)).toEqual(['Deploy now?']);
+  });
+
   it('counts a chat as read once its answer settles whether it asks', () => {
     const none: ReadonlySet<string> = new Set();
     expect(asksRead(none, { a: { status: 'pending', lastSpeaker: 'agent' }, b: { status: 'error' } })).toBe(none);

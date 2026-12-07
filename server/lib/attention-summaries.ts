@@ -85,7 +85,9 @@ export const SUMMARY_TARGET_CHARS = 450;
 export const SUMMARY_MAX_CHARS = 600;
 /** Bumped when the prompt changes, so summaries written under the old one are redone. */
 const SUMMARY_VERSION = 'v6';
+/** Per-key chat.history RPC timeout; kept below the client's 15s per-chunk timeout (client batches at most HISTORY_CONCURRENCY keys per request). */
 export const HISTORY_TIMEOUT_MS = 10_000;
+/** Max concurrent chat.history RPCs per batch (matched by SUMMARY_CLIENT_BATCH_SIZE = 8 on the client). */
 export const HISTORY_CONCURRENCY = 8;
 const MESSAGE_MAX_CHARS = 500;
 /** The newest message is given whole up to this length (its end kept), since a question closes it. */
@@ -191,7 +193,7 @@ interface TextTurnSnapshot {
   raw: string;
 }
 
-function fingerprintOf(newest: TextTurnSnapshot, previous: TextTurnSnapshot | null): string {
+function fingerprintOf(newest: TextTurnSnapshot): string {
   const hash = createHash('sha256');
   hash.update(newest.id);
   hash.update('\0');
@@ -200,16 +202,6 @@ function fingerprintOf(newest: TextTurnSnapshot, previous: TextTurnSnapshot | nu
   hash.update(newest.tsKey);
   hash.update('\0');
   hash.update(newest.raw);
-  if (previous) {
-    hash.update('\0');
-    hash.update(previous.id);
-    hash.update('\0');
-    hash.update(previous.role);
-    hash.update('\0');
-    hash.update(previous.tsKey);
-    hash.update('\0');
-    hash.update(previous.raw);
-  }
   return `${SUMMARY_VERSION}:${hash.digest('hex')}`;
 }
 
@@ -222,7 +214,6 @@ export function buildTranscript(messages: unknown): Transcript | null {
   if (!Array.isArray(messages)) return null;
   const lines: string[] = [];
   let pendingTools: string[] = [];
-  let prevText: TextTurnSnapshot | null = null;
   let lastText: TextTurnSnapshot | null = null;
 
   const flushTools = () => {
@@ -245,7 +236,6 @@ export function buildTranscript(messages: unknown): Transcript | null {
     lines.push(`${message.role === 'user' ? 'User' : 'Agent'}: ${text}`);
     const agent = message.role === 'assistant';
     const lastAt = timestampMs(message.timestamp);
-    prevText = lastText;
     lastText = {
       id: stableIdOf(message),
       role: message.role,
@@ -273,7 +263,7 @@ export function buildTranscript(messages: unknown): Transcript | null {
   // Read from the whole message: the question usually closes it, past the transcript's cut.
   const flat = newest.raw.replace(/\s+/g, ' ').trim();
   const whole = flat.length > NEWEST_MAX_CHARS ? `...${flat.slice(-NEWEST_MAX_CHARS).trimStart()}` : flat;
-  return { text: kept.join('\n'), fingerprint: fingerprintOf(newest, prevText), turn, newest: whole };
+  return { text: kept.join('\n'), fingerprint: fingerprintOf(newest), turn, newest: whole };
 }
 
 // ── Model run ────────────────────────────────────────────────────────
@@ -428,6 +418,19 @@ function stripMarks(text: string): string {
     .replace(/^[ \t]*(?:#+|>+)[ \t]*/gm, '');
 }
 
+const ABBREVIATION_RE = /\b(?:dr|mr|mrs|ms|prof|sr|jr|st|vs|etc|e\.g|i\.e)$/i;
+
+function lastSentenceEnd(text: string, maxChars: number): number {
+  const window = text.slice(0, maxChars + 1);
+  for (let i = Math.min(maxChars - 1, window.length - 2); i >= 0; i -= 1) {
+    const ch = window[i];
+    if ((ch !== '.' && ch !== '!' && ch !== '?') || window[i + 1] !== ' ') continue;
+    if (ch === '.' && ABBREVIATION_RE.test(window.slice(0, i))) continue;
+    return i;
+  }
+  return -1;
+}
+
 /** Plain text for the card: markdown marks and labels removed, dashes made commas, length capped. */
 export function cleanSummary(raw: string, maxChars = SUMMARY_MAX_CHARS): string {
   let text = stripMarks(raw.replace(/```[\s\S]*?```/g, ' '))
@@ -438,8 +441,7 @@ export function cleanSummary(raw: string, maxChars = SUMMARY_MAX_CHARS): string 
   if (text.length > maxChars) {
     // Over the cap: end on the last finished sentence; cut mid-sentence only when there is none.
     const cut = text.slice(0, maxChars);
-    const window = text.slice(0, maxChars + 1);
-    const sentenceEnd = Math.max(window.lastIndexOf('. '), window.lastIndexOf('! '), window.lastIndexOf('? '));
+    const sentenceEnd = lastSentenceEnd(text, maxChars);
     if (sentenceEnd >= 0) {
       text = cut.slice(0, sentenceEnd + 1);
     } else {

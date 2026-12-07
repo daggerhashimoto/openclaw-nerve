@@ -1117,7 +1117,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   const checkedAt = checkedAtOf(brief, now);
   const checkedClock = formatClock(checkedAt);
-  const boardAllClear = brief.allClear && activeQuestions.length === 0;
+  const boardAllClear = brief.allClear && activeQuestions.length === 0 && !chatSummariesError;
   const allClear = boardAllClear && connected;
   const disconnectedSince = connected ? null : link.lostAt;
 
@@ -2131,7 +2131,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           ? 'Answered'
           : 'Waiting';
     const decisionsLive = actionableQuestions.length + decideLive.length;
-    const clear = !leadEl && decisionsLive === 0 && connected && sourcesAllLive(boardSources);
+    const clear = !leadEl && decisionsLive === 0 && connected && sourcesAllLive(boardSources) && !chatSummariesError;
     const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
     const free = slotsBoard.idle;
 

@@ -641,4 +641,61 @@ describe('desk hardening regressions', () => {
     const saveWarnings = warn.mock.calls.filter(([message]) => String(message).includes('could not save'));
     expect(saveWarnings).toEqual([]);
   });
+
+  it('[CR#4] keeps fingerprint stable when tool-only history rollover pushes the previous text turn out of the 40-message window', async () => {
+    const toolTurn = (i: number) => ({
+      role: 'assistant',
+      content: [{ type: 'toolCall', name: `exec_${i}` }],
+      __openclaw: { id: `t${i}` },
+    });
+    const beforeHistory = [
+      { ...msg('user', 'Check staging health', 'u1'), timestamp: 1_000 },
+      { ...msg('assistant', 'Staging looks healthy. Should I deploy?', 'a1'), timestamp: 2_000 },
+      ...Array.from({ length: HISTORY_LIMIT - 2 }, (_, i) => toolTurn(i)),
+    ];
+    // One more tool-only message rolls the user turn out of the 40-message window
+    const afterHistory = [...beforeHistory.slice(1), toolTurn(99)];
+    expect(beforeHistory).toHaveLength(HISTORY_LIMIT);
+    expect(afterHistory).toHaveLength(HISTORY_LIMIT);
+
+    const before = buildTranscript(beforeHistory);
+    const after = buildTranscript(afterHistory);
+    expect(after?.fingerprint).toBe(before?.fingerprint);
+
+    const gw = fakeGateway();
+    gw.histories.set('agent:kim:main', beforeHistory);
+    const svc = createAttentionSummaries({ rpc: gw.rpc });
+    await svc.get(['agent:kim:main']);
+    await flush();
+    gw.runs[0].deferred.resolve(final('SUMMARY: Staging is healthy.\nASK: Should I deploy?'));
+    await svc.whenIdle();
+
+    gw.histories.set('agent:kim:main', afterHistory);
+    const res = (await svc.get(['agent:kim:main']))['agent:kim:main'];
+    expect(res).toMatchObject({ status: 'ready', judged: true, ask: 'Should I deploy?' });
+    expect(gw.runs).toHaveLength(1);
+  });
+
+  it('[CR#5] cleanSummary ignores abbreviation periods while still clipping at genuine sentences', () => {
+    const abbrevOnly = `Dr. Kim reviewed ${'deployment logs '.repeat(50)}and needs approval.`;
+    const clippedAbbrev = cleanSummary(abbrevOnly, 360);
+    expect(clippedAbbrev).not.toBe('Dr.');
+    expect(clippedAbbrev.length).toBeGreaterThan(200);
+    expect(clippedAbbrev.endsWith('...')).toBe(true);
+
+    for (const token of ['Mr.', 'Mrs.', 'Ms.', 'Prof.', 'Sr.', 'Jr.', 'St.', 'vs.', 'e.g.', 'i.e.', 'etc.']) {
+      const sample = `Check ${token} ${'details about the worker queue '.repeat(20)}`;
+      const result = cleanSummary(sample, 240);
+      expect(result.endsWith('...')).toBe(true);
+      expect(result.length).toBeGreaterThan(100);
+    }
+
+    // Real sentence after an abbreviation clips cleanly on the real sentence
+    const realAfterAbbrev = `Dr. Kim reviewed the deploy logs. ${'Additional verbose detail '.repeat(30)}`;
+    expect(cleanSummary(realAfterAbbrev, 360)).toBe('Dr. Kim reviewed the deploy logs.');
+
+    // Genuine short first sentence still clips cleanly without ellipsis
+    const shortSentence = `Done. ${'Verbose trailing detail '.repeat(30)}`;
+    expect(cleanSummary(shortSentence, 360)).toBe('Done.');
+  });
 });

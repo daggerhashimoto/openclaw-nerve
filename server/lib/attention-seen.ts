@@ -57,42 +57,46 @@ export function createAttentionSeen({ filePath }: AttentionSeenOptions = {}): At
     return loaded;
   };
 
-  const persist = (): Promise<void> => {
-    if (!filePath) return Promise.resolve();
+  const writeToDisk = async () => {
+    if (!filePath) return;
     const body = JSON.stringify({ version: 1, keys });
-    const write = writeChain.then(async () => {
-      const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-      try {
-        await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-        await fs.promises.writeFile(tmp, body);
-        await fs.promises.rename(tmp, filePath);
-      } catch (err) {
-        await fs.promises.unlink(tmp).catch(() => {});
-        console.warn('[attention-seen] could not save:', (err as Error).message);
-        throw err;
-      }
-    });
-    writeChain = write.catch(() => {});
-    return write;
+    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.promises.writeFile(tmp, body);
+      await fs.promises.rename(tmp, filePath);
+    } catch (err) {
+      await fs.promises.unlink(tmp).catch(() => {});
+      console.warn('[attention-seen] could not save:', (err as Error).message);
+      throw err;
+    }
+  };
+
+  /** Serializes snapshot, mutation, persistence, and rollback on writeChain. */
+  const serialize = <T>(op: () => Promise<T>): Promise<T> => {
+    const run = writeChain.then(op);
+    writeChain = run.then(() => undefined, () => undefined);
+    return run;
   };
 
   return {
     list: async () => {
       await load();
-      return [...keys];
+      return serialize(async () => [...keys]);
     },
     add: async (incoming) => {
       await load();
-      const prevKeys = keys;
-      const added = new Set(incoming);
-      const nextKeys = [...keys.filter((key) => !added.has(key)), ...added].slice(-SEEN_MAX_KEYS);
-      keys = nextKeys;
-      try {
-        await persist();
-      } catch (err) {
-        if (keys === nextKeys) keys = prevKeys;
-        throw err;
-      }
+      return serialize(async () => {
+        const snapshot = keys;
+        const added = new Set(incoming);
+        keys = [...keys.filter((key) => !added.has(key)), ...added].slice(-SEEN_MAX_KEYS);
+        try {
+          await writeToDisk();
+        } catch (err) {
+          keys = snapshot;
+          throw err;
+        }
+      });
     },
     whenIdle: async () => {
       await writeChain;

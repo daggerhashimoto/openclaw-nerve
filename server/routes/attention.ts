@@ -208,7 +208,8 @@ app.post('/api/attention/later', rateLimitGeneral, async (c) => {
   try {
     return c.json({ entry: await getLater().park(request) });
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : 'Could not save later entry' }, 500);
+    console.error('[attention-later] could not save entry:', err);
+    return c.json({ error: 'Could not save later entry' }, 500);
   }
 });
 
@@ -218,7 +219,8 @@ app.delete('/api/attention/later', rateLimitGeneral, async (c) => {
   try {
     return c.json({ ok: true, removed: await getLater().remove(key.data) });
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : 'Could not save later entry' }, 500);
+    console.error('[attention-later] could not remove entry:', err);
+    return c.json({ error: 'Could not save later entry' }, 500);
   }
 });
 
@@ -234,7 +236,8 @@ app.post('/api/attention/seen', rateLimitGeneral, async (c) => {
     await getSeen().add(parsed.data.keys);
     return c.json({ ok: true });
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : 'Could not save seen keys' }, 500);
+    console.error('[attention-seen] could not save keys:', err);
+    return c.json({ error: 'Could not save seen keys' }, 500);
   }
 });
 

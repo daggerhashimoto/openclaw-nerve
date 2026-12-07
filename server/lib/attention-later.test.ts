@@ -1,5 +1,6 @@
 /** Tests for the Later store: park, list, bring back, expiry and the file it keeps. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -157,5 +158,61 @@ describe('createAttentionLater', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it('[CR#1] serializes concurrent park transactions so a failed write cannot be persisted by an overlapping request', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const realWrite = fsSync.promises.writeFile.bind(fsSync.promises);
+    let writeCalls = 0;
+    const writeSpy = vi.spyOn(fsSync.promises, 'writeFile').mockImplementation(async (...args) => {
+      writeCalls += 1;
+      if (writeCalls === 1) throw new Error('disk full on A');
+      return realWrite(...args);
+    });
+    try {
+      const later = createAttentionLater({ filePath, now: () => clock });
+      const [resA, resB] = await Promise.allSettled([
+        later.park({ key: 'tasks:a:review', wake: 'change', stamp: 1 }),
+        later.park({ key: 'tasks:b:review', wake: 'change', stamp: 2 }),
+      ]);
+      expect(resA.status).toBe('rejected');
+      expect(resB.status).toBe('fulfilled');
+
+      expect((await later.list()).map((entry) => entry.key)).toEqual(['tasks:b:review']);
+
+      const reloaded = createAttentionLater({ filePath, now: () => clock });
+      expect((await reloaded.list()).map((entry) => entry.key)).toEqual(['tasks:b:review']);
+    } finally {
+      writeSpy.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('[CR#2] restores evicted oldest entry when parking past the 500-entry cap fails on persistence', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const later = createAttentionLater({ filePath, now: () => clock });
+    for (let index = 0; index < LATER_MAX_ENTRIES; index += 1) {
+      await later.park({ key: `k${index}`, wake: 'change', stamp: index });
+    }
+    expect(await later.list()).toHaveLength(LATER_MAX_ENTRIES);
+
+    const writeSpy = vi.spyOn(fsSync.promises, 'writeFile').mockRejectedValueOnce(new Error('ENOSPC'));
+    try {
+      await expect(later.park({ key: `k${LATER_MAX_ENTRIES}`, wake: 'change', stamp: LATER_MAX_ENTRIES })).rejects.toThrow('ENOSPC');
+      const afterFail = (await later.list()).map((entry) => entry.key);
+      expect(afterFail).toHaveLength(LATER_MAX_ENTRIES);
+      expect(afterFail).toContain('k0');
+      expect(afterFail).not.toContain(`k${LATER_MAX_ENTRIES}`);
+    } finally {
+      writeSpy.mockRestore();
+      warn.mockRestore();
+    }
+
+    // Subsequent succeeding park enforces the 500-entry cap cleanly
+    await later.park({ key: `k${LATER_MAX_ENTRIES}`, wake: 'change', stamp: LATER_MAX_ENTRIES });
+    const afterSuccess = (await later.list()).map((entry) => entry.key);
+    expect(afterSuccess).toHaveLength(LATER_MAX_ENTRIES);
+    expect(afterSuccess).not.toContain('k0');
+    expect(afterSuccess).toContain(`k${LATER_MAX_ENTRIES}`);
   });
 });

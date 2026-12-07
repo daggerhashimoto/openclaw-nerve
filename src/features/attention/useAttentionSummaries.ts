@@ -1,15 +1,19 @@
 /**
- * "What happened" summaries, and the ask judged with each, for the board: one request for every
- * session it shows (today's chats, the Start here plate, open rows), repeated with a back-off
- * while any is still being summarized. The server answers cached summaries cheaply, so a new
- * `signal` (Refresh, a changed item, a finished reply) just asks again.
+ * "What happened" summaries, and the ask judged with each, for the board: requests for every
+ * session it shows (today's chats, the Start here plate, open rows), chunked to match the
+ * server's history concurrency ({@link SUMMARY_CLIENT_BATCH_SIZE}) so each request finishes in a
+ * single wave within {@link SUMMARY_FETCH_TIMEOUT_MS}, and repeated with a back-off while any is
+ * still being summarized. The server answers cached summaries cheaply, so a new `signal`
+ * (Refresh, a changed item, a finished reply) just asks again.
  *
  * The board holds its all-clear until every chat's ask has been read once (a chat read again keeps
  * its last answer meanwhile, see `asksRead` in buildBoard), so the hook never leaves a key
  * looking pending forever: a failed request, a request timeout, or polls run out while a key is
- * still pending marks that key `error` while keeping its previous good fields (including any
- * confirmed ask) so transient faults never wipe live rows. A key left unread, or read without its
- * ask judged (the server holds a failed run back for five minutes), is asked for again after
+ * still pending marks that key `error`. Confirmed agent asks are preserved across transient
+ * pending and error responses until a new judgment arrives (or the operator replies), while
+ * previous all-clear judgments without an ask drop their `judged` and `lastSpeaker` markers on
+ * error so a failed refresh cannot hide a newer agent question. A key left unread, or read without
+ * its ask judged (the server holds a failed run back for five minutes), is asked for again after
  * {@link SUMMARY_REASK_MS}, so a quiet board heals without a Refresh.
  *
  * Nothing is asked while the page is hidden (each ask can start a model run); a poll or ask that
@@ -38,8 +42,10 @@ export const SUMMARY_POLL_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
 export const SUMMARY_MAX_POLLS = 20;
 /** A key left unread is asked for again this often: the server's back-off after a failed run. */
 export const SUMMARY_REASK_MS = 5 * 60_000;
-/** Per-request timeout so a hung summaries endpoint aborts cleanly instead of stalling forever. */
+/** Per-chunk request timeout; exceeds server HISTORY_TIMEOUT_MS (10s) for a single wave of <= 8 keys. */
 export const SUMMARY_FETCH_TIMEOUT_MS = 15_000;
+/** Keys per client HTTP request; matches server HISTORY_CONCURRENCY = 8 so each chunk runs in 1 wave. */
+export const SUMMARY_CLIENT_BATCH_SIZE = 8;
 const MAX_SETTLED_CACHE = 200;
 
 const STATUSES = new Set<ThreadSummary['status']>(['ready', 'pending', 'error', 'empty']);
@@ -61,6 +67,48 @@ function summaryEqual(a: ThreadSummary | undefined, b: ThreadSummary | undefined
 function isSettledSummary(summary: ThreadSummary | undefined): boolean {
   if (!summary) return false;
   return summary.status === 'empty' || (summary.status === 'ready' && summary.judged === true);
+}
+
+function hasConfirmedAsk(summary: ThreadSummary | undefined): boolean {
+  return Boolean(summary && summary.judged === true && summary.lastSpeaker === 'agent' && summary.ask);
+}
+
+function mergeAnsweredEntry(prevEntry: ThreadSummary | undefined, incoming: ThreadSummary): ThreadSummary {
+  if (
+    (incoming.status === 'pending' || incoming.status === 'error')
+    && !incoming.judged
+    && incoming.lastSpeaker !== 'operator'
+    && hasConfirmedAsk(prevEntry)
+  ) {
+    return {
+      ...incoming,
+      ...(incoming.text === undefined && prevEntry!.text ? { text: prevEntry!.text } : {}),
+      ...(incoming.updatedAt === undefined && prevEntry!.updatedAt !== undefined ? { updatedAt: prevEntry!.updatedAt } : {}),
+      lastSpeaker: incoming.lastSpeaker ?? prevEntry!.lastSpeaker,
+      ...(incoming.lastAt === undefined && prevEntry!.lastAt !== undefined ? { lastAt: prevEntry!.lastAt } : {}),
+      judged: true,
+      ask: prevEntry!.ask,
+    };
+  }
+  return incoming;
+}
+
+function degradeSummary(entry: ThreadSummary | undefined): ThreadSummary {
+  if (!entry) return { status: 'error' };
+  if (hasConfirmedAsk(entry)) return { ...entry, status: 'error' };
+  return {
+    status: 'error',
+    ...(entry.text ? { text: entry.text } : {}),
+    ...(entry.updatedAt !== undefined ? { updatedAt: entry.updatedAt } : {}),
+  };
+}
+
+function chunkKeys(keys: readonly string[], size: number): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < keys.length; i += size) {
+    chunks.push(keys.slice(i, i + size));
+  }
+  return chunks;
 }
 
 function readSummary(value: unknown): ThreadSummary | null {
@@ -97,6 +145,28 @@ export async function fetchSummaries(sessionKeys: string[], signal?: AbortSignal
     if (summary) out[key] = summary;
   }
   return out;
+}
+
+async function fetchChunkWithTimeout(sessionKeys: string[], outerSignal: AbortSignal): Promise<Record<string, ThreadSummary>> {
+  const reqController = new AbortController();
+  const onOuterAbort = () => reqController.abort();
+  outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  let reqTimer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    reqTimer = setTimeout(() => {
+      reqController.abort();
+      reject(new Error(`Summaries request timed out after ${Math.round(SUMMARY_FETCH_TIMEOUT_MS / 1000)}s`));
+    }, SUMMARY_FETCH_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([
+      fetchSummaries(sessionKeys, reqController.signal),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (reqTimer !== undefined) clearTimeout(reqTimer);
+    outerSignal.removeEventListener('abort', onOuterAbort);
+  }
 }
 
 interface Options {
@@ -178,8 +248,6 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
       }
     };
 
-    // Preserve previous good fields (including confirmed asks) on error or timeout while marking
-    // the key `error`, so transient faults keep live rows on screen and surface a quiet warning.
     const mergeState = (
       answered: Record<string, ThreadSummary>,
       askedKeys: string[],
@@ -191,8 +259,9 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
         let changed = false;
         const next: Record<string, ThreadSummary> = { ...prev };
         for (const [key, value] of Object.entries(answered)) {
-          if (!summaryEqual(next[key], value)) {
-            next[key] = value;
+          const merged = mergeAnsweredEntry(prev[key], value);
+          if (!summaryEqual(next[key], merged)) {
+            next[key] = merged;
             changed = true;
           }
         }
@@ -200,7 +269,7 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
           for (const key of askedKeys) {
             const entry = next[key];
             if (failed || !(key in answered) || !entry || entry.status === 'pending') {
-              const degraded: ThreadSummary = entry ? { ...entry, status: 'error' } : { status: 'error' };
+              const degraded = degradeSummary(entry);
               if (!summaryEqual(next[key], degraded)) {
                 next[key] = degraded;
                 changed = true;
@@ -230,47 +299,44 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
         : targetKeys;
       if (requestKeys.length === 0) return;
 
-      const reqController = new AbortController();
-      const onOuterAbort = () => reqController.abort();
-      controller.signal.addEventListener('abort', onOuterAbort, { once: true });
-      let reqTimer: ReturnType<typeof setTimeout> | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        reqTimer = setTimeout(() => {
-          reqController.abort();
-          reject(new Error(`Summaries request timed out after ${Math.round(SUMMARY_FETCH_TIMEOUT_MS / 1000)}s`));
-        }, SUMMARY_FETCH_TIMEOUT_MS);
-      });
+      const chunks = chunkKeys(requestKeys, SUMMARY_CLIENT_BATCH_SIZE);
+      const finalizeNow = polls >= SUMMARY_MAX_POLLS;
+      let anyPending = false;
+      let anyNeedsReask = false;
 
-      try {
-        const next = await Promise.race([
-          fetchSummaries(requestKeys, reqController.signal),
-          timeoutPromise,
-        ]);
+      for (const chunk of chunks) {
         if (controller.signal.aborted) return;
-        recordSettled(next, requestKeys, false);
-        const pending = requestKeys.some((key) => next[key]?.status === 'pending');
-        // Done polling: a key the answer left out (or still pending) ends as error, so its
-        // shimmer stops while preserving any previous good fields.
-        if (!pending || polls >= SUMMARY_MAX_POLLS) {
-          mergeState(next, requestKeys, { finalize: true });
-          // Left unread: out of the answer, still pending, failed, or read without its ask judged.
-          if (requestKeys.some((key) => !next[key] || next[key].status === 'pending' || next[key].status === 'error' || (next[key].status === 'ready' && !next[key].judged))) reask();
-          return;
+        try {
+          const next = await fetchChunkWithTimeout(chunk, controller.signal);
+          if (controller.signal.aborted) return;
+          recordSettled(next, chunk, false);
+          const chunkPending = chunk.some((key) => next[key]?.status === 'pending');
+          if (chunkPending) anyPending = true;
+          const chunkFinalize = !chunkPending || finalizeNow;
+          mergeState(next, chunk, { finalize: chunkFinalize });
+          if (
+            chunkFinalize
+            && chunk.some((key) => !next[key] || next[key].status === 'pending' || next[key].status === 'error' || (next[key].status === 'ready' && !next[key].judged))
+          ) {
+            anyNeedsReask = true;
+          }
+        } catch {
+          // Preserve confirmed ask fallbacks and drop stale all-clear flags so the board warns.
+          if (controller.signal.aborted) return;
+          recordSettled({}, chunk, true);
+          mergeState({}, chunk, { finalize: true, failed: true });
+          anyNeedsReask = true;
         }
-        mergeState(next, requestKeys);
+      }
+
+      if (controller.signal.aborted) return;
+      if (anyPending && !finalizeNow) {
         const delay = SUMMARY_POLL_DELAYS_MS[Math.min(polls, SUMMARY_POLL_DELAYS_MS.length - 1)];
         polls += 1;
         timer = setTimeout(() => { void run(); }, delay);
-      } catch {
-        // The board preserves last good summary fields and says the chats could not be read.
-        if (controller.signal.aborted) return;
-        recordSettled({}, requestKeys, true);
-        mergeState({}, requestKeys, { finalize: true, failed: true });
-        reask();
-      } finally {
-        if (reqTimer !== undefined) clearTimeout(reqTimer);
-        controller.signal.removeEventListener('abort', onOuterAbort);
+        return;
       }
+      if (anyNeedsReask) reask();
     };
     void run();
     const onVisible = () => {

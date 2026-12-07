@@ -108,23 +108,31 @@ export function createAttentionLater({ filePath, now = Date.now }: AttentionLate
     return loaded;
   };
 
-  const persist = (): Promise<void> => {
-    if (!filePath) return Promise.resolve();
+  const writeToDisk = async () => {
+    if (!filePath) return;
     const body = JSON.stringify({ version: 1, entries: [...entries.values()] });
-    const write = writeChain.then(async () => {
-      const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-      try {
-        await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-        await fs.promises.writeFile(tmp, body);
-        await fs.promises.rename(tmp, filePath);
-      } catch (err) {
-        await fs.promises.unlink(tmp).catch(() => {});
-        console.warn('[attention-later] could not save:', (err as Error).message);
-        throw err;
-      }
-    });
-    writeChain = write.catch(() => {});
-    return write;
+    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.promises.writeFile(tmp, body);
+      await fs.promises.rename(tmp, filePath);
+    } catch (err) {
+      await fs.promises.unlink(tmp).catch(() => {});
+      console.warn('[attention-later] could not save:', (err as Error).message);
+      throw err;
+    }
+  };
+
+  const restoreEntries = (snapshot: Map<string, LaterEntry>) => {
+    entries.clear();
+    for (const [k, v] of snapshot) entries.set(k, v);
+  };
+
+  /** Serializes mutation, pruning, snapshot, persistence, and rollback on writeChain. */
+  const serialize = <T>(op: () => Promise<T>): Promise<T> => {
+    const run = writeChain.then(op);
+    writeChain = run.then(() => undefined, () => undefined);
+    return run;
   };
 
   /** Drops what has expired; true when anything went. */
@@ -143,46 +151,59 @@ export function createAttentionLater({ filePath, now = Date.now }: AttentionLate
   return {
     list: async () => {
       await load();
-      if (prune()) void persist().catch(() => {});
-      return [...entries.values()].sort((a, b) => a.parkedAt - b.parkedAt || a.key.localeCompare(b.key));
+      return serialize(async () => {
+        const snapshot = new Map(entries);
+        if (prune()) {
+          try {
+            await writeToDisk();
+          } catch {
+            restoreEntries(snapshot);
+          }
+        }
+        const at = now();
+        return [...entries.values()]
+          .filter((entry) => expiresAt(entry) > at)
+          .sort((a, b) => a.parkedAt - b.parkedAt || a.key.localeCompare(b.key));
+      });
     },
     park: async ({ key, wake, until, stamp }) => {
       await load();
-      const prevEntry = entries.get(key);
-      const parkedAt = now();
-      const entry: LaterEntry = wake === 'time'
-        ? { key, wake, until: Math.min(until ?? parkedAt, parkedAt + LATER_MAX_AHEAD_MS), parkedAt }
-        : { key, wake, ...(stamp !== undefined ? { stamp } : {}), parkedAt };
-      entries.delete(key);
-      entries.set(key, entry);
-      prune();
-      // The oldest go first when the cap is hit (Map keeps insertion order).
-      for (const old of [...entries.keys()].slice(0, Math.max(0, entries.size - LATER_MAX_ENTRIES))) entries.delete(old);
-      try {
-        await persist();
-      } catch (err) {
-        if (entries.get(key) === entry) {
-          if (prevEntry) entries.set(key, prevEntry);
-          else entries.delete(key);
+      return serialize(async () => {
+        const snapshot = new Map(entries);
+        const parkedAt = now();
+        const entry: LaterEntry = wake === 'time'
+          ? { key, wake, until: Math.min(until ?? parkedAt, parkedAt + LATER_MAX_AHEAD_MS), parkedAt }
+          : { key, wake, ...(stamp !== undefined ? { stamp } : {}), parkedAt };
+        entries.delete(key);
+        entries.set(key, entry);
+        prune();
+        // The oldest go first when the cap is hit (Map keeps insertion order).
+        for (const old of [...entries.keys()].slice(0, Math.max(0, entries.size - LATER_MAX_ENTRIES))) entries.delete(old);
+        try {
+          await writeToDisk();
+        } catch (err) {
+          restoreEntries(snapshot);
+          throw err;
         }
-        throw err;
-      }
-      return entry;
+        return entry;
+      });
     },
     remove: async (key) => {
       await load();
-      const entry = entries.get(key);
-      const at = now();
-      if (!entry || (entry.wake === 'time' && (entry.until ?? 0) <= at)) return false;
-      const wokenEntry: LaterEntry = { key, wake: 'time', until: at, parkedAt: entry.parkedAt };
-      entries.set(key, wokenEntry);
-      try {
-        await persist();
-      } catch (err) {
-        if (entries.get(key) === wokenEntry) entries.set(key, entry);
-        throw err;
-      }
-      return true;
+      return serialize(async () => {
+        const entry = entries.get(key);
+        const at = now();
+        if (!entry || (entry.wake === 'time' && (entry.until ?? 0) <= at)) return false;
+        const snapshot = new Map(entries);
+        entries.set(key, { key, wake: 'time', until: at, parkedAt: entry.parkedAt });
+        try {
+          await writeToDisk();
+        } catch (err) {
+          restoreEntries(snapshot);
+          throw err;
+        }
+        return true;
+      });
     },
     whenIdle: async () => {
       await writeChain;

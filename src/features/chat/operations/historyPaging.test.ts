@@ -21,6 +21,7 @@ import {
   prependPage,
   readChatHistory,
   rowEntryId,
+  rowsHoldSendReply,
   screenRows,
   startHistory,
   streamedRowsOfRead,
@@ -574,5 +575,28 @@ describe('recognising a send history recorded', () => {
     expect(historyRecordsSend([row({ idempotencyKey: 'send-2:user' })], 'send-1')).toBe(false);
     expect(historyRecordsSend([{ role: 'assistant', content: 'Sure', idempotencyKey: 'send-1:user' }], 'send-1')).toBe(false);
     expect(historyRecordsSend([row({ content: 'Hello' })], 'send-1')).toBe(false);
+  });
+});
+
+describe('recognising the reply to a send', () => {
+  const prompt = (key: string, id: string): ChatMessage => ({ role: 'user', content: 'Hello', timestamp: 1, idempotencyKey: `${key}:user`, __openclaw: { id } });
+  const ending = (runId: string, id: string): ChatMessage => ({ role: 'assistant', content: [{ type: 'text', text: 'Hi there' }], timestamp: 2, __openclaw: { id, runId, runTerminal: true } });
+  const narration = (id: string): ChatMessage => ({ role: 'assistant', content: [{ type: 'text', text: 'Working on it' }], timestamp: 2, __openclaw: { id } });
+  const rows = (raw: ChatMessage[]) => processChatMessages(raw, OPTIONS);
+
+  it('finds the reply that ended the run, after the prompt, under the run id the gateway gave it', () => {
+    expect(rowsHoldSendReply(rows([prompt('send-1', 'u1'), ending('run-9', 'a1')]), 'send-1')).toBe(true);
+  });
+
+  it('finds the reply marked with the send key wherever it is', () => {
+    expect(rowsHoldSendReply(rows([ending('send-1', 'a1')]), 'send-1')).toBe(true);
+  });
+
+  it('does not take the prompt alone, narration, or a reply to another prompt for it', () => {
+    expect(rowsHoldSendReply(rows([prompt('send-1', 'u1')]), 'send-1')).toBe(false);
+    expect(rowsHoldSendReply(rows([prompt('send-1', 'u1'), narration('a1')]), 'send-1')).toBe(false);
+    // A reply before the prompt, and the reply to a later prompt, are not this send's
+    expect(rowsHoldSendReply(rows([ending('run-8', 'a0'), prompt('send-1', 'u1')]), 'send-1')).toBe(false);
+    expect(rowsHoldSendReply(rows([prompt('send-1', 'u1'), prompt('send-2', 'u2'), ending('run-9', 'a1')]), 'send-1')).toBe(false);
   });
 });

@@ -1376,7 +1376,7 @@ const CUT_MARKER_RE = new RegExp(`\\n?${CUT_MARKER.replace(/[.()]/g, '\\$&')}[^\
 function withCutShort(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   if (!isCutShort(source)) return parts;
   return parts.map((part) => {
-    if (part.toolGroup || part.isThinking) return part;
+    if (part.toolGroup || part.isThinking || part.role === 'tool' || part.role === 'toolResult') return part;
     const uncut = part.rawText.replace(CUT_MARKER_RE, '');
     if (uncut === part.rawText) return part;
     const rawText = uncut.trimEnd();

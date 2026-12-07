@@ -18,6 +18,8 @@ interface GatewayContextValue {
   reconnectAttempt: number;
   /** The attachment limits the Gateway advertised at connect; null when it advertised none. */
   attachmentPolicy: GatewayAttachmentPolicy | null;
+  /** The Gateway methods this connection was told it may call; null when it said nothing. */
+  methods: ReadonlySet<string> | null;
   model: string;
   thinking: string;
   isVisibleRef: React.MutableRefObject<boolean>;
@@ -49,7 +51,7 @@ function saveConfig(url: string, token: string) {
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
-  const { connectionState, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null } = useWebSocket();
+  const { connectionState, connect: wsConnect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy = null, methods = null } = useWebSocket();
   const [model, setModel] = useState('--');
   const [thinking, setThinking] = useState('--');
   const isVisibleRef = useRef(true);
@@ -142,13 +144,14 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     connectError,
     reconnectAttempt,
     attachmentPolicy,
+    methods,
     model,
     thinking,
     isVisibleRef,
     subscribe,
   }), [
     connectionState, connect, disconnect, retryNow, rpc, connectError,
-    reconnectAttempt, attachmentPolicy, model, thinking, subscribe,
+    reconnectAttempt, attachmentPolicy, methods, model, thinking, subscribe,
     // isVisibleRef is a stable ref — no need to track
   ]);
 
@@ -159,6 +162,22 @@ export function useGateway() {
   const ctx = useContext(GatewayContext);
   if (!ctx) throw new Error('useGateway must be used within GatewayProvider');
   return ctx;
+}
+
+/**
+ * The Gateway context, or null outside the provider (a test, a preview). For a composer
+ * that must keep rendering without a Gateway, rather than the throwing `useGateway`.
+ */
+export function useGatewayOptional(): GatewayContextValue | null {
+  return useContext(GatewayContext);
+}
+
+/**
+ * Whether this connection's Gateway listed `name` among the methods it takes, read
+ * straight from the context so a component outside the provider simply stays off.
+ */
+export function useGatewayMethod(name: string): boolean {
+  return useContext(GatewayContext)?.methods?.has(name) ?? false;
 }
 
 /**

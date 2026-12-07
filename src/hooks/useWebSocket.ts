@@ -1,6 +1,6 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
-import { readGatewayAttachmentPolicy, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
+import { readGatewayAttachmentPolicy, readGatewayMethods, type GatewayAttachmentPolicy } from '@/lib/gatewayPolicy';
 import { subscribeToOnlineStatus } from '@/pwa/online';
 import { showLoginIfSessionEnded } from '@/features/auth/useAuth';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
@@ -24,6 +24,8 @@ interface UseWebSocketReturn {
   reconnectAttempt: number;
   /** What the Gateway said at connect about attachment sizes; null before connect, or when it says nothing. */
   attachmentPolicy: GatewayAttachmentPolicy | null;
+  /** The Gateway methods this connection was told it may call; null before a connect that lists them. */
+  methods: ReadonlySet<string> | null;
 }
 
 /** Per-request settings for `rpc`. */
@@ -80,6 +82,7 @@ export function useWebSocket(): UseWebSocketReturn {
   const [connectError, setConnectError] = useState('');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [attachmentPolicy, setAttachmentPolicy] = useState<GatewayAttachmentPolicy | null>(null);
+  const [methods, setMethods] = useState<ReadonlySet<string> | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reqIdRef = useRef(0);
   const pendingRef = useRef<Record<string, PendingReq>>({});
@@ -272,8 +275,9 @@ export function useWebSocket(): UseWebSocketReturn {
               hasConnectedRef.current = true;
               setReconnectAttempt(0);
               setConnectError('');
-              // The limits are a snapshot of this connection: each connect replaces them
+              // The limits and the method list are a snapshot of this connection: each connect replaces them
               setAttachmentPolicy(readGatewayAttachmentPolicy(response.payload));
+              setMethods(readGatewayMethods(response.payload));
               setConnectionState('connected');
               settleConnectSuccess();
             } else {
@@ -399,6 +403,7 @@ export function useWebSocket(): UseWebSocketReturn {
     rejectPending(new Error('Disconnected'));
     settleConnectFailure(new Error('Disconnected'));
     setAttachmentPolicy(null);
+    setMethods(null);
     setConnectionState('disconnected');
   }, [clearConnectTimeout, clearReconnectTimeout, rejectPending, settleConnectFailure]);
 
@@ -437,5 +442,5 @@ export function useWebSocket(): UseWebSocketReturn {
     };
   }, [retryNow]);
 
-  return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy };
+  return { connectionState, connect, disconnect, retryNow, rpc, onEvent, connectError, reconnectAttempt, attachmentPolicy, methods };
 }

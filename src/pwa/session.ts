@@ -8,10 +8,13 @@
  *
  * The HTTP session cookie is untouched here; `/api/auth/logout` clears it.
  */
+import { clearBetterClientState } from '@/features/chat/better/store';
 
 const SENSITIVE_STORAGE_PREFIXES = [
   'nerve-input-history',
   'nerve:workspace:',
+  // Better receipts hold the original prompt, its rewrite and the Undo text.
+  'nerve:better:',
 ] as const;
 
 /**
@@ -74,6 +77,7 @@ export async function clearServiceWorkerCaches(): Promise<string[]> {
 
 /** Sign-out cleanup used by `useAuth.logout`. */
 export async function clearClientSessionState(): Promise<void> {
+  clearBetterClientState();
   clearLocalSensitiveState();
   try {
     await clearServiceWorkerCaches();
@@ -82,5 +86,6 @@ export async function clearClientSessionState(): Promise<void> {
   }
   // The signed-in UI stays editable while the caches are deleted, so a draft
   // can land after the first sweep. Sweep again before the login snapshot.
+  clearBetterClientState();
   clearLocalSensitiveState();
 }

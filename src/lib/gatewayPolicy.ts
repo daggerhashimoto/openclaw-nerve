@@ -10,6 +10,20 @@
 /** Largest image the agent loads whatever `maxBytes` is (OpenClaw's agent-hydration cap). */
 const IMAGE_HYDRATION_CAP_BYTES = 6 * 1024 * 1024;
 
+/**
+ * The Gateway methods this connection was told it may call, from `features.methods` in
+ * `hello-ok`. A talkative Gateway lists them on every connect; an older one omits the
+ * field. Null means "no list": feature detection then stays off rather than guessing.
+ */
+export function readGatewayMethods(hello: unknown): ReadonlySet<string> | null {
+  if (!hello || typeof hello !== 'object') return null;
+  const features = (hello as { features?: unknown }).features;
+  if (!features || typeof features !== 'object') return null;
+  const methods = (features as { methods?: unknown }).methods;
+  if (!Array.isArray(methods) || !methods.every((method) => typeof method === 'string')) return null;
+  return new Set(methods);
+}
+
 export interface GatewayAttachmentPolicy {
   /** Largest decoded size of one attachment. */
   maxBytes: number;

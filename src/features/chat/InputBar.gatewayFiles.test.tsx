@@ -19,6 +19,8 @@ const { policyMock, roomMock } = vi.hoisted(() => ({
 
 vi.mock('@/contexts/GatewayContext', () => ({
   useGatewayAttachmentPolicy: () => policyMock.value,
+  useGatewayMethod: () => false,
+  useGatewayOptional: () => null,
 }));
 
 vi.mock('@/features/voice/useVoiceInput', () => ({

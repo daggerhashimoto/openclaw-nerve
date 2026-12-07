@@ -503,6 +503,16 @@ The **Host** tab shows the machine Nerve runs on, not the browser's. It opens wi
 
 ---
 
+## Optional Gateway plugins
+
+Nerve reads the Gateway's `features.methods` list from its connect reply. A feature whose method is missing stays hidden, with no request made for it. The list is a snapshot of the connection: it is read again on every reconnect.
+
+### Better
+
+With the OpenClaw `better-prompt` plugin installed and enabled, the chat composer shows a **Better** button beside Send. It deepens the draft on a read-only copy of the chat, shows the helper's tools while it works, and puts the rewrite in the composer for you to review. It never sends: the message goes out only when you press Send. A run belongs to the browser that started it (another device cannot see or collect it), and disabling the plugin leaves the button until the page reconnects. The button is the Control UI half of [pi-better](https://github.com/nicobailon/pi-better) (MIT, Nico Bailon).
+
+---
+
 ## Kanban
 
 Kanban board configuration lives in the runtime data file `${NERVE_DATA_DIR:-~/.nerve}/kanban/tasks.json`, not in `.env`. Manage it with the REST API:

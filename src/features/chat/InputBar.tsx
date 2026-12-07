@@ -1,5 +1,5 @@
 import { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react';
-import { Mic, Paperclip, X, Loader2, ArrowUp, FileText, Command, Square } from 'lucide-react';
+import { Mic, Paperclip, X, Loader2, ArrowUp, FileText, Command, Square, Sparkles } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
 import { useCoarsePointer } from '@/features/voice/useCoarsePointer';
@@ -8,6 +8,8 @@ import { useInputHistory } from '@/hooks/useInputHistory';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useGatewayAttachmentPolicy } from '@/contexts/GatewayContext';
+import { BetterCard } from './better/BetterCard';
+import { useBetterPrompt } from './better/useBetterPrompt';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useBackHandler } from '@/hooks/useBackHandler';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
@@ -691,6 +693,18 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   // can send it. Transcribing leaves it free: the voice message goes out on its own
   // and never touches the draft, and a stalled transcription must not hold it.
   const isRecording = voiceState === 'recording';
+
+  // The Better button exists only when this Gateway listed the optional plugin's
+  // method at connect. The run state lives outside the composer so a remount or a
+  // chat switch keeps it; the rewrite is only ever written into this composer.
+  const better = useBetterPrompt({
+    sessionKey: currentSession,
+    getDraft: useCallback(() => inputRef.current?.value ?? '', []),
+    setDraft: useCallback((text: string) => injectComposerText(text, 'replace'), [injectComposerText]),
+    getComposer: useCallback(() => inputRef.current, []),
+    isLocked: useCallback(() => isRecording, [isRecording]),
+  });
+
   const showSlashMenu = isSlashMenuOpen && !isRecording;
   // Back mirrors Escape: dismiss the menu without touching the draft or the view.
   const dismissSlashMenu = useCallback(() => {
@@ -1374,6 +1388,14 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   // The Gateway takes any file; without its limits the older rules decide what the picker offers
   const fileAccept = gatewayFilesEnabled || uploadConfig.fileReferenceEnabled || uploadConfig.twoModeEnabled ? '*/*' : 'image/*';
 
+  const betterTitle = better.busy
+    ? 'Better is already running in this chat'
+    : isRecording
+      ? 'Better is unavailable while recording'
+      : !draftText.trim()
+        ? 'Better: type a prompt first'
+        : 'Better: deepen this draft with the helper (read-only)';
+
   return (
     <>
       {/* Drag overlay: rendered by parent via dragHandlers */}
@@ -1446,6 +1468,15 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
             <div role="alert" aria-live="polite" className="text-[0.8rem] text-destructive">
               You are offline. This message was not sent.
             </div>
+          )}
+          {better.available && better.run && (
+            <BetterCard
+              run={better.run}
+              onCancel={better.cancel}
+              onDismiss={better.dismiss}
+              onApply={better.apply}
+              onUndo={better.undo}
+            />
           )}
           {/* One picker for photos and files. With no capture attribute the system sheet
               offers the photo library, the camera (where the platform supports it) and
@@ -1624,13 +1655,27 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                     </span>
                   )}
               </span>
+              {better.available && (
+                <button
+                  type="button"
+                  onClick={better.start}
+                  disabled={!draftText.trim() || better.busy || isRecording}
+                  data-better-native=""
+                  aria-label="Better: deepen this draft"
+                  title={betterTitle}
+                  className={`ml-auto inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-[3px] border border-border bg-transparent px-2.5 text-[0.867rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised sm:ml-0 sm:min-h-8 ${!draftText.trim() || better.busy || isRecording ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
+                >
+                  <Sparkles size={14} aria-hidden="true" />
+                  <span className="hidden sm:inline">Better</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => { void handleSend(); }}
                 disabled={isPreparingInline || isStagingAttachments || isRecording}
                 aria-label={isPreparingInline || isStagingAttachments ? 'Preparing attachments...' : 'Send message'}
                 aria-busy={isPreparingInline || isStagingAttachments}
-                className={`send-btn ml-auto inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
+                className={`send-btn ${better.available ? '' : 'ml-auto'} inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
               >
                 Send
                 {isPreparingInline || isStagingAttachments ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}

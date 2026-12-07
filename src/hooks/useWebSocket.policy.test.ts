@@ -152,3 +152,56 @@ describe('useWebSocket attachment policy', () => {
     expect(outcomes).toEqual(['ordinary Timeout', 'slow Timeout']);
   });
 });
+
+describe('useWebSocket methods', () => {
+  let originalWebSocket: typeof WebSocket;
+
+  beforeEach(() => {
+    originalWebSocket = (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket;
+    (globalThis as unknown as { WebSocket: typeof MockWebSocket }).WebSocket = MockWebSocket;
+    MockWebSocket.instances = [];
+    window.sessionStorage.clear();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = originalWebSocket;
+    vi.useRealTimers();
+  });
+
+  async function connected() {
+    const hook = renderHook(() => useWebSocket());
+    let connecting!: Promise<void>;
+    act(() => { connecting = hook.result.current.connect('ws://localhost:18789', 'token'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    return { hook, connecting, ws: MockWebSocket.instances[0] };
+  }
+
+  it('has no method list before it connects', () => {
+    const { result } = renderHook(() => useWebSocket());
+    expect(result.current.methods).toBeNull();
+  });
+
+  it('keeps the methods the connect reply lists', async () => {
+    const { hook, connecting, ws } = await connected();
+
+    await act(async () => {
+      handshake(ws, { type: 'hello-ok', features: { methods: ['chat.send', 'better-prompt.session.v1'] } });
+      await connecting;
+    });
+
+    expect(hook.result.current.methods).toEqual(new Set(['chat.send', 'better-prompt.session.v1']));
+  });
+
+  it('has no method list when an older Gateway lists none, and clears it on disconnect', async () => {
+    const { hook, connecting, ws } = await connected();
+    await act(async () => {
+      handshake(ws, { type: 'hello-ok' });
+      await connecting;
+    });
+    expect(hook.result.current.methods).toBeNull();
+
+    act(() => hook.result.current.disconnect());
+    expect(hook.result.current.methods).toBeNull();
+  });
+});

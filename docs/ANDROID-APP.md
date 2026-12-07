@@ -1,7 +1,8 @@
 # Nerve for Android: incoming calls that ring like a phone
 
 Status: design plus a first build. The app and the server module are in this
-repository; the server side is off unless `NERVE_NATIVE_PUSH=fcm`.
+repository; the server side is off unless `NERVE_NATIVE_PUSH` names a provider
+(`fcm` for Android). For the iOS counterpart, see [IOS-APP.md](./IOS-APP.md).
 
 ## Goal
 
@@ -351,7 +352,8 @@ handled.
 ### Server change: a `native` delivery channel next to web push
 
 New module `server/lib/native-push/`, mounted as `/api/native/*` behind the
-normal auth middleware, off unless `NERVE_NATIVE_PUSH=fcm`:
+normal auth middleware, off unless `NERVE_NATIVE_PUSH` names a provider
+(`fcm` for Android, `apns` for iOS, or `fcm,apns` for both):
 
 - `devices.ts`: device registry in `${NERVE_DATA_DIR:-~/.nerve}/native/devices.json`
   (mode 0600, atomic writes), keyed by the app's installation id, at most 10
@@ -447,11 +449,12 @@ than two minutes from arrival. Worst cases, with the default 45-second ring:
 
 | Variable | Meaning |
 |---|---|
-| `NERVE_NATIVE_PUSH` | `fcm` turns the native channel on. Unset or `off`: no routes send anything, registration returns 503. |
+| `NERVE_NATIVE_PUSH` | `fcm` turns the Android channel on; `apns` the iOS one; `fcm,apns` both. Unset or `off`: no routes send anything, registration returns 503. |
 | `NERVE_FCM_SERVICE_ACCOUNT` | Path to the Firebase service-account JSON (secret; `chmod 600`). |
 | `NERVE_FCM_CLIENT_CONFIG` | Path to the Android app's `google-services.json` (not secret). Nerve reads the app id, API key and sender id from it. |
 | `NERVE_FCM_APP_ID`, `NERVE_FCM_API_KEY`, `NERVE_FCM_SENDER_ID` | Instead of `NERVE_FCM_CLIENT_CONFIG`. |
 | `NERVE_ANDROID_PACKAGE` | Package name to pick from `google-services.json` (default `io.github.daggerhashimoto.nerve`). |
+| `NERVE_APNS_KEY_FILE`, `NERVE_APNS_KEY_ID`, `NERVE_APNS_TEAM_ID`, `NERVE_IOS_BUNDLE_ID` | iOS/APNs settings, documented in [IOS-APP.md](./IOS-APP.md). |
 
 ## 4. Distribution: sideloaded APK
 

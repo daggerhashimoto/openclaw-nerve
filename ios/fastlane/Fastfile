@@ -43,6 +43,12 @@ platform :ios do
         "-authenticationKeyIssuerID #{issuer_id}",
         "DEVELOPMENT_TEAM=#{team_id}",
         "CURRENT_PROJECT_VERSION=#{ENV.fetch('BUILD_NUMBER', '1')}"
+      ].join(" "),
+      export_xcargs: [
+        "-allowProvisioningUpdates",
+        "-authenticationKeyPath #{key_path}",
+        "-authenticationKeyID #{key_id}",
+        "-authenticationKeyIssuerID #{issuer_id}"
       ].join(" ")
     )
 

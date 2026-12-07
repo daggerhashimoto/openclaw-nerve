@@ -64,6 +64,8 @@ enum NerveAPI {
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("NerveiOS/\(NerveSettings.shared.appVersion)", forHTTPHeaderField: "User-Agent")
         if let cookie = await sessionCookie(for: origin) {

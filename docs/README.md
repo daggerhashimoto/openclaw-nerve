@@ -28,6 +28,8 @@ Start here for setup, operations and contributor guidance.
 - [Security](./SECURITY.md): threat model and hardening
 - [Troubleshooting](./TROUBLESHOOTING.md): common failures and fixes
 - [PWA](./PWA.md): install, service worker, offline policy and Android standalone behavior
+- [Android app](./ANDROID-APP.md): native Android shell, FCM call push and ringing
+- [iOS app](./IOS-APP.md): native iOS shell, APNs/PushKit/CallKit calls and TestFlight
 - [Android PWA checklist](./ANDROID-PWA-CHECKLIST.md): physical-device acceptance pass
 
 ## Contributors

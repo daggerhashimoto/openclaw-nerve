@@ -43,7 +43,7 @@ concurrency:
 jobs:
   test:
     name: Build and test
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -65,9 +65,9 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          DESTINATION="platform=iOS Simulator,name=iPhone 16"
-          if ! xcrun simctl list devices available | grep -q "iPhone 16"; then
-            DESTINATION="platform=iOS Simulator,name=iPhone 15"
+          DESTINATION="platform=iOS Simulator,name=iPhone 15"
+          if ! xcrun simctl list devices available | grep -q "iPhone 15"; then
+            DESTINATION="platform=iOS Simulator,name=iPhone 14"
           fi
           xcodebuild \
             -project Nerve.xcodeproj \
@@ -94,7 +94,7 @@ jobs:
     name: Upload to TestFlight
     if: github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight
     needs: test
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 60
     environment: testflight
     steps:

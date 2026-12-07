@@ -3,7 +3,8 @@ options:
   bundleIdPrefix: io.github.daggerhashimoto
   deploymentTarget:
     iOS: "16.0"
-  xcodeVersion: "16.0"
+  xcodeVersion: "15.0"
+  projectFormat: "xcode15_3"
   createIntermediateGroups: true
   groupSortPosition: top
   developmentLanguage: en

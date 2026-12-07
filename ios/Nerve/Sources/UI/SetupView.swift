@@ -163,9 +163,11 @@ struct SetupView: View {
             registrar.switchOrigin(to: normalized)
         } else {
             settings.origin = normalized
+            if !settings.pushOptedOut {
+                registrar.refresh(force: true)
+            }
         }
         settings.setupSeen = true
-        registrar.registerNow()
         onDone()
     }
 

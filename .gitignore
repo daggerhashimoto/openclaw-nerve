@@ -53,6 +53,16 @@ server/data/kanban/tasks.json
 server/data/kanban/audit.log
 server-dist/data/kanban/tasks.json
 server-dist/data/kanban/audit.log
+
+# XcodeGen output and Xcode build products (ios/project.yml is the source of truth)
+ios/Nerve.xcodeproj/
+ios/*.xcworkspace/
+ios/build/
+ios/DerivedData/
+ios/fastlane/report.xml
+ios/fastlane/Preview.html
+ios/fastlane/test_output/
+
 node_modules
 
 # Impeccable working folders and browser automation output (DESIGN.md, PRODUCT.md, config and surfaces are tracked)

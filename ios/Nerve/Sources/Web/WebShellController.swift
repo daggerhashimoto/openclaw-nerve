@@ -61,16 +61,16 @@ final class WebShellController: UIViewController {
     func setOrigin(_ newOrigin: String) {
         guard newOrigin != origin else { return }
         origin = newOrigin
-        loadRoot()
+        if webView != nil { loadRoot() }
     }
 
     func reload() {
         model.error = nil
-        loadRoot()
+        if webView != nil { loadRoot() }
     }
 
     func open(path: String) {
-        guard let url = NerveOrigin.resolve(origin, path: path) else { return }
+        guard webView != nil, let url = NerveOrigin.resolve(origin, path: path) else { return }
         webView.load(URLRequest(url: url))
     }
 

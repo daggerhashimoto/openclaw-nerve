@@ -222,6 +222,8 @@ For the full threat model and hardening details, see **[docs/SECURITY.md](docs/S
 ## Documentation
 
 - **[Architecture](docs/ARCHITECTURE.md):** codebase structure and system design
+- **[Android app](docs/ANDROID-APP.md):** the native Android shell, FCM call push, ringing and setup
+- **[iOS app](docs/IOS-APP.md):** the native iOS shell, APNs/PushKit/CallKit calls and TestFlight
 - **[Configuration](docs/CONFIGURATION.md):** `.env` variables and setup behavior
 - **[Deployment guides](docs/README.md):** local, hybrid, and cloud setups
 - **[Agent markers](docs/AGENT-MARKERS.md):** the index of everything an agent can render in chat (charts, flow diagrams, math, maps, images, path links, `<details>`, TTS and kanban markers) and the `nerve-rich-output` skill that teaches it

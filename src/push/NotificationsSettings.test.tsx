@@ -108,4 +108,18 @@ describe('NotificationsSettings', () => {
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     expect(loadPushSnapshot).not.toHaveBeenCalled();
   });
+
+  it('inside the iOS app, points at the gear on the main screen', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 NerveiOS/0.1.0',
+    );
+
+    render(<NotificationsSettings />);
+
+    expect(screen.getByTestId('push-notifications-description')).toHaveTextContent(
+      "Calls ring through the Nerve app. Tap the gear on Nerve's main screen.",
+    );
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    expect(loadPushSnapshot).not.toHaveBeenCalled();
+  });
 });

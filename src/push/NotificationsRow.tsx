@@ -1,6 +1,6 @@
 import { Bell, BellOff } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
-import { isNerveNativeApp } from '@/pwa/nerveAndroid';
+import { isNerveIosApp, isNerveNativeApp } from '@/pwa/nerveAndroid';
 import type { PushSnapshot, PushUnsupportedReason } from './subscription';
 import { usePushNotifications, type PushBusy, type PushNotice } from './usePushNotifications';
 
@@ -118,16 +118,19 @@ export function NotificationsRow({
 }
 
 /**
- * Inside the Android app the WebView has no web push (no `PushManager`), and
- * the app rings calls itself, so the browser-push row would only say the
+ * Inside a Nerve native app the WebView has no web push (no `PushManager`),
+ * and the app rings calls itself, so the browser-push row would only say the
  * browser cannot be notified. Say where calls ring and where their setup is.
  */
 function AppNotificationsRow() {
+  const where = isNerveIosApp()
+    ? "Tap the gear on Nerve's main screen."
+    : "Open Call setup from the app icon's long-press menu.";
   return (
     <div className="settings-row">
       <RowHeading
         Icon={Bell}
-        description="Calls ring through the Nerve app. Open Call setup from the app icon's long-press menu."
+        description={`Calls ring through the Nerve app. ${where}`}
       />
     </div>
   );

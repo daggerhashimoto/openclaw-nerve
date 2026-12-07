@@ -2241,12 +2241,18 @@ describe('App connectivity banners', () => {
     mockViewport(true);
   });
 
-  it('suppresses the floating offline banner on Desk so only one quiet offline line renders', () => {
+  it('keeps the floating offline banner while unbooted, and suppresses it once Desk is visible', async () => {
     localStorage.setItem('nerve:viewMode', 'attention');
     onlineStatus.value = false;
     render(<App />);
 
-    expect(screen.queryByText(/Offline\. The gateway is unreachable/)).toBeNull();
+    // Before boot completes, Desk is still behind the boot overlay, so keep the shell offline banner visible.
+    expect(screen.getByText(/Offline\. The gateway is unreachable/)).toBeInTheDocument();
+
+    // Once booted, Desk renders its own quiet offline line so the shell banner steps aside.
+    await waitFor(() => {
+      expect(screen.queryByText(/Offline\. The gateway is unreachable/)).toBeNull();
+    });
   });
 
   it('places the offline notice below the compact two-row top bar', () => {

@@ -150,3 +150,33 @@ describe('useExecApprovals hidden-tab and offline gating', () => {
     expect(gatewayRpcMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('useExecApprovals forced reload generation guard (CR #564)', () => {
+  it('ignores a stale older read that resolves after a forced reload completes', async () => {
+    const resolvers: Array<(value: unknown) => void> = [];
+    gatewayRpcMock.mockReset();
+    gatewayRpcMock.mockImplementation(() => new Promise((resolve) => { resolvers.push(resolve); }));
+    const { result, rerender } = renderHook(
+      ({ signal }) => useExecApprovals({ active: true, connected: true, signal }),
+      { initialProps: { signal: 0 } },
+    );
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(1);
+
+    // Trigger a forced reload while request #1 is still in flight.
+    rerender({ signal: 1 });
+    expect(gatewayRpcMock).toHaveBeenCalledTimes(2);
+
+    // Request #2 resolves first with empty approvals, then stale request #1 resolves with an old approval.
+    await act(async () => {
+      resolvers[1]({ approvals: [] });
+      await Promise.resolve();
+    });
+    expect(result.current.approvals).toHaveLength(0);
+
+    await act(async () => {
+      resolvers[0]({ approvals: [{ id: 'stale-1', command: 'echo stale', createdAtMs: Date.now() }] });
+      await Promise.resolve();
+    });
+    expect(result.current.approvals).toHaveLength(0);
+  });
+});

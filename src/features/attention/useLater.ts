@@ -17,7 +17,6 @@ import type { SourceStatus } from './types';
 
 export const LATER_POLL_MS = 2 * 60_000;
 export const LATER_TIMEOUT_MS = 15_000;
-const RESUME_COALESCE_MS = 250;
 
 export interface LaterList {
   entries: ReadonlyMap<string, LaterEntry>;
@@ -63,7 +62,6 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
   const [status, setStatus] = useState<SourceStatus>({ state: 'loading' });
   const [nonce, setNonce] = useState(0);
   const askRef = useRef<((force?: boolean) => void) | null>(null);
-  const lastVisibilityResumeAt = useRef<number | null>(null);
   const prevSignalRef = useRef(signal);
   const prevNonceRef = useRef(nonce);
 
@@ -141,29 +139,28 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
       paused = true;
     };
 
-    const startPolling = (fromVisibility: boolean) => {
+    const startPolling = () => {
       if (timer !== null) return;
       paused = false;
-      if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
       void ask(false);
       timer = setInterval(() => { void ask(false); }, LATER_POLL_MS);
     };
 
-    if (canPoll()) startPolling(false);
+    if (canPoll()) startPolling();
     else paused = true;
 
     const onVisible = () => {
       if (!isPageVisible()) {
         stopPolling();
       } else if (paused && canPoll()) {
-        startPolling(true);
+        startPolling();
       }
     };
     const unsubscribeOnline = subscribeToOnlineStatus((online) => {
       if (!online) {
         stopPolling();
       } else if (paused && canPoll()) {
-        startPolling(false);
+        startPolling();
       }
     });
     document.addEventListener('visibilitychange', onVisible);
@@ -183,14 +180,6 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
     prevSignalRef.current = signal;
     prevNonceRef.current = nonce;
     if (!active || (!signalChanged && !nonceChanged)) return;
-    if (
-      signalChanged &&
-      !nonceChanged &&
-      lastVisibilityResumeAt.current !== null &&
-      Date.now() - lastVisibilityResumeAt.current < RESUME_COALESCE_MS
-    ) {
-      return;
-    }
     askRef.current?.(true);
   }, [active, signal, nonce]);
 

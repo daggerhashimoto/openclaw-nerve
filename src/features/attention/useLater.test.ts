@@ -138,7 +138,7 @@ describe('useLater fault tolerance', () => {
     expect(result.current.entries.size).toBe(1);
   });
 
-  it('pauses polling while hidden and triggers exactly one coalesced catch-up fetch on return even when signal bumps', async () => {
+  it('pauses polling while hidden, triggers one catch-up fetch on return, and allows explicit Refresh signal through', async () => {
     const fetchMock = vi.fn(async () => makeResponse(JSON.stringify({ later: [] }), 200));
     global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -153,9 +153,12 @@ describe('useLater fault tolerance', () => {
 
     // Returning to visible while AttentionView also bumps signal (>30m away) must coalesce to 1 fetch
     setVisibility('visible');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Explicit Refresh signal must always trigger a fresh read even right after visibility resume.
     rerender({ signal: 1 });
     await flush(50);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('pauses polling while offline and triggers one immediate recovery fetch on online', async () => {

@@ -130,7 +130,7 @@ describe('useSeen fault tolerance', () => {
     expect((result.current as { status?: { state: string } }).status?.state).toBe('live');
   });
 
-  it('pauses while hidden and coalesces visibilitychange + window.focus + signal bump to exactly one catch-up fetch', async () => {
+  it('pauses while hidden, coalesces visibilitychange + window.focus to one catch-up fetch, and allows explicit Refresh signal through', async () => {
     const fetchMock = vi.fn(async () => makeResponse(JSON.stringify({ seen: [] }), 200));
     global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -145,9 +145,12 @@ describe('useSeen fault tolerance', () => {
 
     setVisibility('visible');
     act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Explicit Refresh signal must always trigger a fresh read even within the visibility/focus coalesce window.
     rerender({ signal: 1 });
     await flush(50);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('pauses while offline and triggers one immediate recovery fetch on online', async () => {

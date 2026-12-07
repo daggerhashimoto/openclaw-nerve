@@ -190,12 +190,6 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
     const signalChanged = signal !== prevSignalRef.current;
     prevSignalRef.current = signal;
     if (!active || !signalChanged) return;
-    if (
-      lastVisibilityResumeAt.current !== null &&
-      Date.now() - lastVisibilityResumeAt.current < RESUME_COALESCE_MS
-    ) {
-      return;
-    }
     askRef.current?.(true);
   }, [active, signal]);
 

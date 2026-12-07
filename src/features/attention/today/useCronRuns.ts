@@ -100,15 +100,18 @@ async function loadCronRunsWithTimeout(id: string, parentSignal: AbortSignal): P
   }
 }
 
+const CRON_RUNS_RETRY_MS = [15_000, 30_000, 60_000] as const;
+
 interface Options {
   active: boolean;
   crons: CronJob[];
   /** The crons list's own status; runs cannot be known before it answers. */
   cronsStatus: SourceStatus;
   dayStart: number;
+  signal?: number;
 }
 
-export function useCronRuns({ active, crons, cronsStatus, dayStart }: Options): {
+export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }: Options): {
   runs: Record<string, CronRunEntry[]>;
   status: SourceStatus;
 } {
@@ -116,6 +119,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart }: Options): 
   const [fetchStatus, setFetchStatus] = useState<SourceStatus>({ state: 'loading' });
   const [answered, setAnswered] = useState<string | null>(null);
   const liveSignatureRef = useRef<string | null>(null);
+  const completedJobSigRef = useRef<Map<string, string>>(new Map());
+  const prevSignalRef = useRef(signal);
 
   const jobs = useMemo(
     () => crons.filter((job) => (toMs(job.lastRun) ?? 0) >= dayStart),
@@ -124,29 +129,56 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart }: Options): 
   const signature = jobs.length > 0 ? JSON.stringify(jobs.map((job) => [job.id, job.name || job.id, job.lastRun ?? ''])) : '';
 
   useEffect(() => {
+    const forceAll = signal !== prevSignalRef.current;
+    prevSignalRef.current = signal;
+    if (forceAll) {
+      completedJobSigRef.current.clear();
+      liveSignatureRef.current = null;
+    }
     if (!active || !signature) return;
     let cancelled = false;
     let controller: AbortController | null = null;
     let inFlight = false;
-    const asked = (JSON.parse(signature) as [string, string, string][]).map(([id, name]) => ({ id, name }));
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempt = 0;
+    const asked = (JSON.parse(signature) as [string, string, string][]).map(([id, name, lastRun]) => ({
+      id,
+      name,
+      jobSig: `${dayStart}:${lastRun}`,
+    }));
+
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
 
     const run = async () => {
       if (cancelled || !canPoll() || inFlight) return;
+      clearRetry();
+      const pending = asked.filter(({ id, jobSig }) => completedJobSigRef.current.get(id) !== jobSig);
+      if (pending.length === 0) {
+        liveSignatureRef.current = signature;
+        setFetchStatus({ state: 'live', checkedAt: Date.now() });
+        setAnswered(signature);
+        return;
+      }
       controller?.abort();
       const nextController = new AbortController();
       controller = nextController;
       inFlight = true;
       try {
         const failures: string[] = [];
-        const next: Record<string, CronRunEntry[]> = {};
-        for (let i = 0; i < asked.length; i += CRON_RUNS_BATCH_SIZE) {
-          const batch = asked.slice(i, i + CRON_RUNS_BATCH_SIZE);
+        for (let i = 0; i < pending.length; i += CRON_RUNS_BATCH_SIZE) {
+          const batch = pending.slice(i, i + CRON_RUNS_BATCH_SIZE);
           const results = await Promise.allSettled(
             batch.map(({ id }) => loadCronRunsWithTimeout(id, nextController.signal)),
           );
           if (cancelled || nextController.signal.aborted) return;
+          const batchNext: Record<string, CronRunEntry[]> = {};
           results.forEach((result, offset) => {
-            const { id, name } = batch[offset];
+            const { id, name, jobSig } = batch[offset];
             if (result.status === 'rejected') {
               failures.push(name);
               return;
@@ -155,17 +187,26 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart }: Options): 
               failures.push(name);
               return;
             }
-            next[id] = result.value;
+            batchNext[id] = result.value;
+            completedJobSigRef.current.set(id, jobSig);
           });
+          if (Object.keys(batchNext).length > 0) {
+            setRuns((prev) => ({ ...prev, ...batchNext }));
+          }
         }
         if (cancelled || nextController.signal.aborted) return;
-        if (Object.keys(next).length > 0) {
-          setRuns((prev) => ({ ...prev, ...next }));
-        }
         if (failures.length > 0) {
           liveSignatureRef.current = null;
           setFetchStatus({ state: 'error', error: failures.join(', ') });
+          if (retryAttempt < CRON_RUNS_RETRY_MS.length && canPoll()) {
+            const delay = CRON_RUNS_RETRY_MS[retryAttempt++];
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              if (!cancelled && canPoll()) void run();
+            }, delay);
+          }
         } else {
+          retryAttempt = 0;
           liveSignatureRef.current = signature;
           setFetchStatus({ state: 'live', checkedAt: Date.now() });
         }
@@ -179,6 +220,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart }: Options): 
     };
 
     const abortActive = () => {
+      clearRetry();
       controller?.abort();
       controller = null;
       inFlight = false;
@@ -192,6 +234,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart }: Options): 
         return;
       }
       if (liveSignatureRef.current !== signature) {
+        retryAttempt = 0;
         void run();
       }
     };
@@ -205,7 +248,7 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart }: Options): 
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribeOnline();
     };
-  }, [active, signature, dayStart]);
+  }, [active, signature, dayStart, signal]);
 
   // Only the jobs still in today's list count.
   const todays = useMemo(() => {

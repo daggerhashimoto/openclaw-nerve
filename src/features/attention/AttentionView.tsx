@@ -334,6 +334,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const jumpNonce = useAttentionJump();
   const desk = !compact;
   const [refreshSignal, setRefreshSignal] = useState(0);
+  const [resumeSignal, setResumeSignal] = useState(0);
   const [reconnectSignal, setReconnectSignal] = useState(0);
   const prevConnectedRef = useRef(connected);
   const [briefHidden, setBriefHidden] = useState(() => readBriefHidden());
@@ -422,7 +423,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }, [connected]);
 
   const approvals = useExecApprovals({ active, connected, signal: refreshSignal });
-  const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart) });
+  const cronRuns = useCronRuns({ active, crons, cronsStatus: polled.crons, dayStart: Math.min(runWindow, dayStart), signal: refreshSignal });
   const laterList = useLater({ active, signal: refreshSignal });
   const { seen, status: seenStatus, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
 
@@ -558,11 +559,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     }
     return { chatsSignal: chatParts.join('|'), summaryKeySignals: perKey };
   }, [trackedChatKeys, summaryKeys, itemSummaryId, repliesEnded, sessions, busyState, agentStatus]);
-  const summaryForceSignal = `${refreshSignal}|${reconnectSignal}`;
+  const summaryForceSignal = `${refreshSignal}|${resumeSignal}|${reconnectSignal}`;
   const summaries = useAttentionSummaries({
     active,
     sessionKeys: summaryKeys,
-    signal: `${refreshSignal}|${reconnectSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
+    signal: `${refreshSignal}|${resumeSignal}|${reconnectSignal}|${itemSummaryId}|${repliesEnded}|${chatsSignal}`,
     forceSignal: summaryForceSignal,
     keySignals: summaryKeySignals,
   });
@@ -764,11 +765,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     setParkedSeen({ epoch: currentEpoch, keys: nextParked });
     knownParked = nextParked;
   }
-  const isWokenLater = (item: AttentionItem) => {
-    if (knownParked.has(item.key)) return true;
-    const entry = laterList.entries.get(laterKeyOf(item));
-    return Boolean(entry && !isDismissal(entry));
-  };
+  const isWokenLater = (item: AttentionItem) => knownParked.has(item.key);
 
   // Arrivals holding pill
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
@@ -1208,7 +1205,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       setLastLook(readLastLook());
       setLookStart(Date.now());
       setSinceDone(false);
-      onRefresh();
+      setGate({ armed: true, baseline: polled, awaitSessions: false });
+      setStaleSummaries(summaries);
+      setResumeSignal((n) => n + 1);
+      refresh();
+      void questions?.refresh();
     };
   });
 

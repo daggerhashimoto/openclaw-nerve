@@ -37,7 +37,6 @@ export interface ExecApproval {
 const DECISIONS: ApprovalDecision[] = ['allow-once', 'allow-always', 'deny'];
 /** Re-read this often while the board is open, visible and online, in case an event was missed. */
 export const APPROVALS_POLL_MS = 30_000;
-const RESUME_COALESCE_MS = 250;
 const UNSUPPORTED = /unknown method|method not found|does not support|missing scope|not authorized|unauthorized|forbidden/i;
 
 function isPageVisible(): boolean {
@@ -135,7 +134,6 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
   const rpcRef = useRef(rpc);
   useEffect(() => { rpcRef.current = rpc; }, [rpc]);
   const readRef = useRef<((force?: boolean) => void) | null>(null);
-  const lastVisibilityResumeAt = useRef<number | null>(null);
   const prevReloadsRef = useRef(reloads);
   const prevSignalRef = useRef(signal);
 
@@ -152,6 +150,7 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
     }
     let cancelled = false;
     let inFlight = false;
+    let requestGen = 0;
     let id: ReturnType<typeof setInterval> | null = null;
     let paused = false;
 
@@ -159,15 +158,16 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
       const call = rpcRef.current;
       if (cancelled || !call || !canPoll()) return;
       if (!force && inFlight) return;
+      const gen = ++requestGen;
       inFlight = true;
       try {
         const answer = await call('exec.approval.list', {});
-        if (cancelled) return;
+        if (cancelled || gen !== requestGen) return;
         const now = Date.now();
         setApprovals(normalizeApprovalList(answer, now).filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now));
         setStatus({ state: 'live', checkedAt: now });
       } catch (error) {
-        if (cancelled) return;
+        if (cancelled || gen !== requestGen) return;
         if (isUnsupportedError(error)) {
           setApprovals([]);
           setStatus({ state: 'off' });
@@ -175,7 +175,9 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
           setStatus({ state: 'error', error: error instanceof Error ? error.message : String(error) });
         }
       } finally {
-        inFlight = false;
+        if (gen === requestGen) {
+          inFlight = false;
+        }
       }
     };
 
@@ -189,29 +191,28 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
       paused = true;
     };
 
-    const start = (fromVisibility: boolean) => {
+    const start = () => {
       if (id !== null) return;
       paused = false;
-      if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
       void read(false);
       id = setInterval(() => { void read(false); }, APPROVALS_POLL_MS);
     };
 
-    if (canPoll()) start(false);
+    if (canPoll()) start();
     else paused = true;
 
     const onVisibility = () => {
       if (!isPageVisible()) {
         stop();
       } else if (paused && canPoll()) {
-        start(true);
+        start();
       }
     };
     const unsubscribeOnline = subscribeToOnlineStatus((online) => {
       if (!online) {
         stop();
       } else if (paused && canPoll()) {
-        start(false);
+        start();
       }
     });
     document.addEventListener('visibilitychange', onVisibility);
@@ -230,14 +231,6 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
     prevReloadsRef.current = reloads;
     prevSignalRef.current = signal;
     if (!active || !connected || !hasRpc || (!reloadsChanged && !signalChanged)) return;
-    if (
-      signalChanged &&
-      !reloadsChanged &&
-      lastVisibilityResumeAt.current !== null &&
-      Date.now() - lastVisibilityResumeAt.current < RESUME_COALESCE_MS
-    ) {
-      return;
-    }
     readRef.current?.(true);
   }, [active, connected, hasRpc, reloads, signal]);
 

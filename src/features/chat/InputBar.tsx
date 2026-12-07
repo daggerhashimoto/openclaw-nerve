@@ -674,6 +674,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         // A programmatic value change fires no onChange: re-read the slash query, so a menu opened
         // for an earlier `/` draft cannot apply its command over the recovered words.
         syncSlashStateFromInput(input);
+        // Likewise a Tab completion started before: its Escape would put back the text from
+        // before the completion and drop the recovered words.
+        resetTabCompletion();
         setDraftText(input.value);
         resizeInput();
       }

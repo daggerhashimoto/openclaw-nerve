@@ -1786,7 +1786,7 @@ describe('App compact Sessions panel', () => {
   });
 });
 
-describe('App Desk landing and Back to Desk', () => {
+describe('App Desk landing', () => {
   beforeEach(() => {
     localStorage.clear();
     settingsContext.kanbanVisible = true;
@@ -1802,12 +1802,11 @@ describe('App Desk landing and Back to Desk', () => {
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'true');
-    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
-  it('opens a session from the brief on the Chat tab and comes back to it', async () => {
+  it('opens a session from the brief on the Chat tab, and back returns to the Desk', async () => {
     setActiveFileTab.mockClear();
-    render(<App />);
+    const { pressBack } = renderWithBack();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention session' }));
 
@@ -1817,16 +1816,17 @@ describe('App Desk landing and Back to Desk', () => {
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
     // The brief stays mounted, only hidden
     expect(screen.getByTestId('attention-view')).toHaveAttribute('data-active', 'false');
+    // The view chips above the chat are the way back; there is no separate bar to say so
+    expect(screen.queryByText('Back to Desk')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Desk' }));
+    pressBack();
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 
-  it('picking a session from the command palette while on the brief shows it in Chat', async () => {
+  it('picking a session from the command palette while on the brief shows it in Chat, with no trip back to the Desk', async () => {
     setActiveFileTab.mockClear();
-    render(<App />);
+    const { pressBack } = renderWithBack();
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
 
     act(() => paletteSessionSelect.current?.('agent:alpha:subagent:abc'));
@@ -1834,8 +1834,10 @@ describe('App Desk landing and Back to Desk', () => {
     await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:subagent:abc');
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
-    // Not opened from a brief item, so there is no way back to offer
-    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
+
+    // Not opened from a brief item, so back does not return to the Desk
+    pressBack();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
   });
 
   it('picking a session from the command palette while in Tasks shows it in Chat', async () => {
@@ -1868,7 +1870,6 @@ describe('App Desk landing and Back to Desk', () => {
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
     expect(setActiveFileTab).not.toHaveBeenCalled();
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention other agent' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
@@ -1876,19 +1877,20 @@ describe('App Desk landing and Back to Desk', () => {
     await waitFor(() => expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat'));
     expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:bravo:main');
     expect(setActiveFileTab).toHaveBeenCalledWith('chat');
-    expect(screen.getByRole('button', { name: 'Back to Desk' })).toBeInTheDocument();
   });
 
   it('opens a proposal in the board, and choosing a view chip ends the trip from the brief', () => {
-    render(<App />);
+    const { pressBack } = renderWithBack();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open attention proposal' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
-    expect(screen.getByRole('button', { name: 'Back to Desk' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
-    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
+
+    // A chosen view ends the trip, so back does not return to the Desk
+    pressBack();
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
   });
 
   it('does nothing for a proposal while kanban is hidden', () => {
@@ -1898,7 +1900,6 @@ describe('App Desk landing and Back to Desk', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open attention proposal' }));
 
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
-    expect(screen.queryByRole('button', { name: 'Back to Desk' })).not.toBeInTheDocument();
   });
 });
 
@@ -2142,6 +2143,17 @@ function createTestBackNavigator() {
       win.history.back();
     }),
   };
+}
+
+/** Render App behind a real back navigator, for a test that presses hardware back. */
+function renderWithBack() {
+  const back = createTestBackNavigator();
+  render(
+    <BackNavigationContext.Provider value={back.navigator}>
+      <App />
+    </BackNavigationContext.Provider>,
+  );
+  return back;
 }
 
 describe('App hardware back', () => {

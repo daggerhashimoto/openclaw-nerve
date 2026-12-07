@@ -150,6 +150,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The effort picker lists the thinking levels the session's model actually supports, read from `sessions.list` (`thinkingLevels`), so harness levels such as `max` and `ultra` are offered and preserved instead of being dropped against a fixed five-level list
 
 ### Removed
+- The Back to Desk bar above a chat opened from the Desk. The view chips in the top bar already go back to the Desk, and the phone's back gesture still does
 - The Events and Agent log panels in the top bar and their Appearance toggles (Show events, Show activity log), along with `GET/POST /api/agentlog`. Both were off by default
 
 ## [1.6.0] - 2026-11-23

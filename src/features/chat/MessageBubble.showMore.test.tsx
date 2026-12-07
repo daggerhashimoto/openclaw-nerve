@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 vi.mock('@/features/markdown/MarkdownRenderer', () => ({
   MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div>,
@@ -25,8 +26,8 @@ function row(patch: Partial<ChatMsg> = {}): ChatMsg {
   };
 }
 
-function bubble(msg: ChatMsg, onShowMore?: (row: ChatMsg) => Promise<void>) {
-  return <MessageBubble msg={msg} index={0} isCollapsed={false} isMemoryCollapsed={false} onToggleCollapse={() => {}} onToggleMemory={() => {}} onShowMore={onShowMore} />;
+function bubble(msg: ChatMsg, onShowMore?: (row: ChatMsg) => Promise<void>, onToggleCollapse: (index: number) => void = () => {}) {
+  return <MessageBubble msg={msg} index={0} isCollapsed={false} isMemoryCollapsed={false} onToggleCollapse={onToggleCollapse} onToggleMemory={() => {}} onShowMore={onShowMore} />;
 }
 
 describe('MessageBubble: a message cut short', () => {
@@ -59,6 +60,32 @@ describe('MessageBubble: a message cut short', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(onShowMore).toHaveBeenCalledTimes(2));
     await screen.findByRole('button', { name: 'Show more' });
+  });
+
+  it('reads the rest from the keyboard in an open intermediate reply, without folding it', async () => {
+    const user = userEvent.setup();
+    const onShowMore = vi.fn()
+      .mockRejectedValueOnce(new Error('not found'))
+      .mockResolvedValueOnce(undefined);
+    const onToggleCollapse = vi.fn();
+    render(bubble(row({ intermediate: true }), onShowMore, onToggleCollapse));
+
+    // Show more and Retry sit inside the reply's fold toggle; their keys are theirs alone
+    (await screen.findByRole('button', { name: 'Show more' })).focus();
+    await user.keyboard('{Enter}');
+    expect(onShowMore).toHaveBeenCalledTimes(1);
+    await screen.findByRole('alert');
+
+    screen.getByRole('button', { name: 'Retry' }).focus();
+    await user.keyboard(' ');
+    await waitFor(() => expect(onShowMore).toHaveBeenCalledTimes(2));
+    expect(onToggleCollapse).not.toHaveBeenCalled();
+
+    // The fold toggle itself still folds on Enter
+    const toggle = screen.getAllByRole('button').find((el) => el.getAttribute('aria-expanded') === 'true');
+    toggle!.focus();
+    await user.keyboard('{Enter}');
+    expect(onToggleCollapse).toHaveBeenCalledWith(0);
   });
 
   it('shows no button on a whole message, or with nothing to read the rest through', async () => {

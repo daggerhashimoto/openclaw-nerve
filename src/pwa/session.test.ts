@@ -13,6 +13,7 @@ afterEach(() => {
 describe('clearLocalSensitiveState', () => {
   it('removes input history and workspace drafts but keeps device preferences', () => {
     localStorage.setItem('nerve-input-history', JSON.stringify(['hello']));
+    localStorage.setItem('nerve:better:agent:main:main', JSON.stringify({ improved: 'secret rewrite' }));
     localStorage.setItem('nerve:workspace:main:draft:chat', JSON.stringify({ text: 'secret' }));
     localStorage.setItem('nerve:workspace:main:config-selected', 'SOUL.md');
     localStorage.setItem('oc-theme', 'nerve-dark');
@@ -23,10 +24,12 @@ describe('clearLocalSensitiveState', () => {
 
     expect(removed.sort()).toEqual([
       'nerve-input-history',
+      'nerve:better:agent:main:main',
       'nerve:workspace:main:config-selected',
       'nerve:workspace:main:draft:chat',
     ]);
     expect(localStorage.getItem('nerve-input-history')).toBeNull();
+    expect(localStorage.getItem('nerve:better:agent:main:main')).toBeNull();
     expect(localStorage.getItem('nerve:workspace:main:draft:chat')).toBeNull();
     expect(localStorage.getItem('oc-theme')).toBe('nerve-dark');
     expect(localStorage.getItem('nerve:agent-colors')).toBe('{}');

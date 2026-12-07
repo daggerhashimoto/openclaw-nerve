@@ -7,16 +7,17 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { InputBar, resetInputBarComposerSnapshotForTests } from './InputBar';
 import { BETTER_METHOD } from './better/contract';
-import { betterPollDelay, resetBetterStateForTests, setBetterPollDelayForTests } from './better/store';
+import { betterPollDelay, clearBetterClientState, resetBetterStateForTests, setBetterPollDelayForTests } from './better/store';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
-const { gatewayMock, sessionMock } = vi.hoisted(() => ({
+const { gatewayMock, sessionMock, voiceMock } = vi.hoisted(() => ({
   gatewayMock: {
     rpc: vi.fn(),
     connectionState: 'connected' as 'connected' | 'disconnected',
     methods: null as ReadonlySet<string> | null,
   },
   sessionMock: { currentSession: 'agent:main:chat-a' },
+  voiceMock: { voiceState: 'idle' as 'idle' | 'recording' },
 }));
 
 vi.mock('@/contexts/GatewayContext', () => ({
@@ -32,7 +33,7 @@ vi.mock('@/contexts/SessionContext', () => ({
 
 vi.mock('@/features/voice/useVoiceInput', () => ({
   useVoiceInput: () => ({
-    voiceState: 'idle',
+    voiceState: voiceMock.voiceState,
     isStarting: false,
     interimTranscript: '',
     startRecording: vi.fn(),
@@ -100,6 +101,7 @@ describe('InputBar Better button', () => {
     gatewayMock.connectionState = 'connected';
     gatewayMock.methods = new Set([BETTER_METHOD]);
     sessionMock.currentSession = 'agent:main:chat-a';
+    voiceMock.voiceState = 'idle';
 
     global.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes('/api/upload-config')) {
@@ -202,6 +204,23 @@ describe('InputBar Better button', () => {
 
     fireEvent.keyDown(textarea(), { key: 'z', ctrlKey: true });
     expect(textarea().value).toBe('original');
+  });
+
+  it('does not replace a newer draft when Undo is clicked', async () => {
+    gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
+      if (params.op === 'start') return { runId: 'run-1', token: 'token-1', startedAt: 1 };
+      if (params.op === 'active') return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done: true } };
+      if (params.op === 'take') return { improved: 'rewritten' };
+      throw new Error(`unexpected ${String(params.op)}`);
+    });
+    bar();
+    type('original');
+    fireEvent.click(betterButton());
+    await waitFor(() => expect(textarea().value).toBe('rewritten'));
+
+    type('my own newer draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(textarea().value).toBe('my own newer draft');
   });
 
   it('starts one run per chat and starts nothing on a second press', async () => {
@@ -321,6 +340,31 @@ describe('InputBar Better button', () => {
     expect(rpcOps()).not.toContain('take');
   });
 
+  it('keeps a Cancel pressed while offline and sends it on reconnect', async () => {
+    gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
+      if (params.op === 'start') return { runId: 'run-1', token: 'token-1', startedAt: 1 };
+      if (params.op === 'active') return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done: false } };
+      if (params.op === 'cancel') return { cancelled: true };
+      throw new Error(`unexpected ${String(params.op)}`);
+    });
+    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    type('keep me');
+    fireEvent.click(betterButton());
+    await screen.findByText('Improving your prompt');
+
+    gatewayMock.connectionState = 'disconnected';
+    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(rpcOps()).not.toContain('cancel');
+    expect(screen.getByText('Stopping Better…')).toBeInTheDocument();
+
+    gatewayMock.connectionState = 'connected';
+    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    expect(await screen.findByText('Better stopped')).toBeInTheDocument();
+    expect(rpcOps()).toContain('cancel');
+    expect(textarea().value).toBe('keep me');
+  });
+
   it('leaves a changed draft alone and applies the rewrite only through Use this', async () => {
     let phase: 'running' | 'done' = 'running';
     gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
@@ -422,6 +466,89 @@ describe('InputBar Better button', () => {
     expect(textarea().value).toBe('stored rewrite');
   });
 
+  it('offers a stored rewrite after a reload even when the old page had applied it', async () => {
+    localStorage.setItem(STORAGE_KEY_A, JSON.stringify({
+      runId: 'run-9',
+      token: 'token-9',
+      original: 'old draft',
+      improved: 'applied rewrite',
+      appliedAt: 12345,
+    }));
+    bar();
+
+    expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(textarea().value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
+    expect(textarea().value).toBe('applied rewrite');
+  });
+
+  it('keeps a rewrite another tab saved when this tab finds the run gone', async () => {
+    const activeAnswer = deferred<unknown>();
+    localStorage.setItem(STORAGE_KEY_A, JSON.stringify({ runId: 'run-1', token: 'token-1', original: 'old draft' }));
+    gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
+      if (params.op === 'active') return activeAnswer.promise;
+      throw new Error(`unexpected ${String(params.op)}`);
+    });
+    bar();
+    await waitFor(() => expect(rpcOps()).toContain('active'));
+
+    // The other tab took the result while this tab's active reply was in flight.
+    localStorage.setItem(STORAGE_KEY_A, JSON.stringify({
+      runId: 'run-1',
+      token: 'token-1',
+      original: 'old draft',
+      improved: 'saved by the other tab',
+    }));
+    await act(async () => { activeAnswer.resolve({}); });
+
+    expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
+    expect(localStorage.getItem(STORAGE_KEY_A)).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
+    expect(textarea().value).toBe('saved by the other tab');
+  });
+
+  it('waits for Use this while voice records, and never writes the read-only composer', async () => {
+    let done = false;
+    gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
+      if (params.op === 'start') return { runId: 'run-1', token: 'token-1', startedAt: 1 };
+      if (params.op === 'active') return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done } };
+      if (params.op === 'take') return { improved: 'the rewrite' };
+      throw new Error(`unexpected ${String(params.op)}`);
+    });
+    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    type('my draft');
+    fireEvent.click(betterButton());
+    await screen.findByText('Improving your prompt');
+
+    voiceMock.voiceState = 'recording';
+    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    done = true;
+    expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
+    expect(textarea().value).toBe('my draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
+    expect(textarea().value).toBe('my draft');
+
+    voiceMock.voiceState = 'idle';
+    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Use this' }));
+    expect(textarea().value).toBe('the rewrite');
+  });
+
+  it('drops every run and card on sign-out', async () => {
+    localStorage.setItem(STORAGE_KEY_A, JSON.stringify({
+      runId: 'run-9',
+      token: 'token-9',
+      original: 'old draft',
+      improved: 'stored rewrite',
+    }));
+    bar();
+    expect(await screen.findByRole('button', { name: 'Use this' })).toBeInTheDocument();
+
+    await act(async () => { clearBetterClientState(); });
+    expect(card()).toBeNull();
+  });
+
   it('clears a receipt the Gateway no longer knows and says to run Better again', async () => {
     localStorage.setItem(STORAGE_KEY_A, JSON.stringify({ runId: 'gone', token: 'gone-token', original: 'x' }));
     gatewayMock.rpc.mockResolvedValue({});
@@ -465,6 +592,30 @@ describe('InputBar Better button', () => {
     await waitFor(() => expect(active).toBeGreaterThan(pausedAt));
   });
 
+  it('stops Better traffic when a reconnect no longer advertises the method, and resumes when it does', async () => {
+    let active = 0;
+    gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
+      if (params.op === 'start') return { runId: 'run-1', token: 'token-1', startedAt: 1 };
+      if (params.op === 'active') { active += 1; return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done: false } }; }
+      throw new Error(`unexpected ${String(params.op)}`);
+    });
+    const { rerender } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    type('draft');
+    fireEvent.click(betterButton());
+    await waitFor(() => expect(active).toBeGreaterThan(0));
+
+    gatewayMock.methods = null;
+    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const pausedAt = active;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(active).toBe(pausedAt);
+    expect(screen.queryByLabelText('Better: deepen this draft')).toBeNull();
+
+    gatewayMock.methods = new Set([BETTER_METHOD]);
+    rerender(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    await waitFor(() => expect(active).toBeGreaterThan(pausedAt));
+  });
+
   it('keeps polling through a dropped-socket rejection', async () => {
     let active = 0;
     gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
@@ -482,6 +633,26 @@ describe('InputBar Better button', () => {
     fireEvent.click(betterButton());
 
     await waitFor(() => expect(textarea().value).toBe('after the drop'));
+  });
+
+  it('retries a take whose answer was lost to a dropped socket', async () => {
+    let takes = 0;
+    gatewayMock.rpc.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
+      if (params.op === 'start') return { runId: 'run-1', token: 'token-1', startedAt: 1 };
+      if (params.op === 'active') return { runId: 'run-1', progress: { tools: [], toolCount: 0, failedCount: 0, done: true } };
+      if (params.op === 'take') {
+        takes += 1;
+        if (takes === 1) throw new Error('WebSocket disconnected');
+        return { improved: 'found on the second take' };
+      }
+      throw new Error(`unexpected ${String(params.op)}`);
+    });
+    bar();
+    type('draft');
+    fireEvent.click(betterButton());
+
+    await waitFor(() => expect(textarea().value).toBe('found on the second take'));
+    expect(takes).toBe(2);
   });
 
   it('dismisses a finished card and clears its receipt', async () => {

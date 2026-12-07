@@ -40,6 +40,8 @@ export interface BetterRun {
   needsApply?: boolean;
   /** Cancel was pressed before the start receipt arrived; send it once the receipt does. */
   cancelRequested?: boolean;
+  /** A cancel request is in flight; a reconnect or a retry must not send a second one. */
+  cancelSent?: boolean;
   /** Restored from localStorage rather than watched from its start in this page. */
   recovered?: boolean;
   /** This page saw the run still working, so its finish is one this page watched. */
@@ -67,6 +69,8 @@ interface BetterDraftIo {
   getDraft: () => string;
   setDraft: (text: string) => void;
   getComposer: () => HTMLTextAreaElement | null;
+  /** The composer is read-only (voice recording): a result waits for Use this instead. */
+  isLocked?: () => boolean;
 }
 
 const STORAGE_PREFIX = 'nerve:better:';
@@ -76,6 +80,7 @@ const HIDDEN_POLL_MS = 5000;
 const runs = new Map<string, BetterRun>();
 const listeners = new Set<() => void>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const cancelTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const recovered = new Set<string>();
 
 let transport: BetterTransport | null = null;
@@ -128,6 +133,10 @@ function stopPolling(sessionKey: string) {
 
 function stopAllPolling() {
   for (const key of [...timers.keys()]) stopPolling(key);
+  for (const key of [...cancelTimers.keys()]) {
+    clearTimeout(cancelTimers.get(key)!);
+    cancelTimers.delete(key);
+  }
 }
 
 function receiptOf(run: BetterRun): BetterReceipt | null {
@@ -190,7 +199,8 @@ export function setBetterTransport(next: BetterTransport | null): void {
   stopAllPolling();
   if (!next?.connected) return;
   for (const run of runs.values()) {
-    if (isBusy(run) && receiptOf(run)) schedulePoll(run.sessionKey);
+    if (run.phase === 'cancelling' && run.cancelRequested && receiptOf(run)) void cancelBetter(run.sessionKey);
+    else if (isBusy(run) && receiptOf(run)) schedulePoll(run.sessionKey);
   }
 }
 
@@ -200,10 +210,18 @@ function isBusy(run: BetterRun): boolean {
   return run.phase === 'starting' || run.phase === 'running' || run.phase === 'cancelling';
 }
 
+/** A helper (not an inline comparison) so a check after `await` is not narrowed away. */
+function isCancelling(run: BetterRun): boolean {
+  return run.phase === 'cancelling';
+}
+
 function schedulePoll(sessionKey: string) {
   if (timers.has(sessionKey)) return;
   const run = runs.get(sessionKey);
   if (!run || !isBusy(run) || !receiptOf(run)) return;
+  // Cancel owns the run until the Gateway answers: no progress, take or error
+  // from a poll that was already in flight can win over it.
+  if (run.phase === 'cancelling') return;
   // Disconnected polls are paused: the transport coming back arms them again.
   if (!transport?.connected) return;
   const delay = betterPollDelay(transport.visible);
@@ -226,16 +244,24 @@ function requestParams(run: BetterRun, op: 'active' | 'cancel' | 'take', input: 
 async function pollOnce(sessionKey: string) {
   const run = runs.get(sessionKey);
   const receipt = run ? receiptOf(run) : null;
-  if (!run || !receipt || !isBusy(run) || !transport?.connected) return;
+  if (!run || !receipt || !isBusy(run) || run.phase === 'cancelling' || !transport?.connected) return;
   try {
     const active = await transport.rpc(BETTER_METHOD, requestParams(run, 'active', receipt)) as BetterActive;
     if (runs.get(sessionKey) !== run) return;
     // Cancel or Dismiss may have won while this poll was in flight.
-    if (!isBusy(run)) return;
+    if (!isBusy(run) || isCancelling(run)) return;
     if (!active || !active.runId) {
+      // Another tab may have taken the run and saved its rewrite while this
+      // tab's `active` was in flight; keep that result instead of deleting it.
+      const saved = readReceipt(sessionKey);
+      if (saved && saved.runId === run.runId && saved.improved) {
+        adoptStoredResult(sessionKey, run, saved);
+        return;
+      }
       run.phase = 'error';
       run.error = 'This Better run is unavailable; run Better again.';
-      clearReceipt(sessionKey);
+      // A receipt for another tab's newer run is not ours to clear.
+      if (!saved || saved.runId === run.runId) clearReceipt(sessionKey);
       changed();
       return;
     }
@@ -267,11 +293,11 @@ async function pollOnce(sessionKey: string) {
 async function takeResult(sessionKey: string) {
   const run = runs.get(sessionKey);
   const receipt = run ? receiptOf(run) : null;
-  if (!run || !receipt || !isBusy(run) || !transport?.connected) return;
+  if (!run || !receipt || !isBusy(run) || run.phase === 'cancelling' || !transport?.connected) return;
   try {
     const result = await transport.rpc(BETTER_METHOD, requestParams(run, 'take', receipt)) as BetterResult;
     if (runs.get(sessionKey) !== run) return;
-    if (!isBusy(run)) return;
+    if (!isBusy(run) || isCancelling(run)) return;
     if (result.improved) {
       run.improved = result.improved;
       run.readOnly = result.readOnly === true;
@@ -299,6 +325,14 @@ async function takeResult(sessionKey: string) {
   } catch (error) {
     if (runs.get(sessionKey) !== run) return;
     if (/still running/i.test(messageOf(error))) {
+      schedulePoll(sessionKey);
+      return;
+    }
+    if (isTransient(error)) {
+      // The socket may have gone before the Gateway read the take: ask again
+      // after reconnect. If the take was consumed and only its answer was
+      // lost, the next `active` says the run is unavailable instead of
+      // pretending it never finished.
       schedulePoll(sessionKey);
       return;
     }
@@ -375,19 +409,22 @@ export function cancelBetter(sessionKey: string): void {
     changed();
     return;
   }
+  if (run.cancelSent) return;
   run.phase = 'cancelling';
+  run.cancelRequested = true;
   changed();
   if (!transport?.connected) {
-    run.phase = 'error';
-    run.error = 'Better needs the Gateway connection to cancel. Reconnect, then dismiss this card.';
-    changed();
+    // Keep the intent: the reconnect retries it, and the receipt stays.
     return;
   }
+  run.cancelSent = true;
   transport.rpc(BETTER_METHOD, requestParams(run, 'cancel', receipt)).then((value) => {
     if (runs.get(sessionKey) !== run) return;
+    run.cancelSent = false;
     const cancelled = Boolean((value as { cancelled?: unknown } | null)?.cancelled);
     if (cancelled) {
       run.phase = 'cancelled';
+      run.cancelRequested = false;
       clearReceipt(sessionKey);
       changed();
       return;
@@ -399,10 +436,29 @@ export function cancelBetter(sessionKey: string): void {
     schedulePoll(sessionKey);
   }, (error: unknown) => {
     if (runs.get(sessionKey) !== run) return;
+    run.cancelSent = false;
+    if (isTransient(error)) {
+      // Still stopping: a reconnect, or the retry below, sends Cancel again.
+      run.phase = 'cancelling';
+      run.cancelRequested = true;
+      changed();
+      scheduleCancelRetry(sessionKey);
+      return;
+    }
     run.phase = 'error';
     run.error = messageOf(error);
     changed();
   });
+}
+
+function scheduleCancelRetry(sessionKey: string) {
+  if (cancelTimers.has(sessionKey)) return;
+  const delay = betterPollDelay(transport?.visible ?? true);
+  cancelTimers.set(sessionKey, setTimeout(() => {
+    cancelTimers.delete(sessionKey);
+    const run = runs.get(sessionKey);
+    if (run?.phase === 'cancelling' && run.cancelRequested && transport?.connected) void cancelBetter(sessionKey);
+  }, delay));
 }
 
 /** Put the rewrite in the composer, remembering the draft it replaces for Undo. */
@@ -410,6 +466,12 @@ export function applyBetter(sessionKey: string): void {
   const run = runs.get(sessionKey);
   if (!run?.improved) return;
   if (!draftIo) {
+    run.needsApply = true;
+    changed();
+    return;
+  }
+  if (draftIo.isLocked?.()) {
+    // The textarea is read-only while voice records; the result waits for Use this.
     run.needsApply = true;
     changed();
     return;
@@ -426,6 +488,10 @@ export function applyBetter(sessionKey: string): void {
 export function undoBetter(sessionKey: string): void {
   const run = runs.get(sessionKey);
   if (!run?.appliedAt) return;
+  if (draftIo?.isLocked?.()) return;
+  // Never replace text the user wrote after the rewrite (or an empty composer
+  // after a reload) with the undo target.
+  if (draftIo?.getDraft() !== run.improved) return;
   draftIo?.setDraft(run.undoText ?? run.original);
   run.appliedAt = undefined;
   run.needsApply = false;
@@ -435,9 +501,24 @@ export function undoBetter(sessionKey: string): void {
 
 export function dismissBetter(sessionKey: string): void {
   stopPolling(sessionKey);
+  const cancelTimer = cancelTimers.get(sessionKey);
+  if (cancelTimer !== undefined) {
+    clearTimeout(cancelTimer);
+    cancelTimers.delete(sessionKey);
+  }
   recovered.delete(sessionKey);
   runs.delete(sessionKey);
   clearReceipt(sessionKey);
+  changed();
+}
+
+/** Sign-out: no run, receipt or in-flight poll may survive on a shared device. */
+export function clearBetterClientState(): void {
+  stopAllPolling();
+  runs.clear();
+  recovered.clear();
+  transport = null;
+  openSessionKey = '';
   changed();
 }
 
@@ -460,22 +541,7 @@ export function recoverBetter(sessionKey: string): void {
   const held = readReceipt(sessionKey);
   if (!held) return;
   if (held.improved !== undefined && held.improved !== '') {
-    const appliedAt = typeof held.appliedAt === 'number' ? held.appliedAt : undefined;
-    runs.set(sessionKey, {
-      sessionKey,
-      phase: 'done',
-      original: held.original,
-      runId: held.runId,
-      token: held.token,
-      startedAt: held.startedAt,
-      improved: held.improved,
-      readOnly: held.readOnly === true,
-      appliedAt,
-      undoText: held.undoText ?? held.original,
-      needsApply: appliedAt === undefined,
-      recovered: true,
-    });
-    changed();
+    adoptStoredResult(sessionKey, undefined, held);
     return;
   }
   runs.set(sessionKey, {
@@ -489,6 +555,28 @@ export function recoverBetter(sessionKey: string): void {
   });
   changed();
   schedulePoll(sessionKey);
+}
+
+/**
+ * A stored rewrite belongs to the card, not the composer: on recovery it is
+ * always offered through Use this, because this page cannot know whether the
+ * page that saved it still has it in an editable draft.
+ */
+function adoptStoredResult(sessionKey: string, existing: BetterRun | undefined, held: StoredBetterRun) {
+  const run: BetterRun = existing ?? { sessionKey, phase: 'done', original: held.original };
+  run.phase = 'done';
+  run.original = held.original;
+  run.runId = held.runId;
+  run.token = held.token;
+  run.startedAt = held.startedAt;
+  run.improved = held.improved;
+  run.readOnly = held.readOnly === true;
+  run.appliedAt = undefined;
+  run.undoText = held.undoText ?? held.original;
+  run.needsApply = true;
+  run.recovered = true;
+  if (!existing) runs.set(sessionKey, run);
+  changed();
 }
 
 /** Tests only: drop every run, receipt, timer and subscription. */

@@ -28,9 +28,11 @@ export interface UseBetterPromptOptions {
   getDraft: () => string;
   setDraft: (text: string) => void;
   getComposer: () => HTMLTextAreaElement | null;
+  /** The composer is read-only (voice recording): results wait for Use this. */
+  isLocked: () => boolean;
 }
 
-export function useBetterPrompt({ sessionKey, getDraft, setDraft, getComposer }: UseBetterPromptOptions) {
+export function useBetterPrompt({ sessionKey, getDraft, setDraft, getComposer, isLocked }: UseBetterPromptOptions) {
   const gateway = useGatewayOptional();
   const available = useGatewayMethod(BETTER_METHOD);
   // The store's version is the snapshot: its runs are mutated in place, so the
@@ -40,8 +42,8 @@ export function useBetterPrompt({ sessionKey, getDraft, setDraft, getComposer }:
 
   // The mounted composer, read at action time rather than captured.
   useEffect(
-    () => registerBetterDraft({ getDraft, setDraft, getComposer }),
-    [getDraft, setDraft, getComposer],
+    () => registerBetterDraft({ getDraft, setDraft, getComposer, isLocked }),
+    [getDraft, setDraft, getComposer, isLocked],
   );
 
   useEffect(() => setBetterOpenSession(sessionKey), [sessionKey]);
@@ -49,7 +51,9 @@ export function useBetterPrompt({ sessionKey, getDraft, setDraft, getComposer }:
   const rpc = gateway?.rpc;
   const connected = gateway?.connectionState === 'connected';
   useEffect(() => {
-    if (!rpc) {
+    // Without the advertised method there is no Better traffic at all: a
+    // reconnect that dropped it pauses polls and keeps the receipt for later.
+    if (!rpc || !available) {
       setBetterTransport(null);
       return;
     }
@@ -64,7 +68,7 @@ export function useBetterPrompt({ sessionKey, getDraft, setDraft, getComposer }:
       document.removeEventListener('visibilitychange', sync);
       setBetterTransport(null);
     };
-  }, [rpc, connected]);
+  }, [rpc, connected, available]);
 
   // A stored receipt is read again when the chat opens and whenever the socket
   // comes back, so a run interrupted by a reload or a drop reattaches.
@@ -81,6 +85,7 @@ export function useBetterPrompt({ sessionKey, getDraft, setDraft, getComposer }:
       if (!event.metaKey && !event.ctrlKey) return;
       const current = getBetterRun(sessionKey);
       if (!current?.appliedAt || Date.now() - current.appliedAt > 60_000) return;
+      if (isLocked()) return;
       if (!current.improved || getDraft() !== current.improved) return;
       const composer = getComposer();
       if (!composer || document.activeElement !== composer) return;
@@ -90,7 +95,7 @@ export function useBetterPrompt({ sessionKey, getDraft, setDraft, getComposer }:
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [appliedAt, sessionKey, getDraft, getComposer]);
+  }, [appliedAt, sessionKey, getDraft, getComposer, isLocked]);
 
   const start = useCallback(() => startBetter(sessionKey, getDraft()), [sessionKey, getDraft]);
   const cancel = useCallback(() => cancelBetter(sessionKey), [sessionKey]);

@@ -611,16 +611,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     resetTabCompletion();
   }, [focusInput, resetTabCompletion, resizeInput, scheduleDeferredResize, syncSlashStateFromInput]);
 
-  // The Better button exists only when this Gateway listed the optional plugin's
-  // method at connect. The run state lives outside the composer so a remount or a
-  // chat switch keeps it; the rewrite is only ever written into this composer.
-  const better = useBetterPrompt({
-    sessionKey: currentSession,
-    getDraft: useCallback(() => inputRef.current?.value ?? '', []),
-    setDraft: useCallback((text: string) => injectComposerText(text, 'replace'), [injectComposerText]),
-    getComposer: useCallback(() => inputRef.current, []),
-  });
-
   // Fetch current language for voice phrase matching
   const [voiceLang, setVoiceLang] = useState('en');
   const [voicePhrasesVersion, setVoicePhrasesVersion] = useState(0);
@@ -677,6 +667,18 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   // can send it. Transcribing leaves it free: the voice message goes out on its own
   // and never touches the draft, and a stalled transcription must not hold it.
   const isRecording = voiceState === 'recording';
+
+  // The Better button exists only when this Gateway listed the optional plugin's
+  // method at connect. The run state lives outside the composer so a remount or a
+  // chat switch keeps it; the rewrite is only ever written into this composer.
+  const better = useBetterPrompt({
+    sessionKey: currentSession,
+    getDraft: useCallback(() => inputRef.current?.value ?? '', []),
+    setDraft: useCallback((text: string) => injectComposerText(text, 'replace'), [injectComposerText]),
+    getComposer: useCallback(() => inputRef.current, []),
+    isLocked: useCallback(() => isRecording, [isRecording]),
+  });
+
   const showSlashMenu = isSlashMenuOpen && !isRecording;
   // Back mirrors Escape: dismiss the menu without touching the draft or the view.
   const dismissSlashMenu = useCallback(() => {

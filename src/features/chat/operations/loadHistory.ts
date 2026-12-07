@@ -1362,18 +1362,24 @@ function withSearchQueries(messages: ChatMessage[]): ChatMessage[] {
 
 const TRANSCRIPT_ID_PREFIX = 'h-';
 
-/** The marker chat.history ends a cut text field with, and the line break before it. */
-const CUT_MARKER_RE = new RegExp(`\\n?${CUT_MARKER.replace(/[.()]/g, '\\$&')}\\s*$`);
+/**
+ * The marker chat.history ends a cut text field with, and the line break before it. Each text block
+ * is cut on its own and a row joins consecutive blocks with a line break, so the marker ends the
+ * row or a line inside it.
+ */
+const CUT_MARKER_RE = new RegExp(`\\n?${CUT_MARKER.replace(/[.()]/g, '\\$&')}[^\\S\\n]*(?=\\n|$)`, 'g');
 
 /**
- * The rows of an entry whose words chat.history cut (see oversizedRows): the row that ends where
- * the cut is loses the gateway's marker and says it is cut short, so it shows "Show more".
+ * The rows of an entry whose words chat.history cut (see oversizedRows): a row holding a cut block
+ * loses the gateway's marker and says it is cut short, so it shows "Show more".
  */
 function withCutShort(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
   if (!isCutShort(source)) return parts;
   return parts.map((part) => {
-    if (part.toolGroup || part.isThinking || !CUT_MARKER_RE.test(part.rawText)) return part;
-    const rawText = part.rawText.replace(CUT_MARKER_RE, '').trimEnd();
+    if (part.toolGroup || part.isThinking) return part;
+    const uncut = part.rawText.replace(CUT_MARKER_RE, '');
+    if (uncut === part.rawText) return part;
+    const rawText = uncut.trimEnd();
     return { ...part, rawText, html: renderMarkdown(rawText), cutShort: true };
   });
 }

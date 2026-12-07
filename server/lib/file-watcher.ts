@@ -15,18 +15,19 @@
  */
 
 import path from 'node:path';
-import { existsSync, readdirSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, readdirSync, watch, type Dirent, type FSWatcher } from 'node:fs';
 import { broadcast } from '../routes/events.js';
 import { config } from './config.js';
 import { resolveAgentWorkspace, type AgentWorkspace } from './agent-workspace.js';
 import { isExcluded } from './file-utils.js';
+import { watchTree, type TreeWatch } from './tree-watcher.js';
 import { listConfiguredAgentWorkspaces, resolveOpenClawConfigPath } from './openclaw-config.js';
 import { isWorkspaceLocal } from './workspace-detect.js';
 
 const rootDirWatchers = new Map<string, FSWatcher>();
 const memoryWatchers = new Map<string, FSWatcher>();
 const memoryDirWatchers = new Map<string, FSWatcher>();
-const workspaceWatchers = new Map<string, FSWatcher>();
+const workspaceWatchers = new Map<string, TreeWatch>();
 
 // Per-source debounce to avoid multiple events for single save
 // (separate timers so MEMORY.md changes don't suppress daily file changes).
@@ -50,45 +51,63 @@ const WORKSPACE_SEND_PAUSE_MS = 50;
 const outgoingWorkspaceChanges = new Map<string, { agentId: string; filePath: string }>();
 let outgoingWorkspaceTimer: NodeJS.Timeout | null = null;
 
-// Node's own recursive watcher, the one Linux uses, throws some watch failures from inside its callbacks (a folder
-// that is already unreadable when it appears, the system's limit on watches), where no `error` listener can catch
-// them, so they would end the server. While a recursive workspace watch runs there, a process-level listener keeps
-// the server up for exactly those, logging each distinct one once. Any other error ends the server as it does with
-// no listener: the error and its stack on stderr, exit code 1.
-let recursiveWatchGuardInstalled = false;
-const loggedRecursiveWatchErrors = new Set<string>();
+// A safety valve. While workspace trees are watched, the event loop is checked every STALL_CHECK_MS. When a check
+// runs STALL_MS late and a workspace's watch had changes in that time, that watch is the likely cause: it is
+// stopped, logged, and tried again after STALL_COOLDOWN_MS. Its file browser falls back to manual refresh meanwhile.
+const STALL_CHECK_MS = 500;
+const STALL_MS = 2000;
+const STALL_COOLDOWN_MS = 10 * 60_000;
+const treeChangesSinceCheck = new Map<string, number>();
+const stalledUntil = new Map<string, number>();
+const stallRetryTimers = new Map<string, NodeJS.Timeout>();
+let stallCheckTimer: NodeJS.Timeout | null = null;
+let lastStallCheckAt = 0;
 
-/** True only for a failed system call thrown from inside Node's internal recursive watcher. */
-export function isRecursiveWatchInternalError(err: unknown): err is NodeJS.ErrnoException {
-  return err instanceof Error
-    && typeof (err as NodeJS.ErrnoException).syscall === 'string'
-    && typeof err.stack === 'string'
-    && err.stack.includes('node:internal/fs/recursive_watch');
+function startStallCheck(): void {
+  if (stallCheckTimer) return;
+  lastStallCheckAt = Date.now();
+  stallCheckTimer = setInterval(checkForStall, STALL_CHECK_MS);
+  stallCheckTimer.unref?.();
 }
 
-function surviveRecursiveWatchError(err: unknown): void {
-  if (isRecursiveWatchInternalError(err)) {
-    if (loggedRecursiveWatchErrors.has(err.message)) return;
-    loggedRecursiveWatchErrors.add(err.message);
-    console.warn('[file-watcher] part of a workspace cannot be watched, use manual refresh there:', err.message);
-    return;
+function stopStallCheck(): void {
+  if (stallCheckTimer) clearInterval(stallCheckTimer);
+  stallCheckTimer = null;
+  treeChangesSinceCheck.clear();
+  for (const timer of stallRetryTimers.values()) clearTimeout(timer);
+  stallRetryTimers.clear();
+  stalledUntil.clear();
+}
+
+function checkForStall(): void {
+  const now = Date.now();
+  const late = now - lastStallCheckAt - STALL_CHECK_MS;
+  lastStallCheckAt = now;
+  if (late >= STALL_MS) {
+    for (const [agentId, changes] of treeChangesSinceCheck) {
+      const watcher = workspaceWatchers.get(agentId);
+      if (!watcher || changes === 0) continue;
+      watcher.close();
+      workspaceWatchers.delete(agentId);
+      stalledUntil.set(agentId, now + STALL_COOLDOWN_MS);
+      console.warn(
+        `[file-watcher] ${agentId}: watching the workspace held the server up for ${late} ms; stopped for `
+        + `${STALL_COOLDOWN_MS / 60_000} minutes, use manual refresh there meanwhile`,
+      );
+      const retry = setTimeout(() => {
+        stallRetryTimers.delete(agentId);
+        stalledUntil.delete(agentId);
+        refreshWorkspaceWatchers();
+      }, STALL_COOLDOWN_MS);
+      retry.unref?.();
+      stallRetryTimers.set(agentId, retry);
+    }
   }
-  console.error(err);
-  process.exit(1);
-}
-
-/** Installed once, with the first recursive workspace watch, where Node runs its own JS recursive watcher. */
-function installRecursiveWatchGuard(): void {
-  if (recursiveWatchGuardInstalled || process.platform === 'darwin' || process.platform === 'win32') return;
-  recursiveWatchGuardInstalled = true;
-  process.on('uncaughtException', surviveRecursiveWatchError);
-}
-
-function removeRecursiveWatchGuard(): void {
-  if (!recursiveWatchGuardInstalled) return;
-  recursiveWatchGuardInstalled = false;
-  process.off('uncaughtException', surviveRecursiveWatchError);
-  loggedRecursiveWatchErrors.clear();
+  treeChangesSinceCheck.clear();
+  if (workspaceWatchers.size === 0 && stallRetryTimers.size === 0 && stallCheckTimer) {
+    clearInterval(stallCheckTimer);
+    stallCheckTimer = null;
+  }
 }
 
 function broadcastSoon(source: string, send: () => void): void {
@@ -226,7 +245,7 @@ function discoverWorkspaces(): AgentWorkspace[] {
   return [...workspaces.values()];
 }
 
-function closeWatchers(watchers: Map<string, FSWatcher>, agentIds?: Set<string>): void {
+function closeWatchers(watchers: Map<string, { close(): void }>, agentIds?: Set<string>): void {
   for (const [agentId, watcher] of watchers.entries()) {
     if (agentIds && agentIds.has(agentId)) continue;
     watcher.close();
@@ -283,57 +302,84 @@ function watchWorkspaceMemoryDir(workspace: AgentWorkspace): void {
   }
 }
 
+/**
+ * A memory/ folder the agent made after Nerve started. On Linux the workspace tree reports the folder but not a
+ * note written into it straight away, before the folder is watched itself, so the folder is watched from now on
+ * and each note already in it is sent, under the same key its watcher uses so the next change is not sent twice.
+ * The notes are listed after the watch is in place, so one written in between is not missed.
+ */
+function watchNewMemoryDir(workspace: AgentWorkspace): void {
+  watchWorkspaceMemoryDir(workspace);
+  const watcher = memoryDirWatchers.get(workspace.agentId);
+  if (!watcher) return;
+
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(workspace.memoryDir, { withFileTypes: true });
+  } catch {
+    // A file named memory, or a folder that went again: it is not watched, so a memory/ made later still is
+    memoryDirWatchers.delete(workspace.agentId);
+    watcher.close();
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.endsWith('.md')) announceDailyMemoryChanged(workspace.agentId, entry.name);
+  }
+}
+
+/** A folder or file the workspace watch leaves out: what the file browser hides, and dot paths. */
+function isSkippedInWorkspace(name: string): boolean {
+  return isExcluded(name) || name.startsWith('.');
+}
+
 function watchWorkspaceTree(workspace: AgentWorkspace): void {
   if (!config.workspaceWatchRecursive) return;
   if (workspaceWatchers.has(workspace.agentId) || !existsSync(workspace.workspaceRoot)) return;
+  if ((stalledUntil.get(workspace.agentId) ?? 0) > Date.now()) return;
 
+  // A folder in the workspace the watch cannot read (another owner, mode 700, a Docker volume), the system's
+  // limit on watches, or the folder cap: the rest of the workspace stays watched, and the first one is logged.
+  let watchErrorLogged = false;
   try {
-    const watcher = watch(workspace.workspaceRoot, { recursive: true }, (_eventType, filename) => {
-      const file = getWatchFilename(filename);
-      if (!file) return;
+    const watcher = watchTree(workspace.workspaceRoot, {
+      skip: isSkippedInWorkspace,
+      onError: (err) => {
+        if (watchErrorLogged) return;
+        watchErrorLogged = true;
+        console.warn(
+          `[file-watcher] ${workspace.agentId}: part of the workspace cannot be watched, use manual refresh there:`,
+          err.message,
+        );
+      },
+      onChange: (normalized) => {
+        treeChangesSinceCheck.set(workspace.agentId, (treeChangesSinceCheck.get(workspace.agentId) ?? 0) + 1);
 
-      const normalized = file.replace(/\\/g, '/');
-      const segments = normalized.split('/');
-      if (segments.some(seg => seg && (isExcluded(seg) || seg.startsWith('.')))) return;
-
-      // MEMORY.md and memory/*.md have watchers of their own. One the agent wrote after Nerve started (a new
-      // install has neither until the first memory) has none yet: it is watched from now on, and this change,
-      // which that watcher never saw, is sent under the same key, so the next one is not sent twice.
-      if (normalized === 'MEMORY.md') {
-        if (!memoryWatchers.has(workspace.agentId)) {
-          watchWorkspaceMemoryFile(workspace);
-          announceMemoryFileChanged(workspace.agentId);
+        // MEMORY.md and memory/*.md have watchers of their own. One the agent wrote after Nerve started (a new
+        // install has neither until the first memory) has none yet: it is watched from now on, and this change,
+        // which that watcher never saw, is sent under the same key, so the next one is not sent twice.
+        if (normalized === 'MEMORY.md') {
+          if (!memoryWatchers.has(workspace.agentId)) {
+            watchWorkspaceMemoryFile(workspace);
+            announceMemoryFileChanged(workspace.agentId);
+          }
+          return;
         }
-        return;
-      }
-      if (normalized.startsWith('memory/')) {
-        const file = normalized.slice('memory/'.length);
-        if (!memoryDirWatchers.has(workspace.agentId) && file.endsWith('.md') && !file.includes('/')) {
-          watchWorkspaceMemoryDir(workspace);
-          announceDailyMemoryChanged(workspace.agentId, file);
+        if (normalized.startsWith('memory/')) {
+          const file = normalized.slice('memory/'.length);
+          if (!memoryDirWatchers.has(workspace.agentId) && file.endsWith('.md') && !file.includes('/')) {
+            watchWorkspaceMemoryDir(workspace);
+            announceDailyMemoryChanged(workspace.agentId, file);
+          }
+          return;
         }
-        return;
-      }
-      queueWorkspaceFileChanged(workspace.agentId, normalized);
+        queueWorkspaceFileChanged(workspace.agentId, normalized);
+        if (normalized === 'memory' && !memoryDirWatchers.has(workspace.agentId)) watchNewMemoryDir(workspace);
+      },
     });
 
     workspaceWatchers.set(workspace.agentId, watcher);
-    installRecursiveWatchGuard();
-    // A folder in the workspace the watch cannot read (another owner, mode 700, a Docker volume) or the
-    // system's limit on watches: on Linux the rest of the workspace stays watched, so the watcher is kept
-    // and the error logged once. Without an `error` listener the failure would end the server. Node 24
-    // throws the same failures from inside its watcher instead when a folder is already unreadable as it
-    // appears; the process-level guard above keeps the server up for those.
-    let watchErrorLogged = false;
-    watcher.on('error', (err) => {
-      if (watchErrorLogged) return;
-      watchErrorLogged = true;
-      console.warn(
-        `[file-watcher] ${workspace.agentId}: part of the workspace cannot be watched, use manual refresh there:`,
-        err.message,
-      );
-    });
-    console.log(`[file-watcher] Watching ${workspace.agentId}: workspace directory (recursive)`);
+    startStallCheck();
+    console.log(`[file-watcher] Watching ${workspace.agentId}: workspace directory (${watcher.folderCount} folders)`);
   } catch (err) {
     console.warn(`[file-watcher] Recursive workspace watch failed for ${workspace.agentId}:`, (err as Error).message);
     console.warn('[file-watcher] File browser still works, use manual refresh for non-memory file updates.');
@@ -424,7 +470,7 @@ export async function startFileWatcher(): Promise<void> {
  * Call this during graceful shutdown.
  */
 export function stopFileWatcher(): void {
-  removeRecursiveWatchGuard();
+  stopStallCheck();
   clearPendingBroadcasts();
   closeWatchers(rootDirWatchers);
   closeWatchers(memoryWatchers);

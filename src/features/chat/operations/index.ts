@@ -28,6 +28,7 @@ export type { ClassifiedEvent, CommittedRow, StreamEventType, FinalMessageData }
 export { activityFromRunEvents, mergeActivity, readRunReport, stageOfRun, QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from './inFlightRun';
 export type { InFlightRun, RunReport } from './inFlightRun';
 export { isUnsentPrompt, keepUnsentMessages, mergeRecoveredTail, withoutStreamedReplies } from './mergeRecoveredTail';
+export { historyRecordsSend } from './historyPaging';
 export { HeartbeatRuns } from './heartbeatRuns';
 export type { HeartbeatFrame } from './heartbeatRuns';
 export {

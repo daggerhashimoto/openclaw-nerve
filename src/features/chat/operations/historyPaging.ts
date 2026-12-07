@@ -83,6 +83,20 @@ export async function readChatHistory(params: {
   };
 }
 
+/**
+ * Whether a history read holds the prompt a `chat.send` carried, under the key the
+ * Gateway records it by. A 2026.9 gateway names the user row `<idempotency key>:user`;
+ * the bare key is accepted as well, as an older gateway records it that way and the
+ * key is unique to one send.
+ */
+export function historyRecordsSend(entries: readonly ChatMessage[], idempotencyKey: string): boolean {
+  return entries.some((entry) => {
+    if (entry.role !== 'user') return false;
+    const key = entry.idempotencyKey ?? entry.__openclaw?.idempotencyKey;
+    return key === `${idempotencyKey}:user` || key === idempotencyKey;
+  });
+}
+
 // ─── The room's transcript ─────────────────────────────────────────────────────
 
 /** The entries held for a room, and what was made of them. */

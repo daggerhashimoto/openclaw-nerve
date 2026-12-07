@@ -47,10 +47,28 @@ export function paneActivity(state: GranularAgentState | undefined): PaneActivit
   return null;
 }
 
+const TERMINAL_SESSION_STATUSES = new Set(['done', 'failed', 'error', 'interrupted', 'killed', 'timeout']);
+const FAILED_SESSION_STATUSES = new Set(['failed', 'error', 'timeout']);
+
+function normalizedSessionStatus(session: Session): string | undefined {
+  return typeof session.status === 'string' ? session.status.toLowerCase() : undefined;
+}
+
+function isTerminalSessionStatus(session: Session): boolean {
+  const status = normalizedSessionStatus(session);
+  return status !== undefined && TERMINAL_SESSION_STATUSES.has(status);
+}
+
+function isFailedSessionStatus(session: Session): boolean {
+  const status = normalizedSessionStatus(session);
+  return status !== undefined && FAILED_SESSION_STATUSES.has(status) && session.abortedLastRun !== true;
+}
+
 /** Running test shared by the agents column, the status strip and the brand pane. */
 export function isSessionRunning(session: Session, busy = false): boolean {
-  return busy
-    || session.state === 'running'
+  if (busy) return true;
+  if (isTerminalSessionStatus(session)) return false;
+  return session.state === 'running'
     || session.agentState === 'running'
     || Boolean(session.busy)
     || Boolean(session.processing)
@@ -62,8 +80,8 @@ export function isSessionRunning(session: Session, busy = false): boolean {
  * The one test for "this session is working", shared by the fleet words, the Attention board,
  * its Agents strip and the Today digest. A granular status from the gateway is authoritative:
  * ERROR is never working, live work is, and DONE or IDLE is not even while the snapshot still
- * says running. Without one, the session's own run fields decide (running, busy, an active or
- * queued run).
+ * says running. Without one, a terminal session status beats stale snapshot flags (busy or
+ * hasActiveRun); otherwise the session's own run fields decide.
  */
 export function isSessionLive(
   session: Session,
@@ -73,7 +91,9 @@ export function isSessionLive(
   const key = getSessionKey(session);
   const granular = agentStatus?.[key];
   if (granular) return granular.status !== 'ERROR' && isGranularLive(granular);
-  return isSessionRunning(session, Boolean(busyState?.[key]))
+  if (busyState?.[key]) return !isFailedSessionStatus(session);
+  if (isTerminalSessionStatus(session)) return false;
+  return isSessionRunning(session)
     || Boolean(session.hasActiveRun)
     || session.status === 'queued';
 }
@@ -103,7 +123,8 @@ type SessionFlags = Pick<FleetActivityInput, 'busyState' | 'unreadSessions' | 'a
  */
 export function sessionPaneState(session: Session, { busyState, unreadSessions, agentStatus, awaitingSessions }: SessionFlags): PaneState {
   const key = getSessionKey(session);
-  const failed = agentStatus?.[key]?.status === 'ERROR';
+  const granular = agentStatus?.[key];
+  const failed = granular ? granular.status === 'ERROR' : isFailedSessionStatus(session);
   return paneStateFor({
     running: isSessionLive(session, busyState, agentStatus),
     unread: Boolean(unreadSessions?.[key]),
@@ -203,13 +224,13 @@ export function sessionCounts({ sessions, busyState, unreadSessions, agentStatus
  * you, working); quiet when nothing is happening.
  */
 export function fleetWords({ total, running, waiting, failed }: FleetCounts): string {
-  if (total === 0) return 'No agents';
   const parts: string[] = [];
   if (failed > 0) parts.push(`${failed} failing`);
   if (waiting > 0) parts.push(`${waiting} waiting on you`);
   if (running > 0) parts.push(`${running} working`);
-  if (parts.length === 0) return `${total} ${total === 1 ? 'agent' : 'agents'}, all quiet`;
-  return parts.join(', ');
+  if (parts.length > 0) return parts.join(', ');
+  if (total === 0) return 'No agents';
+  return `${total} ${total === 1 ? 'agent' : 'agents'}, all quiet`;
 }
 
 /** Plain-language name for a pane state, for labels and tooltips. */

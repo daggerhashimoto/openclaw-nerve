@@ -1719,6 +1719,7 @@ export default function App({ onLogout }: AppProps) {
           busyState={busyState}
           unreadSessions={unreadSessions}
           agentStatus={agentStatus}
+          awaitingSessions={awaitingSessions}
           generating={isGenerating}
           currentSessionKey={currentSession}
           contextTokens={contextTokens}

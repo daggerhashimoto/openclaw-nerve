@@ -173,8 +173,8 @@ export function LaterGroup({
 }) {
   const [open, setOpen] = useState(false);
   if (items.length === 0) return null;
-  // Nothing parked, only dismissed: the group says so.
-  const title = items.every(({ entry }) => isDismissal(entry)) ? 'Dismissed' : 'Later';
+  const dismissedCount = items.filter(({ entry }) => isDismissal(entry)).length;
+  const laterCount = items.length - dismissedCount;
   return (
     <div data-testid="attention-later" className="flex min-w-0 flex-col">
       <button
@@ -187,8 +187,19 @@ export function LaterGroup({
           compact ? 'min-h-[2.933rem] px-4' : 'min-h-7 pl-1',
         )}
       >
-        {`${title} `}
-        <span className="font-mono tabular">{`(${items.length})`}</span>
+        {laterCount > 0 && (
+          <>
+            {'Later '}
+            <span className="font-mono tabular">{`(${laterCount})`}</span>
+          </>
+        )}
+        {laterCount > 0 && dismissedCount > 0 && ' · '}
+        {dismissedCount > 0 && (
+          <>
+            {'Dismissed '}
+            <span className="font-mono tabular">{`(${dismissedCount})`}</span>
+          </>
+        )}
         <ChevronRight size={14} aria-hidden="true" className={cn('shrink-0 transition-transform duration-[120ms]', open && 'rotate-90')} />
       </button>
       {open && (

@@ -4,9 +4,9 @@ import { UpdateBadge } from './UpdateBadge';
 import { HostReadout } from '@/features/system/HostReadout';
 import { useGateway } from '@/contexts/GatewayContext';
 import { Pane } from '@/components/ui/Pane';
-import { sessionCounts } from '@/lib/paneState';
+import { sessionCounts, sessionPaneState } from '@/lib/paneState';
 import { timeAgo } from '@/lib/formatting';
-import type { GranularAgentState, Session } from '@/types';
+import { getSessionKey, type GranularAgentState, type Session } from '@/types';
 
 /** Props for {@link StatusBar}. */
 interface StatusBarProps {
@@ -33,6 +33,8 @@ interface StatusBarProps {
   unreadSessions?: Record<string, boolean>;
   /** Granular status keyed by session key; a failed run counts as failed, not running. */
   agentStatus?: Record<string, GranularAgentState>;
+  /** Sessions blocked on an active ask_user prompt; they wait on the operator instead of running. */
+  awaitingSessions?: Record<string, boolean> | ReadonlySet<string>;
   /** The open session is generating, even before the gateway reports it busy. */
   generating?: boolean;
   /** Key of the open session, so a generating session is counted once. */
@@ -41,6 +43,10 @@ interface StatusBarProps {
   showResources?: boolean;
   /** Opens Settings on the Host tab; the readout is a button for it. */
   onOpenResources?: () => void;
+}
+
+function isReadonlySet(value: Record<string, boolean> | ReadonlySet<string>): value is ReadonlySet<string> {
+  return value instanceof Set;
 }
 
 function Separator() {
@@ -65,6 +71,7 @@ export function StatusBar({
   busyState,
   unreadSessions,
   agentStatus,
+  awaitingSessions,
   generating = false,
   currentSessionKey,
   performanceMode = false,
@@ -73,14 +80,38 @@ export function StatusBar({
 }: StatusBarProps) {
   useGateway(); // Keep gateway context connected
 
+  const awaitingMap = useMemo<Record<string, boolean> | undefined>(() => {
+    if (!awaitingSessions) return undefined;
+    if (isReadonlySet(awaitingSessions)) {
+      const map: Record<string, boolean> = {};
+      for (const key of awaitingSessions) map[key] = true;
+      return map;
+    }
+    return awaitingSessions;
+  }, [awaitingSessions]);
+
   // The same reading the top bar uses, so the two never disagree about who is working.
   const fleet = useMemo(
-    () => (sessions ? sessionCounts({ sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey }) : null),
-    [sessions, busyState, unreadSessions, agentStatus, generating, currentSessionKey],
+    () => (sessions ? sessionCounts({ sessions, busyState, unreadSessions, agentStatus, awaitingSessions: awaitingMap, generating, currentSessionKey }) : null),
+    [sessions, busyState, unreadSessions, agentStatus, awaitingMap, generating, currentSessionKey],
   );
 
+  // Unread replies only: ask_user-blocked sessions are excluded from running without being mislabeled unread.
+  const unreadCount = useMemo(() => {
+    if (!sessions) return 0;
+    let count = 0;
+    for (const session of sessions) {
+      const key = getSessionKey(session);
+      if (awaitingMap?.[key]) continue;
+      if (sessionPaneState(session, { busyState, unreadSessions, agentStatus, awaitingSessions: awaitingMap }) === 'operator') {
+        count += 1;
+      }
+    }
+    return count;
+  }, [sessions, busyState, unreadSessions, agentStatus, awaitingMap]);
+
   const runningCount = fleet?.running ?? 0;
-  const waitingCount = fleet?.waiting ?? 0;
+  const waitingCount = unreadCount;
   const failedCount = fleet?.failed ?? 0;
   const sessionNoun = sessionCount === 1 ? 'session' : 'sessions';
   // In the board's urgency order: failed, then unread, then running.

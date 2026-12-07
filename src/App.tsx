@@ -1487,7 +1487,7 @@ export default function App({ onLogout }: AppProps) {
        * request can leave, so say that instead of blaming the gateway. The gateway's
        * own reconnecting banner takes over as soon as the browser is online again.
        */}
-      {!isOnline && (
+      {!isOnline && (!booted || viewMode !== 'attention') && (
         <div
           role="status"
           aria-live="polite"

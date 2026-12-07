@@ -1,0 +1,168 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CronJob } from '@/features/workspace/hooks/useCrons';
+import type { SourceStatus } from '../types';
+import { MAX_CRON_JOBS, useCronRuns } from './useCronRuns';
+
+const NOW = new Date(2026, 11, 7, 16, 0, 0).getTime();
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const LIVE: SourceStatus = { state: 'live', checkedAt: NOW };
+
+function makeResponse(body: unknown, status = 200): Response {
+  const raw = typeof body === 'string' ? body : JSON.stringify(body);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => JSON.parse(raw),
+    text: async () => raw,
+  } as Response;
+}
+
+function makeCron(id: string, name: string, lastRunMs: number): CronJob {
+  return {
+    id,
+    name,
+    enabled: true,
+    scheduleKind: 'every',
+    payloadKind: 'agentTurn',
+    lastRun: new Date(lastRunMs).toISOString(),
+    lastStatus: 'ok',
+  };
+}
+
+function setVisibility(state: 'visible' | 'hidden') {
+  act(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+function setOnline(online: boolean) {
+  act(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+    window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+  });
+}
+
+async function flush(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+describe('useCronRuns fault tolerance & accuracy', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(document, 'visibilityState');
+    Reflect.deleteProperty(navigator, 'onLine');
+  });
+
+  it('rejects { ok: true, result: {} } without overwriting previous good runs[id] and surfaces error status', async () => {
+    let call = 0;
+    global.fetch = vi.fn(async () => {
+      call += 1;
+      if (call === 1) {
+        return makeResponse({ ok: true, result: { entries: [{ ts: NOW - 10 * MINUTE, status: 'ok', summary: 'Good run' }] } });
+      }
+      return makeResponse({ ok: true, result: {} });
+    }) as unknown as typeof fetch;
+
+    const job1 = makeCron('c1', 'Health ping', NOW - 10 * MINUTE);
+    const { result, rerender } = renderHook(
+      ({ crons }) => useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart: NOW - HOUR }),
+      { initialProps: { crons: [job1] } },
+    );
+    await flush(50);
+    expect(result.current.runs.c1).toHaveLength(1);
+    expect(result.current.status.state).toBe('live');
+
+    rerender({ crons: [makeCron('c1', 'Health ping', NOW - 5 * MINUTE)] });
+    await flush(50);
+
+    expect(result.current.status.state).toBe('error');
+    expect(result.current.runs.c1).toHaveLength(1);
+  });
+
+  it('loads all jobs that ran today beyond MAX_CRON_JOBS (30) without silent truncation', async () => {
+    const dayStart = new Date(2026, 11, 7, 4, 0, 0).getTime();
+    const crons = Array.from({ length: MAX_CRON_JOBS + 5 }, (_, i) =>
+      makeCron(`cron-${i + 1}`, `Cron Job ${i + 1}`, NOW - (i + 1) * MINUTE),
+    );
+
+    global.fetch = vi.fn(async () =>
+      makeResponse({ ok: true, result: { entries: [{ ts: NOW - MINUTE, status: 'ok' }] } }),
+    ) as unknown as typeof fetch;
+
+    const { result } = renderHook(() =>
+      useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart }),
+    );
+    await flush(100);
+
+    expect(Object.keys(result.current.runs)).toHaveLength(MAX_CRON_JOBS + 5);
+    expect(result.current.status.state).toBe('live');
+  });
+
+  it('times out a single hung cron /runs request independently so healthy sibling runs still settle', async () => {
+    const signals: Record<string, AbortSignal> = {};
+    global.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/c-hang/runs')) {
+        if (init?.signal) signals.hang = init.signal;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        });
+      }
+      return Promise.resolve(makeResponse({ ok: true, result: { entries: [{ ts: NOW - 5 * MINUTE, status: 'ok', summary: 'Fast run' }] } }));
+    }) as unknown as typeof fetch;
+
+    const crons = [
+      makeCron('c-hang', 'Hung job', NOW - 5 * MINUTE),
+      makeCron('c-ok', 'Fast job', NOW - 5 * MINUTE),
+    ];
+
+    const { result } = renderHook(() =>
+      useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart: NOW - HOUR }),
+    );
+    await flush(20_000);
+
+    expect(signals.hang?.aborted).toBe(true);
+    expect(result.current.runs['c-ok']).toHaveLength(1);
+    expect(result.current.status.state).toBe('error');
+    expect(result.current.status.error).toContain('Hung job');
+  });
+
+  it('pauses fetching while hidden or offline and catches up once when visible and online', async () => {
+    const fetchMock = vi.fn(async () =>
+      makeResponse({ ok: true, result: { entries: [{ ts: NOW - 5 * MINUTE, status: 'ok' }] } }),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    setVisibility('hidden');
+    const crons = [makeCron('c1', 'Health ping', NOW - 5 * MINUTE)];
+    renderHook(() => useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart: NOW - HOUR }));
+    await flush(50);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // Go offline while hidden, then become visible while still offline: must stay paused
+    setOnline(false);
+    setVisibility('visible');
+    await flush(50);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // Coming online triggers single catch-up
+    setOnline(true);
+    await flush(50);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

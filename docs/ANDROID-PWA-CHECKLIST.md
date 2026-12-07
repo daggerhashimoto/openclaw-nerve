@@ -16,7 +16,7 @@ Related: [PWA install, service worker and offline policy](./PWA.md),
 | Hardware back | One history guard is kept while a surface is open. Back closes, in order: dialogs/lightbox → settings/task/file drawers and top-bar panels → command palette/search/proposal inbox/slash menu → the return path to the Desk (a session opened from it goes back there) → a full-area view (Desk/Tasks) back to Chat. At the root no guard is kept, so back leaves the PWA. |
 | Connectivity | An explicit **Offline. The gateway is unreachable and messages will not send.** banner while `navigator.onLine` is false; the existing gateway reconnecting banner (with attempt count) takes over when the browser is online but the socket is not. |
 | Sends while offline | The composer keeps the draft and attachments and says **You are offline. This message was not sent.** It never queues a message and never shows one as delivered. A send the Gateway refuses marks the bubble **Not sent** and adds a `Send error:` system line. |
-| Gallery and camera | The paperclip opens the system picker (`*/*` when the Gateway accepts any file). On coarse-pointer layouts a camera button uses a separate `accept="image/*"` + `capture="environment"` input. Staged cards show the file name and human-readable size; over-limit files show the named limit in a `role="alert"` line. |
+| Gallery and camera | One attach button opens the system file picker (`*/*` when the Gateway accepts any file, images included; otherwise `image/*`). The input allows multiple files and has no `capture` attribute, so the sheet offers the gallery, the camera and file browsers. Staged cards show the file name and human-readable size; over-limit files show the named limit in a `role="alert"` line. |
 | Entry links | `/?session=…`, `/?view=attention\|chat\|tasks`, `/?task=…`, `/?proposal=…`, and the extensionless paths `/attention`, `/chat`, `/tasks`, `/session/<key>`, `/task/<id>`. Links are read once after the auth gate and removed from the address bar. |
 | Share target | **Not included.** See "Deferred" below. |
 
@@ -106,21 +106,21 @@ Run these with the app standalone, not in a Chrome tab.
 | 41 | Trigger a flow diagram / chart in a reply. | The diagram renders, can be scrolled horizontally without moving the whole page, and survives rotation. |
 | 42 | Background the app during a reply for ~30 s, then foreground. | The reply recovers from history/heartbeat; no duplicate final answer. |
 
-## Uploads and camera
+## Uploads and photos
 
 Rows 43–45 need browser uploads on: `NERVE_UPLOAD_INLINE_ENABLED` must be `true`
-(the default). With it `false` the camera button is hidden on purpose, because a photo
-is a browser upload, and rows 43–45 cannot stage their selected files. A workspace file
-can still be attached with "Add to chat" in the file browser, but only with
+(the default). With it `false` the attach button cannot stage photos or other browser
+uploads, and rows 43–45 cannot stage their selected files. A workspace file can still
+be attached with "Add to chat" in the file browser, but only with
 `NERVE_UPLOAD_FILE_REFERENCE_ENABLED=true` (it defaults to `false`); setting only
-`NERVE_UPLOAD_INLINE_ENABLED=false` leaves "Add to chat" refusing the file. Check that the camera button is absent in
-that setup, then restore the setting before running rows 43–45.
+`NERVE_UPLOAD_INLINE_ENABLED=false` leaves "Add to chat" refusing the file. Restore the
+setting before running rows 43–45.
 
 | # | Step | Expected |
 |---|------|----------|
-| 43 | Paperclip → pick a photo from the gallery. | Photo stages with its file name and size. |
-| 44 | Paperclip → pick a non-image document (PDF/CSV/ZIP). | Stages with its real name, type and size; Send carries it. |
-| 45 | With browser uploads enabled, camera button (touch layout) → take a photo → confirm. | Photo stages with the name Android gives it and its size. |
+| 43 | Attach → pick a photo from the gallery. | Photo stages with its file name and size. |
+| 44 | Attach → pick a non-image document (PDF/CSV/ZIP). | Stages with its real name, type and size; Send carries it. |
+| 45 | Attach → take a photo (when the Android chooser offers the camera) → confirm. | Photo stages with the name Android gives it and its size. If the chooser has no camera entry for `*/*`, the photo is attached from the gallery instead. |
 | 46 | Attempt a file over the inline/Gateway limit. | Over the Gateway limit (the Gateway advertises an attachment policy): the staged card names the file and the limit, and Send refuses until the card is removed. Over the inline limit (a non-image file with no Gateway attachment policy): the composer error line names the file and the limit, no card is staged, and Send is not blocked. |
 | 47 | Send the upload. | The bubble carries the attachment; the agent receives it (path or Gateway attachment, depending on config). |
 | 48 | With files already staged, go offline and press Send. | The offline send message appears; the staged files remain. Then reconnect before the entry-link checks, since row 51 needs the gateway. (A selected non-image file can still stage offline while a previously advertised Gateway attachment policy is retained; uploads that need server staging cannot.) |

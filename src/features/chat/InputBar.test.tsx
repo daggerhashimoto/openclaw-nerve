@@ -460,34 +460,37 @@ describe('InputBar', () => {
     expect(navigator.handlerCount()).toBe(0);
   });
 
-  it('uses the paperclip as the single primary attachment affordance', async () => {
+  it('uses one attach button and one picker for photos and files on touch layouts', async () => {
+    setCoarsePointer(true);
     render(<InputBar onSend={vi.fn()} isGenerating={false} />);
 
-    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
-    const clickSpy = vi.spyOn(fileInput, 'click');
+    // One hidden input on every layout: no camera-only, capture picker.
+    const fileInputs = document.querySelectorAll('input[type="file"]');
+    expect(fileInputs).toHaveLength(1);
+    const fileInput = fileInputs[0] as HTMLInputElement;
+    expect(fileInput.multiple).toBe(true);
+    expect(fileInput.hasAttribute('capture')).toBe(false);
 
-    fireEvent.click(await screen.findByLabelText('Attach files'));
+    const clickSpy = vi.spyOn(fileInput, 'click');
+    fireEvent.click(await screen.findByLabelText('Attach photos or files'));
 
     expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText('Take a photo')).not.toBeInTheDocument();
     expect(screen.queryByRole('menu', { name: 'Attachment actions' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Browse by path/i })).not.toBeInTheDocument();
   });
 
-  it('opens the Android camera on touch layouts and stages the captured photo with its name and size', async () => {
+  it('stages a photo picked through the single attach picker on touch layouts', async () => {
     setCoarsePointer(true);
     render(<InputBar onSend={vi.fn()} isGenerating={false} />);
 
-    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement;
-    expect(cameraInput).toBeTruthy();
-    expect(cameraInput.accept).toBe('image/*');
-    expect(cameraInput.getAttribute('capture')).toBe('environment');
-
-    const clickSpy = vi.spyOn(cameraInput, 'click');
-    fireEvent.click(screen.getByLabelText('Take a photo'));
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const clickSpy = vi.spyOn(fileInput, 'click');
+    fireEvent.click(await screen.findByLabelText('Attach photos or files'));
     expect(clickSpy).toHaveBeenCalledTimes(1);
 
     const photo = new File([new Uint8Array(2048)], 'camera-photo.jpg', { type: 'image/jpeg' });
-    fireEvent.change(cameraInput, { target: { files: [photo] } });
+    fireEvent.change(fileInput, { target: { files: [photo] } });
 
     await waitFor(() => {
       expect(screen.getByText('camera-photo.jpg')).toBeInTheDocument();
@@ -496,7 +499,7 @@ describe('InputBar', () => {
     });
   });
 
-  it('does not send a draft while a camera photo is staging, then sends it with the photo', async () => {
+  it('does not send a draft while a photo is staging, then sends it with the photo', async () => {
     setCoarsePointer(true);
     let releaseUpload!: () => void;
     uploadReferenceGate = new Promise<void>((resolve) => {
@@ -508,9 +511,9 @@ describe('InputBar', () => {
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'send with photo' } });
 
-    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const photo = new File([new Uint8Array(2048)], 'staged-photo.jpg', { type: 'image/jpeg' });
-    fireEvent.change(cameraInput, { target: { files: [photo] } });
+    fireEvent.change(fileInput, { target: { files: [photo] } });
 
     // The upload is held open: Enter and the disabled Send must both be no-ops.
     const pendingSend = await screen.findByRole('button', { name: 'Preparing attachments...' });
@@ -551,7 +554,7 @@ describe('InputBar', () => {
 
     const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: 'read this' } });
-    const fileInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement;
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const pdf = new File([new Uint8Array(4096)], 'report.pdf', { type: 'application/pdf' });
     fireEvent.change(fileInput, { target: { files: [pdf] } });
     await waitFor(() => expect(screen.getByText('report.pdf')).toBeInTheDocument());
@@ -597,7 +600,7 @@ describe('InputBar', () => {
     expect(secondPayload).toBeUndefined();
   });
 
-  it('hides the camera when browser uploads are off but keeps workspace browsing', async () => {
+  it('keeps the one attach button when only workspace references are enabled', async () => {
     setCoarsePointer(true);
     uploadConfigResponse.inlineEnabled = false;
     uploadConfigResponse.fileReferenceEnabled = true;
@@ -605,15 +608,17 @@ describe('InputBar', () => {
     render(<InputBar onSend={vi.fn()} isGenerating={false} />);
 
     // Wait for the reference-only config to land (the default config allows inline).
-    const fileInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement;
+    const fileInputs = document.querySelectorAll('input[type="file"]');
+    expect(fileInputs).toHaveLength(1);
+    const fileInput = fileInputs[0] as HTMLInputElement;
     await waitFor(() => {
       expect(fileInput.accept).toBe('*/*');
     });
 
-    // processFiles would reject every photo, so the camera is not offered.
+    // No second, camera-only picker appears on touch layouts.
     expect(screen.queryByLabelText('Take a photo')).not.toBeInTheDocument();
-    // The paperclip still opens the menu that browses the workspace by path.
-    expect(screen.getByLabelText('Attach files')).toBeEnabled();
+    // The one attach button still stages what the server allows.
+    expect(screen.getByLabelText('Attach photos or files')).toBeEnabled();
   });
 
   it('keeps the draft and says nothing was sent when the browser is offline', async () => {

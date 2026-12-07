@@ -206,14 +206,22 @@ share target is **not** included (it needs a `share_target` manifest entry, a
 service-worker `POST /share-target` handler and a composer handoff; it is a separate
 card).
 
-### Uploads and camera
+### Uploads and photos
 
-The system picker remains the paperclip's `accept="*/*"` input when the Gateway takes
-arbitrary files. On coarse-pointer layouts a camera button opens a second
-`accept="image/*"` input with `capture="environment"`, because Android's chooser does
-not offer the camera reliably for `*/*`. Both paths use the same staging pipeline, so
-file names and sizes are preserved and over-limit files keep their readable,
-`role="alert"` error until removed.
+One attach button opens the system file picker on every layout. Its input takes
+`accept="*/*"` when the Gateway accepts arbitrary files (images included) and
+`accept="image/*"` otherwise, it allows multiple files, and it carries no `capture`
+attribute. On iOS the sheet offers the photo library, the camera and file browsers in
+one place; Android's chooser adds the camera when it maps the accepted types to an
+image source. Photos, camera captures and documents share the same staging pipeline.
+Names and sizes are preserved and over-limit files keep their readable, `role="alert"`
+error until removed.
+
+Android Chrome's chooser is the one place this is weaker than a dedicated camera
+button: for `*/*` it may offer the gallery and file browsers without a direct "Take
+photo" entry, so a capture that starts in the camera app is attached from the gallery.
+The button is one control by design; a separate `capture` input would bypass the file
+picker again.
 
 ## Registration
 

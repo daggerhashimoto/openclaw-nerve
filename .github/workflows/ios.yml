@@ -43,7 +43,7 @@ concurrency:
 jobs:
   test:
     name: Build and test
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -94,7 +94,7 @@ jobs:
     name: Upload to TestFlight
     if: github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight
     needs: test
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     environment: testflight
     steps:

@@ -53,6 +53,8 @@ const MODEL_RUN_RE = /:explicit:model-run-/;
 const PR_LINK_RE = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 const PR_REF_RE = /(?:^|[^\w&/])#(\d{1,6})\b/g;
 const MERGED_RE = /\bmerged\b/i;
+/** Phrases that introduce a referenced/contextual PR or issue rather than the PR this task merged. */
+const CONTEXT_REF_RE = /\b(?:after|before|since|from|via|per|see|refs?|related\s+to|follow[- ]?up\s+(?:to|from|of)|stacked\s+on|based\s+on|rebased\s+(?:on|onto|over|after)|depends?\s+on|blocked\s+by|supersedes?|replaces?|instead\s+of|closes?|fixes?|resolves?|addresses?)\s+(?:(?:PR|pull(?:\s+request)?)\s+)?$/i;
 
 export type DaySource = 'tasks' | 'crons' | 'cronRuns' | 'sessions';
 export type DayKind = 'task' | 'cron' | 'session';
@@ -305,6 +307,38 @@ export function doneTimeOf(task: KanbanTask): number | undefined {
  * `Merge watch: #458 merged as ...`); a full pull link in the task's own result counts too,
  * since the task was closed on it. Mentions without the word ("PR #456 awaiting approval") do not.
  */
+/**
+ * Pull requests merged by `text`, evaluated per clause so contextual references like
+ * `"after #550"`, `"rebased on #550"`, or `"closes #120"` do not get attributed as merged PRs.
+ */
+function mergedPrMentions(text: string, allowFullLinksWithoutMerged: boolean): PrMention[] {
+  const found = new Map<number, PrMention>();
+  const clauses = text.split(/(?<=[.!?])\s+|\s*;\s*|\n+/);
+  for (const clause of clauses) {
+    if (!clause.trim()) continue;
+    const hasMerged = MERGED_RE.test(clause);
+    if (!hasMerged && !allowFullLinksWithoutMerged) continue;
+
+    for (const match of clause.matchAll(PR_LINK_RE)) {
+      const idx = match.index ?? 0;
+      if (CONTEXT_REF_RE.test(clause.slice(0, idx))) continue;
+      const number = Number(match[2]);
+      found.set(number, { number, repo: match[1], href: `https://github.com/${match[1]}/pull/${number}` });
+    }
+
+    if (!hasMerged) continue;
+    // Preserve character offsets when masking full URLs so contextual-prefix checks stay exact.
+    const withoutLinks = clause.replace(PR_LINK_RE, (full) => ' '.repeat(full.length));
+    for (const match of withoutLinks.matchAll(PR_REF_RE)) {
+      const idx = (match.index ?? 0) + match[0].indexOf('#');
+      if (CONTEXT_REF_RE.test(withoutLinks.slice(0, idx))) continue;
+      const number = Number(match[1]);
+      if (!found.has(number)) found.set(number, { number });
+    }
+  }
+  return [...found.values()];
+}
+
 export function mergedPrs(task: KanbanTask, doneAt: number): Array<PrMention & { at: number }> {
   const out = new Map<number, PrMention & { at: number }>();
   const add = (mention: PrMention, at: number) => {
@@ -314,12 +348,12 @@ export function mergedPrs(task: KanbanTask, doneAt: number): Array<PrMention & {
   };
   const result = task.result ?? '';
   const resultAt = task.resultAt ?? doneAt;
-  for (const mention of prMentions(result)) {
-    if (mention.href || MERGED_RE.test(result)) add(mention, resultAt);
+  for (const mention of mergedPrMentions(result, true)) {
+    add(mention, resultAt);
   }
   for (const note of task.feedback ?? []) {
-    if (!note?.note || !MERGED_RE.test(note.note)) continue;
-    for (const mention of prMentions(note.note)) add(mention, note.at);
+    if (!note?.note) continue;
+    for (const mention of mergedPrMentions(note.note, false)) add(mention, note.at);
   }
   // A bare #123 takes its link from any full link to the same number elsewhere on the task.
   const texts = [result, ...(task.feedback ?? []).map((note) => note?.note ?? '')].join('\n');
@@ -516,18 +550,28 @@ export function buildDay(input: DayInput): Day {
   const tasks: DayRow[] = [];
   let merged = 0;
   if (sourceOn('tasks')) {
-    const prOwner = new Map<number, { taskId: string; pr: MergedPr }>();
+    const prOwner = new Map<number, { taskId: string; titleMatch: boolean; pr: MergedPr }>();
     const doneTasks: Array<{ task: KanbanTask; at: number }> = [];
     for (const task of input.tasks) {
       if (task.status !== 'done') continue;
       const at = doneTimeOf(task);
       if (at === undefined || !today(at)) continue;
       doneTasks.push({ task, at });
+      const titlePrs = new Set(prMentions(task.title).map((mention) => mention.number));
       for (const pr of mergedPrs(task, at)) {
         if (!today(pr.at)) continue;
+        const titleMatch = titlePrs.has(pr.number);
         const existing = prOwner.get(pr.number);
-        if (existing && (existing.pr.at >= pr.at || (existing.pr.href && !pr.href))) continue;
-        prOwner.set(pr.number, { taskId: task.id, pr: { number: pr.number, href: pr.href ?? existing?.pr.href, at: pr.at } });
+        if (existing) {
+          const keepExisting =
+            (existing.titleMatch && !titleMatch)
+            || (existing.titleMatch === titleMatch && (existing.pr.at >= pr.at || (existing.pr.href && !pr.href)));
+          if (keepExisting) {
+            if (!existing.pr.href && pr.href) existing.pr = { ...existing.pr, href: pr.href };
+            continue;
+          }
+        }
+        prOwner.set(pr.number, { taskId: task.id, titleMatch, pr: { number: pr.number, href: pr.href ?? existing?.pr.href, at: pr.at } });
       }
     }
     merged = prOwner.size;
@@ -799,8 +843,23 @@ function failingLine(row: DayRow): string {
  * and recovered cron runs are left out. Lines carry no ages, so the facts only change when
  * something new happens.
  */
+/** Viewer timezone identifier and UTC offset for Day Brief cache isolation across timezones. */
+export function viewerTimeZone(at: number): string {
+  const offsetMin = -new Date(at).getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMin);
+  const offset = `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return zone ? `${zone} (${offset})` : offset;
+  } catch {
+    return offset;
+  }
+}
+
 export function dayFacts(day: Day, missing: string[], waiting: readonly AttentionItem[], agentNames: ReadonlyMap<string, string>): {
   day: string;
+  tz: string;
   counts: { sessions: number; done: number; merged: number; cronFailed: number };
   waiting: string[];
   failing: string[];
@@ -822,6 +881,7 @@ export function dayFacts(day: Day, missing: string[], waiting: readonly Attentio
   ].filter(Boolean).join(', ')));
   return {
     day: day.dayKey,
+    tz: viewerTimeZone(day.dayStart),
     counts: {
       sessions: day.stats.sessions,
       done: day.stats.done,

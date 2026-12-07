@@ -15,6 +15,7 @@ import { seededRunStatus } from '@/features/sessions/runStatusSeed';
 import { QUIET_RUN_POLL_MS, QUIET_RUN_READ_ROWS } from '@/features/chat/operations/inFlightRun';
 import { isGranularLive, isSessionLive } from '@/lib/paneState';
 import { CHARS_PER_TOKEN } from '@/lib/tokenRate';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import {
   buildAgentRootSessionKey,
   extractIdentityName,
@@ -223,6 +224,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const { soundEnabled } = useSettings();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
+  const hadConnectAttemptRef = useRef(false);
   const [sessionsReady, setSessionsReady] = useState(false);
   const [currentSession, setCurrentSessionRaw] = useState('');
   const [agentStatus, setAgentStatus] = useState<Record<string, GranularAgentState>>({});
@@ -1088,15 +1090,67 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [agentStatus, connectionState, heartbeatRuns, rpc, seedRetries, sessions]);
 
-  // Poll sessions when connected (reduced to 30s - WebSocket events provide real-time updates)
+  // Clear initial loading state if the initial WS connect fails so consumers do not spin forever.
+  useEffect(() => {
+    if (connectionState === 'connecting' || connectionState === 'connected') {
+      hadConnectAttemptRef.current = true;
+      return;
+    }
+    if (hadConnectAttemptRef.current && (connectionState === 'disconnected' || connectionState === 'reconnecting')) {
+      setSessionsLoading(false);
+    }
+  }, [connectionState]);
+
+  // Poll sessions when connected, visible and online (reduced to 30s - WebSocket events provide real-time updates)
   useEffect(() => {
     if (connectionState !== 'connected') return;
-    void refreshSessionsRef.current();
-    // Polling is now just a fallback for catching missed updates
-    const iv = setInterval(() => {
+    let iv: ReturnType<typeof setInterval> | null = null;
+    let paused = false;
+
+    const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const canPoll = () => isVisible() && readOnlineStatus();
+
+    const stop = () => {
+      if (iv !== null) {
+        clearInterval(iv);
+        iv = null;
+      }
+      paused = true;
+    };
+
+    const start = () => {
+      if (iv !== null) return;
+      paused = false;
       void refreshSessionsRef.current();
-    }, 30000);
-    return () => clearInterval(iv);
+      // Polling is now just a fallback for catching missed updates
+      iv = setInterval(() => {
+        void refreshSessionsRef.current();
+      }, 30000);
+    };
+
+    if (canPoll()) start();
+    else paused = true;
+
+    const onVisibility = () => {
+      if (!isVisible()) {
+        stop();
+      } else if (paused && canPoll()) {
+        start();
+      }
+    };
+    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
+      if (!online) {
+        stop();
+      } else if (paused && canPoll()) {
+        start();
+      }
+    });
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribeOnline();
+      if (iv !== null) clearInterval(iv);
+    };
   }, [connectionState]);
 
   // Drops sessions the gateway no longer has: their rows, pins and unread marks, and the current

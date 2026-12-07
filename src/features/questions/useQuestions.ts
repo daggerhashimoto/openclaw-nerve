@@ -212,7 +212,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   // A lost connection settles any answer still in flight; the reconnect's list says where it stands.
   useEffect(() => {
-    if (connectionState === 'disconnected') {
+    if (connectionState === 'disconnected' || connectionState === 'reconnecting') {
       update((s) => {
         let next = s;
         for (const id of Object.keys(s.submitting)) next = setSubmitting(next, id, false);

@@ -3120,4 +3120,80 @@ describe('SessionContext', () => {
       expect(screen.getByText('Cron: Nightly')).toBeInTheDocument();
     });
   });
+
+  describe('fault tolerance: hidden-tab pause, offline pause, and initial WS outage', () => {
+    function SessionLoadingProbe() {
+      const { sessionsLoading } = useSessionContext();
+      return <div data-testid="sessions-loading">{String(sessionsLoading)}</div>;
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'visibilityState');
+      Reflect.deleteProperty(navigator, 'onLine');
+    });
+
+    it('pauses 30s sessions.list polling while hidden and triggers one catch-up refresh on visible', async () => {
+      vi.useFakeTimers();
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+
+      render(<SessionProvider><SessionLabels /></SessionProvider>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const countSessionsList = () => rpcMock.mock.calls.filter(([m]) => m === 'sessions.list').length;
+      expect(countSessionsList()).toBeGreaterThan(0);
+
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      rpcMock.mockClear();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(100_000); });
+      expect(countSessionsList()).toBe(0);
+
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(countSessionsList()).toBeGreaterThan(0);
+    });
+
+    it('pauses 30s sessions.list polling while offline and triggers one catch-up refresh on online', async () => {
+      vi.useFakeTimers();
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+
+      render(<SessionProvider><SessionLabels /></SessionProvider>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const countSessionsList = () => rpcMock.mock.calls.filter(([m]) => m === 'sessions.list').length;
+      expect(countSessionsList()).toBeGreaterThan(0);
+
+      act(() => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+        window.dispatchEvent(new Event('offline'));
+      });
+      rpcMock.mockClear();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(100_000); });
+      expect(countSessionsList()).toBe(0);
+
+      act(() => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+        window.dispatchEvent(new Event('online'));
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(countSessionsList()).toBeGreaterThan(0);
+    });
+
+    it('clears sessionsLoading when initial WS connection fails (connecting -> disconnected)', async () => {
+      connectionStateValue = 'connecting';
+      const { rerender } = render(<SessionProvider><SessionLoadingProbe /></SessionProvider>);
+      expect(screen.getByTestId('sessions-loading')).toHaveTextContent('true');
+
+      connectionStateValue = 'disconnected';
+      rerender(<SessionProvider><SessionLoadingProbe /></SessionProvider>);
+      await waitFor(() => expect(screen.getByTestId('sessions-loading')).toHaveTextContent('false'));
+    });
+  });
 });

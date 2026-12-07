@@ -430,6 +430,177 @@ describe('useAttentionSources', () => {
     expect(result.current.sources.tasks).toEqual({ state: 'loading' });
   });
 
+  describe('fault tolerance & pagination accuracy', () => {
+    function setVisibility(state: 'visible' | 'hidden') {
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+
+    function setOnline(online: boolean) {
+      act(() => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online });
+        window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+      });
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'visibilityState');
+      Reflect.deleteProperty(navigator, 'onLine');
+    });
+
+    it('rejects null or malformed elements in tasks and proposals arrays, preserving last good data and surfacing error', async () => {
+      let badTasks = false;
+      let badProposals = false;
+      installFetch({
+        tasks: () => badTasks
+          ? jsonResponse({ items: [null], total: 1, limit: 200, offset: 0, hasMore: false })
+          : jsonResponse({ items: [TASK], total: 1, limit: 200, offset: 0, hasMore: false }),
+        proposals: () => badProposals
+          ? jsonResponse({ proposals: [null] })
+          : jsonResponse({ proposals: [PROPOSAL] }),
+      });
+
+      const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+      expect(result.current.tasks).toEqual([TASK]);
+      expect(result.current.proposals).toEqual([PROPOSAL]);
+
+      badTasks = true;
+      badProposals = true;
+      await flush(5_000);
+
+      expect(result.current.sources.tasks.state).toBe('error');
+      expect(result.current.sources.proposals.state).toBe('error');
+      expect(result.current.tasks).toEqual([TASK]);
+      expect(result.current.proposals).toEqual([PROPOSAL]);
+    });
+
+    it('rejects /api/crons 200 { ok: true, result: {} } (missing jobs array), preserving last good crons and surfacing error', async () => {
+      let missingJobs = false;
+      installFetch({
+        crons: () => missingJobs
+          ? jsonResponse({ ok: true, result: {} })
+          : jsonResponse({ ok: true, result: { jobs: [RAW_CRON] } }),
+      });
+
+      const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+      expect(result.current.crons).toHaveLength(1);
+      expect(result.current.sources.crons.state).toBe('live');
+
+      missingJobs = true;
+      await flush(60_000);
+
+      expect(result.current.sources.crons.state).toBe('error');
+      expect(result.current.crons).toHaveLength(1);
+    });
+
+    it('deduplicates tasks that shift across page boundaries during >200 task pagination', async () => {
+      const page1 = Array.from({ length: 200 }, (_, i) => ({ ...TASK, id: `t-${i + 1}`, title: `Task ${i + 1}` }));
+      const page2 = [
+        { ...TASK, id: 't-200', title: 'Task 200' },
+        ...Array.from({ length: 34 }, (_, i) => ({ ...TASK, id: `t-${201 + i}`, title: `Task ${201 + i}` })),
+      ];
+      installFetch({
+        tasks: (url) => (url.includes('offset=200')
+          ? jsonResponse({ items: page2, total: 235, limit: 200, offset: 200, hasMore: false })
+          : jsonResponse({ items: page1, total: 235, limit: 200, offset: 0, hasMore: true })),
+      });
+
+      const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+
+      const ids = result.current.tasks.map((t) => t.id);
+      expect(ids.length).toBe(new Set(ids).size);
+      expect(ids).toHaveLength(234);
+    });
+
+    it('times out and aborts hung requests, preserves last good data, exposes error, and recovers when responses return', async () => {
+      let hangTasks = false;
+      const taskSignals: AbortSignal[] = [];
+      const fetchMock = installFetch({
+        tasks: () => jsonResponse({ items: [TASK], total: 1, limit: 200, offset: 0, hasMore: false }),
+      });
+      const base = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) => {
+        if (pathOf(input).startsWith('/api/kanban/tasks')) {
+          if (init?.signal) taskSignals.push(init.signal);
+          if (hangTasks) {
+            return new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+              });
+            });
+          }
+        }
+        return base(input, init);
+      });
+
+      const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+      expect(result.current.sources.tasks.state).toBe('live');
+
+      hangTasks = true;
+      await flush(5_000);
+      const hungSignal = taskSignals.at(-1);
+      expect(hungSignal).toBeDefined();
+
+      await flush(20_000);
+      expect(hungSignal!.aborted).toBe(true);
+      expect(result.current.sources.tasks.state).toBe('error');
+      expect(result.current.tasks).toEqual([TASK]);
+
+      hangTasks = false;
+      await flush(5_000);
+      expect(result.current.sources.tasks.state).toBe('live');
+    });
+
+    it('pauses polling while hidden and runs exactly one coalesced catch-up refresh on return even if refresh() also fires', async () => {
+      const fetchMock = installFetch();
+      const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+
+      setVisibility('hidden');
+      fetchMock.mockClear();
+      await flush(6 * 60_000);
+
+      expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(0);
+      expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(0);
+      expect(countOf(fetchMock, '/api/crons')).toBe(0);
+
+      setVisibility('visible');
+      act(() => { result.current.refresh(); });
+      await flush(50);
+
+      expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(1);
+      expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(1);
+      expect(countOf(fetchMock, '/api/crons')).toBe(1);
+    });
+
+    it('pauses polling while offline and triggers one immediate recovery fetch on online', async () => {
+      const fetchMock = installFetch();
+      renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+      await flush();
+
+      setOnline(false);
+      fetchMock.mockClear();
+      await flush(20_000);
+
+      expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(0);
+      expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(0);
+      expect(countOf(fetchMock, '/api/crons')).toBe(0);
+
+      setOnline(true);
+      await flush(50);
+
+      expect(countOf(fetchMock, '/api/kanban/tasks')).toBe(1);
+      expect(countOf(fetchMock, '/api/kanban/proposals')).toBe(1);
+      expect(countOf(fetchMock, '/api/crons')).toBe(1);
+    });
+  });
+
   it('never issues a non-GET request', async () => {
     const fetchMock = installFetch();
 

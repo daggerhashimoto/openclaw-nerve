@@ -1,5 +1,5 @@
 import { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react';
-import { Mic, Paperclip, Camera, X, Loader2, ArrowUp, FileText, Command, Square } from 'lucide-react';
+import { Mic, Paperclip, X, Loader2, ArrowUp, FileText, Command, Square } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
 import { useCoarsePointer } from '@/features/voice/useCoarsePointer';
@@ -392,7 +392,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 }, ref) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
   const deferredResizeFrameRef = useRef<number | null>(null);
   const deferredResizeSettledFrameRef = useRef<number | null>(null);
   const focusRingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1029,7 +1028,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     // The draft is locked while voice records; a voice send goes
     // straight to onSend and never through here.
     if (isRecording) return;
-    // A picker/paste/camera upload has not reached the composer yet. Sending now
+    // A picker/paste upload has not reached the composer yet. Sending now
     // would omit it; wait for processFiles to stage it.
     if (isStagingAttachments) return;
     // The last send is still going out (files being read, `chat.send` not answered).
@@ -1422,21 +1421,14 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               You are offline. This message was not sent.
             </div>
           )}
+          {/* One picker for photos and files. With no capture attribute the system sheet
+              offers the photo library, the camera (where the platform supports it) and
+              file browsers; the accept list controls which sources the sheet shows. */}
           <input
             ref={fileInputRef}
             type="file"
             accept={fileAccept}
             multiple
-            className="hidden"
-            onChange={e => { if (e.target.files) { processFiles(e.target.files); e.target.value = ''; } }}
-          />
-          {/* A phone's system picker separates the gallery from the camera. This input
-              asks Android for the camera directly; the paperclip still opens the picker. */}
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
             className="hidden"
             onChange={e => { if (e.target.files) { processFiles(e.target.files); e.target.value = ''; } }}
           />
@@ -1554,24 +1546,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 onClick={openUploadFilesPicker}
                 disabled={!uploadsEnabled}
                 className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
-                title={uploadsEnabled ? 'Attach files' : 'Uploads disabled by configuration'}
-                aria-label={uploadsEnabled ? 'Attach files' : 'Uploads disabled by configuration'}
+                title={uploadsEnabled ? 'Attach photos or files' : 'Uploads disabled by configuration'}
+                aria-label={uploadsEnabled ? 'Attach photos or files' : 'Uploads disabled by configuration'}
               >
                 <Paperclip size={16} />
               </button>
-              {/* A photo is a browser upload, so the camera needs inline uploads; reference-only
-                  mode shows no camera. */}
-              {showVoiceControls && uploadsEnabled && uploadConfig.inlineEnabled && (
-                <button
-                  type="button"
-                  onClick={() => cameraInputRef.current?.click()}
-                  className="shell-icon-button shrink-0"
-                  title="Take a photo"
-                  aria-label="Take a photo"
-                >
-                  <Camera size={16} aria-hidden="true" />
-                </button>
-              )}
               {showCommandPaletteButton && onOpenCommandPalette && (
                 <button
                   type="button"

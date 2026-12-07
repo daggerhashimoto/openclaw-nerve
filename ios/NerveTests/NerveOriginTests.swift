@@ -5,7 +5,6 @@ final class NerveOriginTests: XCTestCase {
     func testNormalizesHttpsAddresses() {
         XCTAssertEqual(NerveOrigin.normalize("https://nerve.example.ts.net"), "https://nerve.example.ts.net")
         XCTAssertEqual(NerveOrigin.normalize("  nerve.example.ts.net  "), "https://nerve.example.ts.net")
-        XCTAssertEqual(NerveOrigin.normalize("HTTP://nerve.example.ts.net"), "https://nerve.example.ts.net")
         XCTAssertEqual(NerveOrigin.normalize("https://nerve.example.ts.net/"), "https://nerve.example.ts.net")
         XCTAssertEqual(NerveOrigin.normalize("https://nerve.example.ts.net:443"), "https://nerve.example.ts.net")
         XCTAssertEqual(NerveOrigin.normalize("https://nerve.example.ts.net:8443/chat?x=1"), "https://nerve.example.ts.net:8443")
@@ -14,6 +13,7 @@ final class NerveOriginTests: XCTestCase {
     func testRejectsNonHttpsAddresses() {
         XCTAssertNil(NerveOrigin.normalize(""))
         XCTAssertNil(NerveOrigin.normalize("http://nerve.example.ts.net"))
+        XCTAssertNil(NerveOrigin.normalize("HTTP://nerve.example.ts.net"))
         XCTAssertNil(NerveOrigin.normalize("ftp://nerve.example.ts.net"))
         XCTAssertNil(NerveOrigin.normalize("https://user:pass@nerve.example.ts.net"))
         XCTAssertNil(NerveOrigin.normalize("https://"))

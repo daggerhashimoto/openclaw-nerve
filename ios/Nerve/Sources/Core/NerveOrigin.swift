@@ -53,7 +53,11 @@ enum NerveOrigin {
     /// The path of a `nerve://` URL, for debugging and future deep links.
     static func appPath(from url: URL) -> String? {
         guard url.scheme?.lowercased() == "nerve" else { return nil }
-        var path = url.path.isEmpty ? "/" : url.path
+        var path = url.path
+        if let host = url.host, !host.isEmpty {
+            path = "/\(host)\(path)"
+        }
+        if path.isEmpty { path = "/" }
         if let query = url.query {
             path += "?\(query)"
         }

@@ -68,10 +68,12 @@ vi.mock('@/features/voice/useVoiceInput', () => ({
   },
 }));
 
+const { tabCompletionResetMock } = vi.hoisted(() => ({ tabCompletionResetMock: vi.fn() }));
+
 vi.mock('@/hooks/useTabCompletion', () => ({
   useTabCompletion: () => ({
     handleKeyDown: vi.fn(() => false),
-    reset: vi.fn(),
+    reset: tabCompletionResetMock,
   }),
 }));
 
@@ -1290,6 +1292,7 @@ describe('InputBar', () => {
       const onSend = vi.fn().mockResolvedValue({ ok: false, error: 'Not connected' });
       const { textarea } = renderComposer(onSend);
       typeDraft(textarea, 'half-written thought');
+      tabCompletionResetMock.mockClear();
 
       act(() => {
         voiceMock.onTranscription?.('turn on the lights');
@@ -1298,6 +1301,8 @@ describe('InputBar', () => {
 
       expect(onSend.mock.calls[0]).toEqual(['[voice] turn on the lights']);
       expect(textarea.value).toBe('half-written thought\n\nturn on the lights');
+      // A Tab completion from before cannot put its old text back over the recovered words.
+      expect(tabCompletionResetMock).toHaveBeenCalled();
       expect(screen.getByText('The Gateway did not take this message: Not connected')).toBeInTheDocument();
     });
 

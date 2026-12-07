@@ -1132,9 +1132,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     if (shouldReplaceCurrent) {
       // Stay on a chat that is still listed (the same agent's, when it has one), so the open
-      // workspace and its unsaved files do not switch agents without the switch guard. Only an
-      // empty list falls back to the default agent's main chat. Never back onto a chat that was
-      // just deleted (the main agent's own, when it was removed).
+      // workspace and its unsaved files do not switch agents without the switch guard. An empty
+      // list falls back to the default agent's main chat, so a message there creates it, unless
+      // that chat is among the deleted (the main agent removed with its chats): then nothing is
+      // open until the next list picks a chat, never a chat that was just deleted.
       const fallback = remaining.length > 0 ? pickDefaultSessionKey(remaining) : MAIN_SESSION_KEY;
       setCurrentSession(deletedKeys.includes(fallback) ? pickDefaultSessionKey(remaining) : fallback);
     }

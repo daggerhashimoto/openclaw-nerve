@@ -18,6 +18,10 @@ const runtime = vi.hoisted(() => ({
   workspaceWatchRecursive: false,
   configPath: '/tmp/home/.openclaw/openclaw.json',
   existing: new Set<string>(),
+  /** What readdirSync lists for a folder: a name ending in `/` is a sub-folder. Any other folder lists nothing. */
+  listings: new Map<string, string[]>(),
+  /** Paths that are files, so readdirSync fails on them. */
+  files: new Set<string>(),
   watched: [] as WatchRecord[],
   listConfiguredAgentWorkspaces: vi.fn(() => [] as Array<{ agentId: string; workspaceRoot: string }>),
 }));
@@ -27,7 +31,16 @@ vi.mock('node:fs', async (importOriginal) => {
   const mock = {
     ...actual,
     existsSync: (target: actual.PathLike) => runtime.existing.has(String(target)),
-    readdirSync: vi.fn(() => []),
+    readdirSync: vi.fn((target: actual.PathLike) => {
+      if (runtime.files.has(String(target))) {
+        throw Object.assign(new Error(`ENOTDIR: not a directory, scandir '${String(target)}'`), { code: 'ENOTDIR' });
+      }
+      return (runtime.listings.get(String(target)) ?? []).map((name) => ({
+        name: name.replace(/\/$/, ''),
+        isFile: () => !name.endsWith('/'),
+        isDirectory: () => name.endsWith('/'),
+      }));
+    }),
     watch: ((target: actual.PathLike, optionsOrListener: unknown, maybeListener?: unknown) => {
       const callback = (typeof optionsOrListener === 'function' ? optionsOrListener : maybeListener) as WatchCallback;
       const close = vi.fn();
@@ -114,6 +127,8 @@ afterEach(async () => {
   mod.stopFileWatcher();
   runtime.watched = [];
   runtime.existing.clear();
+  runtime.listings.clear();
+  runtime.files.clear();
   runtime.workspaceWatchRecursive = false;
   runtime.listConfiguredAgentWorkspaces.mockReset();
   runtime.listConfiguredAgentWorkspaces.mockReturnValue([]);
@@ -250,6 +265,7 @@ describe('workspace tree watcher', () => {
     const tree = await startTreeWatcher();
 
     runtime.existing.add('/tmp/home/workspace/memory');
+    runtime.listings.set('/tmp/home/workspace/memory', ['2026-12-06.md']);
     tree.callback('rename', 'memory');
     tree.callback('rename', 'memory/2026-12-06.md');
     vi.advanceTimersByTime(500);
@@ -267,6 +283,64 @@ describe('workspace tree watcher', () => {
     tree.callback('change', 'memory/2026-12-06.md');
     vi.advanceTimersByTime(500);
     expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends the first note of a new memory/ folder when the tree reports only the folder, as on Linux', async () => {
+    const tree = await startTreeWatcher();
+
+    // `mkdir memory && write memory/2026-12-07.md`: the note is written before the folder is watched itself.
+    runtime.existing.add('/tmp/home/workspace/memory');
+    runtime.listings.set('/tmp/home/workspace/memory', ['2026-12-07.md', 'scratch.txt', 'archive/']);
+    tree.callback('rename', 'memory');
+    vi.advanceTimersByTime(500);
+
+    expect(vi.mocked(broadcast).mock.calls).toEqual([
+      ['file.changed', { path: 'memory', agentId: 'main' }],
+      ['memory.changed', { source: 'file', file: '2026-12-07.md', agentId: 'main' }],
+      ['file.changed', { path: 'memory/2026-12-07.md', agentId: 'main' }],
+    ]);
+    const memoryDir = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace/memory');
+    if (!memoryDir) throw new Error('memory/ was not watched');
+
+    // The next write is reported by both watchers and sent once.
+    vi.mocked(broadcast).mockClear();
+    memoryDir.callback('change', '2026-12-07.md');
+    tree.callback('change', 'memory/2026-12-07.md');
+    vi.advanceTimersByTime(500);
+    expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not watch a file named memory as the memory/ folder, and watches the folder that replaces it', async () => {
+    const tree = await startTreeWatcher();
+
+    runtime.existing.add('/tmp/home/workspace/memory');
+    runtime.files.add('/tmp/home/workspace/memory');
+    tree.callback('rename', 'memory');
+    vi.advanceTimersByTime(500);
+
+    expect(vi.mocked(broadcast).mock.calls).toEqual([['file.changed', { path: 'memory', agentId: 'main' }]]);
+    const memoryWatches = () => runtime.watched.filter((entry) => entry.target === '/tmp/home/workspace/memory');
+    expect(memoryWatches().every((entry) => entry.close.mock.calls.length > 0)).toBe(true);
+
+    vi.mocked(broadcast).mockClear();
+    runtime.files.delete('/tmp/home/workspace/memory');
+    runtime.listings.set('/tmp/home/workspace/memory', ['2026-12-07.md']);
+    tree.callback('rename', 'memory');
+    vi.advanceTimersByTime(500);
+
+    expect(broadcast).toHaveBeenCalledWith('memory.changed', { source: 'file', file: '2026-12-07.md', agentId: 'main' });
+    expect(memoryWatches().filter((entry) => entry.close.mock.calls.length === 0)).toHaveLength(1);
+  });
+
+  it('does not resend the notes of a memory/ folder watched since startup', async () => {
+    runtime.listings.set('/tmp/home/workspace/memory', ['2026-12-05.md', '2026-12-06.md']);
+    const tree = await startTreeWatcher(['/tmp/home/workspace/memory']);
+    vi.advanceTimersByTime(500);
+    expect(broadcast).not.toHaveBeenCalled();
+
+    tree.callback('change', 'memory');
+    vi.advanceTimersByTime(500);
+    expect(vi.mocked(broadcast).mock.calls).toEqual([['file.changed', { path: 'memory', agentId: 'main' }]]);
   });
 
   it('sends one event per path inside the debounce window', async () => {

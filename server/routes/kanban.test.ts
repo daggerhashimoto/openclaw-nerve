@@ -582,6 +582,21 @@ describe('PATCH /api/kanban/tasks/:id', () => {
     expect(updated.feedback).toEqual([
       { at: 1, by: 'operator', note: 'Try again', result: 'Draft of the result' },
     ]);
+
+    // The longest a reject stores is accepted again; a longer one is refused
+    const longest = `${'x'.repeat(4_000)}\n\n[truncated]`;
+    const roundTrip = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+      version: updated.version,
+      feedback: [{ at: 1, by: 'operator', note: 'Try again', result: longest }],
+    }));
+    expect(roundTrip.status).toBe(200);
+    expect((await roundTrip.json() as KanbanTask).feedback[0].result).toBe(longest);
+
+    const tooLong = await app.request(`/api/kanban/tasks/${task.id}`, jsonPatch({
+      version: updated.version + 1,
+      feedback: [{ at: 1, by: 'operator', note: 'Try again', result: `${longest}x` }],
+    }));
+    expect(tooLong.status).toBe(400);
   });
 
   it('canonicalizes assignee in the response', async () => {

@@ -1,0 +1,73 @@
+/**
+ * "Show more" on a message chat.history cut short: the room's held transcript takes the message
+ * whole, as the same row, and later reads of the room keep it whole.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import type { ChatMessage } from '@/types';
+import { clearRecoveredRows } from '@/features/chat/operations/oversizedRows';
+import { useChatMessages } from './useChatMessages';
+
+const ROOM = 'agent:main:main';
+const LONG = Array.from({ length: 1000 }, (_, i) => `Paragraph ${i}.`).join('\n\n');
+
+const prompt = { role: 'user', content: 'write it all', timestamp: 1, __openclaw: { id: 'u-1' } };
+const cutReply = {
+  role: 'assistant',
+  content: [{ type: 'text', text: `${LONG.slice(0, 8000)}\n...(truncated)...` }],
+  timestamp: 2,
+  __openclaw: { id: 'a-1', truncated: true, reason: 'display-cap' },
+};
+
+function gateway(whole: () => unknown = () => ({ ok: true, message: { role: 'assistant', content: [{ type: 'text', text: LONG }], timestamp: 2, __openclaw: { id: 'a-1' } } })) {
+  return vi.fn(async (method: string) => {
+    if (method === 'chat.history') return { messages: structuredClone([prompt, cutReply]) as ChatMessage[], hasMore: false, sessionId: 'sid' };
+    if (method === 'chat.message.get') return whole();
+    throw new Error(`unexpected ${method}`);
+  });
+}
+
+async function openRoom(rpc: ReturnType<typeof gateway>) {
+  const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef: { current: ROOM } }));
+  await act(async () => { await hook.result.current.loadHistory(ROOM); });
+  return hook;
+}
+
+describe('useChatMessages: Show more', () => {
+  beforeEach(() => clearRecoveredRows());
+
+  it('puts the message whole in the cut row\'s place, and later reads of the room keep it whole', async () => {
+    const rpc = gateway();
+    const hook = await openRoom(rpc);
+    const cut = hook.result.current.messages.find((row) => row.cutShort)!;
+    expect(cut.rawText.length).toBeLessThanOrEqual(8000);
+    expect(cut.rawText).not.toContain('(truncated)');
+
+    await act(async () => { await hook.result.current.showFullMessage(cut); });
+    const reply = hook.result.current.messages.find((row) => row.msgId === cut.msgId)!;
+    expect(reply.rawText).toBe(LONG);
+    expect(reply.cutShort).toBeUndefined();
+    expect(rpc).toHaveBeenCalledWith('chat.message.get', { sessionKey: ROOM, messageId: 'a-1', sessionId: 'sid' });
+
+    // The next read hands back the cut copy; the row stays whole
+    await act(async () => { await hook.result.current.loadHistory(ROOM); });
+    expect(hook.result.current.messages.find((row) => row.msgId === cut.msgId)!.rawText).toBe(LONG);
+    expect(rpc.mock.calls.filter(([method]) => method === 'chat.message.get')).toHaveLength(1);
+  });
+
+  it('throws when the gateway cannot give the message whole, and leaves the row cut', async () => {
+    const hook = await openRoom(gateway(() => ({ ok: false, unavailableReason: 'not_visible' })));
+    const cut = hook.result.current.messages.find((row) => row.cutShort)!;
+
+    await act(async () => {
+      await expect(hook.result.current.showFullMessage(cut)).rejects.toThrow('not visible');
+    });
+    expect(hook.result.current.messages.find((row) => row.msgId === cut.msgId)!.cutShort).toBe(true);
+  });
+
+  it('refuses a row that is not from the room\'s transcript', async () => {
+    const hook = await openRoom(gateway());
+    await expect(hook.result.current.showFullMessage({ role: 'assistant', html: '', rawText: 'x', timestamp: new Date(), msgId: 'local-1' }))
+      .rejects.toThrow('no longer loaded');
+  });
+});

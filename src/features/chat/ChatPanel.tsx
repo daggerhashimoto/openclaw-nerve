@@ -84,6 +84,8 @@ interface ChatPanelProps {
   onReadOlder?: () => boolean;
   /** Widen the window so it starts at the held row `index` (a search match above it) */
   onShowRowsFrom?: (index: number) => void;
+  /** Read the rest of a message history cut short ("Show more") */
+  onShowFullMessage?: (row: ChatMsg) => Promise<void>;
   /** The reader has seen that loaded pages were dropped: stop saying so */
   onDismissReloaded?: () => void;
   /** True once this room's history has been fetched; an empty room says so only then */
@@ -171,7 +173,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   processingStage,
   lastEventTimestamp = 0, runStartedAt = null, currentToolDescription = null, activityLog = [],
   onWakeWordState, onReset, searchOpen, onSearchClose, id, agentName = 'Agent', sessionName, agentHue,
-  loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, rowsAbove = NO_ROWS, onReadOlder, onShowRowsFrom, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
+  loadMore, hasMore = false, olderHistory = NO_OLDER_HISTORY, onRetryOlder, rowsAbove = NO_ROWS, onReadOlder, onShowRowsFrom, onShowFullMessage, onDismissReloaded, historyLoaded = false, roomKey, performanceMode = false, onToggleFileBrowser, isFileBrowserCollapsed = true,
   onToggleMobileTopBar, isMobileTopBarHidden = false,
   onOpenWorkspacePath,
   pathLinkPrefixes,
@@ -733,6 +735,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
           pathLinkPrefixes={pathLinkPrefixes}
           pathLinkAliases={pathLinkAliases}
           onOpenBeadId={onOpenBeadId}
+          onShowMore={onShowFullMessage}
         />
       </div>
     );

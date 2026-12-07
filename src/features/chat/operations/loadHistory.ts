@@ -26,6 +26,7 @@ import { extractEditBlocks, extractWriteBlocks } from '@/features/chat/edit-bloc
 import { extractImages } from '@/features/chat/extractImages';
 import { isClaudeCliImport, isImportedPromptCopy, stripCliImportedPrompt, withoutImportedPromptTwins } from './cliImportedPrompt';
 import { mediaAttachmentChips } from './inboundMedia';
+import { CUT_MARKER, isCutShort } from './oversizedRows';
 import type { MessageImage } from '@/features/chat/types';
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -1227,7 +1228,7 @@ export function processTurns(turns: ChatMessage[][], options: { sessionKey?: str
   const rows = turns.map((turn) => {
     const chatMsgs: ChatMsg[] = turn
       .filter(filterMessage)
-      .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(splitToolCallMessage(message, options), message), message), message), message));
+      .flatMap((message) => withDelivered(withRunTerminal(withSendKey(withSourceIds(withCutShort(splitToolCallMessage(message, options), message), message), message), message), message));
     return tagIntermediateMessages(groupToolMessages(chatMsgs));
   });
 
@@ -1360,6 +1361,22 @@ function withSearchQueries(messages: ChatMessage[]): ChatMessage[] {
 }
 
 const TRANSCRIPT_ID_PREFIX = 'h-';
+
+/** The marker chat.history ends a cut text field with, and the line break before it. */
+const CUT_MARKER_RE = new RegExp(`\\n?${CUT_MARKER.replace(/[.()]/g, '\\$&')}\\s*$`);
+
+/**
+ * The rows of an entry whose words chat.history cut (see oversizedRows): the row that ends where
+ * the cut is loses the gateway's marker and says it is cut short, so it shows "Show more".
+ */
+function withCutShort(parts: ChatMsg[], source: ChatMessage): ChatMsg[] {
+  if (!isCutShort(source)) return parts;
+  return parts.map((part) => {
+    if (part.toolGroup || part.isThinking || !CUT_MARKER_RE.test(part.rawText)) return part;
+    const rawText = part.rawText.replace(CUT_MARKER_RE, '').trimEnd();
+    return { ...part, rawText, html: renderMarkdown(rawText), cutShort: true };
+  });
+}
 
 /**
  * Ids taken from the gateway's transcript entry, so a message is the same

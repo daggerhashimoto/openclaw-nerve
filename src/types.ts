@@ -252,10 +252,13 @@ export interface ChatMessage {
     continuation?: { source?: string };
     /**
      * Set where the gateway cut a row short, with the reason. Long tool rows carry it with `display-cap`
-     * and are otherwise ordinary; an oversized row is replaced with a placeholder (see oversizedRows).
+     * and are otherwise ordinary; a long reply or prompt carries it with `display-cap` and no
+     * `truncatedField`, and is read whole; an oversized row is replaced with a placeholder (see oversizedRows).
      */
     truncated?: boolean;
     reason?: string;
+    /** Which part of a `display-cap` row was cut: `activity` (tool calls and results) or `details`. None when its words were. */
+    truncatedField?: string;
   };
 }
 

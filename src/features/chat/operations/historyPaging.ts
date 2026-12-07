@@ -280,6 +280,25 @@ export function prependPage(
   };
 }
 
+/**
+ * The transcript with one entry held replaced by another copy of it (a message read whole): the
+ * entry with the same transcript id takes `entry`'s place, and only its turn is processed again.
+ * The same object when no entry held has that id.
+ */
+export function withEntry(held: RoomHistory, entry: ChatMessage, options: BuildOptions = {}): RoomHistory {
+  const id = entryId(entry);
+  const at = id ? held.raw.findIndex((message) => entryId(message) === id) : -1;
+  if (at < 0) return held;
+  const raw = [...held.raw];
+  raw[at] = entry;
+  return { ...held, ...build(raw, held, options) };
+}
+
+/** The entry held with the transcript id `id`, or null. */
+export function heldEntry(held: RoomHistory, id: string): ChatMessage | null {
+  return held.raw.find((message) => entryId(message) === id) ?? null;
+}
+
 // ─── Rows ──────────────────────────────────────────────────────────────────────
 
 /** The rows of everything held, oldest first. */

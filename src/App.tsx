@@ -167,7 +167,7 @@ export default function App({ onLogout }: AppProps) {
   const {
     messages, isGenerating, runStartedAt, lastHeartbeatAt,
     handleSend, handleAbort, handleReset,
-    loadMore, hasMore, olderHistory, retryOlderHistory, rowsAbove, readOlderHistory, showRowsFrom, dismissReloadedHistory, historyLoaded, prefetchHistory,
+    loadMore, hasMore, olderHistory, retryOlderHistory, rowsAbove, readOlderHistory, showRowsFrom, showFullMessage, dismissReloadedHistory, historyLoaded, prefetchHistory,
     showResetConfirm, confirmReset, cancelReset,
   } = useChatState();
 
@@ -1284,6 +1284,7 @@ export default function App({ onLogout }: AppProps) {
             rowsAbove={rowsAbove}
             onReadOlder={readOlderHistory}
             onShowRowsFrom={showRowsFrom}
+            onShowFullMessage={showFullMessage}
             onDismissReloaded={dismissReloadedHistory}
             hasMore={hasMore}
             historyLoaded={historyLoaded}

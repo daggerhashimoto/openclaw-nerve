@@ -67,9 +67,9 @@ final class RegistrationRulesTests: XCTestCase {
     }
 
     func testOnlyA401ClearsTheAttemptStamp() {
-        XCTAssertEqual(RegistrationRules.attemptAfter(statusCode: 401, now: now), .init(stamp: 0, needsSignIn: true))
-        XCTAssertEqual(RegistrationRules.attemptAfter(statusCode: 200, now: now), .init(stamp: now, needsSignIn: false))
-        XCTAssertEqual(RegistrationRules.attemptAfter(statusCode: 503, now: now), .init(stamp: now, needsSignIn: false))
+        XCTAssertEqual(RegistrationRules.attemptAfter(statusCode: 401, now: now), RegistrationRules.Attempt(stamp: 0, needsSignIn: true))
+        XCTAssertEqual(RegistrationRules.attemptAfter(statusCode: 200, now: now), RegistrationRules.Attempt(stamp: now, needsSignIn: false))
+        XCTAssertEqual(RegistrationRules.attemptAfter(statusCode: 503, now: now), RegistrationRules.Attempt(stamp: now, needsSignIn: false))
     }
 
     func testFingerprintCoversTheOriginTokenKeyAndVersion() {

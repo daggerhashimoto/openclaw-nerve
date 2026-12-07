@@ -1,18 +1,19 @@
 /**
- * Does the Nerve Android app ring for calls on this phone itself?
+ * Does a Nerve native app ring for calls on this phone itself?
  *
- * When the phone is registered with Nerve for call pushes, the app rings an
- * agent's call natively (ringtone, vibration, call notification), also while
- * Nerve is open in front. The incoming call sheet's own ringtone would then
- * play over it, so the sheet stays quiet while the app says it rings.
+ * When the phone is registered with Nerve for call pushes, the Android and iOS
+ * apps ring an agent's call natively (the system call UI), also while Nerve is
+ * open in front. The incoming call sheet's own ringtone would then play over
+ * it, so the sheet stays quiet while the app says it rings.
  *
  * The page asks at boot with `{ type: 'native-ring-query' }` through
- * `window.NerveAndroid`. The app answers with the `nerve-android:native-ring`
- * event, `{ on }`, and sends it again whenever the answer may have changed
- * (back from the setup screen, after a registration attempt). Until the app
- * says `on: true` the page rings: an older app never answers, and outside the
- * app nothing here runs. The sheet's Silence, and Answer or Decline, quiet the
- * app's ringtone with `{ type: 'ring-silence', id }`.
+ * `window.NerveAndroid` (the iOS app exposes the same bridge). The app answers
+ * with the `nerve-android:native-ring` event, `{ on }`, and sends it again
+ * whenever the answer may have changed (back from the setup screen, after a
+ * registration attempt). Until the app says `on: true` the page rings: an
+ * older app never answers, and outside the app nothing here runs. The sheet's
+ * Silence, and Answer or Decline, quiet the app's ring with
+ * `{ type: 'ring-silence', id }`.
  */
 
 import { useSyncExternalStore } from 'react';

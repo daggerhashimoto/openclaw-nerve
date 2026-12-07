@@ -1,9 +1,10 @@
 /**
- * Calls inside the Nerve Android app: when a call is up, and earpiece or
+ * Calls inside a Nerve native app: when a call is up, and earpiece or
  * loudspeaker.
  *
- * The app injects `window.NerveAndroid` (an androidx.webkit message listener
- * that only accepts messages from the Nerve origin). The call screen posts
+ * The Android app injects `window.NerveAndroid` (an androidx.webkit message
+ * listener that only accepts messages from the Nerve origin); the iOS app
+ * exposes the same bridge through WKScriptMessageHandler. The call screen posts
  * `{ type: 'call-active', active }`: on true the app starts its in-call
  * service (microphone in the background, Hang up in the notification) and
  * puts the call on the earpiece, or on a connected headset; on false it ends

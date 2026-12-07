@@ -199,6 +199,14 @@ different key. Do not use it for App Store Connect.
 
 ### Upload from this Mac
 
+Check the environment first; it names anything missing without printing secrets:
+
+```bash
+scripts/ios-testflight-preflight.sh
+```
+
+Then:
+
 ```bash
 cd ios
 bundle install

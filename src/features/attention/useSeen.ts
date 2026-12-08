@@ -109,15 +109,27 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
         const keys = await Promise.race([fetchSeen(nextController.signal), timeoutPromise]);
         if (cancelled || nextController.signal.aborted) return;
         const onServer = new Set(keys);
+        // Reconcile marks persisted in localStorage (for example from another tab while offline)
+        // with in-memory seen state before computing what the server is still missing.
+        const persisted = readSeen();
+        const localUnion = new Set<string>(seenRef.current);
+        for (const key of persisted) localUnion.add(key);
         // A key the server lacks was marked here before it kept any, or while it was out of reach.
         // Once its list is full, a missing key has aged out instead: sending it back would push
         // newer marks out, and two devices would trade them on every read.
-        const unsent = keys.length < SEEN_CAP ? [...seenRef.current].filter((key) => !onServer.has(key)) : [];
+        const unsent = keys.length < SEEN_CAP ? [...localUnion].filter((key) => !onServer.has(key)) : [];
         const isInitial = statusRef.current.state === 'loading';
-        const hasNew = keys.some((key) => !seenRef.current.has(key));
-        const stamp = statusRef.current.state !== 'live' || hasNew || force;
-        if (hasNew || stamp) {
-          const nextSeen = hasNew ? addSeen(keys) : null;
+        const hasServerAdditions = keys.some((key) => !persisted.has(key));
+        const merged = hasServerAdditions ? addSeen(keys) : localUnion;
+        if (hasServerAdditions) {
+          for (const key of seenRef.current) merged.add(key);
+        }
+        const membershipChanged =
+          merged.size !== seenRef.current.size ||
+          [...merged].some((key) => !seenRef.current.has(key));
+        const stamp = statusRef.current.state !== 'live' || membershipChanged || force;
+        if (membershipChanged || stamp) {
+          const nextSeen = membershipChanged ? merged : null;
           if (nextSeen) seenRef.current = nextSeen;
           const nextStatus: SourceStatus | null = stamp ? { state: 'live', checkedAt: Date.now() } : null;
           if (nextStatus) statusRef.current = nextStatus;

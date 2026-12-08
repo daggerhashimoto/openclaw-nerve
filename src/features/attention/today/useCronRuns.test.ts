@@ -165,4 +165,58 @@ describe('useCronRuns fault tolerance & accuracy', () => {
     await flush(50);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('publishes accepted job history together with error status on partial initial batch failure and retries only the failed job', async () => {
+    let callsA = 0;
+    let callsB = 0;
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/crons/c-a/runs')) {
+        callsA += 1;
+        return makeResponse({
+          ok: true,
+          result: { entries: [{ ts: NOW - 5 * MINUTE, status: 'ok', summary: 'Recovered A' }] },
+        });
+      }
+      if (url.includes('/api/crons/c-b/runs')) {
+        callsB += 1;
+        if (callsB === 1) return makeResponse({ ok: false, error: 'temporary' }, 500);
+        return makeResponse({
+          ok: true,
+          result: { entries: [{ ts: NOW - 4 * MINUTE, status: 'ok', summary: 'Recovered B' }] },
+        });
+      }
+      throw new Error(`Unexpected url: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const crons = [
+      makeCron('c-a', 'Job A', NOW - 5 * MINUTE),
+      makeCron('c-b', 'Job B', NOW - 4 * MINUTE),
+    ];
+
+    const snapshots: Array<{ state: string; hasA: boolean; hasB: boolean }> = [];
+    const { result } = renderHook(() => {
+      const state = useCronRuns({ active: true, crons, cronsStatus: LIVE, dayStart: NOW - HOUR });
+      snapshots.push({
+        state: state.status.state,
+        hasA: Boolean(state.runs['c-a']?.length),
+        hasB: Boolean(state.runs['c-b']?.length),
+      });
+      return state;
+    });
+
+    await flush(50);
+
+    // When error status lands, Job A's accepted run must already be present in the same commit.
+    expect(result.current.status.state).toBe('error');
+    expect(result.current.runs['c-a']).toHaveLength(1);
+    expect(snapshots.some((snap) => snap.state === 'error' && !snap.hasA)).toBe(false);
+
+    // Retry fires for Job B only, leaving Job A cached.
+    await flush(15_100);
+    expect(callsA).toBe(1);
+    expect(callsB).toBe(2);
+    expect(result.current.status.state).toBe('live');
+    expect(result.current.runs['c-b']).toHaveLength(1);
+  });
 });

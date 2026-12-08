@@ -357,4 +357,39 @@ describe('useDashboardData', () => {
     expect(result.current.tokenData?.totalCost).toBe(30);
     expect(tokenCalls).toHaveBeenCalledTimes(fetched);
   });
+
+  it('resolves the browser time zone on every token refresh so tz changes take effect immediately', async () => {
+    let activeTimeZone = 'America/New_York';
+    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation((() => ({
+      resolvedOptions: () => ({ timeZone: activeTimeZone }),
+    })) as unknown as typeof Intl.DateTimeFormat);
+    const tokenUrls: string[] = [];
+
+    global.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('/api/tokens?')) {
+        tokenUrls.push(url);
+        return Promise.resolve(jsonResponse({ range: '30d', totalCost: 12 }));
+      }
+      if (url.startsWith('/api/memories')) return Promise.resolve(jsonResponse([]));
+      if (url.startsWith('/api/workspace')) {
+        return Promise.resolve(jsonResponse({ ok: true, files: [], remoteWorkspace: false }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof globalThis.fetch;
+
+    try {
+      const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+      await waitFor(() => expect(tokenUrls.length).toBeGreaterThanOrEqual(1));
+      expect(tokenUrls[0]).toContain('tz=America%2FNew_York');
+
+      activeTimeZone = 'Europe/Berlin';
+      await act(async () => {
+        await result.current.refreshTokens();
+      });
+      expect(tokenUrls[tokenUrls.length - 1]).toContain('tz=Europe%2FBerlin');
+    } finally {
+      dtfSpy.mockRestore();
+    }
+  });
 });

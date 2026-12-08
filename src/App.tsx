@@ -340,7 +340,7 @@ export default function App({ onLogout }: AppProps) {
   } | null>(null);
   const fileTreeChangeSequenceRef = useRef(0);
 
-  const initialCompactLayout = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
+  const initialCompactLayout = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 900px)').matches;
   const initialDesktopFileBrowserCollapsed = (() => {
     try {
       const saved = localStorage.getItem('nerve-file-tree-collapsed');
@@ -482,6 +482,24 @@ export default function App({ onLogout }: AppProps) {
   const [isMobileTopBarHidden, setIsMobileTopBarHidden] = useState(false);
   const [desktopRightPanelWidth, setDesktopRightPanelWidth] = useState<number | null>(null);
   const chatPanelRef = useRef<ChatPanelHandle>(null);
+  const pendingAddToChatRef = useRef<Array<{ path: string; kind: 'file' | 'directory'; agentId: string }>>([]);
+  const attachChatPanelRef = useCallback((handle: ChatPanelHandle | null) => {
+    chatPanelRef.current = handle;
+    if (handle && pendingAddToChatRef.current.length > 0) {
+      const queued = pendingAddToChatRef.current.splice(0);
+      for (const item of queued) {
+        void handle.addWorkspacePath(item.path, item.kind, item.agentId);
+      }
+    }
+  }, []);
+  const handleAddToChat = useCallback((path: string, kind: 'file' | 'directory', agentId?: string) => {
+    const targetAgentId = agentId ?? workspaceAgentId;
+    if (chatPanelRef.current) {
+      void chatPanelRef.current.addWorkspacePath(path, kind, targetAgentId);
+      return;
+    }
+    pendingAddToChatRef.current.push({ path, kind, agentId: targetAgentId });
+  }, [workspaceAgentId]);
 
   // Gateway restart
   const {
@@ -1220,7 +1238,7 @@ export default function App({ onLogout }: AppProps) {
 
   // Responsive mode: switch to chat-first layout on smaller screens
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
 
     const mq = window.matchMedia('(max-width: 900px)');
     const onChange = (event: MediaQueryListEvent) => {
@@ -1280,7 +1298,7 @@ export default function App({ onLogout }: AppProps) {
       chatPanel={
         <PanelErrorBoundary name="Chat">
           <LiveChatPanel
-            ref={chatPanelRef}
+            ref={attachChatPanelRef}
             id="main-chat"
             messages={chatMessages}
             onSend={handleChatSend}
@@ -1630,7 +1648,7 @@ export default function App({ onLogout }: AppProps) {
               <FileTreePanel
                 workspaceAgentId={workspaceAgentId}
                 onOpenFile={openFile}
-                onAddToChat={(path, kind, agentId) => chatPanelRef.current?.addWorkspacePath(path, kind, agentId ?? workspaceAgentId)}
+                onAddToChat={handleAddToChat}
                 addToChatEnabled={addToChatEnabled}
                 fileChanges={fileChanges}
                 resyncRequest={fileTreeResyncRequest}
@@ -1663,7 +1681,7 @@ export default function App({ onLogout }: AppProps) {
                   <FileTreePanel
                     workspaceAgentId={workspaceAgentId}
                     onOpenFile={openFile}
-                    onAddToChat={(path, kind, agentId) => chatPanelRef.current?.addWorkspacePath(path, kind, agentId ?? workspaceAgentId)}
+                    onAddToChat={handleAddToChat}
                     addToChatEnabled={addToChatEnabled}
                     fileChanges={fileChanges}
                     resyncRequest={fileTreeResyncRequest}

@@ -170,7 +170,9 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
       controller = nextController;
       inFlight = true;
       try {
+        const wasInitial = liveSignatureRef.current === null;
         const failures: string[] = [];
+        const accepted: Record<string, CronRunEntry[]> = {};
         for (let i = 0; i < pending.length; i += CRON_RUNS_BATCH_SIZE) {
           const batch = pending.slice(i, i + CRON_RUNS_BATCH_SIZE);
           const results = await Promise.allSettled(
@@ -189,18 +191,27 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
               return;
             }
             batchNext[id] = result.value;
+            accepted[id] = result.value;
             completedJobSigRef.current.set(id, jobSig);
           });
-          if (Object.keys(batchNext).length > 0) {
+          // Publish intermediate batches while more remain; the final batch commits atomically with status below.
+          if (i + CRON_RUNS_BATCH_SIZE < pending.length && Object.keys(batchNext).length > 0) {
             const applyRuns = () => setRuns((prev) => ({ ...prev, ...batchNext }));
-            if (liveSignatureRef.current === null) startTransition(applyRuns);
+            if (wasInitial) startTransition(applyRuns);
             else applyRuns();
           }
         }
         if (cancelled || nextController.signal.aborted) return;
+        const hasAccepted = Object.keys(accepted).length > 0;
         if (failures.length > 0) {
           liveSignatureRef.current = null;
-          setFetchStatus({ state: 'error', error: failures.join(', ') });
+          const finishError = () => {
+            if (hasAccepted) setRuns((prev) => ({ ...prev, ...accepted }));
+            setFetchStatus({ state: 'error', error: failures.join(', ') });
+            setAnswered(signature);
+          };
+          if (wasInitial) startTransition(finishError);
+          else finishError();
           if (retryAttempt < CRON_RUNS_RETRY_MS.length && canPoll()) {
             const delay = CRON_RUNS_RETRY_MS[retryAttempt++];
             retryTimer = setTimeout(() => {
@@ -209,18 +220,16 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
             }, delay);
           }
         } else {
-          const wasInitial = liveSignatureRef.current === null;
           retryAttempt = 0;
           liveSignatureRef.current = signature;
-          const finish = () => {
+          const finishOk = () => {
+            if (hasAccepted) setRuns((prev) => ({ ...prev, ...accepted }));
             setFetchStatus({ state: 'live', checkedAt: Date.now() });
             setAnswered(signature);
           };
-          if (wasInitial) startTransition(finish);
-          else finish();
-          return;
+          if (wasInitial) startTransition(finishOk);
+          else finishOk();
         }
-        setAnswered(signature);
       } finally {
         if (controller === nextController) {
           controller = null;

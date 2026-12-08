@@ -262,8 +262,8 @@ export function useAttentionSources(
       if (id !== null) return;
       paused = false;
       if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
-      void fetchTasks(true, !fromVisibility);
-      void fetchProposals(true, !fromVisibility);
+      void fetchTasks(true, true);
+      void fetchProposals(true, true);
       id = setInterval(() => {
         void fetchTasks(true, false);
         void fetchProposals(true, false);
@@ -315,7 +315,7 @@ export function useAttentionSources(
       if (id !== null) return;
       paused = false;
       if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
-      void fetchCrons(true, !fromVisibility);
+      void fetchCrons(true, true);
       id = setInterval(() => {
         void fetchCrons(true, false);
       }, CRONS_POLL_MS);

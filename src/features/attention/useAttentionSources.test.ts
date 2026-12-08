@@ -618,4 +618,37 @@ describe('useAttentionSources', () => {
       expect((init as RequestInit | undefined)?.body).toBeUndefined();
     }
   });
+
+  it('stamps fresh source statuses on visibility resume even when data is unchanged, while interval polls stay no-op', async () => {
+    installFetch();
+    const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+    await flush();
+
+    const initialTasks = result.current.sources.tasks;
+    const initialProposals = result.current.sources.proposals;
+    const initialCrons = result.current.sources.crons;
+    expect(initialTasks.state).toBe('live');
+
+    // Unchanged 5s interval poll must preserve status object identities (0 re-render churn).
+    await flush(5_000);
+    expect(result.current.sources.tasks).toBe(initialTasks);
+    expect(result.current.sources.proposals).toBe(initialProposals);
+
+    // Hide for 30 minutes and resume: status must stamp fresh checkedAt so a resume gate disarms.
+    const setVis = (state: 'visible' | 'hidden') => {
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+    setVis('hidden');
+    await flush(30 * 60_000);
+    setVis('visible');
+    await flush(50);
+
+    expect(result.current.sources.tasks).not.toBe(initialTasks);
+    expect(result.current.sources.proposals).not.toBe(initialProposals);
+    expect(result.current.sources.crons).not.toBe(initialCrons);
+    expect(result.current.sources.tasks.checkedAt).toBeGreaterThan(initialTasks.checkedAt ?? 0);
+  });
 });

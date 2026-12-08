@@ -1135,12 +1135,13 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
 
   // Later snoozing
   const [laterMenu] = useState(() => createLaterMenuStore());
-  const laterOpsRef = useRef({ now, stampOf: board.stampOf });
-  laterOpsRef.current = { now, stampOf: board.stampOf };
+  const laterOpsRef = useRef({ stampOf: board.stampOf });
+  laterOpsRef.current = { stampOf: board.stampOf };
   const parkLater = useCallback((item: AttentionItem, choice: LaterChoice, customStamp?: number) => {
-    const { now: curNow, stampOf } = laterOpsRef.current;
-    const request = laterRequest(laterKeyOf(item), choice, curNow, customStamp ?? stampOf(item));
-    const receipt = laterReceipt(request, curNow);
+    const actionNow = Date.now();
+    const { stampOf } = laterOpsRef.current;
+    const request = laterRequest(laterKeyOf(item), choice, actionNow, customStamp ?? stampOf(item));
+    const receipt = laterReceipt(request, actionNow);
     if (!deferred.commit(item, 'later', undefined, { later: request, receipt })) return;
     commitNow(item, 'later', `${receipt}: ‘${item.title}’`);
   }, [deferred, commitNow]);

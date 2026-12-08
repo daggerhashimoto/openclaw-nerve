@@ -23,7 +23,7 @@
  * per browser. While any row is open the order is frozen (useStableOrder).
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { dayHeading, dayWord } from './dayHeading';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
@@ -360,11 +360,13 @@ export const TodayView = memo(function TodayView({
   const chats = useStableOrder(day.chats, holding ? frozen.chats : liveChatsEpoch);
 
   const expandedRef = useRef(expanded);
-  expandedRef.current = expanded;
   const openCountRef = useRef(openCount);
-  openCountRef.current = openCount;
   const liveEpochsRef = useRef({ done: liveDoneEpoch, chats: liveChatsEpoch });
-  liveEpochsRef.current = { done: liveDoneEpoch, chats: liveChatsEpoch };
+  useLayoutEffect(() => {
+    expandedRef.current = expanded;
+    openCountRef.current = openCount;
+    liveEpochsRef.current = { done: liveDoneEpoch, chats: liveChatsEpoch };
+  });
   const setRowOpen = useCallback((key: string, open: boolean) => {
     if (open === expandedRef.current.has(key)) return;
     if (open && openCountRef.current === 0) setFrozen(liveEpochsRef.current);

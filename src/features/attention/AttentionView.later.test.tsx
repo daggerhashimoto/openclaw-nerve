@@ -1219,4 +1219,30 @@ describe('Desk fault tolerance: Later/Seen degraded source line and 04:00 clock 
     expect(document.querySelector('[data-nav-group="work"]')?.textContent).toContain('Parked audit report');
     expect(screen.queryByTestId('attention-new-pill')).toBeNull();
   });
+
+  it('uses Date.now() at action time when parking with Later after quiet minutes without poll changes', async () => {
+    const START = new Date(2026, 11, 5, 10, 0, 0).getTime();
+    vi.setSystemTime(START);
+    setSources({
+      tasks: [{ ...review('t-quiet', 'Quiet review item', 5), updatedAt: START - 5 * MINUTE, resultAt: START - 5 * MINUTE }],
+      sources: {
+        tasks: { state: 'live', checkedAt: START },
+        proposals: { state: 'live', checkedAt: START },
+        crons: { state: 'live', checkedAt: START },
+      },
+    });
+    await renderView();
+
+    // Advance 4 minutes with unchanged sources (short of the 5-minute tick interval).
+    const ACTION_TIME = START + 4 * MINUTE;
+    vi.setSystemTime(ACTION_TIME);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /In 1 hour/i }));
+    await pass();
+
+    const req = parked.at(-1);
+    expect(req).toBeDefined();
+    expect(req?.until).toBe(ACTION_TIME + HOUR);
+  });
 });

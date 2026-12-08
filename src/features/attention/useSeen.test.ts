@@ -170,4 +170,35 @@ describe('useSeen fault tolerance', () => {
     await flush(50);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('reconciles cross-tab localStorage marks before computing unsent even when the server returns empty, while unchanged polls preserve references', async () => {
+    const posted: string[][] = [];
+    global.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { keys?: string[] };
+        if (body.keys) posted.push(body.keys);
+        return makeResponse(JSON.stringify({ ok: true }), 200);
+      }
+      return makeResponse(JSON.stringify({ seen: [] }), 200);
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useSeen({ active: true }));
+    await flush();
+    expect(result.current.status.state).toBe('live');
+
+    // Unchanged poll keeps exact same seen and status references (0 extra commits).
+    const seenBefore = result.current.seen;
+    const statusBefore = result.current.status;
+    await flush(POLL_MS);
+    expect(result.current.seen).toBe(seenBefore);
+    expect(result.current.status).toBe(statusBefore);
+
+    // Another tab writes an offline mark to localStorage before the next poll.
+    const crossTabKey = 'tasks:t-offline:task-failed:200';
+    localStorage.setItem('nerve:attention:seen', JSON.stringify([crossTabKey]));
+
+    await flush(POLL_MS);
+    expect(result.current.seen.has(crossTabKey)).toBe(true);
+    expect(posted).toEqual([[crossTabKey]]);
+  });
 });

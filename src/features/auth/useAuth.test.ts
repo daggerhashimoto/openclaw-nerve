@@ -270,19 +270,30 @@ describe('useAuth', () => {
     });
   });
 
-  it('resolves to login when initial status fetch fails', async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
+  it('resolves to error when initial status fetch fails and recovers on retry', async () => {
+    let attempt = 0;
+    globalThis.fetch = vi.fn().mockImplementation(async () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error('Network error');
+      return { ok: true, status: 200, json: async () => ({ authEnabled: false, authenticated: true }) };
+    });
     vi.resetModules();
 
     const mod = await import('./useAuth.js');
     const { result } = renderHook(() => mod.useAuth());
 
     await waitFor(() => {
-      expect(result.current.state).toBe('login');
+      expect(result.current.state).toBe('error');
     });
+
+    await act(async () => {
+      await result.current.retry();
+    });
+
+    expect(result.current.state).toBe('authenticated');
   });
 
-  it('resolves to login when initial status returns a non-JSON body', async () => {
+  it('resolves to error when initial status returns a 502 non-JSON body', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(
       new Response('<html>Bad Gateway</html>', {
         status: 502,
@@ -295,7 +306,7 @@ describe('useAuth', () => {
     const { result } = renderHook(() => mod.useAuth());
 
     await waitFor(() => {
-      expect(result.current.state).toBe('login');
+      expect(result.current.state).toBe('error');
     });
   });
 });

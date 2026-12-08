@@ -122,5 +122,66 @@ describe('ConfirmDialog', () => {
 
       expect(pressTab()).toBe(true);
     });
+
+    it('keeps focus on the dialog and blocks Escape/backdrop cancel while busy even if onCancel changes identity', () => {
+      const trigger = document.createElement('button');
+      document.body.appendChild(trigger);
+      trigger.focus();
+
+      const firstCancel = vi.fn();
+      const secondCancel = vi.fn();
+      const { rerender, unmount } = render(
+        <ConfirmDialog
+          open
+          title="Unsaved changes"
+          message="notes.md has unsaved changes."
+          confirmLabel="Save"
+          onConfirm={vi.fn()}
+          onCancel={firstCancel}
+          busy={false}
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+
+      rerender(
+        <ConfirmDialog
+          open
+          title="Unsaved changes"
+          message="notes.md has unsaved changes."
+          confirmLabel="Saving..."
+          onConfirm={vi.fn()}
+          onCancel={secondCancel}
+          busy={true}
+        />,
+      );
+
+      expect(screen.getByRole('alertdialog')).toHaveFocus();
+
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.dispatchEvent(escape);
+      expect(escape.defaultPrevented).toBe(true);
+      expect(secondCancel).not.toHaveBeenCalled();
+
+      const backdrop = screen.getByRole('presentation');
+      fireEvent.click(backdrop);
+      expect(secondCancel).not.toHaveBeenCalled();
+
+      rerender(
+        <ConfirmDialog
+          open={false}
+          title="Unsaved changes"
+          message="notes.md has unsaved changes."
+          confirmLabel="Save"
+          onConfirm={vi.fn()}
+          onCancel={secondCancel}
+          busy={false}
+        />,
+      );
+
+      expect(trigger).toHaveFocus();
+      unmount();
+      trigger.remove();
+    });
   });
 });

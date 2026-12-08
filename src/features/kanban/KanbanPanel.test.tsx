@@ -62,7 +62,11 @@ vi.mock('./KanbanBoard', () => ({
   ),
 }));
 vi.mock('./CreateTaskDialog', () => ({
-  CreateTaskDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="create-task-open">Create task</div> : null),
+  CreateTaskDialog: ({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) => (open ? (
+    <div role="dialog" aria-label="Create task" data-testid="create-task-open">
+      <button onClick={() => onOpenChange(false)}>Close create</button>
+    </div>
+  ) : null),
 }));
 vi.mock('./TaskDetailDrawer', () => ({
   TaskDetailDrawer: ({ task, onClose, onUpdate, onExecute }: {
@@ -243,5 +247,32 @@ describe('KanbanPanel open task', () => {
     await waitFor(() => {
       expect(screen.getByTestId('create-task-open')).toBeTruthy();
     });
+  });
+});
+
+describe('KanbanPanel create request', () => {
+  it('opens the create dialog for a request already pending when it mounts, once per request', async () => {
+    const user = userEvent.setup();
+    const consumed = vi.fn();
+    const { rerender } = render(<KanbanPanel createTaskRequest={11} onCreateTaskRequestConsumed={consumed} />);
+
+    expect(screen.getByRole('dialog', { name: 'Create task' })).toBeInTheDocument();
+    expect(consumed).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Close create' }));
+    expect(screen.queryByRole('dialog', { name: 'Create task' })).toBeNull();
+
+    // The same request does not reopen it; the app clears it, and a new request opens it again.
+    rerender(<KanbanPanel createTaskRequest={11} onCreateTaskRequestConsumed={consumed} />);
+    expect(screen.queryByRole('dialog', { name: 'Create task' })).toBeNull();
+    rerender(<KanbanPanel createTaskRequest={null} onCreateTaskRequestConsumed={consumed} />);
+    rerender(<KanbanPanel createTaskRequest={12} onCreateTaskRequestConsumed={consumed} />);
+    expect(screen.getByRole('dialog', { name: 'Create task' })).toBeInTheDocument();
+    expect(consumed).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the create dialog closed without a request', () => {
+    render(<KanbanPanel />);
+    expect(screen.queryByRole('dialog', { name: 'Create task' })).toBeNull();
   });
 });

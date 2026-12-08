@@ -122,6 +122,8 @@ html[data-theme="light"] {
   --bloom-live: none;
   --bloom-operator: none;
   --bloom-error: none;
+  --menu-shadow: 0 10px 28px rgba(19, 23, 34, 0.12), 0 2px 6px rgba(19, 23, 34, 0.06);
+  --dialog-shadow: 0 16px 40px rgba(19, 23, 34, 0.16), 0 4px 12px rgba(19, 23, 34, 0.08);
 }
 /* The live pane's two springs are step responses sampled into linear(): X at damping 0.80 over 340ms
    (overshoot 1.5%), Y at damping 0.86 over 440ms (overshoot 0.5%), so the two edges settle apart. */
@@ -1007,13 +1009,15 @@ html[data-performance="on"] .meta-swap-out { display: none; }
 }
 
 /* Segmented view switch: one sunk track, the active chip lifted onto it */
-.seg-track {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 4px;
-  background: var(--color-card);
+@layer components {
+  .seg-track {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 4px;
+    background: var(--color-card);
+  }
 }
 .seg-track .shell-chip {
   min-height: calc(var(--row-unit) - 6px);
@@ -1551,64 +1555,7 @@ html[data-theme="light"] .nerve-horizon {
   text-decoration-color: var(--color-live-text);
 }
 
-/* Code in the palette: keywords cold, strings warm, comments slate, names in reading white.
-   Two hues and a neutral, so a block reads as Nerve and not as a borrowed editor theme. */
-.hljs-keyword,
-.hljs-built_in,
-.hljs-literal,
-.hljs-selector-tag,
-.hljs-meta .hljs-keyword,
-.hljs-doctag,
-.hljs-type {
-  color: var(--color-live-text);
-}
-.hljs-string,
-.hljs-regexp,
-.hljs-template-variable,
-.hljs-selector-attr,
-.hljs-selector-pseudo,
-.hljs-link,
-.hljs-quote {
-  color: var(--color-operator-text);
-}
-.hljs-number,
-.hljs-symbol,
-.hljs-bullet,
-.hljs-attr,
-.hljs-attribute,
-.hljs-property,
-.hljs-variable,
-.hljs-selector-class,
-.hljs-selector-id,
-.hljs-params {
-  color: color-mix(in srgb, var(--color-live-text) 55%, var(--color-foreground));
-}
-.hljs-title,
-.hljs-title.function_,
-.hljs-title.class_,
-.hljs-name,
-.hljs-section,
-.hljs-tag {
-  color: var(--color-foreground);
-  font-weight: 600;
-}
-.hljs-comment,
-.hljs-meta,
-.hljs-punctuation,
-.hljs-operator {
-  color: var(--color-muted-foreground);
-}
-.hljs-comment {
-  font-style: italic;
-}
-.hljs-addition {
-  color: var(--color-green);
-}
-.hljs-deletion {
-  color: var(--color-red);
-}
-.hljs-emphasis { font-style: italic; }
-.hljs-strong { font-weight: 700; }
+/* Syntax token colors come from the active /hljs/<theme>.min.css stylesheet. */
 .msg-body table {
   font-variant-numeric: tabular-nums;
 }
@@ -1630,17 +1577,6 @@ html[data-theme="light"] .nerve-horizon {
 .code-block-wrapper:hover .code-block-actions,
 .code-block-wrapper:focus-within .code-block-actions {
   opacity: 1;
-}
-
-@media (hover: none) {
-  .code-block-wrapper .code-block-actions {
-    opacity: 1;
-  }
-
-  .code-block-actions .code-action-btn {
-    min-height: 36px;
-    min-width: 36px;
-  }
 }
 .code-block-actions .code-action-btn {
   background: transparent;
@@ -1669,6 +1605,18 @@ html[data-theme="light"] .nerve-horizon {
 }
 .code-block-actions .code-action-feedback {
   color: var(--color-green);
+}
+
+/* Touch screens: actions always shown, with 44px targets. After the base rules, which have the same specificity. */
+@media (hover: none) {
+  .code-block-wrapper .code-block-actions {
+    opacity: 1;
+  }
+
+  .code-block-actions .code-action-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 .code-diff-view {
   font-family: var(--font-mono);
@@ -2860,6 +2808,9 @@ html[data-world="workbench"] .nerve-shell::after {
 }
 html[data-world="workbench"][data-theme="dark"] .nerve-shell::after {
   filter: invert(1);
+}
+html[data-world="workbench"][data-performance="on"] .nerve-shell::after {
+  display: none;
 }
 
 /* Send: the cantaloupe key with Workbench's pressed lower edge; hover drops the edge, press settles */

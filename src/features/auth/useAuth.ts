@@ -10,7 +10,7 @@ import { useState, useCallback, useSyncExternalStore } from 'react';
 import { clearClientSessionState } from '@/pwa/session';
 import { releasePushForSignOut } from '@/push/subscription';
 
-export type AuthState = 'loading' | 'authenticated' | 'login';
+export type AuthState = 'loading' | 'authenticated' | 'login' | 'error';
 
 /** Minimal external store so the initial auth check doesn't trigger cascading renders. */
 let authSnapshot: AuthState = 'loading';
@@ -22,15 +22,30 @@ function setAuthSnapshot(s: AuthState) {
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
 const getSnapshot = () => authSnapshot;
 
-// Fire the initial auth check once (module-level, not inside an effect)
-fetch('/api/auth/status')
-  .then(async (r) => {
-    if (!r.ok) return setAuthSnapshot('login');
+async function checkInitialAuthStatus(): Promise<void> {
+  try {
+    const r = await fetch('/api/auth/status');
+    if (r.status >= 500) {
+      setAuthSnapshot('error');
+      return;
+    }
+    if (!r.ok) {
+      setAuthSnapshot('login');
+      return;
+    }
     const data = await r.json().catch(() => null);
-    if (!data || typeof data.authEnabled !== 'boolean') return setAuthSnapshot('login');
+    if (!data || typeof data.authEnabled !== 'boolean') {
+      setAuthSnapshot('error');
+      return;
+    }
     setAuthSnapshot(!data.authEnabled || data.authenticated ? 'authenticated' : 'login');
-  })
-  .catch(() => setAuthSnapshot('login'));
+  } catch {
+    setAuthSnapshot('error');
+  }
+}
+
+// Fire the initial auth check once (module-level, not inside an effect)
+void checkInitialAuthStatus();
 
 /**
  * Ask the server whether the session is still good and, when it says the session is gone
@@ -113,5 +128,11 @@ export function useAuth() {
     setAuthSnapshot('login');
   }, []);
 
-  return { state, error, login, logout };
+  const retry = useCallback(async () => {
+    setError('');
+    setAuthSnapshot('loading');
+    await checkInitialAuthStatus();
+  }, []);
+
+  return { state, error, login, logout, retry };
 }

@@ -41,8 +41,11 @@ export function ConnectDialog({
     }
   }, [defaultUrl, defaultToken, open]);
 
+  const isOfficialUrl = areGatewayUrlsEquivalent(url, officialUrl);
+  const needsToken = !serverSideAuth || !officialUrl || !isOfficialUrl;
+  const canConnect = !connecting && Boolean(url.trim()) && (!needsToken || Boolean(token.trim()));
+
   const handleConnect = async () => {
-    const isOfficialUrl = areGatewayUrlsEquivalent(url, officialUrl);
     if (!url.trim() || (!token.trim() && (!serverSideAuth || !isOfficialUrl))) return;
 
     // Force empty token only for the official server-managed URL.
@@ -58,6 +61,11 @@ export function ConnectDialog({
       console.debug('[ConnectDialog] Connection failed:', err);
     }
     setConnecting(false);
+  };
+
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void handleConnect();
   };
 
   return (
@@ -83,7 +91,10 @@ export function ConnectDialog({
           </DialogHeader>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 pb-[max(1.067rem,env(safe-area-inset-bottom))] sm:gap-5 sm:px-5 sm:py-5">
+        <form
+          onSubmit={handleSubmit}
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 pb-[max(1.067rem,env(safe-area-inset-bottom))] sm:gap-5 sm:px-5 sm:py-5"
+        >
           <div className="hidden divide-y divide-border border-b border-border pb-4 sm:block">
             <section className="pb-3">
               <h3 className="text-[0.867rem] font-semibold text-foreground">Secure local bridge</h3>
@@ -109,10 +120,10 @@ export function ConnectDialog({
                 onChange={e => { setUrl(e.target.value); onEdit?.(); }}
                 spellCheck={false}
                 placeholder="ws://127.0.0.1:18789"
-                className="cockpit-input cockpit-input-mono h-11 sm:h-[2.133rem]"
+                className="cockpit-input cockpit-input-mono min-h-[44px] sm:min-h-0 sm:h-[2.133rem]"
               />
             </label>
-            {(!serverSideAuth || !officialUrl || !areGatewayUrlsEquivalent(url, officialUrl)) && (
+            {needsToken && (
               <label className="flex flex-col gap-1.5">
                 <span className="text-[0.867rem] font-medium text-foreground">
                   Gateway token
@@ -121,10 +132,9 @@ export function ConnectDialog({
                   type="password"
                   value={token}
                   onChange={e => { setToken(e.target.value); onEdit?.(); }}
-                  onKeyDown={e => e.key === 'Enter' && handleConnect()}
                   spellCheck={false}
                   placeholder="Paste the token from your gateway config"
-                  className="cockpit-input cockpit-input-mono h-11 sm:h-[2.133rem]"
+                  className="cockpit-input cockpit-input-mono min-h-[44px] sm:min-h-0 sm:h-[2.133rem]"
                 />
               </label>
             )}
@@ -135,8 +145,8 @@ export function ConnectDialog({
               Keep Nerve bound to localhost unless you explicitly want remote access.
             </p>
             <Button
-              onClick={handleConnect}
-              disabled={connecting}
+              type="submit"
+              disabled={!canConnect}
               size="lg"
               className="w-full text-[0.867rem] font-semibold sm:h-9 sm:w-auto sm:min-w-[180px]"
             >
@@ -149,7 +159,7 @@ export function ConnectDialog({
               {error}
             </div>
           )}
-        </div>
+        </form>
       </DialogContent>
     </Dialog>
   );

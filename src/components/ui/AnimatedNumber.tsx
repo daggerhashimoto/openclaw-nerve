@@ -43,6 +43,18 @@ export function AnimatedNumber({
     // Cancel any in-progress animation
     if (frameRef.current !== undefined) {
       cancelAnimationFrame(frameRef.current);
+      frameRef.current = undefined;
+    }
+
+    const prefersReducedMotion =
+      (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ||
+      (typeof document !== 'undefined' && document.documentElement.getAttribute('data-performance') === 'on');
+
+    if (prefersReducedMotion || duration <= 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- snap immediately under reduced motion or performance mode
+      setDisplayValue(endValue);
+      prevValue.current = value;
+      return;
     }
     
     startTimeRef.current = performance.now();

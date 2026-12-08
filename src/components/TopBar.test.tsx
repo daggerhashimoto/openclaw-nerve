@@ -207,6 +207,36 @@ describe('TopBar', () => {
 
       expect(launcher).toHaveAttribute('aria-expanded', 'false');
     });
+
+    it('keeps the panel open on Escape and mousedown when a modal alertdialog or portaled listbox is interacted with', () => {
+      const launcher = renderOpenPanel();
+      const alertDialog = document.createElement('div');
+      alertDialog.setAttribute('role', 'alertdialog');
+      alertDialog.setAttribute('aria-modal', 'true');
+      const alertBtn = document.createElement('button');
+      alertDialog.appendChild(alertBtn);
+      document.body.appendChild(alertDialog);
+      removers.push(() => alertDialog.remove());
+
+      fireEvent.mouseDown(alertBtn);
+      expect(launcher).toHaveAttribute('aria-expanded', 'true');
+
+      pressEscape();
+      expect(launcher).toHaveAttribute('aria-expanded', 'true');
+
+      alertDialog.remove();
+
+      const listbox = document.createElement('ul');
+      listbox.setAttribute('role', 'listbox');
+      const option = document.createElement('li');
+      option.setAttribute('role', 'option');
+      listbox.appendChild(option);
+      document.body.appendChild(listbox);
+      removers.push(() => listbox.remove());
+
+      fireEvent.mouseDown(option);
+      expect(launcher).toHaveAttribute('aria-expanded', 'true');
+    });
   });
 
   it('closes the Sessions dropdown once a session is picked from it', () => {

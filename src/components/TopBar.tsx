@@ -114,7 +114,7 @@ interface TopBarProps {
  * A dialog that holds the page while it shows: Settings, a confirm, the call sheet, the task
  * drawer. Each is modal only while open (the task drawer drops `aria-modal` when closed).
  */
-const MODAL_DIALOG = '[role="dialog"][aria-modal="true"]';
+const MODAL_DIALOG = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
 
 const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
   live: "Agents working",
@@ -215,7 +215,7 @@ export function TopBar({
       // launched from inside the panel (e.g., Spawn Agent, Add Memory dialogs).
       if (
         targetElement?.closest(
-          '[data-slot="dialog-content"], [data-slot="dialog-overlay"], [role="dialog"], [data-radix-popper-content-wrapper]',
+          '[data-slot="dialog-content"], [data-slot="dialog-overlay"], [role="dialog"], [role="alertdialog"], [role="listbox"], [data-radix-popper-content-wrapper]',
         )
       ) {
         return;

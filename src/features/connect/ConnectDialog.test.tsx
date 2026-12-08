@@ -182,4 +182,33 @@ describe('ConnectDialog', () => {
     fireEvent.change(screen.getByLabelText('Gateway token'), { target: { value: 'typed' } });
     expect(onEdit).toHaveBeenCalledTimes(2);
   });
+
+  it('submits via form onSubmit, disables submit when required fields are blank, and enforces 44px mobile inputs', () => {
+    const onConnect = vi.fn(async () => {});
+    render(
+      <ConnectDialog
+        open
+        onConnect={onConnect}
+        error=""
+        defaultUrl="ws://custom.example/ws"
+        defaultToken=""
+        officialUrl="ws://official.example/ws"
+        serverSideAuth
+      />,
+    );
+
+    const urlInput = screen.getByLabelText('WebSocket endpoint');
+    const tokenInput = screen.getByLabelText('Gateway token');
+    const submitBtn = screen.getByRole('button', { name: 'Connect to gateway' });
+
+    expect(urlInput.className).toContain('min-h-[44px]');
+    expect(tokenInput.className).toContain('min-h-[44px]');
+    expect(submitBtn).toBeDisabled();
+
+    fireEvent.change(tokenInput, { target: { value: 'tok-123' } });
+    expect(submitBtn).toBeEnabled();
+
+    fireEvent.submit(urlInput.closest('form')!);
+    expect(onConnect).toHaveBeenCalledWith('ws://custom.example/ws', 'tok-123');
+  });
 });

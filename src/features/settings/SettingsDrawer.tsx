@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useCallback, useRef, useState } from 'react';
 import { X, LogOut } from 'lucide-react';
 import { ConnectionSettings } from './ConnectionSettings';
 import { AudioSettings } from './AudioSettings';
@@ -13,8 +13,8 @@ import type { STTInputMode, STTProvider } from '@/contexts/SettingsContext';
 interface SettingsDrawerProps {
   open: boolean;
   onClose: () => void;
-  /** Open on a given tab: Host, from the status bar readout. Each new id moves the tab once. */
-  focus?: { id: number; section: 'host' } | null;
+  /** Open on a given tab (Host from status bar, Connection from palette). Each new id moves the tab once. */
+  focus?: { id: number; section: 'host' | 'advanced' } | null;
   // Connection settings
   gatewayUrl: string;
   gatewayToken: string;
@@ -112,8 +112,19 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const handleClose = useCallback(() => {
+    onCloseRef.current();
+  }, []);
+
   // Android hardware back closes the drawer instead of leaving the installed app.
-  useBackHandler(open, onClose);
+  useBackHandler(open, handleClose);
   const isConnected = connectionState === 'connected' || connectionState === 'reconnecting';
   // The App tab always carries the notifications row (it explains why push is
   // unavailable when it is), so it is never empty. App and Host need no gateway: Nerve's own server answers them.
@@ -132,12 +143,12 @@ export function SettingsDrawer({
       ? activeCategory
       : 'advanced';
 
-  // The status bar readout opens Settings on the Host tab. Each new request moves the tab once,
-  // so picking another tab afterwards still works.
+  // External focus requests (status bar Host readout, command palette Connection settings) move the
+  // tab once per request id, so picking another tab afterwards still works.
   const [seenFocus, setSeenFocus] = useState<typeof focus>(null);
   if (open && focus && focus !== seenFocus) {
     setSeenFocus(focus);
-    setActiveCategory('host');
+    setActiveCategory(focus.section);
   }
 
   // Persist the user's preferred category once connected.
@@ -156,39 +167,61 @@ export function SettingsDrawer({
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     e.preventDefault();
-    onClose();
-  }, [onClose]);
+    onCloseRef.current();
+  }, []);
 
-  // Focus trap - keep focus within the drawer
+  // Focus trap - keep focus within enabled controls inside the drawer
   const handleTabKey = useCallback((e: KeyboardEvent) => {
     if (e.key !== 'Tab' || !drawerRef.current) return;
 
-    const focusableElements = drawerRef.current.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
+    const drawer = drawerRef.current;
+    const focusableElements = Array.from(
+      drawer.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])'
+      ),
+    ).filter((el) => !el.matches(':disabled'));
+    if (focusableElements.length === 0) {
+      e.preventDefault();
+      drawer.focus();
+      return;
+    }
+
     const firstElement = focusableElements[0];
     const lastElement = focusableElements[focusableElements.length - 1];
+    const active = document.activeElement as HTMLElement | null;
 
-    if (e.shiftKey && document.activeElement === firstElement) {
+    if (!active || !drawer.contains(active)) {
       e.preventDefault();
-      lastElement?.focus();
-    } else if (!e.shiftKey && document.activeElement === lastElement) {
+      (e.shiftKey ? lastElement : firstElement).focus();
+      return;
+    }
+
+    if (e.shiftKey && (active === firstElement || active === drawer)) {
       e.preventDefault();
-      firstElement?.focus();
+      lastElement.focus();
+    } else if (!e.shiftKey && active === lastElement) {
+      e.preventDefault();
+      firstElement.focus();
     }
   }, []);
 
   useEffect(() => {
-    if (open) {
-      document.addEventListener('keydown', handleKeyDown);
-      document.addEventListener('keydown', handleTabKey);
-      // Focus the close button when drawer opens
-      closeButtonRef.current?.focus();
-      return () => {
-        document.removeEventListener('keydown', handleKeyDown);
-        document.removeEventListener('keydown', handleTabKey);
-      };
-    }
+    if (!open) return;
+
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleTabKey);
+    // Focus the close button when drawer opens
+    closeButtonRef.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleTabKey);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    };
   }, [open, handleKeyDown, handleTabKey]);
 
   if (!open) return null;
@@ -225,7 +258,7 @@ export function SettingsDrawer({
 
         {/* Categories: the same underline tabs as the workspace column */}
         <div
-          className="flex shrink-0 items-stretch border-b border-border px-2"
+          className="flex shrink-0 items-stretch overflow-x-auto border-b border-border px-2"
           role="tablist"
           aria-label="Settings categories"
         >
@@ -235,12 +268,13 @@ export function SettingsDrawer({
             return (
               <button
                 key={category.key}
+                type="button"
                 role="tab"
                 aria-selected={isActive}
                 disabled={disabled}
                 onClick={() => setActiveCategory(category.key)}
                 data-active={isActive}
-                className={`-mb-px flex min-h-11 items-center border-b-2 px-3 text-[0.867rem] transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:min-h-[var(--row-unit)] ${
+                className={`-mb-px flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-[0.867rem] transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:min-h-[var(--row-unit)] ${
                   isActive
                     ? 'border-foreground text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground'

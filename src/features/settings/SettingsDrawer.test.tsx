@@ -149,4 +149,37 @@ describe('SettingsDrawer Escape', () => {
     fireEvent.keyDown(picker, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('opens on the Connection tab when focus targets advanced', () => {
+    localStorage.setItem('nerve:settings-category', 'appearance');
+    renderDrawer({ focus: { id: 7, section: 'advanced' } });
+    expect(screen.getByRole('tab', { name: 'Connection', selected: true })).toBeInTheDocument();
+  });
+
+  it('makes the tab strip horizontally scrollable with 44px mobile touch targets', () => {
+    renderDrawer();
+    const tablist = screen.getByRole('tablist', { name: 'Settings categories' });
+    expect(tablist.className).toContain('overflow-x-auto');
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab.className).toContain('shrink-0');
+      expect(tab.className).toContain('min-h-[44px]');
+    }
+  });
+
+  it('restores trigger focus on close and skips disabled tabs in the focus trap', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const { rerender } = renderDrawer({ connectionState: 'disconnected' });
+    const closeBtn = screen.getByRole('button', { name: 'Close settings' });
+    expect(closeBtn).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).not.toBeDisabled();
+
+    rerender(drawer({ open: false, connectionState: 'disconnected' }));
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
 });

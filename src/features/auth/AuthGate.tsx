@@ -5,15 +5,19 @@
  * unauthenticated, or renders children (the full app) when authenticated.
  */
 import { lazy, Suspense, useEffect } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { useAuth } from './useAuth';
 import { BootMark } from '@/components/BootMark';
+import { Button } from '@/components/ui/button';
+import { Pane } from '@/components/ui/Pane';
+import NerveLogo from '@/components/NerveLogo';
 
 const loadAuthenticatedApp = () => import('./AuthenticatedApp');
 const AuthenticatedApp = lazy(loadAuthenticatedApp);
 const LoginPage = lazy(() => import('./LoginPage').then((m) => ({ default: m.LoginPage })));
 
 export function AuthGate() {
-  const { state, error, login, logout } = useAuth();
+  const { state, error, login, logout, retry } = useAuth();
 
   // Warm the authenticated app chunk in parallel with /api/auth/status so there is no waterfall.
   useEffect(() => {
@@ -22,6 +26,32 @@ export function AuthGate() {
 
   if (state === 'loading') {
     return <BootMark />;
+  }
+
+  if (state === 'error') {
+    return (
+      <div className="nerve-login flex min-h-dvh items-center justify-center bg-background pl-[max(1.25rem,env(safe-area-inset-left,0px))] pr-[max(1.25rem,env(safe-area-inset-right,0px))] pt-[max(2.5rem,env(safe-area-inset-top,0px))] pb-[max(2.5rem,env(safe-area-inset-bottom,0px))]">
+        <div className="w-full max-w-[26rem]" role="alert">
+          <span className="nerve-wordmark">
+            <NerveLogo size={32} static />
+            <span>nerve</span>
+            <Pane state="error" className="nerve-brand-pane" label="Server unreachable" />
+          </span>
+          <p className="mt-3 text-[1rem] leading-relaxed text-foreground">
+            Unable to reach the Nerve server.
+          </p>
+          <p className="mt-2 text-[0.867rem] leading-relaxed text-muted-foreground">
+            Check that the Nerve service is running and reachable, then try again.
+          </p>
+          <div className="mt-6">
+            <Button type="button" onClick={() => { void retry(); }}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Retry
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (state === 'login') {

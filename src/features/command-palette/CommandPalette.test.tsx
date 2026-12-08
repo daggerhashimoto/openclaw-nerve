@@ -257,4 +257,36 @@ describe('CommandPalette session entries', () => {
     fireEvent.change(input(), { target: { value: 'zzzzzzz-no-match' } });
     expect(screen.getByText(/no matching command/i)).toBeInTheDocument();
   });
+
+  it('exposes modal dialog semantics, Tasks category label, horizontal mobile search row, Tab trap, and focus restoration', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const commands: Command[] = [
+      { id: 'create-kanban-task', label: 'Create task', action: vi.fn(), category: 'kanban' },
+    ];
+    const { rerender } = render(<CommandPalette open commands={commands} onClose={vi.fn()} />);
+    act(() => { vi.advanceTimersByTime(100); });
+
+    const dialog = screen.getByRole('dialog', { name: 'Command palette' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByText('Tasks')).toBeInTheDocument();
+
+    const searchInput = input();
+    expect(searchInput.parentElement?.className).toContain('flex');
+    expect(searchInput.parentElement?.className).not.toContain('cockpit-row');
+
+    const taskBtn = screen.getByRole('button', { name: 'Create task' });
+    taskBtn.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(searchInput).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(taskBtn).toHaveFocus();
+
+    rerender(<CommandPalette open={false} commands={commands} onClose={vi.fn()} />);
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
 });

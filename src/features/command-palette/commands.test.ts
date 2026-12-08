@@ -203,8 +203,24 @@ describe('createCommands view commands', () => {
       }
       desk!.action();
       expect(onSetViewMode).toHaveBeenCalledWith('attention');
-      expect(cmds.some((c) => c.label === 'Open Chat View')).toBe(true);
-      expect(cmds.some((c) => c.label === 'Open Tasks View')).toBe(canShowKanban);
+      expect(cmds.some((c) => c.label === 'Open chat view')).toBe(true);
+      expect(cmds.some((c) => c.label === 'Open tasks view')).toBe(canShowKanban);
+    }
+  });
+
+  it('Create task switches to kanban and dispatches nerve:open-create-task', () => {
+    const onSetViewMode = vi.fn();
+    const listener = vi.fn();
+    window.addEventListener('nerve:open-create-task', listener);
+    try {
+      const cmds = createCommands({ ...noopActions(), onSetViewMode, canShowKanban: true });
+      const createTask = cmds.find((c) => c.id === 'create-kanban-task');
+      expect(createTask?.label).toBe('Create task');
+      createTask!.action();
+      expect(onSetViewMode).toHaveBeenCalledWith('kanban');
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('nerve:open-create-task', listener);
     }
   });
 

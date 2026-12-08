@@ -447,3 +447,64 @@ describe('SettingsContext STT provider on load', () => {
     ]);
   });
 });
+
+describe('SettingsContext storage resilience, panelRatio validation, and wake word fallback', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('mounts and updates settings without throwing when localStorage throws', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+
+    const { result } = renderHook(() => useSettings(), { wrapper });
+
+    expect(result.current.panelRatio).toBe(75);
+    expect(() => act(() => {
+      result.current.toggleSound();
+      result.current.setPanelRatio(60);
+      result.current.setFontSize(16);
+      result.current.setTheme('nerve-light');
+      result.current.toggleKanbanVisible();
+    })).not.toThrow();
+    expect(result.current.soundEnabled).toBe(true);
+    expect(result.current.panelRatio).toBe(60);
+  });
+
+  it('ignores non-finite panelRatio values on load and update', () => {
+    localStorage.setItem('oc-panel-ratio', 'not-a-number');
+    const { result } = renderHook(() => useSettings(), { wrapper });
+
+    expect(result.current.panelRatio).toBe(75);
+
+    act(() => result.current.setPanelRatio(Number.NaN));
+    expect(result.current.panelRatio).toBe(75);
+
+    act(() => result.current.setPanelRatio(120));
+    expect(result.current.panelRatio).toBe(85);
+
+    act(() => result.current.setPanelRatio(10));
+    expect(result.current.panelRatio).toBe(30);
+  });
+
+  it('persists wake word toggle cleanly before Chat mounts a voice toggle handler', () => {
+    const { result, unmount } = renderHook(() => useSettings(), { wrapper });
+    expect(result.current.wakeWordEnabled).toBe(false);
+
+    act(() => result.current.handleToggleWakeWord());
+    expect(result.current.wakeWordEnabled).toBe(true);
+    expect(localStorage.getItem('nerve:wakeWordEnabled')).toBe('true');
+
+    unmount();
+    const { result: reloaded } = renderHook(() => useSettings(), { wrapper });
+    expect(reloaded.current.wakeWordEnabled).toBe(true);
+  });
+});

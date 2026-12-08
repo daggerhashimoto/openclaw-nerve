@@ -185,13 +185,15 @@ function ExpandableInput({
           placeholder={placeholder}
         />
       ) : (
-        <div
+        <button
+          type="button"
           onClick={() => setExpanded(true)}
-          className="w-full cursor-text truncate text-sm text-foreground/72 opacity-80 transition-opacity hover:opacity-100"
+          className="w-full cursor-text truncate text-left text-sm text-foreground/72 opacity-80 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           title={value || placeholder}
+          aria-label={label}
         >
           {value || <span className="text-muted-foreground">{placeholder}</span>}
-        </div>
+        </button>
       )}
     </div>
   );
@@ -357,10 +359,12 @@ function ApiKeyInput({
   const [value, setValue] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const handleSave = useCallback(async () => {
     if (!value.trim()) return;
     setSaving(true);
+    setSaveError(null);
     try {
       const res = await fetch('/api/keys', {
         method: 'PUT',
@@ -371,10 +375,15 @@ function ApiKeyInput({
         setSaved(true);
         onSaved();
         setTimeout(() => setSaved(false), 2000);
+      } else {
+        const data = await res.json().catch(() => null) as { error?: string } | null;
+        setSaveError(data?.error || `Failed to save ${keyName} (${res.status}).`);
       }
-    } catch { /* ignore */ }
+    } catch {
+      setSaveError(`Failed to save ${keyName}. Check your connection and try again.`);
+    }
     setSaving(false);
-  }, [value, fieldName, onSaved]);
+  }, [value, fieldName, keyName, onSaved]);
 
   if (saved) {
     return (
@@ -394,19 +403,28 @@ function ApiKeyInput({
         <input
           type="password"
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            if (saveError) setSaveError(null);
+          }}
           placeholder={`Paste your ${keyName}...`}
           className="cockpit-input cockpit-input-mono h-11 flex-1"
-          onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') void handleSave(); }}
         />
         <button
-          onClick={handleSave}
+          type="button"
+          onClick={() => { void handleSave(); }}
           disabled={saving || !value.trim()}
           className="cockpit-toolbar-button px-4 text-[0.733rem] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {saving ? 'Saving...' : 'Save'}
         </button>
       </div>
+      {saveError && (
+        <p role="alert" className="mt-2 text-[0.8rem] text-destructive">
+          {saveError}
+        </p>
+      )}
     </div>
   );
 }
@@ -771,12 +789,12 @@ export function AudioSettings({
       {showOutput && (
         <div className="space-y-2">
           <span className="cockpit-field-label">TTS provider</span>
-          <div className="seg-track flex w-full">
+          <div className="seg-track grid w-full grid-cols-2 sm:flex sm:flex-wrap">
             <button
               type="button"
               onClick={() => onTtsProviderChange('openai')}
               data-active={ttsProvider === 'openai'}
-              className="shell-chip min-h-11 flex-1 justify-center whitespace-nowrap px-2 sm:min-h-[var(--row-unit)]"
+              className="shell-chip min-h-[44px] min-w-fit flex-1 justify-center whitespace-nowrap px-2 sm:min-h-[var(--row-unit)]"
             >
               OpenAI
             </button>
@@ -784,7 +802,7 @@ export function AudioSettings({
               type="button"
               onClick={() => onTtsProviderChange('replicate')}
               data-active={ttsProvider === 'replicate'}
-              className="shell-chip min-h-11 flex-1 justify-center whitespace-nowrap px-2 sm:min-h-[var(--row-unit)]"
+              className="shell-chip min-h-[44px] min-w-fit flex-1 justify-center whitespace-nowrap px-2 sm:min-h-[var(--row-unit)]"
             >
               Replicate
             </button>
@@ -792,7 +810,7 @@ export function AudioSettings({
               type="button"
               onClick={() => onTtsProviderChange('edge')}
               data-active={ttsProvider === 'edge'}
-              className="shell-chip min-h-11 flex-1 justify-center whitespace-nowrap px-2 sm:min-h-[var(--row-unit)]"
+              className="shell-chip min-h-[44px] min-w-fit flex-1 justify-center whitespace-nowrap px-2 sm:min-h-[var(--row-unit)]"
             >
               Edge (Free)
             </button>
@@ -800,7 +818,7 @@ export function AudioSettings({
               type="button"
               onClick={() => onTtsProviderChange('xiaomi')}
               data-active={ttsProvider === 'xiaomi'}
-              className="shell-chip min-h-11 flex-1 justify-center whitespace-nowrap px-2 sm:min-h-[var(--row-unit)]"
+              className="shell-chip min-h-[44px] min-w-fit flex-1 justify-center whitespace-nowrap px-2 sm:min-h-[var(--row-unit)]"
             >
               Xiaomi Mimo
             </button>

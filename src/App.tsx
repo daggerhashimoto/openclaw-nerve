@@ -16,6 +16,7 @@ import {
   lazy,
   Suspense,
   type ComponentPropsWithRef,
+  type CSSProperties,
   type UIEvent as ReactUIEvent,
 } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
@@ -146,6 +147,11 @@ function nextOpenRequestNonce(): number {
 const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
 /** Recent file changes kept for the tree and the Config tab; each handles those it has not seen yet. */
 const MAX_RECENT_FILE_CHANGES = 500;
+const MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
+
+function isModalDialogOpen(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.querySelector(MODAL_DIALOG_SELECTOR));
+}
 
 /** The chat panel with what changes on every streamed frame, read here so the shell does not render with it. */
 function LiveChatPanel(props: Omit<ComponentPropsWithRef<typeof ChatPanel>, keyof ChatStreamValue>) {
@@ -409,11 +415,19 @@ export default function App({ onLogout }: AppProps) {
   } = useOpenFiles(workspaceAgentId);
 
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<PendingWorkspaceSwitch | null>(null);
+  const pendingWorkspaceSwitchRef = useRef<PendingWorkspaceSwitch | null>(null);
   const [workspaceSwitchAction, setWorkspaceSwitchAction] = useState<'save' | 'discard' | null>(null);
+  const workspaceSwitchActionRef = useRef<'save' | 'discard' | null>(null);
   const [workspaceSwitchError, setWorkspaceSwitchError] = useState<string | null>(null);
   const [pendingTabClosePath, setPendingTabClosePath] = useState<string | null>(null);
   const [tabCloseSaving, setTabCloseSaving] = useState(false);
   const [tabCloseSaveFailed, setTabCloseSaveFailed] = useState(false);
+
+  useEffect(() => () => {
+    const pending = pendingWorkspaceSwitchRef.current;
+    pendingWorkspaceSwitchRef.current = null;
+    pending?.resolve(false);
+  }, []);
 
   // The browser asks before a reload or close would drop unsaved edits; the files reopen from disk, not from the edits.
   useEffect(() => {
@@ -476,10 +490,12 @@ export default function App({ onLogout }: AppProps) {
 
   // UI state
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Set while Settings was opened on the Host tab (the status bar readout); each click sends a new id.
-  const [settingsFocus, setSettingsFocus] = useState<{ id: number; section: 'host' } | null>(null);
+  // Set when Settings opens targeting a specific tab (Host or Connection); each request increments id.
+  const [settingsFocus, setSettingsFocus] = useState<{ id: number; section: 'host' | 'advanced' } | null>(null);
   const [booted, setBooted] = useState(false);
   const [isMobileTopBarHidden, setIsMobileTopBarHidden] = useState(false);
+  const [topBarHeight, setTopBarHeight] = useState<number | null>(null);
+  const topBarContainerRef = useRef<HTMLDivElement>(null);
   const [desktopRightPanelWidth, setDesktopRightPanelWidth] = useState<number | null>(null);
   const chatPanelRef = useRef<ChatPanelHandle>(null);
   const pendingAddToChatRef = useRef<Array<{
@@ -544,7 +560,7 @@ export default function App({ onLogout }: AppProps) {
     // The view switch is a view transition (the lifted chip slides across its track, the room
     // cross-fades) where the browser supports it and the operator has not asked for reduced motion
     const doc = document as Document & { startViewTransition?: (update: () => void) => unknown };
-    const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduceMotion = performanceMode || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     if (typeof doc.startViewTransition === 'function' && !reduceMotion) {
       doc.startViewTransition(() => { flushSync(applyMode); });
     } else {
@@ -557,7 +573,7 @@ export default function App({ onLogout }: AppProps) {
     }
 
     try { localStorage.setItem('nerve:viewMode', nextMode); } catch { /* ignore */ }
-  }, [isCompactLayout, kanbanVisible, setFileBrowserCollapsed]);
+  }, [isCompactLayout, kanbanVisible, performanceMode, setFileBrowserCollapsed]);
   /** A view the operator chose directly (a view chip or the palette): the trip from the brief is over. */
   const chooseViewMode = useCallback((mode: ViewMode, options: { force?: boolean } = {}) => {
     setCameFromAttention(false);
@@ -817,11 +833,19 @@ export default function App({ onLogout }: AppProps) {
     setSettingsFocus(null);
     setSettingsOpen(true);
   }, []);
+  const openConnectionSettings = useCallback(() => {
+    setSettingsFocus((prev) => ({ id: (prev?.id ?? 0) + 1, section: 'advanced' }));
+    setSettingsOpen(true);
+  }, []);
   const openHostSettings = useCallback(() => {
     setSettingsFocus((prev) => ({ id: (prev?.id ?? 0) + 1, section: 'host' }));
     setSettingsOpen(true);
   }, []);
-  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const openSearch = useCallback(() => {
+    setActiveTab('chat');
+    chooseViewMode('chat');
+    setSearchOpen(true);
+  }, [chooseViewMode, setActiveTab]);
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setSettingsFocus(null);
@@ -836,11 +860,16 @@ export default function App({ onLogout }: AppProps) {
     chooseViewMode('attention');
   }, [chooseViewMode]);
 
+  const openCreateTask = useCallback(() => {
+    chooseViewMode('kanban');
+    window.dispatchEvent(new CustomEvent('nerve:open-create-task'));
+  }, [chooseViewMode]);
+
   const staticCommands = useMemo(() => createCommands({
     onNewSession: openSpawnDialog,
     onResetSession: handleReset,
     onToggleSound: toggleSound,
-    onSettings: openSettings,
+    onSettings: openConnectionSettings,
     onSearch: openSearch,
     onAbort: handleAbort,
     onSetTheme: setTheme,
@@ -852,10 +881,11 @@ export default function App({ onLogout }: AppProps) {
     onRefreshMemory: refreshMemories,
     onSetViewMode: chooseViewMode,
     onOpenToday: openToday,
+    onCreateTask: openCreateTask,
     canShowKanban: kanbanVisible,
-  }), [openSpawnDialog, handleReset, toggleSound, handleAbort, openSettings, openSearch,
+  }), [openSpawnDialog, handleReset, toggleSound, handleAbort, openConnectionSettings, openSettings, openSearch,
     setTheme, setFont, setTtsProvider, handleToggleWakeWord,
-    refreshSessions, refreshMemories, chooseViewMode, openToday, kanbanVisible]);
+    refreshSessions, refreshMemories, chooseViewMode, openToday, openCreateTask, kanbanVisible]);
 
   // Keyboard shortcut handlers with useCallback
   const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
@@ -912,38 +942,53 @@ export default function App({ onLogout }: AppProps) {
       return execute().then(() => true);
     }
 
+    if (workspaceSwitchActionRef.current !== null) {
+      return Promise.resolve(false);
+    }
+
+    if (pendingWorkspaceSwitchRef.current) {
+      pendingWorkspaceSwitchRef.current.resolve(false);
+      pendingWorkspaceSwitchRef.current = null;
+    }
+
     setWorkspaceSwitchAction(null);
     setWorkspaceSwitchError(null);
 
     return new Promise<boolean>((resolve, reject) => {
-      setPendingWorkspaceSwitch({
+      const nextSwitch: PendingWorkspaceSwitch = {
         targetLabel,
         removingAgentId: options.removingAgentId,
         execute,
         resolve,
         reject,
-      });
+      };
+      pendingWorkspaceSwitchRef.current = nextSwitch;
+      setPendingWorkspaceSwitch(nextSwitch);
     });
   }, [currentSession, hasDirtyFiles]);
 
   const handleCancelWorkspaceSwitch = useCallback(() => {
-    if (workspaceSwitchAction || !pendingWorkspaceSwitch) return;
+    if (workspaceSwitchActionRef.current || !pendingWorkspaceSwitchRef.current) return;
 
-    pendingWorkspaceSwitch.resolve(false);
+    const pendingSwitch = pendingWorkspaceSwitchRef.current;
+    pendingWorkspaceSwitchRef.current = null;
+    pendingSwitch.resolve(false);
     setPendingWorkspaceSwitch(null);
     setWorkspaceSwitchAction(null);
     setWorkspaceSwitchError(null);
-  }, [pendingWorkspaceSwitch, workspaceSwitchAction]);
+  }, []);
 
   const handleSaveAndSwitch = useCallback(async () => {
-    if (!pendingWorkspaceSwitch || workspaceSwitchAction) return;
+    if (!pendingWorkspaceSwitchRef.current || workspaceSwitchActionRef.current) return;
 
-    const pendingSwitch = pendingWorkspaceSwitch;
+    const pendingSwitch = pendingWorkspaceSwitchRef.current;
+    workspaceSwitchActionRef.current = 'save';
     setWorkspaceSwitchAction('save');
     setWorkspaceSwitchError(null);
 
     const result = await saveAllDirtyFiles();
     if (!result.ok) {
+      workspaceSwitchActionRef.current = null;
       setWorkspaceSwitchAction(null);
       setWorkspaceSwitchError(buildWorkspaceSwitchErrorMessage(result));
       return;
@@ -951,22 +996,30 @@ export default function App({ onLogout }: AppProps) {
 
     try {
       await pendingSwitch.execute();
+      if (pendingWorkspaceSwitchRef.current === pendingSwitch) {
+        pendingWorkspaceSwitchRef.current = null;
+      }
       pendingSwitch.resolve(true);
       setPendingWorkspaceSwitch(null);
       setWorkspaceSwitchError(null);
     } catch (error) {
+      if (pendingWorkspaceSwitchRef.current === pendingSwitch) {
+        pendingWorkspaceSwitchRef.current = null;
+      }
       pendingSwitch.reject(error);
       setPendingWorkspaceSwitch(null);
       setWorkspaceSwitchError(null);
     } finally {
+      workspaceSwitchActionRef.current = null;
       setWorkspaceSwitchAction(null);
     }
-  }, [pendingWorkspaceSwitch, saveAllDirtyFiles, workspaceSwitchAction]);
+  }, [saveAllDirtyFiles]);
 
   const handleDiscardAndSwitch = useCallback(async () => {
-    if (!pendingWorkspaceSwitch || workspaceSwitchAction) return;
+    if (!pendingWorkspaceSwitchRef.current || workspaceSwitchActionRef.current) return;
 
-    const pendingSwitch = pendingWorkspaceSwitch;
+    const pendingSwitch = pendingWorkspaceSwitchRef.current;
+    workspaceSwitchActionRef.current = 'discard';
     setWorkspaceSwitchAction('discard');
     setWorkspaceSwitchError(null);
     // A removal can be refused; its agent's edits are dropped only once the gateway has accepted it.
@@ -975,17 +1028,24 @@ export default function App({ onLogout }: AppProps) {
     try {
       await pendingSwitch.execute();
       if (pendingSwitch.removingAgentId) discardDirtyFilesFor(pendingSwitch.removingAgentId);
+      if (pendingWorkspaceSwitchRef.current === pendingSwitch) {
+        pendingWorkspaceSwitchRef.current = null;
+      }
       pendingSwitch.resolve(true);
       setPendingWorkspaceSwitch(null);
       setWorkspaceSwitchError(null);
     } catch (error) {
+      if (pendingWorkspaceSwitchRef.current === pendingSwitch) {
+        pendingWorkspaceSwitchRef.current = null;
+      }
       pendingSwitch.reject(error);
       setPendingWorkspaceSwitch(null);
       setWorkspaceSwitchError(null);
     } finally {
+      workspaceSwitchActionRef.current = null;
       setWorkspaceSwitchAction(null);
     }
-  }, [discardAllDirtyFiles, discardDirtyFilesFor, pendingWorkspaceSwitch, workspaceSwitchAction]);
+  }, [discardAllDirtyFiles, discardDirtyFilesFor]);
 
   // Resolves true once the session is switched, false when the operator cancels the unsaved-workspace dialog.
   const switchSession = useCallback((key: string) => (
@@ -1162,10 +1222,10 @@ export default function App({ onLogout }: AppProps) {
 
   // Global keyboard shortcuts
   useKeyboardShortcuts([
-    { key: 'k', meta: true, handler: handleOpenPalette },
-    { key: 'b', meta: true, handler: handleToggleFileBrowser },  // Cmd+B → toggle file browser
-    // Cmd+F → chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
-    ...(viewMode === 'chat' ? [{ key: 'f', meta: true, handler: toggleSearch, skipInEditor: true }] : []),
+    { key: 'k', meta: true, when: () => !isModalDialogOpen(), handler: handleOpenPalette },
+    { key: 'b', meta: true, when: () => !isModalDialogOpen(), handler: handleToggleFileBrowser },
+    // Cmd+F opens chat search (yields to CodeMirror search in editor). Attention and Tasks hide the chat, so there the browser's own find keeps the key.
+    ...(viewMode === 'chat' ? [{ key: 'f', meta: true, when: () => !isModalDialogOpen(), handler: toggleSearch, skipInEditor: true }] : []),
     { key: 'c', ctrl: true, handler: handleCtrlC, preventDefault: false },  // Ctrl+C → abort (when generating), allow copy to still work
     // While a voice call is open, a call is ringing or the missed-calls panel
     // is open, Escape belongs to that surface. Escape otherwise waits for the
@@ -1302,7 +1362,7 @@ export default function App({ onLogout }: AppProps) {
       onOpenBeadId={openBeadId}
       pathLinkPrefixes={chatPathLinkPrefixes}
       pathLinkAliases={chatPathLinkAliases}
-      visible={viewMode !== 'kanban'}
+      visible={viewMode === 'chat'}
       chatPanel={
         <PanelErrorBoundary name="Chat">
           <LiveChatPanel
@@ -1471,7 +1531,36 @@ export default function App({ onLogout }: AppProps) {
 
   // Attention and Tasks take the whole main area: no file column, chat or side panels
   const fullAreaView = viewMode !== 'chat';
+  const showTopBar = !isCompactLayout || !isMobileTopBarHidden || fullAreaView;
   const showCompactFileBrowser = isCompactLayout && !fullAreaView && !fileBrowserCollapsed;
+
+  useLayoutEffect(() => {
+    if (!showTopBar) {
+      setTopBarHeight(null);
+      return;
+    }
+    const el = topBarContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const nextHeight = el.getBoundingClientRect().height;
+      setTopBarHeight(nextHeight > 0 ? Math.ceil(nextHeight) : null);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [showTopBar]);
+
+  const bannerTopClass = showTopBar
+    ? 'top-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,2.933rem)+0.25rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,5.933rem)+0.25rem)]'
+    : 'top-[calc(env(safe-area-inset-top,0px)+0.5rem)]';
+  const mobileDrawerTopClass = showTopBar
+    ? 'pt-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,2.933rem))] max-[639px]:pt-[calc(env(safe-area-inset-top,0px)+var(--topbar-height,5.933rem))]'
+    : 'pt-safe';
+  const shellStyle = topBarHeight !== null
+    ? ({ '--topbar-height': `${topBarHeight}px` } as CSSProperties)
+    : undefined;
   const handleOpenCompactFileBrowserFromSwipe = useCallback(() => {
     setFileBrowserCollapsed(false);
   }, [setFileBrowserCollapsed]);
@@ -1491,6 +1580,7 @@ export default function App({ onLogout }: AppProps) {
   return (
     <div
       className="nerve-shell relative h-dvh flex flex-col overflow-hidden bg-background"
+      style={shellStyle}
       data-booted={booted}
       data-testid="app-shell"
       onPointerDownCapture={compactFileBrowserSwipe.bind.onPointerDown}
@@ -1499,11 +1589,11 @@ export default function App({ onLogout }: AppProps) {
       onPointerCancelCapture={compactFileBrowserSwipe.bind.onPointerCancel}
     >
       {/* Skip to main content link for keyboard navigation */}
-      <a 
-        href="#main-chat" 
+      <a
+        href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[100] focus:rounded-[3px] focus:border focus:border-border focus:bg-popover focus:px-3 focus:py-1.5 focus:text-[0.867rem] focus:font-semibold focus:text-foreground"
       >
-        Skip to chat
+        Skip to main content
       </a>
       {/* Service worker update: prompt, never an automatic reload (docs/PWA.md). */}
       <UpdateNotice />
@@ -1537,7 +1627,7 @@ export default function App({ onLogout }: AppProps) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow"
+          className={`fixed left-1/2 ${bannerTopClass} z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow`}
         >
           <Pane state="error" />
           <span className="min-w-0 text-left leading-5">
@@ -1547,7 +1637,7 @@ export default function App({ onLogout }: AppProps) {
       )}
 
       {isOnline && connectionState === 'reconnecting' && !gatewayRestarting && !gatewayRestartNotice && (
-        <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
+        <div className={`fixed left-1/2 ${bannerTopClass} z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow`}>
           <Pane state="error" />
           <span className="min-w-0 text-left leading-5">
             Signal lost. Reconnecting{reconnectAttempt > 1 ? `, attempt ${reconnectAttempt}` : ''}.
@@ -1556,7 +1646,7 @@ export default function App({ onLogout }: AppProps) {
       )}
 
       {isOnline && gatewayRestarting && (
-        <div className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow">
+        <div className={`fixed left-1/2 ${bannerTopClass} z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow`}>
           <Pane state="live" />
           <span className="min-w-0 text-left leading-5">Gateway restarting…</span>
         </div>
@@ -1566,7 +1656,7 @@ export default function App({ onLogout }: AppProps) {
         <button
           type="button"
           onClick={dismissNotice}
-          className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)] z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow transition-colors duration-[120ms] hover:bg-raised"
+          className={`fixed left-1/2 ${bannerTopClass} z-50 flex max-w-[calc(100vw-1.067rem)] -translate-x-1/2 cursor-pointer items-center gap-2 rounded-[3px] border border-border bg-popover px-3 py-1.5 text-[0.867rem] text-foreground nerve-menu-shadow transition-colors duration-[120ms] hover:bg-raised`}
         >
           <Pane state={gatewayRestartNotice.ok ? 'off' : 'error'} />
           <span className="min-w-0 text-left leading-5">{gatewayRestartNotice.message}</span>
@@ -1574,35 +1664,37 @@ export default function App({ onLogout }: AppProps) {
       )}
       
       {/* The compact bar can be hidden from chat only; the full-area views always keep it, as it holds the view chips */}
-      {(!isCompactLayout || !isMobileTopBarHidden || fullAreaView) && (
-        <TopBar
-          onSettings={openSettings}
-          tokenData={tokenData}
-          tokenRange={tokenRange}
-          onTokenRangeChange={setTokenRange}
-          mobilePanelButtonsVisible={isCompactLayout}
-          sessionsPanel={compactSessionsPanel}
-          workspacePanel={compactWorkspacePanel}
-          viewMode={viewMode}
-          onViewModeChange={chooseViewMode}
-          showKanbanView={kanbanVisible}
-          performanceMode={performanceMode}
-          activity={shellActivity}
-          fleet={shellFleet}
-          extraActions={
-            <MissedCallsButton
-              missed={incomingCalls.missed}
-              unseenMissed={incomingCalls.unseenMissed}
-              describeAgent={describeMissedCaller}
-              onOpen={() => { void incomingCalls.markMissedSeen(); }}
-              onCallBack={handleCallBack}
-              onDismiss={(id) => { void incomingCalls.dismissMissed(id); }}
-              onOpenChange={setMissedPanelOpen}
-            />
-          }
-          openPanelRequest={topBarPanelRequest}
-          onPanelOpen={handleTopBarPanelOpen}
-        />
+      {showTopBar && (
+        <div ref={topBarContainerRef} className="shrink-0">
+          <TopBar
+            onSettings={openSettings}
+            tokenData={tokenData}
+            tokenRange={tokenRange}
+            onTokenRangeChange={setTokenRange}
+            mobilePanelButtonsVisible={isCompactLayout}
+            sessionsPanel={compactSessionsPanel}
+            workspacePanel={compactWorkspacePanel}
+            viewMode={viewMode}
+            onViewModeChange={chooseViewMode}
+            showKanbanView={kanbanVisible}
+            performanceMode={performanceMode}
+            activity={shellActivity}
+            fleet={shellFleet}
+            extraActions={
+              <MissedCallsButton
+                missed={incomingCalls.missed}
+                unseenMissed={incomingCalls.unseenMissed}
+                describeAgent={describeMissedCaller}
+                onOpen={() => { void incomingCalls.markMissedSeen(); }}
+                onCallBack={handleCallBack}
+                onDismiss={(id) => { void incomingCalls.dismissMissed(id); }}
+                onOpenChange={setMissedPanelOpen}
+              />
+            }
+            openPanelRequest={topBarPanelRequest}
+            onPanelOpen={handleTopBarPanelOpen}
+          />
+        </div>
       )}
 
       {settingsOpen && (
@@ -1645,7 +1737,7 @@ export default function App({ onLogout }: AppProps) {
         </PanelErrorBoundary>
       )}
       
-      <div className="nerve-shell-main flex-1 flex overflow-hidden min-h-0">
+      <main id="main-content" tabIndex={-1} className="nerve-shell-main flex-1 flex overflow-hidden min-h-0 outline-none">
         {/* File tree: desktop inline, mobile drawer */}
         {!isCompactLayout && chatMounted && (
           <div className={`nerve-col-left ${fullAreaView ? 'hidden' : fileBrowserCollapsed ? 'contents' : 'h-full min-h-0 bg-background'}`}>
@@ -1680,7 +1772,7 @@ export default function App({ onLogout }: AppProps) {
               onClick={() => setFileBrowserCollapsed(true)}
               aria-label="Close file explorer"
             />
-            <div className={`nerve-mobile-drawer pointer-events-none fixed inset-0 z-40 hidden pb-[calc(var(--row-unit)+env(safe-area-inset-bottom,0px))] max-[900px]:flex ${isMobileTopBarHidden ? 'pt-safe' : 'pt-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:pt-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:pt-[calc(env(safe-area-inset-top,0px)+81px)]'}`}>
+            <div className={`nerve-mobile-drawer pointer-events-none fixed inset-0 z-40 hidden pb-[calc(var(--row-unit)+env(safe-area-inset-bottom,0px))] max-[900px]:flex ${mobileDrawerTopClass}`}>
               <div className="pointer-events-auto h-full w-[min(86vw,320px)] max-w-full border-r border-border bg-card pl-safe nerve-menu-shadow animate-in slide-in-from-left-4 duration-200">
                 <PanelErrorBoundary name="File Explorer">
                   <Suspense fallback={null}>
@@ -1734,14 +1826,16 @@ export default function App({ onLogout }: AppProps) {
         )}
         {viewMode === 'kanban' && (
           <div className="nerve-col-center boot-panel flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-background">
-            <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-background text-[0.8rem] text-muted-foreground">Loading…</div>}>
-              <KanbanPanel
-                initialTaskId={pendingTaskId}
-                onInitialTaskConsumed={() => setPendingTaskId(null)}
-                initialProposalId={pendingProposalId}
-                onInitialProposalConsumed={() => setPendingProposalId(null)}
-              />
-            </Suspense>
+            <PanelErrorBoundary name="Tasks">
+              <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-background text-[0.8rem] text-muted-foreground">Loading…</div>}>
+                <KanbanPanel
+                  initialTaskId={pendingTaskId}
+                  onInitialTaskConsumed={() => setPendingTaskId(null)}
+                  initialProposalId={pendingProposalId}
+                  onInitialProposalConsumed={() => setPendingProposalId(null)}
+                />
+              </Suspense>
+            </PanelErrorBoundary>
           </div>
         )}
         {chatMounted && (isCompactLayout ? (
@@ -1764,7 +1858,7 @@ export default function App({ onLogout }: AppProps) {
             />
           </div>
         ))}
-      </div>
+      </main>
 
       {/* Status Bar */}
       <div className="nerve-statusbar-slot boot-panel" style={{ transitionDelay: '200ms' }}>

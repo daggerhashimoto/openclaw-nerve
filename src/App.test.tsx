@@ -262,11 +262,17 @@ vi.mock('@/hooks/useKeyboardShortcuts', () => ({
 }));
 
 const paletteSessionSelect = vi.hoisted(() => ({ current: null as ((key: string) => void) | null }));
+const capturedCommandActions = vi.hoisted(() => ({
+  current: null as Record<string, ((...args: unknown[]) => void) | unknown> | null,
+}));
 /** Every onSelect the Sessions list was handed, in order: its memoized rows keep the first one they saw. */
 const sessionListSelects = vi.hoisted(() => ({ seen: [] as Array<(key: string) => void> }));
 
 vi.mock('@/features/command-palette/commands', () => ({
-  createCommands: () => [],
+  createCommands: (actions: Record<string, unknown>) => {
+    capturedCommandActions.current = actions;
+    return [];
+  },
   createAgentSwitchCommands: () => [{ id: 'previous-agent' }, { id: 'next-agent' }],
   createSessionCommands: (_sessions: unknown, _current: unknown, _agent: unknown, onSelect: (key: string) => void) => {
     paletteSessionSelect.current = onSelect;
@@ -291,7 +297,7 @@ const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileC
   </>
 );
 
-const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOverwriteFile, chatPanel, openBeads, onOpenBeadId }: {
+const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOverwriteFile, chatPanel, openBeads, onOpenBeadId, visible }: {
   workspaceAgentId: string;
   onSaveFile: (path: string) => void;
   onCloseTab: (id: string) => void;
@@ -299,8 +305,9 @@ const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOve
   chatPanel?: ReactNode;
   openBeads?: Array<{ id: string; beadId: string }>;
   onOpenBeadId?: (target: { beadId: string }) => void;
+  visible?: boolean;
 }) => (
-  <div>
+  <div data-testid="tabbed-content-area" data-visible={String(visible ?? true)}>
     {chatPanel}
     <div data-testid="workspace-agent">{workspaceAgentId}</div>
     <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
@@ -459,7 +466,11 @@ vi.mock('@/components/ResizablePanels', () => ({
 }));
 
 vi.mock('@/components/PanelErrorBoundary', () => ({
-  PanelErrorBoundary: ({ children }: { children: ReactNode }) => <>{children}</>,
+  PanelErrorBoundary: ({ children, name }: { children: ReactNode; name: string }) => (
+    <div data-panel-error-boundary={name} style={{ display: 'contents' }}>
+      {children}
+    </div>
+  ),
 }));
 
 vi.mock('@/features/sessions/SpawnAgentDialog', () => ({
@@ -2320,15 +2331,141 @@ describe('App connectivity banners', () => {
     });
   });
 
-  it('places the offline notice below the compact two-row top bar', () => {
+  it('places the offline notice below the top bar and collapses offset when mobile top bar is hidden', async () => {
     onlineStatus.value = false;
     render(<App />);
 
     const banner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
     expect(banner).not.toBeNull();
-    expect(banner?.className).toContain('top-[calc(env(safe-area-inset-top,0px)+2.933rem)]');
-    expect(banner?.className).toContain('max-[639px]:top-[calc(env(safe-area-inset-top,0px)+89px)]');
-    expect(banner?.className).toContain('max-[371px]:top-[calc(env(safe-area-inset-top,0px)+81px)]');
+    expect(banner?.className).toContain('var(--topbar-height,2.933rem)');
+    expect(banner?.className).toContain('var(--topbar-height,5.933rem)');
+
+    const hideBtn = await screen.findByRole('button', { name: 'Hide header controls' });
+    fireEvent.click(hideBtn);
+
+    const hiddenBanner = screen.getByText(/Offline\. The gateway is unreachable/).closest('[role="status"]');
+    expect(hiddenBanner?.className).toContain('top-[calc(env(safe-area-inset-top,0px)+0.5rem)]');
+  });
+});
+
+describe('App shell UX & polish regressions', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    seedChatLanding();
+    settingsContext.kanbanVisible = true;
+    settingsContext.performanceMode = false;
+    dirtyStateByAgent.alpha = false;
+    dirtyStateByAgent.bravo = false;
+    setActiveFileTab.mockClear();
+    mockViewport(false);
+  });
+
+  afterEach(() => {
+    settingsContext.performanceMode = false;
+    dirtyStateByAgent.alpha = false;
+    dirtyStateByAgent.bravo = false;
+  });
+
+  it('wraps KanbanPanel in PanelErrorBoundary named Tasks', async () => {
+    localStorage.setItem('nerve:viewMode', 'kanban');
+    render(<App />);
+
+    const kanban = await screen.findByTestId('kanban-panel');
+    expect(kanban.closest('[data-panel-error-boundary="Tasks"]')).not.toBeNull();
+  });
+
+  it('pauses TabbedContentArea/MediaViewer visibility when switching from Chat to Desk', async () => {
+    render(<App />);
+
+    const tabbed = await screen.findByTestId('tabbed-content-area');
+    expect(tabbed).toHaveAttribute('data-visible', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+    expect(tabbed).toHaveAttribute('data-visible', 'false');
+  });
+
+  it('points the skip link to #main-content on the active main landmark', () => {
+    render(<App />);
+
+    const skipLink = screen.getByRole('link', { name: 'Skip to main content' });
+    expect(skipLink).toHaveAttribute('href', '#main-content');
+    expect(document.getElementById('main-content')?.tagName).toBe('MAIN');
+  });
+
+  it('guards global Cmd+K, Cmd+B, and Cmd+F shortcuts when a modal dialog or alertdialog is open', () => {
+    const shortcutMock = vi.mocked(useKeyboardShortcuts);
+    shortcutMock.mockClear();
+    render(<App />);
+
+    const shortcuts = shortcutMock.mock.calls.at(-1)?.[0] as ShortcutConfig[];
+    const cmdK = shortcuts.find((s) => s.key === 'k' && s.meta);
+    const cmdB = shortcuts.find((s) => s.key === 'b' && s.meta);
+    const cmdF = shortcuts.find((s) => s.key === 'f' && s.meta);
+
+    const dummyEvent = new KeyboardEvent('keydown', { key: 'k', metaKey: true });
+    expect(cmdK?.when?.(dummyEvent)).toBe(true);
+    expect(cmdB?.when?.(dummyEvent)).toBe(true);
+    expect(cmdF?.when?.(dummyEvent)).toBe(true);
+
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'alertdialog');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.appendChild(modal);
+    try {
+      expect(cmdK?.when?.(dummyEvent)).toBe(false);
+      expect(cmdB?.when?.(dummyEvent)).toBe(false);
+      expect(cmdF?.when?.(dummyEvent)).toBe(false);
+    } finally {
+      modal.remove();
+    }
+  });
+
+  it('skips document.startViewTransition when performanceMode is enabled', () => {
+    settingsContext.performanceMode = true;
+    const startViewTransition = vi.fn((cb: () => void) => { cb(); });
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: startViewTransition,
+    });
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Attention chip' }));
+      expect(startViewTransition).not.toHaveBeenCalled();
+    } finally {
+      delete (document as unknown as Record<string, unknown>).startViewTransition;
+    }
+  });
+
+  it('routes Search messages to Chat view/tab and Connection settings to the advanced Settings tab', async () => {
+    localStorage.setItem('nerve:viewMode', 'attention');
+    render(<App />);
+
+    act(() => {
+      (capturedCommandActions.current?.onSearch as (() => void))?.();
+    });
+    expect(setActiveFileTab).toHaveBeenCalledWith('chat');
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+
+    act(() => {
+      (capturedCommandActions.current?.onSettings as (() => void))?.();
+    });
+    const focusReadout = await screen.findByTestId('settings-focus');
+    expect(focusReadout).toHaveTextContent(/^advanced:/);
+  });
+
+  it('settles an earlier pending workspace switch promise when a second switch arrives concurrently', async () => {
+    dirtyStateByAgent.alpha = true;
+    render(<App />);
+
+    act(() => {
+      paletteSessionSelect.current?.('agent:bravo:main');
+    });
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    act(() => {
+      paletteSessionSelect.current?.('agent:bravo:main');
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });
 

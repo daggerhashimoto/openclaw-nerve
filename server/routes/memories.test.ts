@@ -656,6 +656,53 @@ describe('memories routes', () => {
         scopedSpy.mockRestore();
       }
     });
+
+    it('falls back to gateway MEMORY.md when local file is empty and workspace is remote', async () => {
+      await fs.writeFile(memoryPath, '');
+      vi.resetModules();
+      vi.doMock('../lib/config.js', () => ({
+        config: {
+          auth: false, port: 3000, host: '127.0.0.1', sslPort: 3443,
+          home: homeDir,
+          memoryPath,
+          memoryDir,
+        },
+        SESSION_COOKIE_NAME: 'nerve_session_3000',
+      }));
+      vi.doMock('../middleware/rate-limit.js', () => ({
+        rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
+      }));
+      vi.doMock('../lib/gateway-client.js', () => ({
+        invokeGatewayTool: vi.fn(async () => ({})),
+      }));
+      vi.doMock('./events.js', () => ({
+        broadcast: broadcastMock,
+      }));
+      vi.doMock('../lib/workspace-detect.js', () => ({
+        isWorkspaceLocal: vi.fn(async () => false),
+      }));
+      vi.doMock('../lib/gateway-rpc.js', () => ({
+        gatewayFilesGet: vi.fn(async () => ({ content: '## Remote\n- From gateway\n' })),
+        gatewayFilesSet: vi.fn(async () => {}),
+      }));
+
+      try {
+        const mod = await import('./memories.js');
+        const app = new Hono();
+        app.route('/', mod.default);
+
+        const res = await app.request('/api/memories');
+        expect(res.status).toBe(200);
+        const data = await res.json();
+        expect(data).toEqual([
+          { type: 'section', text: 'Remote' },
+          { type: 'item', text: 'From gateway' },
+        ]);
+      } finally {
+        vi.doUnmock('../lib/workspace-detect.js');
+        vi.doUnmock('../lib/gateway-rpc.js');
+      }
+    });
   });
 
   describe('file watcher broadcasts', () => {

@@ -11,7 +11,24 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import type { Memory, MemoryCategory, MemoryApiResponse } from '@/types';
 
-const MEMORIES_SYNC_EVENT = 'nerve:memories-sync';
+export const MEMORIES_SYNC_EVENT = 'nerve:memories-sync';
+
+// Shared monotonic revision per agent across useMemories and useDashboardData so overlapping
+// polls, refreshes, and reconciliations never allow an older snapshot to overwrite a newer one.
+const latestMemoryRevByAgent = new Map<string, number>();
+let nextMemoryRev = 0;
+
+/** Claim the latest monotonic read/write revision for an agent's memory list. */
+export function claimMemoryRevision(agentId: string): number {
+  const rev = ++nextMemoryRev;
+  latestMemoryRevByAgent.set(agentId, rev);
+  return rev;
+}
+
+/** Return true only if `rev` is still the latest revision for `agentId`. */
+export function isLatestMemoryRevision(agentId: string, rev: number): boolean {
+  return latestMemoryRevByAgent.get(agentId) === rev;
+}
 
 /** Generate a unique temporary ID for optimistic updates */
 function generateTempId(): string {
@@ -27,9 +44,9 @@ function isHeaderRow(m: Memory): boolean {
   return m.type === 'section' || m.type === 'daily';
 }
 
-function emitMemoriesSync(agentId: string, memories?: Memory[]): void {
+function emitMemoriesSync(agentId: string, rev: number, memories: Memory[]): void {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent(MEMORIES_SYNC_EVENT, { detail: { agentId, memories } }));
+  window.dispatchEvent(new CustomEvent(MEMORIES_SYNC_EVENT, { detail: { agentId, rev, memories } }));
 }
 
 /**
@@ -72,10 +89,10 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
   const inFlightDeletesRef = useRef<Map<string, Promise<boolean>>>(new Map());
   // Each row can be owned by multiple overlapping deletes (e.g. an item delete plus its parent section delete).
   const deleteOwnerRef = useRef<WeakMap<Memory, Set<string>>>(new WeakMap());
+  const confirmedDeletesRef = useRef<Set<string>>(new Set());
   const failedOwnerRef = useRef<WeakMap<Memory, string>>(new WeakMap());
   const agentIdRef = useRef(agentId);
   const generationRef = useRef(0);
-  const mutationSeqRef = useRef(0);
   const lastReconciledRef = useRef<Memory[] | null>(null);
 
   // AbortControllers for in-flight refresh and reconciliation requests
@@ -87,8 +104,8 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     agentIdRef.current === requestAgentId && generationRef.current === requestGeneration
   ), []);
 
-  const cancelReconciliation = useCallback(() => {
-    mutationSeqRef.current += 1;
+  const cancelReconciliation = useCallback((requestAgentId: string) => {
+    claimMemoryRevision(requestAgentId);
     reconcileAbortRef.current?.abort();
     reconcileAbortRef.current = null;
   }, []);
@@ -130,9 +147,16 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       if (m.deleting) {
         const owners = deleteOwnerRef.current.get(m);
         if (owners && owners.size > 0) {
-          const queue = deletingByKey.get(prevKeys[i]);
-          if (queue) queue.push(owners);
-          else deletingByKey.set(prevKeys[i], [owners]);
+          // Do not carry confirmed-delete ownership into an authoritative post-delete snapshot
+          // (otherwise a surviving duplicate header/item could inherit the deleted row's timer).
+          const unconfirmedOwners = new Set(
+            [...owners].filter(opId => !confirmedDeletesRef.current.has(opId)),
+          );
+          if (unconfirmedOwners.size > 0) {
+            const queue = deletingByKey.get(prevKeys[i]);
+            if (queue) queue.push(unconfirmedOwners);
+            else deletingByKey.set(prevKeys[i], [unconfirmedOwners]);
+          }
         }
       } else if (m.failed && !m.pending) {
         const opId = failedOwnerRef.current.get(m);
@@ -185,10 +209,10 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
 
     agentIdRef.current = agentId;
     generationRef.current += 1;
-    mutationSeqRef.current += 1;
     lastReconciledRef.current = null;
     pendingOpsRef.current.clear();
     inFlightDeletesRef.current.clear();
+    confirmedDeletesRef.current.clear();
     deleteOwnerRef.current = new WeakMap();
     failedOwnerRef.current = new WeakMap();
     clearPendingAsync();
@@ -221,7 +245,9 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
   const refresh = useCallback(async () => {
     const requestAgentId = agentIdRef.current;
     const requestGeneration = generationRef.current;
-    cancelReconciliation();
+    const rev = claimMemoryRevision(requestAgentId);
+    reconcileAbortRef.current?.abort();
+    reconcileAbortRef.current = null;
 
     // Cancel any in-flight refresh to prevent stale data overwriting fresh data
     refreshAbortRef.current?.abort();
@@ -239,15 +265,19 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       if (!Array.isArray(data)) {
         throw new Error('Invalid memories response');
       }
-      if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
+      if (!isCurrentRequest(requestAgentId, requestGeneration) || !isLatestMemoryRevision(requestAgentId, rev)) {
+        return;
+      }
 
       const rows = data as Memory[];
       lastReconciledRef.current = rows;
       setMemories(prev => {
-        if (!isCurrentRequest(requestAgentId, requestGeneration)) return prev;
+        if (!isCurrentRequest(requestAgentId, requestGeneration) || !isLatestMemoryRevision(requestAgentId, rev)) {
+          return prev;
+        }
         return mergeServerMemories(prev, rows);
       });
-      emitMemoriesSync(requestAgentId, rows);
+      emitMemoriesSync(requestAgentId, rev, rows);
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
       if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
@@ -257,19 +287,18 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         setIsLoading(false);
       }
     }
-  }, [cancelReconciliation, isCurrentRequest, mergeServerMemories]);
+  }, [isCurrentRequest, mergeServerMemories]);
 
   /**
    * Non-blocking server reconciliation for ambiguous failures (transport/parse errors or 404).
-   * Cancellable by any newer mutation or refresh, and notifies parent polls so stale snapshots
-   * started before reconciliation cannot overwrite its result.
+   * Shares a monotonic read revision with dashboard refreshes so neither an older poll nor an
+   * older reconciliation can overwrite a newer snapshot.
    */
   const reconcileWithServer = useCallback((requestAgentId: string, requestGeneration: number) => {
-    const expectedSeq = ++mutationSeqRef.current;
+    const rev = claimMemoryRevision(requestAgentId);
     reconcileAbortRef.current?.abort();
     const controller = new AbortController();
     reconcileAbortRef.current = controller;
-    emitMemoriesSync(requestAgentId);
 
     void (async () => {
       try {
@@ -280,7 +309,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         if (
           controller.signal.aborted ||
           !isCurrentRequest(requestAgentId, requestGeneration) ||
-          mutationSeqRef.current !== expectedSeq
+          !isLatestMemoryRevision(requestAgentId, rev)
         ) {
           return;
         }
@@ -290,13 +319,15 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
           if (
             controller.signal.aborted ||
             !isCurrentRequest(requestAgentId, requestGeneration) ||
-            mutationSeqRef.current !== expectedSeq
+            !isLatestMemoryRevision(requestAgentId, rev)
           ) {
             return prev;
           }
           return mergeServerMemories(prev, rows);
         });
-        emitMemoriesSync(requestAgentId, rows);
+        if (!controller.signal.aborted && isLatestMemoryRevision(requestAgentId, rev)) {
+          emitMemoriesSync(requestAgentId, rev, rows);
+        }
       } catch {
         // Ignore reconciliation failures (abort or offline); local rollback state stays visible.
       } finally {
@@ -310,7 +341,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
   const addMemory = useCallback(async (text: string, section?: string, category: MemoryCategory = 'other'): Promise<boolean> => {
     const requestAgentId = agentIdRef.current;
     const requestGeneration = generationRef.current;
-    cancelReconciliation();
+    cancelReconciliation(requestAgentId);
     setError(null);
 
     // Generate temp ID for tracking
@@ -379,7 +410,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         return false;
       }
 
-      cancelReconciliation();
+      cancelReconciliation(requestAgentId);
       setMemories(prev => prev.map(m =>
         m.tempId === tempId ? { ...m, pending: false, tempId: undefined } : m
       ));
@@ -416,7 +447,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       return existingDelete;
     }
 
-    cancelReconciliation();
+    cancelReconciliation(requestAgentId);
     const deleteOpId = generateTempId();
 
     const runDelete = async (): Promise<boolean> => {
@@ -500,10 +531,11 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
           return false;
         }
 
-        cancelReconciliation();
-        emitMemoriesSync(requestAgentId);
+        cancelReconciliation(requestAgentId);
+        confirmedDeletesRef.current.add(deleteOpId);
         // Remove only the rows owned by this confirmed delete after a brief fade-out delay.
         scheduleTimeout(() => {
+          confirmedDeletesRef.current.delete(deleteOpId);
           if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
           setMemories(prev => prev.filter(m => !deleteOwnerRef.current.get(m)?.has(deleteOpId)));
         }, 300);

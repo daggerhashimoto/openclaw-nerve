@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Memory } from '@/types';
-import { useMemories } from './useMemories';
+import { claimMemoryRevision, MEMORIES_SYNC_EVENT, useMemories } from './useMemories';
 
 function createJsonResponse(data: unknown, init?: { ok?: boolean; status?: number }): Response {
   return {
@@ -788,5 +788,110 @@ describe('useMemories', () => {
 
     // Unrelated memory rows are preserved when reconciliation fails with HTTP 500
     expect(result.current.memories.map((m) => m.text)).toEqual(['unrelated memory', 'target memory']);
+  });
+
+  it('does not transfer confirmed-delete ownership to a surviving duplicate header on post-delete refresh', async () => {
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return createJsonResponse({ ok: true });
+      }
+      if (url.pathname === '/api/memories') {
+        // Post-delete refresh returns only the surviving second section A and its child y
+        return createJsonResponse([
+          { type: 'section', text: 'A' },
+          { type: 'item', text: 'y' },
+        ]);
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'x' },
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'y' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    // Delete first section A and immediately refresh before the 300ms removal timer fires
+    await act(async () => {
+      expect(await result.current.deleteMemory('A', 'section')).toBe(true);
+      await result.current.refresh();
+    });
+
+    expect(result.current.memories).toEqual([
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'y' },
+    ]);
+
+    // When the 300ms timer fires, the surviving second section A must remain intact
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(result.current.memories).toEqual([
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'y' },
+    ]);
+  });
+
+  it('drops an older reconciliation response when a newer dashboard refresh supersedes it', async () => {
+    const deleteRequest = createDeferred<Response>();
+    const reconcileRequest = createDeferred<Response>();
+    const syncSpy = vi.fn();
+    window.addEventListener(MEMORIES_SYNC_EVENT, syncSpy);
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return deleteRequest.promise;
+      }
+      if (url.pathname === '/api/memories') {
+        return reconcileRequest.promise;
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    try {
+      const initialMemories: Memory[] = [
+        { type: 'item', text: 'keep' },
+        { type: 'item', text: 'gone' },
+      ];
+      const { result, rerender } = renderHook(
+        ({ rows }) => useMemories(rows, 'main'),
+        { initialProps: { rows: initialMemories } },
+      );
+
+      let deletePromise!: Promise<boolean>;
+      act(() => {
+        deletePromise = result.current.deleteMemory('gone', 'item');
+      });
+
+      // 404 kicks off reconciliation GET (which hangs)
+      await act(async () => {
+        deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 }));
+        expect(await deletePromise).toBe(false);
+      });
+
+      // A newer dashboard refresh starts (claiming a newer shared revision) and applies [keep, new]
+      act(() => {
+        claimMemoryRevision('main');
+      });
+      await act(async () => {
+        rerender({ rows: [{ type: 'item', text: 'keep' }, { type: 'item', text: 'new' }] });
+      });
+      expect(result.current.memories.map((m) => m.text)).toEqual(['keep', 'new']);
+
+      // Now the older reconciliation GET finishes with [keep]: it must NOT overwrite [keep, new]
+      await act(async () => {
+        reconcileRequest.resolve(createJsonResponse([{ type: 'item', text: 'keep' }]));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(result.current.memories.map((m) => m.text)).toEqual(['keep', 'new']);
+      expect(syncSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(MEMORIES_SYNC_EVENT, syncSpy);
+    }
   });
 });

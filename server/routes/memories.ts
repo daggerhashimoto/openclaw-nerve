@@ -330,7 +330,10 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
       console.warn(`[memories] Failed to read ${workspace.memoryPath}:`, (err as Error).message);
       return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
     }
-    // Local file missing: try gateway fallback for remote workspaces
+  }
+
+  if (!content) {
+    // Local file missing or empty: try gateway fallback for remote workspaces
     const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
     if (!isLocal) {
       try {

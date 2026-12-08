@@ -393,4 +393,134 @@ describe('useMemories', () => {
       'section:A', 'item:shared', 'item:new-in-A', 'section:B', 'item:shared', 'section:C', 'item:c-item',
     ]);
   });
+
+  it('restores duplicate items in the same section on failed delete without adding a third copy after refresh', async () => {
+    const firstDelete = createDeferred<Response>();
+    const secondDelete = createDeferred<Response>();
+    let deleteCall = 0;
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        deleteCall += 1;
+        return deleteCall === 1 ? firstDelete.promise : secondDelete.promise;
+      }
+      if (url.pathname === '/api/memories') {
+        return createJsonResponse([
+          { type: 'section', text: 'A' },
+          { type: 'item', text: 'x' },
+          { type: 'item', text: 'x' },
+        ]);
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'x' },
+      { type: 'item', text: 'x' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    // Part 1: failed delete after 300ms restores both original copies
+    let deletePromise1!: Promise<boolean>;
+    act(() => {
+      deletePromise1 = result.current.deleteMemory('x', 'item');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual(['section:A', 'item:x']);
+
+    await act(async () => {
+      firstDelete.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
+      await deletePromise1;
+    });
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
+      'section:A', 'item:x', 'item:x',
+    ]);
+
+    // Part 2: when a concurrent refresh already restored both copies, rollback must not add a third copy
+    let deletePromise2!: Promise<boolean>;
+    act(() => {
+      deletePromise2 = result.current.deleteMemory('x', 'item');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual(['section:A', 'item:x']);
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
+      'section:A', 'item:x', 'item:x',
+    ]);
+
+    await act(async () => {
+      secondDelete.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
+      await deletePromise2;
+    });
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
+      'section:A', 'item:x', 'item:x',
+    ]);
+  });
+
+  it('deduplicates overlapping deletes for the same target and releases the guard after failure for retry', async () => {
+    const firstDelete = createDeferred<Response>();
+    const retryDelete = createDeferred<Response>();
+    let deleteCalls = 0;
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        deleteCalls += 1;
+        return deleteCalls === 1 ? firstDelete.promise : retryDelete.promise;
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [{ type: 'item', text: 'double click me' }];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    // Overlapping double-click before 300ms must issue only one DELETE request
+    let p1!: Promise<boolean>;
+    let p2!: Promise<boolean>;
+    act(() => {
+      p1 = result.current.deleteMemory('double click me', 'item');
+      p2 = result.current.deleteMemory('double click me', 'item');
+    });
+    expect(deleteCalls).toBe(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+
+    // Fail the first attempt: both callers see false, row rolls back, and guard releases for retry
+    let r1 = true;
+    let r2 = true;
+    await act(async () => {
+      firstDelete.resolve(createJsonResponse({ ok: false, error: 'Transient error' }, { ok: false, status: 500 }));
+      [r1, r2] = await Promise.all([p1, p2]);
+    });
+    expect(r1).toBe(false);
+    expect(r2).toBe(false);
+    expect(result.current.memories.map((m) => m.text)).toEqual(['double click me']);
+
+    // Retry after settlement sends a fresh DELETE and succeeds cleanly
+    let retryPromise!: Promise<boolean>;
+    act(() => {
+      retryPromise = result.current.deleteMemory('double click me', 'item');
+    });
+    expect(deleteCalls).toBe(2);
+
+    let retryResult = false;
+    await act(async () => {
+      retryDelete.resolve(createJsonResponse({ ok: true }));
+      retryResult = await retryPromise;
+      vi.advanceTimersByTime(350);
+    });
+    expect(retryResult).toBe(true);
+    expect(result.current.memories).toEqual([]);
+  });
 });

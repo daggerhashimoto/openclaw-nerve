@@ -39,6 +39,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
   
   // Track pending operations to avoid race conditions
   const pendingOpsRef = useRef<Set<string>>(new Set());
+  const inFlightDeletesRef = useRef<Map<string, Promise<boolean>>>(new Map());
   const agentIdRef = useRef(agentId);
   const generationRef = useRef(0);
   
@@ -77,6 +78,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     agentIdRef.current = agentId;
     generationRef.current += 1;
     pendingOpsRef.current.clear();
+    inFlightDeletesRef.current.clear();
     clearPendingAsync();
     prevInitialRef.current = initialMemories;
     setMemories(initialMemories);
@@ -258,185 +260,243 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     }
   }, [isCurrentRequest, refresh, scheduleTimeout]);
 
-  const deleteMemory = useCallback(async (query: string, type?: Memory['type'], date?: string): Promise<boolean> => {
+  const deleteMemory = useCallback((query: string, type?: Memory['type'], date?: string): Promise<boolean> => {
     const requestAgentId = agentIdRef.current;
     const requestGeneration = generationRef.current;
-    setError(null);
+    const deleteKey = JSON.stringify([requestAgentId, type ?? null, date ?? null, query]);
 
-    const headerKeyOf = (m: Memory) => `${m.type}:${m.date ?? ''}:${m.text}`;
-    const isHeaderRow = (m: Memory) => m.type === 'section' || m.type === 'daily';
-    const annotateRows = (list: Memory[]) => {
-      let currentSection = '__root__';
-      const seenInSection = new Map<string, number>();
-      return list.map((m) => {
-        if (isHeaderRow(m)) {
-          currentSection = headerKeyOf(m);
-          return { row: m, sectionKey: currentSection, rowKey: `header:${currentSection}` };
-        }
-        const base = `item:${currentSection}:${m.date ?? ''}:${m.text}`;
-        const occ = (seenInSection.get(base) ?? 0) + 1;
-        seenInSection.set(base, occ);
-        return { row: m, sectionKey: currentSection, rowKey: `${base}#${occ}` };
-      });
-    };
+    // Guard against duplicate in-flight deletes for the same agent and target.
+    const existingDelete = inFlightDeletesRef.current.get(deleteKey);
+    if (existingDelete) {
+      return existingDelete;
+    }
 
-    type CapturedRow = { row: Memory; sectionKey: string; rowKey: string };
-    let capturedRows: CapturedRow[] = [];
-    let anchorIndex = 0;
-    let isHeaderDelete = false;
-    let owningSectionKey = '__root__';
-    let offsetInSection = 0;
-    let prevSectionKey: string | null = null;
-    let nextSectionKey: string | null = null;
+    const runDelete = async (): Promise<boolean> => {
+      setError(null);
 
-    // Dim the matching rows while the request runs. The request goes out whether or not a row matches:
-    // the server answers for the file, and its 404 is the error shown.
-    setMemories(prev => {
-      const removedIndex = prev.findIndex(m =>
-        m.text === query &&
-        (type === undefined || m.type === type) &&
-        (date === undefined || m.date === date)
-      );
-      if (removedIndex === -1) return prev;
-
-      const annotated = annotateRows(prev);
-      let indicesToDelete: number[] = [removedIndex];
-      isHeaderDelete = isHeaderRow(prev[removedIndex]);
-      if (isHeaderDelete) {
-        let endIndex = prev.length;
-        for (let i = removedIndex + 1; i < prev.length; i++) {
-          if (isHeaderRow(prev[i])) {
-            endIndex = i;
-            break;
+      const headerKeyOf = (m: Memory) => `${m.type}:${m.date ?? ''}:${m.text}`;
+      const isHeaderRow = (m: Memory) => m.type === 'section' || m.type === 'daily';
+      const annotateRows = (list: Memory[]) => {
+        let currentSection = '__root__';
+        return list.map((m) => {
+          if (isHeaderRow(m)) {
+            currentSection = headerKeyOf(m);
+            return { row: m, sectionKey: currentSection, baseKey: `header:${currentSection}` };
           }
-        }
-        indicesToDelete = Array.from({ length: endIndex - removedIndex }, (_, i) => removedIndex + i);
-        // Track neighboring section headers so rollback places the restored block on section boundaries.
-        for (let i = removedIndex - 1; i >= 0; i--) {
-          if (isHeaderRow(prev[i])) {
-            prevSectionKey = headerKeyOf(prev[i]);
-            break;
-          }
-        }
-        if (endIndex < prev.length && isHeaderRow(prev[endIndex])) {
-          nextSectionKey = headerKeyOf(prev[endIndex]);
-        }
-      } else {
-        owningSectionKey = annotated[removedIndex].sectionKey;
-        let secStart = -1;
-        for (let i = removedIndex - 1; i >= 0; i--) {
-          if (isHeaderRow(prev[i])) {
-            secStart = i;
-            break;
-          }
-        }
-        offsetInSection = secStart === -1 ? removedIndex : removedIndex - secStart - 1;
-      }
+          return {
+            row: m,
+            sectionKey: currentSection,
+            baseKey: `item:${currentSection}:${m.date ?? ''}:${m.text}`,
+          };
+        });
+      };
 
-      anchorIndex = removedIndex;
-      capturedRows = indicesToDelete.map(i => annotated[i]);
+      type CapturedRow = { row: Memory; sectionKey: string; baseKey: string };
+      let capturedRows: CapturedRow[] = [];
+      let initialCounts = new Map<string, number>();
+      let anchorIndex = 0;
+      let isHeaderDelete = false;
+      let owningSectionKey = '__root__';
+      let offsetInSection = 0;
+      let prevSectionKey: string | null = null;
+      let nextSectionKey: string | null = null;
 
-      return prev.map((m, i) =>
-        indicesToDelete.includes(i) ? { ...m, deleting: true } : m
-      );
-    });
-
-    let removedAfterDelay = false;
-    // Remove after brief animation delay
-    const removeDeleting = () => {
-      removedAfterDelay = true;
-      setMemories(prev => prev.filter(m => !m.deleting));
-    };
-    const removeTimeout = scheduleTimeout(removeDeleting, 300);
-
-    const rollbackFailure = (message: string) => {
-      clearTimeout(removeTimeout);
-      timeoutsRef.current = timeoutsRef.current.filter(activeTimeout => activeTimeout !== removeTimeout);
+      // Dim the matching rows while the request runs. The request goes out whether or not a row matches:
+      // the server answers for the file, and its 404 is the error shown.
       setMemories(prev => {
-        if (removedAfterDelay && capturedRows.length > 0) {
-          // Restore only affected rows using section-aware keys and current section boundaries,
-          // preserving unrelated rows added by concurrent edits or refreshes without duplicates.
-          const currentAnnotated = annotateRows(prev);
-          const capturedKeys = new Set(capturedRows.map(c => c.rowKey));
-          const existingKeys = new Set(currentAnnotated.map(c => c.rowKey));
-          const next = currentAnnotated.map(c =>
-            capturedKeys.has(c.rowKey) ? { ...c.row, deleting: false, failed: true } : c.row
-          );
-          const missing = capturedRows
-            .filter(c => !existingKeys.has(c.rowKey))
-            .map(c => ({ ...c.row, deleting: false, failed: true }));
-          if (missing.length === 0) return next;
+        const removedIndex = prev.findIndex(m =>
+          !m.deleting &&
+          m.text === query &&
+          (type === undefined || m.type === type) &&
+          (date === undefined || m.date === date)
+        );
+        if (removedIndex === -1) return prev;
 
-          let insertAt = Math.min(anchorIndex, next.length);
-          if (isHeaderDelete) {
-            const nextHdrIdx = nextSectionKey
-              ? next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === nextSectionKey)
-              : -1;
-            if (nextHdrIdx !== -1) {
-              insertAt = nextHdrIdx;
-            } else if (prevSectionKey) {
-              const prevHdrIdx = next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === prevSectionKey);
-              if (prevHdrIdx !== -1) {
-                let endOfPrevSection = next.length;
-                for (let i = prevHdrIdx + 1; i < next.length; i++) {
+        const annotated = annotateRows(prev);
+        const counts = new Map<string, number>();
+        for (const entry of annotated) {
+          if (entry.row.pending) continue;
+          counts.set(entry.baseKey, (counts.get(entry.baseKey) ?? 0) + 1);
+        }
+        initialCounts = counts;
+
+        let indicesToDelete: number[] = [removedIndex];
+        isHeaderDelete = isHeaderRow(prev[removedIndex]);
+        if (isHeaderDelete) {
+          let endIndex = prev.length;
+          for (let i = removedIndex + 1; i < prev.length; i++) {
+            if (isHeaderRow(prev[i])) {
+              endIndex = i;
+              break;
+            }
+          }
+          indicesToDelete = Array.from({ length: endIndex - removedIndex }, (_, i) => removedIndex + i);
+          // Track neighboring section headers so rollback places the restored block on section boundaries.
+          for (let i = removedIndex - 1; i >= 0; i--) {
+            if (isHeaderRow(prev[i])) {
+              prevSectionKey = headerKeyOf(prev[i]);
+              break;
+            }
+          }
+          if (endIndex < prev.length && isHeaderRow(prev[endIndex])) {
+            nextSectionKey = headerKeyOf(prev[endIndex]);
+          }
+        } else {
+          owningSectionKey = annotated[removedIndex].sectionKey;
+          let secStart = -1;
+          for (let i = removedIndex - 1; i >= 0; i--) {
+            if (isHeaderRow(prev[i])) {
+              secStart = i;
+              break;
+            }
+          }
+          offsetInSection = secStart === -1 ? removedIndex : removedIndex - secStart - 1;
+        }
+
+        anchorIndex = removedIndex;
+        capturedRows = indicesToDelete.map(i => annotated[i]);
+
+        return prev.map((m, i) =>
+          indicesToDelete.includes(i) ? { ...m, deleting: true } : m
+        );
+      });
+
+      let removedAfterDelay = false;
+      // Remove after brief animation delay
+      const removeDeleting = () => {
+        removedAfterDelay = true;
+        setMemories(prev => prev.filter(m => !m.deleting));
+      };
+      const removeTimeout = scheduleTimeout(removeDeleting, 300);
+
+      const rollbackFailure = (message: string) => {
+        clearTimeout(removeTimeout);
+        timeoutsRef.current = timeoutsRef.current.filter(activeTimeout => activeTimeout !== removeTimeout);
+        setMemories(prev => {
+          if (removedAfterDelay && capturedRows.length > 0) {
+            // Reconcile persisted occurrence counts per section-scoped base key so duplicate items
+            // in the same section are restored on failure without duplicating rows restored by refresh.
+            const currentAnnotated = annotateRows(prev);
+            const currentCounts = new Map<string, number>();
+            for (const entry of currentAnnotated) {
+              if (entry.row.pending) continue;
+              currentCounts.set(entry.baseKey, (currentCounts.get(entry.baseKey) ?? 0) + 1);
+            }
+
+            const capturedCounts = new Map<string, number>();
+            for (const c of capturedRows) {
+              capturedCounts.set(c.baseKey, (capturedCounts.get(c.baseKey) ?? 0) + 1);
+            }
+
+            const missingBudget = new Map<string, number>();
+            for (const [baseKey, capturedCount] of capturedCounts) {
+              const beforeCount = initialCounts.get(baseKey) ?? capturedCount;
+              const nowCount = currentCounts.get(baseKey) ?? 0;
+              missingBudget.set(baseKey, Math.min(capturedCount, Math.max(0, beforeCount - nowCount)));
+            }
+
+            const missing: Memory[] = [];
+            const alreadyPresentToMark = new Map<string, number>();
+            for (const c of capturedRows) {
+              const remainingMissing = missingBudget.get(c.baseKey) ?? 0;
+              if (remainingMissing > 0) {
+                missingBudget.set(c.baseKey, remainingMissing - 1);
+                missing.push({ ...c.row, deleting: false, failed: true });
+              } else {
+                alreadyPresentToMark.set(c.baseKey, (alreadyPresentToMark.get(c.baseKey) ?? 0) + 1);
+              }
+            }
+
+            const next = currentAnnotated.map(entry => {
+              if (entry.row.pending) return entry.row;
+              const toMark = alreadyPresentToMark.get(entry.baseKey) ?? 0;
+              if (toMark > 0) {
+                alreadyPresentToMark.set(entry.baseKey, toMark - 1);
+                return { ...entry.row, deleting: false, failed: true };
+              }
+              return entry.row;
+            });
+            if (missing.length === 0) return next;
+
+            let insertAt = Math.min(anchorIndex, next.length);
+            if (isHeaderDelete) {
+              const nextHdrIdx = nextSectionKey
+                ? next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === nextSectionKey)
+                : -1;
+              if (nextHdrIdx !== -1) {
+                insertAt = nextHdrIdx;
+              } else if (prevSectionKey) {
+                const prevHdrIdx = next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === prevSectionKey);
+                if (prevHdrIdx !== -1) {
+                  let endOfPrevSection = next.length;
+                  for (let i = prevHdrIdx + 1; i < next.length; i++) {
+                    if (isHeaderRow(next[i])) {
+                      endOfPrevSection = i;
+                      break;
+                    }
+                  }
+                  insertAt = endOfPrevSection;
+                }
+              }
+            } else if (owningSectionKey !== '__root__') {
+              const secIdx = next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === owningSectionKey);
+              if (secIdx !== -1) {
+                let secEnd = next.length;
+                for (let i = secIdx + 1; i < next.length; i++) {
                   if (isHeaderRow(next[i])) {
-                    endOfPrevSection = i;
+                    secEnd = i;
                     break;
                   }
                 }
-                insertAt = endOfPrevSection;
+                insertAt = Math.min(secIdx + 1 + offsetInSection, secEnd);
               }
             }
-          } else if (owningSectionKey !== '__root__') {
-            const secIdx = next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === owningSectionKey);
-            if (secIdx !== -1) {
-              let secEnd = next.length;
-              for (let i = secIdx + 1; i < next.length; i++) {
-                if (isHeaderRow(next[i])) {
-                  secEnd = i;
-                  break;
-                }
-              }
-              insertAt = Math.min(secIdx + 1 + offsetInSection, secEnd);
-            }
+            next.splice(insertAt, 0, ...missing);
+            return next;
           }
-          next.splice(insertAt, 0, ...missing);
-          return next;
+          return prev.map(m =>
+            m.deleting ? { ...m, deleting: false, failed: true } : m
+          );
+        });
+        scheduleTimeout(() => {
+          if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
+          setMemories(prev => prev.map(m =>
+            m.failed ? { ...m, failed: false } : m
+          ));
+        }, 2000);
+        setError(message);
+      };
+
+      try {
+        const res = await fetch('/api/memories', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, type, date, agentId: requestAgentId }),
+        });
+
+        const data: MemoryApiResponse = await res.json();
+        if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
+
+        if (!data.ok) {
+          rollbackFailure(data.error || 'Failed to delete memory');
+          return false;
         }
-        return prev.map(m =>
-          m.deleting ? { ...m, deleting: false, failed: true } : m
-        );
-      });
-      scheduleTimeout(() => {
-        if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
-        setMemories(prev => prev.map(m =>
-          m.failed ? { ...m, failed: false } : m
-        ));
-      }, 2000);
-      setError(message);
-    };
 
-    try {
-      const res = await fetch('/api/memories', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, type, date, agentId: requestAgentId }),
-      });
-
-      const data: MemoryApiResponse = await res.json();
-      if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
-
-      if (!data.ok) {
-        rollbackFailure(data.error || 'Failed to delete memory');
+        return true;
+      } catch (err) {
+        if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
+        rollbackFailure((err as Error).message);
         return false;
       }
+    };
 
-      return true;
-    } catch (err) {
-      if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
-      rollbackFailure((err as Error).message);
-      return false;
-    }
+    const promise = runDelete().finally(() => {
+      if (inFlightDeletesRef.current.get(deleteKey) === promise) {
+        inFlightDeletesRef.current.delete(deleteKey);
+      }
+    });
+    inFlightDeletesRef.current.set(deleteKey, promise);
+    return promise;
   }, [isCurrentRequest, scheduleTimeout]);
 
   const clearError = useCallback(() => {

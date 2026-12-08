@@ -240,7 +240,7 @@ export const AttentionRow = memo(function AttentionRow({
   const triageReadSummary = useTriage()?.readSummary;
   const fallbackSummary = open && summaryProp === undefined && item.detail.sessionKey ? triageReadSummary?.(item.detail.sessionKey) : undefined;
   const summary = summaryProp ?? fallbackSummary?.summary;
-  const summaryAwaited = summaryProp !== undefined ? summaryAwaitedProp : (fallbackSummary?.awaited ?? summaryAwaitedProp);
+  const summaryAwaited = summaryAwaitedProp || (summaryProp === undefined && Boolean(fallbackSummary?.awaited));
   const laterOpen = useLaterMenuOpen(compact ? undefined : later?.itemKey, compact ? false : Boolean(later?.open));
   const pane = answered ? { state: 'off' as const, label: 'Answered' } : paneFor(item.kind);
   const state = useItemActions(item, actions);

@@ -10,7 +10,7 @@
  * through `status` until recovery.
  */
 
-import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { deleteLater, fetchLater, type LaterEntry } from './later';
 import type { SourceStatus } from './types';
@@ -77,11 +77,13 @@ function sameLaterEntries(prev: ReadonlyMap<string, LaterEntry>, list: LaterEntr
 export function useLater({ active, signal = 0 }: { active: boolean; signal?: number }): LaterList {
   const [entries, setEntries] = useState<ReadonlyMap<string, LaterEntry>>(readSeed);
   const entriesRef = useRef<ReadonlyMap<string, LaterEntry>>(entries);
-  entriesRef.current = entries;
   const didMountRef = useRef(false);
   const [status, setStatus] = useState<SourceStatus>({ state: 'loading' });
   const statusRef = useRef(status);
-  statusRef.current = status;
+  useLayoutEffect(() => {
+    entriesRef.current = entries;
+    statusRef.current = status;
+  });
   const [nonce, setNonce] = useState(0);
   const askRef = useRef<((force?: boolean) => void) | null>(null);
   const prevSignalRef = useRef(signal);

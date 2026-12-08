@@ -10,7 +10,7 @@
  * methods answers "unknown method"; then the source is off and the board works without it.
  */
 
-import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { GatewayEvent } from '@/types';
@@ -156,10 +156,12 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
   const subscribe = typeof gateway.subscribe === 'function' ? gateway.subscribe : undefined;
   const [approvals, setApprovals] = useState<ExecApproval[]>([]);
   const approvalsRef = useRef<ExecApproval[]>(approvals);
-  approvalsRef.current = approvals;
   const [status, setStatus] = useState<SourceStatus>(() => (rpc ? { state: 'loading' } : OFF_STATUS));
   const statusRef = useRef(status);
-  statusRef.current = status;
+  useLayoutEffect(() => {
+    approvalsRef.current = approvals;
+    statusRef.current = status;
+  });
   const [reloads, setReloads] = useState(0);
   const rpcRef = useRef(rpc);
   useEffect(() => { rpcRef.current = rpc; }, [rpc]);

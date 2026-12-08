@@ -1687,4 +1687,55 @@ describe('InputBar ArrowUp behavior', () => {
     expect(input.value).toBe('line 1\nline 2');
     expect(input.selectionStart).toBe(beforeCaret);
   });
+
+  it('waits for initial /api/upload-config before staging a workspace file reference', async () => {
+    let resolveUploadConfig!: (res: Response) => void;
+    const uploadConfigPending = new Promise<Response>((resolve) => {
+      resolveUploadConfig = resolve;
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/upload-config') return uploadConfigPending;
+      if (url === '/api/upload-reference/resolve') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            ok: true,
+            items: [{
+              canonicalPath: 'docs/note.md',
+              absolutePath: '/workspace/docs/note.md',
+              originalName: 'note.md',
+              sizeBytes: 42,
+              mimeType: 'text/markdown',
+            }],
+          }),
+        } as Response);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+    });
+    onTestFinished(() => fetchSpy.mockRestore());
+
+    const ref = createRef<InputBarHandle>();
+    render(<InputBar ref={ref} onSend={vi.fn()} isGenerating={false} />);
+
+    // Call addWorkspacePath immediately while /api/upload-config is still in flight.
+    const addPromise = ref.current!.addWorkspacePath('docs/note.md', 'file', 'main');
+
+    resolveUploadConfig({
+      ok: true,
+      json: async () => ({
+        twoModeEnabled: true,
+        inlineEnabled: true,
+        fileReferenceEnabled: true,
+        inlineAttachmentMaxMb: 4,
+      }),
+    } as Response);
+
+    await act(async () => {
+      await addPromise;
+    });
+
+    expect(screen.queryByText('Workspace path attachments are disabled by configuration.')).not.toBeInTheDocument();
+    expect(screen.getByText('note.md')).toBeInTheDocument();
+  });
 });

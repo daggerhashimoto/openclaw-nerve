@@ -8,7 +8,7 @@
  * Only GET requests are made, and a failed poll keeps the last good data.
  */
 
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
@@ -141,7 +141,9 @@ export function useAttentionSources(
     crons: LOADING,
   });
   const fetchStatusRef = useRef(fetchStatus);
-  fetchStatusRef.current = fetchStatus;
+  useLayoutEffect(() => {
+    fetchStatusRef.current = fetchStatus;
+  });
   const controllers = useRef<Partial<Record<PolledSource, AbortController>>>({});
   const timers = useRef<Partial<Record<PolledSource, ReturnType<typeof setTimeout>>>>({});
   const inFlight = useRef<Partial<Record<PolledSource, boolean>>>({});

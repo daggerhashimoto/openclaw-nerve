@@ -975,7 +975,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     setSelectedAskKey(sessionKey);
   }, []);
   const askDraftStateRef = useRef({ selectedAskKey, askTarget });
-  askDraftStateRef.current = { selectedAskKey, askTarget };
   const setAskDraft = useCallback((text: string) => {
     setAskDraftText(text);
     const { selectedAskKey: curSelected, askTarget: curTarget } = askDraftStateRef.current;
@@ -994,7 +993,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const replyTo = new Map<string, string>();
   for (const p of actionableQuestions) if (p.sessionKey && !replyTo.has(p.sessionKey)) replyTo.set(p.sessionKey, p.id);
   const replyToRef = useRef(replyTo);
-  replyToRef.current = replyTo;
   const hasQuestions = Boolean(questions);
   const routeAsk = useMemo(
     () =>
@@ -1099,7 +1097,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   ];
 
   const commitStateRef = useRef({ plateKey, workItems, compact });
-  commitStateRef.current = { plateKey, workItems, compact };
   const commitNow = useCallback((item: AttentionItem, action: ActionId, said?: string) => {
     const { plateKey: currentPlateKey, workItems: currentWorkItems, compact: isCompact } = commitStateRef.current;
     const spoken = said ?? receiptText(action, item.title);
@@ -1136,7 +1133,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   // Later snoozing
   const [laterMenu] = useState(() => createLaterMenuStore());
   const laterOpsRef = useRef({ stampOf: board.stampOf });
-  laterOpsRef.current = { stampOf: board.stampOf };
   const parkLater = useCallback((item: AttentionItem, choice: LaterChoice, customStamp?: number) => {
     const actionNow = Date.now();
     const { stampOf } = laterOpsRef.current;
@@ -1185,7 +1181,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   );
 
   const allParkedRef = useRef(allParkedItems);
-  allParkedRef.current = allParkedItems;
   const bringBackLater = laterList.bringBack;
   const bringBack = useCallback((key: string) => {
     const parked = allParkedRef.current.find((entry) => entry.item.key === key);
@@ -1333,7 +1328,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   }, [expandedStore]);
 
   const refreshStateRef = useRef({ polled, summaries });
-  refreshStateRef.current = { polled, summaries };
   const onRefresh = useCallback(() => {
     setGate({ armed: true, baseline: refreshStateRef.current.polled, awaitSessions: false });
     setStaleSummaries(refreshStateRef.current.summaries);
@@ -1395,7 +1389,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
 
   // Summary requests for the plate and open rows. A question card shows none: `ask_user` is a tool
   // call, so its chat's summary still tells the turn before the question, not what it is about.
-  summaryLookupRef.current = { baseSummaryKeySet, summaries, askedSummaries };
   const summaryEntries: string[] = [];
   for (const item of [
     plate,
@@ -1422,7 +1415,6 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const [navKey, setNavKey] = useState<string | null>(null);
   const [keyboardMode, setKeyboardMode] = useState(false);
   const keyboardModeRef = useRef(keyboardMode);
-  keyboardModeRef.current = keyboardMode;
   const [helpOpen, setHelpOpen] = useState(false);
   const hintKey = keyboardMode && !compact ? navKey : null;
   const [composer] = useState(() =>
@@ -1432,7 +1424,17 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   );
 
   const undoStateRef = useRef({ plateCommitted, slotsBoard });
-  undoStateRef.current = { plateCommitted, slotsBoard };
+  useLayoutEffect(() => {
+    askDraftStateRef.current = { selectedAskKey, askTarget };
+    replyToRef.current = replyTo;
+    commitStateRef.current = { plateKey, workItems, compact };
+    laterOpsRef.current = { stampOf: board.stampOf };
+    allParkedRef.current = allParkedItems;
+    refreshStateRef.current = { polled, summaries };
+    summaryLookupRef.current = { baseSummaryKeySet, summaries, askedSummaries };
+    keyboardModeRef.current = keyboardMode;
+    undoStateRef.current = { plateCommitted, slotsBoard };
+  });
   const undo = useCallback((key?: string) => {
     const entry: PendingAction | null = deferred.undo(key);
     if (!entry) {

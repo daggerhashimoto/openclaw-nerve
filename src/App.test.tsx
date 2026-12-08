@@ -43,6 +43,7 @@ const {
   closeFileSpy,
   dashboardOptions,
   chatPanelRefReady,
+  lastAddToChatPromise,
   useOpenFilesMock,
 } = vi.hoisted(() => {
   const settingsContext = {
@@ -105,6 +106,7 @@ const {
   } = { current: undefined };
 
   const chatPanelRefReady = { current: true };
+  const lastAddToChatPromise: { current: Promise<void> | undefined } = { current: undefined };
   const useOpenFilesMock = vi.fn((agentId: string) => ({
     openFiles: [{ path: 'shared.md', name: 'shared.md', content: 'draft', savedContent: 'draft', dirty: dirtyStateByAgent[agentId] ?? false }],
     activeTab: 'shared.md',
@@ -141,6 +143,7 @@ const {
     closeFileSpy,
     dashboardOptions,
     chatPanelRefReady,
+    lastAddToChatPromise,
     useOpenFilesMock,
   };
 });
@@ -279,7 +282,7 @@ const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileC
 }) => (
   <>
     {addToChatEnabled ? (
-      <button type="button" data-testid="file-tree-panel" onClick={() => onAddToChat?.('docs/note.md', 'file')}>
+      <button type="button" data-testid="file-tree-panel" onClick={() => { lastAddToChatPromise.current = Promise.resolve(onAddToChat?.('docs/note.md', 'file')); }}>
         Trigger add to chat
       </button>
     ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>}
@@ -638,6 +641,7 @@ describe('App file workspace scoping', () => {
     settingsContext.showSystemResources = false;
     topBarRenderSnapshots.length = 0;
     chatPanelRefReady.current = true;
+    lastAddToChatPromise.current = undefined;
     useOpenFilesMock.mockClear();
 
     Object.defineProperty(window, 'matchMedia', {
@@ -681,6 +685,27 @@ describe('App file workspace scoping', () => {
     await waitFor(() => {
       expect(addWorkspacePathSpy).toHaveBeenCalledWith('docs/note.md', 'file', 'bravo');
     });
+    await expect(lastAddToChatPromise.current).resolves.toBeUndefined();
+  });
+
+  it('propagates add-to-chat rejections back to FileTreePanel both when queued and when mounted', async () => {
+    sessionContext.currentSession = 'agent:bravo:main';
+    chatPanelRefReady.current = false;
+    addWorkspacePathSpy.mockRejectedValueOnce(new Error('Queued failure'));
+
+    const { rerender } = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Trigger add to chat' }));
+    const queuedPromise = lastAddToChatPromise.current;
+    // Attach rejection assertion before flushing so Node never sees an unhandled rejection.
+    const queuedCheck = expect(queuedPromise).rejects.toThrow('Queued failure');
+
+    chatPanelRefReady.current = true;
+    rerender(<App />);
+    await queuedCheck;
+
+    addWorkspacePathSpy.mockRejectedValueOnce(new Error('Mounted failure'));
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger add to chat' }));
+    await expect(lastAddToChatPromise.current).rejects.toThrow('Mounted failure');
   });
 
   it('does not expose add-to-chat from the file tree when file references are disabled', async () => {
@@ -1330,7 +1355,7 @@ describe('App kanban visibility gating', () => {
 
     expect(screen.queryByTestId('command-palette-state')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('chatbox-command-trigger'));
+    fireEvent.click(await screen.findByTestId('chatbox-command-trigger'));
 
     expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
   });
@@ -1354,7 +1379,7 @@ describe('App kanban visibility gating', () => {
 
     expect(screen.queryByTestId('command-palette-state')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('chatbox-command-trigger'));
+    fireEvent.click(await screen.findByTestId('chatbox-command-trigger'));
 
     expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
   });
@@ -1464,7 +1489,7 @@ describe('App kanban visibility gating', () => {
       render(<App />);
       await act(async () => {});
 
-      const control = screen.getByTestId('chatbox-command-trigger');
+      const control = await screen.findByTestId('chatbox-command-trigger');
       expect(screen.queryByTestId('command-palette-state')).toBeNull();
 
       await act(async () => {
@@ -1502,7 +1527,7 @@ describe('App kanban visibility gating', () => {
     await act(async () => {});
 
     expect(screen.queryByTestId('command-palette-state')).toBeNull();
-    fireEvent.click(screen.getByTestId('chatbox-command-trigger'));
+    fireEvent.click(await screen.findByTestId('chatbox-command-trigger'));
     expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
 
     await swipeFromLeftEdge(screen.getByTestId('app-shell'), 32);
@@ -1801,7 +1826,7 @@ describe('App agent switch shortcut', () => {
 
   it('is off in Attention, which hides the chat, and so are its palette commands', async () => {
     render(<App />);
-    fireEvent.click(screen.getByTestId('chatbox-command-trigger'));
+    fireEvent.click(await screen.findByTestId('chatbox-command-trigger'));
     await screen.findByTestId('command-palette-state');
     const paletteIds = () => screen.getByTestId('command-palette-state').getAttribute('data-command-ids') ?? '';
     expect(paletteIds()).toContain('next-agent');

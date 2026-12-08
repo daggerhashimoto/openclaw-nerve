@@ -196,7 +196,7 @@ In order, from `server/app.ts`:
 | Security headers | `middleware/security-headers.ts` | CSP (a route's own policy is kept, as for raw SVG), `X-Frame-Options: SAMEORIGIN`, `nosniff`, referrer policy, HSTS when `NODE_ENV=production`, default `Cache-Control: no-store` |
 | Body limit | `hono/body-limit` | `/api/*` only, `config.limits.maxBodyBytes`, `413` when exceeded |
 | Auth | `middleware/auth.ts` | With `NERVE_AUTH=true`, requires a valid session cookie on `/api/*`, except the auth endpoints, `/api/version` and `/health`, and hands out a fresh cookie once more than half the session lifetime has passed. Static files pass through; the login gate handles them |
-| Compression | `hono/compress` | Skipped for `/api/events` (SSE) and `/api/files/raw` |
+| Compression | `hono/compress` | Skipped for `/api/events` (SSE), `/api/files/raw` and `/api/chat-attachment` |
 | Cache headers | `middleware/cache-headers.ts` | API and `/health`: `no-cache`. Hashed assets: immutable for a year. Other static files: `must-revalidate` |
 
 Rate limiting is not global. Routes opt in with presets from `middleware/rate-limit.ts` (sliding window per client IP, method and path; `X-Forwarded-For` trusted only from loopback or `TRUSTED_PROXIES`):
@@ -243,6 +243,11 @@ Every route file in `server/routes/` is mounted from `server/app.ts`. See [API.m
 | `voice-phrases.ts` | `GET /api/voice-phrases`, `GET /api/voice-phrases/status`, `GET`/`PUT /api/voice-phrases/:lang` | Wake, stop and cancel phrases per language |
 | `api-keys.ts` | `GET`/`PUT /api/keys` | Which API keys are set; writes keys to `.env` |
 | `claude-code-limits.ts`, `codex-limits.ts` | `GET /api/claude-code-limits`, `GET /api/codex-limits` | Plan limits from the Gateway's `usage.status` (cached 1 minute). Only when it reports none: Claude limits from the `claude` CLI in a PTY, OpenAI limits from the local Codex CLI. Those fallbacks are cached 5 minutes |
+| `attention.ts` | `POST /api/attention/summaries`, `POST /api/attention/day-summary`, `GET /api/attention/activity`, `GET`/`POST`/`DELETE /api/attention/later`, `GET`/`POST /api/attention/seen` | Desk thread summaries, daily briefing, recent activity feed, Later queue and seen markers |
+| `push.ts` | `GET /api/push/public-key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe`, `POST /api/push/test` | Web Push VAPID public key, device subscriptions and test notifications (`test` limited to 5/min) |
+| `voice-call.ts` | `POST /api/voice-call/{catalog,create,offer,tool-call,wait,steer,transcript,close}` | Browser WebRTC realtime Talk proxy (keeps provider secrets on the server under single-use call tokens) |
+| `calls.ts` | `GET`/`POST /api/calls`, `POST /api/calls/seen`, `GET /api/calls/:id`, `POST /api/calls/:id/{answer,decline,cancel,dismiss}` | Agent-to-operator ringing calls, long-poll wait and missed-call inbox (agent side accepts `NERVE_CALLS_TOKEN`) |
+| `native.ts` | `GET /api/native/config`, `GET`/`POST /api/native/devices`, `DELETE /api/native/devices/:id`, `POST /api/native/devices/:id/test` | Native Android app FCM configuration, device registration and test ring (`test` limited to 5/min) |
 
 ### How the server reaches the gateway
 
@@ -396,7 +401,7 @@ Every task has a `version` that increments on each mutation. `PATCH /api/kanban/
 { "error": "version_conflict", "serverVersion": 5, "latest": { "...": "..." } }
 ```
 
-Workflow actions (execute, complete, approve, reject, abort) do not take a version; they check the task's status instead.
+Workflow actions check the task's status. `POST /api/kanban/tasks/:id/approve` also accepts an optional `version` field and returns `409 version_conflict` if the task changed since it was reviewed. That check runs only when the caller sends the reviewed `version`: without it, approving a task that changed while it was in review succeeds, as long as the task is still in review. Execute, complete, reject and abort do not take a version.
 
 ### Execution
 
@@ -454,21 +459,22 @@ npm run prod           # npm run build, then start
 
 ### Vite
 
-- Plugins: `@vitejs/plugin-react`, `@tailwindcss/vite`.
+- Plugins: `@vitejs/plugin-react`, `@tailwindcss/vite`, `vite-plugin-pwa` (`VitePWA` with `injectManifest` building `src/sw/sw.ts`).
 - `@/` alias to `src/`; `__APP_VERSION__` is defined from `package.json`.
 - Manual chunks: `react-vendor`, `markdown`, `charts-vendor`, `lightweight-charts`, `editor-vendor`, `ui-vendor`, `utils`. No production sourcemaps.
 - Dev server binds `VITE_HOST` (default `127.0.0.1`) and uses HTTPS when `certs/cert.pem` and `certs/key.pem` exist, unless `VITE_DISABLE_HTTPS=true`.
 
 ### TypeScript
 
-`tsconfig.json` references four type-check-only projects, all `strict`:
+`tsconfig.json` references five type-check-only projects, all `strict`:
 
-- `config/tsconfig.app.json`: `src/` (tests excluded)
+- `config/tsconfig.app.json`: `src/` (tests and `src/sw/` excluded)
 - `config/tsconfig.node.json`: `vite.config.ts`
+- `config/tsconfig.sw.json`: `src/sw/` (service worker)
 - `config/tsconfig.server.json`: `server/` (emitted to `server-dist/` by `build:server`)
 - `config/tsconfig.scripts.json`: `scripts/`
 
-`config/tsconfig.bin.json` compiles `bin/` and `server/lib/updater/` to `bin-dist/` separately.
+`config/tsconfig.bin.json` compiles `bin/` and `server/lib/updater/` (tests excluded) to `bin-dist/` separately.
 
 ## Testing
 
@@ -481,5 +487,5 @@ npm run test:coverage   # V8 coverage: text, HTML, lcov
 ```
 
 - Setup: `src/test/setup.ts` (jest-dom matchers, a `localStorage` shim). `src/test/mock-gateway.ts` helps tests that need a gateway.
-- Excluded: `node_modules/`, `server-dist/` (compiled copies of tests) and `.worktrees/`.
-- CI (`.github/workflows/ci.yml`) runs on every push and pull request with Node 22: `npm ci`, `npm run lint`, `npm run build`, `npm run build:server`, `npm test -- --run`.
+- Excluded: `node_modules/`, `server-dist/`, `bin-dist/`, `integrations/*/dist/` and `.worktrees/`.
+- CI (`.github/workflows/ci.yml`) runs on every push and pull request with Node 22: `npm ci`, `npm run lint`, `npm run build` (which includes `build:server`) and `npm test -- --run`.

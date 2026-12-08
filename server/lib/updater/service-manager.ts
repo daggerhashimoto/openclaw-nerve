@@ -4,7 +4,7 @@
  */
 
 import { execSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { ServiceManager } from './types.js';
 
 // ── Systemd adapter ──────────────────────────────────────────────────
@@ -13,6 +13,11 @@ class SystemdManager implements ServiceManager {
   readonly name = 'systemd';
   private unit = '';
   private isUserUnit = false;
+  private readonly cwd: string;
+
+  constructor(cwd: string) {
+    this.cwd = cwd;
+  }
 
   detect(): boolean {
     try {
@@ -93,20 +98,52 @@ class SystemdManager implements ServiceManager {
     try {
       const flag = user ? '--user ' : '';
       const output = execSync(
-        `systemctl ${flag}list-units --type=service --all --no-legend`.trim(),
+        `systemctl ${flag}list-units --type=service --all --no-legend --plain`.trim(),
         { stdio: 'pipe' },
       ).toString();
 
+      const candidates: string[] = [];
       for (const line of output.split('\n')) {
-        if (/nerve/i.test(line)) {
-          const unit = line.trim().split(/\s+/)[0];
-          if (unit) return unit;
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const unit = trimmed.split(/\s+/)[0];
+        if (unit && /nerve/i.test(unit)) {
+          candidates.push(unit);
         }
       }
+
+      if (candidates.length === 0) return null;
+      if (candidates.length === 1) return candidates[0];
+
+      const normalizedCwd = resolve(this.cwd);
+      const matchingCwd = candidates.filter((unit) => {
+        const workDir = this.getUnitWorkingDirectory(unit, user);
+        return workDir !== null && resolve(workDir) === normalizedCwd;
+      });
+      if (matchingCwd.length > 0) {
+        return matchingCwd.find((u) => u === 'nerve.service') ?? matchingCwd[0];
+      }
+
+      return candidates.find((u) => u === 'nerve.service') ?? candidates[0];
     } catch {
       // systemd not available for this scope
     }
     return null;
+  }
+
+  private getUnitWorkingDirectory(unit: string, user: boolean): string | null {
+    try {
+      const flag = user ? '--user ' : '';
+      const out = execSync(
+        `systemctl ${flag}show -p WorkingDirectory --value ${unit}`.trim(),
+        { stdio: 'pipe' },
+      )
+        .toString()
+        .trim();
+      return out || null;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -206,7 +243,7 @@ function shellQuote(value: string): string {
  * Tries systemd first, then launchd. `cwd` is the install directory.
  */
 export function detectServiceManager(cwd: string): ServiceManager | null {
-  const systemd = new SystemdManager();
+  const systemd = new SystemdManager(cwd);
   if (systemd.detect()) return systemd;
 
   const launchd = new LaunchdManager(cwd);

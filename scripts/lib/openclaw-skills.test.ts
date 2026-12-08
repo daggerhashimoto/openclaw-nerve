@@ -283,6 +283,24 @@ describe('installBundledSkills: upgrade from workspace skills', () => {
     expect(result.failed.map((entry) => entry.name)).toEqual(['nerve-kanban']);
     expect(existsSync(path.join(workspaceSkills(), 'nerve-kanban', 'SKILL.md'))).toBe(true);
   });
+
+  it('skips and warns instead of deleting a symbolic link in the legacy workspace skills dir', () => {
+    bundle('nerve-kanban', 'v2');
+    const devCheckout = path.join(root, 'dev-kanban');
+    write(path.join(devCheckout, 'SKILL.md'), 'local checkout');
+    mkdirSync(workspaceSkills(), { recursive: true });
+    const legacyLink = path.join(workspaceSkills(), 'nerve-kanban');
+    symlinkSync(devCheckout, legacyLink);
+
+    const log = recordingLog();
+    const result = install({}, log);
+
+    expect(result.installed).toEqual(['nerve-kanban']);
+    expect(result.migrated).toEqual([]);
+    expect(lstatSync(legacyLink).isSymbolicLink()).toBe(true);
+    expect(readFileSync(path.join(devCheckout, 'SKILL.md'), 'utf-8')).toBe('local checkout');
+    expect(log.lines.some((line) => line.startsWith(`warn Left ${legacyLink} alone: it is a symbolic link`))).toBe(true);
+  });
 });
 
 describe('installBundledSkills: a custom state directory', () => {

@@ -68,9 +68,11 @@ Thanks for helping. This guide gets you from a clone to a merged pull request.
 | `npm run start:server` | Run the server from source with `tsx`, no watch |
 | `npm run preview` | Vite preview of the built frontend |
 | `npm run setup` | Interactive setup wizard |
+| `npm run skills:install` | Install bundled agent skills into OpenClaw's shared skills directory |
 | `npm run update` | Built-in updater (see [docs/UPDATING.md](docs/UPDATING.md)) |
 | `npm test` | Vitest (watch mode in a terminal) |
 | `npm run test:coverage` | Vitest with V8 coverage |
+| `npm run test:sim` | Seeded simulation tests for `ChatContext` (`SIM_SEEDS`, default 100) |
 | `npm run lint` | ESLint |
 
 ## Project structure
@@ -79,9 +81,10 @@ Thanks for helping. This guide gets you from a clone to a merged pull request.
 openclaw-nerve/
 ├── src/                    # Frontend (React 19 + TypeScript + Tailwind CSS v4)
 │   ├── features/           # One directory per product surface:
-│   │                       #   activity, auth, beads, charts, chat, command-palette,
-│   │                       #   connect, dashboard, file-browser, kanban, markdown,
-│   │                       #   memory, sessions, settings, tts, voice, workspace
+│   │                       #   attention, auth, beads, calls, charts, chat, command-palette,
+│   │                       #   connect, dashboard, file-browser, kanban, markdown, memory,
+│   │                       #   questions, sessions, settings, system, tts, voice, voice-call,
+│   │                       #   workspace
 │   ├── components/         # App chrome and shared UI (ui/ holds primitives)
 │   ├── contexts/           # Gateway, Settings, Session and Chat contexts
 │   ├── hooks/              # Cross-cutting hooks (WebSocket, chat parts, SSE, shortcuts)
@@ -101,7 +104,7 @@ openclaw-nerve/
 ├── bin/                    # Updater CLI entry point
 ├── config/                 # TypeScript project configs
 ├── public/                 # Static assets (fonts, sounds, highlight themes)
-├── skills/                 # Agent skill shipped with Nerve (nerve-kanban)
+├── skills/                 # Bundled agent skills (nerve-kanban, nerve-questions, nerve-rich-output)
 ├── docs/                   # User, operator and contributor docs
 ├── install.sh              # One-command installer
 ├── DESIGN.md               # UI design system (source of truth for UI work)
@@ -170,7 +173,7 @@ npm run lint
 
 - `react-hooks/exhaustive-deps` is a warning: keep dependency arrays honest.
 - Type checking is separate: every TypeScript project in `config/` is `strict`, and `npm run build` runs `tsc -b`.
-- `dist/`, `server-dist/` and `.worktrees/` are ignored.
+- `dist/`, `server-dist/`, `bin-dist/` and `.worktrees/` are ignored.
 
 CI fails if lint fails, so fix issues before you push.
 

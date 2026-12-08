@@ -3,6 +3,8 @@
  */
 
 import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { EXIT_CODES, UpdateError } from './types.js';
 
 const EXEC_TIMEOUT = 300_000; // 5 minutes
@@ -48,14 +50,30 @@ export function gitCheckoutLocal(cwd: string, ref: string): void {
 }
 
 /**
+ * Check whether package.json's build script already runs build:server.
+ */
+function buildScriptRunsServerBuild(cwd: string): boolean {
+  try {
+    const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf-8')) as {
+      scripts?: Record<string, string>;
+    };
+    return typeof pkg.scripts?.build === 'string' && pkg.scripts.build.includes('build:server');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Run npm install, then build client and server.
  */
 export function buildProject(cwd: string): void {
   const steps: [string, string][] = [
     ['npm install', 'npm install failed'],
-    ['npm run build', 'Client build failed'],
-    ['npm run build:server', 'Server build failed'],
+    ['npm run build', 'Project build failed'],
   ];
+  if (!buildScriptRunsServerBuild(cwd)) {
+    steps.push(['npm run build:server', 'Server build failed']);
+  }
 
   for (const [cmd, label] of steps) {
     try {

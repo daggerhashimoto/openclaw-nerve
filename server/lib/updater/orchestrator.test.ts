@@ -301,4 +301,47 @@ describe('orchestrate', () => {
       expect(mocks.refreshBundledSkills).not.toHaveBeenCalled();
     });
   });
+
+  describe('manual --rollback', () => {
+    it('honors --no-restart and passes null serviceManager to rollback', async () => {
+      const serviceManager = makeServiceManager({
+        manualRestartCommand: () => 'sudo systemctl restart nerve.service',
+      });
+      mocks.detectServiceManager.mockReturnValue(serviceManager);
+      const reporter = makeReporter();
+
+      const code = await orchestrate({ ...options, rollback: true, noRestart: true }, reporter);
+
+      expect(code).toBe(EXIT_CODES.SUCCESS);
+      expect(mocks.detectServiceManager).not.toHaveBeenCalled();
+      expect(mocks.rollback).toHaveBeenCalledWith(options.cwd, null, reporter);
+    });
+
+    it('runs manualRestartCommand preflight before rolling back and exits 10 when sudo needs a password', async () => {
+      const serviceManager = makeServiceManager({
+        manualRestartCommand: () => 'sudo systemctl restart nerve.service',
+      });
+      mocks.detectServiceManager.mockReturnValue(serviceManager);
+      const reporter = makeReporter();
+
+      const code = await orchestrate({ ...options, rollback: true, noRestart: false }, reporter);
+
+      expect(code).toBe(EXIT_CODES.PREFLIGHT);
+      expect(mocks.rollback).not.toHaveBeenCalled();
+      expect(reporter.fail).toHaveBeenCalledWith(
+        expect.stringContaining('npm run update -- --rollback --no-restart && sudo systemctl restart nerve.service'),
+      );
+    });
+
+    it('passes the detected serviceManager when restart can run unattended', async () => {
+      const serviceManager = makeServiceManager();
+      mocks.detectServiceManager.mockReturnValue(serviceManager);
+      const reporter = makeReporter();
+
+      const code = await orchestrate({ ...options, rollback: true, noRestart: false }, reporter);
+
+      expect(code).toBe(EXIT_CODES.SUCCESS);
+      expect(mocks.rollback).toHaveBeenCalledWith(options.cwd, serviceManager, reporter);
+    });
+  });
 });

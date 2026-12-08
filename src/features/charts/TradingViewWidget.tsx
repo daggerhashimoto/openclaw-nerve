@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ChartData } from './extractCharts';
+import { useThemeVersion } from './useThemeVersion';
 
 /**
  * TradingView Advanced Chart widget using official script injection.
@@ -12,6 +13,7 @@ export default function TradingViewWidget({ chart }: { chart: ChartData }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const symbol = chart.symbol || 'TVC:GOLD';
   const interval = chart.interval || 'W';
+  const themeVersion = useThemeVersion();
 
   useEffect(() => {
     const container = containerRef.current;
@@ -61,7 +63,7 @@ export default function TradingViewWidget({ chart }: { chart: ChartData }) {
     return () => {
       container.innerHTML = '';
     };
-  }, [symbol, interval]);
+  }, [symbol, interval, themeVersion]);
 
   return (
     <div className="mt-3 w-full">

@@ -837,15 +837,16 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       )}
 
       {/* Messages */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        role="log"
-        aria-label="Chat messages"
-        className="nerve-room flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6"
-        // The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well
-        style={{ overflowAnchor: 'none' }}
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          role="log"
+          aria-label="Chat messages"
+          className="nerve-room flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6"
+          // The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well
+          style={{ overflowAnchor: 'none' }}
+        >
         {/* The transcript takes the whole column; prose is capped only on very wide screens (--reading-measure) */}
         <div ref={contentRef} className="flex w-full flex-col gap-1 py-4">
           {/* The way back to older messages: the sentinel that asks for more, a page being read, a read that failed, the start */}
@@ -903,12 +904,13 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
             </>
           )}
         </div>
-      </div>
+        </div>
 
-      {/* Scroll-to-bottom button */}
-      {!autoScroll && (
-        <ScrollToBottomButton onClick={handleScrollToBottom} unreadCount={unreadCount} />
-      )}
+        {/* Scroll-to-bottom button anchored inside the message viewport above QuestionDock and InputBar */}
+        {!autoScroll && (
+          <ScrollToBottomButton onClick={handleScrollToBottom} unreadCount={unreadCount} />
+        )}
+      </div>
 
       {/* An agent's question waits above the composer it would otherwise be typed into */}
       {questionDock}

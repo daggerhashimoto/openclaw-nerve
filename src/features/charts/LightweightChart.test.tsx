@@ -1,6 +1,6 @@
 /** Tests for LightweightChart: how the library is configured for the chart's labels. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import type { ChartData } from './extractCharts';
 
 const { createChart } = vi.hoisted(() => ({ createChart: vi.fn() }));
@@ -60,5 +60,26 @@ describe('LightweightChart', () => {
     render(<LightweightChart chart={chart} />);
 
     expect(chartOptions().localization?.timeFormatter?.(5)).toBe('');
+  });
+
+  it('renders a clean fallback alert when chart initialization or setData throws', async () => {
+    const remove = vi.fn();
+    createChart.mockReturnValueOnce({
+      addSeries: () => ({
+        setData: () => { throw new Error('invalid series point'); },
+      }),
+      timeScale: () => ({ fitContent: vi.fn() }),
+      remove,
+    });
+
+    const chart: ChartData = {
+      type: 'line',
+      data: { labels: ['A', 'B'], values: [1, 2] },
+    };
+    const { getByRole } = render(<LightweightChart chart={chart} />);
+    await waitFor(() => {
+      expect(getByRole('alert')).toHaveTextContent('Chart failed to render');
+    });
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 });

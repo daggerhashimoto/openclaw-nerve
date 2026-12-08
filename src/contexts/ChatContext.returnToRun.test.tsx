@@ -83,7 +83,28 @@ describe('ChatContext when coming back to a room mid-run', () => {
     // `late`: a held read answers with the room as it stands when released, as a read the gateway took after the frames before it
     const hold = { reads: false, late: false };
     const failing = { reset: false };
+    const deferred: { send?: () => void; reset?: () => void; sendError?: Error; resetError?: Error } = {};
     const rpcMock = vi.fn<(method: string, params?: Record<string, unknown>) => Promise<unknown>>(async (method, params) => {
+      if (method === 'chat.send' && deferred.sendError) {
+        const err = deferred.sendError;
+        return new Promise((_, reject) => {
+          deferred.send = () => reject(err);
+        });
+      }
+      if (method === 'sessions.reset' && deferred.reset === undefined && (deferred.resetError || failing.reset)) {
+        if (deferred.resetError) {
+          const err = deferred.resetError;
+          return new Promise((_, reject) => {
+            deferred.reset = () => reject(err);
+          });
+        }
+        throw new Error('reset refused');
+      }
+      if (method === 'sessions.reset' && deferred.reset === null) {
+        return new Promise((resolve) => {
+          deferred.reset = () => resolve({});
+        });
+      }
       if (method === 'chat.history') {
         const answerNow = () => {
           const room: Room = rooms[params?.sessionKey as string] ?? { history: [] };
@@ -191,7 +212,7 @@ describe('ChatContext when coming back to a room mid-run', () => {
 
     const failReset = () => { failing.reset = true; };
 
-    return { failReset, getChat: () => chat!, emit, rerenderWith, goTo, settle, hold, held, releaseReads, runGoing, runOver, rooms, calls, chatFrame, agentFrame };
+    return { failReset, deferred, getChat: () => chat!, emit, rerenderWith, goTo, settle, hold, held, releaseReads, runGoing, runOver, rooms, calls, chatFrame, agentFrame };
   }
 
   const activity = (chat: ChatApi) => chat.activityLog.map((e) => [e.id, e.phase, e.startedAt]);
@@ -906,8 +927,11 @@ describe('ChatContext when coming back to a room mid-run', () => {
       await act(async () => { await t.getChat().confirmReset(); });
       await t.releaseReads();
 
-      await waitFor(() => expect(t.getChat().stream.html).toContain('and the disk'));
+      await waitFor(() => expect(t.getChat().isGenerating).toBe(false));
+      expect(t.getChat().runStartedAt).toBeNull();
+      expect(t.getChat().stream.html).toBe('');
       expect(t.getChat().stream.html).not.toContain('Looking');
+      expect(t.getChat().stream.html).not.toContain('and the disk');
     });
 
     it('a base read still joins when a prompt is sent while it is out', async () => {
@@ -937,6 +961,98 @@ describe('ChatContext when coming back to a room mid-run', () => {
       t.emit('chat', t.chatFrame({ state: 'delta', seq: 3, deltaText: ' through' }));
       await waitFor(() => expect(t.getChat().stream.html).toContain('Looking through'));
       expect(t.calls('chat.history')).toHaveLength(reads);
+    });
+  });
+
+  describe('cross-room send and reset isolation', () => {
+    it('switching rooms during an in-flight send failure does not corrupt the new room transcript', async () => {
+      const t = await setup(MAIN);
+      t.deferred.sendError = new Error('gateway down');
+
+      let sendPromise!: Promise<{ ok: boolean }>;
+      act(() => {
+        sendPromise = t.getChat().handleSend('Draft for main');
+      });
+      await waitFor(() => expect(typeof t.deferred.send).toBe('function'));
+
+      await t.goTo(LINUS);
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Hello Linus']);
+
+      await act(async () => {
+        t.deferred.send!();
+        await sendPromise;
+      });
+      await t.settle();
+
+      const linusTexts = t.getChat().messages.map((m) => m.rawText);
+      expect(linusTexts).toEqual(['Hello Linus']);
+      expect(linusTexts.some((txt) => txt.includes('Send error'))).toBe(false);
+    });
+
+    it('switching rooms during an in-flight reset does not wipe the new room transcript', async () => {
+      const t = await setup(MAIN);
+      t.deferred.reset = null as unknown as () => void;
+
+      let resetPromise!: Promise<void>;
+      act(() => {
+        resetPromise = t.getChat().confirmReset();
+      });
+      await waitFor(() => expect(typeof t.deferred.reset).toBe('function'));
+
+      await t.goTo(LINUS);
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Hello Linus']);
+
+      await act(async () => {
+        t.deferred.reset!();
+        await resetPromise;
+      });
+      await t.settle();
+
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Hello Linus']);
+    });
+
+    it('switching rooms during a failing reset does not append Reset failed to the new room', async () => {
+      const t = await setup(MAIN);
+      t.deferred.resetError = new Error('reset denied');
+
+      let resetPromise!: Promise<void>;
+      act(() => {
+        resetPromise = t.getChat().confirmReset();
+      });
+      await waitFor(() => expect(typeof t.deferred.reset).toBe('function'));
+
+      await t.goTo(LINUS);
+      await act(async () => {
+        t.deferred.reset!();
+        await resetPromise;
+      });
+      await t.settle();
+
+      const linusTexts = t.getChat().messages.map((m) => m.rawText);
+      expect(linusTexts).toEqual(['Hello Linus']);
+      expect(linusTexts.some((txt) => txt.includes('Reset failed'))).toBe(false);
+    });
+
+    it('confirmReset mid-run clears generating spinner and streaming bubble immediately', async () => {
+      const t = await setup(MAIN);
+      t.emit('chat', t.chatFrame({ state: 'status', seq: 1, phase: 'preparing_workspace' }));
+      t.emit('chat', t.chatFrame({
+        state: 'delta',
+        seq: 2,
+        deltaText: 'Streaming answer',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Streaming answer' }], timestamp: NOW },
+      }));
+      await waitFor(() => expect(t.getChat().isGenerating).toBe(true));
+      await waitFor(() => expect(t.getChat().stream.html).toContain('Streaming answer'));
+
+      await act(async () => {
+        await t.getChat().confirmReset();
+      });
+
+      expect(t.getChat().isGenerating).toBe(false);
+      expect(t.getChat().runStartedAt).toBeNull();
+      expect(t.getChat().stream.html).toBe('');
+      expect(t.getChat().messages.some((m) => m.rawText.includes('Session reset'))).toBe(true);
     });
   });
 });

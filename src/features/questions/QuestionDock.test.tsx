@@ -184,6 +184,35 @@ describe('QuestionDock', () => {
     );
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('caps mobile dock height and gives step chips and action buttons 44px mobile touch targets', () => {
+    const prompt = parseQuestionRecord(lifestyleRecord())!;
+    const { container } = render(
+      <QuestionDock
+        prompts={[prompt]}
+        drafts={{}}
+        steps={{ [prompt.id]: 0 }}
+        submitting={{}}
+        errors={{}}
+        notices={{}}
+        onToggleOption={vi.fn()}
+        onFreeText={vi.fn()}
+        onStep={vi.fn()}
+        onSubmit={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+
+    const section = container.querySelector('section.nerve-question-dock');
+    expect(section).not.toBeNull();
+    expect(section).toHaveClass('max-h-[45vh]', 'overflow-y-auto');
+
+    const stepChip = screen.getByRole('button', { name: /Question 1/i });
+    expect(stepChip).toHaveClass('max-sm:min-h-[44px]!');
+
+    expect(screen.getByRole('button', { name: 'Skip' })).toHaveClass('max-sm:min-h-[44px]');
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveClass('max-sm:min-h-[44px]');
+  });
 });
 
 describe('question summaries in the transcript', () => {

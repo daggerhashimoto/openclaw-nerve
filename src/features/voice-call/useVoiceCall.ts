@@ -20,6 +20,7 @@ import {
 import { resolveRealtimeReadiness } from './readiness';
 import { RealtimeCallTransport } from './realtimeTransport';
 import type { VoiceTranscriptLine } from './types';
+import { setVoiceCallActive } from './voiceCallActive';
 
 export interface VoiceCallTarget {
   /** Agent-scoped session key, e.g. agent:linus:main. */
@@ -128,6 +129,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     transportRef.current = null;
     releaseMedia();
     void closeCurrentSession();
+    setVoiceCallActive(false);
     dispatch({ type: 'FAIL', code, message });
   }, [closeCurrentSession, releaseMedia]);
 
@@ -141,6 +143,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     }
 
     startingRef.current = true;
+    setVoiceCallActive(true);
     generationRef.current += 1;
     const generation = generationRef.current;
     const isCurrent = () => generation === generationRef.current;
@@ -280,6 +283,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     transportRef.current = null;
     releaseMedia();
     await closeCurrentSession();
+    setVoiceCallActive(false);
     dispatch({ type: 'CLOSED' });
   }, [closeCurrentSession, releaseMedia]);
 
@@ -303,6 +307,7 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
   /** Hard teardown used when the page goes away or the overlay unmounts. */
   const hardClose = useCallback(() => {
     startingRef.current = false;
+    setVoiceCallActive(false);
     generationRef.current += 1;
     transportRef.current?.stop();
     transportRef.current = null;
@@ -319,6 +324,17 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
       });
     }
   }, [releaseMedia]);
+
+  // Keep the shared voice-call-active store in sync with call phases so dictation
+  // and wake-word listeners yield the microphone while a realtime call is active.
+  useEffect(() => {
+    const active = state.phase === 'requesting-mic'
+      || state.phase === 'creating'
+      || state.phase === 'connecting'
+      || state.phase === 'connected'
+      || state.phase === 'ending';
+    setVoiceCallActive(active);
+  }, [state.phase]);
 
   // The call button tap mounts this hook; ask for the microphone immediately.
   useEffect(() => {

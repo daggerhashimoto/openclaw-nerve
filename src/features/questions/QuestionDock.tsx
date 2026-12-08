@@ -184,7 +184,7 @@ export function QuestionDock({
     <span className="inline-flex shrink-0 items-center">
       <button
         type="button"
-        className="shell-icon-button"
+        className="shell-icon-button max-sm:min-h-[44px] max-sm:min-w-[44px]"
         aria-label="Previous question request"
         disabled={index === 0}
         onClick={() => setActiveIndex(Math.max(0, index - 1))}
@@ -194,7 +194,7 @@ export function QuestionDock({
       <span className="font-mono text-[0.8rem] tabular text-muted-foreground">{index + 1} of {prompts.length}</span>
       <button
         type="button"
-        className="shell-icon-button"
+        className="shell-icon-button max-sm:min-h-[44px] max-sm:min-w-[44px]"
         aria-label="Next question request"
         disabled={index === prompts.length - 1}
         onClick={() => setActiveIndex(Math.min(prompts.length - 1, index + 1))}
@@ -214,7 +214,7 @@ export function QuestionDock({
             <span className="shrink-0">{agentLabel}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{question.question}</span>
             {requestNav}
-            <Button size="sm" variant="outline" onClick={() => setCollapsed(false)} aria-label="Open the question">
+            <Button size="sm" variant="outline" className="max-sm:min-h-[44px] max-sm:min-w-[44px]" onClick={() => setCollapsed(false)} aria-label="Open the question">
               <ChevronUp aria-hidden="true" />
               Answer
             </Button>
@@ -246,7 +246,7 @@ export function QuestionDock({
           // aborts the agent's run.
           data-owns-escape=""
           onKeyDown={handleKeyDown}
-          className="nerve-question-dock relative flex max-h-[min(60vh,32rem)] flex-col rounded-[4px] outline-none"
+          className="nerve-question-dock relative flex max-h-[45vh] flex-col overflow-y-auto rounded-[4px] outline-none sm:max-h-[min(60vh,32rem)]"
         >
           <Pane state="operator" size="sm" className="nerve-question-pane" label="Waiting on you" />
 
@@ -261,7 +261,7 @@ export function QuestionDock({
                     <button
                       key={q.questionId}
                       type="button"
-                      className="shell-chip nerve-question-step"
+                      className="shell-chip nerve-question-step max-sm:min-h-[44px]! max-sm:min-w-[44px]!"
                       data-active={i === step}
                       aria-current={i === step ? 'step' : undefined}
                       aria-label={`Question ${i + 1}${q.header ? `: ${q.header}` : ''}${done ? ', answered' : ''}`}
@@ -281,7 +281,7 @@ export function QuestionDock({
               {requestNav}
               <button
                 type="button"
-                className="shell-icon-button"
+                className="shell-icon-button max-sm:min-h-[44px] max-sm:min-w-[44px]"
                 aria-label="Collapse the question"
                 title="Collapse (Esc)"
                 onClick={() => setCollapsed(true)}
@@ -318,7 +318,7 @@ export function QuestionDock({
                       aria-checked={chosen}
                       disabled={busy}
                       onClick={() => choose(question, value)}
-                      className="nerve-question-option flex min-h-11 w-full items-start gap-2.5 rounded-[3px] px-2.5 py-1.5 text-left transition-colors duration-[120ms] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[var(--row-unit)]"
+                      className="nerve-question-option flex min-h-[44px] w-full items-start gap-2.5 rounded-[3px] px-2.5 py-1.5 text-left transition-colors duration-[120ms] hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[var(--row-unit)]"
                     >
                       <Pane state={chosen ? 'operator' : 'off'} size="sm" className="mt-[0.3rem] shrink-0" />
                       <span className="flex min-w-0 flex-1 flex-col">
@@ -350,7 +350,7 @@ export function QuestionDock({
                   value={draft?.freeText ?? ''}
                   disabled={busy}
                   onChange={(e) => onFreeText(prompt.id, question.questionId, e.target.value)}
-                  className="nerve-question-other h-11 w-full rounded-[3px] border border-input bg-background px-2.5 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:h-8 sm:text-[0.867rem]"
+                  className="nerve-question-other min-h-[44px] w-full rounded-[3px] border border-input bg-background px-2.5 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:h-8 sm:min-h-0 sm:text-[0.867rem]"
                 />
               ) : (
                 <textarea
@@ -362,7 +362,7 @@ export function QuestionDock({
                   placeholder={question.options.length > 0 ? 'Or write your own answer' : 'Write your answer'}
                   aria-describedby={`${otherId}-hint`}
                   onChange={(e) => onFreeText(prompt.id, question.questionId, e.target.value)}
-                  className="nerve-question-other block min-h-11 w-full resize-none rounded-[3px] border border-input bg-background px-2.5 py-2 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:min-h-[2.133rem] sm:py-1.5 sm:text-[0.867rem]"
+                  className="nerve-question-other block min-h-[44px] w-full resize-none rounded-[3px] border border-input bg-background px-2.5 py-2 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-1 focus-visible:outline-ring sm:min-h-[2.133rem] sm:py-1.5 sm:text-[0.867rem]"
                 />
               )}
               <span id={`${otherId}-hint`} className="sr-only">
@@ -396,6 +396,7 @@ export function QuestionDock({
               disabled={busy}
               onClick={() => onSkip(prompt.id)}
               title="Decline every question in this request"
+              className="max-sm:min-h-[44px] max-sm:min-w-[44px]"
             >
               Skip
             </Button>
@@ -413,7 +414,7 @@ export function QuestionDock({
             )}
             <span className="ml-auto flex items-center gap-2">
               {step > 0 && (
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => onStep(prompt.id, step - 1)}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => onStep(prompt.id, step - 1)} className="max-sm:min-h-[44px] max-sm:min-w-[44px]">
                   Back
                 </Button>
               )}
@@ -421,7 +422,7 @@ export function QuestionDock({
                 size="sm"
                 disabled={primaryDisabled}
                 onClick={goNext}
-                className="font-semibold"
+                className="font-semibold max-sm:min-h-[44px] max-sm:min-w-[44px]"
               >
                 {primaryLabel}
               </Button>

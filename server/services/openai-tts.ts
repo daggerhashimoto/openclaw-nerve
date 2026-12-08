@@ -64,6 +64,7 @@ export async function synthesizeOpenAI(
         instructions: ttsConfig.instructions,
       }),
     }),
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!resp.ok) {

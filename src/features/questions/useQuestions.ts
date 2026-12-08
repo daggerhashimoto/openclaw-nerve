@@ -84,6 +84,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
 
   // Prompts that arrived while a list request was in flight are newer than its snapshot.
   const listInFlightRef = useRef(0);
+  const listSeqRef = useRef(0);
   const arrivedDuringListRef = useRef<Set<string>>(new Set());
 
   // ── Gateway events ──
@@ -101,12 +102,14 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     }
   }), [subscribe, update]);
 
-  // ── Recovery: question.list ──
+  // Recovery: question.list
   const refresh = useCallback(async () => {
+    const seq = ++listSeqRef.current;
     listInFlightRef.current += 1;
     if (listInFlightRef.current === 1) arrivedDuringListRef.current = new Set();
     try {
       const result = await rpcRef.current('question.list', {}) as { questions?: unknown } | null;
+      if (seq !== listSeqRef.current) return;
       const raw = Array.isArray(result?.questions) ? result.questions : null;
       if (!raw) return;
       const listed = raw.map(parseQuestionRecord).filter((p): p is QuestionPrompt => p !== null);
@@ -200,7 +203,9 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     if (!prompt || !text.trim()) return false;
     update((st) => {
       const routed = routeTypedMessage(prompt, st.drafts[prompt.id], st.steps[prompt.id] ?? 0, text);
-      let next: QuestionsState = { ...st, drafts: { ...st.drafts, [prompt.id]: routed.drafts } };
+      const nextErrors = { ...st.errors };
+      delete nextErrors[prompt.id];
+      let next: QuestionsState = { ...st, drafts: { ...st.drafts, [prompt.id]: routed.drafts }, errors: nextErrors };
       const firstFilled = prompt.questions.findIndex((q) => q.questionId === routed.filled[0]);
       if (firstFilled >= 0) next = setStepState(next, prompt.id, firstFilled);
       return setNotice(next, prompt.id, routed.filled.length > 1

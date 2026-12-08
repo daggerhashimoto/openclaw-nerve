@@ -574,4 +574,39 @@ describe('ChatHeader', () => {
       expect(declineNativePermissions).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('mobile layout and touch targets', () => {
+    it('renders mobile header controls as separate 44px touch targets and wraps model/effort cleanly', () => {
+      vi.mocked(useModelEffort).mockReturnValue(defaultMockHook as unknown as ReturnType<typeof useModelEffort>);
+
+      render(
+        <ChatHeader
+          onReset={mockOnReset}
+          onAbort={mockOnAbort}
+          onCall={vi.fn()}
+          isGenerating={false}
+          agentName="Agent"
+          onToggleFileBrowser={mockOnToggleFileBrowser}
+          isFileBrowserCollapsed={true}
+          onToggleMobileTopBar={mockOnToggleMobileTopBar}
+          isMobileTopBarHidden={false}
+        />,
+      );
+
+      const hideBtn = screen.getByRole('button', { name: /hide header controls/i });
+      const explorerBtn = screen.getByRole('button', { name: /open file explorer/i });
+      expect(hideBtn).toHaveClass('min-h-[44px]', 'min-w-[44px]');
+      expect(explorerBtn).toHaveClass('min-h-[44px]', 'min-w-[44px]');
+      expect(hideBtn.parentElement).not.toHaveClass('flex-col');
+
+      const modelBtn = screen.getByRole('button', { name: 'Model' });
+      const effortBtn = screen.getByRole('button', { name: 'Effort' });
+      expect(modelBtn).toHaveClass('min-h-[44px]');
+      expect(effortBtn).toHaveClass('min-h-[44px]');
+      expect(modelBtn.closest('[class*="@max-[40rem]:basis-full"]')).not.toBeNull();
+
+      expect(screen.getByTestId('chat-call-button')).toHaveClass('min-h-[44px]', 'min-w-[44px]');
+      expect(screen.getByRole('button', { name: /reset session/i })).toHaveClass('min-h-[44px]', 'min-w-[44px]');
+    });
+  });
 });

@@ -334,7 +334,14 @@ export class RealtimeCallTransport {
           this.options.callbacks.onStatus('thinking');
           break;
         case 'error':
+          if (this.responseState === 'requested') {
+            this.responseState = 'idle';
+          }
           this.options.callbacks.onNotice(event.message);
+          if (this.responseState === 'idle' && this.pendingResponseCreate && !this.closed) {
+            this.pendingResponseCreate = false;
+            this.requestResponseCreate();
+          }
           break;
         case 'ignored':
         default:

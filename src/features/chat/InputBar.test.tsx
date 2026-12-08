@@ -2,6 +2,7 @@ import { createRef } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { InputBar, type InputBarHandle, resetInputBarComposerSnapshotForTests } from './InputBar';
+import { setVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 import { compressImage } from './image-compress';
 import { BackNavigationContext } from '@/pwa/backNavigationContext';
 import { createBackNavigator, type BackNavigationWindow } from '@/pwa/backNavigation';
@@ -1505,7 +1506,7 @@ describe('InputBar', () => {
       renderComposer();
 
       const mic = screen.getByRole('button', { name: 'Start voice input' });
-      expect(mic).toHaveClass('min-h-11', 'min-w-11');
+      expect(mic).toHaveClass('min-h-[44px]', 'min-w-[44px]');
     });
 
     it('keeps the microphone hidden on fine-pointer layouts', () => {
@@ -1798,5 +1799,123 @@ describe('InputBar ArrowUp behavior', () => {
 
     expect(screen.queryByText('Workspace path attachments are disabled by configuration.')).not.toBeInTheDocument();
     expect(screen.getByText('early.md')).toBeInTheDocument();
+  });
+
+  it('disables the voice button while a realtime voice call is active and uses 44px mobile touch targets', () => {
+    resetInputBarComposerSnapshotForTests();
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: (query: string) => ({
+        matches: query.includes('pointer: coarse'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }),
+    });
+    setVoiceCallActive(false);
+    onTestFinished(() => {
+      setVoiceCallActive(false);
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    });
+
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+    const sendBtn = screen.getByRole('button', { name: 'Send message' });
+    const attachBtn = screen.getByRole('button', { name: /attach photos or files/i });
+    const micBtn = screen.getByRole('button', { name: 'Start voice input' });
+
+    expect(sendBtn).toHaveClass('min-h-[44px]');
+    expect(attachBtn).toHaveClass('max-sm:min-h-[44px]', 'max-sm:min-w-[44px]');
+    expect(micBtn).toBeEnabled();
+
+    act(() => {
+      setVoiceCallActive(true);
+    });
+    expect(screen.getByRole('button', { name: 'Voice input paused during call' })).toBeDisabled();
+
+    act(() => {
+      setVoiceCallActive(false);
+    });
+    expect(screen.getByRole('button', { name: 'Start voice input' })).toBeEnabled();
+  });
+
+  it('enforces MAX_ATTACHMENTS atomically across concurrent file staging batches and revokes overflow blob URLs', async () => {
+    resetInputBarComposerSnapshotForTests();
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    let blobSeq = 0;
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:test-${++blobSeq}`);
+    const resolvers: Array<() => void> = [];
+    let fileCounter = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/upload-config') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            twoModeEnabled: true,
+            inlineEnabled: true,
+            fileReferenceEnabled: true,
+            inlineAttachmentMaxMb: 4,
+          }),
+        } as Response);
+      }
+      if (url === '/api/upload-reference/resolve') {
+        const idx = ++fileCounter;
+        return new Promise<Response>((resolve) => {
+          resolvers.push(() => resolve({
+            ok: true,
+            json: async () => ({
+              ok: true,
+              items: [{
+                canonicalPath: `uploads/photo-${idx}.png`,
+                absolutePath: `/workspace/uploads/photo-${idx}.png`,
+                originalName: `photo-${idx}.png`,
+                sizeBytes: 128,
+                mimeType: 'image/png',
+              }],
+            }),
+          } as Response));
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+    });
+    onTestFinished(() => {
+      revokeSpy.mockRestore();
+      createSpy.mockRestore();
+      fetchSpy.mockRestore();
+      resetInputBarComposerSnapshotForTests();
+    });
+
+    const { container } = render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    await waitFor(() => expect(fileInput).toBeTruthy());
+
+    const makePng = (name: string) => new File(['png'], name, { type: 'image/png' });
+
+    // Fire two concurrent batches of 3 files each (6 total > MAX_ATTACHMENTS = 4)
+    fireEvent.change(fileInput, { target: { files: [makePng('a1.png'), makePng('a2.png'), makePng('a3.png')] } });
+    fireEvent.change(fileInput, { target: { files: [makePng('b1.png'), makePng('b2.png'), makePng('b3.png')] } });
+
+    await waitFor(() => expect(resolvers).toHaveLength(6));
+
+    await act(async () => {
+      for (const resolve of resolvers) resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    const removeButtons = screen.getAllByRole('button', { name: /remove/i });
+    expect(removeButtons).toHaveLength(4);
+    expect(revokeSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/only 4 files are allowed per message/i)).toBeInTheDocument();
   });
 });

@@ -56,6 +56,7 @@ export async function synthesizeXiaomi(
         voice: effectiveVoice,
       },
     }),
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!resp.ok) {

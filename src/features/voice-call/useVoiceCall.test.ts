@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { voiceCallApi } from './api';
 import { useVoiceCall } from './useVoiceCall';
+import { isVoiceCallActive } from './voiceCallActive';
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api')>();
@@ -173,6 +174,19 @@ describe('useVoiceCall', () => {
     // Ending B must still close B's session.
     await act(async () => { await result.current.end(); });
     expect(closedIds()).toEqual(['voice-a', 'voice-b']);
+    unmount();
+  });
+
+  it('publishes voiceCallActive=true during an active call and clears it when the call ends', async () => {
+    api.create.mockResolvedValueOnce(created('voice-active-1'));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+
+    expect(isVoiceCallActive()).toBe(true);
+    await waitFor(() => expect(result.current.state.phase).toBe('connected'));
+    expect(isVoiceCallActive()).toBe(true);
+
+    await act(async () => { await result.current.end(); });
+    expect(isVoiceCallActive()).toBe(false);
     unmount();
   });
 });

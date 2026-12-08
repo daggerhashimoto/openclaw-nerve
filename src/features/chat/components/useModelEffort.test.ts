@@ -1060,6 +1060,85 @@ describe('useModelEffort', () => {
       expect(result.current.selectedModel).toBe(QWEN.id);
     });
 
+    it('does not roll back effort or show an error in a room opened while an earlier effort patch fails', async () => {
+      stubRuntime({ [MAIN]: GLM.id, [OTHER]: QWEN.id });
+      let failFirst: () => void = () => {};
+      const rpc = vi.fn()
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { failFirst = () => reject(new Error('effort failed')); }))
+        .mockRejectedValueOnce(new Error('effort retry failed'));
+      const rooms = useRooms([
+        { key: MAIN, model: GLM.id, thinkingLevel: 'low' },
+        { key: OTHER, model: QWEN.id, thinkingLevel: 'high' },
+      ], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.selectedEffort).toBe('low');
+      });
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let changePromise: Promise<void> = Promise.resolve();
+      await act(async () => {
+        changePromise = result.current.handleEffortChange('medium');
+      });
+      expect(result.current.selectedEffort).toBe('medium');
+
+      // Switch rooms while MAIN's effort patch is in flight
+      rooms.currentSession = OTHER;
+      rerender();
+      expect(result.current.selectedEffort).toBe('high');
+
+      await act(async () => {
+        failFirst();
+        await vi.advanceTimersByTimeAsync(1_100);
+        await changePromise;
+      });
+
+      // OTHER's effort and error state must remain untouched
+      expect(result.current.selectedEffort).toBe('high');
+      expect(result.current.uiError).toBeNull();
+    });
+
+    it('clears the 3s effort unlock timer when switching rooms so it does not unlock the new room', async () => {
+      stubRuntime({ [MAIN]: GLM.id, [OTHER]: QWEN.id });
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([
+        { key: MAIN, model: GLM.id, thinkingLevel: 'low' },
+        { key: OTHER, model: QWEN.id, thinkingLevel: 'low' },
+      ], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.selectedEffort).toBe('low');
+      });
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => {
+        await result.current.handleEffortChange('high');
+      });
+
+      // Switch to OTHER at 1s and start a new effort change there
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      rooms.currentSession = OTHER;
+      rerender();
+      await act(async () => {
+        await result.current.handleEffortChange('medium');
+      });
+      expect(result.current.selectedEffort).toBe('medium');
+
+      // Advance past MAIN's 3s mark (2.1s more = 3.1s since MAIN's pick, 2.1s since OTHER's pick)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+
+      // Stale poll on OTHER must still be blocked by OTHER's own optimistic lock
+      rooms.sessions = rooms.sessions.map((row) => (row.key === OTHER ? { ...row, thinkingLevel: 'low' } : row));
+      rerender();
+      expect(result.current.selectedEffort).toBe('medium');
+    });
+
     it('still lets the confirmation poll set the model of the room the pick was made in', async () => {
       const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
       const rpc = vi.fn().mockResolvedValue({ ok: true });

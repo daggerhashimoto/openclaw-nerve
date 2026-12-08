@@ -239,4 +239,95 @@ describe('NativePushDelivery', () => {
     expect(summary).toMatchObject({ attempted: 0, delivered: 0 });
     expect(push.send).not.toHaveBeenCalled();
   });
+
+  it('suppresses a ring when the call ends while the agent name lookup is still in flight', async () => {
+    const store = new NativeDeviceStore();
+    const { key } = register(store, 'phone');
+    const push = provider();
+    const delivery = new NativePushDelivery({ store, provider: push, now: () => NOW });
+
+    let resolveName!: (name: string) => void;
+    let firstLookup = true;
+    const notifier = createNativeCallNotifier(delivery, {
+      now: () => NOW,
+      resolveAgentName: async () => {
+        if (firstLookup) {
+          firstLookup = false;
+          return new Promise<string>((resolve) => { resolveName = resolve; });
+        }
+        return 'Linus';
+      },
+    });
+
+    const ringPromise = notifier.onIncomingCall({
+      id: 'call_early_end',
+      agentId: 'linus',
+      reason: 'Quick sync',
+      state: 'ringing',
+      ringUntil: NOW + 60_000,
+    });
+    // Let the queued ring enter resolveAgentName before ending the call
+    await Promise.resolve();
+    const endPromise = notifier.onCallRequestEnded({
+      id: 'call_early_end',
+      agentId: 'linus',
+      reason: 'Quick sync',
+      state: 'cancelled',
+      ringUntil: NOW + 60_000,
+    });
+
+    resolveName('Linus');
+    await Promise.all([ringPromise, endPromise]);
+
+    expect(push.send).toHaveBeenCalledTimes(1);
+    const [, data] = (push.send as ReturnType<typeof vi.fn>).mock.calls[0];
+    const opened = JSON.parse(openPayload(key, data.d, { n: data.n, c: data.c })) as { type: string };
+    expect(opened.type).toBe('call-ended');
+  });
+
+  it('serializes incoming ring and call-ended sends for the same call so ring never overwrites call-ended', async () => {
+    const store = new NativeDeviceStore();
+    const { key } = register(store, 'phone');
+    const order: string[] = [];
+    let releaseFirstSend!: () => void;
+    let sendCount = 0;
+    const push: NativePushProvider = {
+      send: vi.fn(async (_token, data) => {
+        const msg = JSON.parse(openPayload(key, data.d, { n: data.n, c: data.c })) as { type: string };
+        sendCount += 1;
+        if (sendCount === 1) {
+          await new Promise<void>((resolve) => { releaseFirstSend = resolve; });
+        }
+        order.push(msg.type);
+        return { ok: true, messageId: `m-${sendCount}` };
+      }),
+    };
+    const delivery = new NativePushDelivery({ store, provider: push, now: () => NOW });
+    const notifier = createNativeCallNotifier(delivery, {
+      now: () => NOW,
+      resolveAgentName: async () => 'Linus',
+    });
+
+    const ringPromise = notifier.onIncomingCall({
+      id: 'call_serial',
+      agentId: 'linus',
+      reason: 'Deploy check',
+      state: 'ringing',
+      ringUntil: NOW + 60_000,
+    });
+    // Wait until the ring send is actively in flight before ending the call
+    await new Promise((r) => setTimeout(r, 10));
+    const endPromise = notifier.onCallRequestEnded({
+      id: 'call_serial',
+      agentId: 'linus',
+      reason: 'Deploy check',
+      state: 'answered',
+      ringUntil: NOW + 60_000,
+    });
+
+    releaseFirstSend();
+    await Promise.all([ringPromise, endPromise]);
+
+    expect(order).toEqual(['call', 'call-ended']);
+  });
 });

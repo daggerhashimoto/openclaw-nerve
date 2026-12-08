@@ -67,6 +67,7 @@ describe('synthesizeXiaomi', () => {
     );
 
     const [, init] = vi.mocked(fetch).mock.calls[0] ?? [];
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
     const body = JSON.parse(String(init?.body));
     expect(body.model).toBe('mimo-v2-tts');
     expect(body.audio).toEqual({ format: 'wav', voice: 'default_en' });

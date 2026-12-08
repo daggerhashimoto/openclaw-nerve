@@ -348,6 +348,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     clearStreamBuffer,
     getThinkingDuration,
     resetThinking,
+    resetStreamState,
   } = streamHook;
   const {
     playCompletionPing,
@@ -1398,9 +1399,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
 
       // Confirm the message (functional updater to avoid race after await)
-      const confirmMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false } : m;
-      msgHook.setAllMessages(prev => prev.map(confirmMsg));
-      msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
+      if (sendSession === currentSessionRef.current) {
+        const confirmMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false } : m;
+        msgHook.setAllMessages(prev => prev.map(confirmMsg));
+        msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
+      }
       return { ok: true };
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e);
@@ -1421,9 +1424,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
 
       if (recorded) {
-        const confirmMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: false } : m;
-        msgHook.setAllMessages(prev => prev.map(confirmMsg));
-        msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
+        if (sendSession === currentSessionRef.current) {
+          const confirmMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: false } : m;
+          msgHook.setAllMessages(prev => prev.map(confirmMsg));
+          msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
+        }
         try {
           if (sendSession === currentSessionRef.current && token === getGeneration()) {
             recordHistoryHeartbeat(recorded.heartbeatAt);
@@ -1468,17 +1473,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         voiceRunRef.current = null;
       }
 
-      const failMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: true } : m;
-      msgHook.setAllMessages(prev => prev.map(failMsg));
-      msgHook.setMessages((prev: ChatMsg[]) => prev.map(failMsg));
-
       // The message went out and its answer was lost: the gateway may have taken it.
       const unconfirmed = UNCONFIRMED_SEND_ERRORS.has(errMsg);
-      const errMsgBubble = systemNotice(unconfirmed
-        ? `Send error: no answer came from the Gateway for this message. ${MAY_HAVE_GONE_THROUGH}`
-        : `Send error: ${errMsg}`);
-      msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
-      msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
+      if (sendSession === currentSessionRef.current) {
+        const failMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: true } : m;
+        msgHook.setAllMessages(prev => prev.map(failMsg));
+        msgHook.setMessages((prev: ChatMsg[]) => prev.map(failMsg));
+
+        const errMsgBubble = systemNotice(unconfirmed
+          ? `Send error: no answer came from the Gateway for this message. ${MAY_HAVE_GONE_THROUGH}`
+          : `Send error: ${errMsg}`);
+        msgHook.setAllMessages(prev => [...prev, errMsgBubble]);
+        msgHook.setMessages((prev: ChatMsg[]) => [...prev, errMsgBubble]);
+      }
       // A run that was on screen before this send is still going
       if (!runOnScreen) {
         runClocks.clear(sendSession);
@@ -1506,29 +1513,40 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const confirmReset = useCallback(async () => {
     setShowResetConfirm(false);
+    const resetSession = currentSessionRef.current;
+    if (!resetSession) return;
     try {
-      await rpc('sessions.reset', { key: currentSessionRef.current });
+      await rpc('sessions.reset', { key: resetSession });
+      runClocks.clear(resetSession);
+      // Evict cached room and oversized-row state for the reset session even if the user switched rooms.
+      msgHook.discardHistory(resetSession);
+      if (currentSessionRef.current !== resetSession) return;
       resetsRef.current += 1;
-      runClocks.clear(currentSessionRef.current);
       const msg = systemNotice('Session reset. Starting fresh.');
       // What was loaded belongs to the conversation that is gone, and so does every read still out for it
       // (a history load, a refresh, a recovery, a poll): none may bring it back
-      msgHook.discardHistory();
       if (historyRefreshRef.current) {
         clearTimeout(historyRefreshRef.current);
         historyRefreshRef.current = null;
       }
       historyRefreshSeqRef.current += 1;
       recoveryHook.resetRecoveryState();
+      setIsGenerating(false);
+      setRunStartedAt(null);
+      activeRunIdRef.current = null;
+      endedRunIdRef.current = null;
+      runsRef.current.clear();
+      resetStreamState();
       msgHook.setAllMessages([msg]);
       msgHook.applyMessageWindow([msg], true);
     } catch (e) {
+      if (currentSessionRef.current !== resetSession) return;
       const errMsg = e instanceof Error ? e.message : String(e);
       const msg = systemNotice(`Reset failed: ${errMsg}`);
       msgHook.setAllMessages(prev => [...prev, msg]);
       msgHook.setMessages((prev: ChatMsg[]) => [...prev, msg]);
     }
-  }, [msgHook, recoveryHook, rpc, runClocks]);
+  }, [msgHook, recoveryHook, resetStreamState, rpc, runClocks]);
 
   const cancelReset = useCallback(() => {
     setShowResetConfirm(false);

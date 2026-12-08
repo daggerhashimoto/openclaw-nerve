@@ -85,6 +85,8 @@ function ToolCallBlockInner({ msg, index, isCollapsed, onToggleCollapse, searchQ
  * so avoiding unnecessary re-renders is important for scroll performance.
  */
 export const ToolCallBlock = memo(ToolCallBlockInner, (prev, next) => {
+  if (prev.index !== next.index) return false;
+  if (prev.onToggleCollapse !== next.onToggleCollapse) return false;
   if (prev.msg.rawText !== next.msg.rawText) return false;
   if (prev.msg.html !== next.msg.html) return false;
   if (prev.msg.toolResult !== next.msg.toolResult) return false;

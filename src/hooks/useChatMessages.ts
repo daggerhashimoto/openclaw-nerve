@@ -21,7 +21,7 @@ import {
   uniteEntries,
   withEntry,
 } from '@/features/chat/operations/historyPaging';
-import { readWholeMessage } from '@/features/chat/operations/oversizedRows';
+import { clearRecoveredRows, clearSessionRecoveredRows, readWholeMessage } from '@/features/chat/operations/oversizedRows';
 import type { ChatHistoryRead, RoomHistory } from '@/features/chat/operations/historyPaging';
 import { generateMsgId, systemNotice } from '@/features/chat/types';
 import type { ChatMsg } from '@/features/chat/types';
@@ -755,8 +755,17 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     allMessagesRef.current = typeof updater === 'function' ? updater(allMessagesRef.current) : updater;
   }, []);
 
-  /** Forget the transcript held for the room on screen (a reset: what it held is gone). */
-  const discardHistory = useCallback(() => {
+  /** Forget the transcript held for a reset room (or the room on screen when omitted). */
+  const discardHistory = useCallback((sessionKey?: string) => {
+    const target = sessionKey ?? currentSessionRef.current;
+    if (target) {
+      roomCacheRef.current.delete(target);
+      prefetchesRef.current.delete(target);
+      clearSessionRecoveredRows(target);
+    }
+    if (sessionKey && sessionKey !== currentSessionRef.current) {
+      return;
+    }
     // A read that went out for the conversation that is gone must not bring it back, whichever way it lands
     historyRequestRef.current += 1;
     appliedReadsRef.current += 1;
@@ -764,7 +773,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     heldEpochRef.current += 1;
     walkRef.current = null;
     setOlder(NO_OLDER);
-  }, [setOlder]);
+  }, [currentSessionRef, setOlder]);
 
   /**
    * Reset message state for a session switch. The room being left keeps its
@@ -838,6 +847,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     keptEpochRef.current += 1;
     roomCacheRef.current.clear();
     prefetchesRef.current.clear();
+    clearRecoveredRows();
     // The rows on screen came from the last connection too: leaving them keeps nothing
     // until a read on this one has replaced them
     bufferRoomRef.current = null;

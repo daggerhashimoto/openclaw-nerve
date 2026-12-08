@@ -1,0 +1,249 @@
+/**
+ * Regression tests for useVoiceInput:
+ * - Realtime voice call coordination (suspending wake-word, aborting dictation, ignoring Left-Shift)
+ * - Stopping infinite SpeechRecognition restart loops on not-allowed / service-not-allowed
+ * - Aborting in-flight /api/transcribe and preventing stale callbacks on unmount
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
+import { useVoiceInput } from './useVoiceInput';
+import { setVoiceCallActive } from '@/features/voice-call/voiceCallActive';
+
+vi.mock('./audio-feedback', () => ({
+  playWakePing: vi.fn(),
+  playSubmitPing: vi.fn(),
+  playCancelPing: vi.fn(),
+  ensureAudioContext: vi.fn(),
+}));
+
+vi.mock('./wakeWordSupport', () => ({
+  getWakeWordSupport: () => ({ supported: true }),
+}));
+
+vi.mock('./coarsePointer', () => ({
+  matchesCoarsePointer: () => false,
+}));
+
+interface MockRecInstance {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((e: unknown) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+  abort: ReturnType<typeof vi.fn>;
+}
+
+const recognitionInstances: MockRecInstance[] = [];
+class MockSpeechRecognition implements MockRecInstance {
+  continuous = false;
+  interimResults = false;
+  lang = '';
+  onresult: ((e: unknown) => void) | null = null;
+  onerror: ((e: { error: string }) => void) | null = null;
+  onend: (() => void) | null = null;
+  start = vi.fn();
+  stop = vi.fn();
+  abort = vi.fn();
+  constructor() {
+    recognitionInstances.push(this);
+  }
+}
+
+interface MockMediaRecorderInstance {
+  state: 'inactive' | 'recording';
+  mimeType: string;
+  ondataavailable: ((e: { data: Blob }) => void) | null;
+  onstop: (() => void) | null;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+}
+
+const recorderInstances: MockMediaRecorderInstance[] = [];
+class MockMediaRecorder implements MockMediaRecorderInstance {
+  static isTypeSupported = vi.fn(() => true);
+  state: 'inactive' | 'recording' = 'inactive';
+  mimeType = 'audio/webm';
+  ondataavailable: ((e: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  start = vi.fn(() => { this.state = 'recording'; });
+  stop = vi.fn(() => {
+    this.state = 'inactive';
+    this.onstop?.();
+  });
+  constructor() {
+    recorderInstances.push(this);
+  }
+}
+
+describe('useVoiceInput regressions', () => {
+  const stopTrack = vi.fn();
+  const getUserMedia = vi.fn();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    recognitionInstances.length = 0;
+    recorderInstances.length = 0;
+    stopTrack.mockReset();
+    getUserMedia.mockReset().mockResolvedValue({
+      getTracks: () => [{ stop: stopTrack }],
+    });
+    setVoiceCallActive(false);
+    localStorage.clear();
+
+    Object.defineProperty(window, 'SpeechRecognition', { value: MockSpeechRecognition, configurable: true, writable: true });
+    Object.defineProperty(window, 'MediaRecorder', { value: MockMediaRecorder, configurable: true, writable: true });
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia },
+      configurable: true,
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/voice-phrases')) {
+        return new Response(JSON.stringify({ stopPhrases: ['done'], cancelPhrases: ['cancel'] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ text: 'transcribed' }), { status: 200 });
+    }));
+  });
+
+  afterEach(() => {
+    setVoiceCallActive(false);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('suspends wake-word listening during an active voice call and resumes cleanly after close', () => {
+    const onTranscription = vi.fn();
+    const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en', 0, 'hybrid'));
+
+    act(() => {
+      result.current.startWakeWordListener();
+    });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(result.current.voiceState).toBe('listening');
+    expect(recognitionInstances).toHaveLength(1);
+    const firstRec = recognitionInstances[0];
+
+    // Starting a realtime call aborts SpeechRecognition and transitions to idle
+    act(() => {
+      setVoiceCallActive(true);
+    });
+    expect(firstRec.abort).toHaveBeenCalledTimes(1);
+    expect(result.current.voiceState).toBe('idle');
+
+    // Left-Shift double-tap is ignored while call is active
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', location: 1 }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', location: 1 }));
+      vi.advanceTimersByTime(50);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', location: 1 }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', location: 1 }));
+    });
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    // Ending the realtime call resumes wake-word listening cleanly
+    act(() => {
+      setVoiceCallActive(false);
+    });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(result.current.voiceState).toBe('listening');
+    expect(recognitionInstances).toHaveLength(2);
+  });
+
+  it('aborts and discards an active dictation recording when a voice call starts', async () => {
+    const onTranscription = vi.fn();
+    const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en', 0, 'local'));
+
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    expect(result.current.voiceState).toBe('recording');
+    expect(recorderInstances).toHaveLength(1);
+
+    act(() => {
+      setVoiceCallActive(true);
+    });
+
+    expect(result.current.voiceState).toBe('idle');
+    expect(recorderInstances[0].stop).toHaveBeenCalledTimes(1);
+    expect(stopTrack).toHaveBeenCalled();
+    expect(onTranscription).not.toHaveBeenCalled();
+  });
+
+  it.each(['not-allowed', 'service-not-allowed'] as const)(
+    'stops SpeechRecognition restart loop on %s in wake mode and reports permission error',
+    (errorCode) => {
+      const onTranscription = vi.fn();
+      const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en', 0, 'hybrid'));
+
+      act(() => {
+        result.current.startWakeWordListener();
+      });
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(recognitionInstances).toHaveLength(1);
+      const rec = recognitionInstances[0];
+
+      act(() => {
+        rec.onerror?.({ error: errorCode });
+        rec.onend?.();
+      });
+
+      // Advance well past multiple 700ms restart cycles
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+
+      expect(recognitionInstances).toHaveLength(1);
+      expect(result.current.wakeWordEnabled).toBe(false);
+      expect(result.current.voiceState).toBe('idle');
+      expect(result.current.error).toBeTruthy();
+    },
+  );
+
+  it('aborts in-flight /api/transcribe and suppresses callbacks on unmount', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveTranscribe!: (res: Response) => void;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/voice-phrases')) {
+        return Promise.resolve(new Response(JSON.stringify({ stopPhrases: ['done'], cancelPhrases: ['cancel'] }), { status: 200 }));
+      }
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve) => {
+        resolveTranscribe = resolve;
+      });
+    }));
+
+    const onTranscription = vi.fn();
+    const { result, unmount } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en', 0, 'local'));
+
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    expect(result.current.voiceState).toBe('recording');
+
+    act(() => {
+      result.current.stopAndTranscribe();
+    });
+    expect(result.current.voiceState).toBe('transcribing');
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // Even if the fetch promise resolves late after unmount, onTranscription must not fire
+    await act(async () => {
+      resolveTranscribe(new Response(JSON.stringify({ text: 'late words' }), { status: 200 }));
+      await Promise.resolve();
+    });
+    expect(onTranscription).not.toHaveBeenCalled();
+  });
+});

@@ -70,4 +70,25 @@ describe('useChatMessages: Show more', () => {
     await expect(hook.result.current.showFullMessage({ role: 'assistant', html: '', rawText: 'x', timestamp: new Date(), msgId: 'local-1' }))
       .rejects.toThrow('no longer loaded');
   });
+
+  it('evicts cached full messages for the session on discardHistory and all sessions on forgetRooms', async () => {
+    const rpc = gateway();
+    const hook = await openRoom(rpc);
+    const cut = hook.result.current.messages.find((row) => row.cutShort)!;
+
+    await act(async () => { await hook.result.current.showFullMessage(cut); });
+    expect(hook.result.current.messages.find((row) => row.msgId === cut.msgId)!.cutShort).toBeUndefined();
+
+    // discardHistory evicts the room's cached expanded rows so a fresh history load shows cutShort again
+    act(() => { hook.result.current.discardHistory(); });
+    await act(async () => { await hook.result.current.loadHistory(ROOM); });
+    expect(hook.result.current.messages.find((row) => row.msgId === cut.msgId)!.cutShort).toBe(true);
+
+    // Expand again, then forgetRooms clears the cache across reconnects
+    const cutAgain = hook.result.current.messages.find((row) => row.cutShort)!;
+    await act(async () => { await hook.result.current.showFullMessage(cutAgain); });
+    act(() => { hook.result.current.forgetRooms(); });
+    await act(async () => { await hook.result.current.loadHistory(ROOM); });
+    expect(hook.result.current.messages.find((row) => row.msgId === cut.msgId)!.cutShort).toBe(true);
+  });
 });

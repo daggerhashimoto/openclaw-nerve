@@ -106,6 +106,8 @@ interface TopBarProps {
   openPanelRequest?: { panel: "workspace"; nonce: number } | null;
   /** Extra controls placed before Settings (for example, missed calls). */
   extraActions?: ReactNode;
+  /** Called when a dropdown panel becomes visible so deferred data can load on demand. */
+  onPanelOpen?: (panel: Exclude<PanelId, null>) => void;
 }
 
 /**
@@ -142,6 +144,7 @@ export function TopBar({
   fleet,
   openPanelRequest,
   extraActions,
+  onPanelOpen,
 }: TopBarProps) {
   const [activePanel, setActivePanel] = useState<PanelId>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -181,6 +184,10 @@ export function TopBar({
     if (!activePanel) return null;
     return isPanelAvailable(activePanel) ? activePanel : null;
   }, [activePanel, isPanelAvailable]);
+
+  useEffect(() => {
+    if (visiblePanel) onPanelOpen?.(visiblePanel);
+  }, [visiblePanel, onPanelOpen]);
 
   // Android hardware back closes an open dropdown panel before it changes the view.
   useBackHandler(visiblePanel !== null, () => setActivePanel(null));

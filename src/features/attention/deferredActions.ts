@@ -105,8 +105,12 @@ export interface DeferredActions {
   /** What was handled this visit, newest first. */
   handled: () => HandledReceipt[];
   subscribe: (listener: () => void) => () => void;
+  /** Subscribe only to changes affecting one item key. */
+  subscribeKey: (key: string, listener: () => void) => () => void;
   /** Changes on every update, for useSyncExternalStore. */
   version: () => number;
+  /** Changes only when a sent entry is recorded, so pending actions don't invalidate sent lookups. */
+  sentVersion: () => number;
   setSender: (send: ActionSender) => void;
   setEvents: (events: DeferredEvents) => void;
   /** Sends what is waiting (keepalive) and stops the timers. */
@@ -160,6 +164,7 @@ export function createDeferredActions({
   let events: DeferredEvents = {};
   let nextId = 1;
   let version = 0;
+  let sentVer = 0;
   const entries = new Map<string, PendingAction>();
   /** A group member's key, to its group's entry key. */
   const memberOf = new Map<string, string>();
@@ -168,9 +173,30 @@ export function createDeferredActions({
   const sent = new Map<string, { action: ActionId; at: number }>();
   let handled: HandledReceipt[] = [];
   const listeners = new Set<() => void>();
+  const keyListeners = new Map<string, Set<() => void>>();
 
-  const notify = () => {
+  const notify = (keys?: Iterable<string>) => {
     version += 1;
+    if (keys) {
+      const called = new Set<() => void>();
+      for (const k of keys) {
+        const set = keyListeners.get(k);
+        if (!set) continue;
+        for (const listener of set) {
+          if (!called.has(listener)) {
+            called.add(listener);
+            listener();
+          }
+        }
+      }
+      for (const listener of listeners) {
+        if (!called.has(listener)) listener();
+      }
+      return;
+    }
+    for (const set of keyListeners.values()) {
+      for (const listener of set) listener();
+    }
     for (const listener of listeners) listener();
   };
 
@@ -187,7 +213,7 @@ export function createDeferredActions({
     clearTimer(key);
     const sending: PendingAction = { ...entry, status: 'sending' };
     entries.set(key, sending);
-    notify();
+    notify([key, ...(sending.batch?.members.map((m) => m.key) ?? [])]);
     const request = (item: AttentionItem): Promise<void> => {
       try {
         return send(item, sending.action, sending.note, { keepalive, later: sending.later });
@@ -209,6 +235,7 @@ export function createDeferredActions({
           if (result.status === 'fulfilled') {
             ok.push(member);
             sent.set(member.key, { action: sending.action, at });
+            sentVer += 1;
           } else {
             const error = errorText(sending.action, result.reason);
             errors.set(member.key, error);
@@ -220,7 +247,7 @@ export function createDeferredActions({
           ...(ok.length > 0 ? [{ id: sending.id, key, title: who, action: sending.action, at, outcome: 'done' as const, text: batchReceiptText(sending.action, ok.length, who) }] : []),
           ...handled,
         ];
-        notify();
+        notify([key, ...members.map((m) => m.key)]);
         if (ok.length > 0) events.onSent?.(sending, ok);
         for (const { member, error } of failed) {
           events.onFailed?.({ ...sending, key: member.key, item: member, batch: undefined }, error);
@@ -234,8 +261,9 @@ export function createDeferredActions({
         entries.delete(key);
         const at = Date.now();
         sent.set(key, { action: sending.action, at });
+        sentVer += 1;
         handled = [{ id: sending.id, key, title: sending.item.title, action: sending.action, at, outcome: 'done' as const, ...(sending.receipt ? { text: sending.receipt } : {}) }, ...handled];
-        notify();
+        notify([key]);
         events.onSent?.(sending, [sending.item]);
       },
       (err: unknown) => {
@@ -244,7 +272,7 @@ export function createDeferredActions({
         const error = errorText(sending.action, err);
         errors.set(key, error);
         handled = [{ id: sending.id, key, title: sending.item.title, action: sending.action, at: Date.now(), outcome: 'failed' as const, error }, ...handled];
-        notify();
+        notify([key]);
         events.onFailed?.(sending, error);
       },
     );
@@ -272,7 +300,7 @@ export function createDeferredActions({
     for (const key of keys) errors.delete(key);
     for (const member of extra.batch?.members ?? []) memberOf.set(member.key, item.key);
     timers.set(item.key, setTimeout(() => fire(item.key, false), wait));
-    notify();
+    notify(keys);
     return entry;
   };
 
@@ -288,8 +316,9 @@ export function createDeferredActions({
     if (!entry || entry.status !== 'waiting') return null;
     clearTimer(entry.key);
     entries.delete(entry.key);
+    const affected = [entry.key, ...(entry.batch?.members.map((m) => m.key) ?? [])];
     for (const member of entry.batch?.members ?? []) memberOf.delete(member.key);
-    notify();
+    notify(affected);
     return entry;
   };
 
@@ -308,7 +337,7 @@ export function createDeferredActions({
     pending: () => [...entries.values()].sort((a, b) => a.id - b.id),
     errorOf: (key) => errors.get(key),
     clearError: (key) => {
-      if (errors.delete(key)) notify();
+      if (errors.delete(key)) notify([key]);
     },
     sentOf: (key) => sent.get(key),
     handled: () => handled,
@@ -316,7 +345,20 @@ export function createDeferredActions({
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    subscribeKey: (key, listener) => {
+      let set = keyListeners.get(key);
+      if (!set) {
+        set = new Set();
+        keyListeners.set(key, set);
+      }
+      set.add(listener);
+      return () => {
+        set?.delete(listener);
+        if (set && set.size === 0) keyListeners.delete(key);
+      };
+    },
     version: () => version,
+    sentVersion: () => sentVer,
     setSender: (next) => { send = next; },
     setEvents: (next) => { events = next; },
     dispose: () => {

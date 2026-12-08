@@ -10,7 +10,7 @@
  * - Collapses all idle top-level agents into one quiet footer strip.
  */
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { LayoutGrid, List } from 'lucide-react';
 import { MetaSwap, type MetaParts } from '@/components/ui/MetaSwap';
 import { MorphPane } from '@/components/ui/MorphPane';
@@ -402,7 +402,7 @@ function AgentGroupCard({
   );
 }
 
-export function SlotRack({
+export const SlotRack = memo(function SlotRack({
   slotsBoard,
   now,
   compact,
@@ -573,7 +573,7 @@ export function SlotRack({
       </div>
     </section>
   );
-}
+});
 
 /**
  * An idle agent in the strip under the slots: a click or Enter points the Ask box at it, and `o`
@@ -785,7 +785,7 @@ function PhoneSlotRun({
  * now on a live gauge), its other slots as lines under it. Free agents follow as one card, each
  * with Give work, which points the board's box at that agent.
  */
-export function PhoneMotion({
+export const PhoneMotion = memo(function PhoneMotion({
   slotsBoard,
   now,
   sessionsLoading,
@@ -919,4 +919,4 @@ export function PhoneMotion({
       )}
     </>
   );
-}
+});

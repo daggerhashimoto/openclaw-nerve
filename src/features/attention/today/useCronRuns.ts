@@ -6,7 +6,7 @@
  * error that names it; runs already read are kept. Fetching pauses while hidden or offline.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import type { CronJob } from '@/features/workspace/hooks/useCrons';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { SourceStatus } from '../types';
@@ -16,6 +16,7 @@ import type { CronRunEntry } from './buildDay';
 export const MAX_CRON_JOBS = 30;
 const CRON_RUNS_BATCH_SIZE = 20;
 export const CRON_RUNS_TIMEOUT_MS = 15_000;
+const LOADING_STATUS: SourceStatus = { state: 'loading' };
 
 function isPageVisible(): boolean {
   return typeof document === 'undefined' || document.visibilityState !== 'hidden';
@@ -160,8 +161,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
       const pending = asked.filter(({ id, jobSig }) => completedJobSigRef.current.get(id) !== jobSig);
       if (pending.length === 0) {
         liveSignatureRef.current = signature;
-        setFetchStatus({ state: 'live', checkedAt: Date.now() });
-        setAnswered(signature);
+        setFetchStatus((prev) => (prev.state === 'live' ? prev : { state: 'live', checkedAt: Date.now() }));
+        setAnswered((prev) => (prev === signature ? prev : signature));
         return;
       }
       controller?.abort();
@@ -191,7 +192,9 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
             completedJobSigRef.current.set(id, jobSig);
           });
           if (Object.keys(batchNext).length > 0) {
-            setRuns((prev) => ({ ...prev, ...batchNext }));
+            const applyRuns = () => setRuns((prev) => ({ ...prev, ...batchNext }));
+            if (liveSignatureRef.current === null) startTransition(applyRuns);
+            else applyRuns();
           }
         }
         if (cancelled || nextController.signal.aborted) return;
@@ -206,9 +209,16 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
             }, delay);
           }
         } else {
+          const wasInitial = liveSignatureRef.current === null;
           retryAttempt = 0;
           liveSignatureRef.current = signature;
-          setFetchStatus({ state: 'live', checkedAt: Date.now() });
+          const finish = () => {
+            setFetchStatus({ state: 'live', checkedAt: Date.now() });
+            setAnswered(signature);
+          };
+          if (wasInitial) startTransition(finish);
+          else finish();
+          return;
         }
         setAnswered(signature);
       } finally {
@@ -257,12 +267,13 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
     return out;
   }, [jobs, runs]);
 
-  let status: SourceStatus;
-  // Without the cron list the runs cannot be asked; the Crons note speaks for both.
-  if (cronsStatus.state !== 'live') status = cronsStatus;
-  else if (!signature) status = { state: 'live', checkedAt: cronsStatus.checkedAt };
-  else if (answered === null) status = { state: 'loading' };
-  else status = fetchStatus;
+  const status = useMemo<SourceStatus>(() => {
+    // Without the cron list the runs cannot be asked; the Crons note speaks for both.
+    if (cronsStatus.state !== 'live') return cronsStatus;
+    if (!signature) return { state: 'live', checkedAt: cronsStatus.checkedAt };
+    if (answered === null) return LOADING_STATUS;
+    return fetchStatus;
+  }, [cronsStatus, signature, answered, fetchStatus]);
 
   return { runs: todays, status };
 }

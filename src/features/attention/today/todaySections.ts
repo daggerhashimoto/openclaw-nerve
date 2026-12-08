@@ -5,7 +5,7 @@
  * Earlier today folded. Storage that cannot be read or written leaves the defaults in place.
  */
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 
 export type TodaySection = 'failing' | 'chats' | 'done' | 'earlier';
 type Layout = 'desk' | 'phone';
@@ -56,13 +56,21 @@ export function useTodaySections(compact: boolean) {
   const current = state.compact === compact ? state.open : readSections(compact);
   if (state.compact !== compact) setState({ compact, open: current });
 
-  const set = (section: TodaySection, open: boolean) => {
+  const set = useCallback((section: TodaySection, open: boolean) => {
     writeSection(compact, section, open);
     // Functional, so two sections set in one handler both stick.
     setState((prev) => {
       const base = prev.compact === compact ? prev.open : readSections(compact);
       return { compact, open: { ...base, [section]: open } };
     });
-  };
-  return { open: current, set, toggle: (section: TodaySection) => set(section, !current[section]) };
+  }, [compact]);
+  const toggle = useCallback((section: TodaySection) => {
+    setState((prev) => {
+      const base = prev.compact === compact ? prev.open : readSections(compact);
+      const nextOpen = !base[section];
+      writeSection(compact, section, nextOpen);
+      return { compact, open: { ...base, [section]: nextOpen } };
+    });
+  }, [compact]);
+  return { open: current, set, toggle };
 }

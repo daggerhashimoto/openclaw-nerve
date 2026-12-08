@@ -11,7 +11,7 @@
  * browser's own marks stand and `status` reports the degraded state until recovery.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { addSeen, readSeen, SEEN_CAP } from './attentionStorage';
 import type { SourceStatus } from './types';
@@ -55,7 +55,11 @@ export interface SeenList {
 
 export function useSeen({ active, signal = 0 }: { active: boolean; signal?: number }): SeenList {
   const [seen, setSeen] = useState<ReadonlySet<string>>(readSeen);
+  const seenRef = useRef<ReadonlySet<string>>(seen);
+  seenRef.current = seen;
   const [status, setStatus] = useState<SourceStatus>({ state: 'loading' });
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const askRef = useRef<((force?: boolean) => void) | null>(null);
   const lastVisibilityResumeAt = useRef<number | null>(null);
   const prevSignalRef = useRef(signal);
@@ -108,14 +112,31 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
         // A key the server lacks was marked here before it kept any, or while it was out of reach.
         // Once its list is full, a missing key has aged out instead: sending it back would push
         // newer marks out, and two devices would trade them on every read.
-        const unsent = keys.length < SEEN_CAP ? [...readSeen()].filter((key) => !onServer.has(key)) : [];
-        setSeen(addSeen(keys));
-        setStatus({ state: 'live', checkedAt: Date.now() });
+        const unsent = keys.length < SEEN_CAP ? [...seenRef.current].filter((key) => !onServer.has(key)) : [];
+        const isInitial = statusRef.current.state === 'loading';
+        const hasNew = keys.some((key) => !seenRef.current.has(key));
+        const stamp = statusRef.current.state !== 'live' || hasNew || force;
+        if (hasNew || stamp) {
+          const nextSeen = hasNew ? addSeen(keys) : null;
+          if (nextSeen) seenRef.current = nextSeen;
+          const nextStatus: SourceStatus | null = stamp ? { state: 'live', checkedAt: Date.now() } : null;
+          if (nextStatus) statusRef.current = nextStatus;
+          const commit = () => {
+            if (nextSeen) setSeen(nextSeen);
+            if (nextStatus) setStatus(nextStatus);
+          };
+          if (isInitial) startTransition(commit);
+          else commit();
+        }
         if (unsent.length > 0) postSeen(unsent).catch(() => {});
       } catch (err) {
         if (cancelled || (nextController.signal.aborted && !timedOut)) return;
         const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
-        setStatus({ state: 'error', error });
+        if (statusRef.current.state !== 'error' || statusRef.current.error !== error) {
+          const nextStatus: SourceStatus = { state: 'error', error };
+          statusRef.current = nextStatus;
+          setStatus(nextStatus);
+        }
       } finally {
         if (controller === nextController) {
           clearReqTimeout();
@@ -194,7 +215,11 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
   }, [active, signal]);
 
   const mark = useCallback((keys: string[]) => {
-    setSeen(addSeen(keys));
+    if (keys.some((key) => !seenRef.current.has(key))) {
+      const next = addSeen(keys);
+      seenRef.current = next;
+      setSeen(next);
+    }
     // If this fails the keys stay marked here, and the next answer sends them up.
     postSeen(keys).catch(() => {});
   }, []);

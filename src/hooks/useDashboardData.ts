@@ -18,6 +18,14 @@ import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
 // Polling intervals - much longer now since SSE/WS provide real-time updates
 // These are just safety nets for edge cases
 const MEMORY_POLL_INTERVAL = 60000; // 60s fallback (was 10s)
+
+let cachedTimeZone: string | undefined;
+function localTimeZone(): string {
+  if (cachedTimeZone === undefined) {
+    cachedTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  }
+  return cachedTimeZone;
+}
 const TOKEN_POLL_INTERVAL = 60000;  // 60s fallback (was 30s)
 
 export type FileChangedHandler = (path: string, agentId: string) => void;
@@ -30,6 +38,8 @@ export interface DashboardDataOptions {
   onServerEvent?: (event: ServerEvent) => void;
   /** Called when the SSE stream is back after a drop, to read again what its missed events would have said. */
   onReconnect?: () => void;
+  /** When false, keeps SSE connected but defers memories/workspace/tokens fetches until needed. */
+  enabled?: boolean;
 }
 
 export interface DashboardDataState {
@@ -56,6 +66,7 @@ interface FileChangedEventData {
 export function useDashboardData(options: DashboardDataOptions = {}): DashboardDataState {
   const { subscribe, connectionState } = useGateway();
   const activeAgentId = options.agentId ?? 'main';
+  const enabled = options.enabled ?? true;
   const [memories, setMemories] = useState<Memory[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(true);
   const [tokenData, setTokenData] = useState<TokenData | null>(null);
@@ -68,6 +79,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const onServerEventRef = useRef(options.onServerEvent);
   const onReconnectRef = useRef(options.onReconnect);
   const agentIdRef = useRef(activeAgentId);
+  const enabledRef = useRef(enabled);
   const tokenRangeRef = useRef(tokenRange);
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
@@ -94,7 +106,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     const requestRange = tokenRangeRef.current;
     // Days start and end on the operator's calendar, so the server needs the browser's zone.
     const params = new URLSearchParams({ range: requestRange });
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const timeZone = localTimeZone();
     if (timeZone) params.set('tz', timeZone);
 
     try {
@@ -119,6 +131,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   onServerEventRef.current = options.onServerEvent;
   onReconnectRef.current = options.onReconnect;
   agentIdRef.current = activeAgentId;
+  enabledRef.current = enabled;
   tokenRangeRef.current = tokenRange;
 
   const setTokenRange = useCallback((range: TokenRange) => {
@@ -139,7 +152,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       const data = event.data as MemoryChangedEventData | undefined;
       const eventAgentId = typeof data?.agentId === 'string' ? data.agentId : undefined;
 
-      if (!eventAgentId || eventAgentId === agentIdRef.current) {
+      if (enabledRef.current && (!eventAgentId || eventAgentId === agentIdRef.current)) {
         console.debug('[DashboardData] SSE memory.changed, refreshing...');
         refreshMemoriesRef.current?.();
       }
@@ -169,7 +182,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       
       // Memory events - refresh immediately when memories change
       // Gateway may emit: memory.stored, memory.deleted, memory.changed
-      if (evt === 'memory.stored' || evt === 'memory.deleted' || evt === 'memory.changed') {
+      if (enabledRef.current && (evt === 'memory.stored' || evt === 'memory.deleted' || evt === 'memory.changed')) {
         refreshMemoriesRef.current?.();
       }
     });
@@ -177,6 +190,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
   // Initial fetch and polling
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     
     // Initial fetch
@@ -206,10 +220,11 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       controller.abort();
       clearInterval(memIv);
     };
-  }, [activeAgentId, refreshMemories]);
+  }, [activeAgentId, enabled, refreshMemories]);
 
   // Usage is per range, not per agent: a new range loads on its own and keeps its own poll.
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     refreshTokens(controller.signal);
     const tokIv = setInterval(() => refreshTokens(controller.signal), TOKEN_POLL_INTERVAL);
@@ -218,7 +233,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       controller.abort();
       clearInterval(tokIv);
     };
-  }, [tokenRange, refreshTokens]);
+  }, [enabled, tokenRange, refreshTokens]);
 
   return {
     memories,

@@ -4,7 +4,7 @@
  * useProposals and useCrons for the same endpoints.
  */
 
-import { useState, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { resolveApproval, type ApprovalDecision } from './execApprovals';
 import type { DeferredActions, PendingAction } from './deferredActions';
 import { useComposerField } from './triage';
@@ -227,7 +227,6 @@ export interface AttentionActionsConfig {
 }
 
 const noSubscribe = () => () => {};
-const zero = () => 0;
 
 /**
  * Per-item action state. The caller keys its component by `item.key`, so a new item (or the
@@ -254,7 +253,20 @@ export function useItemActions(item: AttentionItem, config: AttentionActionsConf
   // On the board the note is one of its composers: opening it closes any other, and the draft stays.
   const field = useComposerField(item.key, 'note');
   const deferred = config?.deferred;
-  useSyncExternalStore(deferred?.subscribe ?? noSubscribe, deferred?.version ?? zero);
+  const subscribeItem = useCallback(
+    (listener: () => void) => (deferred ? deferred.subscribeKey(item.key, listener) : () => {}),
+    [deferred, item.key],
+  );
+  useSyncExternalStore(
+    deferred ? subscribeItem : noSubscribe,
+    () => {
+      if (!deferred) return '';
+      const p = deferred.pendingOf(item.key);
+      const s = deferred.sentOf(item.key);
+      const e = deferred.errorOf(item.key);
+      return `${p ? `${p.id}:${p.status}:${p.action}` : ''}|${s ? `${s.action}:${s.at}` : ''}|${e ?? ''}`;
+    },
+  );
   const pending = deferred?.pendingOf(item.key) ?? null;
   // A sent action locks the item only for Run now: its cron stays failed under the same key until
   // the run reports. Any other key that comes back (a review resubmitted, a task run again) is a

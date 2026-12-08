@@ -268,43 +268,56 @@ vi.mock('@/features/command-palette/commands', () => ({
   },
 }));
 
+const MockFileTreePanel = ({ onAddToChat, addToChatEnabled, resyncRequest, fileChanges }: {
+  onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => void | Promise<void>;
+  addToChatEnabled?: boolean;
+  resyncRequest?: number;
+  fileChanges?: Array<{ path: string }>;
+}) => (
+  <>
+    {addToChatEnabled ? (
+      <button type="button" data-testid="file-tree-panel" onClick={() => onAddToChat?.('docs/note.md', 'file')}>
+        Trigger add to chat
+      </button>
+    ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>}
+    <span data-testid="file-tree-resync-request">{resyncRequest}</span>
+    <span data-testid="file-tree-changes">{(fileChanges ?? []).map((change) => change.path).join(',')}</span>
+  </>
+);
+
+const MockTabbedContentArea = ({ workspaceAgentId, onSaveFile, onCloseTab, onOverwriteFile, chatPanel, openBeads, onOpenBeadId }: {
+  workspaceAgentId: string;
+  onSaveFile: (path: string) => void;
+  onCloseTab: (id: string) => void;
+  onOverwriteFile?: (path: string) => void;
+  chatPanel?: ReactNode;
+  openBeads?: Array<{ id: string; beadId: string }>;
+  onOpenBeadId?: (target: { beadId: string }) => void;
+}) => (
+  <div>
+    {chatPanel}
+    <div data-testid="workspace-agent">{workspaceAgentId}</div>
+    <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
+    <button type="button" onClick={() => onCloseTab('shared.md')}>Close shared.md</button>
+    <button type="button" onClick={() => onOverwriteFile?.('shared.md')}>Keep mine shared.md</button>
+    <button type="button" onClick={() => onOpenBeadId?.({ beadId: 'nerve-fms2' })}>Open bead viewer</button>
+    <div data-testid="open-beads">{(openBeads ?? []).map((bead) => bead.beadId).join(',')}</div>
+  </div>
+);
+
 vi.mock('@/features/file-browser', () => ({
   useOpenFiles: useOpenFilesMock,
-  FileTreePanel: ({ onAddToChat, addToChatEnabled, resyncRequest, fileChanges }: {
-    onAddToChat?: (path: string, kind: 'file' | 'directory', agentId?: string) => void | Promise<void>;
-    addToChatEnabled?: boolean;
-    resyncRequest?: number;
-    fileChanges?: Array<{ path: string }>;
-  }) => (
-    <>
-      {addToChatEnabled ? (
-        <button type="button" data-testid="file-tree-panel" onClick={() => onAddToChat?.('docs/note.md', 'file')}>
-          Trigger add to chat
-        </button>
-      ) : <div data-testid="file-tree-panel-disabled">Add to chat disabled</div>}
-      <span data-testid="file-tree-resync-request">{resyncRequest}</span>
-      <span data-testid="file-tree-changes">{(fileChanges ?? []).map((change) => change.path).join(',')}</span>
-    </>
-  ),
-  TabbedContentArea: ({ workspaceAgentId, onSaveFile, onCloseTab, onOverwriteFile, chatPanel, openBeads, onOpenBeadId }: {
-    workspaceAgentId: string;
-    onSaveFile: (path: string) => void;
-    onCloseTab: (id: string) => void;
-    onOverwriteFile?: (path: string) => void;
-    chatPanel?: ReactNode;
-    openBeads?: Array<{ id: string; beadId: string }>;
-    onOpenBeadId?: (target: { beadId: string }) => void;
-  }) => (
-    <div>
-      {chatPanel}
-      <div data-testid="workspace-agent">{workspaceAgentId}</div>
-      <button type="button" onClick={() => onSaveFile('shared.md')}>Save shared.md</button>
-      <button type="button" onClick={() => onCloseTab('shared.md')}>Close shared.md</button>
-      <button type="button" onClick={() => onOverwriteFile?.('shared.md')}>Keep mine shared.md</button>
-      <button type="button" onClick={() => onOpenBeadId?.({ beadId: 'nerve-fms2' })}>Open bead viewer</button>
-      <div data-testid="open-beads">{(openBeads ?? []).map((bead) => bead.beadId).join(',')}</div>
-    </div>
-  ),
+  FileTreePanel: MockFileTreePanel,
+  TabbedContentArea: MockTabbedContentArea,
+}));
+vi.mock('@/features/file-browser/hooks/useOpenFiles', () => ({
+  useOpenFiles: useOpenFilesMock,
+}));
+vi.mock('@/features/file-browser/FileTreePanel', () => ({
+  FileTreePanel: MockFileTreePanel,
+}));
+vi.mock('@/features/file-browser/TabbedContentArea', () => ({
+  TabbedContentArea: MockTabbedContentArea,
 }));
 
 vi.mock('@/features/connect/ConnectDialog', () => ({
@@ -643,6 +656,7 @@ describe('App file workspace scoping', () => {
 
     render(<App />);
 
+    await screen.findByTestId('chat-room-names');
     fireEvent.click(await screen.findByRole('button', { name: 'Trigger add to chat' }));
 
     expect(addWorkspacePathSpy).toHaveBeenCalledWith('docs/note.md', 'file', 'bravo');
@@ -781,11 +795,11 @@ describe('App closing a file tab with unsaved edits', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
-  it('asks before closing a tab with edits, and Cancel keeps the tab and its edits', () => {
+  it('asks before closing a tab with edits, and Cancel keeps the tab and its edits', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
 
-    expect(screen.getByRole('alertdialog', { name: 'Unsaved changes' })).toHaveTextContent('shared.md has unsaved changes');
+    expect(await screen.findByRole('alertdialog', { name: 'Unsaved changes' })).toHaveTextContent('shared.md has unsaved changes');
     expect(closeFileSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -795,10 +809,10 @@ describe('App closing a file tab with unsaved edits', () => {
     expect(saveFileByAgent.alpha).not.toHaveBeenCalled();
   });
 
-  it('Discard closes the tab without saving', () => {
+  it('Discard closes the tab without saving', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
 
     expect(closeFileSpy).toHaveBeenCalledWith('shared.md');
     expect(saveFileByAgent.alpha).not.toHaveBeenCalled();
@@ -811,7 +825,7 @@ describe('App closing a file tab with unsaved edits', () => {
 
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     expect(saveFileByAgent.alpha).toHaveBeenCalledWith('shared.md');
     expect(closeFileSpy).not.toHaveBeenCalled();
@@ -828,7 +842,7 @@ describe('App closing a file tab with unsaved edits', () => {
 
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(setActiveFileTab).toHaveBeenCalledWith('shared.md'));
     expect(closeFileSpy).not.toHaveBeenCalled();
@@ -840,7 +854,7 @@ describe('App closing a file tab with unsaved edits', () => {
 
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText('Could not save shared.md. Try again, or discard its changes.')).toBeInTheDocument();
     expect(closeFileSpy).not.toHaveBeenCalled();
@@ -859,7 +873,7 @@ describe('App closing a file tab with unsaved edits', () => {
 
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await screen.findByText(/Could not save shared.md/);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -1006,7 +1020,7 @@ describe('App workspace switch guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select Bravo' }));
 
     expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
-    expect(screen.getByText('Unsaved workspace edits')).toBeInTheDocument();
+    expect(await screen.findByText('Unsaved workspace edits')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save and switch' }));
 
@@ -1290,17 +1304,17 @@ describe('App kanban visibility gating', () => {
     expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
   });
 
-  it('opens the command palette from the chatbox trigger in desktop layout', () => {
+  it('opens the command palette from the chatbox trigger in desktop layout', async () => {
     render(<App />);
 
-    expect(screen.getByTestId('command-palette-state')).toHaveTextContent('closed');
+    expect(screen.queryByTestId('command-palette-state')).toBeNull();
 
     fireEvent.click(screen.getByTestId('chatbox-command-trigger'));
 
-    expect(screen.getByTestId('command-palette-state')).toHaveTextContent('open');
+    expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
   });
 
-  it('shows the chatbox command trigger in compact layout too', () => {
+  it('shows the chatbox command trigger in compact layout too', async () => {
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -1317,11 +1331,11 @@ describe('App kanban visibility gating', () => {
 
     render(<App />);
 
-    expect(screen.getByTestId('command-palette-state')).toHaveTextContent('closed');
+    expect(screen.queryByTestId('command-palette-state')).toBeNull();
 
     fireEvent.click(screen.getByTestId('chatbox-command-trigger'));
 
-    expect(screen.getByTestId('command-palette-state')).toHaveTextContent('open');
+    expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
   });
 
   it('opens the compact file browser from a left-edge touch swipe', async () => {
@@ -1430,7 +1444,7 @@ describe('App kanban visibility gating', () => {
       await act(async () => {});
 
       const control = screen.getByTestId('chatbox-command-trigger');
-      expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('closed');
+      expect(screen.queryByTestId('command-palette-state')).toBeNull();
 
       await act(async () => {
         fireEvent.pointerDown(control, { pointerType: 'touch', pointerId: 21, clientX: 8, clientY: 200 });
@@ -1466,9 +1480,9 @@ describe('App kanban visibility gating', () => {
     render(<App />);
     await act(async () => {});
 
-    expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('closed');
+    expect(screen.queryByTestId('command-palette-state')).toBeNull();
     fireEvent.click(screen.getByTestId('chatbox-command-trigger'));
-    expect(screen.getByTestId('command-palette-state')).toHaveTextContent('open');
+    expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
 
     await swipeFromLeftEdge(screen.getByTestId('app-shell'), 32);
 
@@ -1482,7 +1496,7 @@ describe('App kanban visibility gating', () => {
     await act(async () => {});
 
     fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
-    const dialog = screen.getByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
 
     // The drawer sits inside the app shell, so its events reach the shell too.
     await swipeFromLeftEdge(dialog, 33);
@@ -1764,8 +1778,10 @@ describe('App agent switch shortcut', () => {
     await waitFor(() => expect(sessionContext.setCurrentSession).toHaveBeenCalledWith('agent:alpha:main'));
   });
 
-  it('is off in Attention, which hides the chat, and so are its palette commands', () => {
+  it('is off in Attention, which hides the chat, and so are its palette commands', async () => {
     render(<App />);
+    fireEvent.click(screen.getByTestId('chatbox-command-trigger'));
+    await screen.findByTestId('command-palette-state');
     const paletteIds = () => screen.getByTestId('command-palette-state').getAttribute('data-command-ids') ?? '';
     expect(paletteIds()).toContain('next-agent');
 
@@ -2291,12 +2307,12 @@ describe('App connection screens', () => {
     expect(screen.queryByTestId('connect-dialog')).toBeNull();
   });
 
-  it('swaps the boot mark for the connect form once the form has something to ask', () => {
+  it('swaps the boot mark for the connect form once the form has something to ask', async () => {
     connection.state = 'disconnected';
     connection.dialogOpen = true;
     render(<App />);
 
-    expect(screen.getByTestId('connect-dialog')).toBeInTheDocument();
+    expect(await screen.findByTestId('connect-dialog')).toBeInTheDocument();
     expect(screen.queryByLabelText('Loading')).toBeNull();
   });
 

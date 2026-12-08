@@ -4,7 +4,7 @@
  * data carries.
  */
 
-import { useState, useLayoutEffect, useRef } from 'react';
+import { memo, useState, useLayoutEffect, useRef } from 'react';
 import { Pane } from '@/components/ui/Pane';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { nameHueStyle } from '@/lib/agentColors';
@@ -261,7 +261,7 @@ function hasLeadDetail(item: AttentionItem, summary: ThreadSummary | undefined, 
  * evidence, and one warm button. The decision is the warm button; Reject, Reply and Open are
  * text beside it, so the screen has exactly one filled control.
  */
-export function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary, summaryAwaited = false, later, folded = false }: StartHereProps) {
+export const StartHerePlate = memo(function StartHerePlate({ item, view, compact, onOpen, actions, replies, summary, summaryAwaited = false, later, folded = false }: StartHereProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const state = useItemActions(item, actions);
   const { primary, secondary, more = [] } = state.actions;
@@ -465,4 +465,4 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
       </div>
     </section>
   );
-}
+});

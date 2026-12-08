@@ -117,7 +117,7 @@ function renderView(props: Partial<Parameters<typeof AttentionView>[0]> = {}) {
   const onOpen = vi.fn<(target: OpenTarget) => void>();
   const all = { active: true, compact: false, kanbanEnabled: true, onOpen, ...props };
   const utils = render(<AttentionView {...all} />);
-  return { ...utils, onOpen, rerenderWith: (next: Partial<typeof all> = {}) => utils.rerender(<AttentionView {...all} {...next} />) };
+  return { ...utils, onOpen, rerenderWith: (next: Partial<typeof all> = {}) => utils.rerender(<AttentionView {...all} onOpen={(target) => onOpen(target)} {...next} />) };
 }
 
 async function pass(ms = UNDO_WINDOW_MS) {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import type { AttentionItem } from './types';
 
 interface OrderState {
@@ -12,6 +12,20 @@ interface OrderState {
 export interface StableOrder<T extends { key: string } = AttentionItem> {
   items: T[];
   newKeys: ReadonlySet<string>;
+}
+
+/**
+ * Stores the last committed value without triggering a synchronous render-phase setState restart.
+ * Reads are pure during render; writes only happen on commit in useLayoutEffect.
+ */
+export function createCommittedCell<T>(initial: T) {
+  let value = initial;
+  return {
+    read: () => value,
+    commit: (next: T) => {
+      value = next;
+    },
+  };
 }
 
 const keysOf = (items: { key: string }[]): string[] => items.map((item) => item.key);
@@ -28,19 +42,21 @@ function startEpoch(items: { key: string }[], epoch: number | string): OrderStat
  * opened again, or an explicit refresh) takes the incoming ranked order as the new baseline.
  */
 export function useStableOrder<T extends { key: string } = AttentionItem>(items: T[], epoch: number | string): StableOrder<T> {
-  const [state, setState] = useState<OrderState>(() => startEpoch(items, epoch));
+  const [cell] = useState(() => createCommittedCell<OrderState | null>(null));
+  const prev = cell.read();
 
-  // Derived state is adjusted during render, not in an effect, so a render never shows an order
-  // that is one commit behind. React re-runs the render at once when state is set here.
-  let current = state;
-  if (state.epoch !== epoch) {
+  let current: OrderState;
+  if (!prev || prev.epoch !== epoch) {
     current = startEpoch(items, epoch);
   } else {
-    const known = new Set(state.order);
+    const known = new Set(prev.order);
     const arrived = keysOf(items).filter((key) => !known.has(key));
-    if (arrived.length > 0) current = { ...state, order: [...state.order, ...arrived] };
+    current = arrived.length > 0 ? { ...prev, order: [...prev.order, ...arrived] } : prev;
   }
-  if (current !== state) setState(current);
+
+  useLayoutEffect(() => {
+    cell.commit(current);
+  });
 
   return useMemo(() => {
     const byKey = new Map(items.map((item) => [item.key, item] as const));

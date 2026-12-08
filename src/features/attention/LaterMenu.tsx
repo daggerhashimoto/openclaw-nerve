@@ -8,7 +8,7 @@
  * the arrow keys, and closes on Escape or a click elsewhere, giving focus back to the button.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { cn } from '@/lib/utils';
@@ -18,9 +18,10 @@ import { variantClass } from './actionStyles';
 import { KeyHint } from './KeyHint';
 import { isDismissal, LATER_CHOICES, laterUntil, laterWords, type LaterChoice } from './later';
 import type { ParkedItem } from './buildBoard';
-import { useEscapeWithin } from './triage';
+import { useEscapeWithin, useLaterMenuOpen } from './triage';
 
 export interface LaterControl {
+  itemKey?: string;
   open: boolean;
   setOpen: (open: boolean) => void;
   choose: (choice: LaterChoice) => void;
@@ -51,7 +52,8 @@ export function LaterMenu({
   hint?: boolean;
   className?: string;
 }) {
-  const { open, setOpen, choose, now, dismiss, dismissLabel, dismissAriaLabel } = control;
+  const { itemKey, open: propOpen, setOpen, choose, now, dismiss, dismissLabel, dismissAriaLabel } = control;
+  const open = useLaterMenuOpen(itemKey, propOpen);
   const rootRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -98,6 +100,25 @@ export function LaterMenu({
     return () => {
       window.removeEventListener('resize', updateBottom);
       observer?.disconnect();
+    };
+  }, [open, compact]);
+
+  // Focus the first choice: immediately on desktop for keyboard triage, after paint on phones.
+  useEffect(() => {
+    if (!open) return;
+    if (!compact) {
+      rootRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        rootRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+      }, 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [open, compact]);
 
@@ -157,12 +178,11 @@ export function LaterMenu({
               compact ? 'fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom,0px)+7.5rem)] z-50' : 'absolute right-0 top-full z-30 mt-1 min-w-[15rem]',
             )}
           >
-            {LATER_CHOICES.map(({ choice, label }, index) => (
+            {LATER_CHOICES.map(({ choice, label }) => (
               <button
                 key={choice}
                 type="button"
                 role="menuitem"
-                autoFocus={index === 0}
                 onClick={(event) => {
                   event.stopPropagation();
                   close(false);
@@ -204,7 +224,7 @@ export function LaterMenu({
  * dismissal, which does not), and Bring back. With only dismissals in it the group is titled
  * Dismissed.
  */
-export function LaterGroup({
+export const LaterGroup = memo(function LaterGroup({
   items,
   now,
   compact,
@@ -272,4 +292,4 @@ export function LaterGroup({
       )}
     </div>
   );
-}
+});

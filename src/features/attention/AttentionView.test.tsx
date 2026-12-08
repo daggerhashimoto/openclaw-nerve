@@ -145,7 +145,7 @@ function renderView(props: Partial<Parameters<typeof AttentionView>[0]> = {}) {
   return {
     ...utils,
     onOpen,
-    rerenderWith: (next: Partial<typeof all>) => utils.rerender(<AttentionView {...all} {...next} />),
+    rerenderWith: (next: Partial<typeof all>) => utils.rerender(<AttentionView {...all} onOpen={(target) => onOpen(target)} {...next} />),
   };
 }
 

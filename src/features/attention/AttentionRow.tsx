@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { Pane } from '@/components/ui/Pane';
@@ -14,7 +15,7 @@ import type { ReplyConfig } from './AttentionReply';
 import { useItemReply } from './useItemReply';
 import { useItemActions, type AttentionActionsConfig } from './useAttentionActions';
 import { runItemCommand } from './itemCommands';
-import { useHints, useItemCommands } from './triage';
+import { useExpandedKey, useHints, useItemCommands, useLaterMenuOpen, useTriage } from './triage';
 import { KeyHint } from './KeyHint';
 import { Clocked, NewTag } from './textBits';
 import { LaterMenu, type LaterControl } from './LaterMenu';
@@ -163,20 +164,71 @@ function cardMeta(item: AttentionItem, view: ItemView, now: number): string {
  * it in place (the evidence whole, what happened, the other actions and an explicit Open); only
  * Open navigates away.
  */
-export function AttentionRow({
+function sameAttentionRowProps(prev: AttentionRowProps, next: AttentionRowProps): boolean {
+  if (
+    prev.item !== next.item ||
+    prev.now !== next.now ||
+    prev.compact !== next.compact ||
+    prev.open !== next.open ||
+    prev.onToggle !== next.onToggle ||
+    prev.onOpen !== next.onOpen ||
+    prev.onMarkSeen !== next.onMarkSeen ||
+    prev.markSeenPlacement !== next.markSeenPlacement ||
+    prev.actions !== next.actions ||
+    prev.replies !== next.replies ||
+    prev.summary !== next.summary ||
+    prev.summaryAwaited !== next.summaryAwaited ||
+    prev.history !== next.history ||
+    prev.answered !== next.answered ||
+    prev.nav !== next.nav ||
+    prev.card !== next.card
+  ) {
+    return false;
+  }
+  if (
+    prev.view.reason !== next.view.reason ||
+    prev.view.ownerName !== next.view.ownerName ||
+    prev.view.hue !== next.view.hue ||
+    prev.view.isNew !== next.view.isNew
+  ) {
+    return false;
+  }
+  if (Boolean(prev.later) !== Boolean(next.later)) return false;
+  if (
+    prev.later &&
+    next.later &&
+    (prev.later.open !== next.later.open ||
+      prev.later.now !== next.later.now ||
+      Boolean(prev.later.dismiss) !== Boolean(next.later.dismiss))
+  ) {
+    return false;
+  }
+  if (Boolean(prev.swipe) !== Boolean(next.swipe)) return false;
+  if (
+    prev.swipe &&
+    next.swipe &&
+    (prev.swipe.right?.label !== next.swipe.right?.label ||
+      prev.swipe.left?.label !== next.swipe.left?.label)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export const AttentionRow = memo(function AttentionRow({
   item,
   view,
   now,
   compact,
-  open,
+  open: openProp,
   onToggle,
   onOpen,
   onMarkSeen,
   markSeenPlacement = 'row',
   actions,
   replies,
-  summary,
-  summaryAwaited = false,
+  summary: summaryProp,
+  summaryAwaited: summaryAwaitedProp = false,
   history = false,
   answered = false,
   nav = false,
@@ -184,6 +236,12 @@ export function AttentionRow({
   swipe,
   card = false,
 }: AttentionRowProps) {
+  const open = useExpandedKey(item.key, openProp);
+  const triageReadSummary = useTriage()?.readSummary;
+  const fallbackSummary = open && summaryProp === undefined && item.detail.sessionKey ? triageReadSummary?.(item.detail.sessionKey) : undefined;
+  const summary = summaryProp ?? fallbackSummary?.summary;
+  const summaryAwaited = summaryProp !== undefined ? summaryAwaitedProp : (fallbackSummary?.awaited ?? summaryAwaitedProp);
+  const laterOpen = useLaterMenuOpen(compact ? undefined : later?.itemKey, compact ? false : Boolean(later?.open));
   const pane = answered ? { state: 'off' as const, label: 'Answered' } : paneFor(item.kind);
   const state = useItemActions(item, actions);
   const primary = state.actions.primary;
@@ -377,8 +435,8 @@ export function AttentionRow({
           className={cn(
             'attention-row-quiet absolute inset-y-0 flex items-center gap-3 rounded-r-[3px] bg-raised pl-3 pr-1 transition-opacity duration-[120ms] ease-[var(--switch-ease)]',
             // An open Later menu hangs below the row: above the sticky Ask dock (z-20), not under it.
-            later?.open ? 'z-30' : 'z-20',
-            hints || later?.open
+            laterOpen ? 'z-30' : 'z-20',
+            hints || laterOpen
               ? 'opacity-100'
               : 'pointer-events-none opacity-0 group-hover/head:pointer-events-auto group-hover/head:opacity-100 group-has-[:focus-visible]/head:pointer-events-auto group-has-[:focus-visible]/head:opacity-100',
           )}
@@ -447,4 +505,4 @@ export function AttentionRow({
       {reply.panel(compact, asCard ? 'mx-3 mb-2' : compact ? 'mx-4 mb-2' : 'mb-2 ml-[2.1rem]')}
     </div>
   );
-}
+}, sameAttentionRowProps);

@@ -25,6 +25,8 @@ export interface CommandActions {
   onSetViewMode?: (mode: ViewMode) => void;
   /** Opens the Attention view on its Today digest. */
   onOpenToday?: () => void;
+  /** Opens Tasks with its create task dialog open. Without it the palette offers no Create task. */
+  onCreateTask?: () => void;
   canShowKanban?: boolean;
 }
 
@@ -86,21 +88,21 @@ export function createCommands(actions: CommandActions): Command[] {
     },
     {
       id: 'refresh-sessions',
-      label: 'Refresh Sessions',
+      label: 'Refresh sessions',
       action: actions.onRefreshSessions,
       category: 'actions',
       keywords: ['refresh', 'reload', 'sessions'],
     },
     {
       id: 'refresh-memory',
-      label: 'Refresh Memory',
+      label: 'Refresh memory',
       action: actions.onRefreshMemory,
       category: 'actions',
       keywords: ['refresh', 'reload', 'memory'],
     },
     {
       id: 'open-settings',
-      label: 'Open Settings',
+      label: 'Open settings',
       action: actions.onOpenSettings,
       category: 'navigation',
       keywords: ['settings', 'config', 'preferences'],
@@ -136,7 +138,7 @@ export function createCommands(actions: CommandActions): Command[] {
     },
     {
       id: 'tts-edge',
-      label: 'TTS: Switch to Edge (Free)',
+      label: 'TTS: Switch to Edge (free)',
       action: () => actions.onTtsProviderChange('edge' as TTSProvider),
       category: 'voice',
       keywords: ['tts', 'voice', 'speech', 'edge', 'free'],
@@ -150,7 +152,7 @@ export function createCommands(actions: CommandActions): Command[] {
     },
     {
       id: 'toggle-wake-word',
-      label: 'Toggle Wake Word',
+      label: 'Toggle wake word',
       action: actions.onToggleWakeWord,
       category: 'voice',
       keywords: ['wake', 'voice', 'microphone', 'hey'],
@@ -174,7 +176,7 @@ export function createCommands(actions: CommandActions): Command[] {
       }] : []),
       {
         id: 'open-chat',
-        label: 'Open Chat View',
+        label: 'Open chat view',
         action: () => actions.onSetViewMode!('chat'),
         category: 'navigation' as const,
         keywords: ['chat', 'conversation', 'view'],
@@ -184,18 +186,18 @@ export function createCommands(actions: CommandActions): Command[] {
     ...(actions.onSetViewMode && actions.canShowKanban !== false ? [
       {
         id: 'open-kanban',
-        label: 'Open Tasks View',
+        label: 'Open tasks view',
         action: () => actions.onSetViewMode!('kanban'),
         category: 'kanban' as const,
         keywords: ['kanban', 'board', 'tasks', 'view'],
       },
-      {
+      ...(actions.onCreateTask ? [{
         id: 'create-kanban-task',
-        label: 'Create Task',
-        action: () => actions.onSetViewMode!('kanban'),
+        label: 'Create task',
+        action: actions.onCreateTask,
         category: 'kanban' as const,
         keywords: ['kanban', 'task', 'create', 'new', 'add'],
-      },
+      }] : []),
     ] : []),
     ...themeCommands,
     ...fontCommands,

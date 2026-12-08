@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   THEME_DEFAULT_MIGRATION,
@@ -203,5 +205,72 @@ describe('applyTheme', () => {
     applyTheme('nerve-dark');
 
     expect(document.documentElement.dataset.style).toBeUndefined();
+  });
+});
+
+describe('theme contrast, shadows, hljs, and performance mode', () => {
+  function relativeLuminance(hex: string): number {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  function contrastRatio(a: string, b: string): number {
+    const l1 = Math.max(relativeLuminance(a), relativeLuminance(b));
+    const l2 = Math.min(relativeLuminance(a), relativeLuminance(b));
+    return (l1 + 0.05) / (l2 + 0.05);
+  }
+
+  it('keeps hljs-comment contrast >= 4.5:1 in both nerve-dark and nerve-light stylesheets', () => {
+    const darkCss = fs.readFileSync(path.join(process.cwd(), 'public/hljs/nerve-dark.min.css'), 'utf8');
+    const lightCss = fs.readFileSync(path.join(process.cwd(), 'public/hljs/nerve-light.min.css'), 'utf8');
+
+    const darkBg = darkCss.match(/\.hljs\{[^}]*background:(#[0-9A-Fa-f]{6})/)?.[1];
+    const darkComment = darkCss.match(/\.hljs-comment[^{]*\{color:(#[0-9A-Fa-f]{6})/)?.[1];
+    const lightBg = lightCss.match(/\.hljs\{[^}]*background:(#[0-9A-Fa-f]{6})/)?.[1];
+    const lightComment = lightCss.match(/\.hljs-comment[^{]*\{color:(#[0-9A-Fa-f]{6})/)?.[1];
+
+    expect(darkBg).toBeDefined();
+    expect(darkComment).toBeDefined();
+    expect(lightBg).toBeDefined();
+    expect(lightComment).toBeDefined();
+    expect(contrastRatio(darkComment!, darkBg!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(lightComment!, lightBg!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps Night and Daylight --color-input border contrast >= 3:1 on their surfaces', () => {
+    const night = themes['nerve-dark'].colors;
+    const daylight = themes['nerve-light'].colors;
+
+    expect(contrastRatio(night['--color-input'], night['--color-background'])).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(night['--color-input'], night['--color-popover'])).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(daylight['--color-input'], daylight['--color-card'])).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(daylight['--color-input'], daylight['--color-background'])).toBeGreaterThanOrEqual(3);
+  });
+
+  it('removes conflicting hljs overrides, softens light shadows, disables grain in performance mode, and enforces 44px touch code actions', () => {
+    const css = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
+
+    expect(css).not.toMatch(/\.hljs-keyword\s*,/);
+    expect(css).toMatch(/html\[data-theme="light"\][^}]*--menu-shadow:/);
+    expect(css).toMatch(/html\[data-theme="light"\][^}]*--dialog-shadow:/);
+    expect(css).toMatch(/html\[data-world="workbench"\]\[data-performance="on"\]\s+\.nerve-shell::after\s*\{\s*display:\s*none;/);
+    expect(css).toMatch(/@media\s*\(hover:\s*none\)[\s\S]*?\.code-block-actions\s+\.code-action-btn\s*\{\s*min-height:\s*44px;\s*min-width:\s*44px;/);
+  });
+
+  it('puts the 44px touch rule for code actions after the base rule, which has the same specificity', () => {
+    const css = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
+    const baseRules = [...css.matchAll(/\.code-block-actions\s+\.code-action-btn\s*\{[^}]*min-height:\s*1\.6rem/g)]
+      .map((match) => match.index);
+    // One @media (hover: none) block holding the 44px rule, not a match that runs on into a later block.
+    const touchRule = css.search(
+      /@media\s*\(hover:\s*none\)\s*\{(?:(?!@media)[\s\S])*?\.code-block-actions\s+\.code-action-btn\s*\{\s*min-height:\s*44px;\s*min-width:\s*44px;/,
+    );
+
+    expect(baseRules.length).toBeGreaterThan(0);
+    expect(touchRule).toBeGreaterThanOrEqual(0);
+    for (const base of baseRules) expect(touchRule).toBeGreaterThan(base);
   });
 });

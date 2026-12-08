@@ -98,4 +98,30 @@ describe('VoicePhrasesModal', () => {
     expect(screen.getByText(/Set the phrases you'll say in Francais/)).toBeInTheDocument();
     expect(screen.queryByText(/English phrases always work/i)).not.toBeInTheDocument();
   });
+
+  it('surfaces load failure with a Retry button that reloads phrases and enables Save', async () => {
+    let attempt = 0;
+    globalThis.fetch = vi.fn(() => {
+      attempt += 1;
+      if (attempt === 1) {
+        return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ source: 'custom', wakePhrases: ['hey nerve'], stopPhrases: ['envoie'], cancelPhrases: ['annule'] }),
+      } as Response);
+    }) as typeof fetch;
+
+    renderModal('fr');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Failed to load phrases \(503\)/);
+    expect(screen.getByRole('button', { name: 'Save phrases' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => expect(screen.getByPlaceholderText('Wake phrase')).toHaveValue('hey nerve'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save phrases' })).toBeEnabled();
+  });
 });

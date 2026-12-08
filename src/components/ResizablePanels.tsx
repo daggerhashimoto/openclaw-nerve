@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, type ReactNode } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 
 /** Props for {@link ResizablePanels}. */
 interface ResizablePanelsProps {
@@ -43,18 +43,33 @@ export function ResizablePanels({
   rightWidthPx = null,
   onRightWidthChange,
 }: ResizablePanelsProps) {
-  const [localPercent, setLocalPercent] = useState(leftPercent);
+  const clampPercent = useCallback((percent: number) => {
+    if (!Number.isFinite(percent)) {
+      return Math.max(minLeftPercent, Math.min(maxLeftPercent, 55));
+    }
+    return Math.max(minLeftPercent, Math.min(maxLeftPercent, percent));
+  }, [minLeftPercent, maxLeftPercent]);
+
+  const [localPercent, setLocalPercent] = useState(() => clampPercent(leftPercent));
   const [localRightWidth, setLocalRightWidth] = useState<number | null>(rightWidthPx);
+  const [containerWidth, setContainerWidth] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
+  const localPercentRef = useRef(localPercent);
+
+  useLayoutEffect(() => {
+    localPercentRef.current = localPercent;
+  }, [localPercent]);
 
   // Sync local state when prop changes (e.g., from localStorage load)
   useEffect(() => {
     if (!isDragging.current) {
+      const nextPercent = clampPercent(leftPercent);
+      localPercentRef.current = nextPercent;
       // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional sync from controlled prop
-      setLocalPercent(leftPercent);
+      setLocalPercent(nextPercent);
     }
-  }, [leftPercent]);
+  }, [clampPercent, leftPercent]);
 
   useEffect(() => {
     if (!isDragging.current) {
@@ -64,45 +79,54 @@ export function ResizablePanels({
   }, [rightWidthPx]);
 
   useLayoutEffect(() => {
-    if (!containerRef.current || rightWidthPx !== null || !onRightWidthChange) return;
+    const container = containerRef.current;
+    if (!container) return;
 
-    const reportWidth = () => {
+    const updateMeasurements = () => {
       if (!containerRef.current) return;
-      const containerWidth = containerRef.current.getBoundingClientRect().width;
-      const width = containerWidth * ((100 - localPercent) / 100);
-      onRightWidthChange(width);
+      const measuredWidth = containerRef.current.getBoundingClientRect().width;
+      if (!Number.isFinite(measuredWidth) || measuredWidth <= 0) return;
+      setContainerWidth(measuredWidth);
+      if (rightWidthPx === null && onRightWidthChange) {
+        onRightWidthChange(measuredWidth * ((100 - localPercent) / 100));
+      }
     };
 
-    reportWidth();
+    updateMeasurements();
 
     if (typeof ResizeObserver === 'undefined') return;
 
-    const observer = new ResizeObserver(() => reportWidth());
-    observer.observe(containerRef.current);
+    const observer = new ResizeObserver(() => updateMeasurements());
+    observer.observe(container);
     return () => observer.disconnect();
   }, [localPercent, onRightWidthChange, rightWidthPx]);
 
-  const clampPercent = useCallback((percent: number) => (
-    Math.max(minLeftPercent, Math.min(maxLeftPercent, percent))
-  ), [minLeftPercent, maxLeftPercent]);
+  const applyPercent = useCallback((nextPercent: number) => {
+    const clampedPercent = clampPercent(nextPercent);
+    localPercentRef.current = clampedPercent;
+    setLocalPercent(clampedPercent);
+
+    if (containerRef.current && rightWidthPx !== null) {
+      const measuredWidth = containerRef.current.getBoundingClientRect().width;
+      if (Number.isFinite(measuredWidth) && measuredWidth > 0) {
+        setContainerWidth(measuredWidth);
+        const nextRightWidth = measuredWidth * ((100 - clampedPercent) / 100);
+        setLocalRightWidth(nextRightWidth);
+        onRightWidthChange?.(nextRightWidth);
+      }
+    }
+
+    return clampedPercent;
+  }, [clampPercent, onRightWidthChange, rightWidthPx]);
 
   const applyPointerPosition = useCallback((clientX: number) => {
     if (!containerRef.current) return null;
 
     const rect = containerRef.current.getBoundingClientRect();
+    if (!Number.isFinite(rect.width) || rect.width <= 0) return null;
     const rawPercent = ((clientX - rect.left) / rect.width) * 100;
-    const clampedPercent = clampPercent(rawPercent);
-
-    setLocalPercent(clampedPercent);
-
-    if (rightWidthPx !== null) {
-      const nextRightWidth = rect.width * ((100 - clampedPercent) / 100);
-      setLocalRightWidth(nextRightWidth);
-      onRightWidthChange?.(nextRightWidth);
-    }
-
-    return clampedPercent;
-  }, [clampPercent, onRightWidthChange, rightWidthPx]);
+    return applyPercent(rawPercent);
+  }, [applyPercent]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -121,24 +145,56 @@ export function ResizablePanels({
       isDragging.current = false;
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      onResize(localPercent);
+      onResize(localPercentRef.current);
     }
-  }, [localPercent, onResize]);
+  }, [onResize]);
 
   // Double-click to reset to default (55%)
   const handleDoubleClick = useCallback(() => {
-    const defaultPercent = 55;
-    setLocalPercent(defaultPercent);
+    const defaultPercent = applyPercent(55);
+    onResize(defaultPercent);
+  }, [applyPercent, onResize]);
 
-    if (containerRef.current && rightWidthPx !== null) {
+  const effectiveRightWidth = rightWidthPx !== null ? Math.max(0, localRightWidth ?? rightWidthPx) : null;
+
+  const ariaValueNow = useMemo(() => {
+    if (effectiveRightWidth !== null && containerWidth !== null && containerWidth > 0) {
+      return Math.round(clampPercent(((containerWidth - effectiveRightWidth) / containerWidth) * 100));
+    }
+    return Math.round(localPercent);
+  }, [clampPercent, containerWidth, effectiveRightWidth, localPercent]);
+
+  // The split on screen. With a fixed right width the left pane takes what is left, so the
+  // stored percentage can differ from where the divider is; read it from the widths instead.
+  const displayedPercent = useCallback(() => {
+    if (effectiveRightWidth !== null && containerRef.current) {
       const containerWidth = containerRef.current.getBoundingClientRect().width;
-      const nextRightWidth = containerWidth * ((100 - defaultPercent) / 100);
-      setLocalRightWidth(nextRightWidth);
-      onRightWidthChange?.(nextRightWidth);
+      if (Number.isFinite(containerWidth) && containerWidth > 0) {
+        return ((containerWidth - effectiveRightWidth) / containerWidth) * 100;
+      }
+    }
+    return localPercentRef.current;
+  }, [effectiveRightWidth]);
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 5 : 2;
+    let nextPercent: number | null = null;
+    if (e.key === 'ArrowLeft') {
+      nextPercent = displayedPercent() - step;
+    } else if (e.key === 'ArrowRight') {
+      nextPercent = displayedPercent() + step;
+    } else if (e.key === 'Home') {
+      nextPercent = minLeftPercent;
+    } else if (e.key === 'End') {
+      nextPercent = maxLeftPercent;
+    } else {
+      return;
     }
 
-    onResize(defaultPercent);
-  }, [onResize, onRightWidthChange, rightWidthPx]);
+    e.preventDefault();
+    const clamped = applyPercent(nextPercent);
+    onResize(clamped);
+  }, [applyPercent, displayedPercent, maxLeftPercent, minLeftPercent, onResize]);
 
   useEffect(() => {
     window.addEventListener('mousemove', handleMouseMove);
@@ -146,10 +202,13 @@ export function ResizablePanels({
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
+      if (isDragging.current) {
+        isDragging.current = false;
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+      }
     };
   }, [handleMouseMove, handleMouseUp]);
-
-  const effectiveRightWidth = rightWidthPx !== null ? Math.max(0, localRightWidth ?? rightWidthPx) : null;
 
   return (
     <div ref={containerRef} className="flex-1 flex overflow-hidden">
@@ -165,11 +224,16 @@ export function ResizablePanels({
       <div
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
-        className="group relative z-10 w-px shrink-0 cursor-col-resize bg-border before:absolute before:inset-y-0 before:-left-1 before:-right-1 before:content-['']"
+        onKeyDown={handleKeyDown}
+        tabIndex={0}
+        className="group relative z-10 w-px shrink-0 cursor-col-resize bg-border outline-none before:absolute before:inset-y-0 before:-left-1 before:-right-1 before:content-[''] focus-visible:outline-2 focus-visible:outline-ring"
         title="Drag to resize. Double click to reset"
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize panels"
+        aria-valuenow={ariaValueNow}
+        aria-valuemin={minLeftPercent}
+        aria-valuemax={maxLeftPercent}
       >
         <div className="pointer-events-none absolute inset-y-0 -left-px -right-px bg-transparent transition-colors duration-[120ms] group-hover:bg-raised group-active:bg-raised" />
         <div className="pointer-events-none absolute inset-y-0 left-0 w-px bg-border transition-colors duration-[120ms] group-hover:bg-pane-edge group-active:bg-pane-edge" />

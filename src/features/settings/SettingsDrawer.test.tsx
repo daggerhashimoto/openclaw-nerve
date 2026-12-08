@@ -1,9 +1,11 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 vi.mock('@/features/system/HostTab', () => ({
   HostTab: () => <section aria-label="Host readout" />,
@@ -148,5 +150,145 @@ describe('SettingsDrawer Escape', () => {
     picker.addEventListener('keydown', (event) => event.preventDefault());
     fireEvent.keyDown(picker, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('opens on the Connection tab when focus targets advanced', () => {
+    localStorage.setItem('nerve:settings-category', 'appearance');
+    renderDrawer({ focus: { id: 7, section: 'advanced' } });
+    expect(screen.getByRole('tab', { name: 'Connection', selected: true })).toBeInTheDocument();
+  });
+
+  it('makes the tab strip horizontally scrollable with 44px mobile touch targets', () => {
+    renderDrawer();
+    const tablist = screen.getByRole('tablist', { name: 'Settings categories' });
+    expect(tablist.className).toContain('overflow-x-auto');
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab.className).toContain('shrink-0');
+      expect(tab.className).toContain('min-h-[44px]');
+    }
+  });
+
+  it('restores trigger focus on close and skips disabled tabs in the focus trap', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const { rerender } = renderDrawer({ connectionState: 'disconnected' });
+    const closeBtn = screen.getByRole('button', { name: 'Close settings' });
+    expect(closeBtn).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).not.toBeDisabled();
+
+    rerender(drawer({ open: false, connectionState: 'disconnected' }));
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
+});
+
+describe('SettingsDrawer focus trap under a confirmation', () => {
+  beforeEach(() => {
+    vi.stubGlobal('__APP_VERSION__', '1.6.0');
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lets Tab move from Cancel to Restart in the restart confirmation opened from Settings', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    // As in the app: Connection -> Restart opens the confirmation, rendered after the drawer.
+    function Harness() {
+      const [confirmOpen, setConfirmOpen] = useState(false);
+      return (
+        <>
+          {drawer({ onGatewayRestart: () => setConfirmOpen(true) })}
+          <ConfirmDialog
+            open={confirmOpen}
+            title="Restart OpenClaw gateway"
+            message="This will briefly interrupt gateway connectivity. Continue?"
+            confirmLabel="Restart"
+            cancelLabel="Cancel"
+            onConfirm={onConfirm}
+            onCancel={() => setConfirmOpen(false)}
+            variant="warning"
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+
+    const openRestart = screen.getByRole('button', { name: 'Restart' });
+    await user.click(openRestart);
+    const confirm = screen.getByRole('alertdialog', { name: 'Restart OpenClaw gateway' });
+    const cancel = within(confirm).getByRole('button', { name: 'Cancel' });
+    const restart = within(confirm).getByRole('button', { name: 'Restart' });
+    expect(cancel).toHaveFocus();
+
+    await user.tab();
+    expect(restart).toHaveFocus();
+    // The confirmation's own trap wraps, and Settings behind it does not take focus.
+    await user.tab();
+    expect(cancel).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(restart).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    // With the confirmation closed, Settings is the active modal again and pulls stray focus back in.
+    await user.click(cancel);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(openRestart).toHaveFocus();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Close settings' })).toHaveFocus();
+    outside.remove();
+  });
+
+  it('lets Tab advance inside a Radix DialogContent (such as Voice phrases) opened over Settings', async () => {
+    const user = userEvent.setup();
+    function RadixHarness() {
+      const [modalOpen, setModalOpen] = useState(true);
+      return (
+        <>
+          {drawer()}
+          <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+            <DialogContent>
+              <DialogTitle>Voice phrases</DialogTitle>
+              <DialogDescription>Configure phrases</DialogDescription>
+              <input aria-label="Wake phrase" />
+              <button type="button">Save phrases</button>
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+
+    render(<RadixHarness />);
+    const dialog = screen.getByRole('dialog', { name: 'Voice phrases' });
+    const wakeInput = within(dialog).getByLabelText('Wake phrase');
+    const saveBtn = within(dialog).getByRole('button', { name: 'Save phrases' });
+    const closeSettingsBtn = screen.getByRole('button', { name: 'Close settings', hidden: true });
+
+    wakeInput.focus();
+    expect(wakeInput).toHaveFocus();
+
+    await user.tab();
+    expect(saveBtn).toHaveFocus();
+    expect(closeSettingsBtn).not.toHaveFocus();
+
+    // Close the Radix dialog and confirm outside-focus recovery still works when Settings owns focus
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Voice phrases' })).not.toBeInTheDocument();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    await user.tab();
+    expect(closeSettingsBtn).toHaveFocus();
+    outside.remove();
   });
 });

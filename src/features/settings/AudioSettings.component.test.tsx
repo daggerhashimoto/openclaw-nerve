@@ -330,4 +330,46 @@ describe('AudioSettings', () => {
       expect(screen.queryByRole('slider', { name: 'UI sound volume' })).not.toBeInTheDocument();
     });
   });
+
+  describe('layout, keyboard access, and API key save errors', () => {
+    it('uses a responsive 2-column grid on mobile and flex-wrap on desktop for TTS providers', async () => {
+      render(<AudioSettings {...baseProps} section="output" ttsProvider="edge" />);
+
+      const edgeBtn = await screen.findByRole('button', { name: 'Edge (Free)' });
+      expect(edgeBtn.parentElement?.className).toContain('grid-cols-2');
+      expect(edgeBtn.parentElement?.className).toContain('sm:flex-wrap');
+    });
+
+    it('renders ExpandableInput collapsed trigger as a focusable button', async () => {
+      render(<AudioSettings {...baseProps} section="output" ttsProvider="xiaomi" ttsModel="mimo-v2-tts" />);
+
+      const trigger = await screen.findByRole('button', { name: 'Style' });
+      expect(trigger).toHaveAttribute('type', 'button');
+      fireEvent.click(trigger);
+      expect(screen.getByPlaceholderText('Happy, whisper, calm, dramatic...')).toBeInTheDocument();
+    });
+
+    it('surfaces an inline error when saving an API key fails', async () => {
+      apiKeyState.xiaomiKeySet = false;
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn((input: string | URL, init?: RequestInit) => {
+        if (String(input) === '/api/keys' && init?.method === 'PUT') {
+          return Promise.resolve({
+            ok: false,
+            status: 500,
+            json: () => Promise.resolve({ error: 'Key storage unavailable' }),
+          } as Response);
+        }
+        return originalFetch(input, init);
+      }) as typeof fetch;
+
+      render(<AudioSettings {...baseProps} section="output" ttsProvider="xiaomi" ttsModel="" />);
+
+      const input = await screen.findByPlaceholderText('Paste your MIMO_API_KEY...');
+      fireEvent.change(input, { target: { value: 'secret-key' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Key storage unavailable');
+    });
+  });
 });

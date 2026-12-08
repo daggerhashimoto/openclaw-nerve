@@ -2,6 +2,7 @@
 import { createContext, useContext, useCallback, useRef, useState, useEffect, useMemo, type ReactNode } from 'react';
 import { useTTS, migrateTTSProvider, type TTSProvider } from '@/features/tts/useTTS';
 import { normalizeUiSoundVolume, setUiSoundVolume as applyUiSoundVolume } from '@/features/voice/audio-feedback';
+import { getWakeWordSupport } from '@/features/voice/wakeWordSupport';
 import { type ThemeName, applyTheme, loadStoredTheme } from '@/lib/themes';
 import { type FontName, applyFont, fontNames, DEFAULT_FONT } from '@/lib/fonts';
 import { PERFORMANCE_MODE_STORAGE_KEY, isPerformanceModePreferenceEnabled } from '@/lib/performanceMode';
@@ -65,6 +66,31 @@ const COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showChatboxCommandPaletteButto
 const LEGACY_TOPBAR_COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showTopBarCommandPaletteButton';
 const LEGACY_COMPACT_COMMAND_PALETTE_BUTTON_STORAGE_KEY = 'nerve:showFloatingCommandPaletteButton';
 const UI_SOUND_VOLUME_STORAGE_KEY = 'nerve:uiSoundVolume';
+const WAKE_WORD_STORAGE_KEY = 'nerve:wakeWordEnabled';
+const DEFAULT_PANEL_RATIO = 75;
+const MIN_PANEL_RATIO = 30;
+const MAX_PANEL_RATIO = 85;
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors (private browsing, blocked storage, quota exceeded)
+  }
+}
+
+function normalizePanelRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return DEFAULT_PANEL_RATIO;
+  return Math.max(MIN_PANEL_RATIO, Math.min(MAX_PANEL_RATIO, ratio));
+}
 
 const ALLOWED_FONT_SIZES = new Set([10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24]);
 const ALLOWED_EDITOR_FONT_SIZES = new Set([10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24]);
@@ -83,26 +109,26 @@ function normalizeEditorFontSize(size: number): number {
  * because it never governed the voice input chimes.
  */
 function resolveInitialUiSoundVolume(): number {
-  const saved = localStorage.getItem(UI_SOUND_VOLUME_STORAGE_KEY);
+  const saved = readStorage(UI_SOUND_VOLUME_STORAGE_KEY);
   return saved === null || saved.trim() === '' ? 1 : normalizeUiSoundVolume(Number(saved));
 }
 
 function resolveInitialCommandPaletteButtonVisible(): boolean {
-  const saved = localStorage.getItem(COMMAND_PALETTE_BUTTON_STORAGE_KEY);
+  const saved = readStorage(COMMAND_PALETTE_BUTTON_STORAGE_KEY);
   if (saved !== null) return saved !== 'false';
 
-  const legacyCompactSaved = localStorage.getItem(LEGACY_COMPACT_COMMAND_PALETTE_BUTTON_STORAGE_KEY);
+  const legacyCompactSaved = readStorage(LEGACY_COMPACT_COMMAND_PALETTE_BUTTON_STORAGE_KEY);
   if (legacyCompactSaved !== null) return legacyCompactSaved !== 'false';
 
-  const legacyTopbarSaved = localStorage.getItem(LEGACY_TOPBAR_COMMAND_PALETTE_BUTTON_STORAGE_KEY);
+  const legacyTopbarSaved = readStorage(LEGACY_TOPBAR_COMMAND_PALETTE_BUTTON_STORAGE_KEY);
   if (legacyTopbarSaved !== null) return legacyTopbarSaved !== 'false';
 
   return true;
 }
 
 function resolveInitialFont(): FontName {
-  const saved = localStorage.getItem('oc-font');
-  const hasRefreshedFont = localStorage.getItem(FONT_REFRESH_STORAGE_KEY) === 'true';
+  const saved = readStorage('oc-font');
+  const hasRefreshedFont = readStorage(FONT_REFRESH_STORAGE_KEY) === 'true';
 
   if (!hasRefreshedFont) {
     // One-time move to the redesign's face. Previous defaults (and the legacy
@@ -113,10 +139,10 @@ function resolveInitialFont(): FontName {
       saved === 'system' ||
       saved === 'instrument-sans';
 
-    localStorage.setItem(FONT_REFRESH_STORAGE_KEY, 'true');
+    writeStorage(FONT_REFRESH_STORAGE_KEY, 'true');
 
     if (shouldAdoptDefault) {
-      localStorage.setItem('oc-font', DEFAULT_FONT);
+      writeStorage('oc-font', DEFAULT_FONT);
       return DEFAULT_FONT;
     }
   }
@@ -129,50 +155,52 @@ function resolveInitialTheme(): ThemeName {
 }
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [soundEnabled, setSoundEnabled] = useState(localStorage.getItem('oc-sound') === 'true');
+  const [soundEnabled, setSoundEnabled] = useState(() => readStorage('oc-sound') === 'true');
   const [uiSoundVolume, setUiSoundVolumeState] = useState(resolveInitialUiSoundVolume);
-  const [ttsProvider, setTtsProvider] = useState<TTSProvider>(() => migrateTTSProvider(localStorage.getItem('oc-tts-provider') || 'edge'));
-  const [ttsModel, setTtsModelState] = useState(() => localStorage.getItem('oc-tts-model') || '');
+  const [ttsProvider, setTtsProvider] = useState<TTSProvider>(() => migrateTTSProvider(readStorage('oc-tts-provider') || 'edge'));
+  const [ttsModel, setTtsModelState] = useState(() => readStorage('oc-tts-model') || '');
   const [sttProvider, setSttProviderState] = useState<STTProvider>(() => {
-    const saved = localStorage.getItem('oc-stt-provider') as STTProvider | null;
+    const saved = readStorage('oc-stt-provider') as STTProvider | null;
     return saved === 'openai' ? 'openai' : 'local';
   });
   const [sttInputMode, setSttInputModeState] = useState<STTInputMode>(() => {
-    const saved = localStorage.getItem('nerve:sttInputMode') as STTInputMode | null;
+    const saved = readStorage('nerve:sttInputMode') as STTInputMode | null;
     return saved === 'browser' || saved === 'local' || saved === 'hybrid' ? saved : 'hybrid';
   });
-  const [sttModel, setSttModelState] = useState(() => localStorage.getItem('oc-stt-model') || 'base');
-  const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
+  const [sttModel, setSttModelState] = useState(() => readStorage('oc-stt-model') || 'base');
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(() => (
+    getWakeWordSupport().supported && readStorage(WAKE_WORD_STORAGE_KEY) === 'true'
+  ));
   const [liveTranscriptionPreview, setLiveTranscriptionPreview] = useState(() => {
-    const saved = localStorage.getItem('nerve:liveTranscriptionPreview');
+    const saved = readStorage('nerve:liveTranscriptionPreview');
     return saved === 'true'; // Default to disabled (fresh installs)
   });
   const [panelRatio, setPanelRatioState] = useState(() => {
-    const saved = localStorage.getItem('oc-panel-ratio');
-    return saved ? Number(saved) : 75;
+    const saved = readStorage('oc-panel-ratio');
+    return saved !== null && saved.trim() !== '' ? normalizePanelRatio(Number(saved)) : DEFAULT_PANEL_RATIO;
   });
   const [telemetryVisible, setTelemetryVisible] = useState(() => {
-    const saved = localStorage.getItem('oc-telemetry-visible');
+    const saved = readStorage('oc-telemetry-visible');
     return saved !== 'false'; // Default to true (visible)
   });
   const [showHiddenWorkspaceEntries, setShowHiddenWorkspaceEntries] = useState(() => {
-    return localStorage.getItem('nerve:showHiddenWorkspaceEntries') === 'true';
+    return readStorage('nerve:showHiddenWorkspaceEntries') === 'true';
   });
   const [commandPaletteButtonVisible, setCommandPaletteButtonVisible] = useState(resolveInitialCommandPaletteButtonVisible);
   const [theme, setThemeState] = useState<ThemeName>(resolveInitialTheme);
   const [font, setFontState] = useState<FontName>(resolveInitialFont);
   const [fontSize, setFontSizeState] = useState<number>(() => {
-    const saved = localStorage.getItem('nerve:font-size');
+    const saved = readStorage('nerve:font-size');
     const parsed = saved ? parseInt(saved, 10) : NaN;
     return normalizeFontSize(parsed);
   });
   const [editorFontSize, setEditorFontSizeState] = useState<number>(() => {
-    const saved = localStorage.getItem('nerve:editor-font-size');
+    const saved = readStorage('nerve:editor-font-size');
     const parsed = saved ? parseInt(saved, 10) : NaN;
     return normalizeEditorFontSize(parsed);
   });
   const [kanbanVisible, setKanbanVisible] = useState(() => {
-    const saved = localStorage.getItem(KANBAN_VISIBILITY_STORAGE_KEY);
+    const saved = readStorage(KANBAN_VISIBILITY_STORAGE_KEY);
     return saved !== 'false';
   });
   const [performanceMode, setPerformanceMode] = useState(isPerformanceModePreferenceEnabled);
@@ -234,7 +262,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const toggleSound = useCallback(() => {
     setSoundEnabled(prev => {
       const next = !prev;
-      localStorage.setItem('oc-sound', String(next));
+      writeStorage('oc-sound', String(next));
       return next;
     });
   }, []);
@@ -242,28 +270,28 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const setUiSoundVolume = useCallback((volume: number) => {
     const normalized = normalizeUiSoundVolume(volume);
     setUiSoundVolumeState(normalized);
-    localStorage.setItem(UI_SOUND_VOLUME_STORAGE_KEY, String(normalized));
+    writeStorage(UI_SOUND_VOLUME_STORAGE_KEY, String(normalized));
   }, []);
 
   const toggleLiveTranscriptionPreview = useCallback(() => {
     setLiveTranscriptionPreview(prev => {
       const next = !prev;
-      localStorage.setItem('nerve:liveTranscriptionPreview', String(next));
+      writeStorage('nerve:liveTranscriptionPreview', String(next));
       return next;
     });
   }, []);
 
   const changeTtsProvider = useCallback((provider: TTSProvider) => {
     setTtsProvider(provider);
-    localStorage.setItem('oc-tts-provider', provider);
-    // Reset model when switching providers — models are provider-specific
+    writeStorage('oc-tts-provider', provider);
+    // Reset model when switching providers because models are provider-specific
     setTtsModelState('');
-    localStorage.setItem('oc-tts-model', '');
+    writeStorage('oc-tts-model', '');
   }, []);
 
   const changeTtsModel = useCallback((model: string) => {
     setTtsModelState(model);
-    localStorage.setItem('oc-tts-model', model);
+    writeStorage('oc-tts-model', model);
   }, []);
 
   // Read STT settings from the server on mount. The server holds one provider
@@ -284,7 +312,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         // (e.g. UI says tiny.en while server is actually tiny).
         if (serverModel && serverModel !== sttModel) {
           setSttModelState(serverModel);
-          localStorage.setItem('oc-stt-model', serverModel);
+          writeStorage('oc-stt-model', serverModel);
         }
 
         // Provider: trust server too, so a fresh browser does not switch an
@@ -292,7 +320,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         // browsers with different stored choices do not flip it on each load.
         if (serverProvider && serverProvider !== sttProvider) {
           setSttProviderState(serverProvider);
-          localStorage.setItem('oc-stt-provider', serverProvider);
+          writeStorage('oc-stt-provider', serverProvider);
         }
       })
       .catch(() => {});
@@ -300,7 +328,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const changeSttProvider = useCallback((provider: STTProvider) => {
     setSttProviderState(provider);
-    localStorage.setItem('oc-stt-provider', provider);
+    writeStorage('oc-stt-provider', provider);
     // Notify server to switch provider
     fetch('/api/transcribe/config', {
       method: 'PUT',
@@ -311,18 +339,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const changeSttInputMode = useCallback((mode: STTInputMode) => {
     setSttInputModeState(mode);
-    localStorage.setItem('nerve:sttInputMode', mode);
+    writeStorage('nerve:sttInputMode', mode);
   }, []);
 
   const changeSttModel = useCallback((model: string) => {
     setSttModelState(model);
-    localStorage.setItem('oc-stt-model', model);
+    writeStorage('oc-stt-model', model);
     // Notify server to switch model
     fetch('/api/transcribe/config', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model }),
-    }).catch(() => {}); // Best-effort — server will use new model on next request
+    }).catch(() => {}); // Best-effort: server will use new model on next request
   }, []);
 
   const handleWakeWordState = useCallback((enabled: boolean, toggle: () => void) => {
@@ -331,18 +359,29 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleToggleWakeWord = useCallback(() => {
-    wakeWordToggleRef.current?.();
+    if (wakeWordToggleRef.current) {
+      wakeWordToggleRef.current();
+      return;
+    }
+    if (!getWakeWordSupport().supported) return;
+    setWakeWordEnabled(prev => {
+      const next = !prev;
+      writeStorage(WAKE_WORD_STORAGE_KEY, String(next));
+      return next;
+    });
   }, []);
 
   const setPanelRatio = useCallback((ratio: number) => {
-    setPanelRatioState(ratio);
-    localStorage.setItem('oc-panel-ratio', String(ratio));
+    if (!Number.isFinite(ratio)) return;
+    const normalized = normalizePanelRatio(ratio);
+    setPanelRatioState(normalized);
+    writeStorage('oc-panel-ratio', String(normalized));
   }, []);
 
   const toggleTelemetry = useCallback(() => {
     setTelemetryVisible(prev => {
       const next = !prev;
-      localStorage.setItem('oc-telemetry-visible', String(next));
+      writeStorage('oc-telemetry-visible', String(next));
       return next;
     });
   }, []);
@@ -350,7 +389,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const toggleShowHiddenWorkspaceEntries = useCallback(() => {
     setShowHiddenWorkspaceEntries(prev => {
       const next = !prev;
-      localStorage.setItem('nerve:showHiddenWorkspaceEntries', String(next));
+      writeStorage('nerve:showHiddenWorkspaceEntries', String(next));
       return next;
     });
   }, []);
@@ -358,37 +397,37 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const toggleCommandPaletteButtonVisible = useCallback(() => {
     setCommandPaletteButtonVisible(prev => {
       const next = !prev;
-      localStorage.setItem(COMMAND_PALETTE_BUTTON_STORAGE_KEY, String(next));
+      writeStorage(COMMAND_PALETTE_BUTTON_STORAGE_KEY, String(next));
       return next;
     });
   }, []);
 
   const setTheme = useCallback((newTheme: ThemeName) => {
     setThemeState(newTheme);
-    localStorage.setItem('oc-theme', newTheme);
+    writeStorage('oc-theme', newTheme);
   }, []);
 
   const setFont = useCallback((newFont: FontName) => {
     setFontState(newFont);
-    localStorage.setItem('oc-font', newFont);
+    writeStorage('oc-font', newFont);
   }, []);
 
   const setFontSize = useCallback((size: number) => {
     const normalized = normalizeFontSize(size);
     setFontSizeState(normalized);
-    localStorage.setItem('nerve:font-size', String(normalized));
+    writeStorage('nerve:font-size', String(normalized));
   }, []);
 
   const setEditorFontSize = useCallback((size: number) => {
     const normalized = normalizeEditorFontSize(size);
     setEditorFontSizeState(normalized);
-    localStorage.setItem('nerve:editor-font-size', String(normalized));
+    writeStorage('nerve:editor-font-size', String(normalized));
   }, []);
 
   const toggleKanbanVisible = useCallback(() => {
     setKanbanVisible(prev => {
       const next = !prev;
-      localStorage.setItem(KANBAN_VISIBILITY_STORAGE_KEY, String(next));
+      writeStorage(KANBAN_VISIBILITY_STORAGE_KEY, String(next));
       return next;
     });
   }, []);

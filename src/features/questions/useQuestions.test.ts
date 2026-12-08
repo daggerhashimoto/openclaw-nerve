@@ -191,4 +191,108 @@ describe('useQuestions', () => {
       vi.useRealTimers();
     }
   });
+
+  it('routes hyphenated questionId keys and clears stale submit error on composer route', async () => {
+    const record = lifestyleRecord({
+      id: 'q-hyphen',
+      questions: [
+        { questionId: 'deploy-env', question: 'Which environment?', options: [{ label: 'Staging' }, { label: 'Prod' }] },
+        { questionId: 'rollback-mode', question: 'Rollback strategy?', options: [{ label: 'Auto' }, { label: 'Manual' }] },
+      ],
+    });
+    const { hook, emit, calls } = setup({
+      resolve: () => Promise.reject(new Error('temporary validation error')),
+    });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    emit('question.requested', record);
+
+    // Trigger a submit error first
+    act(() => {
+      hook.result.current.toggleOption('q-hyphen', 'deploy-env', 'Staging');
+      hook.result.current.toggleOption('q-hyphen', 'rollback-mode', 'Auto');
+    });
+    await act(async () => { await hook.result.current.submit('q-hyphen'); });
+    expect(hook.result.current.state.errors['q-hyphen']).toContain('temporary validation error');
+
+    // Routing a composer message with hyphenated keys fills both answers and clears the stale error
+    act(() => {
+      hook.result.current.routeComposerMessage(SESSION, 'deploy-env: Prod\nrollback-mode: Manual');
+    });
+    expect(hook.result.current.state.drafts['q-hyphen']['deploy-env'].selected).toEqual(['Prod']);
+    expect(hook.result.current.state.drafts['q-hyphen']['rollback-mode'].selected).toEqual(['Manual']);
+    expect(hook.result.current.state.errors['q-hyphen']).toBeUndefined();
+  });
+
+  it('ignores out-of-order question.list responses from older refresh calls', async () => {
+    const pendingLists: Array<(res: { questions: unknown[] }) => void> = [];
+    const rpc = vi.fn((method: string) => {
+      if (method === 'question.list') {
+        return new Promise((resolve) => {
+          pendingLists.push(resolve as (res: { questions: unknown[] }) => void);
+        });
+      }
+      return Promise.resolve({});
+    });
+    const subscribe = () => () => {};
+    const { result } = renderHook(() =>
+      useQuestions({ rpc, subscribe, connectionState: 'connected', currentSessionKey: SESSION, now: () => 10_000 }),
+    );
+    await waitFor(() => expect(pendingLists).toHaveLength(1));
+
+    // Trigger a second refresh while the first is still in flight
+    act(() => { void result.current.refresh(); });
+    await waitFor(() => expect(pendingLists).toHaveLength(2));
+
+    // Second (newer) list returns q-new first
+    await act(async () => {
+      pendingLists[1]({ questions: [lifestyleRecord({ id: 'q-new' })] });
+      await Promise.resolve();
+    });
+    expect(pendingForSession(result.current.state, SESSION).map((p) => p.id)).toEqual(['q-new']);
+
+    // First (stale) list resolves later with q-old: must be ignored
+    await act(async () => {
+      pendingLists[0]({ questions: [lifestyleRecord({ id: 'q-old' })] });
+      await Promise.resolve();
+    });
+    expect(pendingForSession(result.current.state, SESSION).map((p) => p.id)).toEqual(['q-new']);
+  });
+
+  it('still applies an earlier refresh recovery when a newer overlapping refresh fails', async () => {
+    const pendingLists: Array<{ resolve: (res: { questions: unknown[] }) => void; reject: (err: Error) => void }> = [];
+    const rpc = vi.fn((method: string) => {
+      if (method === 'question.list') {
+        return new Promise((resolve, reject) => {
+          pendingLists.push({
+            resolve: resolve as (res: { questions: unknown[] }) => void,
+            reject,
+          });
+        });
+      }
+      return Promise.resolve({});
+    });
+    const subscribe = () => () => {};
+    const { result } = renderHook(() =>
+      useQuestions({ rpc, subscribe, connectionState: 'connected', currentSessionKey: SESSION, now: () => 10_000 }),
+    );
+    await waitFor(() => expect(pendingLists).toHaveLength(1));
+
+    // Trigger a second refresh while the first is still in flight
+    act(() => { void result.current.refresh(); });
+    await waitFor(() => expect(pendingLists).toHaveLength(2));
+
+    // Newer refresh fails
+    await act(async () => {
+      pendingLists[1].reject(new Error('transient network failure'));
+      await Promise.resolve();
+    });
+    expect(pendingForSession(result.current.state, SESSION)).toEqual([]);
+
+    // Earlier refresh succeeds and must still populate pending questions
+    await act(async () => {
+      pendingLists[0].resolve({ questions: [lifestyleRecord({ id: 'q-recovered' })] });
+      await Promise.resolve();
+    });
+    expect(pendingForSession(result.current.state, SESSION).map((p) => p.id)).toEqual(['q-recovered']);
+  });
 });

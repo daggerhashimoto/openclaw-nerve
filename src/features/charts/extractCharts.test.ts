@@ -142,5 +142,13 @@ describe('extractChartMarkers', () => {
       expect(cleaned).toContain('Before');
       expect(cleaned).toContain('After');
     });
+
+    it('rejects malformed element shapes and non-numeric values in chart data', () => {
+      expect(extractChartMarkers('[chart:{"type":"line","data":{"labels":[1,2],"values":[10,20]}}]').charts).toHaveLength(0);
+      expect(extractChartMarkers('[chart:{"type":"line","data":{"labels":["A"],"values":["bad"]}}]').charts).toHaveLength(0);
+      expect(extractChartMarkers('[chart:{"type":"line","data":{"labels":["A"],"series":[{"name":"S","values":["x"]}]}}]').charts).toHaveLength(0);
+      expect(extractChartMarkers('[chart:{"type":"line","data":{"labels":["A"],"series":[null]}}]').charts).toHaveLength(0);
+      expect(extractChartMarkers('[chart:{"type":"candle","data":{"labels":["W1"],"candles":[{"open":100,"high":110}]}}]').charts).toHaveLength(0);
+    });
   });
 });

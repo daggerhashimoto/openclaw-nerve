@@ -431,7 +431,9 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
   // Row components skip re-renders on new callbacks, so the toggles read the reveal from here
   const revealedRef = useRef(revealed);
   useLayoutEffect(() => { revealedRef.current = revealed; });
-  const handOver = (key: string | number) => setHandedOver((prev) => ({ token: prev.token, keys: [...prev.keys, key] }));
+  const handOver = useCallback((key: string | number) => {
+    setHandedOver((prev) => ({ token: prev.token, keys: [...prev.keys, key] }));
+  }, []);
 
   // Sync external search state with internal
   // We intentionally only react to searchOpen changes to avoid infinite loops
@@ -658,9 +660,9 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     }
   };
 
-  const toggleCollapse = (idx: number) => {
+  const toggleCollapse = useCallback((idx: number) => {
     // Resolve to stable msgId so collapse state survives list reordering.
-    const msg = messages[idx];
+    const msg = messagesRef.current[idx];
     const key = collapseKeyOf(msg, idx);
     if (revealedRef.current.has(key)) {
       // Open for search: the click folds it, and it is the operator's from now on
@@ -670,16 +672,16 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
     }
     // Flip what is on screen: a tool group or thinking block starts folded, so the first click opens it.
     setCollapsed(prev => ({ ...prev, [key]: !(prev[key] ?? (msg ? isCollapsedByDefault(msg) : false)) }));
-  };
+  }, [handOver]);
 
-  const toggleMemory = (key: string) => {
+  const toggleMemory = useCallback((key: string) => {
     if (revealedRef.current.has(key)) {
       handOver(key);
       setCollapsed(prev => ({ ...prev, [key]: true }));
       return;
     }
     setCollapsed(prev => ({ ...prev, [key]: !(prev[key] ?? true) }));
-  };
+  }, [handOver]);
 
   // First message time for mission time calculation
   const firstMessageTime = messages.length > 0 ? messages[0].timestamp : null;
@@ -837,15 +839,16 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
       )}
 
       {/* Messages */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        role="log"
-        aria-label="Chat messages"
-        className="nerve-room flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6"
-        // The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well
-        style={{ overflowAnchor: 'none' }}
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          role="log"
+          aria-label="Chat messages"
+          className="nerve-room flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6"
+          // The panel holds the row in view still itself (see scrollAnchor); the browser must not move it as well
+          style={{ overflowAnchor: 'none' }}
+        >
         {/* The transcript takes the whole column; prose is capped only on very wide screens (--reading-measure) */}
         <div ref={contentRef} className="flex w-full flex-col gap-1 py-4">
           {/* The way back to older messages: the sentinel that asks for more, a page being read, a read that failed, the start */}
@@ -903,12 +906,13 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(function Ch
             </>
           )}
         </div>
-      </div>
+        </div>
 
-      {/* Scroll-to-bottom button */}
-      {!autoScroll && (
-        <ScrollToBottomButton onClick={handleScrollToBottom} unreadCount={unreadCount} />
-      )}
+        {/* Scroll-to-bottom button anchored inside the message viewport above QuestionDock and InputBar */}
+        {!autoScroll && (
+          <ScrollToBottomButton onClick={handleScrollToBottom} unreadCount={unreadCount} />
+        )}
+      </div>
 
       {/* An agent's question waits above the composer it would otherwise be typed into */}
       {questionDock}

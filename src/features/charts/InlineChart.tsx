@@ -1,4 +1,4 @@
-import { useMemo, lazy, Suspense } from 'react';
+import { Component, useMemo, lazy, Suspense, type ReactNode } from 'react';
 import {
   BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer,
@@ -50,7 +50,31 @@ function CustomTooltip({ active, payload, label }: CustomTooltipProps) {
   );
 }
 
-export default function InlineChart({ chart }: { chart: ChartData }) {
+class ChartErrorBoundary extends Component<
+  { resetKey: unknown; children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: unknown }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return <div className="mt-2 text-[0.8rem] text-muted-foreground">Chart failed to render</div>;
+    }
+    return this.props.children;
+  }
+}
+
+function InlineChartInner({ chart }: { chart: ChartData }) {
   // Resampled when the theme changes, so an open chart follows Night and Daylight
   const themeVersion = useThemeVersion();
   const colors = useMemo(getThemeColors, [themeVersion]);
@@ -145,4 +169,12 @@ export default function InlineChart({ chart }: { chart: ChartData }) {
   } catch {
     return <div className="mt-2 text-[0.8rem] text-muted-foreground">Chart failed to render</div>;
   }
+}
+
+export default function InlineChart({ chart }: { chart: ChartData }) {
+  return (
+    <ChartErrorBoundary resetKey={chart}>
+      <InlineChartInner chart={chart} />
+    </ChartErrorBoundary>
+  );
 }

@@ -11,7 +11,7 @@
  * - localStorage caching for effort per session
  */
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
@@ -308,10 +308,11 @@ export function useModelEffort(): UseModelEffortReturn {
   const effortLockUntilRef = useRef<number>(0);
   // Track pending confirmation timers so we can clean them up
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const effortUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // The room open right now, for answers that come back after the operator has moved on.
   const currentSessionRef = useRef(currentSession);
-  useEffect(() => {
+  useLayoutEffect(() => {
     currentSessionRef.current = currentSession;
   }, [currentSession]);
 
@@ -501,13 +502,17 @@ export function useModelEffort(): UseModelEffortReturn {
     }
   }
 
-  // The confirmation poll belongs to the room the pick was made in: drop it when that room is left
-  // (or the hook unmounts), so its answer never lands on another room's header.
+  // The confirmation poll and effort unlock timer belong to the room the pick was made in:
+  // drop them when that room is left (or the hook unmounts), so they never land on another room.
   useEffect(() => {
     return () => {
       if (confirmTimerRef.current) {
         clearTimeout(confirmTimerRef.current);
         confirmTimerRef.current = null;
+      }
+      if (effortUnlockTimerRef.current) {
+        clearTimeout(effortUnlockTimerRef.current);
+        effortUnlockTimerRef.current = null;
       }
     };
   }, [currentSession]);
@@ -912,7 +917,9 @@ export function useModelEffort(): UseModelEffortReturn {
       ) as { key?: unknown } | null;
       const key = typeof created?.key === 'string' && created.key ? created.key : requestedKey;
       await refreshSessions();
-      setCurrentSession(key);
+      if (currentSessionRef.current === startedInRoom) {
+        setCurrentSession(key);
+      }
     } catch (err) {
       // A failure that answers after the operator moved to another room is not that room's to show.
       if (currentSessionRef.current !== startedInRoom) return;
@@ -938,35 +945,54 @@ export function useModelEffort(): UseModelEffortReturn {
     setUiError(null);
 
     const prev = selectedEffort;
+    const pickedInRoom = currentSession;
+    const stillInRoom = () => currentSessionRef.current === pickedInRoom;
     const nextEffort = next as EffortSelection;
     setSelectedEffort(nextEffort);
     effortLockUntilRef.current = Date.now() + OPTIMISTIC_LOCK_MS;
-    try { localStorage.setItem(getEffortKey(currentSession), nextEffort); } catch { /* ignore */ }
+    try { localStorage.setItem(getEffortKey(pickedInRoom), nextEffort); } catch { /* ignore */ }
+
+    if (effortUnlockTimerRef.current) {
+      clearTimeout(effortUnlockTimerRef.current);
+      effortUnlockTimerRef.current = null;
+    }
 
     try {
       const isInheritedDefault = nextEffort === INHERITED_EFFORT_VALUE;
       const thinkingValue = isInheritedDefault ? null : nextEffort;
       try {
-        await rpc('sessions.patch', { key: currentSession, thinkingLevel: thinkingValue });
+        await rpc('sessions.patch', { key: pickedInRoom, thinkingLevel: thinkingValue });
       } catch (wsErr) {
         // WS failed: effort doesn't have an HTTP fallback (session_status
         // doesn't support thinkingLevel), so retry WS once after a short delay
         console.info('[useModelEffort] WS effort change failed, retrying:', (wsErr as Error).message);
         await new Promise(r => setTimeout(r, 1000));
-        await rpc('sessions.patch', { key: currentSession, thinkingLevel: thinkingValue });
+        await rpc('sessions.patch', { key: pickedInRoom, thinkingLevel: thinkingValue });
       }
-      if (currentSession) {
-        updateSession(currentSession, {
+      if (pickedInRoom) {
+        updateSession(pickedInRoom, {
           thinkingLevel: isInheritedDefault ? undefined : nextEffort,
         });
       }
-      setTimeout(() => { effortLockUntilRef.current = 0; }, CONFIRM_POLL_DELAY_MS);
+      if (stillInRoom()) {
+        if (effortUnlockTimerRef.current) {
+          clearTimeout(effortUnlockTimerRef.current);
+          effortUnlockTimerRef.current = null;
+        }
+        effortUnlockTimerRef.current = setTimeout(() => {
+          effortUnlockTimerRef.current = null;
+          if (currentSessionRef.current === pickedInRoom) {
+            effortLockUntilRef.current = 0;
+          }
+        }, CONFIRM_POLL_DELAY_MS);
+      }
     } catch (err) {
       const errMsg = (err as Error).message || 'Unknown error';
       console.warn('[useModelEffort] All effort change attempts failed:', errMsg);
+      try { localStorage.setItem(getEffortKey(pickedInRoom), prev); } catch { /* ignore */ }
+      if (!stillInRoom()) return;
       setSelectedEffort(prev);
       effortLockUntilRef.current = 0;
-      try { localStorage.setItem(getEffortKey(currentSession), prev); } catch { /* ignore */ }
       setUiError(`Effort: ${errMsg}`);
     }
   }, [controlsDisabled, effortUnavailableReason, selectedEffort, rpc, currentSession, updateSession]);

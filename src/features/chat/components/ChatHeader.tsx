@@ -37,12 +37,12 @@ interface ChatHeaderProps {
 
 /** Compact outline button used for Stop and Reset in the session header. */
 const headerButtonClass =
-  'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-border bg-transparent px-2.5 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised sm:min-h-[1.467rem] sm:px-2';
+  'inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[3px] border border-border bg-transparent px-2.5 text-[0.8rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised sm:min-h-[1.467rem] sm:min-w-0 sm:px-2';
 
 /** Flat select trigger: sentence-case text on a raised plate with no drawn border, 22px on desktop.
  *  Fills its slot so it truncates with it instead of running under the next control. */
 const selectTriggerClass =
-  'w-full rounded-[3px] border-transparent bg-raised px-2 py-0 font-sans text-[0.8rem] text-foreground sm:min-h-[1.467rem] sm:px-2 sm:py-0 sm:text-[0.8rem]';
+  'min-h-[44px] w-full rounded-[3px] border-transparent bg-raised px-2 py-0 font-sans text-[0.8rem] text-foreground sm:min-h-[1.467rem] sm:px-2 sm:py-0 sm:text-[0.8rem]';
 
 /**
  * Session header: one row naming the agent, its model and effort, and what it
@@ -116,17 +116,16 @@ export function ChatHeader({
     >
       {/* The header is the query container; this row follows its width, not the viewport's, so a
           narrow centre column on a desktop gets the same treatment as a phone. */}
-      <div className="flex min-h-[var(--row-unit)] items-center gap-x-2 gap-y-1 overflow-x-auto whitespace-nowrap @max-[40rem]:flex-wrap">
-        {/* Session controls. They give up width first (the name and the selects truncate); on a narrow
-            header they take the whole first row beside Reset. */}
-        <div className="flex min-w-0 flex-initial items-center gap-2 @max-[40rem]:grow @max-[40rem]:basis-0">
-          {/* Mobile chrome controls */}
+      <div className="flex min-h-[var(--row-unit)] items-center gap-x-2 gap-y-1.5 overflow-x-auto whitespace-nowrap @max-[40rem]:flex-wrap @max-[40rem]:overflow-x-visible">
+        {/* Identity and chrome toggles: on narrow headers this sits on the first row beside Call and Reset. */}
+        <div className="flex min-w-0 flex-initial items-center gap-1.5 @max-[40rem]:flex-1 @max-[40rem]:basis-0">
+          {/* Mobile chrome controls: separate side-by-side 44px targets so neither button is crushed. */}
           {onToggleMobileTopBar ? (
-            <div className="flex size-11 shrink-0 flex-col overflow-hidden rounded-[3px] border border-border bg-card max-[371px]:size-[38px]">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={onToggleMobileTopBar}
-                className="flex flex-1 items-center justify-center border-b border-border text-muted-foreground transition-colors duration-[120ms] hover:bg-raised hover:text-foreground"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[3px] border border-border bg-card text-muted-foreground transition-colors duration-[120ms] hover:bg-raised hover:text-foreground sm:min-h-[1.467rem] sm:min-w-[1.467rem]"
                 title={isMobileTopBarHidden ? 'Show header controls' : 'Hide header controls'}
                 aria-label={isMobileTopBarHidden ? 'Show header controls' : 'Hide header controls'}
               >
@@ -136,7 +135,7 @@ export function ChatHeader({
                 type="button"
                 onClick={onToggleFileBrowser}
                 disabled={!onToggleFileBrowser}
-                className="flex flex-1 items-center justify-center text-muted-foreground transition-colors duration-[120ms] hover:bg-raised hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[3px] border border-border bg-card text-muted-foreground transition-colors duration-[120ms] hover:bg-raised hover:text-foreground disabled:pointer-events-none disabled:opacity-35 sm:min-h-[1.467rem] sm:min-w-[1.467rem]"
                 title={`${isFileBrowserCollapsed ? 'Open' : 'Close'} file explorer (Ctrl+B)`}
                 aria-label={`${isFileBrowserCollapsed ? 'Open' : 'Close'} file explorer`}
               >
@@ -147,7 +146,7 @@ export function ChatHeader({
             <button
               type="button"
               onClick={onToggleFileBrowser}
-              className="shell-icon-button shrink-0"
+              className="shell-icon-button shrink-0 max-sm:min-h-[44px] max-sm:min-w-[44px]"
               title="Open file explorer (Ctrl+B)"
               aria-label="Open file explorer"
             >
@@ -155,7 +154,7 @@ export function ChatHeader({
             </button>
           )}
 
-          <span className={`nerve-nameplate min-w-0 max-w-[7rem] shrink truncate @max-[40rem]:shrink-[0.25] text-foreground sm:max-w-[16rem] ${agentHue ? 'name-hued' : ''}`} style={nameHueStyle(agentHue)} title={agentName}>
+          <span className={`nerve-nameplate min-w-0 max-w-[7rem] shrink truncate @max-[40rem]:max-w-none @max-[40rem]:shrink text-foreground sm:max-w-[16rem] ${agentHue ? 'name-hued' : ''}`} style={nameHueStyle(agentHue)} title={agentName}>
             {agentName}
           </span>
           {/* Which session of the agent is open, when the session has a name of its own. Secondary
@@ -169,28 +168,35 @@ export function ChatHeader({
               {sessionName}
             </span>
           )}
+        </div>
 
-          <InlineSelect
-            value={selectedModel}
-            onChange={handleModelChange}
-            ariaLabel="Model"
-            disabled={modelSelectorDisabled}
-            title={controlsDisabled ? 'Connect to gateway to change model' : uiError || selectedModelTitle || undefined}
-            triggerClassName={`max-w-[110px] sm:max-w-[15rem] ${selectTriggerClass}`}
-            menuClassName="min-w-[180px] sm:min-w-[220px]"
-            displayLabel={modelButtonLabel}
-            options={visibleModelOptions}
-          />
-          <InlineSelect
-            value={selectedEffort}
-            onChange={handleEffortChange}
-            ariaLabel="Effort"
-            disabled={controlsDisabled || Boolean(effortUnavailableReason)}
-            title={controlsDisabled ? 'Connect to gateway to change effort' : effortUnavailableReason ?? undefined}
-            triggerClassName={`max-w-[82px] sm:max-w-none ${selectTriggerClass}`}
-            displayLabel={selectedEffortLabel}
-            options={effortOptions}
-          />
+        {/* Model and Effort controls: inline on wide headers, dedicated wrapped row on narrow/mobile headers so they stay legible at 15px and 20px font scaling. */}
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5 @max-[40rem]:order-2 @max-[40rem]:w-full @max-[40rem]:basis-full">
+          <div className="min-w-0 @max-[40rem]:flex-1">
+            <InlineSelect
+              value={selectedModel}
+              onChange={handleModelChange}
+              ariaLabel="Model"
+              disabled={modelSelectorDisabled}
+              title={controlsDisabled ? 'Connect to gateway to change model' : uiError || selectedModelTitle || undefined}
+              triggerClassName={`max-w-full sm:max-w-[15rem] ${selectTriggerClass}`}
+              menuClassName="min-w-[180px] sm:min-w-[220px]"
+              displayLabel={modelButtonLabel}
+              options={visibleModelOptions}
+            />
+          </div>
+          <div className="min-w-0 shrink-0 @max-[40rem]:max-w-[45%]">
+            <InlineSelect
+              value={selectedEffort}
+              onChange={handleEffortChange}
+              ariaLabel="Effort"
+              disabled={controlsDisabled || Boolean(effortUnavailableReason)}
+              title={controlsDisabled ? 'Connect to gateway to change effort' : effortUnavailableReason ?? undefined}
+              triggerClassName={`max-w-full sm:max-w-none ${selectTriggerClass}`}
+              displayLabel={selectedEffortLabel}
+              options={effortOptions}
+            />
+          </div>
         </div>
 
         {/* A failed model or effort change. Beside the selectors on a wide header; on a narrow one it
@@ -262,7 +268,7 @@ export function ChatHeader({
             onClick={onCall}
             title="Call the agent"
             aria-label="Call the agent"
-            className={`${headerButtonClass} min-w-11 justify-center`}
+            className={headerButtonClass}
             data-testid="chat-call-button"
           >
             <Phone size={12} aria-hidden="true" />

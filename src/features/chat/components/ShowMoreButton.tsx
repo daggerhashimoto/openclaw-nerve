@@ -12,7 +12,10 @@ export function ShowMoreButton({ onShowMore }: { onShowMore: () => Promise<void>
   const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const read = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation();

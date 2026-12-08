@@ -179,4 +179,87 @@ describe('opening context', () => {
     expect(transport.sendContextMessage(' Why I called ')).toBe(true);
     expect(sent).toEqual(buildContextMessageEvents('Why I called'));
   });
+
+  it('resets responseState to idle on provider error while requested so subsequent response.create calls are not stuck', () => {
+    const onNotice = vi.fn();
+    const transport = new RealtimeCallTransport({
+      sessionKey: 'agent:linus:main',
+      voiceSessionId: 'voice-1',
+      callToken: 'token-token-token-token',
+      stream: {} as MediaStream,
+      callbacks: {
+        onTranscript: vi.fn(),
+        onAgentWorking: vi.fn(),
+        onStatus: vi.fn(),
+        onNotice,
+        onPlaybackBlocked: vi.fn(),
+        onFatal: vi.fn(),
+        onProviderClosed: vi.fn(),
+      },
+    });
+    const sent: Array<{ type: string }> = [];
+    (transport as unknown as { channel: unknown }).channel = {
+      readyState: 'open',
+      send: (data: string) => sent.push(JSON.parse(data) as { type: string }),
+    };
+
+    // First request puts responseState into 'requested'
+    expect(transport.sendContextMessage('Opening context')).toBe(true);
+    expect(sent.filter((e) => e.type === 'response.create')).toHaveLength(1);
+
+    // Provider responds with an error instead of response.created
+    (transport as unknown as { handleRawMessage: (raw: string) => void }).handleRawMessage(
+      JSON.stringify({ type: 'error', error: { message: 'rate limited' } }),
+    );
+    expect(onNotice).toHaveBeenCalledWith('rate limited');
+
+    // A subsequent response.create must be sent immediately (not stuck in 'requested')
+    expect(transport.sendContextMessage('Follow-up context')).toBe(true);
+    expect(sent.filter((e) => e.type === 'response.create')).toHaveLength(2);
+  });
+
+  it('does not reset responseState or send a duplicate response.create on input transcription failure', () => {
+    const onNotice = vi.fn();
+    const transport = new RealtimeCallTransport({
+      sessionKey: 'agent:linus:main',
+      voiceSessionId: 'voice-1',
+      callToken: 'token-token-token-token',
+      stream: {} as MediaStream,
+      callbacks: {
+        onTranscript: vi.fn(),
+        onAgentWorking: vi.fn(),
+        onStatus: vi.fn(),
+        onNotice,
+        onPlaybackBlocked: vi.fn(),
+        onFatal: vi.fn(),
+        onProviderClosed: vi.fn(),
+      },
+    });
+    const sent: Array<{ type: string }> = [];
+    (transport as unknown as { channel: unknown }).channel = {
+      readyState: 'open',
+      send: (data: string) => sent.push(JSON.parse(data) as { type: string }),
+    };
+
+    // Request a response and queue a second response while the first is requested
+    expect(transport.sendContextMessage('Opening context')).toBe(true);
+    expect(transport.sendContextMessage('Queued follow-up')).toBe(true);
+    expect(sent.filter((e) => e.type === 'response.create')).toHaveLength(1);
+
+    // An async input transcription failure must only notify, never release responseState
+    (transport as unknown as { handleRawMessage: (raw: string) => void }).handleRawMessage(
+      JSON.stringify({
+        type: 'conversation.item.input_audio_transcription.failed',
+        error: { message: 'Whisper failed on background noise' },
+      }),
+    );
+    expect(onNotice).toHaveBeenCalledWith('Whisper failed on background noise');
+    expect(sent.filter((e) => e.type === 'response.create')).toHaveLength(1);
+
+    // When the in-flight response finishes, the queued response.create is sent
+    (transport as unknown as { handleRawMessage: (raw: string) => void }).handleRawMessage(
+      JSON.stringify({ type: 'response.done', response: { status: 'completed' } }),
+    );
+    expect(sent.filter((e) => e.type === 'response.create')).toHaveLength(2);
+  });
 });

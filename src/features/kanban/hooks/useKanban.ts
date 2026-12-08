@@ -21,9 +21,13 @@ export interface KanbanFilters {
 
 const EMPTY_FILTERS: KanbanFilters = { q: '', priority: [], assignee: '', labels: [] };
 
+/** Outcome of a task list fetch: succeeded, superseded by a newer request/filter, or failed. */
+export type FetchTasksOutcome = 'ok' | 'superseded' | 'failed';
+
 /** Error with attached latest task from a 409 response */
 export interface VersionConflictError extends Error {
   latest?: KanbanTask;
+  refreshOutcome?: FetchTasksOutcome;
 }
 
 /* ── Create / Update payloads ── */
@@ -88,6 +92,10 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
   const [filters, setFilters] = useState<KanbanFilters>(EMPTY_FILTERS);
   const [boardConfig, setBoardConfig] = useState<BoardConfig | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const filtersRef = useRef(filters);
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
 
   /* ── Fetch board config (columns are user-configurable) ── */
   useEffect(() => {
@@ -105,7 +113,7 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
 
   /* ── Fetch ── */
 
-  const fetchTasks = useCallback(async (f?: KanbanFilters, { silent = false }: { silent?: boolean } = {}) => {
+  const fetchTasks = useCallback(async (f?: KanbanFilters, { silent = false }: { silent?: boolean } = {}): Promise<FetchTasksOutcome> => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -116,21 +124,27 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
       setError(null);
     }
     try {
-      const qs = buildQuery(f ?? filters);
+      const targetFilters = f ?? filtersRef.current;
+      const qs = buildQuery(targetFilters);
       const res = await fetch(`/api/kanban/tasks?${qs}`, { signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: TasksResponse = await res.json();
+      if (!f && buildQuery(filtersRef.current) !== qs) return 'superseded';
       setTasks(data.items);
       setTotal(data.total);
       if (!silent) setError(null);
+      return 'ok';
     } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if ((err instanceof DOMException || err instanceof Error) && err.name === 'AbortError') {
+        return 'superseded';
+      }
       // Only surface errors on explicit fetches, not silent polls
       if (!silent) setError(err instanceof Error ? err.message : 'Unknown error');
+      return 'failed';
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [filters]);
+  }, []);
 
   /* Initial fetch + refetch on filter change */
   useEffect(() => {
@@ -216,8 +230,10 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       if (res.status === 409) {
-        const err = new Error('version_conflict');
-        (err as VersionConflictError).latest = body.latest;
+        const refreshOutcome = await fetchTasks(undefined, { silent: true });
+        const err = new Error('version_conflict') as VersionConflictError;
+        err.latest = body.latest;
+        err.refreshOutcome = refreshOutcome;
         throw err;
       }
       throw new Error(body.details || body.error || `HTTP ${res.status}`);

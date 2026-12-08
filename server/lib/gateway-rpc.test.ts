@@ -341,4 +341,32 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       await expect(gatewayFilesSet('main', 'X', 'y')).rejects.toThrow('write failed');
     });
   });
+
+  describe('closeGatewayRpc', () => {
+    it('closes the active connection and rejects in-flight RPC calls cleanly', async () => {
+      const mod = await importFreshGatewayRpc();
+      // Establish connection first
+      rpcHandler = () => ({ ok: true });
+      await mod.gatewayRpcCall('health.ping', {});
+
+      // Start an RPC whose handler sends no frames so it stays in-flight
+      rpcHandler = () => ({ __frames: [] });
+      const pendingCall = mod.gatewayRpcCall('slow.method', {}, 5000);
+      await new Promise((r) => setTimeout(r, 20));
+
+      mod.closeGatewayRpc();
+      await expect(pendingCall).rejects.toThrow(/Gateway RPC closed|Gateway connection closed/);
+    });
+
+    it('drainAndCloseGatewayRpc waits for in-flight RPCs to settle and then rejects new calls permanently', async () => {
+      const mod = await importFreshGatewayRpc();
+      rpcHandler = () => ({ ok: true });
+      await mod.gatewayRpcCall('health.ping', {});
+
+      const drainPromise = mod.drainAndCloseGatewayRpc(500);
+      await drainPromise;
+      expect(mod.isGatewayRpcShuttingDown()).toBe(true);
+      await expect(mod.gatewayRpcCall('after.shutdown', {})).rejects.toThrow(/shutting down/i);
+    });
+  });
 });

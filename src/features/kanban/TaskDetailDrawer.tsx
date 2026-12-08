@@ -325,9 +325,11 @@ export function TaskDetailDrawer({ task, columns, onClose, onUpdate, onDelete, o
         ref={drawerRef}
         role="dialog"
         aria-modal={isOpen ? true : undefined}
+        aria-hidden={!isOpen || undefined}
+        inert={!isOpen || undefined}
         aria-label="Task details"
         className={`nerve-drawer pt-safe pr-safe pb-safe fixed right-0 top-0 z-50 flex h-full w-[min(92vw,520px)] max-w-full flex-col overflow-hidden transition-transform duration-[220ms] ease-[var(--arrive-ease)] ${
-          isOpen ? 'translate-x-0' : 'translate-x-full'
+          isOpen ? 'translate-x-0 visible' : 'translate-x-full invisible pointer-events-none'
         }`}
       >
         {task && (

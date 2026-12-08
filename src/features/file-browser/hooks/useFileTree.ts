@@ -525,6 +525,13 @@ export function useFileTree(agentId = DEFAULT_AGENT_ID, showHiddenEntries = fals
       : '';
     if (!parentDir || expandedPaths.has(parentDir)) {
       void refreshDirectory(parentDir);
+    } else {
+      setEntries((prev) => {
+        const next = clearEntryFromTree(prev, parentDir);
+        entriesRef.current = next;
+        entryIndexRef.current = indexEntries(next);
+        return next;
+      });
     }
   }, [expandedPaths, refreshDirectory]);
 

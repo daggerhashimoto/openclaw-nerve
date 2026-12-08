@@ -16,6 +16,7 @@ import app from './app.js';
 import { releaseWhisperContext } from './services/whisper-local.js';
 import { config, validateConfig, printStartupBanner, probeGateway } from './lib/config.js';
 import { setupWebSocketProxy, closeAllWebSockets } from './lib/ws-proxy.js';
+import { drainAndCloseGatewayRpc } from './lib/gateway-rpc.js';
 import { startFileWatcher, stopFileWatcher } from './lib/file-watcher.js';
 import { httpsListenerEnabled, startHttpsListener } from './lib/https-listener.js';
 import { getCallRequestStore } from './lib/call-requests.js';
@@ -102,6 +103,14 @@ if (sslEnabled) {
     },
   );
 
+  sslServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`\x1b[31m[openclaw-ui]\x1b[0m HTTPS port ${config.sslPort} is already in use. Is another instance running?`);
+      process.exit(1);
+    }
+    throw err;
+  });
+
   setupWebSocketProxy(sslServer);
 } else if (certsPresent) {
   console.log('\x1b[33m[openclaw-ui]\x1b[0m HTTPS off: certs/ found but SSL_PORT is empty');
@@ -109,7 +118,11 @@ if (sslEnabled) {
 
 // ── Graceful shutdown ────────────────────────────────────────────────
 
+let shuttingDown = false;
+
 function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`\n[openclaw-ui] ${signal} received, shutting down...`);
 
   stopFileWatcher();
@@ -125,6 +138,9 @@ function shutdown(signal: string) {
       console.log('[openclaw-ui] HTTPS server closed');
     });
   }
+
+  // Drain in-flight gateway RPCs before closing the persistent gateway socket.
+  void drainAndCloseGatewayRpc(4000);
 
   // Give connections 5s to drain, then force exit
   setTimeout(() => {

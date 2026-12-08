@@ -282,7 +282,7 @@ export const AttentionRow = memo(function AttentionRow({
     </button>
   );
 
-  const laterMenu = later && <LaterMenu control={later} compact={compact} hint={hints} />;
+  const laterMenu = later && <LaterMenu control={later} compact={compact} hint={hints} align="right" />;
 
   const asCard = card && compact;
   const cardName = view.ownerName ?? (item.kind === 'ask' ? item.title : undefined);

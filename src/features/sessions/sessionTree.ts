@@ -142,12 +142,17 @@ function buildTreeNodes(
         parentId: parentKey,
         depth,
         children: buildNodes(sessionKey, depth + 1),
-        isExpanded: true,
+        isExpanded: defaultSessionExpanded(sessionKey),
       };
     });
   }
 
   return buildNodes(null, 0);
+}
+
+/** Default expansion state for a session row: cron parents start collapsed, others expanded. */
+export function defaultSessionExpanded(sessionKey: string): boolean {
+  return getSessionType(sessionKey) !== 'cron';
 }
 
 /**
@@ -183,6 +188,23 @@ export function flattenTree(
       result.push(node);
       const isExpanded = expandedState[node.key] ?? node.isExpanded;
       if (isExpanded && node.children.length > 0) {
+        walk(node.children);
+      }
+    }
+  }
+
+  walk(roots);
+  return result;
+}
+
+/** Flatten every node in the tree regardless of row expansion state (used by agent navigation). */
+export function flattenAllTreeNodes(roots: TreeNode[]): TreeNode[] {
+  const result: TreeNode[] = [];
+
+  function walk(nodes: TreeNode[]) {
+    for (const node of nodes) {
+      result.push(node);
+      if (node.children.length > 0) {
         walk(node.children);
       }
     }

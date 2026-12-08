@@ -24,6 +24,7 @@ interface VersionCache {
 
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 let cache: VersionCache | null = null;
+let inFlightCheck: Promise<{ version: string; source: 'release' | 'tag' } | null> | null = null;
 const projectDir = resolve(__dirname, '../..');
 
 /**
@@ -64,7 +65,12 @@ app.get('/api/version/check', rateLimitGeneral, async (c) => {
     });
   }
 
-  const latest = await resolveLatestVersion(projectDir);
+  if (!inFlightCheck) {
+    inFlightCheck = resolveLatestVersion(projectDir).finally(() => {
+      inFlightCheck = null;
+    });
+  }
+  const latest = await inFlightCheck;
   if (!latest) {
     return c.json({
       current: pkg.version,
@@ -80,7 +86,7 @@ app.get('/api/version/check', rateLimitGeneral, async (c) => {
   cache = {
     latest: latest.version,
     source: latest.source,
-    checkedAt: now,
+    checkedAt: Date.now(),
   };
 
   return c.json({

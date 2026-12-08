@@ -1777,4 +1777,38 @@ describe('completedAt', () => {
     const moved = await store.reorderTask(task.id, task.version, 'done', 0);
     expect(typeof moved.completedAt).toBe('number');
   });
+
+  it('defensively sanitizes malformed proposal payloads and returns deleted task from deleteTask', async () => {
+    const proposal = await store.createProposal({
+      type: 'create',
+      payload: {
+        title: 'Sanitized task',
+        description: 12345,
+        priority: 'bogus',
+        labels: 'not-an-array',
+      },
+      proposedBy: 'agent:test',
+    });
+    const { task } = await store.approveProposal(proposal.id);
+    expect(task).toBeDefined();
+    expect(task!.labels).toEqual([]);
+    expect(task!.priority).toBe('normal');
+    expect(task!.description).toBeUndefined();
+
+    const updateProp = await store.createProposal({
+      type: 'update',
+      payload: {
+        id: task!.id,
+        labels: ['ok', 42, null, 'valid'],
+        priority: 'invalid-prio',
+      },
+      proposedBy: 'agent:test',
+    });
+    const { task: updated } = await store.approveProposal(updateProp.id);
+    expect(updated!.labels).toEqual(['ok', 'valid']);
+    expect(updated!.priority).toBe('normal');
+
+    const deleted = await store.deleteTask(task!.id, 'operator');
+    expect(deleted.id).toBe(task!.id);
+  });
 });

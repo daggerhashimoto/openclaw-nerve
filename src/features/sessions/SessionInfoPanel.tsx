@@ -4,7 +4,8 @@ import { getSessionKey } from '@/types';
 import { fmtK } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
 import { Pane } from '@/components/ui/Pane';
-import { paneStateFor, paneStateLabel } from '@/lib/paneState';
+import { isSessionLive, paneStateFor, paneStateLabel } from '@/lib/paneState';
+import { getRootAgentId } from './sessionKeys';
 import { getSessionType } from './sessionTree';
 
 /* ─── Helpers ────────────────────────────────────────────────────── */
@@ -113,7 +114,9 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
       const parts = sessionKey.split(':');
       const sessionId = parts[parts.length - 1];
       if (sessionId && /^[0-9a-f-]{36}$/.test(sessionId)) {
-        fetch(`/api/sessions/${sessionId}/model`)
+        const rootId = getRootAgentId(sessionKey);
+        const query = rootId && rootId !== 'main' ? `?agentId=${encodeURIComponent(rootId)}` : '';
+        fetch(`/api/sessions/${sessionId}/model${query}`)
           .then(r => r.json())
           .then((data: { ok: boolean; model?: string | null; missing?: boolean }) => {
             if (cancelled || !data.ok) return;
@@ -140,11 +143,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({
   const totalTok = session.totalTokens;
   const ctxTok = session.contextTokens ?? 200_000;
   const pct = tokenPct(totalTok, ctxTok);
-  const running = runningProp ??
-    (session.state === 'running' ||
-    session.agentState === 'running' ||
-    session.busy === true ||
-    session.processing === true);
+  const running = runningProp ?? isSessionLive(session);
   const paneState = paneStateFor({ running });
   const status = paneStateLabel(paneState);
   const lastActive = session.updatedAt ?? session.lastActivity;

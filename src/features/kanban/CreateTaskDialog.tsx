@@ -12,9 +12,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useSessionContext } from '@/contexts/SessionContext';
 import type { TaskStatus, TaskPriority } from './types';
-import type { CreateTaskPayload } from './hooks/useKanban';
+import type { BoardColumnConfig, CreateTaskPayload } from './hooks/useKanban';
 import { AssigneeCombobox } from './components/AssigneeCombobox';
 import { buildAssigneeOptions } from './lib/assigneeOptions';
+import { columnTitle } from './tone';
 
 const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
   { value: 'backlog', label: 'Backlog' },
@@ -34,17 +35,31 @@ interface CreateTaskDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreate: (payload: CreateTaskPayload) => Promise<void>;
+  /** Board config columns for status choices and custom titles. */
+  columns?: BoardColumnConfig[];
 }
 
 /**
  * Create a task. A plain dialog of fields: the description is an operator window that
  * warms while you type in it; the rest are flat inputs and selects.
  */
-export function CreateTaskDialog({ open, onOpenChange, onCreate }: CreateTaskDialogProps) {
+export function CreateTaskDialog({ open, onOpenChange, onCreate, columns }: CreateTaskDialogProps) {
   const { sessions, agentName } = useSessionContext();
+  const statusOptions = useMemo(() => {
+    const source = columns && columns.length > 0
+      ? columns
+          .filter((col) => col.visible && col.key !== 'done')
+          .map((col) => ({ value: col.key as TaskStatus, label: columnTitle(col.key, col.title) }))
+      : STATUS_OPTIONS;
+    return source.length > 0 ? source : STATUS_OPTIONS;
+  }, [columns]);
+  const defaultStatus: TaskStatus = useMemo(
+    () => (statusOptions.some((o) => o.value === 'todo') ? 'todo' : (statusOptions[0]?.value ?? 'todo')),
+    [statusOptions],
+  );
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [status, setStatus] = useState<TaskStatus>('todo');
+  const [status, setStatus] = useState<TaskStatus>(defaultStatus);
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [labelsRaw, setLabelsRaw] = useState('');
   const [assignee, setAssignee] = useState('');
@@ -52,13 +67,48 @@ export function CreateTaskDialog({ open, onOpenChange, onCreate }: CreateTaskDia
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
 
-  /* Focus title on open */
+  /* Focus title on open unless focus has already moved to a control inside the dialog */
   useEffect(() => {
-    if (open) {
-      // Small delay so the dialog animation finishes
-      const t = setTimeout(() => titleRef.current?.focus(), 120);
-      return () => clearTimeout(t);
-    }
+    if (!open) return;
+
+    const getDialogContainer = (el: HTMLElement | null): HTMLElement | null =>
+      el?.closest<HTMLElement>('[data-slot="dialog-content"], [role="dialog"]') ??
+      el?.parentElement?.parentElement ??
+      null;
+
+    let focusInteracted = false;
+    const handleFocusIn = (event: FocusEvent) => {
+      const currentTitle = titleRef.current;
+      const dialogEl = getDialogContainer(currentTitle);
+      if (
+        event.target instanceof Node &&
+        dialogEl &&
+        event.target !== dialogEl &&
+        dialogEl.contains(event.target)
+      ) {
+        focusInteracted = true;
+      }
+    };
+    document.addEventListener('focusin', handleFocusIn);
+
+    // Small delay so the dialog animation finishes
+    const t = setTimeout(() => {
+      const currentTitle = titleRef.current;
+      if (!currentTitle || focusInteracted) return;
+      const dialogEl = getDialogContainer(currentTitle);
+      const active = document.activeElement;
+      const focusAlreadyInDialog = Boolean(
+        active && dialogEl && active !== dialogEl && dialogEl.contains(active),
+      );
+      if (!focusAlreadyInDialog) {
+        currentTitle.focus();
+      }
+    }, 120);
+
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('focusin', handleFocusIn);
+    };
   }, [open]);
 
   /* Reset form on close */
@@ -66,13 +116,20 @@ export function CreateTaskDialog({ open, onOpenChange, onCreate }: CreateTaskDia
     if (!open) {
       setTitle('');
       setDescription('');
-      setStatus('todo');
+      setStatus(defaultStatus);
       setPriority('normal');
       setLabelsRaw('');
       setAssignee('');
       setError(null);
     }
-  }, [open]);
+  }, [open, defaultStatus]);
+
+  /* Keep selected status valid if board columns change while open */
+  useEffect(() => {
+    if (!statusOptions.some((o) => o.value === status)) {
+      setStatus(defaultStatus);
+    }
+  }, [statusOptions, status, defaultStatus]);
 
   const trimmedTitle = title.trim();
   const isValid = trimmedTitle.length > 0 && trimmedTitle.length <= 500;
@@ -108,17 +165,33 @@ export function CreateTaskDialog({ open, onOpenChange, onCreate }: CreateTaskDia
   }, [isValid, submitting, trimmedTitle, description, status, priority, labelsRaw, assignee, onCreate, onOpenChange]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey && document.activeElement?.tagName !== 'TEXTAREA') {
-      e.preventDefault();
-      handleSubmit();
+    if (e.defaultPrevented) return;
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    const target = e.target instanceof HTMLElement ? e.target : document.activeElement;
+    if (target instanceof HTMLElement) {
+      const tag = target.tagName;
+      if (
+        tag === 'TEXTAREA' ||
+        tag === 'BUTTON' ||
+        tag === 'SELECT' ||
+        target.getAttribute('role') === 'combobox' ||
+        Boolean(target.closest('[role="combobox"]'))
+      ) {
+        return;
+      }
     }
+    e.preventDefault();
+    handleSubmit();
   }, [handleSubmit]);
 
   const selectClass = 'cockpit-select h-11 sm:h-[2.133rem]';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[92vw] gap-4 p-5 sm:max-w-[640px]" onKeyDown={handleKeyDown}>
+      <DialogContent
+        className="max-h-[calc(100dvh-1.067rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] max-w-[92vw] gap-4 overflow-y-auto overscroll-contain p-5 sm:max-h-[calc(100dvh-4rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] sm:max-w-[640px]"
+        onKeyDown={handleKeyDown}
+      >
         <DialogHeader>
           <DialogTitle className="text-[1.067rem] font-semibold text-foreground">Create task</DialogTitle>
           <DialogDescription className="text-[0.867rem] text-muted-foreground">
@@ -183,7 +256,7 @@ export function CreateTaskDialog({ open, onOpenChange, onCreate }: CreateTaskDia
               onChange={e => setStatus(e.target.value as TaskStatus)}
               className={selectClass}
             >
-              {STATUS_OPTIONS.map(o => (
+              {statusOptions.map(o => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>

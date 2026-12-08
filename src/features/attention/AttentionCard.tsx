@@ -377,7 +377,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
               {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
               {!replyMain && replyButton}
               {(primary || replyMain) && openButton}
-              {later && <LaterMenu control={later} compact={compact} hint={hints} />}
+              {later && <LaterMenu control={later} compact={compact} hint={hints} align="left" />}
             </div>
           )}
           {state.noteOpen ? (
@@ -450,7 +450,7 @@ export const StartHerePlate = memo(function StartHerePlate({ item, view, compact
                 {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
                 {!replyMain && replyButton}
                 {(primary || replyMain) && openButton}
-                {later && <LaterMenu control={later} compact={compact} hint={hints} />}
+                {later && <LaterMenu control={later} compact={compact} hint={hints} align="left" />}
               </div>
             )}
           </div>

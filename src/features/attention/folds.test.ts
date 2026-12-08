@@ -74,4 +74,21 @@ describe('fold words', () => {
     expect(commandFamily('FOO=1 BAR=2 sudo /usr/local/bin/npm run build')).toBe('npm');
     expect(commandFamily('env git log')).toBe('git');
   });
+
+  it('keeps newly arriving unbatched items separate when pending batched items are excluded via canFold', () => {
+    const batched = new Set(['tasks:a:review', 'tasks:b:review', 'tasks:c:review']);
+    const items = [
+      review('a', 'linus', 1),
+      review('b', 'linus', 2),
+      review('c', 'linus', 3),
+      review('d', 'linus', 4),
+    ];
+    const rows = foldRows(items, (item) => !batched.has(item.key));
+    expect(rows.map((r) => (r.type === 'item' ? r.item.key : r.fold.key))).toEqual([
+      'tasks:a:review',
+      'tasks:b:review',
+      'tasks:c:review',
+      'tasks:d:review',
+    ]);
+  });
 });

@@ -3835,5 +3835,47 @@ describe('useOpenFiles', () => {
         changedOnDisk: false,
       });
     });
+
+    it('clears dirty state when reloading a dirty tab after 404 deletion and surfaces non-404 reload errors', async () => {
+      let readMode: 'ok' | '404' | '500' = 'ok';
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        const url = getRequestUrl(input);
+        if (url.pathname === '/api/files/read') {
+          if (readMode === '404') return createJsonResponse({ ok: false, error: 'File not found' }, { ok: false, status: 404 });
+          if (readMode === '500') return createJsonResponse({ ok: false, error: 'Internal read error' }, { ok: false, status: 500 });
+          return createJsonResponse({ ok: true, content: 'initial', mtime: 1 });
+        }
+        return createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 });
+      });
+
+      const { result } = renderHook(() => useOpenFiles('main'));
+      await act(async () => {
+        await result.current.openFile('notes.md');
+      });
+      act(() => {
+        result.current.updateContent('notes.md', 'unsaved edit');
+      });
+      expect(result.current.openFiles[0].dirty).toBe(true);
+
+      readMode = '404';
+      await act(async () => {
+        await result.current.reloadFile('notes.md');
+      });
+      expect(result.current.openFiles[0]).toMatchObject({
+        dirty: false,
+        content: 'initial',
+        error: 'File was deleted',
+        errorStatus: 404,
+      });
+
+      readMode = '500';
+      await act(async () => {
+        await result.current.reloadFile('notes.md');
+      });
+      expect(result.current.openFiles[0]).toMatchObject({
+        error: 'Internal read error',
+        errorStatus: 500,
+      });
+    });
   });
 });

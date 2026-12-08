@@ -197,6 +197,7 @@ export function AssigneeCombobox({
     if (!open) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
+        if (event.key === 'Enter') event.stopPropagation();
         openPopup();
       }
       return;
@@ -221,10 +222,12 @@ export function AssigneeCombobox({
       }
       case 'Enter':
         event.preventDefault();
+        event.stopPropagation();
         selectOption(filteredOptions[resolvedHighlightedIndex]);
         break;
       case 'Escape':
         event.preventDefault();
+        event.stopPropagation();
         closePopup();
         inputRef.current?.blur();
         break;

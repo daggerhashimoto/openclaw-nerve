@@ -29,6 +29,9 @@ async function explainImageFailure(src: string): Promise<string> {
   try {
     const res = await fetch(src, { headers: { Range: 'bytes=0-0' } });
     if (!res.ok) {
+      if (res.status === 416 && res.headers.get('content-range')?.trim() === 'bytes */0') {
+        return 'This file is empty (0 bytes).';
+      }
       const data = (await res.json().catch(() => null)) as { error?: string } | null;
       return data?.error ?? `The server answered ${res.status}.`;
     }

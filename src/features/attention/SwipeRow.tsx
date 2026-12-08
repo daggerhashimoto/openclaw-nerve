@@ -78,6 +78,8 @@ export function SwipeRow({ config, children }: { config: SwipeConfig; children: 
   };
 
   const onPointerDown = (event: React.PointerEvent) => {
+    // Ignore secondary touches while a pointer is already being tracked.
+    if (drag.current !== null) return;
     // A touch drag fires no click, so the flag from the last drag is stale by the next press.
     suppressClick.current = false;
     // A mouse clicks; the swipe is for touch and pen.
@@ -137,10 +139,21 @@ export function SwipeRow({ config, children }: { config: SwipeConfig; children: 
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={reset}
+      onPointerCancel={(event) => {
+        if (event.pointerId !== undefined && drag.current && drag.current.id !== event.pointerId) return;
+        reset();
+      }}
       // Only the row losing its own capture ends a drag: a touch starts captured by the button under
       // the finger, and taking it for the row makes that button lose it (the event bubbles here).
-      onLostPointerCapture={(event) => { if (event.target === event.currentTarget && drag.current?.axis === 'x') reset(); }}
+      onLostPointerCapture={(event) => {
+        if (
+          event.target === event.currentTarget &&
+          drag.current?.axis === 'x' &&
+          (event.pointerId === undefined || drag.current.id === event.pointerId)
+        ) {
+          reset();
+        }
+      }}
       onClickCapture={(event) => {
         if (!suppressClick.current) return;
         suppressClick.current = false;

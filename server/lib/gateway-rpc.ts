@@ -33,6 +33,7 @@ export interface GatewayFileWithContent extends GatewayFileEntry {
 // ── Persistent connection ────────────────────────────────────────────
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 const RECONNECT_DELAY_MS = 3_000;
 
 /** Derive the WebSocket URL from the HTTP gateway URL. */
@@ -67,14 +68,51 @@ export interface GatewayRpcOptions {
   expectFinal?: boolean;
 }
 
+export class GatewayRpcTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GatewayRpcTransportError';
+  }
+}
+
+export class GatewayRpcClosedError extends GatewayRpcTransportError {
+  constructor(message = 'Gateway RPC closed') {
+    super(message);
+    this.name = 'GatewayRpcClosedError';
+  }
+}
+
+export class GatewayRpcResponseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GatewayRpcResponseError';
+  }
+}
+
 let ws: WebSocket | null = null;
+let activeSocket: WebSocket | null = null;
 let connected = false;
 let connecting = false;
+let suppressReconnect = false;
+let shuttingDown = false;
 const pending = new Map<string, PendingCall>();
+const drainWaiters = new Set<() => void>();
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let connectTimer: ReturnType<typeof setTimeout> | null = null;
 let connectPromise: Promise<void> | null = null;
 let connectResolve: (() => void) | null = null;
 let connectReject: ((err: Error) => void) | null = null;
+
+function notifyDrainWaiters(): void {
+  if (pending.size > 0) return;
+  for (const waiter of drainWaiters) waiter();
+  drainWaiters.clear();
+}
+
+/** True once shutdown has begun draining or closed the gateway RPC client permanently. */
+export function isGatewayRpcShuttingDown(): boolean {
+  return shuttingDown;
+}
 
 function normalizeOrigin(value: string | undefined | null): string | null {
   if (!value) return null;
@@ -153,18 +191,27 @@ function wsSend(data: string): boolean {
 }
 
 /** Clean up all pending calls with an error. */
-function rejectAllPending(reason: string): void {
+function rejectAllPending(reason: string, ErrorCtor: new (msg: string) => Error = Error): void {
   for (const [id, call] of pending) {
     clearTimeout(call.timer);
-    call.reject(new Error(reason));
+    call.reject(new ErrorCtor(reason));
     pending.delete(id);
+  }
+  notifyDrainWaiters();
+}
+
+function clearConnectTimer(): void {
+  if (connectTimer) {
+    clearTimeout(connectTimer);
+    connectTimer = null;
   }
 }
 
 /** Reject and clear the in-flight connect promise. */
-function rejectConnect(reason: string): void {
+function rejectConnect(reason: string, ErrorCtor: new (msg: string) => Error = Error): void {
+  clearConnectTimer();
   if (connectReject) {
-    connectReject(new Error(reason));
+    connectReject(new ErrorCtor(reason));
   }
   connectPromise = null;
   connectResolve = null;
@@ -173,9 +220,11 @@ function rejectConnect(reason: string): void {
 
 /** Establish the persistent gateway connection. */
 function ensureConnection(): void {
+  if (shuttingDown) return;
   if (ws || connecting) return;
   if (!config.gatewayToken) return; // No token = can't connect
 
+  suppressReconnect = false;
   connecting = true;
   connectPromise = new Promise<void>((resolve, reject) => {
     connectResolve = resolve;
@@ -187,20 +236,52 @@ function ensureConnection(): void {
   connectPromise.catch(() => {});
   const wsUrl = getGatewayWsUrl();
 
-  const socket = new WebSocket(wsUrl, {
-    headers: { Origin: getGatewayRequestOrigin() },
-  });
+  let socket: WebSocket;
+  try {
+    socket = new WebSocket(wsUrl, {
+      headers: { Origin: getGatewayRequestOrigin() },
+    });
+  } catch (err) {
+    connecting = false;
+    rejectConnect(
+      `Failed to create gateway WebSocket: ${err instanceof Error ? err.message : String(err)}`,
+      GatewayRpcTransportError,
+    );
+    return;
+  }
+
+  activeSocket = socket;
+  clearConnectTimer();
+  connectTimer = setTimeout(() => {
+    connectTimer = null;
+    if (!connecting || activeSocket !== socket) return;
+    connecting = false;
+    activeSocket = null;
+    rejectConnect(
+      `Gateway connect handshake timeout after ${CONNECT_TIMEOUT_MS}ms`,
+      GatewayRpcTransportError,
+    );
+    try {
+      socket.close();
+    } catch {
+      // ignore close errors on timed-out socket
+    }
+  }, CONNECT_TIMEOUT_MS);
+  connectTimer.unref();
 
   socket.on('open', () => {
     // Wait for connect.challenge
   });
 
   socket.on('message', (data: Buffer | string) => {
+    // Ignore late frames from a timed-out or replaced closing socket.
+    if (activeSocket !== socket && ws !== socket) return;
     try {
       const msg = JSON.parse(data.toString());
 
-      // Handle connect.challenge → send connect
+      // Handle connect.challenge -> send connect
       if (msg.type === 'event' && msg.event === 'connect.challenge' && msg.payload?.nonce) {
+        if (activeSocket !== socket) return;
         socket.send(JSON.stringify({
           type: 'req',
           id: '__connect__',
@@ -212,6 +293,8 @@ function ensureConnection(): void {
 
       // Handle connect response
       if (msg.type === 'res' && msg.id === '__connect__') {
+        if (activeSocket !== socket) return;
+        clearConnectTimer();
         connecting = false;
         if (msg.ok) {
           ws = socket;
@@ -238,10 +321,11 @@ function ensureConnection(): void {
         pending.delete(msg.id);
         clearTimeout(call.timer);
         if (msg.ok === false) {
-          call.reject(new Error(msg.error?.message || 'RPC error'));
+          call.reject(new GatewayRpcResponseError(msg.error?.message || 'RPC error'));
         } else {
           call.resolve(msg.payload ?? msg.result ?? msg);
         }
+        notifyDrainWaiters();
         return;
       }
 
@@ -252,34 +336,92 @@ function ensureConnection(): void {
   });
 
   socket.on('error', (err) => {
+    if (activeSocket !== socket && ws !== socket) return;
     console.warn('[gateway-rpc] WebSocket error:', err.message);
   });
 
   socket.on('close', () => {
+    if (activeSocket !== socket && ws !== socket) return;
     const wasConnected = connected;
     const wasConnecting = connecting;
-    ws = null;
+    if (activeSocket === socket) activeSocket = null;
+    if (ws === socket) ws = null;
     connected = false;
     connecting = false;
+    clearConnectTimer();
 
     if (!wasConnected && wasConnecting) {
-      rejectConnect('Gateway connection closed before connect completed');
+      rejectConnect('Gateway connection closed before connect completed', GatewayRpcTransportError);
     } else {
       connectPromise = null;
       connectResolve = null;
       connectReject = null;
     }
 
-    rejectAllPending('Gateway connection closed');
+    rejectAllPending('Gateway connection closed', GatewayRpcTransportError);
 
-    // Auto-reconnect after a delay (only if we had a working connection)
-    if (wasConnected && !reconnectTimer) {
+    // Auto-reconnect after a delay (only if we had a working connection and are not closing)
+    if (wasConnected && !reconnectTimer && !suppressReconnect && !shuttingDown) {
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         ensureConnection();
       }, RECONNECT_DELAY_MS);
+      reconnectTimer.unref();
     }
   });
+}
+
+/** Close the persistent gateway RPC connection and cancel any pending reconnect. */
+export function closeGatewayRpc(options: { permanent?: boolean } = {}): void {
+  suppressReconnect = true;
+  if (options.permanent) {
+    shuttingDown = true;
+  }
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  clearConnectTimer();
+  const socketToClose = activeSocket ?? ws;
+  activeSocket = null;
+  ws = null;
+  connected = false;
+  connecting = false;
+  rejectConnect('Gateway RPC closed', GatewayRpcClosedError);
+  rejectAllPending('Gateway RPC closed', GatewayRpcClosedError);
+  if (socketToClose) {
+    try {
+      socketToClose.close();
+    } catch {
+      // ignore close errors during shutdown
+    }
+  }
+}
+
+/**
+ * Drain in-flight gateway RPC calls up to `timeoutMs`, then close the socket permanently.
+ * Prevents server shutdown from cutting off in-flight RPCs or letting rollback paths reconnect.
+ */
+export async function drainAndCloseGatewayRpc(timeoutMs = 4_000): Promise<void> {
+  shuttingDown = true;
+  suppressReconnect = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (pending.size > 0 && timeoutMs > 0) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        drainWaiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      timer.unref();
+      drainWaiters.add(done);
+    });
+  }
+  closeGatewayRpc({ permanent: true });
 }
 
 // ── Core RPC call ────────────────────────────────────────────────────
@@ -293,6 +435,9 @@ export async function gatewayRpcCall(
   timeoutMs = DEFAULT_TIMEOUT_MS,
   options: GatewayRpcOptions = {},
 ): Promise<unknown> {
+  if (shuttingDown) {
+    throw new GatewayRpcClosedError('Gateway RPC is shutting down');
+  }
   // Ensure connection exists
   ensureConnection();
 
@@ -306,7 +451,8 @@ export async function gatewayRpcCall(
 
     const timer = setTimeout(() => {
       pending.delete(reqId);
-      reject(new Error(`Gateway RPC timeout after ${timeoutMs}ms calling ${method}`));
+      notifyDrainWaiters();
+      reject(new GatewayRpcTransportError(`Gateway RPC timeout after ${timeoutMs}ms calling ${method}`));
     }, timeoutMs);
 
     pending.set(reqId, { resolve, reject, timer, expectFinal: options.expectFinal === true });
@@ -315,7 +461,8 @@ export async function gatewayRpcCall(
     if (!sent) {
       pending.delete(reqId);
       clearTimeout(timer);
-      reject(new Error('Gateway connection not ready'));
+      notifyDrainWaiters();
+      reject(new GatewayRpcTransportError('Gateway connection not ready'));
     }
   });
 }

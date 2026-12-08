@@ -16,6 +16,7 @@ import { access } from 'node:fs/promises';
 import { config } from './config.js';
 
 const CACHE_TTL_MS = 60_000; // 60 seconds
+const NEGATIVE_CACHE_TTL_MS = 5_000; // 5 seconds for missing workspaces so newly created ones recover quickly
 
 interface CacheEntry {
   isLocal: boolean;
@@ -48,8 +49,20 @@ export async function isWorkspaceLocal(workspaceRoot: string): Promise<boolean> 
     isLocal = false;
   }
 
-  cache.set(workspaceRoot, { isLocal, expiresAt: now + CACHE_TTL_MS });
+  cache.set(workspaceRoot, {
+    isLocal,
+    expiresAt: now + (isLocal ? CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS),
+  });
   return isLocal;
+}
+
+/** Invalidate cached detection for a single workspace root (or all entries if omitted). */
+export function invalidateWorkspaceDetectCache(workspaceRoot?: string): void {
+  if (workspaceRoot) {
+    cache.delete(workspaceRoot);
+  } else {
+    cache.clear();
+  }
 }
 
 /** Clear the detection cache (useful for tests). */

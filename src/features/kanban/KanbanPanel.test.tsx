@@ -63,7 +63,7 @@ vi.mock('./KanbanBoard', () => ({
 }));
 vi.mock('./CreateTaskDialog', () => ({
   CreateTaskDialog: ({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) => (open ? (
-    <div role="dialog" aria-label="Create task">
+    <div role="dialog" aria-label="Create task" data-testid="create-task-open">
       <button onClick={() => onOpenChange(false)}>Close create</button>
     </div>
   ) : null),
@@ -237,6 +237,16 @@ describe('KanbanPanel open task', () => {
 
     expect(screen.getByText('drawer: Saved title')).toBeTruthy();
     expect(screen.getByText('version: 3')).toBeTruthy();
+  });
+
+  it('opens CreateTaskDialog when nerve:open-create-task is dispatched on window', async () => {
+    render(<KanbanPanel />);
+    expect(screen.queryByTestId('create-task-open')).toBeNull();
+
+    window.dispatchEvent(new Event('nerve:open-create-task'));
+    await waitFor(() => {
+      expect(screen.getByTestId('create-task-open')).toBeTruthy();
+    });
   });
 });
 

@@ -6,8 +6,11 @@
  *  2) Latest semver tag (fallback)
  */
 
-import { execSync } from 'node:child_process';
+import { execFile, execSync } from 'node:child_process';
 import https from 'node:https';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 export type LatestVersionSource = 'release' | 'tag';
 
@@ -51,12 +54,27 @@ function parseSemverTags(output: string): string[] {
   return versions.sort(compareSemver);
 }
 
-function getOriginRemoteUrl(cwd: string): string | null {
+const GIT_NON_INTERACTIVE_ENV = {
+  ...process.env,
+  GIT_TERMINAL_PROMPT: '0',
+};
+
+async function execGitAsync(cwd: string, args: string[]): Promise<string | null> {
   try {
-    return execSync('git remote get-url origin', { cwd, stdio: 'pipe' }).toString().trim();
+    const { stdout } = await execFileAsync('git', args, {
+      cwd,
+      timeout: RELEASE_REQUEST_TIMEOUT_MS,
+      env: GIT_NON_INTERACTIVE_ENV,
+    });
+    return stdout.toString();
   } catch {
     return null;
   }
+}
+
+async function getOriginRemoteUrlAsync(cwd: string): Promise<string | null> {
+  const output = await execGitAsync(cwd, ['remote', 'get-url', 'origin']);
+  return output ? output.trim() : null;
 }
 
 function parseGitHubRepo(remoteUrl: string): GitHubRepo | null {
@@ -78,7 +96,12 @@ function parseGitHubRepo(remoteUrl: string): GitHubRepo | null {
 
 function fetchSemverTagsFromCommand(cwd: string, command: string): string[] {
   try {
-    const output = execSync(command, { cwd, stdio: 'pipe' }).toString();
+    const output = execSync(command, {
+      cwd,
+      stdio: 'pipe',
+      timeout: RELEASE_REQUEST_TIMEOUT_MS,
+      env: GIT_NON_INTERACTIVE_ENV,
+    }).toString();
     return parseSemverTags(output);
   } catch {
     return [];
@@ -96,8 +119,35 @@ export function latestSemverTagVersion(cwd: string): string | null {
   return versions.length > 0 ? versions[versions.length - 1] : null;
 }
 
+export async function listAvailableSemverVersionsAsync(cwd: string): Promise<string[]> {
+  const remoteOut = await execGitAsync(cwd, ['ls-remote', '--tags', 'origin']);
+  if (remoteOut) {
+    const remote = parseSemverTags(remoteOut);
+    if (remote.length > 0) return remote;
+  }
+  const localOut = await execGitAsync(cwd, ['tag', '-l']);
+  return localOut ? parseSemverTags(localOut) : [];
+}
+
+export async function latestSemverTagVersionAsync(cwd: string): Promise<string | null> {
+  const versions = await listAvailableSemverVersionsAsync(cwd);
+  return versions.length > 0 ? versions[versions.length - 1] : null;
+}
+
 function requestJson(url: string, headers: Record<string, string>, timeoutMs: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishResolve = (value: unknown) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
     const req = https.request(
       url,
       {
@@ -113,23 +163,39 @@ function requestJson(url: string, headers: Record<string, string>, timeoutMs: nu
           body += chunk;
         });
 
+        res.on('error', (err) => {
+          finishReject(err instanceof Error ? err : new Error(String(err)));
+        });
+
+        res.on('aborted', () => {
+          finishReject(new Error('Response aborted'));
+        });
+
+        res.on('close', () => {
+          if (!res.complete) {
+            finishReject(new Error('Response closed prematurely'));
+          }
+        });
+
         res.on('end', () => {
           const status = res.statusCode ?? 0;
           if (status < 200 || status >= 300) {
-            reject(new Error(`HTTP ${status}`));
+            finishReject(new Error(`HTTP ${status}`));
             return;
           }
 
           try {
-            resolve(JSON.parse(body));
+            finishResolve(JSON.parse(body));
           } catch {
-            reject(new Error('Invalid JSON response'));
+            finishReject(new Error('Invalid JSON response'));
           }
         });
       },
     );
 
-    req.on('error', reject);
+    req.on('error', (err) => {
+      finishReject(err instanceof Error ? err : new Error(String(err)));
+    });
     req.on('timeout', () => {
       req.destroy(new Error('request timeout'));
     });
@@ -138,7 +204,7 @@ function requestJson(url: string, headers: Record<string, string>, timeoutMs: nu
 }
 
 export async function latestReleaseVersion(cwd: string): Promise<string | null> {
-  const remoteUrl = getOriginRemoteUrl(cwd);
+  const remoteUrl = await getOriginRemoteUrlAsync(cwd);
   if (!remoteUrl) return null;
 
   const repo = parseGitHubRepo(remoteUrl);
@@ -180,7 +246,7 @@ export async function resolveLatestVersion(
     return { version: release, source: 'release' };
   }
 
-  const fallbackTag = latestSemverTagVersion(cwd);
+  const fallbackTag = await latestSemverTagVersionAsync(cwd);
   if (fallbackTag) {
     return { version: fallbackTag, source: 'tag' };
   }

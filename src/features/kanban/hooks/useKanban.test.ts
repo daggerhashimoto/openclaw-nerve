@@ -93,4 +93,101 @@ describe('useKanban polling', () => {
     await advance(0);
     expect(taskCalls()).toBe(2);
   });
+
+  it('uses latest active filters during 409 reorder conflict recovery', async () => {
+    let resolveReorder!: (res: Response) => void;
+    const seenTaskUrls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/reorder') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => { resolveReorder = resolve; });
+      }
+      if (url.startsWith('/api/kanban/tasks')) {
+        seenTaskUrls.push(url);
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }));
+
+    const { result } = renderHook(() => useKanban());
+    await advance(0);
+
+    // Start reorder under initial empty filters
+    const staleReorder = result.current.reorderTask;
+    const reorderPromise = staleReorder('t-1', 1, 'review', 0).catch((err) => err as Error);
+
+    // User narrows search filter while reorder POST is still pending
+    await act(async () => {
+      result.current.setFilters({ q: 'needle', priority: [], assignee: '', labels: [] });
+    });
+    await advance(0);
+
+    // Reorder returns 409 -> recovery GET must query with q=needle, not empty filters
+    resolveReorder(new Response(JSON.stringify({ error: 'version_conflict' }), {
+      status: 409,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    const err = await reorderPromise;
+    expect(err).toBeInstanceOf(Error);
+    expect(seenTaskUrls.at(-1)).toContain('q=needle');
+  });
+
+  it('marks 409 conflict refreshOutcome as superseded when aborted by a concurrent poll, and failed on HTTP error', async () => {
+    let taskFetchCount = 0;
+    let mode: 'abort' | 'fail' = 'abort';
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/reorder') && init?.method === 'POST') {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'version_conflict' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        }));
+      }
+      if (url.startsWith('/api/kanban/tasks')) {
+        taskFetchCount += 1;
+        // First call is initial mount fetch
+        if (taskFetchCount === 1) {
+          return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }));
+        }
+        if (mode === 'abort' && taskFetchCount === 2) {
+          // Hang until aborted by the superseding poll fetch
+          return new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            });
+          });
+        }
+        if (mode === 'fail') {
+          return Promise.resolve(new Response('Server error', { status: 500 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }));
+
+    const { result } = renderHook(() => useKanban());
+    await advance(0);
+
+    // Trigger 409 reorder; its recovery GET hangs until a concurrent poll aborts it
+    const abortedReorder = result.current.reorderTask('t-1', 1, 'review', 0).catch((err) => err);
+    await advance(POLL_MS);
+    const supersededErr = await abortedReorder;
+    expect(supersededErr).toBeInstanceOf(Error);
+    expect((supersededErr as { refreshOutcome?: string }).refreshOutcome).toBe('superseded');
+
+    // Now simulate an actual HTTP 500 retrieval failure on recovery GET
+    mode = 'fail';
+    const failedErr = await result.current.reorderTask('t-1', 1, 'review', 0).catch((err) => err);
+    expect(failedErr).toBeInstanceOf(Error);
+    expect((failedErr as { refreshOutcome?: string }).refreshOutcome).toBe('failed');
+  });
 });

@@ -41,14 +41,21 @@ const ITEM_KEYS: Record<string, ItemCommand> = {
 };
 
 const MODAL_OVERLAY =
-  '[role="dialog"][aria-modal="true"], [role="alertdialog"], [role="dialog"][data-slot="dialog-content"], dialog[open]';
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"]:not([aria-modal="false"]), [role="dialog"][data-slot="dialog-content"], dialog[open]';
+
+function hasExternalOverlay(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.querySelector(MODAL_OVERLAY) ||
+    document.querySelector('[role="menu"]'),
+  );
+}
 
 /** True when a modal dialog, popover menu, or the shortcuts panel is open over the board. */
 export function hasBlockingOverlay(): boolean {
   if (typeof document === 'undefined') return false;
   return Boolean(
-    document.querySelector(MODAL_OVERLAY) ||
-    document.querySelector('[role="menu"]') ||
+    hasExternalOverlay() ||
     document.querySelector('[data-testid="attention-shortcuts"]'),
   );
 }
@@ -113,6 +120,21 @@ export function useBoardKeys({
         event.preventDefault();
         h.usedKeyboard();
       };
+
+      if (hasBlockingOverlay()) {
+        gAt.current = 0;
+        if (hasExternalOverlay()) return;
+        if (key === '?') {
+          handled();
+          h.toggleHelp();
+          return;
+        }
+        if (key === 'Escape') {
+          if (h.closeHelp()) event.preventDefault();
+          return;
+        }
+        return;
+      }
 
       if (gAt.current && Date.now() - gAt.current < G_WINDOW_MS && (key === 'n' || key === 's' || key === 't')) {
         gAt.current = 0;

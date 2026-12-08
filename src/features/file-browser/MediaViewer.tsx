@@ -70,6 +70,9 @@ async function explainFailure(src: string, code: number | undefined, audio: bool
   try {
     const res = await fetch(src, { headers: { Range: 'bytes=0-0' } });
     if (!res.ok) {
+      if (res.status === 416 && res.headers.get('content-range')?.trim() === 'bytes */0') {
+        return { message: 'This file is empty (0 bytes).', downloadable: false };
+      }
       const data = (await res.json().catch(() => null)) as { error?: string } | null;
       return { message: data?.error ?? `The server answered ${res.status}.`, downloadable: false };
     }

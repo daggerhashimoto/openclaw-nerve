@@ -12,6 +12,25 @@ import type { Collision, CollisionDetection, DragStartEvent, DragOverEvent, Drag
 import { arrayMove } from '@dnd-kit/sortable';
 import type { KanbanTask, TaskStatus } from '../types';
 import { COLUMNS } from '../types';
+import type { FetchTasksOutcome } from './useKanban';
+
+/** Format user-facing feedback for a failed or conflicted drag-and-drop reorder. */
+export function formatDragDropError(err: unknown): string {
+  const isConflict = err instanceof Error && err.message === 'version_conflict';
+  if (!isConflict) return 'Failed to move task; reverted';
+
+  const conflictErr = err as { refreshOutcome?: FetchTasksOutcome; refreshed?: boolean };
+  const outcome: FetchTasksOutcome = conflictErr.refreshOutcome
+    ?? (conflictErr.refreshed === false ? 'failed' : 'ok');
+
+  if (outcome === 'failed') {
+    return 'Task was modified by someone else, but refreshing the board failed';
+  }
+  if (outcome === 'superseded') {
+    return 'Task was modified by someone else (refreshing board)';
+  }
+  return 'Task was modified by someone else (board refreshed)';
+}
 
 /** A column drop resolved from the pointer, kept alongside the collision result. */
 export interface ColumnDropIntent {
@@ -444,7 +463,7 @@ export function useKanbanDragDrop({
         return;
       }
 
-      // Call API — rollback on failure
+      // Call API and rollback on failure
       try {
         await reorderTask(activeId, originalTask.version, targetColumn, targetIndex);
       } catch (err: unknown) {
@@ -452,11 +471,7 @@ export function useKanbanDragDrop({
         if (snapshotRef.current) {
           setTasksOptimistic(() => snapshotRef.current!);
         }
-        const msg =
-          err instanceof Error && err.message === 'version_conflict'
-            ? 'Task was modified by someone else — board refreshed'
-            : 'Failed to move task — reverted';
-        onError?.(msg);
+        onError?.(formatDragDropError(err));
       } finally {
         snapshotRef.current = null;
       }

@@ -5,6 +5,7 @@ import type { KanbanTask } from '../types';
 import {
   applyTaskMove,
   computeColumnInsertIndex,
+  formatDragDropError,
   isHeaderHit,
   nearestCardInColumn,
   resolveColumnIntent,
@@ -518,5 +519,18 @@ describe('resolvePointerCollisions', () => {
 
     expect(resolved.collisions[0].id).toBe('a');
     expect(resolved.intent).toBeNull();
+  });
+});
+
+describe('formatDragDropError', () => {
+  it('uses neutral feedback for superseded conflict refreshes and failure feedback for retrieval errors', () => {
+    const okConflict = Object.assign(new Error('version_conflict'), { refreshOutcome: 'ok' as const });
+    const supersededConflict = Object.assign(new Error('version_conflict'), { refreshOutcome: 'superseded' as const });
+    const failedConflict = Object.assign(new Error('version_conflict'), { refreshOutcome: 'failed' as const });
+
+    expect(formatDragDropError(okConflict)).toBe('Task was modified by someone else (board refreshed)');
+    expect(formatDragDropError(supersededConflict)).toBe('Task was modified by someone else (refreshing board)');
+    expect(formatDragDropError(failedConflict)).toBe('Task was modified by someone else, but refreshing the board failed');
+    expect(formatDragDropError(new Error('network'))).toBe('Failed to move task; reverted');
   });
 });

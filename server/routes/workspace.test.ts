@@ -355,5 +355,18 @@ describe('workspace routes', () => {
       expect(json.files.find((f) => f.key === 'soul')?.exists).toBe(true);
       expect(json.files.find((f) => f.key === 'tools')?.exists).toBe(false);
     });
+
+    it('rejects Object.prototype property names like toString with 400', async () => {
+      const app = await buildRemoteApp();
+      const getRes = await app.request('/api/workspace/toString');
+      expect(getRes.status).toBe(400);
+
+      const putRes = await app.request('/api/workspace/constructor', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'bad' }),
+      });
+      expect(putRes.status).toBe(400);
+    });
   });
 });

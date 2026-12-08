@@ -392,4 +392,54 @@ describe('useDashboardData', () => {
       dtfSpy.mockRestore();
     }
   });
+
+  it('ignores stale memory poll responses that started before a memory reconciliation event', async () => {
+    let resolveStalePoll!: (res: Response) => void;
+    let memoryFetchCount = 0;
+
+    global.fetch = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('/api/memories')) {
+        memoryFetchCount += 1;
+        if (memoryFetchCount === 1) {
+          return Promise.resolve(jsonResponse([{ type: 'item', text: 'item-1' }]));
+        }
+        return new Promise<Response>((resolve) => {
+          resolveStalePoll = resolve;
+        });
+      }
+      if (url.startsWith('/api/tokens?')) {
+        return Promise.resolve(jsonResponse({ range: '7d', totalCost: 0 }));
+      }
+      if (url.startsWith('/api/workspace')) {
+        return Promise.resolve(jsonResponse({ ok: true, files: [], remoteWorkspace: false }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof globalThis.fetch;
+
+    const { result } = renderHook(() => useDashboardData({ agentId: 'alpha' }));
+    await waitFor(() => expect(result.current.memories).toEqual([{ type: 'item', text: 'item-1' }]));
+
+    // Start a poll before reconciliation runs
+    let stalePollPromise!: Promise<void>;
+    act(() => {
+      stalePollPromise = result.current.refreshMemories();
+    });
+    expect(memoryFetchCount).toBe(2);
+
+    // Reconciliation completes with empty list after deleting item-1
+    act(() => {
+      window.dispatchEvent(new CustomEvent('nerve:memories-sync', {
+        detail: { agentId: 'alpha', memories: [] },
+      }));
+    });
+    expect(result.current.memories).toEqual([]);
+
+    // Stale poll from before reconciliation resolves later with old data -> must be ignored
+    await act(async () => {
+      resolveStalePoll(jsonResponse([{ type: 'item', text: 'item-1' }]));
+      await stalePollPromise;
+    });
+    expect(result.current.memories).toEqual([]);
+  });
 });

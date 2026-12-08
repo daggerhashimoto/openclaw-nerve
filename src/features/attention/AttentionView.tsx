@@ -500,17 +500,26 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       }
     };
 
+    const scheduleBoundary = () => {
+      if (boundaryId !== null) return;
+      const remaining = nextBoundary - Date.now();
+      const delay = Math.min(Math.max(0, remaining) + 25, 2_147_000_000);
+      boundaryId = setTimeout(() => {
+        boundaryId = null;
+        const current = Date.now();
+        if (current < nextBoundary) {
+          scheduleBoundary();
+          return;
+        }
+        setTick(current);
+      }, delay);
+    };
+
     const start = () => {
       if (tickId === null) {
         tickId = setInterval(() => setTick(Date.now()), TICK_MS);
       }
-      if (boundaryId === null) {
-        const delay = Math.min(Math.max(0, nextBoundary - Date.now()), 2_147_000_000);
-        boundaryId = setTimeout(() => {
-          boundaryId = null;
-          setTick(Date.now());
-        }, delay);
-      }
+      scheduleBoundary();
     };
 
     if (isVisible()) start();
@@ -1327,8 +1336,9 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     if (expandedStore.addAll(keys)) setExpandedSync((v) => v + 1);
   }, [expandedStore]);
 
-  const refreshStateRef = useRef({ polled, summaries });
+  const refreshStateRef = useRef({ polled, summaries, isOnline });
   const onRefresh = useCallback(() => {
+    if (!refreshStateRef.current.isOnline) return;
     setGate({ armed: true, baseline: refreshStateRef.current.polled, awaitSessions: false });
     setStaleSummaries(refreshStateRef.current.summaries);
     setRefreshSignal((n) => n + 1);
@@ -1430,7 +1440,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     commitStateRef.current = { plateKey, workItems, compact };
     laterOpsRef.current = { stampOf: board.stampOf };
     allParkedRef.current = allParkedItems;
-    refreshStateRef.current = { polled, summaries };
+    refreshStateRef.current = { polled, summaries, isOnline };
     summaryLookupRef.current = { baseSummaryKeySet, summaries, askedSummaries };
     keyboardModeRef.current = keyboardMode;
     undoStateRef.current = { plateCommitted, slotsBoard };
@@ -1755,22 +1765,27 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     const rowOptions: RowOptions = { nav: true, later: true, swipe: true };
     // Phones: each waiting row is a card; a fold is one card with its items as rows inside it.
     const cardOptions: RowOptions = { ...rowOptions, card: compact };
-    const canFold = (item: AttentionItem) => {
-      const entry = pendingOf(item);
-      return !entry || Boolean(entry.batch);
-    };
+    const canFold = (item: AttentionItem) => !pendingOf(item);
+    const renderedBatches = new Set<string>();
     return (
       <div className={compact ? 'flex flex-col gap-2' : 'flex flex-col gap-0.5'}>
         {foldRows(items, canFold).map((row) => {
-          if (row.type === 'item') return renderRow(row.item, order, cardOptions);
+          if (row.type === 'item') {
+            const entry = pendingOf(row.item);
+            if (entry?.batch) {
+              if (renderedBatches.has(entry.key)) return null;
+              renderedBatches.add(entry.key);
+              return receiptFor(entry, compact ? PHONE_RECEIPT : undefined);
+            }
+            return renderRow(row.item, order, cardOptions);
+          }
           const { fold } = row;
-          const batch = deferred.pendingOf(fold.key);
-          if (batch) return receiptFor(batch, compact ? PHONE_RECEIPT : undefined);
           const who = agentName(fold.agentId);
           const action = foldAction(fold);
           const able =
             actionsFor(fold.items[0], kanbanEnabled).primary === action &&
-            !(fold.kind === 'approval' && !connected);
+            !(fold.kind === 'approval' && !connected) &&
+            !deferred.pendingOf(fold.key);
           return (
             <FoldRow
               key={fold.key}
@@ -1800,7 +1815,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   );
 
   const notes = (section: SectionId) => (
-    <SectionNotes sources={boardSources} relevant={SECTION_SOURCES[section]} compact={compact} />
+    <SectionNotes sources={boardSources} relevant={SECTION_SOURCES[section]} compact={compact} offline={!isOnline} />
   );
 
   const failingLive = actionable(failing);
@@ -1808,10 +1823,23 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   const needsYouCount = actionableQuestions.length + failingLive.length + decideLive.length;
   useEffect(() => {
     if (belowFoldReady || !compact || needsYouCount < 10) return;
-    const frame = requestAnimationFrame(() => {
-      if (document.visibilityState !== 'hidden') setBelowFoldReady(true);
-    });
-    return () => cancelAnimationFrame(frame);
+    let frame: number | null = null;
+    const schedule = () => {
+      if (frame !== null || document.visibilityState === 'hidden') return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        if (document.visibilityState !== 'hidden') setBelowFoldReady(true);
+      });
+    };
+    schedule();
+    const onVisibility = () => {
+      if (document.visibilityState !== 'hidden') schedule();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, [belowFoldReady, compact, needsYouCount]);
   // Phones: with more than one thing waiting, the lead folds what it rests on behind Details.
   const crowded = needsYouCount > 1;
@@ -2142,7 +2170,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       waiting: [...sinceQuestions, ...visibleSinceWaiting],
       failing: board.lanes.failing.filter((item) => !held.has(item.key) && !isHidden(item)),
       done: brief.finished,
-      tasks,
+      tasks: kanbanEnabled ? tasks : [],
       nameOf: agentName,
     });
   })();
@@ -2256,8 +2284,14 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     <button
       type="button"
       onClick={onRefresh}
-      aria-busy={waiting || undefined}
-      className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!', waiting && 'opacity-60')}
+      disabled={!isOnline}
+      aria-busy={(waiting && isOnline) || undefined}
+      className={cn(
+        'shell-chip shrink-0',
+        compact && 'min-h-[2.933rem]!',
+        (waiting || !isOnline) && 'opacity-60',
+        !isOnline && 'cursor-not-allowed',
+      )}
     >
       Refresh
     </button>
@@ -2271,8 +2305,21 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     });
   };
 
+  const helpRef = useRef<HTMLSpanElement>(null);
+  const phoneHelpRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!helpOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Node ? event.target : null;
+      if (target && (helpRef.current?.contains(target) || phoneHelpRef.current?.contains(target))) return;
+      setHelpOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [helpOpen]);
+
   const helpButton = !compact && (
-    <span className="relative shrink-0">
+    <span ref={helpRef} className="relative shrink-0">
       <button
         type="button"
         aria-label="Keyboard shortcuts"
@@ -2283,7 +2330,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         <kbd className="cockpit-kbd">?</kbd>
       </button>
       {helpOpen && (
-        <div className="absolute right-0 top-full z-30 mt-2 w-[34rem] max-w-[calc(100vw-4rem)]">
+        <div data-owns-escape="" className="absolute right-0 top-full z-30 mt-2 w-[34rem] max-w-[calc(100vw-4rem)]">
           <ShortcutsPanel compact={compact} onClose={() => setHelpOpen(false)} />
         </div>
       )}
@@ -2389,6 +2436,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     openSignal: todayOpen,
     actionableQuestions,
     sourcesReady: dayBriefSourcesReady,
+    offline: !isOnline,
   };
 
   const renderDeskSwitchboard = (today: TodayParts) => {
@@ -2500,8 +2548,21 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         : failingRows.length > 0
           ? 'Failing'
           : 'Waiting';
+    const pendingQuestionCount = activeQuestions.filter(
+      (prompt) => Boolean(deferred.pendingOf(questionNavKey(prompt.id))),
+    ).length;
+    const hasPendingReceipts =
+      plateReceipts.length > 0 ||
+      pendingQuestionCount > 0 ||
+      failingRows.some((item) => Boolean(pendingOf(item))) ||
+      rowItems.some((item) => Boolean(pendingOf(item)));
+    const onlyPendingOthers =
+      hasPendingReceipts &&
+      otherQuestions.length === pendingQuestionCount &&
+      failingRows.every((item) => Boolean(pendingOf(item))) &&
+      rowItems.every((item) => Boolean(pendingOf(item)));
     const decisionsLive = actionableQuestions.length + decideLive.length;
-    const clear = !leadEl && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
+    const clear = !leadEl && !hasPendingReceipts && decisionsLive === 0 && failingLive.length === 0 && connected && isOnline && sourcesAllLive(boardSources) && !chatSummariesError;
     const working = slotsBoard.groups.flatMap((group) => (group.agentId ? [{ agentId: group.agentId, name: group.name }] : []));
     const free = slotsBoard.idle;
 
@@ -2678,7 +2739,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           {/* No Since line here: the cards below carry what is new, so the lead is the first thing. */}
         </header>
         {helpOpen && (
-          <div data-owns-escape="" className="fixed inset-x-0 top-14 z-40 mx-auto max-h-[calc(100dvh-5rem)] max-w-[34rem] overflow-y-auto">
+          <div ref={phoneHelpRef} data-owns-escape="" className="fixed inset-x-0 top-14 z-40 mx-auto max-h-[calc(100dvh-5rem)] max-w-[34rem] overflow-y-auto">
             <ShortcutsPanel compact={compact} onClose={() => setHelpOpen(false)} />
           </div>
         )}
@@ -2697,12 +2758,14 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
               {clearCard}
               {hasOthers && (
                 <div className="flex min-w-0 flex-col gap-2">
-                  <PhoneHead
-                    id="attention-waiting-title"
-                    title={othersTitle}
-                    count={othersCount > 0 ? othersCount : undefined}
-                    aside={markAllSeen}
-                  />
+                  {!onlyPendingOthers && (
+                    <PhoneHead
+                      id="attention-waiting-title"
+                      title={othersTitle}
+                      count={othersCount > 0 ? othersCount : undefined}
+                      aside={markAllSeen}
+                    />
+                  )}
                   <div className="flex min-w-0 flex-col gap-2 px-4">
                     {otherQuestions}
                     {failingRows.length > 0 &&
@@ -2922,7 +2985,7 @@ function hasNotes(sources: AttentionSources, section: SectionId): boolean {
   return SECTION_SOURCES[section].some((source) => {
     const status = statusOf(sources, source);
     if ((source === 'approvals' || source === 'asks') && status.state === 'off') return false;
-    return status.state === 'loading' || status.state === 'error' || (section === 'needs-you' && status.state === 'off');
+    return status.state === 'loading' || status.state === 'error';
   });
 }
 
@@ -2930,11 +2993,14 @@ function SectionNotes({
   sources,
   relevant,
   compact,
+  offline = false,
 }: {
   sources: AttentionSources;
   relevant: AttentionSource[];
   compact: boolean;
+  offline?: boolean;
 }) {
+  if (offline) return null;
   const tasksOff = sources.tasks.state === 'off';
   const loading = relevant.filter(
     (source) => statusOf(sources, source).state === 'loading' && !(source === 'proposals' && tasksOff),

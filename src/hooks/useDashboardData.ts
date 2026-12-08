@@ -13,6 +13,11 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useServerEvents, type ServerEvent } from '@/hooks/useServerEvents';
+import {
+  claimMemoryRevision,
+  isLatestMemoryRevision,
+  MEMORIES_SYNC_EVENT,
+} from '@/features/memory/useMemories';
 import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
 
 // Polling intervals - much longer now since SSE/WS provide real-time updates
@@ -77,12 +82,16 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
     const requestAgentId = activeAgentId;
+    const rev = claimMemoryRevision(requestAgentId);
     const params = new URLSearchParams({ agentId: requestAgentId });
 
     try {
       const res = await fetch(`/api/memories?${params.toString()}`, { signal });
-      if (!signal?.aborted && res.ok && agentIdRef.current === requestAgentId) {
-        setMemories(await res.json());
+      if (!signal?.aborted && res.ok && agentIdRef.current === requestAgentId && isLatestMemoryRevision(requestAgentId, rev)) {
+        const data: unknown = await res.json();
+        if (!signal?.aborted && agentIdRef.current === requestAgentId && isLatestMemoryRevision(requestAgentId, rev) && Array.isArray(data)) {
+          setMemories(data as Memory[]);
+        }
       }
     } catch (err) {
       if (err instanceof Error && err.name !== 'AbortError') {
@@ -180,6 +189,23 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       }
     });
   }, [subscribe, connectionState]);
+
+  useEffect(() => {
+    const handleMemoriesSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ agentId?: string; rev?: number; memories?: Memory[] }>).detail;
+      if (!detail || detail.agentId !== agentIdRef.current) return;
+      if (detail.rev !== undefined && !isLatestMemoryRevision(detail.agentId, detail.rev)) return;
+      if (detail.rev === undefined) {
+        claimMemoryRevision(detail.agentId);
+      }
+      if (Array.isArray(detail.memories)) {
+        setMemories(detail.memories);
+        setMemoriesLoading(false);
+      }
+    };
+    window.addEventListener(MEMORIES_SYNC_EVENT, handleMemoriesSync);
+    return () => window.removeEventListener(MEMORIES_SYNC_EVENT, handleMemoriesSync);
+  }, []);
 
   // Initial fetch and polling
   useEffect(() => {

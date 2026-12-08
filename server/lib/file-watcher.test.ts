@@ -654,4 +654,31 @@ describe('memory watchers', () => {
       ['file.changed', { path: 'memory/2026-12-02.md', agentId: 'main' }],
     ]);
   });
+
+  it('re-attaches MEMORY.md watcher and announces changes after an atomic rename on Linux', async () => {
+    runtime.existing = new Set(['/tmp/home/workspace', '/tmp/home/workspace/MEMORY.md']);
+
+    const mod = await loadWatcherModule();
+    await mod.startFileWatcher();
+
+    const firstWatch = runtime.watched.find((entry) => entry.target === '/tmp/home/workspace/MEMORY.md');
+    if (!firstWatch) throw new Error('MEMORY.md was not watched');
+
+    // Simulate atomic rename replacing the file inode
+    firstWatch.callback('rename', 'MEMORY.md');
+    expect(firstWatch.close).toHaveBeenCalledTimes(1);
+
+    // A fresh watcher must be attached to MEMORY.md
+    const memoryWatches = runtime.watched.filter((entry) => entry.target === '/tmp/home/workspace/MEMORY.md');
+    expect(memoryWatches).toHaveLength(2);
+
+    vi.advanceTimersByTime(500);
+    expect(broadcast).toHaveBeenCalledWith('memory.changed', { source: 'file', file: 'MEMORY.md', agentId: 'main' });
+
+    // Subsequent writes on the re-attached watcher continue announcing changes
+    vi.mocked(broadcast).mockClear();
+    memoryWatches[1].callback('change', 'MEMORY.md');
+    vi.advanceTimersByTime(500);
+    expect(broadcast).toHaveBeenCalledWith('memory.changed', { source: 'file', file: 'MEMORY.md', agentId: 'main' });
+  });
 });

@@ -272,8 +272,22 @@ function watchWorkspaceMemoryFile(workspace: AgentWorkspace): void {
 
   try {
     const watcher = watch(workspace.memoryPath, (eventType) => {
-      if (eventType !== 'change') return;
-      announceMemoryFileChanged(workspace.agentId);
+      if (eventType === 'change') {
+        announceMemoryFileChanged(workspace.agentId);
+        return;
+      }
+      if (eventType === 'rename') {
+        // Atomic writes (write temp + rename) replace the inode on Linux, leaving the
+        // old watcher stuck on the unlinked inode. Close it and re-attach if the file exists.
+        if (memoryWatchers.get(workspace.agentId) === watcher) {
+          memoryWatchers.delete(workspace.agentId);
+        }
+        watcher.close();
+        if (existsSync(workspace.memoryPath)) {
+          announceMemoryFileChanged(workspace.agentId);
+          watchWorkspaceMemoryFile(workspace);
+        }
+      }
     });
 
     memoryWatchers.set(workspace.agentId, watcher);
@@ -431,6 +445,7 @@ function startRootWorkspaceWatcher(): void {
       });
 
       rootDirWatchers.set(watchTarget, watcher);
+      dropWatcherOnError(rootDirWatchers, watchTarget, watcher, watchTarget);
     }
   } catch (err) {
     console.warn('[file-watcher] Failed to watch workspace root for new agent workspaces:', (err as Error).message);

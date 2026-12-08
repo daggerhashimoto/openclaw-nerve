@@ -184,7 +184,15 @@ async function deleteMemory(
 
   try {
     const filePath = getMemoryFilePath(workspace, type === 'daily' ? date : undefined);
-    const content = await readText(filePath);
+    let content: string;
+    try {
+      content = await fs.readFile(filePath, 'utf8');
+    } catch (readErr) {
+      if ((readErr as NodeJS.ErrnoException).code === 'ENOENT') {
+        return { deleted: false };
+      }
+      throw readErr;
+    }
     if (!content) {
       return { deleted: false };
     }
@@ -218,7 +226,7 @@ async function deleteMemory(
     return { deleted: true, file: path.basename(filePath) };
   } catch (err) {
     console.error('[memories] Failed to delete:', (err as Error).message);
-    return { deleted: false };
+    throw err;
   }
 }
 
@@ -313,19 +321,35 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
 
   const memories: MemoryItem[] = [];
 
-  // Parse MEMORY.md — try local first, then gateway fallback
-  let content = await readText(workspace.memoryPath);
-  if (!content) {
-    // Local read failed — try gateway
-    const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
-    if (!isLocal) {
+  const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
+
+  // Parse MEMORY.md: local workspaces treat non-ENOENT read errors as 500;
+  // remote workspaces ignore local read errors and fall back to gateway.
+  let content = '';
+  if (isLocal) {
+    try {
+      content = await fs.readFile(workspace.memoryPath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(`[memories] Failed to read ${workspace.memoryPath}:`, (err as Error).message);
+        return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
+      }
+    }
+  } else {
+    try {
+      content = await fs.readFile(workspace.memoryPath, 'utf8');
+    } catch {
+      // Ignore local read errors in remote mode and retrieve MEMORY.md from gateway.
+    }
+    if (!content) {
       try {
         const file = await gatewayFilesGet(workspace.agentId, 'MEMORY.md');
         if (file) {
           content = file.content;
         }
-      } catch (err) {
-        console.warn('[memories] Gateway MEMORY.md fallback failed:', (err as Error).message);
+      } catch (gwErr) {
+        console.warn('[memories] Gateway MEMORY.md fallback failed:', (gwErr as Error).message);
+        return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
       }
     }
   }
@@ -334,7 +358,7 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
     memories.push(...parseMemoryContent(content));
   }
 
-  // Parse recent daily files — local only (gateway doesn't support subdirectories)
+  // Parse recent daily files (local only; gateway does not support subdirectories)
   try {
     const files = (await fs.readdir(workspace.memoryDir))
       .filter((f) => f.endsWith('.md'))
@@ -344,7 +368,15 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
 
     for (const f of files) {
       const date = f.replace('.md', '');
-      const lines = (await readText(path.join(workspace.memoryDir, f))).split('\n');
+      let fileContent = '';
+      try {
+        fileContent = await fs.readFile(path.join(workspace.memoryDir, f), 'utf8');
+      } catch (readErr) {
+        if (!isLocal || (readErr as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        console.warn(`[memories] Failed to read daily file ${f}:`, (readErr as Error).message);
+        return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
+      }
+      const lines = fileContent.split('\n');
       const wholeDay = wholeDayEntry(lines, date);
       const titles = wholeDay
         ? [wholeDay.title]
@@ -355,8 +387,11 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
       // The seven days are the newest seven files that show a row
       if (titles.length > 0 && ++days === 7) break;
     }
-  } catch {
-    // Memory dir may not exist — that's fine
+  } catch (dirErr) {
+    if (isLocal && (dirErr as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`[memories] Failed to read ${workspace.memoryDir}:`, (dirErr as Error).message);
+      return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
+    }
   }
 
   return c.json(memories);
@@ -389,7 +424,21 @@ app.get('/api/memories/section', rateLimitGeneral, async (c) => {
 
   try {
     const filePath = getMemoryFilePath(workspace, date);
-    const content = await readText(filePath);
+    let content = await readText(filePath);
+    if (!content) {
+      const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
+      if (!isLocal) {
+        const remoteName = date ? `memory/${date}.md` : 'MEMORY.md';
+        try {
+          const file = await gatewayFilesGet(workspace.agentId, remoteName);
+          if (file) {
+            content = file.content;
+          }
+        } catch (err) {
+          console.warn(`[memories] Gateway ${remoteName} section fallback failed:`, (err as Error).message);
+        }
+      }
+    }
     if (!content) {
       return c.json({ ok: false, error: 'File not found' }, 404);
     }
@@ -476,20 +525,20 @@ app.post(
             const sectionHeader = `## ${section}`;
             const bulletLine = `- ${trimmedText}`;
 
-            if (content.includes(sectionHeader)) {
-              // Find section and append bullet after it
-              const lines = content.split('\n');
-              let sectionStart = -1;
-              let sectionEnd = lines.length;
-              for (let i = 0; i < lines.length; i++) {
-                if (sectionStart === -1) {
-                  if (lines[i].trim().toLowerCase() === sectionHeader.toLowerCase()) sectionStart = i;
-                } else if (lines[i].trim().startsWith('## ')) {
-                  sectionEnd = i;
-                  break;
-                }
+            const lines = content.split('\n');
+            let sectionStart = -1;
+            let sectionEnd = lines.length;
+            for (let i = 0; i < lines.length; i++) {
+              const trimmed = lines[i].trim();
+              if (sectionStart === -1) {
+                if (trimmed.toLowerCase() === sectionHeader.toLowerCase()) sectionStart = i;
+              } else if (trimmed.startsWith('## ')) {
+                sectionEnd = i;
+                break;
               }
-              // Insert before next section
+            }
+            if (sectionStart !== -1) {
+              // Insert after last non-blank line in section
               let insertAt = sectionEnd;
               for (let i = sectionEnd - 1; i > sectionStart; i--) {
                 if (lines[i].trim() !== '') { insertAt = i + 1; break; }

@@ -53,6 +53,18 @@ describe('getAdjacentAgentSessionKey', () => {
     expect(getAdjacentAgentSessionKey(one, 'agent:main:subagent:abc', -1)).toBe('agent:main:main');
     expect(getAdjacentAgentSessionKey([], 'agent:main:main', 1)).toBeNull();
   });
+
+  it('navigates up and down from a cron-run even though cron rows start collapsed', () => {
+    const withCronRun: Session[] = [
+      { sessionKey: 'agent:main:main', label: 'Main' },
+      { sessionKey: 'agent:main:cron:nightly', label: 'Nightly' },
+      { sessionKey: 'agent:main:cron:nightly:run:r1', label: 'Run 1' },
+      { sessionKey: 'agent:ava:main', label: 'Ava' },
+      { sessionKey: 'agent:zed:main', label: 'Zed' },
+    ];
+    expect(getAdjacentAgentSessionKey(withCronRun, 'agent:main:cron:nightly:run:r1', -1)).toBe('agent:main:main');
+    expect(getAdjacentAgentSessionKey(withCronRun, 'agent:main:cron:nightly:run:r1', 1)).toBe('agent:ava:main');
+  });
 });
 
 describe('agentSwitchKeyApplies', () => {

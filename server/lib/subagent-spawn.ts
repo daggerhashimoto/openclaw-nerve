@@ -8,7 +8,12 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { gatewayRpcCall } from './gateway-rpc.js';
+import {
+  GatewayRpcClosedError,
+  GatewayRpcTransportError,
+  gatewayRpcCall,
+  isGatewayRpcShuttingDown,
+} from './gateway-rpc.js';
 
 export type SubagentCleanupMode = 'keep' | 'delete';
 
@@ -463,12 +468,36 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
 
   const launchTimestamp = Date.now();
 
-  const sendResponse = await gatewayRpcCall('sessions.send', {
-    key: sessionKey,
-    message: params.task,
-    ...(params.thinking ? { thinking: params.thinking } : {}),
-    idempotencyKey: `subagent-spawn:${Date.now()}:${randomUUID().slice(0, 8)}`,
-  }) as { runId?: string };
+  let sendResponse: { runId?: string };
+  try {
+    sendResponse = await gatewayRpcCall('sessions.send', {
+      key: sessionKey,
+      message: params.task,
+      ...(params.thinking ? { thinking: params.thinking } : {}),
+      idempotencyKey: `subagent-spawn:${Date.now()}:${randomUUID().slice(0, 8)}`,
+    }) as { runId?: string };
+  } catch (sendError) {
+    // Do not delete the child session when the send outcome is ambiguous (timeout,
+    // dropped socket, or server shutdown): the gateway may already have accepted the task.
+    const errMsg = sendError instanceof Error ? sendError.message : String(sendError);
+    const isAmbiguousTransportError =
+      sendError instanceof GatewayRpcClosedError ||
+      sendError instanceof GatewayRpcTransportError ||
+      isGatewayRpcShuttingDown() ||
+      /timeout|timed out|connection closed|not ready|shutting down|rpc closed|econnreset|econnrefused|epipe/i.test(errMsg);
+    if (isAmbiguousTransportError) {
+      throw sendError;
+    }
+    try {
+      await gatewayRpcCall('sessions.delete', {
+        key: sessionKey,
+        deleteTranscript: true,
+      });
+    } catch (rollbackError) {
+      console.warn(`[subagent-spawn] Failed to roll back orphaned session ${sessionKey}:`, rollbackError);
+    }
+    throw sendError;
+  }
 
   startCompletionMonitor({
     parentSessionKey: params.parentSessionKey,

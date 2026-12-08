@@ -139,7 +139,7 @@ describe('subagent-spawn helper', () => {
     }));
   });
 
-  it('does not delete the child when sessions.send fails after create', async () => {
+  it('rolls back the created child with best-effort sessions.delete when sessions.send fails', async () => {
     const rpcMock = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
       if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:canonical' };
       if (method === 'sessions.send' && params.key === 'agent:reviewer:subagent:canonical') {
@@ -154,7 +154,71 @@ describe('subagent-spawn helper', () => {
       task: 'Reply with exactly: OK',
     })).rejects.toThrow('send failed');
 
+    expect(rpcMock).toHaveBeenCalledWith('sessions.delete', {
+      key: 'agent:reviewer:subagent:canonical',
+      deleteTranscript: true,
+    });
+  });
+
+  it('rethrows the original send error even if rollback sessions.delete fails', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+      if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:canonical' };
+      if (method === 'sessions.send' && params.key === 'agent:reviewer:subagent:canonical') {
+        throw new Error('send failed');
+      }
+      if (method === 'sessions.delete') throw new Error('delete failed');
+      throw new Error(`unexpected call: ${method}`);
+    });
+
+    await expect(spawnSubagent({
+      parentSessionKey: 'agent:reviewer:main',
+      task: 'Reply with exactly: OK',
+    })).rejects.toThrow('send failed');
+
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('skips rollback deletion when sessions.send is interrupted by gateway shutdown', async () => {
+    const rpcMock = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+      if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:canonical' };
+      if (method === 'sessions.send' && params.key === 'agent:reviewer:subagent:canonical') {
+        throw new gatewayRpc.GatewayRpcClosedError('Gateway RPC closed');
+      }
+      if (method === 'sessions.delete') return { ok: true };
+      throw new Error(`unexpected call: ${method}`);
+    });
+
+    await expect(spawnSubagent({
+      parentSessionKey: 'agent:reviewer:main',
+      task: 'Reply with exactly: OK',
+    })).rejects.toThrow('Gateway RPC closed');
+
     expect(rpcMock).not.toHaveBeenCalledWith('sessions.delete', expect.anything());
+  });
+
+  it('skips rollback deletion when sessions.send times out or loses the gateway connection', async () => {
+    for (const err of [
+      new gatewayRpc.GatewayRpcTransportError('Gateway RPC timeout after 10000ms calling sessions.send'),
+      new gatewayRpc.GatewayRpcTransportError('Gateway connection closed'),
+    ]) {
+      vi.restoreAllMocks();
+      const rpcMock = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+        if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:canonical' };
+        if (method === 'sessions.send' && params.key === 'agent:reviewer:subagent:canonical') {
+          throw err;
+        }
+        if (method === 'sessions.delete') return { ok: true };
+        throw new Error(`unexpected call: ${method}`);
+      });
+
+      await expect(spawnSubagent({
+        parentSessionKey: 'agent:reviewer:main',
+        task: 'Reply with exactly: OK',
+      })).rejects.toThrow(err.message);
+
+      expect(rpcMock).not.toHaveBeenCalledWith('sessions.delete', expect.anything());
+    }
   });
 
   it('reports completion back to the parent on direct success', async () => {

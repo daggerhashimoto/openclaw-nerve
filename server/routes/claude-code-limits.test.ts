@@ -172,4 +172,17 @@ describe('GET /api/claude-code-limits', () => {
     expect(second.body).toEqual(first.body);
     expect(cli.getClaudeUsage).toHaveBeenCalledTimes(1);
   });
+
+  it('parses non-UTC IANA timezone parentheticals accurately and returns null for invalid timezones', async () => {
+    const { parseClaudeResetToEpochMs } = await import('./claude-code-limits.js');
+    // 2026-07-01T18:00:00Z is 2:00pm EDT (UTC-4) in America/New_York
+    const now = Date.UTC(2026, 6, 1, 18, 0, 0);
+
+    // 7:59pm EDT on 2026-07-01 is 23:59:00Z
+    expect(parseClaudeResetToEpochMs('7:59pm (America/New_York)', now)).toBe(Date.UTC(2026, 6, 1, 23, 59, 0));
+    // Explicit UTC keeps UTC behavior
+    expect(parseClaudeResetToEpochMs('7:59pm (UTC)', now)).toBe(Date.UTC(2026, 6, 1, 19, 59, 0));
+    // Unrecognized timezone returns null instead of shifting by wrong UTC offset
+    expect(parseClaudeResetToEpochMs('7:59pm (Not/A_Zone)', now)).toBeNull();
+  });
 });

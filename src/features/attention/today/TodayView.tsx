@@ -163,6 +163,8 @@ export interface TodayViewProps {
   actionableQuestions?: readonly QuestionPrompt[];
   /** False while board-level sources (proposals, approvals, asks, later) are still loading. */
   sourcesReady?: boolean;
+  /** True while the browser is offline. */
+  offline?: boolean;
 }
 
 function joinWords(words: string[]): string {
@@ -226,6 +228,7 @@ export const TodayView = memo(function TodayView({
   summarize = true,
   actionableQuestions = [],
   sourcesReady = true,
+  offline = false,
 }: TodayViewProps) {
   const daySources = useMemo<Record<DaySource, SourceStatus>>(() => ({
     tasks: sources.tasks,
@@ -517,7 +520,7 @@ export const TodayView = memo(function TodayView({
       >
         {sections.open.done ? (
           <>
-        <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
+        <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} offline={offline} compact={compact} onOpen={onOpen} />
         {nothingDone ? (
           <Empty compact={compact} hidden={hasNotes(daySources, 'done', gateHidden)}>{`Nothing has finished ${yet}.`}</Empty>
         ) : (
@@ -557,7 +560,7 @@ export const TodayView = memo(function TodayView({
         ) : null}
       </DaySection>
     ),
-    [compact, word.lower, doneCount, sections.open.done, toggleSection, filter, clearFilter, daySources, hiddenNote, onOpen, nothingDone, gateHidden, yet, shownDone, done.newKeys, expanded, toggle, threadSummaries, rowProps, showOk, day.cronsOk, stats.cronOk, stats.cronPartial, okOpen],
+    [compact, word.lower, doneCount, sections.open.done, toggleSection, filter, clearFilter, daySources, hiddenNote, offline, onOpen, nothingDone, gateHidden, yet, shownDone, done.newKeys, expanded, toggle, threadSummaries, rowProps, showOk, day.cronsOk, stats.cronOk, stats.cronPartial, okOpen],
   );
 
   // While a new paragraph is written the last one stands in, muted and dated, so it reads as the
@@ -566,7 +569,7 @@ export const TodayView = memo(function TodayView({
   // moves when it comes and goes.
   const asOf = (summary?.status === 'pending' || summary?.stale) && summary.text ? summary.updatedAt ?? null : undefined;
   // No text yet, and one is coming: the day is still being read or its paragraph written.
-  const paragraphLoading = summarize && !summary?.text && (summary === undefined || summary.status === 'pending');
+  const paragraphLoading = !offline && summarize && !summary?.text && (summary === undefined || summary.status === 'pending');
   const paragraph = useMemo(
     () =>
       !summarize
@@ -607,7 +610,10 @@ export const TodayView = memo(function TodayView({
   );
 
   if (render) {
-    const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
+    const noParagraph = Boolean(
+      (offline && !summary?.text) ||
+      (summary && !summary.text && summary.status !== 'pending'),
+    );
     const daySummaryError =
       summary?.status === 'error' && (disconnectedSince === null || Boolean(summary.error))
         ? (summary.error ?? '')
@@ -657,7 +663,7 @@ export const TodayView = memo(function TodayView({
       onToggle={() => toggleSection('chats')}
       compact={compact}
     >
-      <TodayNotes sources={daySources} relevant={SECTION_SOURCES.chats} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
+      <TodayNotes sources={daySources} relevant={SECTION_SOURCES.chats} hidden={hiddenNote} offline={offline} compact={compact} onOpen={onOpen} />
       {chats.items.length > 0 ? (
         <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
           {chats.items.map((row) => (
@@ -722,7 +728,12 @@ export const TodayView = memo(function TodayView({
               {dayHeading(now)}
             </h1>
             <span className="flex-1" />
-            <button type="button" onClick={onRefresh} className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!')}>
+            <button
+              type="button"
+              onClick={() => { if (!offline) onRefresh(); }}
+              disabled={offline}
+              className={cn('shell-chip shrink-0', compact && 'min-h-[2.933rem]!', offline && 'cursor-not-allowed opacity-60')}
+            >
               Refresh
             </button>
           </div>
@@ -871,19 +882,22 @@ function TodayNotes({
   sources,
   relevant,
   hidden,
+  offline = false,
   compact,
   onOpen,
 }: {
   sources: Record<DaySource, SourceStatus>;
   relevant: DaySource[];
   hidden: (source: DaySource) => boolean;
+  offline?: boolean;
   compact: boolean;
   onOpen: (target: OpenTarget) => void;
 }) {
-  const errors = relevant.filter((source) => sources[source].state === 'error' && !hidden(source));
-  const loading = relevant.filter((source) => sources[source].state === 'loading');
+  const errors = offline ? [] : relevant.filter((source) => sources[source].state === 'error' && !hidden(source));
+  const loading = offline ? [] : relevant.filter((source) => sources[source].state === 'loading');
+  const offlineUnavailable = offline && relevant.some((source) => sources[source].state === 'loading');
   const off = relevant.includes('tasks') && sources.tasks.state === 'off' && !hidden('tasks');
-  if (errors.length === 0 && loading.length === 0 && !off) return null;
+  if (errors.length === 0 && loading.length === 0 && !offlineUnavailable && !off) return null;
   return (
     <div className={cn('flex flex-col gap-1 text-[0.867rem] text-muted-foreground', compact && 'px-4')}>
       {errors.map((source) => {
@@ -908,6 +922,9 @@ function TodayNotes({
       })}
       {loading.length > 0 && (
         <p className="m-0">{`Loading ${joinWords(loading.map((source) => SOURCE_NAMES[source].toLowerCase()))}.`}</p>
+      )}
+      {offlineUnavailable && (
+        <p className="m-0">Offline. Data is not available yet.</p>
       )}
       {off && <p className="m-0">Tasks are turned off.</p>}
     </div>

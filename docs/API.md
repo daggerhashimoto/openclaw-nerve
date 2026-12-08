@@ -3809,7 +3809,7 @@ All 8 routes sit behind the standard `/api/*` session cookie authentication when
 
 What each route does with credentials:
 - `create` keeps the provider `clientSecret`, `offerUrl` and `offerHeaders` in server memory and returns only the fields shown below; `offer` uses them on the server.
-- `catalog` drops credential fields (keys such as `apiKey`, `accessToken`, `clientSecret`, `secret`, `password`, `authorization`) recursively from the Gateway response (`stripSecretFields`).
+- `catalog` runs `stripSecretFields` recursively on the Gateway response, removing only object keys matching the case-insensitive names `api[_-]?key`, `access[_-]?token`, `refresh[_-]?token`, `client[_-]?secret`, `secret`, `password`, or `authorization`. Filtering is strictly key-name based; other fields (such as `token`) and credential-like values under other keys remain in the response.
 - `wait` returns only `status`, `error` and `terminalReply` (`disposition`, `text`).
 - `tool-call`, `steer`, `transcript` and `close` return the Gateway result unchanged, without `stripSecretFields`.
 - Gateway RPC errors on every route except `offer` pass through `redactCredentialText`, which masks `sk-`, `ek-` and `rk-` keys and bearer tokens in the message. `offer` makes no Gateway call: its errors carry Nerve's own message or, when the provider cannot be reached, the fetch error text, without redaction.
@@ -3829,7 +3829,7 @@ What each route does with credentials:
 
 **Request body:** `{ "sessionKey": "agent:main:main", "provider?": "openai", "model?": "..." }`
 
-Returns the Gateway `talk.catalog` payload with any credential fields removed.
+Returns the Gateway `talk.catalog` payload after `stripSecretFields` removes object keys matching the case-insensitive names `api[_-]?key`, `access[_-]?token`, `refresh[_-]?token`, `client[_-]?secret`, `secret`, `password`, or `authorization`. Other keys (such as `token`) are left unchanged.
 
 ### `POST /api/voice-call/create`
 

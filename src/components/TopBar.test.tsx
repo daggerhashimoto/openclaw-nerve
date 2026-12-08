@@ -237,6 +237,20 @@ describe('TopBar', () => {
       fireEvent.mouseDown(option);
       expect(launcher).toHaveAttribute('aria-expanded', 'true');
     });
+
+    it('closes the panel on mousedown inside a nonmodal alertdialog such as the incoming call sheet', () => {
+      const launcher = renderOpenPanel();
+      const nonModalAlert = document.createElement('div');
+      nonModalAlert.setAttribute('role', 'alertdialog');
+      nonModalAlert.setAttribute('aria-modal', 'false');
+      const declineBtn = document.createElement('button');
+      nonModalAlert.appendChild(declineBtn);
+      document.body.appendChild(nonModalAlert);
+      removers.push(() => nonModalAlert.remove());
+
+      fireEvent.mouseDown(declineBtn);
+      expect(launcher).toHaveAttribute('aria-expanded', 'false');
+    });
   });
 
   it('closes the Sessions dropdown once a session is picked from it', () => {

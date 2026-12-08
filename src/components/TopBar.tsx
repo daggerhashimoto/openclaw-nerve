@@ -216,7 +216,7 @@ export function TopBar({
       // launched from inside the panel (e.g., Spawn Agent, Add Memory dialogs).
       if (
         targetElement?.closest(
-          '[data-slot="dialog-content"], [data-slot="dialog-overlay"], [role="dialog"], [role="alertdialog"], [role="listbox"], [data-radix-popper-content-wrapper]',
+          '[data-slot="dialog-content"], [data-slot="dialog-overlay"], [role="dialog"], [role="alertdialog"][aria-modal="true"], [role="listbox"], [data-radix-popper-content-wrapper]',
         )
       ) {
         return;

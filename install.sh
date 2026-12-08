@@ -29,6 +29,8 @@ cleanup() {
   done
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ── Defaults ──────────────────────────────────────────────────────────
 INSTALL_DIR="${NERVE_INSTALL_DIR:-${HOME}/nerve}"
@@ -155,12 +157,17 @@ as_root() {
 # Succeeds when as_root can work. Interactive installs may be asked for the sudo
 # password once; non-interactive installs only use passwordless sudo.
 can_run_as_root() {
+  local reason="${1:-Installing the service}"
   [[ $EUID -eq 0 ]] && return 0
   command -v sudo &>/dev/null || return 1
   sudo -n true &>/dev/null && return 0
   [[ "$INTERACTIVE" == "true" ]] || return 1
-  info "Installing the service needs sudo, so you may be asked for your password"
+  info "${reason} needs sudo, so you may be asked for your password"
   sudo -v < /dev/tty
+}
+
+run_as_root_quiet() {
+  as_root "$@" >/dev/null 2>&1
 }
 
 # Succeeds when systemd is the running init system (the same check as sd_booted).
@@ -350,7 +357,7 @@ run_with_dots() {
   stderr_file=$(mktemp /tmp/nerve-rwd-XXXXXX)
   TEMP_FILES+=("$stderr_file")
   printf "  ${RAIL}  ${CYAN}→${NC} %s " "$msg"
-  "$@" 2>"$stderr_file" &
+  "$@" </dev/null 2>"$stderr_file" &
   local pid=$!
   RWD_PIDS+=("$pid")
   while kill -0 "$pid" 2>/dev/null; do
@@ -393,7 +400,7 @@ detect_gateway_token() {
   # 2. Fall back to openclaw.json
   local config_file="${HOME}/.openclaw/openclaw.json"
   if [[ -f "$config_file" ]]; then
-    token=$(node -e "try{const c=JSON.parse(require('fs').readFileSync('$config_file','utf8'));console.log(c.gateway?.auth?.token??'')}catch{}" 2>/dev/null || echo "")
+    token=$(node -e 'try{const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(c.gateway?.auth?.token??"")}catch{}' -- "$config_file" 2>/dev/null || echo "")
     if [[ -n "$token" ]]; then
       echo "$token"
       return 0
@@ -785,7 +792,7 @@ check_gateway() {
   local config_file="${HOME}/.openclaw/openclaw.json"
   if [[ -z "$GATEWAY_URL_OVERRIDE" && -f "$config_file" ]]; then
     local port
-    port=$(node -e "try{const c=JSON.parse(require('fs').readFileSync('$config_file','utf8'));console.log(c.gateway?.port??18789)}catch{console.log(18789)}" 2>/dev/null || echo "18789")
+    port=$(node -e 'try{const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(c.gateway?.port??18789)}catch{console.log(18789)}' -- "$config_file" 2>/dev/null || echo "18789")
     gw_url="http://127.0.0.1:${port}"
   fi
 
@@ -918,7 +925,7 @@ if [[ "$DRY_RUN" == "true" ]]; then
 else
   npm_log=$(mktemp /tmp/nerve-npm-install-XXXXXX)
 
-  if run_with_dots "Installing dependencies" bash -c "npm ci --loglevel=error > '$npm_log' 2>&1"; then
+  if run_with_dots "Installing dependencies" bash -c 'npm ci --loglevel=error > "$1" 2>&1' _ "$npm_log"; then
     ok "Dependencies installed"
 
     # Back up existing build outputs for rollback on failure
@@ -972,7 +979,7 @@ else
 
   build_log=$(mktemp /tmp/nerve-build-XXXXXX)
 
-  if run_with_dots "Building project" bash -c "npm run build > '$build_log' 2>&1"; then
+  if run_with_dots "Building project" bash -c 'npm run build > "$1" 2>&1' _ "$build_log"; then
     ok "Client and server built"
   else
     fail "Build failed"
@@ -1041,7 +1048,7 @@ else
     ok "Speech model already downloaded (${WHISPER_MODEL_KEY})"
   else
     mkdir -p "$WHISPER_MODEL_DIR"
-    if run_with_dots "Downloading speech model ${WHISPER_MODEL_KEY} (${WHISPER_MODEL_SIZE})" bash -c "curl -fsSL -o '$WHISPER_MODEL_PATH' '$WHISPER_MODEL_URL' 2>/dev/null"; then
+    if run_with_dots "Downloading speech model ${WHISPER_MODEL_KEY} (${WHISPER_MODEL_SIZE})" bash -c 'curl -fsSL -o "$1" "$2" 2>/dev/null' _ "$WHISPER_MODEL_PATH" "$WHISPER_MODEL_URL"; then
       ok "Speech model ready (${WHISPER_MODEL_KEY})"
     else
       warn "Speech model download failed — local STT may fail unless STT_PROVIDER=openai with OPENAI_API_KEY"
@@ -1049,23 +1056,37 @@ else
     fi
   fi
 
-  # ── Check for ffmpeg (needed for voice input) ──────────────────────
+  # Check for ffmpeg (needed for voice input)
   if ! command -v ffmpeg &>/dev/null; then
     if $IS_MAC; then
-      warn "ffmpeg not found — needed for voice input"
+      warn "ffmpeg not found (needed for voice input)"
       hint "Install with:"
       cmd "brew install ffmpeg"
     elif $IS_DEBIAN; then
-      if run_with_dots "Installing ffmpeg" bash -c "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg &>/dev/null"; then
-        ok "ffmpeg installed"
+      if can_run_as_root "Installing ffmpeg"; then
+        if run_with_dots "Installing ffmpeg" run_as_root_quiet env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg; then
+          ok "ffmpeg installed"
+        else
+          warn "ffmpeg install failed (voice input may not work)"
+        fi
       else
-        warn "ffmpeg install failed — voice input may not work"
+        warn "ffmpeg not found (needed for voice input) and root access is unavailable"
+        hint "Install with:"
+        cmd "${ROOT_PREFIX}apt-get install -y ffmpeg"
       fi
     elif $IS_FEDORA; then
-      if run_with_dots "Installing ffmpeg" bash -c "sudo dnf install -y -q ffmpeg &>/dev/null"; then
-        ok "ffmpeg installed"
+      local pkg_mgr="dnf"
+      command -v dnf &>/dev/null || pkg_mgr="yum"
+      if can_run_as_root "Installing ffmpeg"; then
+        if run_with_dots "Installing ffmpeg" run_as_root_quiet "$pkg_mgr" install -y -q ffmpeg; then
+          ok "ffmpeg installed"
+        else
+          warn "ffmpeg install failed (voice input may not work)"
+        fi
       else
-        warn "ffmpeg install failed — voice input may not work"
+        warn "ffmpeg not found (needed for voice input) and root access is unavailable"
+        hint "Install with:"
+        cmd "${ROOT_PREFIX}${pkg_mgr} install -y ffmpeg"
       fi
     fi
   fi
@@ -1096,7 +1117,7 @@ generate_env_from_gateway() {
     gw_token=$(detect_gateway_token)
   fi
   if [[ -z "$gw_url" && -f "$config_file" ]]; then
-    gw_port=$(node -e "try{const c=JSON.parse(require('fs').readFileSync('$config_file','utf8'));console.log(c.gateway?.port??18789)}catch{console.log(18789)}" 2>/dev/null || echo "18789")
+    gw_port=$(node -e 'try{const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(c.gateway?.port??18789)}catch{console.log(18789)}' -- "$config_file" 2>/dev/null || echo "18789")
     gw_url="http://127.0.0.1:${gw_port}"
   fi
   if [[ -z "$gw_url" ]]; then
@@ -1288,33 +1309,38 @@ setup_systemd() {
     return 0
   fi
 
+  local install_group=""
+  install_group=$(id -gn "$install_user" 2>/dev/null || true)
+
   local tmp_service
   tmp_service=$(mktemp /tmp/nerve.service.XXXXXX)
   TEMP_FILES+=("$tmp_service")
 
-  cat > "$tmp_service" <<EOF
-[Unit]
-Description=Nerve - OpenClaw Web UI
-After=network.target
-
-[Service]
-Type=simple
-User=$(systemd_escape_specifiers "$install_user")
-Group=$(systemd_escape_specifiers "$install_user")
-WorkingDirectory=$(systemd_escape_specifiers "$working_dir")
-ExecStart=$(systemd_quote "$(systemd_escape_specifiers "$node_bin")") server-dist/index.js
-# .env is deliberately not loaded by systemd: the server loads it from
-# WorkingDirectory with dotenv, as it does under launchd. systemd parses .env
-# differently, and its values would win because dotenv never overrides them.
-Environment=NODE_ENV=production
-Environment=$(systemd_env HOME "$install_home")
-Environment=$(systemd_env PATH "${node_dir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-EOF
+  {
+    printf '%s\n' '[Unit]'
+    printf '%s\n' 'Description=Nerve - OpenClaw Web UI'
+    printf '%s\n' 'After=network.target'
+    printf '\n'
+    printf '%s\n' '[Service]'
+    printf '%s\n' 'Type=simple'
+    printf 'User=%s\n' "$(systemd_escape_specifiers "$install_user")"
+    if [[ -n "$install_group" ]]; then
+      printf 'Group=%s\n' "$(systemd_escape_specifiers "$install_group")"
+    fi
+    printf 'WorkingDirectory=%s\n' "$(systemd_escape_specifiers "$working_dir")"
+    printf 'ExecStart=%s server-dist/index.js\n' "$(systemd_quote "$(systemd_escape_specifiers "$node_bin")")"
+    printf '%s\n' '# .env is deliberately not loaded by systemd: the server loads it from'
+    printf '%s\n' '# WorkingDirectory with dotenv, as it does under launchd. systemd parses .env'
+    printf '%s\n' '# differently, and its values would win because dotenv never overrides them.'
+    printf '%s\n' 'Environment=NODE_ENV=production'
+    printf 'Environment=%s\n' "$(systemd_env HOME "$install_home")"
+    printf 'Environment=%s\n' "$(systemd_env PATH "${node_dir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")"
+    printf '%s\n' 'Restart=on-failure'
+    printf '%s\n' 'RestartSec=5'
+    printf '\n'
+    printf '%s\n' '[Install]'
+    printf '%s\n' 'WantedBy=multi-user.target'
+  } > "$tmp_service"
 
   local unit_existed=false unit_installed=false
   if [[ -f "$service_file" ]]; then unit_existed=true; fi
@@ -1416,14 +1442,15 @@ setup_launchd() {
   # directly (raw .env values are dotenv-compatible but not necessarily shell-safe).
   # The plist sets PATH in EnvironmentVariables, but the wrapper also needs
   # to find node if run manually. Bake the current node path as a fallback.
-  local node_dir_escaped
-  node_dir_escaped=$(dirname "${node_bin}")
+  local node_dir_quoted
+  node_dir_quoted=$(shell_quote "$(dirname "${node_bin}")")
   cat > "$start_script" <<STARTEOF
 #!/bin/bash
-# Nerve start wrapper — .env is loaded by the Node server at runtime.
+# Nerve start wrapper: .env is loaded by the Node server at runtime.
 SCRIPT_DIR="\$(cd "\$(dirname "\$0")" && pwd)"
 cd "\${SCRIPT_DIR}"
-export PATH="${node_dir_escaped}:\${PATH}"
+NODE_DIR=${node_dir_quoted}
+export PATH="\${NODE_DIR}:\${PATH}"
 export NODE_ENV=production
 exec node "\${SCRIPT_DIR}/server-dist/index.js"
 STARTEOF
@@ -1459,19 +1486,27 @@ STARTEOF
 </plist>
 EOF
 
-  # launchctl bootstrap (modern) with fallback to load (legacy)
-  if launchctl bootstrap "gui/${uid}" "$plist_file" 2>/dev/null; then
-    ok "launchd service installed and started"
-    info "Nerve will start automatically on login"
-    SERVICE_STARTED=true
-  elif launchctl load "$plist_file" 2>/dev/null; then
-    ok "launchd service installed and started (legacy loader)"
-    info "Nerve will start automatically on login"
-    SERVICE_STARTED=true
+  if [[ -f "${working_dir}/.env" ]]; then
+    # launchctl bootstrap (modern) with fallback to load (legacy)
+    if launchctl bootstrap "gui/${uid}" "$plist_file" 2>/dev/null; then
+      ok "launchd service installed and started"
+      info "Nerve will start automatically on login"
+      SERVICE_STARTED=true
+    elif launchctl load "$plist_file" 2>/dev/null; then
+      ok "launchd service installed and started (legacy loader)"
+      info "Nerve will start automatically on login"
+      SERVICE_STARTED=true
+    else
+      warn "launchd plist created at ${plist_file}, but it could not be loaded"
+      SERVICE_INCOMPLETE=true
+      START_STEPS=("launchctl load $(shell_quote "$plist_file")")
+    fi
   else
-    warn "launchd plist created at ${plist_file}, but it could not be loaded"
-    SERVICE_INCOMPLETE=true
-    START_STEPS=("launchctl load $(shell_quote "$plist_file")")
+    ok "launchd service installed (not started yet: .env is missing)"
+    START_STEPS=(
+      "cd $(shell_quote "$working_dir") && npm run setup"
+      "launchctl bootstrap gui/${uid} $(shell_quote "$plist_file")"
+    )
   fi
   if [[ "$SERVICE_STARTED" == "true" ]]; then
     LOGS_HINT="tail -n 50 $(shell_quote "${working_dir}/nerve.log")"
@@ -1662,7 +1697,7 @@ else
       # printf, not echo -e: the commands may hold backslashes from shell_quote.
       printf '       %b%s%b\n' "$CYAN" "$LOGS_HINT" "$NC"
     fi
-    if [[ ${#START_STEPS[@]} -gt 0 ]]; then
+    if [[ -n "${START_STEPS[@]+x}" && ${#START_STEPS[@]} -gt 0 ]]; then
       echo ""
       echo "     Start it with:"
       for step in "${START_STEPS[@]}"; do

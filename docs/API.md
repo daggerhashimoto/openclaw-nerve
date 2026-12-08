@@ -36,6 +36,7 @@ Nerve exposes a REST + SSE API served by [Hono](https://hono.dev/) on the config
 - [Claude Code limits](#claude-code-limits)
 - [Kanban](#kanban)
 - [Web push](#web-push)
+- [Voice calls](#voice-calls)
 - [Agent calls](#agent-calls)
 - [Native app push](#native-app-push)
 - [WebSocket proxy](#websocket-proxy)
@@ -3800,6 +3801,109 @@ Sends a test `notice` ("Nerve notifications are on"). Rate limited to 5 per minu
 
 `ok` is `true` when at least one device accepted the notification. `failures` lists the push service host and status for failed sends (never the endpoint path). A `pruned` count means the push service reported the subscription gone (404/410) and the server removed it. `storeError` appears only when the notifications went out but the subscription store could not be updated afterwards (for example a full disk); the counts are still accurate, but pruning and the per-device delivery record were not saved.
 
+## Voice calls
+
+Proxies OpenClaw browser realtime Talk sessions (WebRTC) so provider credentials never reach the browser. The Gateway creates the realtime provider session and returns a short-lived `clientSecret` and `offerUrl`, which Nerve holds in memory under a single-use `callToken` (60 second TTL, up to 64 pending offers). The browser posts its WebRTC SDP offer to Nerve with that `callToken`, and Nerve exchanges it with the voice provider on the server.
+
+All 8 routes sit behind the standard `/api/*` session cookie authentication when `NERVE_AUTH=true` and use the general rate limit (`60/min` per client, method and path). Every `sessionKey` must be agent-scoped (`agent:<id>:<rest>`, for example `agent:main:main`). Provider credentials are stripped recursively from Gateway responses (`stripSecretFields`) and redacted from error text.
+
+| Method | Path | Gateway RPC | Purpose |
+|--------|------|-------------|---------|
+| `POST` | `/api/voice-call/catalog` | `talk.catalog` | Check provider readiness and available models/voices for a session |
+| `POST` | `/api/voice-call/create` | `talk.client.create` | Start a client-owned WebRTC realtime session and return a single-use `callToken` |
+| `POST` | `/api/voice-call/offer` | *(provider fetch)* | Exchange the browser's SDP offer for the provider's SDP answer using `callToken` |
+| `POST` | `/api/voice-call/tool-call` | `talk.client.toolCall` | Forward an agent consult tool call from the live voice session |
+| `POST` | `/api/voice-call/wait` | `agent.wait` | Wait for a consult agent run (`runId`) to finish |
+| `POST` | `/api/voice-call/steer` | `talk.client.steer` | Send spoken status, steer, cancel or followup input to an active run |
+| `POST` | `/api/voice-call/transcript` | `talk.client.transcript` | Save a finalized `user` or `assistant` speech turn into the agent session |
+| `POST` | `/api/voice-call/close` | `talk.client.close` | Close the voice session and discard any unused pending `callToken` |
+
+### `POST /api/voice-call/catalog`
+
+**Request body:** `{ "sessionKey": "agent:main:main", "provider?": "openai", "model?": "..." }`
+
+Returns the Gateway `talk.catalog` payload with any credential fields removed.
+
+### `POST /api/voice-call/create`
+
+**Request body:**
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `sessionKey` | `string` | Yes | Agent-scoped session key (`agent:<id>:<rest>`) |
+| `provider` | `string` | No | Voice provider (defaults to `"openai"`, max 80 chars) |
+| `model` | `string` | No | Realtime model id (max 160 chars) |
+| `voice` | `string` | No | Voice id (max 80 chars) |
+| `vadThreshold` | `number` | No | Voice activity detection threshold (`0` to `1`) |
+| `silenceDurationMs` | `integer` | No | Trailing silence duration in ms (`>= 1`) |
+| `prefixPaddingMs` | `integer` | No | Prefix padding in ms (`>= 0`) |
+| `reasoningEffort` | `string` | No | Optional reasoning effort (max 40 chars) |
+
+**Response (200):**
+
+```json
+{
+  "provider": "openai",
+  "transport": "webrtc",
+  "voiceSessionId": "vs_abc123",
+  "callToken": "<opaque-single-use-token>",
+  "model": "gpt-realtime",
+  "voice": "marin",
+  "expiresAt": 1764360060000
+}
+```
+
+Returns `502` (`code: "provider_not_ready"`) if the Gateway does not return `transport: "webrtc"`, `voiceSessionId` and `clientSecret`.
+
+### `POST /api/voice-call/offer`
+
+**Request body:** `{ "callToken": "<token>", "sdp": "v=0..." }` (`sdp` max 256 KiB).
+
+Consumes the single-use `callToken` immediately (even if the provider rejects the offer), verifies the stored `offerUrl` targets either the configured Gateway origin or `api.openai.com`, posts the SDP with `Content-Type: application/sdp` and `Authorization: Bearer <clientSecret>`, and returns `{ "sdp": "<answer-sdp>" }` (max 512 KiB).
+
+Returns `410` (`code: "offer_expired"`) if the token is unknown or expired, or `502` (`code: "connection_failed"`) on untrusted URLs, provider errors, or invalid SDP answers.
+
+### `POST /api/voice-call/tool-call`
+
+**Request body:** `{ "sessionKey": "agent:main:main", "voiceSessionId?": "vs_abc123", "callId": "...", "name": "...", "args?": {} }`
+
+Forwards `talk.client.toolCall` to the Gateway and returns its JSON result.
+
+### `POST /api/voice-call/wait`
+
+**Request body:** `{ "runId": "...", "timeoutMs?": 120000 }` (`timeoutMs` integer `0` to `120000`, default `120000`).
+
+Calls `agent.wait` and returns `{ "status": "...", "error?": "...", "terminalReply?": { "disposition?": "...", "text?": "..." } }`.
+
+### `POST /api/voice-call/steer`
+
+**Request body:** `{ "sessionKey": "agent:main:main", "text": "...", "mode?": "status" | "steer" | "cancel" | "followup" }` (`text` 1 to 8,000 chars).
+
+Forwards `talk.client.steer` to the Gateway and returns its JSON result.
+
+### `POST /api/voice-call/transcript`
+
+**Request body:** `{ "sessionKey": "agent:main:main", "voiceSessionId": "vs_abc123", "entryId": "...", "role": "user" | "assistant", "text": "...", "timestamp?": 1764360000000 }` (`text` 1 to 20,000 chars; `timestamp` defaults to `Date.now()`).
+
+Forwards `talk.client.transcript` to the Gateway and returns its JSON result.
+
+### `POST /api/voice-call/close`
+
+**Request body:** `{ "sessionKey": "agent:main:main", "voiceSessionId": "vs_abc123", "callToken?": "<token>" }`
+
+Clears any unused pending offer for `callToken`, forwards `talk.client.close` to the Gateway, and returns its JSON result.
+
+**Voice call errors:**
+
+| Status | `code` | Condition |
+|--------|--------|-----------|
+| `400` | `invalid_request` | Missing or invalid JSON body or schema violation |
+| `410` | `offer_expired` | `callToken` is missing, already consumed, or past its 60 s TTL |
+| `502` | `provider_not_ready`, `gateway_limit`, `connection_failed`, `gateway_error` | Provider not configured, Gateway session capacity reached, SDP/provider failure, or other Gateway RPC error |
+| `504` | `gateway_unavailable` | Gateway unreachable or RPC timeout |
+
+---
+
 ## Agent calls
 
 An agent rings the operator through the `call_operator` OpenClaw tool ([plugin](../integrations/openclaw-call-operator/README.md)). A request rings for `NERVE_CALLS_RING_SECONDS` (45 s), then becomes `missed`. Policy and environment variables: [Configuration, Agent calls](CONFIGURATION.md#agent-calls).
@@ -4013,7 +4117,7 @@ Applied to all requests in order:
 4. **Security headers**: CSP, HSTS (production only), X-Frame-Options and others (see [SECURITY.md](./SECURITY.md))
 5. **Body limit**: about 13 MB (12 MiB plus 1 MiB) maximum body on `/api/*` routes, enforced before authentication
 6. **Authentication**: with `NERVE_AUTH=true`, requires a valid session cookie on `/api/*` except the public routes (`/api/auth/login`, `/api/auth/logout`, `/api/auth/status`, `/api/version`) and `/health`
-7. **Compression**: gzip/deflate on all routes except `/api/events` (SSE) and `/api/files/raw`
+7. **Compression**: gzip/deflate on all routes except `/api/events` (SSE), `/api/files/raw` and `/api/chat-attachment`
 8. **Cache headers**: `no-cache` for API routes and `/health`, immutable for hashed assets
 
 ---

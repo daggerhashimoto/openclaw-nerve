@@ -7,8 +7,8 @@ vi.mock('node:child_process', () => ({ execSync: mocks.execSync }));
 const { detectServiceManager } = await import('./service-manager.js');
 
 const INSTALL_DIR = '/Users/me/nerve';
-const LIST_SYSTEM = 'systemctl list-units --type=service --all --no-legend';
-const LIST_USER = 'systemctl --user list-units --type=service --all --no-legend';
+const LIST_SYSTEM = 'systemctl list-units --type=service --all --no-legend --plain';
+const LIST_USER = 'systemctl --user list-units --type=service --all --no-legend --plain';
 const SUDO_CHECK = 'sudo -n -l systemctl restart nerve.service';
 
 /** Answers the systemctl commands the detection runs, with nerve.service in one scope. */
@@ -97,6 +97,66 @@ describe('systemd service manager', () => {
 
     expect(commandsRun().at(-1)).toBe('systemctl --user restart nerve.service');
     expect(commandsRun().some((cmd) => cmd.startsWith('sudo'))).toBe(false);
+  });
+
+  it('ignores unrelated units whose description mentions nerve', () => {
+    vi.spyOn(process, 'getuid').mockReturnValue(0);
+    mocks.execSync.mockImplementation((cmd: string) => {
+      if (cmd === 'systemctl --version') return Buffer.from('systemd 255\n');
+      if (cmd === LIST_SYSTEM) {
+        return Buffer.from(
+          'backup.service loaded active running Nightly backup for Nerve\n' +
+          'nerve.service loaded failed failed Nerve - OpenClaw Web UI\n',
+        );
+      }
+      return Buffer.from('');
+    });
+
+    const manager = detectServiceManager(INSTALL_DIR);
+
+    expect(manager?.logsCommand(50)).toBe('journalctl -u nerve.service -n 50 --no-pager');
+  });
+
+  it('prefers exact nerve.service over other matching unit names when WorkingDirectory does not match', () => {
+    vi.spyOn(process, 'getuid').mockReturnValue(0);
+    mocks.execSync.mockImplementation((cmd: string) => {
+      if (cmd === 'systemctl --version') return Buffer.from('systemd 255\n');
+      if (cmd === LIST_SYSTEM) {
+        return Buffer.from(
+          'nerve-helper.service loaded active running Helper\n' +
+          'nerve.service loaded active running Nerve\n',
+        );
+      }
+      return Buffer.from('');
+    });
+
+    const manager = detectServiceManager(INSTALL_DIR);
+
+    expect(manager?.logsCommand(50)).toBe('journalctl -u nerve.service -n 50 --no-pager');
+  });
+
+  it('tie-breaks multiple nerve units by matching WorkingDirectory to cwd', () => {
+    vi.spyOn(process, 'getuid').mockReturnValue(0);
+    mocks.execSync.mockImplementation((cmd: string) => {
+      if (cmd === 'systemctl --version') return Buffer.from('systemd 255\n');
+      if (cmd === LIST_SYSTEM) {
+        return Buffer.from(
+          'nerve.service loaded active running Nerve prod\n' +
+          'nerve-staging.service loaded active running Nerve staging\n',
+        );
+      }
+      if (cmd === 'systemctl show -p WorkingDirectory --value nerve.service') {
+        return Buffer.from('/srv/nerve-prod\n');
+      }
+      if (cmd === 'systemctl show -p WorkingDirectory --value nerve-staging.service') {
+        return Buffer.from('/srv/nerve-staging\n');
+      }
+      return Buffer.from('');
+    });
+
+    const manager = detectServiceManager('/srv/nerve-staging');
+
+    expect(manager?.logsCommand(50)).toBe('journalctl -u nerve-staging.service -n 50 --no-pager');
   });
 });
 

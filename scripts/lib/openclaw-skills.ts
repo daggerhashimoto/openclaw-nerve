@@ -183,7 +183,9 @@ export function installBundledSkills(options: InstallSkillsOptions): InstallSkil
     // Only now that the shared copy is in place: a workspace copy of the same name
     // would win over it for the agent that owns that workspace.
     const legacy = join(legacyDir, name);
-    if (existsSync(legacy) || isSymlink(legacy)) {
+    if (isSymlink(legacy)) {
+      log?.warn(`Left ${legacy} alone: it is a symbolic link`);
+    } else if (existsSync(legacy)) {
       try {
         rmSync(legacy, { recursive: true, force: true });
         result.migrated.push(legacy);

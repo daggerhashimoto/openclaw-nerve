@@ -4,7 +4,7 @@
  */
 
 import { join } from 'node:path';
-import { rmSync, existsSync } from 'node:fs';
+import { rmSync, existsSync, renameSync } from 'node:fs';
 import { loadSnapshot } from './snapshot.js';
 import { gitCheckoutLocal, buildProject } from './installer.js';
 import type { Snapshot, ServiceManager, Reporter } from './types.js';
@@ -37,29 +37,60 @@ export async function rollback(
     gitCheckoutLocal(cwd, snapshot.ref);
     reporter.ok(`Checked out ${snapshot.ref.slice(0, 8)}`);
 
-    // 2. Clean node_modules to avoid stale dependencies from the failed version
+    // 2. Move node_modules aside so stale dependencies do not break the rebuild,
+    // while keeping it restorable if npm install / build fails.
     const nodeModulesPath = join(cwd, 'node_modules');
+    const nodeModulesBackup = join(cwd, `node_modules.rollback-backup-${process.pid}-${Date.now()}`);
+    let movedNodeModules = false;
     if (existsSync(nodeModulesPath)) {
-      reporter.verbose('Cleaning node_modules...');
+      reporter.verbose('Moving node_modules aside for clean rebuild...');
       try {
-        rmSync(nodeModulesPath, { recursive: true, force: true });
+        renameSync(nodeModulesPath, nodeModulesBackup);
+        movedNodeModules = true;
       } catch {
-        // Fall back to npm ci behavior — npm install will reconcile
-        reporter.verbose('Could not remove node_modules, proceeding anyway');
+        // Leave node_modules in place so npm install reconciles directly.
+        reporter.verbose('Could not move node_modules aside, proceeding in place');
       }
     }
 
     // 3. Rebuild
     reporter.verbose('Rebuilding...');
-    buildProject(cwd);
+    try {
+      buildProject(cwd);
+    } catch (buildErr) {
+      if (movedNodeModules && existsSync(nodeModulesBackup)) {
+        try {
+          if (existsSync(nodeModulesPath)) {
+            rmSync(nodeModulesPath, { recursive: true, force: true });
+          }
+          renameSync(nodeModulesBackup, nodeModulesPath);
+          reporter.verbose('Restored previous node_modules after rebuild failure');
+        } catch {
+          reporter.verbose(`Could not restore node_modules backup from ${nodeModulesBackup}`);
+        }
+      }
+      throw buildErr;
+    }
+    if (movedNodeModules && existsSync(nodeModulesBackup)) {
+      try {
+        rmSync(nodeModulesBackup, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup of old node_modules backup
+      }
+    }
     reporter.ok('Rebuild complete');
 
-    // 4. Restart service (if available) and verify it's alive
+    // 4. Restart service (if available) and verify it is alive
     if (serviceManager) {
       reporter.verbose(`Restarting via ${serviceManager.name}`);
       await serviceManager.restart();
       await new Promise(r => setTimeout(r, 2000));
-      const active = await serviceManager.isActive();
+      let active = await serviceManager.isActive();
+      if (!active) {
+        // Retry once after another short delay (systemd may show "activating")
+        await new Promise(r => setTimeout(r, 2000));
+        active = await serviceManager.isActive();
+      }
       if (!active) {
         const logs = await serviceManager.getLogs(20);
         return { success: false, snapshot, error: `Service failed to start after rollback:\n${logs}` };

@@ -41,7 +41,7 @@ The updater:
 4. Asks for confirmation (skipped with `--yes`).
 5. Snapshots the current state for rollback.
 6. Runs `git fetch --tags origin`, then `git checkout --force <tag>`, which leaves the checkout on a detached HEAD at the tag.
-7. Runs `npm install`, `npm run build` and `npm run build:server`.
+7. Runs `npm install` and `npm run build` (which includes `build:server`; on older tags whose `build` script does not call `build:server`, it also runs `npm run build:server`).
 8. Restarts the systemd or launchd service.
 9. Polls `/health` and `/api/version` until the new version is serving.
 10. Refreshes the bundled agent skills (`nerve-kanban`, `nerve-rich-output`, `nerve-questions`) in OpenClaw's shared skills directory with `npm run skills:install` from the new checkout. This runs only after a healthy update, so a rollback never leaves the new release's skills behind, and a failure only prints a warning and the command to run by hand. With `--no-restart` it runs right after the build. The updater that runs is the one you already have, so the update that first brings this step runs the old updater without it: after that one update, run `npm run skills:install` once.
@@ -62,7 +62,7 @@ If the resolved version equals the version in `package.json`, the updater exits 
 | `--no-restart` | Skip the service restart and the health checks. |
 | `--help`, `-h` | Show help. |
 
-`--rollback` ignores `--dry-run`, `--no-restart` and `--yes`. It does not ask for confirmation and restarts the service if it finds one.
+`--rollback` honors `--no-restart` and runs the same sudo preflight check before modifying the checkout (exiting with code 10 if restarting the service would need a password). It ignores `--dry-run` and `--yes`, does not ask for confirmation, and restarts the service unless `--no-restart` is given.
 
 ```bash
 # Preview what an update would do
@@ -109,12 +109,12 @@ If `.env` exists, a copy also goes to `~/.nerve/updater/snapshots/<timestamp>/.e
 
 ### Rollback
 
-Rollback restores the snapshot commit, cleans `node_modules`, rebuilds, and restarts the service. It runs automatically when the git update, a build step, the service restart command, the service-active check after the restart, or the health check fails, or manually with `--rollback`.
+Rollback restores the snapshot commit, moves `node_modules` aside for a clean rebuild (restoring it if the rebuild fails), rebuilds, and restarts the service unless `--no-restart` is set. It runs automatically when the git update, a build step, the service restart command, the service-active check after the restart, or the health check fails, or manually with `--rollback`.
 
 1. `git checkout --force <snapshot-commit>` (local, no fetch).
-2. Remove `node_modules`.
-3. `npm install && npm run build && npm run build:server`.
-4. Restart the service and check that it is active. Rollback does not re-run the `/health` and `/api/version` checks.
+2. Move `node_modules` aside into a temporary backup directory (restored if step 3 fails; deleted once step 3 succeeds).
+3. `npm install && npm run build` (plus `npm run build:server` on older tags whose `build` script does not run it).
+4. Restart the service (unless `--no-restart` was passed to `--rollback`) and check that it is active (retrying once after 2 seconds). Rollback does not re-run the `/health` and `/api/version` checks.
 
 ### Health checks
 
@@ -137,7 +137,7 @@ The updater picks the first service manager that finds a match, checking systemd
 
 | Manager | Detection | Restart | Active check |
 |---------|-----------|---------|--------------|
-| systemd | The first line of `systemctl list-units --type=service --all` that mentions "nerve" (case-insensitive), whose first column is the unit. System units are searched before `--user` units. | `systemctl [--user] restart <unit>`, or `sudo -n systemctl restart <unit>` for a system unit when the updater is not root | `systemctl [--user] is-active <unit>` returns `active` |
+| systemd | Searches `systemctl list-units --type=service --all --no-legend --plain` matching the unit-name column for "nerve" (case-insensitive), tie-breaking by `WorkingDirectory` matching the install directory and preferring exact `nerve.service`. System units are searched before `--user` units. | `systemctl [--user] restart <unit>`, or `sudo -n systemctl restart <unit>` for a system unit when the updater is not root | `systemctl [--user] is-active <unit>` returns `active` |
 | launchd | macOS only. The first `launchctl list` entry containing "nerve" (for example `com.nerve.server`) | `launchctl kickstart -k gui/<uid>/<label>`, falling back to `launchctl stop` and `start` | The entry has a numeric PID |
 
 After the restart the updater waits 2 seconds and checks again once before it gives up. Restart commands run as the user who started the updater. A user other than root restarts a system unit with `sudo -n`, which the updater checks before the snapshot with `sudo -n -l systemctl restart <unit>`.
@@ -263,14 +263,14 @@ curl http://127.0.0.1:3080/api/version
 ```
 For a systemd user unit, use `systemctl --user restart nerve.service` instead of `sudo systemctl restart nerve.service`. On macOS, use `launchctl kickstart -k gui/$(id -u)/com.nerve.server`. If the update fails, do not restart: fix the failure first, or restore as in [Build failure after checkout](#build-failure-after-checkout-exit-40).
 
-`--rollback` uses the same restart without that check, so it can exit 70 for the same reason after restoring and rebuilding the previous version. Restart the service yourself after it.
+`--rollback` runs the same sudo preflight check and supports `--no-restart`, so when sudo would ask for a password you can run `npm run update -- --rollback --no-restart && sudo systemctl restart nerve.service`.
 
 ### Build failure after checkout (exit 40)
 
 `npm install` or a build step failed on the new version. The updater attempts an automatic rollback. If the rollback also fails (exit 70), restore manually:
 ```bash
 cat ~/.nerve/updater/last-good.json           # Get the snapshot commit ("ref")
-git checkout --force <ref> && npm install && npm run build && npm run build:server \
+git checkout --force <ref> && npm install && npm run build \
   && sudo systemctl restart nerve.service     # user unit: systemctl --user restart nerve.service; macOS: launchctl kickstart -k gui/$(id -u)/com.nerve.server
 ```
 The `&&` stops at the first failing step, so the service is restarted only after the checkout, install and builds all succeed.

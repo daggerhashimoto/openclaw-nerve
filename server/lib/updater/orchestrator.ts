@@ -132,7 +132,7 @@ export async function orchestrate(options: UpdateOptions, reporter: Reporter): P
     // ── 7. Build ───────────────────────────────────────────────────
     stageNum++;
     reporter.stage('Building', stageNum, totalStages);
-    reporter.verbose('npm install && npm run build && npm run build:server');
+    reporter.verbose('npm install && npm run build');
     buildProject(options.cwd);
     reporter.ok('Build complete');
 
@@ -263,7 +263,6 @@ async function handleFailure(
     reporter.hint('Troubleshooting:');
     reporter.cmd('npm install');
     reporter.cmd('npm run build');
-    reporter.cmd('npm run build:server');
   } else if (stage === 'restart' || stage === 'health') {
     if (serviceManager) {
       reporter.hint('Check service logs:');
@@ -289,7 +288,14 @@ async function handleManualRollback(
     reporter.ok('Lock acquired');
 
     reporter.stage('Rolling back', 2, 2);
-    const serviceManager = detectServiceManager(options.cwd);
+    const serviceManager = options.noRestart ? null : detectServiceManager(options.cwd);
+    const manualRestart = serviceManager?.manualRestartCommand() ?? null;
+    if (manualRestart) {
+      const message =
+        `Restarting the Nerve service needs a password, which the updater cannot enter\n` +
+        `  Fix: npm run update -- --rollback --no-restart && ${manualRestart}`;
+      throw new UpdateError(message, 'preflight', EXIT_CODES.PREFLIGHT);
+    }
     const result = await rollback(options.cwd, serviceManager, reporter);
 
     if (result.success) {

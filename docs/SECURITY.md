@@ -73,6 +73,8 @@ Every endpoint is open to anyone who can reach the port. Protection comes from t
 
 Every `/api/*` route needs a valid session cookie except `/api/auth/login`, `/api/auth/logout`, `/api/auth/status` and `/api/version`. `/health`, static files and the login page load without one. WebSocket upgrades to `/ws` need the cookie too and are refused with `401` without it.
 
+Agent/plugin callers of `/api/calls` may present `Authorization: Bearer <NERVE_CALLS_TOKEN>` instead of a session cookie. The token is checked in constant time and grants access only to the agent side of `/api/calls` (placing, reading, long-polling and cancelling calls); operator actions (answering, declining, dismissing, marking seen) and every other `/api/*` route still require the operator session cookie.
+
 **How it works:**
 
 1. The user submits a password to `POST /api/auth/login` (5 requests per minute per client).
@@ -156,6 +158,7 @@ img-src 'self' data: blob:;
 media-src 'self' blob:;
 frame-src 'self' https://s3.tradingview.com https://www.tradingview.com
           https://www.tradingview-widget.com https://s.tradingview.com https://www.google.com;
+worker-src 'self';
 frame-ancestors 'self';
 base-uri 'self';
 form-action 'self'
@@ -166,6 +169,7 @@ What the external sources are for:
 - **TradingView** (`script-src`, `frame-src`): the inline `tv` chart type loads TradingView's widget script, which injects frames from several TradingView hosts.
 - **Google Fonts** (`style-src`, `font-src`, `connect-src`): the UI fonts load from Google Fonts. `connect-src` is for the service worker, which fetches the font CSS and files itself to cache them; a worker's own requests are checked against `connect-src`.
 - **`https://www.google.com`** (`frame-src`): inline Google Maps embeds (see [Embedded content](#embedded-content)).
+- **`'self'` in `worker-src`**: restricts the PWA service worker and any web workers to the same origin (`/sw.js` also sets `Service-Worker-Allowed: /`).
 - **`'self'` in `frame-src`**: the file browser's PDF viewer frames `/api/files/raw`.
 - **`'self'` in `media-src`**: the file browser's video and audio players stream `/api/files/raw`. `blob:` is for TTS playback.
 
@@ -185,15 +189,17 @@ An in-memory sliding-window limiter, attached per route.
 |--------|-------|--------|------------|
 | Auth | 5 requests | 60 seconds | `POST /api/auth/login` |
 | Restart | 3 requests | 60 seconds | `POST /api/gateway/restart` |
+| Push / Native test | 5 requests | 60 seconds | `POST /api/push/test`, `POST /api/native/devices/:id/test` |
 | TTS | 10 requests | 60 seconds | `POST /api/tts` |
 | Transcribe | 30 requests | 60 seconds | `POST /api/transcribe` |
 | General | 60 requests | 60 seconds | Most other API routes |
+| Polling | 150 requests | 60 seconds | `GET /api/system/resources`, `GET /api/kanban/tasks`, `GET /api/kanban/proposals` |
 
 Routes without a limiter: `/health`, `GET /api/files`, the file browser routes (`/api/files/tree`, `read`, `write`, `rename`, `move`, `trash`, `restore`, `raw`, `resolve`), the `/api/events` stream, `/api/auth/logout`, `/api/auth/status`, `/api/transcribe/config`, `/api/voice-phrases/*`, `/api/codex-limits` and `/api/claude-code-limits`.
 
 ### Implementation details
 
-- **Per client and path.** Each `clientIP:path` pair has its own window.
+- **Per client, method and path.** Each `clientIP:method:path` tuple has its own window, so polling a path cannot exhaust the write budget on the same path.
 - **Client identification.** The TCP socket address from `getConnInfo()`, not request headers.
 - **Trusted proxies.** `X-Forwarded-For` and `X-Real-IP` are used only when the socket address is in `TRUSTED_PROXIES` (default: loopback addresses). By default (`TRUSTED_PROXY_HEADER=x-forwarded-for`), `X-Forwarded-For` is read from the right, the first address not in `TRUSTED_PROXIES` is the client, and `X-Real-IP` is used when the header is missing or lists only trusted proxies. With `TRUSTED_PROXY_HEADER=x-real-ip`, only `X-Real-IP` is read and `X-Forwarded-For` is ignored.
 - **Store cap.** At most 10,000 entries; when full, the oldest is evicted. This bounds memory when a trusted proxy forwards many distinct addresses.
@@ -451,6 +457,7 @@ certs/key.pem     # Private key
 | `GATEWAY_TOKEN` | `.env` | Server side only: proxy injection for trusted clients, the server's own gateway RPC and HTTP tool calls, and `/api/chat-media` fetches. `/api/connect-defaults` returns `token: null`. The setup wizard shows it in its prompts so you can check it. |
 | `OPENAI_API_KEY`, `REPLICATE_API_TOKEN`, `MIMO_API_KEY` | `.env` | Server side only. `GET /api/keys` reports only whether each is set. `PUT /api/keys` (Settings, Audio) writes them to `.env`. |
 | `NERVE_PASSWORD_HASH`, `NERVE_SESSION_SECRET` | `.env` | Server side only |
+| `NERVE_CALLS_TOKEN` | `.env` | Server side only (compared in constant time on `/api/calls` bearer auth) |
 | Device identity private key | `${NERVE_DATA_DIR:-~/.nerve}/device-identity.json` (mode `600`) | Server side only |
 | VAPID private key (web push) | `${NERVE_DATA_DIR:-~/.nerve}/push/vapid.json` (mode `600`) or `NERVE_VAPID_PRIVATE_KEY` | Server side only. Only the public key is served. |
 | Gateway URL and optional manual token | Browser `localStorage` (`oc-config`) | Used for reconnects. With server-side injection the token is empty; a manually entered token stays until cleared. |

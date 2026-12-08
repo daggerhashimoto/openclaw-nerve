@@ -106,6 +106,21 @@ describe('Dialog Escape', () => {
     fireEvent.keyDown(picker, { key: 'Escape' });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it('gives the close button a 44px mobile touch target', () => {
+    render(
+      <Dialog open onOpenChange={vi.fn()}>
+        <DialogContent>
+          <DialogTitle>Info</DialogTitle>
+          <DialogDescription>Details</DialogDescription>
+        </DialogContent>
+      </Dialog>,
+    );
+
+    const closeBtn = screen.getByRole('button', { name: 'Close' });
+    expect(closeBtn.className).toContain('min-h-[44px]');
+    expect(closeBtn.className).toContain('min-w-[44px]');
+  });
 });
 
 describe('Dialog back handling', () => {

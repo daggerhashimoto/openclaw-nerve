@@ -28,6 +28,7 @@ Start here for setup, operations and contributor guidance.
 - [Security](./SECURITY.md): threat model and hardening
 - [Troubleshooting](./TROUBLESHOOTING.md): common failures and fixes
 - [PWA](./PWA.md): install, service worker, offline policy and Android standalone behavior
+- [Android app](./ANDROID-APP.md): native Android wrapper for agent call ringing and FCM setup
 - [Android PWA checklist](./ANDROID-PWA-CHECKLIST.md): physical-device acceptance pass
 
 ## Contributors

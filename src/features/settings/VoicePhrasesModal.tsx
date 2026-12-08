@@ -116,6 +116,8 @@ export function VoicePhrasesModal({
   const [cancelPhrases, setCancelPhrases] = useState<PhraseItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   // Save waits for the stored phrases: after a failed read the fields are blank, and saving them
   // would clear the phrases nobody saw.
   const [loaded, setLoaded] = useState(false);
@@ -124,6 +126,7 @@ export function VoicePhrasesModal({
   useEffect(() => {
     if (!open || !languageCode) return;
     setSaveError(null);
+    setLoadError(null);
     setLoaded(false);
 
     const controller = new AbortController();
@@ -136,6 +139,7 @@ export function VoicePhrasesModal({
         setWakePhrase(data.wakePhrases?.find((phrase) => phrase.trim().length > 0) || '');
         setStopPhrases(toPhraseItems(data.stopPhrases.length > 0 ? data.stopPhrases : ['']));
         setCancelPhrases(toPhraseItems(data.cancelPhrases.length > 0 ? data.cancelPhrases : ['']));
+        setLoadError(null);
         setLoaded(true);
       })
       .catch((err) => {
@@ -143,10 +147,11 @@ export function VoicePhrasesModal({
         setWakePhrase('');
         setStopPhrases(toPhraseItems(['']));
         setCancelPhrases(toPhraseItems(['']));
+        setLoadError(err instanceof Error && err.message ? err.message : 'Failed to load voice phrases.');
       });
 
     return () => controller.abort();
-  }, [open, languageCode]);
+  }, [open, languageCode, retryNonce]);
 
   const updatePhrase = useCallback(
     (type: 'stop' | 'cancel', index: number, value: string) => {
@@ -215,6 +220,21 @@ export function VoicePhrasesModal({
         </DialogHeader>
 
         <div className="max-h-[58vh] space-y-4 overflow-y-auto pr-1">
+            {loadError && (
+              <div role="alert" className="cockpit-note flex items-center justify-between gap-3" data-tone="danger">
+                <span className="text-[0.8rem] text-destructive">
+                  {loadError}. Retry before saving so existing phrases are not overwritten.
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
             {/* Wake Phrase */}
             <section className="space-y-2">
               <label className="cockpit-field-label block">

@@ -425,7 +425,7 @@ export function InlineSelect({
             role="option"
             aria-selected={active}
             className={cn(
-              'w-full text-left px-2 py-1 text-[0.733rem] font-mono cursor-pointer sm:text-[0.667rem]',
+              'w-full min-h-[44px] flex items-center text-left px-2 py-1 text-[0.733rem] font-mono cursor-pointer sm:min-h-0 sm:text-[0.667rem]',
               highlighted ? 'bg-secondary/80 text-foreground' : active ? 'bg-secondary text-foreground' : 'text-foreground/80',
               'hover:bg-secondary/80 hover:text-foreground'
             )}

@@ -294,4 +294,4 @@ When the operator sends a voice message, Nerve appends its own instruction askin
 - Remote image URLs, and an image without an image extension.
 - Ordinary Google Maps links as maps.
 - A `math` fence as typeset math.
-- Chart markers, galleries and map embeds in Kanban task results and in the file viewer: only math, `flow` and `<details>` render there.
+- Chart markers, galleries and map embeds in Kanban task results and in the file viewer: only math, `bars`, `flow` and `<details>` render there.

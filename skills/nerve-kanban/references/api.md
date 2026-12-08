@@ -38,7 +38,7 @@ type TaskActor = 'operator' | `agent:${string}`;
 
 ### ThinkingLevel
 ```typescript
-type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
+type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'adaptive' | 'max' | 'ultra';
 ```
 
 ### ProposalStatus

@@ -1,5 +1,5 @@
 function normalizeLoopbackHost(hostname: string): string {
-  const value = hostname.trim().toLowerCase();
+  const value = hostname.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
   if (value === 'localhost' || value === '127.0.0.1' || value === '::1') {
     return 'loopback';
   }

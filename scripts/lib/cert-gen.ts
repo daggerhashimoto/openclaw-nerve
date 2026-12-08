@@ -2,7 +2,7 @@
  * Self-signed TLS certificate generator for HTTPS support.
  */
 
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, existsSync, chmodSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -26,9 +26,23 @@ export function generateSelfSignedCert(projectRoot: string): CertResult {
 
   try {
     mkdirSync(certsDir, { recursive: true });
-    execSync(
-      `openssl req -x509 -newkey rsa:2048 -keyout "${keyPath}" -out "${certPath}" ` +
-        `-days 365 -nodes -subj '/CN=localhost'`,
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-keyout',
+        keyPath,
+        '-out',
+        certPath,
+        '-days',
+        '365',
+        '-nodes',
+        '-subj',
+        '/CN=localhost',
+      ],
       { stdio: 'pipe', timeout: 15_000 },
     );
     try { chmodSync(keyPath, 0o600); } catch { /* non-fatal */ }

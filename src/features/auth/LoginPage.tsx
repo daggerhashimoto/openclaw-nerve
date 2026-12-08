@@ -22,10 +22,18 @@ export function LoginPage({ onLogin, error }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const wasSubmittingRef = useRef(false);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    if (wasSubmittingRef.current && !submitting) {
+      inputRef.current?.focus();
+    }
+    wasSubmittingRef.current = submitting;
+  }, [submitting]);
 
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();

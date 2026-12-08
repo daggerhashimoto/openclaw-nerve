@@ -4,8 +4,10 @@ import os from 'os';
 import path from 'path';
 
 const ignored = [
-  'node_modules/**',
+  '**/node_modules/**',
   'server-dist/**',  // Exclude compiled server output (contains duplicate .test.js files)
+  'bin-dist/**',
+  'integrations/*/dist/**',
   '.worktrees/**',
   '.claude/worktrees/**',
 ];
@@ -69,6 +71,7 @@ export default defineConfig({
       exclude: [
         'node_modules/',
         'server-dist/',
+        'bin-dist/',
         '.worktrees/',
         'src/test/',
         '**/*.d.ts',

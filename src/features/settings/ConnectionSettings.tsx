@@ -60,13 +60,15 @@ export function ConnectionSettings({
           </div>
         </div>
         <button
+          type="button"
           onClick={onReconnect}
           disabled={busy}
           className="cockpit-toolbar-button w-full justify-center sm:ml-auto sm:w-auto"
           title="Reconnect to gateway"
+          aria-label="Reconnect"
         >
-          <RefreshCw size={14} className={connectionState === 'reconnecting' ? 'animate-spin' : ''} />
-          <span className="hidden sm:inline">Reconnect</span>
+          <RefreshCw size={14} aria-hidden="true" className={connectionState === 'reconnecting' ? 'animate-spin' : ''} />
+          <span>Reconnect</span>
         </button>
       </div>
 

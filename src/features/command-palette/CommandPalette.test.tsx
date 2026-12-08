@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CommandPalette } from './CommandPalette';
 import type { Command } from './types';
 
@@ -256,5 +257,113 @@ describe('CommandPalette session entries', () => {
     renderPalette(commands);
     fireEvent.change(input(), { target: { value: 'zzzzzzz-no-match' } });
     expect(screen.getByText(/no matching command/i)).toBeInTheDocument();
+  });
+
+  it('exposes modal dialog semantics, Tasks category label, horizontal mobile search row, Tab trap, and focus restoration', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const commands: Command[] = [
+      { id: 'create-kanban-task', label: 'Create task', action: vi.fn(), category: 'kanban' },
+    ];
+    const { rerender } = render(<CommandPalette open commands={commands} onClose={vi.fn()} />);
+    act(() => { vi.advanceTimersByTime(100); });
+
+    const dialog = screen.getByRole('dialog', { name: 'Command palette' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByText('Tasks')).toBeInTheDocument();
+
+    const searchInput = input();
+    expect(searchInput.parentElement?.className).toContain('flex');
+    expect(searchInput.parentElement?.className).not.toContain('cockpit-row');
+
+    const taskBtn = screen.getByRole('button', { name: 'Create task' });
+    taskBtn.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(searchInput).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(taskBtn).toHaveFocus();
+
+    rerender(<CommandPalette open={false} commands={commands} onClose={vi.fn()} />);
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
+});
+
+describe('CommandPalette keyboard activation', () => {
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+  });
+
+  it('runs the focused command on Enter after Shift+Tab wraps to it, not the selected first command', async () => {
+    // Real timers: user-event waits on timers between steps.
+    const user = userEvent.setup();
+    const first = vi.fn();
+    const last = vi.fn();
+    render(
+      <CommandPalette
+        open
+        commands={[staticCommand('first', 'First command', first), staticCommand('last', 'Last command', last)]}
+        onClose={vi.fn()}
+      />,
+    );
+    const search = screen.getByPlaceholderText(/search actions/i);
+    await waitFor(() => expect(search).toHaveFocus());
+
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Last command' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'First command' })).toHaveAttribute('data-selected', 'true');
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(last).toHaveBeenCalledTimes(1));
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it('keeps incoming call sheet controls reachable in the Tab cycle while the palette is open', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <CommandPalette
+          open
+          commands={[staticCommand('first', 'First command', vi.fn())]}
+          onClose={vi.fn()}
+        />
+        <div data-testid="incoming-call-sheet">
+          <div role="alertdialog" aria-modal="false">
+            <button type="button">Decline</button>
+            <button type="button">Answer</button>
+          </div>
+        </div>
+      </>,
+    );
+
+    const search = screen.getByPlaceholderText(/search actions/i);
+    const firstCmd = screen.getByRole('button', { name: 'First command' });
+    const decline = screen.getByRole('button', { name: 'Decline' });
+    const answer = screen.getByRole('button', { name: 'Answer' });
+    await waitFor(() => expect(search).toHaveFocus());
+
+    // Tab moves from search -> command -> call sheet controls -> back to search
+    await user.tab();
+    expect(firstCmd).toHaveFocus();
+    await user.tab();
+    expect(decline).toHaveFocus();
+    await user.tab();
+    expect(answer).toHaveFocus();
+    await user.tab();
+    expect(search).toHaveFocus();
+
+    // Shift+Tab from search reaches the last incoming call control directly
+    await user.tab({ shift: true });
+    expect(answer).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(decline).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(firstCmd).toHaveFocus();
   });
 });

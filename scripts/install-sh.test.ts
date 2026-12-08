@@ -61,6 +61,8 @@ interface Scenario {
   /** A launchd agent plist from an earlier install. */
   existingPlist?: boolean;
   sudo?: 'nopasswd' | 'denied';
+  /** The Linux package manager on PATH: apt-get (Debian family), or dnf or yum alone (Fedora family). */
+  packageManager?: 'apt-get' | 'dnf' | 'yum';
   apt?: 'ok' | 'fail';
   ffmpeg?: boolean;
   speechModel?: 'cached' | 'download-fails';
@@ -85,6 +87,11 @@ interface Scenario {
   nodeDir?: string;
   /** false: OpenClaw has no gateway token, so the installer cannot write .env. */
   gatewayToken?: boolean;
+  /**
+   * Primary group `id -gn` reports for the user, so systemd Group= does not depend on the
+   * host (on macOS it is usually `staff`). Defaults to the user name.
+   */
+  primaryGroup?: string;
   /**
    * Runs the interactive setup wizard, which the stub `npm run setup` ends with this exit code:
    * 0 writes an .env, 130 is Ctrl+C at a prompt, anything else is a failure with a reason on stderr.
@@ -175,11 +182,16 @@ case "$1" in
 esac`,
   'apt-get': `echo "apt-get $*" >> "$STUB_CALLS"
 if [ "$STUB_APT" = fail ]; then echo "E: Unable to locate package" >&2; exit 100; fi`,
+  dnf: 'echo "dnf $*" >> "$STUB_CALLS"',
+  yum: 'echo "yum $*" >> "$STUB_CALLS"',
   ffmpeg: 'exit 0',
+  // The primary group comes from the scenario; every other id call reaches the real tool.
+  id: `if [ "$1" = -gn ] && [ -n "$STUB_PRIMARY_GROUP" ]; then printf '%s\\n' "$STUB_PRIMARY_GROUP"; exit 0; fi
+exec "$STUB_REAL_ID" "$@"`,
 };
 
 /** Stubs a scenario can leave off PATH; each lives in its own directory. */
-const OPTIONAL_STUBS = ['systemctl', 'launchctl', 'apt-get', 'ffmpeg'] as const;
+const OPTIONAL_STUBS = ['systemctl', 'launchctl', 'apt-get', 'dnf', 'yum', 'ffmpeg'] as const;
 type OptionalStub = (typeof OPTIONAL_STUBS)[number];
 
 interface Toolbox {
@@ -282,6 +294,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     existingUnit: false,
     existingPlist: false,
     sudo: 'nopasswd',
+    packageManager: 'apt-get',
     apt: 'ok',
     ffmpeg: true,
     speechModel: 'cached',
@@ -298,6 +311,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     pathChars: '',
     nodeDir: undefined,
     gatewayToken: true,
+    primaryGroup: USERNAME,
     setupExit: undefined,
     ...scenario,
   } satisfies Scenario;
@@ -338,7 +352,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
   if (s.platform === 'Darwin') {
     present.add('launchctl');
   } else {
-    present.add('apt-get');
+    present.add(s.packageManager);
     if (s.systemd !== 'absent') present.add('systemctl');
   }
   if (s.ffmpeg) present.add('ffmpeg');
@@ -359,6 +373,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     PATH: pathDirs.join(':'),
     STUB_CALLS: callsFile,
     STUB_REAL_SLEEP: findTool('sleep'),
+    STUB_REAL_ID: findTool('id'),
     STUB_PLATFORM: s.platform,
     STUB_SUDO: s.sudo,
     STUB_APT: s.apt,
@@ -370,6 +385,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     STUB_LAUNCHD: s.launchd,
     STUB_NERVE_HEALTH: s.nerveHealth,
     STUB_HEALTH_DELAY: String(s.healthDelaySeconds),
+    STUB_PRIMARY_GROUP: s.primaryGroup,
     STUB_SETUP_EXIT: s.setupExit === undefined ? '' : String(s.setupExit),
   };
 
@@ -1023,6 +1039,37 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toContain('Nerve is installed but not running yet.');
       expect(run.output).not.toContain(SUCCESS_BANNER);
     }, TEST_TIMEOUT_MS);
+
+    it('creates the plist without starting launchd when .env is missing', async ({ expect }) => {
+      const run = await install({ platform: 'Darwin', gatewayToken: false });
+      const plist = path.join(run.home, 'Library', 'LaunchAgents', 'com.nerve.server.plist');
+
+      expect(run.code).toBe(2);
+      expect(existsSync(plist)).toBe(true);
+      expect(run.calls.some((call) => call.startsWith('launchctl bootstrap') || call.startsWith('launchctl load'))).toBe(false);
+      expect(healthChecks(run)).toEqual([]);
+      expect(run.output).toContain('launchd service installed (not started yet: .env is missing)');
+      expect(printedSteps(run)).toEqual([
+        `cd ${run.installDir} && npm run setup`,
+        `launchctl bootstrap gui/${UID} ${plist}`,
+      ]);
+      expect(run.output).not.toContain(SUCCESS_BANNER);
+    }, TEST_TIMEOUT_MS);
+
+    it('safely quotes node_dir with special characters in start.sh', async ({ expect }) => {
+      const run = await install({ platform: 'Darwin', nodeDir: 'node "$HOME" dir' });
+      const startScript = path.join(run.installDir, 'start.sh');
+
+      expect(run.code).toBe(0);
+      expect(existsSync(startScript)).toBe(true);
+      const syntaxCheck = spawnSync('bash', ['-n', startScript], { encoding: 'utf8' });
+      expect(syntaxCheck.status).toBe(0);
+      const printed = spawnSync('bash', ['-c', `source <(sed '$d' "$1"); printf '%s' "$NODE_DIR"`, '_', startScript], {
+        encoding: 'utf8',
+      });
+      expect(printed.status).toBe(0);
+      expect(printed.stdout).toBe(path.dirname(run.nodeBin));
+    }, TEST_TIMEOUT_MS);
   });
 
   describe('printed commands still work when paths contain spaces', () => {
@@ -1132,6 +1179,24 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.home).toMatch(/ .*%h/);
       expect(run.nodeBin).toMatch(/ .*%h.*%n/);
       expect(parseSystemdService(run.installedUnit ?? '')).toEqual(expectedService(run));
+    }, TEST_TIMEOUT_MS);
+
+    it('uses the resolved primary group from id -gn instead of assuming Group equals User', async ({ expect }) => {
+      const run = await install({ primaryGroup: 'staff-team' });
+
+      expect(run.code).toBe(0);
+      expect(run.installedUnit).toContain(`User=${USERNAME}\nGroup=staff-team\n`);
+      expect(parseSystemdService(run.installedUnit ?? '').group).toBe('staff-team');
+    }, TEST_TIMEOUT_MS);
+
+    it('handles single quotes in HOME and install paths safely across node and bash helpers', async ({ expect }) => {
+      const run = await install({ pathChars: "o'clock" });
+
+      expect(run.code).toBe(0);
+      expect(run.home).toContain("o'clock");
+      expect(existsSync(path.join(run.installDir, '.env'))).toBe(true);
+      expect(readFileSync(path.join(run.installDir, '.env'), 'utf8')).toContain('GATEWAY_TOKEN=test-token');
+      expect(run.output).toContain(SUCCESS_BANNER);
     }, TEST_TIMEOUT_MS);
 
     it('refuses a Node.js path with $, and leaves the existing unit alone', async ({ expect }) => {
@@ -1419,10 +1484,39 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       const run = await install({ ffmpeg: false, apt: 'fail' });
 
       expect(run.code).toBe(0);
-      expect(run.calls).toContain('sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg');
+      expect(run.calls).toContain('sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg');
       expect(run.output).toMatch(/ffmpeg install failed/);
       expect(run.output).toContain(SUCCESS_BANNER);
     }, TEST_TIMEOUT_MS);
+
+    for (const packageManager of ['dnf', 'yum'] as const) {
+      it(`installs ffmpeg with ${packageManager} on a Fedora-family host and finishes the install`, async ({ expect }) => {
+        const run = await install({ packageManager, ffmpeg: false });
+
+        expect(run.code).toBe(0);
+        expect(run.output).not.toMatch(/can only be used in a function/);
+        expect(run.calls).toContain(`sudo -n ${packageManager} install -y -q ffmpeg`);
+        expect(run.calls).toContain(`${packageManager} install -y -q ffmpeg`);
+        expect(run.output).toMatch(/ffmpeg installed/);
+        expect(run.output).toContain(SUCCESS_BANNER);
+      }, TEST_TIMEOUT_MS);
+    }
+
+    it('skips ffmpeg auto-install with a manual hint when sudo is unavailable', async ({ expect }) => {
+      const run = await install({ ffmpeg: false, sudo: 'denied' });
+
+      expect(run.calls.some((call) => call.startsWith('apt-get '))).toBe(false);
+      expect(run.output).toMatch(/ffmpeg not found/);
+      expect(run.output).toContain('apt-get install -y ffmpeg');
+    }, TEST_TIMEOUT_MS);
+
+    it('sets INT/TERM traps and guards START_STEPS for bash 3.2 set -u compatibility', ({ expect }) => {
+      const source = readFileSync(INSTALLER, 'utf8');
+
+      expect(source).toContain("trap 'exit 130' INT");
+      expect(source).toContain("trap 'exit 143' TERM");
+      expect(source).toContain('${START_STEPS[@]+x}');
+    });
 
     it('shows npm ci diagnostics and exits 1 when dependencies fail to install', async ({ expect }) => {
       const run = await install({ npmCi: 'fail' });

@@ -30,4 +30,16 @@ describe('Switch', () => {
     expect(toggle).toHaveAttribute('aria-label', 'Toggle something');
     expect(onCheckedChange).toHaveBeenCalledWith(true);
   });
+
+  it('uses rem-scaled thumb offset and expanded mobile touch hit area', () => {
+    render(<Switch checked={true} onCheckedChange={vi.fn()} aria-label="Scaled switch" />);
+
+    const toggle = screen.getByRole('switch', { name: 'Scaled switch' });
+    const thumb = toggle.querySelector('span');
+
+    expect(toggle.className).toContain('after:absolute');
+    expect(toggle.className).toContain('sm:after:hidden');
+    expect(thumb?.className).toContain('translate-x-[1.375rem]');
+    expect(thumb?.className).not.toContain('translate-x-[22px]');
+  });
 });

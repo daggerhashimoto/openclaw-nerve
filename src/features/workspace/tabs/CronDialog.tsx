@@ -10,6 +10,7 @@ import type { CronJob } from '../hooks/useCrons';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
 import { modelOptionLabels, modelRefDisplay, modelRefSource, type ModelLabelSource } from '@/lib/modelLabels';
+import { carryModelPin, splitModelPin } from '@/lib/modelRef';
 
 interface CronDialogProps {
   open: boolean;
@@ -137,6 +138,11 @@ function CronSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
 /** Modal dialog for creating or editing a cron job (schedule, prompt, model, channel). */
 export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronDialogProps) {
   const prefill = mode === 'edit' && initialData ? initialData : null;
+  // The catalog strips `@provider:profile` pins, so the select holds the bare model and the
+  // job's saved pin is carried back onto whatever same-provider model the operator picks.
+  const savedModelRef = prefill?.model ?? '';
+  const savedModel = splitModelPin(savedModelRef);
+  const jobId = prefill?.id ?? '';
   const { agentName, sessions } = useSessionContext();
 
   // Where the job runs. Saving must not move it: an edit sends back the job's own
@@ -162,7 +168,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
   const prefillChannel = prefillSplit.channel ?? prefill?.delivery?.channel ?? '';
   const [payloadKind, setPayloadKind] = useState<PayloadKind>(() => prefill?.payloadKind || 'agentTurn');
   const [message, setMessage] = useState(() => prefillSplit.message);
-  const [model, setModel] = useState(() => prefill?.model || '');
+  const [model, setModel] = useState(() => savedModel.model);
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>(() => prefillSends ? 'announce' : 'none');
   const [deliveryChannel, setDeliveryChannel] = useState(() => prefillChannel);
   const [deliveryTo, setDeliveryTo] = useState(() => prefillSplit.to ?? prefill?.delivery?.to ?? '');
@@ -181,7 +187,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     if (!open) return;
     const fallbackModels = [
       { value: '', label: 'Default model' },
-      ...(prefill?.model ? [{ value: prefill.model, label: modelRefDisplay(prefill.model).full }] : []),
+      ...(savedModel.model ? [{ value: savedModel.model, label: modelRefDisplay(savedModel.model).full }] : []),
     ];
     fetch('/api/gateway/models')
       .then(r => (r.ok ? r.json().catch(() => null) : null))
@@ -192,10 +198,10 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
             ...m,
             label: m.label || m.id.split('/').pop() || m.id,
           }));
-          // The job's saved model, when the catalog does not list it, is labelled with the rest so
-          // it cannot read like a different catalog row.
-          if (prefill?.model && !catalog.some(m => m.id === prefill.model)) {
-            catalog.push(modelRefSource(prefill.model));
+          // The job's saved bare model, when the catalog does not list it, is labelled with the rest so
+          // it cannot read like a different catalog row, and keeps the pin saved above.
+          if (savedModel.model && !catalog.some(m => m.id === savedModel.model)) {
+            catalog.push(modelRefSource(savedModel.model));
           }
           const labels = modelOptionLabels(catalog, ['Default model']);
           setModels([
@@ -216,7 +222,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
         setAvailableChannels(ch);
       })
       .catch(() => setAvailableChannels([]));
-  }, [open, prefill?.model]);
+  }, [open, savedModel.model]);
 
   // Form state is initialized from props via useState initializers above.
   // Parent uses a `key` prop to force remount when mode/job changes.
@@ -271,6 +277,12 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     const sessionTarget = payloadKind === 'agentTurn' ? 'isolated' : 'main';
     let payload: Record<string, unknown>;
     if (payloadKind === 'agentTurn') {
+      const carried = carryModelPin(savedModelRef, model, jobId);
+      if ('error' in carried) {
+        setError(carried.error);
+        return;
+      }
+
       let finalMessage = message.trim();
 
       // Workaround: announce delivery doesn't reliably send to channels like WhatsApp.
@@ -280,7 +292,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       }
 
       payload = { kind: 'agentTurn', message: finalMessage };
-      if (model) payload.model = model;
+      if (carried.model) payload.model = carried.model;
     } else {
       payload = { kind: 'systemEvent', text: message.trim() };
     }
@@ -313,7 +325,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else {
       setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, channelOptions.length]);
+  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, channelOptions.length]);
 
   if (!open) return null;
 

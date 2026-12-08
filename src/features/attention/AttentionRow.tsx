@@ -66,7 +66,7 @@ export function MarkItemSeenButton({
 }
 
 /** The line under a row's title: the failure in one line, or agent, age and kind, and its one measure. */
-function MetaLine({ item, view, now, open }: { item: AttentionItem; view: ItemView; now: number; open: boolean }) {
+function MetaLine({ item, view, now, open, inline = false }: { item: AttentionItem; view: ItemView; now: number; open: boolean; inline?: boolean }) {
   const stale = freshnessNote(item);
   // An open row shows the whole error below, so the line under the title says when instead.
   if (!open && (item.kind === 'task-failed' || item.kind === 'cron-failed' || item.kind === 'session-failed')) {
@@ -77,7 +77,7 @@ function MetaLine({ item, view, now, open }: { item: AttentionItem; view: ItemVi
   // An agent's question is titled with its name already: the line says where and when.
   if (item.kind === 'ask') {
     return (
-      <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">
+      <span className={cn(inline ? 'min-w-0 max-w-[45%] shrink truncate' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
         <Clocked text={[item.detail.chatName, ageWords].filter(Boolean).join(' · ')} />
       </span>
     );
@@ -85,7 +85,7 @@ function MetaLine({ item, view, now, open }: { item: AttentionItem; view: ItemVi
   const reasonFirst = item.kind === 'cron-recovered' || item.kind === 'cron-failed' || item.kind === 'session-failed' || item.kind === 'task-failed';
   const parts = reasonFirst ? [view.reason] : [ageWords, kindWord(item)];
   return (
-    <span className="min-w-0 truncate text-[0.8rem] text-muted-foreground">
+    <span className={cn(inline ? 'min-w-0 max-w-[45%] shrink truncate' : 'min-w-0 truncate', 'text-[0.8rem] leading-[1.35] text-muted-foreground')}>
       {view.ownerName && (
         <>
           <span className={cn('font-display font-semibold', view.hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(view.hue)}>
@@ -238,7 +238,7 @@ export function AttentionRow({
       aria-expanded={open}
       aria-controls={open ? detailId : undefined}
       onClick={() => onToggle(item)}
-      className="flex min-h-[60px] min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-[3px] py-2.5 pl-3 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      className="flex min-h-[60px] min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-[3px] py-1.5 pl-3 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
       <span className="flex min-w-0 items-center gap-1.5 text-[0.8rem] text-muted-foreground">
         <Pane state={pane.state} size="sm" hue={pane.state === 'off' ? view.hue : undefined} label={pane.label} className="shrink-0" />
@@ -263,18 +263,18 @@ export function AttentionRow({
           'min-w-0 text-foreground',
           item.kind === 'approval'
             ? cn('font-mono text-[0.867rem] leading-snug [overflow-wrap:anywhere]', hidePrimary ? 'line-clamp-2' : 'whitespace-pre-wrap')
-            : cn('attention-serif text-[1.067rem] font-medium leading-snug', !open && 'line-clamp-2'),
+            : cn('text-[1rem] font-medium leading-snug', !open && 'line-clamp-2'),
         )}
       >
         {cardTitle}
       </span>
       {cardLine && (
-        <span data-testid="attention-row-text" className="line-clamp-2 min-w-0 text-[0.867rem] leading-snug text-foreground">
+        <span data-testid="attention-row-text" className="min-w-0 truncate text-[0.867rem] leading-snug text-foreground">
           {cardLine}
         </span>
       )}
       {failing && !open && item.detail.error && (
-        <span className="min-w-0 truncate font-mono text-[0.767rem] text-muted-foreground">{item.detail.error}</span>
+        <span className="min-w-0 truncate font-mono text-[0.8rem] text-muted-foreground">{item.detail.error}</span>
       )}
     </button>
   );
@@ -288,11 +288,11 @@ export function AttentionRow({
       aria-controls={open ? detailId : undefined}
       onClick={() => onToggle(item)}
       className={cn(
-        'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        'flex min-w-0 flex-1 cursor-pointer items-center text-left transition-colors duration-[120ms] ease-[var(--switch-ease)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
         compact
-          ? 'min-h-[60px] gap-3 py-2 pl-4 hover:bg-raised'
+          ? 'min-h-[60px] gap-3 py-1.5 pl-4 leading-snug hover:bg-raised'
           // The whole head lights as one, so the quiet actions can sit over its end on Raised.
-          : cn('min-h-[44px] gap-2.5 rounded-[3px] py-1.5 pl-1 pr-1 group-hover/head:bg-raised group-has-[:focus-visible]/head:bg-raised', hints && 'bg-raised'),
+          : cn('min-h-[2.933rem] gap-2.5 rounded-[3px] py-1 pl-1 pr-1 leading-[1.35] group-hover/head:bg-raised group-has-[:focus-visible]/head:bg-raised', hints && 'bg-raised'),
       )}
     >
       <Pane state={pane.state} hue={pane.state === 'off' && !history ? view.hue : undefined} label={pane.label} />
@@ -316,12 +316,20 @@ export function AttentionRow({
           </span>
           {view.isNew && <NewTag />}
         </span>
-        {line && (
-          <span data-testid="attention-row-text" className={cn('min-w-0 leading-snug text-foreground', compact ? 'text-[0.933rem]' : 'text-[0.867rem]')}>
-            {line}
+        {line ? (
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span
+              data-testid="attention-row-text"
+              className={cn('min-w-0 text-[0.867rem] leading-[1.35] text-foreground', !open && 'truncate')}
+            >
+              {line}
+            </span>
+            <span aria-hidden="true" className="shrink-0 text-[0.8rem] text-muted-foreground">·</span>
+            <MetaLine item={item} view={view} now={now} open={open} inline />
           </span>
+        ) : (
+          <MetaLine item={item} view={view} now={now} open={open} />
         )}
-        <MetaLine item={item} view={view} now={now} open={open} />
       </span>
       {/* The whole row opens on a phone, so the chevron gives its width back to the title. */}
       {!compact && (
@@ -329,7 +337,7 @@ export function AttentionRow({
           size={16}
           aria-hidden="true"
           data-testid="attention-row-chevron"
-          className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms]', open && 'rotate-90')}
+          className={cn('shrink-0 text-muted-foreground transition-transform duration-[120ms] ease-[var(--switch-ease)]', open && 'rotate-90')}
         />
       )}
     </button>
@@ -367,7 +375,7 @@ export function AttentionRow({
         <div
           data-testid="attention-row-quiet"
           className={cn(
-            'attention-row-quiet absolute top-1/2 flex -translate-y-1/2 items-center gap-3 rounded-[3px] bg-raised pl-3 pr-1 transition-opacity duration-[120ms]',
+            'attention-row-quiet absolute inset-y-0 flex items-center gap-3 rounded-r-[3px] bg-raised pl-3 pr-1 transition-opacity duration-[120ms] ease-[var(--switch-ease)]',
             // An open Later menu hangs below the row: above the sticky Ask dock (z-20), not under it.
             later?.open ? 'z-30' : 'z-20',
             hints || later?.open

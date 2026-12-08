@@ -152,7 +152,7 @@ function SlotStopControl({
         revealOnHover &&
           !state.confirming &&
           !hints &&
-          'opacity-0 transition-opacity duration-[120ms] group-hover/slot:opacity-100 group-focus-within/slot:opacity-100',
+          'opacity-0 transition-opacity duration-[120ms] ease-[var(--switch-ease)] group-hover/slot:opacity-100 group-focus-within/slot:opacity-100',
       )}
     >
       {state.confirming ? (
@@ -227,7 +227,7 @@ function SlotCell({
       data-nav-key={slot.open || slot.stopItem ? navKey : undefined}
       data-nav-current={hints || undefined}
       className={cn(
-        'group/slot flex min-w-0 flex-col justify-between gap-1 bg-plate px-3 py-2 transition-colors duration-[120ms] hover:bg-raised',
+        'group/slot flex min-w-0 flex-col justify-between gap-1 bg-plate px-3 py-2 transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:bg-raised',
         hints && 'bg-raised outline-1 -outline-offset-1 outline-border',
       )}
     >
@@ -322,7 +322,7 @@ function AgentGroupCard({
     <div
       data-testid="slot-agent-group"
       data-agent={group.agentId}
-      className="plate flex flex-col overflow-hidden"
+      className="plate @container flex flex-col overflow-hidden"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-raised/35 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -381,7 +381,7 @@ function AgentGroupCard({
       <div
         className={cn(
           useGrid
-            ? 'grid grid-cols-1 gap-px bg-border/55 sm:grid-cols-2'
+            ? 'grid grid-cols-1 gap-px bg-border/55 @[28rem]:grid-cols-2'
             : 'flex flex-col divide-y divide-border/55',
         )}
       >
@@ -473,7 +473,7 @@ export function SlotRack({
           </span>
         </>
       ) : (
-        <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 border-b border-border">
+        <div className="flex min-h-[var(--row-unit)] flex-wrap items-center justify-between gap-2 border-b border-border">
           <div className="flex items-center gap-2">
             <h2
               id="attention-slots-title"
@@ -498,32 +498,39 @@ export function SlotRack({
             )}
           </div>
 
-          {slotsBoard.slotCount > 1 && (
-            <div className="seg-track" role="group" aria-label="Slot layout">
-              <button
-                type="button"
-                aria-label="Detailed slot list"
-                aria-pressed={density === 'list'}
-                data-active={density === 'list'}
-                onClick={() => changeDensity(density === 'list' ? 'auto' : 'list')}
-                title="Detailed slot rows"
-                className="shell-chip px-2! text-[0.8rem]!"
-              >
-                <List size={12} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Compact two-column slot grid"
-                aria-pressed={density === 'grid'}
-                data-active={density === 'grid' || (density === 'auto' && slotsBoard.groups.some((g) => g.slots.length >= 4))}
-                onClick={() => changeDensity(density === 'grid' ? 'auto' : 'grid')}
-                title="2-up shard grid"
-                className="shell-chip px-2! text-[0.8rem]!"
-              >
-                <LayoutGrid size={12} aria-hidden="true" />
-              </button>
-            </div>
-          )}
+          {slotsBoard.slotCount > 1 && (() => {
+            const autoGrid = slotsBoard.groups.some((g) => g.slots.length >= 4);
+            const gridActive = density === 'grid' || (density === 'auto' && autoGrid);
+            const listActive = !gridActive;
+            return (
+              <div className="seg-track" role="group" aria-label="Slot layout">
+                <button
+                  type="button"
+                  aria-label="Detailed slot list"
+                  aria-pressed={listActive}
+                  data-active={listActive}
+                  onClick={() => changeDensity('list')}
+                  title="Detailed slot rows"
+                  className="shell-chip gap-1 px-2! text-[0.8rem]!"
+                >
+                  <List size={12} aria-hidden="true" />
+                  <span>List</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Compact two-column slot grid"
+                  aria-pressed={gridActive}
+                  data-active={gridActive}
+                  onClick={() => changeDensity('grid')}
+                  title="2-up shard grid"
+                  className="shell-chip gap-1 px-2! text-[0.8rem]!"
+                >
+                  <LayoutGrid size={12} aria-hidden="true" />
+                  <span>Grid</span>
+                </button>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -601,7 +608,7 @@ function IdleAgentChip({
       onDoubleClick={() => onOpen(agent.open)}
       title={steer ? `Steer ${agent.name} (o or double-click opens the room)` : `Open ${agent.name}'s room`}
       className={cn(
-        'inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] px-1.5 py-0.5 transition-colors duration-[120ms] hover:bg-raised focus-visible:outline-2 focus-visible:outline-ring',
+        'inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] px-1.5 py-0.5 transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:bg-raised focus-visible:outline-2 focus-visible:outline-ring',
         compact && 'min-h-[2.933rem] px-2',
       )}
     >
@@ -697,7 +704,7 @@ function PhoneSlotLead({
           <span className="flex min-w-0 items-center gap-2 text-[0.8rem] text-muted-foreground">
             <SlotMark slot={slot} live={live} hue={hue} />
             <span
-              className={cn('shrink-0 text-[0.933rem]', named ? cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground') : 'text-muted-foreground')}
+              className={cn('shrink-0 text-[0.867rem]', named ? cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground') : 'text-muted-foreground')}
               style={nameHueStyle(hue)}
             >
               {name}
@@ -706,10 +713,10 @@ function PhoneSlotLead({
             <span className="flex-1" />
             <SlotSince slot={slot} now={now} />
           </span>
-          <span className="attention-serif line-clamp-2 text-[1.133rem] font-medium leading-snug text-foreground" title={slot.title}>
+          <span className="line-clamp-2 text-[1rem] font-medium leading-snug text-foreground" title={slot.title}>
             {slot.title}
           </span>
-          {gist && <span className="line-clamp-2 text-[0.9rem] leading-snug text-muted-foreground">{gist}</span>}
+          {gist && <span className="line-clamp-2 text-[0.867rem] leading-snug text-muted-foreground">{gist}</span>}
         </button>
         {slot.stopItem && (
           <span className="pt-1">
@@ -718,9 +725,8 @@ function PhoneSlotLead({
         )}
       </div>
       {tool && (
-        <div className="flex min-w-0 items-center gap-2.5">
-          <MetaSwap name={tool.name} text={tool.text} className="min-w-0 max-w-[64%] truncate font-mono text-[0.8rem] text-foreground" />
-          <span aria-hidden="true" className="attention-gauge min-w-6 flex-1" />
+        <div className="flex min-w-0 items-center gap-2">
+          <MetaSwap name={tool.name} text={tool.text} className="min-w-0 flex-1 truncate font-mono text-[0.8rem] text-foreground" />
         </div>
       )}
     </div>

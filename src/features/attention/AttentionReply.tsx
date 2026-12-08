@@ -206,8 +206,8 @@ export function AskBox({
           {showPicker && (
             <label
               className={cn(
-                'relative inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-input bg-transparent px-2.5 transition-colors hover:bg-raised focus-within:border-ring focus-within:outline-1 focus-within:outline-ring',
-                compact ? 'min-h-[2.933rem] max-w-[7.5rem]' : 'mb-1 h-7 max-w-[11rem]',
+                'relative inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-input bg-transparent px-2.5 transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:bg-raised focus-within:border-ring focus-within:outline-1 focus-within:outline-ring',
+                compact ? 'min-h-[2.933rem] max-w-[7.5rem]' : 'mb-1 h-[var(--row-unit)] max-w-[11rem]',
               )}
             >
               <span className="sr-only">Target agent</span>
@@ -227,7 +227,7 @@ export function AskBox({
                 data-testid="attention-ask-target"
                 value={target!.sessionKey}
                 onChange={(event) => onSelectTarget!(event.target.value)}
-                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                className="absolute -inset-px cursor-pointer opacity-0"
               >
                 {targets!.map((candidate) => (
                   <option key={candidate.sessionKey} value={candidate.sessionKey}>
@@ -510,7 +510,7 @@ export function ReplyPanel({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.8rem]">
         <Pane state={pane} size="sm" hue={pane === 'off' ? hue : undefined} label={reply.status === 'error' ? 'Failed' : undefined} />
-        <span className={cn('font-medium', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>
+        <span className={cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>
           {name ?? 'Agent'}
         </span>
         {stateWord && (

@@ -10,7 +10,7 @@ import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { nameHueStyle } from '@/lib/agentColors';
 import { cn } from '@/lib/utils';
 import { formatClock, kindWord } from './briefCopy';
-import { freshnessNote, headlineSize, openLabel, paneFor, type ItemView } from './itemPresentation';
+import { freshnessNote, openLabel, paneFor, type ItemView } from './itemPresentation';
 import { Clocked, NewTag, SummaryShimmer } from './textBits';
 import { ActionButton, ActionError, ChangesNote, StopConfirm } from './AttentionActions';
 import { PRIMARY_BUTTON, TEXT_BUTTON, variantClass } from './actionStyles';
@@ -38,12 +38,15 @@ export function ClampedText({
   className,
   chars = CLAMP_CHARS,
   measure = false,
+  compact = false,
 }: {
   text: string;
   className?: string;
   chars?: number;
   /** Always clamp to six lines and offer Show all only when the text overflows them (the rail). */
   measure?: boolean;
+  /** Phone layout: enforces 44px minimum touch target on Show all. */
+  compact?: boolean;
 }) {
   const [all, setAll] = useState(false);
   const ref = useRef<HTMLParagraphElement>(null);
@@ -68,7 +71,7 @@ export function ClampedText({
             event.stopPropagation();
             setAll((value) => !value);
           }}
-          className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
+          className={cn(TEXT_BUTTON, 'inline-flex items-center text-[0.8rem] max-sm:min-h-[44px] max-sm:min-w-[44px]', compact && 'min-h-[2.933rem] min-w-[2.933rem]')}
         >
           {all ? 'Show less' : 'Show all'}
         </button>
@@ -101,11 +104,11 @@ function runLine(item: AttentionItem): string | null {
  */
 export function WhatHappened({ summary, awaiting = false }: { summary?: ThreadSummary; awaiting?: boolean }) {
   if (summary?.text) {
-    return <p className="m-0 max-w-[72ch] animate-fade-in text-[0.933rem] leading-relaxed text-foreground">{summary.text}</p>;
+    return <p className="m-0 max-w-[72ch] animate-fade-in text-[1rem] leading-relaxed text-foreground">{summary.text}</p>;
   }
   if (!(summary ? summary.status === 'pending' : awaiting)) return null;
   return (
-    <div data-testid="what-happened-shimmer" className="max-w-[72ch] text-[0.933rem] leading-relaxed" aria-busy="true">
+    <div data-testid="what-happened-shimmer" className="max-w-[72ch] text-[1rem] leading-relaxed" aria-busy="true">
       <span className="sr-only">Summarizing...</span>
       <SummaryShimmer widths={['100%', '94%', '58%']} />
     </div>
@@ -157,7 +160,7 @@ export function Evidence({
         </ul>
       )}
       {text && (
-        <ClampedText text={text} className="max-w-[72ch] text-[0.933rem] leading-relaxed text-foreground" />
+        <ClampedText text={text} compact={compact} className="max-w-[72ch] text-[1rem] leading-relaxed text-foreground" />
       )}
       {(links.length > 0 || run || sessionKey) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -304,7 +307,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     const showDetail = hasDetail && (!folded || detailsOpen);
     const detailId = `attention-lead-${item.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
     const meta = [kindWord(item), view.reason, item.detail.chatName, stale].filter(Boolean).join(' · ');
-    const answerClass = 'min-h-[46px] min-w-0 flex-1 text-[1rem]';
+    const answerClass = 'min-h-[2.933rem] w-full text-[1rem]';
     return (
       <section
         aria-label="Start here"
@@ -335,13 +338,13 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
               aria-expanded={detailsOpen}
               aria-controls={detailId}
               onClick={() => setDetailsOpen((value) => !value)}
-              className={cn(TEXT_BUTTON, 'inline-flex min-h-[2.933rem] shrink-0 items-center text-[0.867rem]')}
+              className={cn(TEXT_BUTTON, 'inline-flex min-h-[2.933rem] min-w-[2.933rem] shrink-0 items-center justify-center text-[0.867rem]')}
             >
               {detailsOpen ? 'Hide details' : 'Details'}
             </button>
           )}
         </div>
-        <h3 className={cn('attention-serif m-0 font-medium text-foreground [text-wrap:balance]', headlineSize(leadHeadline(item, view)))}>
+        <h3 className="m-0 text-[1rem] font-semibold leading-snug text-foreground [text-wrap:balance]">
           {leadHeadline(item, view)}
         </h3>
         {showDetail && (
@@ -353,7 +356,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
         )}
 
         <div className="attention-lead-ask mt-1 flex flex-col gap-2.5 pt-3">
-          {ask && <p className="attention-serif m-0 text-[1.133rem] italic leading-snug text-foreground">{ask}</p>}
+          {ask && <p className="m-0 text-[1rem] leading-snug text-foreground">{ask}</p>}
           {item.kind === 'approval' && <CommandBlock item={item} />}
           {confirmingStop ? (
             <StopConfirm state={state} compact={compact} />
@@ -366,11 +369,11 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
               ) : (
                 openButton
               )}
-              {secondary && <ActionButton state={state} action={secondary} variant="outline" compact={compact} className={answerClass} />}
             </div>
           )}
-          {(more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton) || later) && (
+          {(secondary || more.length > 0 || (replyButton && !replyMain) || ((primary || replyMain) && openButton) || later) && (
             <div className="-my-1 flex flex-wrap items-center gap-x-5">
+              {secondary && <ActionButton state={state} action={secondary} variant="text" compact={compact} />}
               {more.map((action) => <ActionButton key={action} state={state} action={action} variant="text" compact={compact} />)}
               {!replyMain && replyButton}
               {(primary || replyMain) && openButton}
@@ -405,7 +408,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     >
       <div className="flex min-w-0 items-start gap-3">
         <Pane state={pane.state} label={pane.label} className="mt-[0.3rem] shrink-0" />
-        <h3 className={cn('m-0 min-w-0 flex-1 font-semibold leading-snug text-foreground', 'text-[1rem]', item.kind === 'approval' && 'font-mono text-[0.933rem]')}>
+        <h3 className={cn('m-0 min-w-0 flex-1 text-[1rem] font-semibold leading-snug text-foreground', item.kind === 'approval' && 'font-mono')}>
           {/* An agent's question is the decision itself; its name is beside it. */}
           {item.kind === 'ask' ? item.detail.ask : item.title}
         </h3>

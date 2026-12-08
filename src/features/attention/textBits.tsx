@@ -27,7 +27,7 @@ export function ReasonText({ text, ownerName, hue }: { text: string; ownerName?:
   return (
     <>
       <Clocked text={text.slice(0, at)} />
-      <span className={cn('font-medium', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>
+      <span className={cn('font-display font-semibold', hue ? 'name-hued' : 'text-foreground')} style={nameHueStyle(hue)}>
         {ownerName}
       </span>
       <Clocked text={text.slice(at + ownerName.length)} />

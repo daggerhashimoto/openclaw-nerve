@@ -1126,6 +1126,9 @@ describe('useModelEffort', () => {
       await act(async () => {
         await result.current.handleEffortChange('medium');
       });
+      // Commit OTHER's optimistic session update so prevEffortSource records OTHER:medium
+      // and the later stale OTHER:low poll must pass through the lock check.
+      rerender();
       expect(result.current.selectedEffort).toBe('medium');
 
       // Advance past MAIN's 3s mark (2.1s more = 3.1s since MAIN's pick, 2.1s since OTHER's pick)
@@ -1176,6 +1179,9 @@ describe('useModelEffort', () => {
         resolvers[1]();
         await pick2;
       });
+      // Commit MAIN:high into prevEffortSource so the subsequent stale MAIN:low poll
+      // must actually evaluate the optimistic lock instead of short-circuiting.
+      rerender();
 
       // Advance 2.1s more (past Pick 1's 3s mark, before Pick 2's 3s mark)
       await act(async () => {
@@ -1186,6 +1192,14 @@ describe('useModelEffort', () => {
       rooms.sessions = rooms.sessions.map((row) => (row.key === MAIN ? { ...row, thinkingLevel: 'low' } : row));
       rerender();
       expect(result.current.selectedEffort).toBe('high');
+
+      // Once Pick 2's own 3s unlock timer fires, sync-back resumes normally
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      rooms.sessions = rooms.sessions.map((row) => (row.key === MAIN ? { ...row, thinkingLevel: 'medium' } : row));
+      rerender();
+      expect(result.current.selectedEffort).toBe('medium');
     });
 
     it('still lets the confirmation poll set the model of the room the pick was made in', async () => {

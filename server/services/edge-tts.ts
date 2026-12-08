@@ -101,18 +101,31 @@ export async function synthesizeEdge(
         },
       });
 
+      let settled = false;
+      const finishResolve = (result: Buffer) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        resolve(result);
+      };
+      const finishReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        reject(err);
+      };
+
       const audioData: Buffer[] = [];
       const timeout = setTimeout(() => {
         ws.close();
-        reject(new Error('Edge TTS timeout after 30s'));
+        finishReject(new Error('Edge TTS timeout after 30s'));
       }, 30_000);
 
       ws.on('message', (rawData: Buffer, isBinary: boolean) => {
         if (!isBinary) {
           const data = rawData.toString('utf8');
           if (data.includes('turn.end')) {
-            clearTimeout(timeout);
-            resolve(Buffer.concat(audioData));
+            finishResolve(Buffer.concat(audioData));
             ws.close();
           }
           return;
@@ -126,8 +139,13 @@ export async function synthesizeEdge(
 
       ws.on('error', (err) => {
         console.error('[edge-tts] WebSocket error:', err.message);
-        clearTimeout(timeout);
-        reject(err);
+        finishReject(err);
+      });
+
+      ws.on('close', (code, reason) => {
+        if (settled) return;
+        const detail = reason?.length ? reason.toString('utf8') : `code ${code}`;
+        finishReject(new Error(`Edge TTS WebSocket closed before turn.end (${detail})`));
       });
 
       const speechConfig = JSON.stringify({
@@ -153,8 +171,7 @@ export async function synthesizeEdge(
         console.log('[edge-tts] WebSocket connected, sending config...');
         ws.send(configMessage, { compress: true }, (err) => {
           if (err) {
-            clearTimeout(timeout);
-            return reject(err);
+            return finishReject(err);
           }
 
           const voiceLocale = deriveVoiceLocale(effectiveVoice);
@@ -167,8 +184,7 @@ export async function synthesizeEdge(
 
           ws.send(ssmlMessage, { compress: true }, (ssmlErr) => {
             if (ssmlErr) {
-              clearTimeout(timeout);
-              reject(ssmlErr);
+              finishReject(ssmlErr);
             }
           });
         });

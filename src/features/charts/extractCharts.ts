@@ -16,6 +16,22 @@ export interface ChartData {
   };
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isValidCandle(value: unknown): value is { open: number; high: number; low: number; close: number } {
+  if (!value || typeof value !== 'object') return false;
+  const c = value as Record<string, unknown>;
+  return isFiniteNumber(c.open) && isFiniteNumber(c.high) && isFiniteNumber(c.low) && isFiniteNumber(c.close);
+}
+
+function isValidSeries(value: unknown): value is { name: string; values: number[] } {
+  if (!value || typeof value !== 'object') return false;
+  const s = value as Record<string, unknown>;
+  return typeof s.name === 'string' && Array.isArray(s.values) && s.values.every(isFiniteNumber);
+}
+
 function isValidChartData(obj: unknown): obj is ChartData {
   if (!obj || typeof obj !== 'object') return false;
   const o = obj as Record<string, unknown>;
@@ -28,10 +44,10 @@ function isValidChartData(obj: unknown): obj is ChartData {
 
   if (!o.data || typeof o.data !== 'object') return false;
   const d = o.data as Record<string, unknown>;
-  if (!Array.isArray(d.labels)) return false;
-  if (d.values !== undefined && !Array.isArray(d.values)) return false;
-  if (d.series !== undefined && !Array.isArray(d.series)) return false;
-  if (d.candles !== undefined && !Array.isArray(d.candles)) return false;
+  if (!Array.isArray(d.labels) || !d.labels.every((label) => typeof label === 'string')) return false;
+  if (d.values !== undefined && (!Array.isArray(d.values) || !d.values.every(isFiniteNumber))) return false;
+  if (d.series !== undefined && (!Array.isArray(d.series) || !d.series.every(isValidSeries))) return false;
+  if (d.candles !== undefined && (!Array.isArray(d.candles) || !d.candles.every(isValidCandle))) return false;
   if (!d.values && !d.series && !d.candles) return false;
   return true;
 }

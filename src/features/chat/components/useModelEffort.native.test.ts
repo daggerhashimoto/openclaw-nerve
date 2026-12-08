@@ -572,4 +572,43 @@ describe('useModelEffort: native-agent models', () => {
     expect(httpPatches).toBe(1);
     expect(result.current.uiError).toBeNull();
   });
+
+  it('does not switch to the newly created chat if the operator already moved to another room', async () => {
+    let resolveCreate: (value: { key: string }) => void = () => {};
+    const rpc = vi.fn(async (method: string) => {
+      if (method === 'sessions.create') {
+        return new Promise<{ key: string }>((resolve) => {
+          resolveCreate = resolve;
+        });
+      }
+      return { ok: true };
+    });
+    openRoom(rpc, { modelSelectionLocked: true });
+    const { result, rerender } = await loadedHook();
+
+    await act(async () => {
+      await result.current.handleModelChange(NEON.id);
+    });
+    expect(result.current.newChatOffer?.model).toBe(NEON.id);
+
+    let startPromise: Promise<void> = Promise.resolve();
+    await act(async () => {
+      startPromise = result.current.startNewChatOnModel();
+    });
+
+    const OTHER_ROOM = 'agent:linus:subagent:other';
+    sessionContext = {
+      ...sessionContext,
+      currentSession: OTHER_ROOM,
+      sessions: [...(sessionContext.sessions as unknown[]), { key: OTHER_ROOM, model: 'claude-opus-5-5', modelProvider: 'anthropic' }],
+    };
+    rerender();
+
+    await act(async () => {
+      resolveCreate({ key: 'agent:linus:subagent:created-new' });
+      await startPromise;
+    });
+
+    expect(sessionContext.setCurrentSession).not.toHaveBeenCalled();
+  });
 });

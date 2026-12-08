@@ -1,8 +1,9 @@
-import { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo } from 'react';
+import { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef, useMemo, useSyncExternalStore } from 'react';
 import { Mic, Paperclip, X, Loader2, ArrowUp, FileText, Command, Square, Sparkles } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { useVoiceInput } from '@/features/voice/useVoiceInput';
 import { useCoarsePointer } from '@/features/voice/useCoarsePointer';
+import { isVoiceCallActive, subscribeVoiceCallActive } from '@/features/voice-call/voiceCallActive';
 import { useTabCompletion } from '@/hooks/useTabCompletion';
 import { useInputHistory } from '@/hooks/useInputHistory';
 import { useSessionContext } from '@/contexts/SessionContext';
@@ -736,8 +737,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   // Mobile users get the interim transcript even with the desktop-only preview preference off.
   const voicePreviewText = (liveTranscriptionPreview || showVoiceControls) && isRecording ? interimTranscript : '';
 
+  const voiceCallActive = useSyncExternalStore(subscribeVoiceCallActive, isVoiceCallActive, () => false);
+
   const handleVoiceButton = useCallback(() => {
-    if (voiceIsStarting) return;
+    if (voiceIsStarting || voiceCallActive) return;
     if (voiceState === 'recording') {
       stopAndTranscribe();
       return;
@@ -745,9 +748,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     if (voiceState === 'idle' || voiceState === 'listening') {
       void startRecording();
     }
-  }, [startRecording, stopAndTranscribe, voiceIsStarting, voiceState]);
+  }, [startRecording, stopAndTranscribe, voiceCallActive, voiceIsStarting, voiceState]);
 
-  const voiceButtonLabel = voiceIsStarting
+  const voiceButtonLabel = voiceCallActive
+    ? 'Voice input paused during call'
+    : voiceIsStarting
     ? 'Requesting microphone access'
     : voiceState === 'transcribing'
       ? 'Transcribing voice input'
@@ -779,6 +784,37 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     const preview = voicePreviewRef.current;
     if (preview) preview.scrollTop = preview.scrollHeight;
   }, [voicePreviewText]);
+
+  const appendStagedAttachments = useCallback((incoming: StagedAttachment[], existingError?: string | null) => {
+    if (incoming.length === 0) {
+      if (existingError) setAttachmentError(existingError);
+      return;
+    }
+    let overflowReported = false;
+    setStagedAttachments((prev) => {
+      const remaining = Math.max(0, MAX_ATTACHMENTS - prev.length);
+      const allowed = incoming.slice(0, remaining);
+      const overflow = incoming.slice(remaining);
+      if (overflow.length > 0) {
+        for (const item of overflow) {
+          if (item.previewUrl?.startsWith('blob:')) {
+            try { URL.revokeObjectURL(item.previewUrl); } catch { /* ignore */ }
+          }
+        }
+        if (!overflowReported) {
+          overflowReported = true;
+          const capMessage = `Only ${MAX_ATTACHMENTS} files are allowed per message.`;
+          queueMicrotask(() => {
+            setAttachmentError(existingError ? `${existingError} ${capMessage}` : capMessage);
+          });
+        }
+      }
+      return allowed.length > 0 ? [...prev, ...allowed] : prev;
+    });
+    if (existingError) {
+      setAttachmentError(existingError);
+    }
+  }, []);
 
   const processFiles = useCallback(async (files: FileList | File[], options: { fromPaste?: boolean } = {}) => {
     const selected = Array.from(files);
@@ -911,12 +947,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     }
 
     const next = filesToStage.flatMap((file) => stagedByFile.get(file) ?? []);
-    if (next.length > 0) setStagedAttachments((prev) => [...prev, ...next]);
-
-    if (firstError) {
-      setAttachmentError(firstError);
-    }
-  }, [stagedAttachments, uploadConfig, uploadsEnabled, attachmentPolicy]);
+    appendStagedAttachments(next, firstError);
+  }, [appendStagedAttachments, stagedAttachments, uploadConfig, uploadsEnabled, attachmentPolicy]);
 
   // Drag & drop handlers (exposed via className on parent)
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -1044,16 +1076,16 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       ? `/api/files/raw?path=${encodeURIComponent(reference.canonicalPath)}`
       : undefined;
 
-    setStagedAttachments((prev) => ([...prev, {
+    appendStagedAttachments([{
       id: crypto.randomUUID ? crypto.randomUUID() : `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       file: syntheticFile,
       origin: 'server_path',
       mode: 'file_reference',
       previewUrl,
       relativePath: reference.canonicalPath,
-    }]));
+    }]);
     focusInput();
-  }, [attachByPathEnabled, ensureUploadConfigLoaded, focusInput, stagedAttachments.length]);
+  }, [appendStagedAttachments, attachByPathEnabled, ensureUploadConfigLoaded, focusInput, stagedAttachments.length]);
 
   // Expose focus/add-to-chat methods to parent
   useImperativeHandle(ref, () => ({
@@ -1601,12 +1633,12 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                   <button
                     type="button"
                     onClick={handleVoiceButton}
-                    disabled={voiceIsStarting || voiceState === 'transcribing'}
+                    disabled={voiceIsStarting || voiceState === 'transcribing' || voiceCallActive}
                     aria-label={voiceButtonLabel}
                     aria-pressed={voiceState === 'recording'}
                     data-active={voiceState === 'recording' ? 'true' : undefined}
                     title={voiceButtonLabel}
-                    className={`shell-icon-button relative shrink-0 min-h-11 min-w-11 ${voiceState === 'recording' ? 'text-operator-text' : ''} disabled:cursor-not-allowed disabled:opacity-60`}
+                    className={`shell-icon-button relative shrink-0 min-h-[44px] min-w-[44px] ${voiceState === 'recording' ? 'text-operator-text' : ''} disabled:cursor-not-allowed disabled:opacity-60`}
                   >
                     {voiceIsStarting || voiceState === 'transcribing' ? (
                       <Loader2 size={16} className="animate-spin" aria-hidden="true" />
@@ -1622,7 +1654,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                       onClick={discardRecording}
                       aria-label="Cancel voice recording"
                       title="Cancel recording"
-                      className="shell-icon-button shrink-0 min-h-11 min-w-11 text-muted-foreground"
+                      className="shell-icon-button shrink-0 min-h-[44px] min-w-[44px] text-muted-foreground"
                     >
                       <X size={16} aria-hidden="true" />
                     </button>
@@ -1633,7 +1665,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 type="button"
                 onClick={openUploadFilesPicker}
                 disabled={!uploadsEnabled}
-                className="shell-icon-button shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+                className="shell-icon-button shrink-0 max-sm:min-h-[44px] max-sm:min-w-[44px] disabled:cursor-not-allowed disabled:opacity-50"
                 title={uploadsEnabled ? 'Attach photos or files' : 'Uploads disabled by configuration'}
                 aria-label={uploadsEnabled ? 'Attach photos or files' : 'Uploads disabled by configuration'}
               >
@@ -1643,7 +1675,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 <button
                   type="button"
                   onClick={onOpenCommandPalette}
-                  className="shell-icon-button shrink-0"
+                  className="shell-icon-button shrink-0 max-sm:min-h-[44px] max-sm:min-w-[44px]"
                   title="Open command palette"
                   aria-label="Open command palette"
                 >
@@ -1694,7 +1726,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                   data-better-native=""
                   aria-label="Better: deepen this draft"
                   title={betterTitle}
-                  className={`ml-auto inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-[3px] border border-border bg-transparent px-2.5 text-[0.867rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised sm:ml-0 sm:min-h-8 ${!draftText.trim() || better.busy || isRecording ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
+                  className={`ml-auto inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[3px] border border-border bg-transparent px-2.5 text-[0.867rem] font-medium text-foreground transition-colors duration-[120ms] hover:bg-raised sm:ml-0 sm:min-h-8 sm:min-w-0 ${!draftText.trim() || better.busy || isRecording ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
                 >
                   <Sparkles size={14} aria-hidden="true" />
                   <span className="hidden sm:inline">Better</span>
@@ -1706,7 +1738,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 disabled={isPreparingInline || isStagingAttachments || isRecording}
                 aria-label={isPreparingInline || isStagingAttachments ? 'Preparing attachments...' : 'Send message'}
                 aria-busy={isPreparingInline || isStagingAttachments}
-                className={`send-btn ${better.available ? '' : 'ml-auto'} inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 ${isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
+                className={`send-btn ${better.available ? '' : 'ml-auto'} inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[3px] border-none bg-primary px-3.5 text-[0.867rem] font-semibold text-primary-foreground transition-[filter] duration-[120ms] sm:ml-0 sm:min-h-8 sm:min-w-0 ${isPreparingInline || isStagingAttachments || isRecording ? 'cursor-not-allowed opacity-50' : 'hover:brightness-110'} ${sendPulse ? 'animate-send-pulse' : ''} ${sendError ? 'animate-shake' : ''}`}
               >
                 Send
                 {isPreparingInline || isStagingAttachments ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}

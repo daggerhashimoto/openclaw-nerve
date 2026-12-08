@@ -333,9 +333,18 @@ export class RealtimeCallTransport {
         case 'speech-stopped':
           this.options.callbacks.onStatus('thinking');
           break;
-        case 'error':
+        case 'error': {
+          const rejectsResponseRequest = event.source !== 'transcription';
+          if (rejectsResponseRequest && this.responseState === 'requested') {
+            this.responseState = 'idle';
+          }
           this.options.callbacks.onNotice(event.message);
+          if (rejectsResponseRequest && this.responseState === 'idle' && this.pendingResponseCreate && !this.closed) {
+            this.pendingResponseCreate = false;
+            this.requestResponseCreate();
+          }
           break;
+        }
         case 'ignored':
         default:
           break;

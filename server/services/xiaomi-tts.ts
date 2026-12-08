@@ -56,6 +56,7 @@ export async function synthesizeXiaomi(
         voice: effectiveVoice,
       },
     }),
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!resp.ok) {
@@ -68,7 +69,12 @@ export async function synthesizeXiaomi(
   try {
     payload = await resp.json();
   } catch (err) {
-    console.error('[tts:xiaomi] Failed to parse JSON:', (err as Error).message);
+    const error = err as Error;
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      console.error('[tts:xiaomi] Response body timed out:', error.message);
+      return { ok: false, status: 504, message: 'Xiaomi MiMo TTS request timed out' };
+    }
+    console.error('[tts:xiaomi] Failed to parse JSON:', error.message);
     return { ok: false, status: 502, message: 'Xiaomi MiMo returned invalid JSON' };
   }
 

@@ -126,22 +126,52 @@ export function createNativeCallNotifier(
   delivery: NativePushDelivery,
   options: {
     now?: () => number;
-    /** The agent's display name (`main` → `Kim`); undefined falls back to one made from the id. */
+    /** The agent's display name (`main` -> `Kim`); undefined falls back to one made from the id. */
     resolveAgentName?: (agentId: string) => Promise<string | undefined>;
   } = {},
 ): NativeCallNotifier {
   const now = options.now ?? Date.now;
   const nameFor = async (agentId: string) => (await options.resolveAgentName?.(agentId).catch(() => undefined)) ?? agentDisplayName(agentId);
+
+  // Serialize sends per call id so a ring cannot overtake or overwrite a call-ended push in FCM.
+  const tails = new Map<string, Promise<void>>();
+  const inOrder = (id: string, task: () => Promise<void>): Promise<void> => {
+    const previous = tails.get(id) ?? Promise.resolve();
+    const next = previous.then(task, task);
+    tails.set(id, next);
+    const done = () => {
+      if (tails.get(id) === next) tails.delete(id);
+    };
+    void next.then(done, done);
+    return next;
+  };
+
+  // Ends are recorded synchronously before queuing, so a ring still awaiting its
+  // name lookup sees that the call is over and never rings the phone.
+  const endedCalls = new Set<string>();
+
   return {
-    async onIncomingCall(request) {
+    onIncomingCall(request) {
       // A request that has already stopped ringing must not ring a phone.
-      if (request.state !== 'ringing' || request.ringUntil <= now()) return;
-      const agentName = await nameFor(request.agentId);
-      await delivery.sendToAll(buildIncomingCallMessage(request, now(), agentName));
+      if (request.state !== 'ringing' || request.ringUntil <= now()) return Promise.resolve();
+      return inOrder(request.id, async () => {
+        if (endedCalls.has(request.id)) return;
+        const agentName = await nameFor(request.agentId);
+        if (endedCalls.has(request.id)) return;
+        if (request.ringUntil <= now()) return;
+        await delivery.sendToAll(buildIncomingCallMessage(request, now(), agentName));
+      });
     },
-    async onCallRequestEnded(request) {
-      const agentName = await nameFor(request.agentId);
-      await delivery.sendToAll(buildCallEndedMessage(request, now(), agentName));
+    onCallRequestEnded(request) {
+      endedCalls.add(request.id);
+      return inOrder(request.id, async () => {
+        try {
+          const agentName = await nameFor(request.agentId);
+          await delivery.sendToAll(buildCallEndedMessage(request, now(), agentName));
+        } finally {
+          endedCalls.delete(request.id);
+        }
+      });
     },
   };
 }

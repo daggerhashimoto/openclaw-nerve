@@ -62,6 +62,7 @@ export async function transcribe(
       'Content-Type': `multipart/form-data; boundary=${boundary}`,
     },
     body: payload,
+    signal: AbortSignal.timeout(60_000),
   });
 
   if (!resp.ok) {

@@ -89,8 +89,8 @@ function inPlaceOf(reference: ChatMessage, entry: ChatMessage): ChatMessage {
   };
 }
 
-function keyOf(sessionKey: string, reference: ChatMessage): string {
-  return `${sessionKey}\u0000${reference.__openclaw!.id!}`;
+function keyOf(sessionKey: string, sessionId: string | undefined, reference: ChatMessage): string {
+  return `${sessionKey}\u0000${sessionId ?? ''}\u0000${reference.__openclaw!.id!}`;
 }
 
 function remember(cache: Map<string, ChatMessage>, key: string, entry: ChatMessage, limit: number): void {
@@ -106,7 +106,7 @@ async function recover(
   reference: ChatMessage,
 ): Promise<ChatMessage> {
   const messageId = reference.__openclaw!.id!;
-  const cacheKey = keyOf(sessionKey, reference);
+  const cacheKey = keyOf(sessionKey, sessionId, reference);
   const cached = recovered.get(cacheKey);
   if (cached) return inPlaceOf(reference, cached);
   const missedAt = misses.get(cacheKey);
@@ -143,7 +143,7 @@ export async function withWholeRows(
     const message = messages[i];
     if (!message.__openclaw?.id) continue;
     if (wanted.size < MAX_RECOVERED_ROWS && isPlaceholder(message)) wanted.add(message);
-    else if (!reread && isCutShort(message) && expanded.has(keyOf(sessionKey, message))) reread = true;
+    else if (!reread && isCutShort(message) && expanded.has(keyOf(sessionKey, sessionId, message))) reread = true;
   }
   if (wanted.size === 0 && !reread) return messages;
   const whole = new Map<ChatMessage, ChatMessage>(await Promise.all(
@@ -152,7 +152,7 @@ export async function withWholeRows(
   return messages.map((message) => {
     const recoveredRow = whole.get(message);
     if (recoveredRow) return recoveredRow;
-    const read = isCutShort(message) ? expanded.get(keyOf(sessionKey, message)) : undefined;
+    const read = isCutShort(message) ? expanded.get(keyOf(sessionKey, sessionId, message)) : undefined;
     return read ? inPlaceOf(message, read) : message;
   });
 }
@@ -170,7 +170,7 @@ export async function readWholeMessage(
 ): Promise<ChatMessage> {
   const messageId = reference.__openclaw?.id;
   if (!messageId) throw new Error('This message has no transcript id');
-  const cacheKey = keyOf(sessionKey, reference);
+  const cacheKey = keyOf(sessionKey, sessionId, reference);
   const cached = expanded.get(cacheKey);
   if (cached) return inPlaceOf(reference, cached);
   const answer = await rpc('chat.message.get', { sessionKey, messageId, ...(sessionId ? { sessionId } : {}) });
@@ -183,7 +183,21 @@ export async function readWholeMessage(
   return inPlaceOf(reference, entry);
 }
 
-/** Forget recovered and expanded entries (tests). */
+/** Forget recovered and expanded entries for a single session key (e.g. on reset). */
+export function clearSessionRecoveredRows(sessionKey: string): void {
+  const prefix = `${sessionKey}\u0000`;
+  for (const key of recovered.keys()) {
+    if (key.startsWith(prefix)) recovered.delete(key);
+  }
+  for (const key of misses.keys()) {
+    if (key.startsWith(prefix)) misses.delete(key);
+  }
+  for (const key of expanded.keys()) {
+    if (key.startsWith(prefix)) expanded.delete(key);
+  }
+}
+
+/** Forget recovered and expanded entries (reconnect or tests). */
 export function clearRecoveredRows(): void {
   recovered.clear();
   misses.clear();

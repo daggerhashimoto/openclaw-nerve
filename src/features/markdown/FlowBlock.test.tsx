@@ -253,6 +253,24 @@ describe('FlowBlock', () => {
     expect(summary?.textContent).toContain('Incoming task / observation to Decision layer');
     expect(summary?.textContent).toContain('Execution + verification to Decision layer, retry');
   });
+
+  it('uses full-opacity text-muted-foreground on subtitles for WCAG AA contrast', () => {
+    render(
+      <FlowBlock
+        spec={{
+          title: 'Pipeline',
+          subtitle: 'High-contrast caption',
+          nodes: [{ id: 'a', label: 'Start', tone: 'neutral' }],
+          edges: [],
+          groups: [],
+        }}
+      />,
+    );
+
+    const subtitle = screen.getByText('High-contrast caption');
+    expect(subtitle).toHaveClass('text-muted-foreground');
+    expect(subtitle.className).not.toContain('text-muted-foreground/80');
+  });
 });
 
 describe('MarkdownRenderer flow fences', () => {

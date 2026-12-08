@@ -56,5 +56,6 @@ describe('OpenAI TTS model routing', () => {
     expect(realtimeSpeech).not.toHaveBeenCalled();
     const payload = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
     expect(payload).toMatchObject({ model: 'gpt-4o-mini-tts', voice: 'nova', input: 'Hello Shaun' });
+    expect(fetchMock.mock.calls[0]![1]!.signal).toBeInstanceOf(AbortSignal);
   });
 });

@@ -333,7 +333,7 @@ export function routeTypedMessage(
   const keyed = new Map<string, string>();
   let allKeyed = lines.length > 0;
   for (const line of lines) {
-    const m = /^([a-z][a-z0-9_]*|\d+)\s*[:.)]\s*(.+)$/iu.exec(line);
+    const m = /^([a-z][a-z0-9_-]*|\d+)\s*[:.)]\s*(.+)$/iu.exec(line);
     const key = m?.[1];
     const question = key === undefined
       ? undefined

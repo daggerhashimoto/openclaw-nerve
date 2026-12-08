@@ -128,6 +128,8 @@ function ToolGroupBlockInner({ msg, index, isCollapsed, onToggleCollapse, search
 
 /** Collapsible block displaying a group of consecutive tool calls. */
 export const ToolGroupBlock = memo(ToolGroupBlockInner, (prev, next) => {
+  if (prev.index !== next.index) return false;
+  if (prev.onToggleCollapse !== next.onToggleCollapse) return false;
   if (prev.msg !== next.msg) return false;
   if (prev.isCollapsed !== next.isCollapsed) return false;
   if (prev.searchQuery !== next.searchQuery) return false;

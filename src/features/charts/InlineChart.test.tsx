@@ -90,4 +90,15 @@ describe('InlineChart', () => {
     const { container } = render(<InlineChart chart={chart} />);
     expect(container).toBeTruthy();
   });
+
+  it('catches malformed chart render errors inside its ErrorBoundary', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const malformed = {
+      type: 'bar',
+      data: null,
+    } as unknown as ChartData;
+    const { container } = render(<InlineChart chart={malformed} />);
+    expect(container.textContent).toContain('Chart failed to render');
+    errorSpy.mockRestore();
+  });
 });

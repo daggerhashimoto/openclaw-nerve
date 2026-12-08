@@ -1060,6 +1060,148 @@ describe('useModelEffort', () => {
       expect(result.current.selectedModel).toBe(QWEN.id);
     });
 
+    it('does not roll back effort or show an error in a room opened while an earlier effort patch fails', async () => {
+      stubRuntime({ [MAIN]: GLM.id, [OTHER]: QWEN.id });
+      let failFirst: () => void = () => {};
+      const rpc = vi.fn()
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { failFirst = () => reject(new Error('effort failed')); }))
+        .mockRejectedValueOnce(new Error('effort retry failed'));
+      const rooms = useRooms([
+        { key: MAIN, model: GLM.id, thinkingLevel: 'low' },
+        { key: OTHER, model: QWEN.id, thinkingLevel: 'high' },
+      ], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.selectedEffort).toBe('low');
+      });
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let changePromise: Promise<void> = Promise.resolve();
+      await act(async () => {
+        changePromise = result.current.handleEffortChange('medium');
+      });
+      expect(result.current.selectedEffort).toBe('medium');
+
+      // Switch rooms while MAIN's effort patch is in flight
+      rooms.currentSession = OTHER;
+      rerender();
+      expect(result.current.selectedEffort).toBe('high');
+
+      await act(async () => {
+        failFirst();
+        await vi.advanceTimersByTimeAsync(1_100);
+        await changePromise;
+      });
+
+      // OTHER's effort and error state must remain untouched
+      expect(result.current.selectedEffort).toBe('high');
+      expect(result.current.uiError).toBeNull();
+    });
+
+    it('clears the 3s effort unlock timer when switching rooms so it does not unlock the new room', async () => {
+      stubRuntime({ [MAIN]: GLM.id, [OTHER]: QWEN.id });
+      const rpc = vi.fn().mockResolvedValue({ ok: true });
+      const rooms = useRooms([
+        { key: MAIN, model: GLM.id, thinkingLevel: 'low' },
+        { key: OTHER, model: QWEN.id, thinkingLevel: 'low' },
+      ], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.selectedEffort).toBe('low');
+      });
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await act(async () => {
+        await result.current.handleEffortChange('high');
+      });
+
+      // Switch to OTHER at 1s and start a new effort change there
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      rooms.currentSession = OTHER;
+      rerender();
+      await act(async () => {
+        await result.current.handleEffortChange('medium');
+      });
+      // Commit OTHER's optimistic session update so prevEffortSource records OTHER:medium
+      // and the later stale OTHER:low poll must pass through the lock check.
+      rerender();
+      expect(result.current.selectedEffort).toBe('medium');
+
+      // Advance past MAIN's 3s mark (2.1s more = 3.1s since MAIN's pick, 2.1s since OTHER's pick)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+
+      // Stale poll on OTHER must still be blocked by OTHER's own optimistic lock
+      rooms.sessions = rooms.sessions.map((row) => (row.key === OTHER ? { ...row, thinkingLevel: 'low' } : row));
+      rerender();
+      expect(result.current.selectedEffort).toBe('medium');
+    });
+
+    it('cancels an earlier overlapping effort unlock timer before scheduling a newer one', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const resolvers: Array<() => void> = [];
+      const rpc = vi.fn(() => new Promise<{ ok: boolean }>((resolve) => {
+        resolvers.push(() => resolve({ ok: true }));
+      }));
+      const rooms = useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.selectedEffort).toBe('low');
+      });
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      // Start two overlapping effort picks in the same room
+      let pick1: Promise<void> = Promise.resolve();
+      let pick2: Promise<void> = Promise.resolve();
+      await act(async () => {
+        pick1 = result.current.handleEffortChange('medium');
+        pick2 = result.current.handleEffortChange('high');
+      });
+      expect(resolvers).toHaveLength(2);
+      expect(result.current.selectedEffort).toBe('high');
+
+      // Pick 1 finishes first and schedules its 3s unlock timer
+      await act(async () => {
+        resolvers[0]();
+        await pick1;
+      });
+
+      // 1s later, Pick 2 finishes and replaces the unlock timer with a fresh 3s timer
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+        resolvers[1]();
+        await pick2;
+      });
+      // Commit MAIN:high into prevEffortSource so the subsequent stale MAIN:low poll
+      // must actually evaluate the optimistic lock instead of short-circuiting.
+      rerender();
+
+      // Advance 2.1s more (past Pick 1's 3s mark, before Pick 2's 3s mark)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+
+      // Stale poll must still be blocked because Pick 1's timer was cleared
+      rooms.sessions = rooms.sessions.map((row) => (row.key === MAIN ? { ...row, thinkingLevel: 'low' } : row));
+      rerender();
+      expect(result.current.selectedEffort).toBe('high');
+
+      // Once Pick 2's own 3s unlock timer fires, sync-back resumes normally
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      rooms.sessions = rooms.sessions.map((row) => (row.key === MAIN ? { ...row, thinkingLevel: 'medium' } : row));
+      rerender();
+      expect(result.current.selectedEffort).toBe('medium');
+    });
+
     it('still lets the confirmation poll set the model of the room the pick was made in', async () => {
       const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
       const rpc = vi.fn().mockResolvedValue({ ok: true });

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@/types';
-import { clearRecoveredRows, isCutShort, readWholeMessage, withWholeRows } from './oversizedRows';
+import { clearRecoveredRows, clearSessionRecoveredRows, isCutShort, readWholeMessage, withWholeRows } from './oversizedRows';
 
 const CAP = 8000;
 const LONG = 'word '.repeat(4000).trim();
@@ -120,5 +120,24 @@ describe('withWholeRows: cut messages', () => {
     expect(out[0].content).toEqual([{ type: 'text', text: LONG }]);
     expect(isCutShort(out[1])).toBe(true);
     expect(asked()).toEqual(['p-1']);
+  });
+
+  it('keys cached entries by sessionId and evicts only the target session on clearSessionRecoveredRows', async () => {
+    const { rpc } = gateway();
+    await readWholeMessage(rpc, 'k', 'sid-1', cutReply('a-1'));
+    await readWholeMessage(rpc, 'other', 'sid-1', cutReply('a-1'));
+
+    // Same sessionKey and messageId under a new sessionId must not reuse the old session's cached full entry
+    const differentSid = await withWholeRows(rpc, 'k', 'sid-2', [cutReply('a-1')]);
+    expect(isCutShort(differentSid[0])).toBe(true);
+
+    // Same sessionKey and sessionId still hits cache before eviction
+    const sameSid = await withWholeRows(rpc, 'k', 'sid-1', [cutReply('a-1')]);
+    expect(isCutShort(sameSid[0])).toBe(false);
+
+    // Evicting 'k' drops 'k' entries without touching 'other'
+    clearSessionRecoveredRows('k');
+    expect(isCutShort((await withWholeRows(rpc, 'k', 'sid-1', [cutReply('a-1')]))[0])).toBe(true);
+    expect(isCutShort((await withWholeRows(rpc, 'other', 'sid-1', [cutReply('a-1')]))[0])).toBe(false);
   });
 });

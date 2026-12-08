@@ -414,7 +414,7 @@ export function FlowBlock({ spec }: { spec: FlowSpec }) {
             </div>
           )}
           {spec.subtitle && (
-            <div className="mt-0.5 text-[0.72rem] leading-snug text-muted-foreground/80">
+            <div className="mt-0.5 text-[0.72rem] leading-snug text-muted-foreground">
               {spec.subtitle}
             </div>
           )}

@@ -453,10 +453,14 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   // Return false if props changed (do re-render)
   
   // Message identity and state
+  if (prev.index !== next.index) return false;
+  if (prev.memoryKey !== next.memoryKey) return false;
   if (prev.msg.tempId !== next.msg.tempId) return false;
   if (prev.msg.pending !== next.msg.pending) return false;
   if (prev.msg.failed !== next.msg.failed) return false;
   if (prev.msg.streaming !== next.msg.streaming) return false;
+  if (prev.msg.intermediate !== next.msg.intermediate) return false;
+  if (prev.msg.isVoice !== next.msg.isVoice) return false;
   
   // Collapse states
   if (prev.isCollapsed !== next.isCollapsed) return false;
@@ -483,11 +487,11 @@ export const MessageBubble = memo(MessageBubbleInner, (prev, next) => {
   if (prev.msg.thinkingDurationMs !== next.msg.thinkingDurationMs) return false;
   
   // Charts
-  if (prev.msg.charts?.length !== next.msg.charts?.length) return false;
+  if (prev.msg.charts !== next.msg.charts) return false;
   
   // Images and attachment metadata
-  if (prev.msg.images?.length !== next.msg.images?.length) return false;
-  if (prev.msg.extractedImages?.length !== next.msg.extractedImages?.length) return false;
+  if (prev.msg.images !== next.msg.images) return false;
+  if (prev.msg.extractedImages !== next.msg.extractedImages) return false;
   if ((prev.msg.uploadAttachments?.length || 0) !== (next.msg.uploadAttachments?.length || 0)) return false;
   if ((prev.msg.uploadAttachments || []).some((attachment, idx) => {
     const nextAttachment = next.msg.uploadAttachments?.[idx];

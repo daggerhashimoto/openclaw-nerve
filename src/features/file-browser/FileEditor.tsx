@@ -51,11 +51,15 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
       let docContent = latestContentRef.current;
       let langExt = await getLanguageExtension(file.name, docContent);
       if (destroyed) return;
-      if (latestContentRef.current !== docContent) {
+      // Recheck after each async language load so both language and initial doc match the latest content.
+      let attempts = 0;
+      while (latestContentRef.current !== docContent && attempts < 5) {
+        attempts += 1;
         docContent = latestContentRef.current;
         langExt = await getLanguageExtension(file.name, docContent);
         if (destroyed) return;
       }
+      docContent = latestContentRef.current;
 
       const extensions: Extension[] = [
         lineNumbers(),

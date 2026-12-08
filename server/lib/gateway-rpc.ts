@@ -68,10 +68,24 @@ export interface GatewayRpcOptions {
   expectFinal?: boolean;
 }
 
-export class GatewayRpcClosedError extends Error {
+export class GatewayRpcTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GatewayRpcTransportError';
+  }
+}
+
+export class GatewayRpcClosedError extends GatewayRpcTransportError {
   constructor(message = 'Gateway RPC closed') {
     super(message);
     this.name = 'GatewayRpcClosedError';
+  }
+}
+
+export class GatewayRpcResponseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GatewayRpcResponseError';
   }
 }
 
@@ -229,7 +243,10 @@ function ensureConnection(): void {
     });
   } catch (err) {
     connecting = false;
-    rejectConnect(`Failed to create gateway WebSocket: ${err instanceof Error ? err.message : String(err)}`);
+    rejectConnect(
+      `Failed to create gateway WebSocket: ${err instanceof Error ? err.message : String(err)}`,
+      GatewayRpcTransportError,
+    );
     return;
   }
 
@@ -240,7 +257,10 @@ function ensureConnection(): void {
     if (!connecting || activeSocket !== socket) return;
     connecting = false;
     activeSocket = null;
-    rejectConnect(`Gateway connect handshake timeout after ${CONNECT_TIMEOUT_MS}ms`);
+    rejectConnect(
+      `Gateway connect handshake timeout after ${CONNECT_TIMEOUT_MS}ms`,
+      GatewayRpcTransportError,
+    );
     try {
       socket.close();
     } catch {
@@ -301,7 +321,7 @@ function ensureConnection(): void {
         pending.delete(msg.id);
         clearTimeout(call.timer);
         if (msg.ok === false) {
-          call.reject(new Error(msg.error?.message || 'RPC error'));
+          call.reject(new GatewayRpcResponseError(msg.error?.message || 'RPC error'));
         } else {
           call.resolve(msg.payload ?? msg.result ?? msg);
         }
@@ -331,14 +351,14 @@ function ensureConnection(): void {
     clearConnectTimer();
 
     if (!wasConnected && wasConnecting) {
-      rejectConnect('Gateway connection closed before connect completed');
+      rejectConnect('Gateway connection closed before connect completed', GatewayRpcTransportError);
     } else {
       connectPromise = null;
       connectResolve = null;
       connectReject = null;
     }
 
-    rejectAllPending('Gateway connection closed');
+    rejectAllPending('Gateway connection closed', GatewayRpcTransportError);
 
     // Auto-reconnect after a delay (only if we had a working connection and are not closing)
     if (wasConnected && !reconnectTimer && !suppressReconnect && !shuttingDown) {
@@ -432,7 +452,7 @@ export async function gatewayRpcCall(
     const timer = setTimeout(() => {
       pending.delete(reqId);
       notifyDrainWaiters();
-      reject(new Error(`Gateway RPC timeout after ${timeoutMs}ms calling ${method}`));
+      reject(new GatewayRpcTransportError(`Gateway RPC timeout after ${timeoutMs}ms calling ${method}`));
     }, timeoutMs);
 
     pending.set(reqId, { resolve, reject, timer, expectFinal: options.expectFinal === true });
@@ -442,7 +462,7 @@ export async function gatewayRpcCall(
       pending.delete(reqId);
       clearTimeout(timer);
       notifyDrainWaiters();
-      reject(new Error('Gateway connection not ready'));
+      reject(new GatewayRpcTransportError('Gateway connection not ready'));
     }
   });
 }

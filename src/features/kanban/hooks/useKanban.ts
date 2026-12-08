@@ -88,6 +88,10 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
   const [filters, setFilters] = useState<KanbanFilters>(EMPTY_FILTERS);
   const [boardConfig, setBoardConfig] = useState<BoardConfig | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const filtersRef = useRef(filters);
+  useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
 
   /* ── Fetch board config (columns are user-configurable) ── */
   useEffect(() => {
@@ -116,10 +120,12 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
       setError(null);
     }
     try {
-      const qs = buildQuery(f ?? filters);
+      const targetFilters = f ?? filtersRef.current;
+      const qs = buildQuery(targetFilters);
       const res = await fetch(`/api/kanban/tasks?${qs}`, { signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: TasksResponse = await res.json();
+      if (!f && buildQuery(filtersRef.current) !== qs) return false;
       setTasks(data.items);
       setTotal(data.total);
       if (!silent) setError(null);
@@ -132,7 +138,7 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [filters]);
+  }, []);
 
   /* Initial fetch + refetch on filter change */
   useEffect(() => {

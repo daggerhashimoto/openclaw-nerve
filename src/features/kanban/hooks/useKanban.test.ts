@@ -93,4 +93,45 @@ describe('useKanban polling', () => {
     await advance(0);
     expect(taskCalls()).toBe(2);
   });
+
+  it('uses latest active filters during 409 reorder conflict recovery', async () => {
+    let resolveReorder!: (res: Response) => void;
+    const seenTaskUrls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/reorder') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => { resolveReorder = resolve; });
+      }
+      if (url.startsWith('/api/kanban/tasks')) {
+        seenTaskUrls.push(url);
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }));
+
+    const { result } = renderHook(() => useKanban());
+    await advance(0);
+
+    // Start reorder under initial empty filters
+    const staleReorder = result.current.reorderTask;
+    const reorderPromise = staleReorder('t-1', 1, 'review', 0).catch((err) => err as Error);
+
+    // User narrows search filter while reorder POST is still pending
+    await act(async () => {
+      result.current.setFilters({ q: 'needle', priority: [], assignee: '', labels: [] });
+    });
+    await advance(0);
+
+    // Reorder returns 409 -> recovery GET must query with q=needle, not empty filters
+    resolveReorder(new Response(JSON.stringify({ error: 'version_conflict' }), {
+      status: 409,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    const err = await reorderPromise;
+    expect(err).toBeInstanceOf(Error);
+    expect(seenTaskUrls.at(-1)).toContain('q=needle');
+  });
 });

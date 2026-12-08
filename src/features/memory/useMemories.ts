@@ -263,8 +263,31 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     const requestGeneration = generationRef.current;
     setError(null);
 
-    let removedRows: Memory[] = [];
+    const headerKeyOf = (m: Memory) => `${m.type}:${m.date ?? ''}:${m.text}`;
+    const isHeaderRow = (m: Memory) => m.type === 'section' || m.type === 'daily';
+    const annotateRows = (list: Memory[]) => {
+      let currentSection = '__root__';
+      const seenInSection = new Map<string, number>();
+      return list.map((m) => {
+        if (isHeaderRow(m)) {
+          currentSection = headerKeyOf(m);
+          return { row: m, sectionKey: currentSection, rowKey: `header:${currentSection}` };
+        }
+        const base = `item:${currentSection}:${m.date ?? ''}:${m.text}`;
+        const occ = (seenInSection.get(base) ?? 0) + 1;
+        seenInSection.set(base, occ);
+        return { row: m, sectionKey: currentSection, rowKey: `${base}#${occ}` };
+      });
+    };
+
+    type CapturedRow = { row: Memory; sectionKey: string; rowKey: string };
+    let capturedRows: CapturedRow[] = [];
     let anchorIndex = 0;
+    let isHeaderDelete = false;
+    let owningSectionKey = '__root__';
+    let offsetInSection = 0;
+    let prevSectionKey: string | null = null;
+    let nextSectionKey: string | null = null;
 
     // Dim the matching rows while the request runs. The request goes out whether or not a row matches:
     // the server answers for the file, and its 404 is the error shown.
@@ -276,20 +299,42 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       );
       if (removedIndex === -1) return prev;
 
+      const annotated = annotateRows(prev);
       let indicesToDelete: number[] = [removedIndex];
-      if (type === 'section' || type === 'daily') {
+      isHeaderDelete = isHeaderRow(prev[removedIndex]);
+      if (isHeaderDelete) {
         let endIndex = prev.length;
         for (let i = removedIndex + 1; i < prev.length; i++) {
-          if (prev[i].type === 'section' || prev[i].type === 'daily') {
+          if (isHeaderRow(prev[i])) {
             endIndex = i;
             break;
           }
         }
         indicesToDelete = Array.from({ length: endIndex - removedIndex }, (_, i) => removedIndex + i);
+        // Track neighboring section headers so rollback places the restored block on section boundaries.
+        for (let i = removedIndex - 1; i >= 0; i--) {
+          if (isHeaderRow(prev[i])) {
+            prevSectionKey = headerKeyOf(prev[i]);
+            break;
+          }
+        }
+        if (endIndex < prev.length && isHeaderRow(prev[endIndex])) {
+          nextSectionKey = headerKeyOf(prev[endIndex]);
+        }
+      } else {
+        owningSectionKey = annotated[removedIndex].sectionKey;
+        let secStart = -1;
+        for (let i = removedIndex - 1; i >= 0; i--) {
+          if (isHeaderRow(prev[i])) {
+            secStart = i;
+            break;
+          }
+        }
+        offsetInSection = secStart === -1 ? removedIndex : removedIndex - secStart - 1;
       }
 
       anchorIndex = removedIndex;
-      removedRows = indicesToDelete.map(i => prev[i]);
+      capturedRows = indicesToDelete.map(i => annotated[i]);
 
       return prev.map((m, i) =>
         indicesToDelete.includes(i) ? { ...m, deleting: true } : m
@@ -304,24 +349,57 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     };
     const removeTimeout = scheduleTimeout(removeDeleting, 300);
 
-    const sameMemoryRow = (a: Memory, b: Memory) =>
-      a.text === b.text && a.type === b.type && a.date === b.date;
-
     const rollbackFailure = (message: string) => {
       clearTimeout(removeTimeout);
       timeoutsRef.current = timeoutsRef.current.filter(activeTimeout => activeTimeout !== removeTimeout);
       setMemories(prev => {
-        if (removedAfterDelay && removedRows.length > 0) {
-          // Restore only affected rows into current state, preserving unrelated rows added
-          // by a concurrent refresh and avoiding duplicates if already restored.
-          const next = prev.map(m =>
-            removedRows.some(r => sameMemoryRow(m, r)) ? { ...m, deleting: false, failed: true } : m
+        if (removedAfterDelay && capturedRows.length > 0) {
+          // Restore only affected rows using section-aware keys and current section boundaries,
+          // preserving unrelated rows added by concurrent edits or refreshes without duplicates.
+          const currentAnnotated = annotateRows(prev);
+          const capturedKeys = new Set(capturedRows.map(c => c.rowKey));
+          const existingKeys = new Set(currentAnnotated.map(c => c.rowKey));
+          const next = currentAnnotated.map(c =>
+            capturedKeys.has(c.rowKey) ? { ...c.row, deleting: false, failed: true } : c.row
           );
-          const missing = removedRows
-            .filter(r => !next.some(m => sameMemoryRow(m, r)))
-            .map(r => ({ ...r, deleting: false, failed: true }));
+          const missing = capturedRows
+            .filter(c => !existingKeys.has(c.rowKey))
+            .map(c => ({ ...c.row, deleting: false, failed: true }));
           if (missing.length === 0) return next;
-          const insertAt = Math.min(anchorIndex, next.length);
+
+          let insertAt = Math.min(anchorIndex, next.length);
+          if (isHeaderDelete) {
+            const nextHdrIdx = nextSectionKey
+              ? next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === nextSectionKey)
+              : -1;
+            if (nextHdrIdx !== -1) {
+              insertAt = nextHdrIdx;
+            } else if (prevSectionKey) {
+              const prevHdrIdx = next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === prevSectionKey);
+              if (prevHdrIdx !== -1) {
+                let endOfPrevSection = next.length;
+                for (let i = prevHdrIdx + 1; i < next.length; i++) {
+                  if (isHeaderRow(next[i])) {
+                    endOfPrevSection = i;
+                    break;
+                  }
+                }
+                insertAt = endOfPrevSection;
+              }
+            }
+          } else if (owningSectionKey !== '__root__') {
+            const secIdx = next.findIndex(m => isHeaderRow(m) && headerKeyOf(m) === owningSectionKey);
+            if (secIdx !== -1) {
+              let secEnd = next.length;
+              for (let i = secIdx + 1; i < next.length; i++) {
+                if (isHeaderRow(next[i])) {
+                  secEnd = i;
+                  break;
+                }
+              }
+              insertAt = Math.min(secIdx + 1 + offsetInSection, secEnd);
+            }
+          }
           next.splice(insertAt, 0, ...missing);
           return next;
         }

@@ -895,8 +895,9 @@ function TodayNotes({
 }) {
   const errors = offline ? [] : relevant.filter((source) => sources[source].state === 'error' && !hidden(source));
   const loading = offline ? [] : relevant.filter((source) => sources[source].state === 'loading');
+  const offlineUnavailable = offline && relevant.some((source) => sources[source].state === 'loading');
   const off = relevant.includes('tasks') && sources.tasks.state === 'off' && !hidden('tasks');
-  if (errors.length === 0 && loading.length === 0 && !off) return null;
+  if (errors.length === 0 && loading.length === 0 && !offlineUnavailable && !off) return null;
   return (
     <div className={cn('flex flex-col gap-1 text-[0.867rem] text-muted-foreground', compact && 'px-4')}>
       {errors.map((source) => {
@@ -921,6 +922,9 @@ function TodayNotes({
       })}
       {loading.length > 0 && (
         <p className="m-0">{`Loading ${joinWords(loading.map((source) => SOURCE_NAMES[source].toLowerCase()))}.`}</p>
+      )}
+      {offlineUnavailable && (
+        <p className="m-0">Offline. Data is not available yet.</p>
       )}
       {off && <p className="m-0">Tasks are turned off.</p>}
     </div>

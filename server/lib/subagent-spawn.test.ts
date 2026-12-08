@@ -197,6 +197,30 @@ describe('subagent-spawn helper', () => {
     expect(rpcMock).not.toHaveBeenCalledWith('sessions.delete', expect.anything());
   });
 
+  it('skips rollback deletion when sessions.send times out or loses the gateway connection', async () => {
+    for (const err of [
+      new gatewayRpc.GatewayRpcTransportError('Gateway RPC timeout after 10000ms calling sessions.send'),
+      new gatewayRpc.GatewayRpcTransportError('Gateway connection closed'),
+    ]) {
+      vi.restoreAllMocks();
+      const rpcMock = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+        if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:canonical' };
+        if (method === 'sessions.send' && params.key === 'agent:reviewer:subagent:canonical') {
+          throw err;
+        }
+        if (method === 'sessions.delete') return { ok: true };
+        throw new Error(`unexpected call: ${method}`);
+      });
+
+      await expect(spawnSubagent({
+        parentSessionKey: 'agent:reviewer:main',
+        task: 'Reply with exactly: OK',
+      })).rejects.toThrow(err.message);
+
+      expect(rpcMock).not.toHaveBeenCalledWith('sessions.delete', expect.anything());
+    }
+  });
+
   it('reports completion back to the parent on direct success', async () => {
     const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
     let listPolls = 0;

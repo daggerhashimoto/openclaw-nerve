@@ -120,6 +120,17 @@ function removeModeHint(mode: RemoveMode, workspace: AgentRemovalInfo | undefine
   return 'Its workspace, sessions and state go to the system Trash.';
 }
 
+function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
+  for (const node of nodes) {
+    if (node.key === targetKey) return [];
+    const childPath = findAncestorKeys(node.children, targetKey);
+    if (childPath.length > 0 || node.children.some((c) => c.key === targetKey)) {
+      return [node.key, ...childPath];
+    }
+  }
+  return [];
+}
+
 /** Sidebar list of agent sessions with tree structure and context menus. */
 export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete, onRemoveAgent, getAgentRemovalInfo, onSpawn, onRename, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
   const [deleteTarget, setDeleteTarget] = useState<{ key: string; label: string; descendantCount: number; isRootAgent: boolean; error?: string } | null>(null);
@@ -231,8 +242,13 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     setRenameValue(value);
   }, []);
 
+  const activeAncestorsRef = useRef<ReadonlySet<string>>(new Set());
+
   const handleToggleExpand = useCallback((key: string) => {
-    setExpandedState((prev) => ({ ...prev, [key]: !(prev[key] ?? defaultSessionExpanded(key)) }));
+    setExpandedState((prev) => {
+      const defaultOpen = defaultSessionExpanded(key) || activeAncestorsRef.current.has(key);
+      return { ...prev, [key]: !(prev[key] ?? defaultOpen) };
+    });
   }, []);
 
   const prevPercentsRef = useRef<Record<string, number>>({});
@@ -274,7 +290,27 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
     () => pruneHiddenRows(tree, hidden, currentSession),
     [tree, hidden, currentSession],
   );
-  const flatNodes = useMemo(() => flattenTree(visibleTree, expandedState), [visibleTree, expandedState]);
+  // Keep ancestors of the currently active session expanded by default (e.g. an open cron run after reload)
+  // while still honoring an explicit user collapse in expandedState.
+  const activeAncestorKeys = useMemo(
+    () => new Set(currentSession ? findAncestorKeys(visibleTree, currentSession) : []),
+    [visibleTree, currentSession],
+  );
+  useEffect(() => {
+    activeAncestorsRef.current = activeAncestorKeys;
+  }, [activeAncestorKeys]);
+  const effectiveExpandedState = useMemo(() => {
+    if (activeAncestorKeys.size === 0) return expandedState;
+    const next: Record<string, boolean> = { ...expandedState };
+    for (const key of activeAncestorKeys) {
+      if (next[key] === undefined) next[key] = true;
+    }
+    return next;
+  }, [activeAncestorKeys, expandedState]);
+  const flatNodes = useMemo(
+    () => flattenTree(visibleTree, effectiveExpandedState),
+    [visibleTree, effectiveExpandedState],
+  );
   const cronOptions = useMemo<CronRowOption[]>(() => {
     const options: CronRowOption[] = [];
     const walk = (nodes: TreeNode[], agent: string) => {
@@ -414,7 +450,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
           const currentTokens = node.session.totalTokens || 0;
           const prevTokens = prevTokensRef.current[sessionKey] || 0;
           const displayTokens = Math.max(currentTokens, prevTokens) + (streamedTokens?.[sessionKey] ?? 0);
-          const isExpanded = expandedState[sessionKey] ?? node.isExpanded;
+          const isExpanded = effectiveExpandedState[sessionKey] ?? node.isExpanded;
           // A top-level agent leaves through agents.delete; every other row keeps its session Delete.
           const isRemovableAgent = isRootAgent && Boolean(onRemoveAgent);
           const rowDelete = isRemovableAgent

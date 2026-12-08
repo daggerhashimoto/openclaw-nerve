@@ -130,6 +130,25 @@ describe('SessionList empty state', () => {
     expect(screen.getAllByRole('button', { name: 'Collapse' })).toHaveLength(2);
   });
 
+  it('expands the active cron run parent on initial render while keeping other cron parents collapsed', () => {
+    const sessions: Session[] = [
+      { sessionKey: 'agent:main:main', label: 'Main' },
+      { sessionKey: 'agent:main:cron:nightly', label: 'Nightly' },
+      { sessionKey: 'agent:main:cron:nightly:run:r1', label: 'Run 1' },
+      { sessionKey: 'agent:main:cron:hourly', label: 'Hourly' },
+      { sessionKey: 'agent:main:cron:hourly:run:h1', label: 'Hourly Run 1' },
+    ];
+
+    renderSessionList({
+      sessions,
+      currentSession: 'agent:main:cron:nightly:run:r1',
+    });
+
+    // Active cron run is visible under its auto-expanded parent; unrelated cron stays collapsed
+    expect(screen.getByText('Run 1')).toBeInTheDocument();
+    expect(screen.queryByText('Hourly Run 1')).toBeNull();
+  });
+
   it('derives failed session pane state from shared helpers and raises active model subline contrast', () => {
     const sessions: Session[] = [
       { sessionKey: 'agent:main:main', label: 'Main', model: 'anthropic/claude-opus-4-6' },

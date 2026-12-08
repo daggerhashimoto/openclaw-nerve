@@ -8,7 +8,12 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { GatewayRpcClosedError, gatewayRpcCall, isGatewayRpcShuttingDown } from './gateway-rpc.js';
+import {
+  GatewayRpcClosedError,
+  GatewayRpcTransportError,
+  gatewayRpcCall,
+  isGatewayRpcShuttingDown,
+} from './gateway-rpc.js';
 
 export type SubagentCleanupMode = 'keep' | 'delete';
 
@@ -472,9 +477,15 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
       idempotencyKey: `subagent-spawn:${Date.now()}:${randomUUID().slice(0, 8)}`,
     }) as { runId?: string };
   } catch (sendError) {
-    // Do not delete the child session if server shutdown interrupted the RPC:
-    // the gateway may already have accepted sessions.send.
-    if (sendError instanceof GatewayRpcClosedError || isGatewayRpcShuttingDown()) {
+    // Do not delete the child session when the send outcome is ambiguous (timeout,
+    // dropped socket, or server shutdown): the gateway may already have accepted the task.
+    const errMsg = sendError instanceof Error ? sendError.message : String(sendError);
+    const isAmbiguousTransportError =
+      sendError instanceof GatewayRpcClosedError ||
+      sendError instanceof GatewayRpcTransportError ||
+      isGatewayRpcShuttingDown() ||
+      /timeout|timed out|connection closed|not ready|shutting down|rpc closed|econnreset|econnrefused|epipe/i.test(errMsg);
+    if (isAmbiguousTransportError) {
       throw sendError;
     }
     try {

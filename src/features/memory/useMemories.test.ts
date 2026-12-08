@@ -339,4 +339,58 @@ describe('useMemories', () => {
     expect(result.current.memories.map((m) => m.text)).toContain('added during delete');
     expect(result.current.memories.map((m) => m.text)).toContain('delete me');
   });
+
+  it('distinguishes identical items in different sections and restores failed section deletes on section boundaries', async () => {
+    const deleteRequest = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return deleteRequest.promise;
+      }
+      if (url.pathname === '/api/memories' && init?.method === 'POST') {
+        return new Promise(() => {});
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'shared' },
+      { type: 'section', text: 'B' },
+      { type: 'item', text: 'shared' },
+      { type: 'section', text: 'C' },
+      { type: 'item', text: 'c-item' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let deletePromise!: Promise<boolean>;
+    act(() => {
+      deletePromise = result.current.deleteMemory('B', 'section');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
+      'section:A', 'item:shared', 'section:C', 'item:c-item',
+    ]);
+
+    // Add a new pending item under section A before B's DELETE fails
+    act(() => {
+      void result.current.addMemory('new-in-A', 'A');
+    });
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
+      'section:A', 'item:shared', 'item:new-in-A', 'section:C', 'item:c-item',
+    ]);
+
+    // B's DELETE fails: B and its own 'shared' item restore cleanly right before C, keeping new-in-A under A
+    await act(async () => {
+      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Failed' }, { ok: false, status: 500 }));
+      await deletePromise;
+    });
+
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
+      'section:A', 'item:shared', 'item:new-in-A', 'section:B', 'item:shared', 'section:C', 'item:c-item',
+    ]);
+  });
 });

@@ -402,9 +402,12 @@ export const AttentionRow = memo(function AttentionRow({
   );
 
   // The main action keeps one slot open or closed; Allow waits for the open row's full command.
+  const showPrimary = Boolean(primary && !confirmingStop && !(hidePrimary && !open));
+  const hasMainAction = showPrimary || replyMain || openMain;
+  const collapseMainSlot = Boolean(history && !hasMainAction);
   const mainAction = (
     <>
-      {primary && !confirmingStop && !(hidePrimary && !open) && (
+      {showPrimary && primary && (
         <ActionButton state={state} action={primary} variant="outline" compact={compact} />
       )}
       {replyMain && reply.button(compact, hints, 'outline', () => {
@@ -423,12 +426,20 @@ export const AttentionRow = memo(function AttentionRow({
     </div>
   ) : (
     // On desktop the head is a grid: the row, then a fixed slot whose right edge every main
-    // action ends on, so chevrons fall in one column. The quiet actions (Open, Later, Mark seen)
-    // come forward on hover or focus over the end of the row, left of the chevron, on the head's
-    // Raised ground; nothing moves when they show.
-    <div className="group/head attention-row-head relative grid min-w-0 grid-cols-[minmax(0,1fr)_var(--attention-main)] items-center gap-2 pr-1">
+    // action ends on, so chevrons fall in one column. History rows with no main action collapse
+    // the empty slot so their chevrons align with Done today. The quiet actions (Open, Later, Mark
+    // seen) come forward on hover or focus over the end of the row, left of the chevron, on the
+    // head's Raised ground; nothing moves when they show.
+    <div
+      className={cn(
+        'group/head attention-row-head relative grid min-w-0 items-center',
+        collapseMainSlot ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_var(--attention-main)] gap-2 pr-1',
+      )}
+    >
       {toggleButton}
-      <div data-testid="attention-row-main" className="flex min-w-0 items-center justify-end">{mainAction}</div>
+      {!collapseMainSlot && (
+        <div data-testid="attention-row-main" className="flex min-w-0 items-center justify-end">{mainAction}</div>
+      )}
       {(laterMenu || markSeenInRow || (failing && !openMain && !open && target)) && (
         <div
           data-testid="attention-row-quiet"

@@ -36,6 +36,7 @@ import type { ViewMode } from '@/features/command-palette/commands';
 import { ResizablePanels } from '@/components/ResizablePanels';
 import { Pane } from '@/components/ui/Pane';
 import { UpdateNotice } from '@/pwa/UpdateNotice';
+import { ConnectDialog } from '@/features/connect/ConnectDialog';
 import { PushSubscriptionSync } from '@/push/PushSubscriptionSync';
 import { getContextLimit } from '@/lib/constants';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
@@ -90,7 +91,6 @@ const AttentionView = lazy(loadAttentionView);
 const ChatPanel = lazy(() => import('@/features/chat/ChatPanel').then(m => ({ default: m.ChatPanel })));
 const FileTreePanel = lazy(() => import('@/features/file-browser/FileTreePanel').then(m => ({ default: m.FileTreePanel })));
 const TabbedContentArea = lazy(() => import('@/features/file-browser/TabbedContentArea').then(m => ({ default: m.TabbedContentArea })));
-const ConnectDialog = lazy(() => import('@/features/connect/ConnectDialog').then(m => ({ default: m.ConnectDialog })));
 const WorkspaceSwitchDialog = lazy(() => import('@/components/WorkspaceSwitchDialog').then(m => ({ default: m.WorkspaceSwitchDialog })));
 const SpawnAgentDialog = lazy(() => import('@/features/sessions/SpawnAgentDialog').then(m => ({ default: m.SpawnAgentDialog })));
 const IncomingCallSheet = lazy(() => import('@/features/calls/IncomingCallSheet').then(m => ({ default: m.IncomingCallSheet })));
@@ -1509,18 +1509,16 @@ export default function App({ onLogout }: AppProps) {
       <UpdateNotice />
       <PushSubscriptionSync />
       {connectDialogOpen && (
-        <Suspense fallback={null}>
-          <ConnectDialog
-            open={connectDialogOpen}
-            onConnect={handleConnect}
-            error={connectError}
-            defaultUrl={editableUrl}
-            defaultToken={editableToken}
-            officialUrl={officialUrl}
-            serverSideAuth={serverSideAuth}
-            onEdit={cancelAutoConnect}
-          />
-        </Suspense>
+        <ConnectDialog
+          open={connectDialogOpen}
+          onConnect={handleConnect}
+          error={connectError}
+          defaultUrl={editableUrl}
+          defaultToken={editableToken}
+          officialUrl={officialUrl}
+          serverSideAuth={serverSideAuth}
+          onEdit={cancelAutoConnect}
+        />
       )}
 
       {/* Until the first connect lands or the form opens, the boot mark covers the shell, as the loading screen before it does. */}

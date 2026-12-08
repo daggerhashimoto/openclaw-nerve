@@ -21,6 +21,7 @@
  */
 
 import { startTransition, useEffect, useRef, useState } from 'react';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 
 export interface ThreadSummary {
   status: 'ready' | 'pending' | 'error' | 'empty';
@@ -285,14 +286,24 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
 
     // Nothing else on a quiet board asks again, so a key left unread would stay so until Refresh.
     const reask = () => {
+      if (isPaused()) {
+        held = true;
+        return;
+      }
       timer = setTimeout(() => {
+        timer = undefined;
         polls = 0;
         void run();
       }, SUMMARY_REASK_MS);
     };
 
+    const isPaused = () => (
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      || !readOnlineStatus()
+    );
+
     const run = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      if (isPaused()) {
         held = true;
         return;
       }
@@ -325,6 +336,10 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
         } catch {
           // Preserve confirmed ask fallbacks and drop stale all-clear flags so the board warns.
           if (controller.signal.aborted) return;
+          if (!readOnlineStatus()) {
+            held = true;
+            return;
+          }
           recordSettled({}, chunk, true);
           mergeState({}, chunk, { finalize: true, failed: true });
           anyNeedsReask = true;
@@ -333,26 +348,46 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
 
       if (controller.signal.aborted) return;
       if (anyPending && !finalizeNow) {
+        if (isPaused()) {
+          held = true;
+          return;
+        }
         const delay = SUMMARY_POLL_DELAYS_MS[Math.min(polls, SUMMARY_POLL_DELAYS_MS.length - 1)];
         polls += 1;
-        timer = setTimeout(() => { void run(); }, delay);
+        timer = setTimeout(() => {
+          timer = undefined;
+          void run();
+        }, delay);
         return;
       }
       if (anyNeedsReask) reask();
     };
     void run();
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible' || !held) return;
+    const resumeIfHeld = () => {
+      if (!held || isPaused()) return;
       held = false;
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       polls = 0;
       void run();
     };
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      resumeIfHeld();
+    };
+    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
+      if (!online) return;
+      resumeIfHeld();
+    });
     document.addEventListener('visibilitychange', onVisible);
 
     return () => {
       controller.abort();
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      unsubscribeOnline();
     };
   }, [active, keysId, keySignalsId, effectSignal, forceSignal]);
 

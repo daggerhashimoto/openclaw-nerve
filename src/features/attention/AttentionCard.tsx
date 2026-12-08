@@ -274,6 +274,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
   const stale = freshnessNote(item);
   const pane = paneFor(item.kind);
   const confirmingStop = primary === 'stop' && state.confirming;
+  const openMain = pane.state === 'error' && !primary && !replyMain && Boolean(open);
 
   useItemCommands(item.key, (command) => runItemCommand(command, {
     state,
@@ -283,6 +284,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
     replyIsMain: replyMain,
     later: later ? () => later.setOpen(true) : undefined,
     dismiss: later?.dismiss,
+    openIsMain: openMain,
   }));
 
   const openButton = open && (
@@ -292,7 +294,7 @@ export function StartHerePlate({ item, view, compact, onOpen, actions, replies, 
       className={primary || replyMain ? variantClass('text', compact) : cn(PRIMARY_BUTTON, compact ? 'min-h-[2.933rem] w-full' : 'min-h-8')}
     >
       {openLabel(item)}
-      <KeyHint show={hints} k="o" />
+      <KeyHint show={hints} k={openMain ? 'a' : 'o'} />
     </button>
   );
 

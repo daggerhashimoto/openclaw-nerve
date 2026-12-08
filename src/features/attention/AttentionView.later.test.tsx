@@ -369,8 +369,9 @@ describe('Later', () => {
   it('h opens the menu on the focused item; Escape closes it and gives focus back', async () => {
     setSources({ crons: [cron()] });
     await renderView();
-    const row = itemOf('location-watch');
-    within(row).getByTestId('attention-row').focus();
+    const lead = plate();
+    expect(within(lead).getByRole('heading', { level: 3 })).toHaveTextContent('location-watch');
+    lead.focus();
     fireEvent.keyDown(document.activeElement!, { key: 'h' });
     const menu = screen.getByRole('menu', { name: 'Later' });
     expect(document.activeElement).toBe(within(menu).getAllByRole('menuitem')[0]);
@@ -378,7 +379,7 @@ describe('Later', () => {
     expect(document.activeElement).toHaveTextContent(/^This evening/);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'Later' }));
+    expect(document.activeElement).toBe(within(lead).getByRole('button', { name: 'Later' }));
   });
 
   it('the plate offers Later among its quiet actions', async () => {
@@ -1107,10 +1108,10 @@ describe('the phone first screen', () => {
     const page = screen.getByTestId('attention-phone');
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     const sections = [...page.querySelectorAll('h2')].map((node) => node.textContent?.replace(/\d+$/, ''));
-    expect(sections).toEqual(['Needs you', 'Also waiting', 'In motion', 'Free now']);
+    expect(sections).toEqual(['Needs you', 'Also waiting', 'Working slots', 'Idle']);
     // The heading wraps between counts, never inside one.
     const counts = [...heading().querySelectorAll('.whitespace-nowrap')].map((node) => node.textContent?.replace(/^·/, ''));
-    expect(counts).toEqual(['1 failing', '1 needs you', '1 in motion']);
+    expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working slot']);
     for (const node of heading().querySelectorAll('.whitespace-nowrap')) {
       expect(node.firstElementChild).toHaveAttribute('aria-hidden', 'true');
     }

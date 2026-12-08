@@ -205,7 +205,7 @@ describe('deferred sends with undo', () => {
     setSources({ tasks: [failedTask()] });
     renderView();
 
-    fireEvent.click(within(itemOf('Rebuild the index')).getByRole('button', { name: 'Retry' }));
+    fireEvent.click(within(plate()).getByRole('button', { name: 'Retry' }));
     expect(urls()).toEqual([]);
     window.dispatchEvent(new Event('pagehide'));
     expect(urls()).toEqual(['/api/kanban/tasks/f1/execute']);
@@ -260,7 +260,8 @@ describe('focus and announcements', () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rotate the logs' })] });
     renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Mark Rebuild the index seen' }));
-    expect(document.activeElement).toBe(toggleOf('Rotate the logs'));
+    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the logs');
+    expect(document.activeElement).toBe(plate());
   });
 
   it('closing the note gives focus back to what opened it, by Cancel or Escape', () => {
@@ -415,10 +416,12 @@ describe('keyboard triage', () => {
   it('a retries a failure, e marks one seen', () => {
     setSources({ tasks: [failedTask(), failedTask({ id: 'f2', title: 'Rotate the logs' })] });
     renderView();
-    toggleOf('Rebuild the index').focus();
+    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rebuild the index');
+    plate().focus();
     press('e');
     expect(screen.getByRole('button', { name: 'Seen (1)' })).toBeInTheDocument();
-    expect(document.activeElement).toBe(toggleOf('Rotate the logs'));
+    expect(within(plate()).getByRole('heading', { level: 3 })).toHaveTextContent('Rotate the logs');
+    expect(document.activeElement).toBe(plate());
     press('a');
     expect(screen.getByTestId('attention-receipt')).toHaveTextContent('Retried ‘Rotate the logs’');
   });

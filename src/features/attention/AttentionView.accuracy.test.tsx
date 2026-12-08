@@ -355,7 +355,7 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
       refresh: vi.fn(),
     });
     const phone = render(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
-    expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', '1 needs you');
+    expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', '1 waiting on you');
     sourcesMock.mockReturnValue({
       tasks: [item1, item2],
       proposals: [],
@@ -365,7 +365,7 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     });
     phone.rerender(<AttentionView active compact kanbanEnabled onOpen={vi.fn()} />);
     expect(screen.getByTestId('attention-new-pill')).toHaveTextContent(/1 new/i);
-    expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', '1 needs you');
+    expect(screen.getByTestId('attention-headline')).toHaveAttribute('aria-label', '1 waiting on you');
   });
 
   it('keeps "Nothing needs you" in the headline during the undo window of the sole waiting item (F24)', () => {

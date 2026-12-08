@@ -128,3 +128,42 @@ describe('LaterGroup count separation (F19)', () => {
     expect(screen.getByRole('button')).toHaveTextContent('Dismissed (3)');
   });
 });
+
+describe('LaterMenu phone sheet clearance above docked AskBox (D-33 / UX-17a)', () => {
+  it('uses a bottom offset >= 6.5rem (never +5.5rem) and clears a measured docked AskBox', () => {
+    const originalInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    const dock = document.createElement('div');
+    dock.dataset.testid = 'attention-ask-dock';
+    dock.getBoundingClientRect = () =>
+      ({
+        top: 710,
+        bottom: 816,
+        left: 0,
+        right: 390,
+        width: 390,
+        height: 106,
+        x: 0,
+        y: 710,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(dock);
+
+    try {
+      render(
+        <LaterMenu
+          control={{ open: true, setOpen: vi.fn(), choose, now: NOW }}
+          compact={true}
+        />,
+      );
+      const menu = screen.getByTestId('later-menu');
+      expect(menu.className).not.toContain('+5.5rem');
+      expect(menu.className).toMatch(/\+(6\.[5-9]|[7-9](\.\d+)?)rem/);
+      // Measured clearance: 844 - 710 = 134px + >= 8px gap => >= 142px
+      expect(menu.style.bottom).toMatch(/14\dpx/);
+    } finally {
+      dock.remove();
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
+    }
+  });
+});

@@ -337,7 +337,7 @@ describe('Desk DESIGN.md spec polish (PR 7)', () => {
   });
 
   it('D-35 / UX-30: desktop .attention-row-quiet spans full row head height (inset-y-0) without vertical bleed', () => {
-    setSources([failedTask()]);
+    setSources([reviewTask(), failedTask()]);
     render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
 
     const quiet = screen.getByTestId('attention-row-quiet');
@@ -534,7 +534,7 @@ describe('Desk DESIGN.md spec polish (PR 7)', () => {
     expect(OUTLINE_BUTTON).toContain('ease-[var(--switch-ease)]');
     expect(TEXT_BUTTON).toContain('ease-[var(--switch-ease)]');
 
-    setSources([failedTask()]);
+    setSources([reviewTask(), failedTask()]);
     render(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
 
     const quiet = screen.getByTestId('attention-row-quiet');

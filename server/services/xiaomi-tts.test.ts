@@ -99,4 +99,46 @@ describe('synthesizeXiaomi', () => {
       message: expect.stringContaining('audio'),
     });
   });
+
+  it('returns a 504 timeout error when reading the response body times out or aborts', async () => {
+    vi.doMock('../lib/config.js', () => ({
+      config: { mimoApiKey: 'sk-mimo' },
+    }));
+    vi.doMock('../lib/tts-config.js', () => ({
+      getTTSConfig: () => ({ xiaomi: { model: 'mimo-v2-tts', voice: 'mimo_default', style: '' } }),
+    }));
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { synthesizeXiaomi } = await import('./xiaomi-tts.js');
+
+    for (const errorName of ['TimeoutError', 'AbortError'] as const) {
+      const err = new Error('body aborted');
+      err.name = errorName;
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => { throw err; },
+      } as unknown as Response);
+
+      await expect(synthesizeXiaomi('Hello')).resolves.toEqual({
+        ok: false,
+        status: 504,
+        message: 'Xiaomi MiMo TTS request timed out',
+      });
+    }
+
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => { throw new SyntaxError('Unexpected token'); },
+    } as unknown as Response);
+
+    await expect(synthesizeXiaomi('Hello')).resolves.toEqual({
+      ok: false,
+      status: 502,
+      message: 'Xiaomi MiMo returned invalid JSON',
+    });
+
+    errorSpy.mockRestore();
+  });
 });

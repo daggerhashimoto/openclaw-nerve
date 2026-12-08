@@ -246,10 +246,12 @@ export function QuestionDock({
           // aborts the agent's run.
           data-owns-escape=""
           onKeyDown={handleKeyDown}
-          className="nerve-question-dock relative flex max-h-[45vh] flex-col overflow-y-auto rounded-[4px] outline-none sm:max-h-[min(60vh,32rem)]"
+          className="nerve-question-dock relative flex max-h-[45vh] flex-col rounded-[4px] outline-none sm:max-h-[min(60vh,32rem)]"
         >
           <Pane state="operator" size="sm" className="nerve-question-pane" label="Waiting on you" />
 
+          {/* Keep the gutter pane outside the mobile scroll container so negative left positioning is never clipped. */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto sm:overflow-y-visible">
           {/* Header: who asks, the stepper, the time left */}
           <div className="flex min-h-[var(--row-unit)] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1 text-[0.867rem]">
             <span className="shrink-0">{agentLabel} <span className="text-muted-foreground">asks you</span></span>
@@ -427,6 +429,7 @@ export function QuestionDock({
                 {primaryLabel}
               </Button>
             </span>
+          </div>
           </div>
         </section>
       </div>

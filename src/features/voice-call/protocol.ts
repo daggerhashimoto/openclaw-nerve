@@ -14,7 +14,7 @@ export type RealtimeEvent =
   | { kind: 'response-done'; status: string; message?: string }
   | { kind: 'speech-started' }
   | { kind: 'speech-stopped' }
-  | { kind: 'error'; message: string; fatal: boolean }
+  | { kind: 'error'; message: string; fatal: boolean; source?: 'transcription' }
   | { kind: 'ignored' };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -98,7 +98,7 @@ export function parseRealtimeMessage(raw: string): RealtimeEvent[] {
     }
     case 'conversation.item.input_audio_transcription.failed': {
       const error = isRecord(record.error) ? record.error : undefined;
-      return [{ kind: 'error', message: textValue(error?.message) || 'The provider could not transcribe that speech.', fatal: false }];
+      return [{ kind: 'error', message: textValue(error?.message) || 'The provider could not transcribe that speech.', fatal: false, source: 'transcription' }];
     }
 
     case 'response.audio_transcript.delta':

@@ -246,4 +246,42 @@ describe('useVoiceInput regressions', () => {
     });
     expect(onTranscription).not.toHaveBeenCalled();
   });
+
+  it('keeps dictation cancelled when a voice call starts and ends before the old wait finishes', async () => {
+    const onTranscription = vi.fn();
+    const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en', 0, 'hybrid'));
+
+    // Start recording and stop to enter waitForBrowserTranscript polling
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    expect(result.current.voiceState).toBe('recording');
+
+    act(() => {
+      result.current.stopAndTranscribe();
+    });
+    expect(result.current.voiceState).toBe('transcribing');
+
+    // A realtime call starts and quickly fails/ends during the polling interval
+    act(() => {
+      setVoiceCallActive(true);
+      setVoiceCallActive(false);
+    });
+    expect(result.current.voiceState).toBe('idle');
+
+    // Start a brand-new recording before the old waitForBrowserTranscript timer wakes up
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    expect(result.current.voiceState).toBe('recording');
+
+    // Advance past the old waitForBrowserTranscript timeout: old operation must stay cancelled
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    expect(result.current.voiceState).toBe('recording');
+    expect(result.current.error).toBeNull();
+    expect(onTranscription).not.toHaveBeenCalled();
+  });
 });

@@ -91,4 +91,41 @@ describe('useChatMessages: Show more', () => {
     await act(async () => { await hook.result.current.loadHistory(ROOM); });
     expect(hook.result.current.messages.find((row) => row.msgId === cut.msgId)!.cutShort).toBe(true);
   });
+
+  it('does not cache rows from an in-flight prefetch that resolves after discardHistory(room)', async () => {
+    const OTHER = 'agent:linus:main';
+    let resolvePrefetch!: (value: unknown) => void;
+    const rpc = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'chat.history' && params?.sessionKey === OTHER) {
+        return new Promise((resolve) => { resolvePrefetch = resolve; });
+      }
+      if (method === 'chat.history') {
+        return { messages: structuredClone([prompt]) as ChatMessage[], hasMore: false, sessionId: 'sid' };
+      }
+      return {};
+    });
+
+    const currentSessionRef = { current: ROOM };
+    const hook = renderHook(() => useChatMessages({ rpc, currentSessionRef }));
+    await act(async () => { await hook.result.current.loadHistory(ROOM); });
+
+    // Start prefetching OTHER, then discard OTHER before its read resolves
+    act(() => { hook.result.current.prefetchHistory(OTHER); });
+    act(() => { hook.result.current.discardHistory(OTHER); });
+
+    // Pre-reset prefetch resolves late: it must NOT populate roomCacheRef for OTHER
+    await act(async () => {
+      resolvePrefetch({
+        messages: [{ role: 'user', content: 'stale pre-reset row', timestamp: 1, __openclaw: { id: 'old-1' } }],
+        hasMore: false,
+        sessionId: 'old-sid',
+      });
+      await Promise.resolve();
+    });
+
+    // Opening OTHER must start empty rather than showing the discarded prefetch
+    currentSessionRef.current = OTHER;
+    act(() => { hook.result.current.resetMessageState(OTHER); });
+    expect(hook.result.current.messages).toEqual([]);
+  });
 });

@@ -11,7 +11,7 @@
  * - localStorage caching for effort per session
  */
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useSessionContext } from '@/contexts/SessionContext';
 import { getSessionKey } from '@/types';
@@ -312,7 +312,7 @@ export function useModelEffort(): UseModelEffortReturn {
 
   // The room open right now, for answers that come back after the operator has moved on.
   const currentSessionRef = useRef(currentSession);
-  useEffect(() => {
+  useLayoutEffect(() => {
     currentSessionRef.current = currentSession;
   }, [currentSession]);
 

@@ -205,7 +205,14 @@ describe('QuestionDock', () => {
 
     const section = container.querySelector('section.nerve-question-dock');
     expect(section).not.toBeNull();
-    expect(section).toHaveClass('max-h-[45vh]', 'overflow-y-auto');
+    expect(section).toHaveClass('max-h-[45vh]');
+    expect(section).not.toHaveClass('overflow-y-auto');
+
+    const gutterPane = section?.querySelector('.nerve-question-pane');
+    expect(gutterPane).not.toBeNull();
+    const scrollContainer = section?.querySelector('.overflow-y-auto');
+    expect(scrollContainer).not.toBeNull();
+    expect(scrollContainer?.contains(gutterPane!)).toBe(false);
 
     const stepChip = screen.getByRole('button', { name: /Question 1/i });
     expect(stepChip).toHaveClass('max-sm:min-h-[44px]!');

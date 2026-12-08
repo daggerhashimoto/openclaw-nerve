@@ -1535,7 +1535,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setRunStartedAt(null);
       activeRunIdRef.current = null;
       endedRunIdRef.current = null;
-      runsRef.current.clear();
+      // Preserve finalized-run tombstones so delayed pre-reset chat_final frames cannot append
+      // stale replies onto the fresh transcript, while clearing active buffers and unbased state.
+      for (const run of runsRef.current.values()) {
+        run.finalized = true;
+        run.status = undefined;
+        run.bufferRaw = '';
+        run.bufferText = '';
+        run.unbased = undefined;
+      }
+      pruneRunRegistry(runsRef.current, null);
       resetStreamState();
       msgHook.setAllMessages([msg]);
       msgHook.applyMessageWindow([msg], true);

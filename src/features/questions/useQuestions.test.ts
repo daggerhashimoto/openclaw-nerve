@@ -257,4 +257,42 @@ describe('useQuestions', () => {
     });
     expect(pendingForSession(result.current.state, SESSION).map((p) => p.id)).toEqual(['q-new']);
   });
+
+  it('still applies an earlier refresh recovery when a newer overlapping refresh fails', async () => {
+    const pendingLists: Array<{ resolve: (res: { questions: unknown[] }) => void; reject: (err: Error) => void }> = [];
+    const rpc = vi.fn((method: string) => {
+      if (method === 'question.list') {
+        return new Promise((resolve, reject) => {
+          pendingLists.push({
+            resolve: resolve as (res: { questions: unknown[] }) => void,
+            reject,
+          });
+        });
+      }
+      return Promise.resolve({});
+    });
+    const subscribe = () => () => {};
+    const { result } = renderHook(() =>
+      useQuestions({ rpc, subscribe, connectionState: 'connected', currentSessionKey: SESSION, now: () => 10_000 }),
+    );
+    await waitFor(() => expect(pendingLists).toHaveLength(1));
+
+    // Trigger a second refresh while the first is still in flight
+    act(() => { void result.current.refresh(); });
+    await waitFor(() => expect(pendingLists).toHaveLength(2));
+
+    // Newer refresh fails
+    await act(async () => {
+      pendingLists[1].reject(new Error('transient network failure'));
+      await Promise.resolve();
+    });
+    expect(pendingForSession(result.current.state, SESSION)).toEqual([]);
+
+    // Earlier refresh succeeds and must still populate pending questions
+    await act(async () => {
+      pendingLists[0].resolve({ questions: [lifestyleRecord({ id: 'q-recovered' })] });
+      await Promise.resolve();
+    });
+    expect(pendingForSession(result.current.state, SESSION).map((p) => p.id)).toEqual(['q-recovered']);
+  });
 });

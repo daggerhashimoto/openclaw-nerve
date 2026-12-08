@@ -189,4 +189,34 @@ describe('useVoiceCall', () => {
     expect(isVoiceCallActive()).toBe(false);
     unmount();
   });
+
+  it('keeps voiceCallActive=true for a replacement call when an earlier call finishes closing late', async () => {
+    let resolveCloseA!: () => void;
+    api.close.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveCloseA = resolve; }));
+    api.create.mockResolvedValueOnce(created('voice-first')).mockResolvedValueOnce(created('voice-second'));
+
+    const callA = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(callA.result.current.state.phase).toBe('connected'));
+    expect(isVoiceCallActive()).toBe(true);
+
+    // Start ending call A (awaiting slow close RPC), then mount replacement call B
+    let endAPromise!: Promise<void>;
+    act(() => { endAPromise = callA.result.current.end(); });
+    const callB = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(callB.result.current.state.phase).toBe('connected'));
+    expect(isVoiceCallActive()).toBe(true);
+
+    // Call A finishes closing after Call B is connected: must NOT clear Call B's active flag
+    await act(async () => {
+      resolveCloseA();
+      await endAPromise;
+    });
+    callA.unmount();
+    expect(isVoiceCallActive()).toBe(true);
+
+    // Ending Call B clears the active flag cleanly
+    await act(async () => { await callB.result.current.end(); });
+    expect(isVoiceCallActive()).toBe(false);
+    callB.unmount();
+  });
 });

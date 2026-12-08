@@ -85,6 +85,7 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
   // Prompts that arrived while a list request was in flight are newer than its snapshot.
   const listInFlightRef = useRef(0);
   const listSeqRef = useRef(0);
+  const appliedListSeqRef = useRef(0);
   const arrivedDuringListRef = useRef<Set<string>>(new Set());
 
   // ── Gateway events ──
@@ -109,9 +110,10 @@ export function useQuestions({ rpc, subscribe, connectionState, currentSessionKe
     if (listInFlightRef.current === 1) arrivedDuringListRef.current = new Set();
     try {
       const result = await rpcRef.current('question.list', {}) as { questions?: unknown } | null;
-      if (seq !== listSeqRef.current) return;
+      if (seq < appliedListSeqRef.current) return;
       const raw = Array.isArray(result?.questions) ? result.questions : null;
       if (!raw) return;
+      appliedListSeqRef.current = seq;
       const listed = raw.map(parseQuestionRecord).filter((p): p is QuestionPrompt => p !== null);
       const arrived = new Set(arrivedDuringListRef.current);
       update((s) => applyPendingList(s, listed, arrived));

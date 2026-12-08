@@ -1054,5 +1054,41 @@ describe('ChatContext when coming back to a room mid-run', () => {
       expect(t.getChat().stream.html).toBe('');
       expect(t.getChat().messages.some((m) => m.rawText.includes('Session reset'))).toBe(true);
     });
+
+    it('preserves finalized-run tombstones across reset so delayed pre-reset chat_final frames do not append old replies', async () => {
+      const t = await setup(MAIN);
+      t.emit('chat', t.chatFrame({
+        state: 'final',
+        seq: 1,
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Pre-reset reply' }], timestamp: NOW },
+      }));
+      await waitFor(() => expect(t.getChat().messages.some((m) => m.rawText === 'Pre-reset reply')).toBe(true));
+
+      // Reset clears the transcript; the gateway's history is now empty.
+      t.rooms[MAIN] = { history: [] };
+      await act(async () => {
+        await t.getChat().confirmReset();
+      });
+      expect(t.getChat().messages.map((m) => m.rawText)).toEqual(['Session reset. Starting fresh.']);
+
+      // Delayed duplicate final for the pre-reset run must not append onto the fresh transcript.
+      t.emit('chat', t.chatFrame({
+        state: 'final',
+        seq: 2,
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Stale delayed reply' }], timestamp: NOW + 1000 },
+      }));
+      await t.settle();
+      expect(t.getChat().messages.some((m) => m.rawText === 'Stale delayed reply')).toBe(false);
+
+      // A brand-new run after reset still streams and finalizes normally.
+      t.emit('chat', {
+        runId: 'run-after-reset',
+        sessionKey: MAIN,
+        state: 'final',
+        seq: 1,
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Fresh post-reset reply' }], timestamp: NOW + 2000 },
+      });
+      await waitFor(() => expect(t.getChat().messages.some((m) => m.rawText === 'Fresh post-reset reply')).toBe(true));
+    });
   });
 });

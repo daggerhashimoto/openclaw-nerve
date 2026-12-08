@@ -826,7 +826,7 @@ export function useChatMessages({ rpc, currentSessionRef, onLatestHeartbeat, get
     const read = readHistory(room, FIRST_PAGE_LIMIT)
       .then((page) => {
         // A room opened meanwhile takes this page through its load, and keeps what it shows when left
-        if (epoch === keptEpochRef.current && opens === (roomOpensRef.current.get(room) ?? 0) && !roomCacheRef.current.get(room)?.history) {
+        if (prefetchesRef.current.get(room) === read && epoch === keptEpochRef.current && opens === (roomOpensRef.current.get(room) ?? 0) && !roomCacheRef.current.get(room)?.history) {
           const rows = hasEntryIds(page.read.raw)
             ? historyRows(startHistory(page.read, { sessionKey: room }))
             : processChatMessages(page.read.raw, { sessionKey: room });

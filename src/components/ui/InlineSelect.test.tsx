@@ -258,6 +258,23 @@ describe('InlineSelect', () => {
     expect(onChange).toHaveBeenCalledWith('beta');
   });
 
+  it('gives listbox options a 44px mobile touch target', () => {
+    render(
+      <InlineSelect
+        value="alpha"
+        onChange={vi.fn()}
+        options={[{ value: 'alpha', label: 'Alpha' }, { value: 'beta', label: 'Beta' }]}
+        ariaLabel="Model"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    const option = screen.getByRole('option', { name: 'Alpha' });
+    expect(option.className).toContain('min-h-[44px]');
+    expect(option.className).toContain('flex');
+    expect(option.className).toContain('items-center');
+  });
+
   it('wires the trigger to the portaled listbox with aria-controls', () => {
     renderSelect();
     const trigger = screen.getByRole('button', { name: 'Thinking' });

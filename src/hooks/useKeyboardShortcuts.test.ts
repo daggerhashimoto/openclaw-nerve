@@ -70,6 +70,19 @@ describe('useKeyboardShortcuts', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it('ignores synthetic keyboard events whose key is not a string', () => {
+    const handler = vi.fn();
+    renderHook(() => useKeyboardShortcuts([
+      { key: 'k', meta: true, handler },
+    ]));
+
+    const event = new KeyboardEvent('keydown', { metaKey: true, bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'key', { value: undefined });
+
+    expect(() => window.dispatchEvent(event)).not.toThrow();
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('supports Ctrl as meta on non-Mac', () => {
     const handler = vi.fn();
     renderHook(() => useKeyboardShortcuts([

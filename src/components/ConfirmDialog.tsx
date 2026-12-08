@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useRef } from 'react';
+import { useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { buttonVariants } from '@/components/ui/button';
 import { useBackHandler } from '@/hooks/useBackHandler';
 
@@ -49,17 +49,30 @@ export function ConfirmDialog({
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
 
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCancelRef = useRef(onCancel);
+  const busyRef = useRef(busy);
+
+  useLayoutEffect(() => {
+    onCancelRef.current = onCancel;
+    busyRef.current = busy;
+  }, [onCancel, busy]);
+
+  const handleCancel = useCallback(() => {
+    if (busyRef.current) return;
+    onCancelRef.current();
+  }, []);
 
   // Android hardware back cancels the confirmation instead of leaving the app.
-  useBackHandler(open, onCancel);
+  useBackHandler(open, handleCancel);
 
   // Escape cancels and is used up here: Settings behind the confirm stays open, and the app's own
   // Escape (which stops a running reply) stands down.
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     e.preventDefault();
-    onCancel();
-  }, [onCancel]);
+    if (busyRef.current) return;
+    onCancelRef.current();
+  }, []);
 
   const handleTabKey = useCallback((e: KeyboardEvent) => {
     const dialog = dialogRef.current;
@@ -115,7 +128,7 @@ export function ConfirmDialog({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 bg-background/80" role="presentation" onClick={onCancel} />
+      <div className="fixed inset-0 z-50 bg-background/80" role="presentation" onClick={handleCancel} />
       <div
         ref={dialogRef}
         role="alertdialog"

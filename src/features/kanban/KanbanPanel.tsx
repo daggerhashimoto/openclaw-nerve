@@ -16,6 +16,10 @@ interface KanbanPanelProps {
   initialProposalId?: string | null;
   /** Called once the proposal has been shown (to clear the ID). */
   onInitialProposalConsumed?: () => void;
+  /** A request to open the create task dialog; each new value opens it once, also when it arrives before mount. */
+  createTaskRequest?: number | null;
+  /** Called once the create dialog has opened for the request (to clear it). */
+  onCreateTaskRequestConsumed?: () => void;
 }
 
 /**
@@ -27,6 +31,8 @@ export function KanbanPanel({
   onInitialTaskConsumed,
   initialProposalId,
   onInitialProposalConsumed,
+  createTaskRequest,
+  onCreateTaskRequestConsumed,
 }: KanbanPanelProps = {}) {
   const {
     tasks,
@@ -107,6 +113,17 @@ export function KanbanPanel({
     proposalConsumedRef.current = initialProposalId;
     onInitialProposalConsumed?.();
   }, [initialProposalId, proposals, proposalsLoading, onInitialProposalConsumed]);
+
+  // Create task from the command palette: the request is held by the app until this panel has
+  // mounted after the view switch, so it is not lost to a listener that did not exist yet.
+  const createConsumedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (createTaskRequest == null || createTaskRequest === createConsumedRef.current) return;
+    createConsumedRef.current = createTaskRequest;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional one-time open from a request prop
+    setCreateOpen(true);
+    onCreateTaskRequestConsumed?.();
+  }, [createTaskRequest, onCreateTaskRequestConsumed]);
 
   /* An update proposal names its task by the title the board holds */
   const taskTitles = useMemo(() => Object.fromEntries(tasks.map((t) => [t.id, t.title])), [tasks]);

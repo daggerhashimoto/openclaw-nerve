@@ -35,4 +35,14 @@ describe('ConnectionSettings Reconnect button', () => {
 
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeDisabled();
   });
+
+  it('keeps the Reconnect label visible on mobile with an explicit aria-label', () => {
+    renderSettings();
+
+    const button = screen.getByRole('button', { name: 'Reconnect' });
+    expect(button).toHaveAttribute('aria-label', 'Reconnect');
+    const label = button.querySelector('span');
+    expect(label).toHaveTextContent('Reconnect');
+    expect(label?.className ?? '').not.toContain('hidden');
+  });
 });

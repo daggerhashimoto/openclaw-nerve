@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { HANGUP_EVENT, SET_MUTED_EVENT } from './androidAudioRoute';
+import { HANGUP_EVENT, postCallMuted, SET_MUTED_EVENT } from './androidAudioRoute';
 import { closeVoiceCallKeepalive, VoiceCallApiError, voiceCallApi } from './api';
 import {
   initialVoiceCallState,
@@ -283,7 +283,10 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     dispatch({ type: 'CLOSED' });
   }, [closeCurrentSession, releaseMedia]);
 
-  /** Mute or unmute the microphone; false when no call is connected to apply it to. */
+  /**
+   * Mute or unmute the microphone; false when no call is connected to apply it
+   * to. Does not tell the native app: CallKit's own mute comes in through here.
+   */
   const setMuted = useCallback((muted: boolean): boolean => {
     if (stateRef.current.phase !== 'connected') return false;
     mutedRef.current = muted;
@@ -294,8 +297,10 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     return true;
   }, []);
 
+  // The page's Mute button: the iOS app mirrors it in the system call screen.
   const toggleMute = useCallback(() => {
-    setMuted(!mutedRef.current);
+    const muted = !mutedRef.current;
+    if (setMuted(muted)) postCallMuted(muted);
   }, [setMuted]);
 
   const resumeAudio = useCallback(async () => {

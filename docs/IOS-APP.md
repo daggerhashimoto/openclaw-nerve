@@ -33,7 +33,9 @@ WebRTC.
   `call-active`, `audio-route`, `native-ring-query` and `ring-silence` messages
   work unchanged, as do the `nerve-android:*` DOM events. Mute in the CallKit
   call screen dispatches `nerve-android:set-muted`; the web call applies it,
-  and CallKit shows the mute only once the page confirms it. The user agent adds
+  and CallKit shows the mute only once the page confirms it. The page's own
+  Mute button posts `call-muted`, and the app asks CallKit for the same state;
+  neither side sends a mute back to where it came from. The user agent adds
   `NerveiOS/<version>`, which the web app uses to skip Web Push and service
   worker registration in the app, just as it does for `NerveAndroid/`.
 - **Sealed pushes.** At registration the app generates a random 256-bit key

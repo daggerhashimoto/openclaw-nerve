@@ -14,6 +14,14 @@ private struct ActiveCall {
     var webCallStarted = false
 }
 
+/// A `CXSetMutedCallAction` this app requested to mirror a mute made on the
+/// page, waiting for CallKit to perform it.
+private struct MirroredMute {
+    let token: UUID
+    let callUUID: UUID
+    let muted: Bool
+}
+
 /// Reports incoming agent calls to CallKit, handles Answer and Decline, and
 /// opens the web call when the operator answers. Main-thread only: CallKit's
 /// provider delegate queue and PushKit's registry queue are both `.main`.
@@ -39,6 +47,9 @@ final class CallKitManager: NSObject {
     var onRingingChanged: (() -> Void)?
 
     private let provider: CXProvider
+    private let callController = CXCallController()
+    /// Oldest first. CallKit performs requested actions in order.
+    private var mirroredMutes: [MirroredMute] = []
     private var calls: [UUID: ActiveCall] = [:]
     private var timeouts: [UUID: DispatchWorkItem] = [:]
     private var reportedIds: Set<String> = []
@@ -148,6 +159,31 @@ final class CallKitManager: NSObject {
         }
     }
 
+    /// The page's own Mute button muted or unmuted the web call. Ask CallKit to
+    /// show the same state on the system call screen. The resulting
+    /// `CXSetMutedCallAction` is only fulfilled when it arrives, never sent
+    /// back to the page: the page is already in that state. Nothing to do when
+    /// CallKit has no answered call (a call started from the page).
+    func webCallMuteChanged(_ muted: Bool) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.webCallMuteChanged(muted)
+            }
+            return
+        }
+        guard let call = calls.values.first(where: { $0.answered && !$0.ended }) else { return }
+        let entry = MirroredMute(token: UUID(), callUUID: call.uuid, muted: muted)
+        mirroredMutes.append(entry)
+        let action = CXSetMutedCallAction(call: call.uuid, muted: muted)
+        callController.request(CXTransaction(action: action)) { [weak self] error in
+            guard error != nil else { return }
+            // Rejected, so CallKit will never perform it.
+            DispatchQueue.main.async {
+                self?.mirroredMutes.removeAll { $0.token == entry.token }
+            }
+        }
+    }
+
     /// A `call-ended` push for a call that is still ringing. Best effort: the
     /// server does not send these to iOS today, but a local timeout does.
     func endIfRinging(id: String, notifyMissed: Bool = false) {
@@ -243,6 +279,7 @@ final class CallKitManager: NSObject {
     private func finish(_ call: ActiveCall) {
         timeouts.removeValue(forKey: call.uuid)?.cancel()
         calls.removeValue(forKey: call.uuid)
+        mirroredMutes.removeAll { $0.callUUID == call.uuid }
         if !hasAnsweredCall {
             AudioSessionManager.shared.endCall()
         }
@@ -267,6 +304,7 @@ extension CallKitManager: CXProviderDelegate {
             timeouts.removeValue(forKey: call.uuid)?.cancel()
         }
         calls.removeAll()
+        mirroredMutes.removeAll()
         AudioSessionManager.shared.endCall()
         notifyRingingChanged()
     }
@@ -303,8 +341,20 @@ extension CallKitManager: CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-        // The microphone belongs to the web call; only the page can mute it.
-        guard calls[action.callUUID]?.answered == true, let onSetMuted else {
+        guard calls[action.callUUID]?.answered == true else {
+            action.fail()
+            return
+        }
+        // This app requested it to mirror a mute made on the page: the page is
+        // already in that state, so only the system call screen changes.
+        if let index = mirroredMutes.firstIndex(where: { $0.callUUID == action.callUUID && $0.muted == action.isMuted }) {
+            mirroredMutes.remove(at: index)
+            action.fulfill()
+            return
+        }
+        // Mute in the system call screen. The microphone belongs to the web
+        // call; only the page can mute it, and it does not post this back.
+        guard let onSetMuted else {
             action.fail()
             return
         }

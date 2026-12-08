@@ -62,8 +62,19 @@ describe('useVoiceCall', () => {
   });
 
   afterEach(() => {
+    delete (window as unknown as { NerveAndroid?: unknown }).NerveAndroid;
     vi.restoreAllMocks();
   });
+
+  /** Install the native app bridge and return the `call-muted` values it receives. */
+  function installBridge() {
+    const postMessage = vi.fn();
+    (window as unknown as { NerveAndroid?: unknown }).NerveAndroid = { postMessage };
+    return () => postMessage.mock.calls
+      .map(([message]) => JSON.parse(message as string) as { type: string; muted?: boolean })
+      .filter((message) => message.type === 'call-muted')
+      .map((message) => message.muted);
+  }
 
   it('does not end a healthy call when expiresAt (the client-secret window) passes', async () => {
     api.create.mockResolvedValue(created('voice-a', { expiresAt: Date.now() + 40 }));
@@ -174,6 +185,60 @@ describe('useVoiceCall', () => {
     expect(unmute.defaultPrevented).toBe(true);
     expect(track.enabled).toBe(true);
     expect(result.current.state.muted).toBe(false);
+    unmount();
+  });
+
+  it('tells the native app when the page Mute button changes the mute', async () => {
+    const mutedMessages = installBridge();
+    api.create.mockResolvedValue(created('voice-a'));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(result.current.state.phase).toBe('connected'));
+    const track = (await vi.mocked(navigator.mediaDevices.getUserMedia).mock.results[0].value).getAudioTracks()[0];
+
+    act(() => { result.current.toggleMute(); });
+    expect(track.enabled).toBe(false);
+    expect(mutedMessages()).toEqual([true]);
+
+    act(() => { result.current.toggleMute(); });
+    expect(track.enabled).toBe(true);
+    expect(mutedMessages()).toEqual([true, false]);
+    unmount();
+  });
+
+  it('does not post a mute that came from the iOS call screen back to the native app', async () => {
+    const mutedMessages = installBridge();
+    api.create.mockResolvedValue(created('voice-a'));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(result.current.state.phase).toBe('connected'));
+
+    const mute = new CustomEvent('nerve-android:set-muted', { detail: { muted: true }, cancelable: true });
+    act(() => { window.dispatchEvent(mute); });
+    const unmute = new CustomEvent('nerve-android:set-muted', { detail: { muted: false }, cancelable: true });
+    act(() => { window.dispatchEvent(unmute); });
+
+    expect(mute.defaultPrevented).toBe(true);
+    expect(unmute.defaultPrevented).toBe(true);
+    expect(mutedMessages()).toEqual([]);
+    unmount();
+  });
+
+  it('posts no mute before the call is connected, and mutes without a native app', async () => {
+    const mutedMessages = installBridge();
+    api.create.mockImplementation(() => new Promise(() => undefined));
+    const pending = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    act(() => { pending.result.current.toggleMute(); });
+    expect(pending.result.current.state.muted).toBe(false);
+    expect(mutedMessages()).toEqual([]);
+    pending.unmount();
+
+    // A plain browser has no bridge: the page Mute button still works.
+    delete (window as unknown as { NerveAndroid?: unknown }).NerveAndroid;
+    api.create.mockResolvedValue(created('voice-b'));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(result.current.state.phase).toBe('connected'));
+    act(() => { result.current.toggleMute(); });
+    expect(result.current.state.muted).toBe(true);
     unmount();
   });
 

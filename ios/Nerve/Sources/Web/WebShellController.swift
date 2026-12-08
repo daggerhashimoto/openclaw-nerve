@@ -214,6 +214,13 @@ final class WebShellController: UIViewController {
             }
         case "audio-route-query":
             reportAudioRoute()
+        case "call-muted":
+            // The page's own Mute button; CallKit's screen follows. A mute from
+            // CallKit reaches the page as `nerve-android:set-muted` and is
+            // never posted back here.
+            if object["muted"] != nil {
+                CallKitManager.shared.webCallMuteChanged(bool(object["muted"]))
+            }
         case "native-ring-query":
             reportNativeRing()
         case "ring-silence":

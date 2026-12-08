@@ -15,8 +15,11 @@
  * `nerve-android:hangup`, and the call ends itself. Mute in the iOS system
  * call screen (CallKit) dispatches a cancelable `nerve-android:set-muted` with
  * `{ muted }`; the call applies it and calls `preventDefault()`, which tells
- * the app the mute took effect. In a browser the bridge is absent and nothing
- * here renders or sends.
+ * the app the mute took effect. The other way round, the page's own Mute
+ * button posts `{ type: 'call-muted', muted }` so the iOS app can show the same
+ * state in CallKit; a mute that came from CallKit is not posted back. The
+ * Android app ignores `call-muted`. In a browser the bridge is absent and
+ * nothing here renders or sends.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -37,6 +40,16 @@ export function getAndroidAudioBridge(win: Window = window): AndroidAudioBridge 
 
 function postCallActive(bridge: AndroidAudioBridge, active: boolean): void {
   bridge.postMessage(JSON.stringify({ type: 'call-active', active }));
+}
+
+/**
+ * Tell the app that the page's own Mute button muted or unmuted the call, so
+ * the iOS system call screen shows the same state. Only for mutes made on the
+ * page: one that came from CallKit (`nerve-android:set-muted`) must not be
+ * posted back. Does nothing outside the apps.
+ */
+export function postCallMuted(muted: boolean, win: Window = window): void {
+  getAndroidAudioBridge(win)?.postMessage(JSON.stringify({ type: 'call-muted', muted }));
 }
 
 /**

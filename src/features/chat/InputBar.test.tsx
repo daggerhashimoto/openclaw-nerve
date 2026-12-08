@@ -1738,4 +1738,65 @@ describe('InputBar ArrowUp behavior', () => {
     expect(screen.queryByText('Workspace path attachments are disabled by configuration.')).not.toBeInTheDocument();
     expect(screen.getByText('note.md')).toBeInTheDocument();
   });
+
+  it('starts and deduplicates /api/upload-config when addWorkspacePath runs synchronously inside a mount-time ref callback', async () => {
+    let uploadConfigCalls = 0;
+    let resolveUploadConfig!: (res: Response) => void;
+    const uploadConfigPending = new Promise<Response>((resolve) => {
+      resolveUploadConfig = resolve;
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/upload-config') {
+        uploadConfigCalls += 1;
+        return uploadConfigPending;
+      }
+      if (url === '/api/upload-reference/resolve') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            ok: true,
+            items: [{
+              canonicalPath: 'docs/early.md',
+              absolutePath: '/workspace/docs/early.md',
+              originalName: 'early.md',
+              sizeBytes: 64,
+              mimeType: 'text/markdown',
+            }],
+          }),
+        } as Response);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+    });
+    onTestFinished(() => fetchSpy.mockRestore());
+
+    let pendingAdd: Promise<void> | null = null;
+    const refCallback = (handle: InputBarHandle | null) => {
+      if (handle && !pendingAdd) {
+        pendingAdd = handle.addWorkspacePath('docs/early.md', 'file', 'main');
+      }
+    };
+
+    render(<InputBar ref={refCallback} onSend={vi.fn()} isGenerating={false} />);
+
+    // Both the ref callback and mount useEffect must share the single /api/upload-config request.
+    expect(uploadConfigCalls).toBe(1);
+
+    resolveUploadConfig({
+      ok: true,
+      json: async () => ({
+        twoModeEnabled: true,
+        inlineEnabled: true,
+        fileReferenceEnabled: true,
+        inlineAttachmentMaxMb: 4,
+      }),
+    } as Response);
+
+    await act(async () => {
+      await pendingAdd;
+    });
+
+    expect(screen.queryByText('Workspace path attachments are disabled by configuration.')).not.toBeInTheDocument();
+    expect(screen.getByText('early.md')).toBeInTheDocument();
+  });
 });

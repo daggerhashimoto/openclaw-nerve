@@ -651,4 +651,26 @@ describe('useAttentionSources', () => {
     expect(result.current.sources.crons).not.toBe(initialCrons);
     expect(result.current.sources.tasks.checkedAt).toBeGreaterThan(initialTasks.checkedAt ?? 0);
   });
+
+  it('stamps a fresh error status on repeated HTTP 500 during explicit refresh while skipping unchanged interval poll errors', async () => {
+    global.fetch = vi.fn(async () => makeResponse(JSON.stringify({ error: 'down' }), 500)) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useAttentionSources({ active: true, kanbanEnabled: true }));
+    await flush();
+
+    const firstError = result.current.sources.tasks;
+    expect(firstError.state).toBe('error');
+
+    // Unchanged interval poll failure keeps the same status object (0 extra commits).
+    await flush(5_000);
+    expect(result.current.sources.tasks).toBe(firstError);
+
+    // Explicit refresh stamps a fresh error status object so an armed refresh gate completes.
+    act(() => {
+      result.current.refresh();
+    });
+    await flush();
+    expect(result.current.sources.tasks.state).toBe('error');
+    expect(result.current.sources.tasks).not.toBe(firstError);
+  });
 });

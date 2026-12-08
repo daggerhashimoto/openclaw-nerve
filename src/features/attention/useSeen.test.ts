@@ -236,4 +236,23 @@ describe('useSeen fault tolerance', () => {
     expect(result.current.seen.size).toBeLessThanOrEqual(500);
     expect(result.current.seen.has(newestCrossTabKey)).toBe(true);
   });
+
+  it('retains all 500 server keys when the server returns 500 keys different from 500 older local keys', async () => {
+    const local500 = Array.from({ length: 500 }, (_, i) => `tasks:old-${i}:task-failed:${1000 + i}`);
+    const server500 = Array.from({ length: 500 }, (_, i) => `tasks:srv-${i}:task-failed:${2000 + i}`);
+    localStorage.setItem('nerve:attention:seen', JSON.stringify(local500));
+
+    global.fetch = vi.fn(async () =>
+      makeResponse(JSON.stringify({ seen: server500 }), 200),
+    ) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useSeen({ active: true }));
+    await flush();
+
+    expect(result.current.seen.size).toBe(500);
+    for (const key of server500) {
+      expect(result.current.seen.has(key)).toBe(true);
+    }
+    expect(result.current.seen.has(local500[0])).toBe(false);
+  });
 });

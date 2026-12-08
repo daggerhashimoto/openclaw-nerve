@@ -130,11 +130,13 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
         const unsent = keys.length < SEEN_CAP ? [...cappedLocal].filter((key) => !onServer.has(key)) : [];
         const isInitial = statusRef.current.state === 'loading';
         const hasServerAdditions = keys.some((key) => !persisted.has(key));
-        const merged = hasServerAdditions ? addSeen(keys) : cappedLocal;
-        if (hasServerAdditions) {
-          for (const key of cappedLocal) merged.add(key);
-        }
-        const cappedMerged = merged.size > SEEN_CAP ? new Set([...merged].slice(-SEEN_CAP)) : merged;
+        if (hasServerAdditions) addSeen(keys);
+        // Place server keys at the newest tail so a full 500-key server list is retained whole,
+        // while an empty server response preserves cappedLocal.
+        const mergedList = keys.length > 0
+          ? [...[...cappedLocal].filter((key) => !onServer.has(key)), ...keys]
+          : [...cappedLocal];
+        const cappedMerged = new Set(mergedList.slice(-SEEN_CAP));
         const membershipChanged =
           cappedMerged.size !== seenRef.current.size ||
           [...cappedMerged].some((key) => !seenRef.current.has(key));

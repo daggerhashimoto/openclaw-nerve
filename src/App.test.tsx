@@ -758,6 +758,9 @@ describe('App file workspace scoping', () => {
       }) as typeof fetch;
 
       render(<App />);
+      await act(async () => {
+        await Promise.resolve();
+      });
 
       expect(screen.getByTestId('file-tree-panel-disabled')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Trigger add to chat' })).not.toBeInTheDocument();
@@ -1499,7 +1502,7 @@ describe('App kanban visibility gating', () => {
       fireEvent.click(captures.at(-1) ?? control);
 
       expect(captures).toEqual([]);
-      expect(screen.getByTestId('command-palette-state')).toHaveTextContent('open');
+      expect(await screen.findByTestId('command-palette-state')).toHaveTextContent('open');
       expectFileBrowserDrawerClosed();
     } finally {
       if (!hadCapture) delete proto.setPointerCapture;
@@ -1621,8 +1624,8 @@ describe('App names the agent, not the session, in the open room', () => {
     resetAgentHues();
   });
 
-  function roomNames() {
-    const el = screen.getByTestId('chat-room-names');
+  async function roomNames() {
+    const el = await screen.findByTestId('chat-room-names');
     return {
       agentName: el.getAttribute('data-agent-name'),
       sessionName: el.getAttribute('data-session-name'),
@@ -1630,36 +1633,36 @@ describe('App names the agent, not the session, in the open room', () => {
     };
   }
 
-  it('keeps the main room named and hued as its agent', () => {
+  it('keeps the main room named and hued as its agent', async () => {
     sessionContext.currentSession = 'agent:main:main';
 
     render(<App />);
 
-    expect(roomNames()).toEqual({ agentName: 'Jen (main)', sessionName: '', agentHue: AGENT_HUES[0].hex });
+    expect(await roomNames()).toEqual({ agentName: 'Jen (main)', sessionName: '', agentHue: AGENT_HUES[0].hex });
   });
 
-  it('gives a Telegram direct session to the main agent, in the family hue, with the peer as the session name', () => {
+  it('gives a Telegram direct session to the main agent, in the family hue, with the peer as the session name', async () => {
     sessionContext.currentSession = TELEGRAM_DM;
 
     render(<App />);
 
-    expect(roomNames()).toEqual({
+    expect(await roomNames()).toEqual({
       agentName: 'Jen (main)',
       sessionName: 'Shaun (@shaunfi) id:469914749',
       agentHue: AGENT_HUES[0].hex,
     });
   });
 
-  it('gives a Discord channel session to its agent family, in that family\'s hue', () => {
+  it('gives a Discord channel session to its agent family, in that family\'s hue', async () => {
     sessionContext.currentSession = 'agent:ops:main';
     const { unmount } = render(<App />);
-    const opsRoot = roomNames();
+    const opsRoot = await roomNames();
     unmount();
 
     sessionContext.currentSession = DISCORD_CHANNEL;
     render(<App />);
 
-    expect(roomNames()).toEqual({
+    expect(await roomNames()).toEqual({
       agentName: 'Varys (ops)',
       sessionName: '#releases',
       agentHue: opsRoot.agentHue,
@@ -1667,12 +1670,12 @@ describe('App names the agent, not the session, in the open room', () => {
     expect(opsRoot.agentHue).toMatch(/^#[0-9A-F]{6}$/i);
   });
 
-  it('keeps a subagent room named by the subagent, in the lighter family shade', () => {
+  it('keeps a subagent room named by the subagent, in the lighter family shade', async () => {
     sessionContext.currentSession = 'agent:main:subagent:abc';
 
     render(<App />);
 
-    expect(roomNames()).toEqual({
+    expect(await roomNames()).toEqual({
       agentName: 'Release notes',
       sessionName: '',
       agentHue: shadeFor(AGENT_HUES[0].hex, 1),

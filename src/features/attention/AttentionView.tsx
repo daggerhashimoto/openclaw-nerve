@@ -1608,6 +1608,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
       },
       switchTo: (next) => jumpTo(next),
       usedKeyboard: () => {
+        keyboardModeRef.current = true;
         setKeyboardMode(true);
         if (lastNav.current?.key) setNavKey(lastNav.current.key);
       },

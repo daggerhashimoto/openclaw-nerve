@@ -216,7 +216,7 @@ export function useAttentionSources(
       if (controller.signal.aborted && !timedOut) return;
       const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
       const cur = fetchStatusRef.current[source];
-      if (cur.state !== 'error' || cur.error !== error) {
+      if (cur.state !== 'error' || cur.error !== error || alwaysStampStatus) {
         const nextStatus: SourceStatus = { state: 'error', error };
         fetchStatusRef.current = { ...fetchStatusRef.current, [source]: nextStatus };
         setFetchStatus((prev) => ({ ...prev, [source]: nextStatus }));

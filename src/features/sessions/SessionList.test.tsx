@@ -111,4 +111,41 @@ describe('SessionList empty state', () => {
     expect(screen.getByTestId('session-skeleton-group')).toBeInTheDocument();
     expect(screen.queryByText('No active sessions')).not.toBeInTheDocument();
   });
+
+  it('starts cron parent rows collapsed with Expand chevron and toggles to show run children', () => {
+    const sessions: Session[] = [
+      { sessionKey: 'agent:main:main', label: 'Main' },
+      { sessionKey: 'agent:main:cron:nightly', label: 'Nightly' },
+      { sessionKey: 'agent:main:cron:nightly:run:r1', label: 'Run 1' },
+    ];
+
+    renderSessionList({ sessions });
+
+    // Cron parent starts collapsed: child run is hidden and chevron offers Expand
+    expect(screen.queryByText('Run 1')).toBeNull();
+    const expandBtn = screen.getByRole('button', { name: 'Expand' });
+    fireEvent.click(expandBtn);
+
+    expect(screen.getByText('Run 1')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Collapse' })).toHaveLength(2);
+  });
+
+  it('derives failed session pane state from shared helpers and raises active model subline contrast', () => {
+    const sessions: Session[] = [
+      { sessionKey: 'agent:main:main', label: 'Main', model: 'anthropic/claude-opus-4-6' },
+      { sessionKey: 'agent:ops:main', label: 'Ops', status: 'failed', busy: true },
+    ];
+
+    renderSessionList({
+      sessions,
+      currentSession: 'agent:main:main',
+      busyState: { 'agent:ops:main': true },
+    });
+
+    // Terminal failed session must render error state instead of running
+    expect(screen.getByText('error')).toBeInTheDocument();
+    // Active row model subline uses higher-contrast foreground class and shrinks before the label
+    const modelText = screen.getByText('claude-opus-4-6');
+    expect(modelText.parentElement).toHaveClass('text-foreground/85', 'min-w-0');
+  });
 });

@@ -6,8 +6,11 @@
  *  2) Latest semver tag (fallback)
  */
 
-import { execSync } from 'node:child_process';
+import { execFile, execSync } from 'node:child_process';
 import https from 'node:https';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 export type LatestVersionSource = 'release' | 'tag';
 
@@ -51,12 +54,27 @@ function parseSemverTags(output: string): string[] {
   return versions.sort(compareSemver);
 }
 
-function getOriginRemoteUrl(cwd: string): string | null {
+const GIT_NON_INTERACTIVE_ENV = {
+  ...process.env,
+  GIT_TERMINAL_PROMPT: '0',
+};
+
+async function execGitAsync(cwd: string, args: string[]): Promise<string | null> {
   try {
-    return execSync('git remote get-url origin', { cwd, stdio: 'pipe' }).toString().trim();
+    const { stdout } = await execFileAsync('git', args, {
+      cwd,
+      timeout: RELEASE_REQUEST_TIMEOUT_MS,
+      env: GIT_NON_INTERACTIVE_ENV,
+    });
+    return stdout.toString();
   } catch {
     return null;
   }
+}
+
+async function getOriginRemoteUrlAsync(cwd: string): Promise<string | null> {
+  const output = await execGitAsync(cwd, ['remote', 'get-url', 'origin']);
+  return output ? output.trim() : null;
 }
 
 function parseGitHubRepo(remoteUrl: string): GitHubRepo | null {
@@ -78,7 +96,12 @@ function parseGitHubRepo(remoteUrl: string): GitHubRepo | null {
 
 function fetchSemverTagsFromCommand(cwd: string, command: string): string[] {
   try {
-    const output = execSync(command, { cwd, stdio: 'pipe' }).toString();
+    const output = execSync(command, {
+      cwd,
+      stdio: 'pipe',
+      timeout: RELEASE_REQUEST_TIMEOUT_MS,
+      env: GIT_NON_INTERACTIVE_ENV,
+    }).toString();
     return parseSemverTags(output);
   } catch {
     return [];
@@ -93,6 +116,21 @@ export function listAvailableSemverVersions(cwd: string): string[] {
 
 export function latestSemverTagVersion(cwd: string): string | null {
   const versions = listAvailableSemverVersions(cwd);
+  return versions.length > 0 ? versions[versions.length - 1] : null;
+}
+
+export async function listAvailableSemverVersionsAsync(cwd: string): Promise<string[]> {
+  const remoteOut = await execGitAsync(cwd, ['ls-remote', '--tags', 'origin']);
+  if (remoteOut) {
+    const remote = parseSemverTags(remoteOut);
+    if (remote.length > 0) return remote;
+  }
+  const localOut = await execGitAsync(cwd, ['tag', '-l']);
+  return localOut ? parseSemverTags(localOut) : [];
+}
+
+export async function latestSemverTagVersionAsync(cwd: string): Promise<string | null> {
+  const versions = await listAvailableSemverVersionsAsync(cwd);
   return versions.length > 0 ? versions[versions.length - 1] : null;
 }
 
@@ -138,7 +176,7 @@ function requestJson(url: string, headers: Record<string, string>, timeoutMs: nu
 }
 
 export async function latestReleaseVersion(cwd: string): Promise<string | null> {
-  const remoteUrl = getOriginRemoteUrl(cwd);
+  const remoteUrl = await getOriginRemoteUrlAsync(cwd);
   if (!remoteUrl) return null;
 
   const repo = parseGitHubRepo(remoteUrl);
@@ -180,7 +218,7 @@ export async function resolveLatestVersion(
     return { version: release, source: 'release' };
   }
 
-  const fallbackTag = latestSemverTagVersion(cwd);
+  const fallbackTag = await latestSemverTagVersionAsync(cwd);
   if (fallbackTag) {
     return { version: fallbackTag, source: 'tag' };
   }

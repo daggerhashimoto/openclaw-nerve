@@ -463,12 +463,25 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
 
   const launchTimestamp = Date.now();
 
-  const sendResponse = await gatewayRpcCall('sessions.send', {
-    key: sessionKey,
-    message: params.task,
-    ...(params.thinking ? { thinking: params.thinking } : {}),
-    idempotencyKey: `subagent-spawn:${Date.now()}:${randomUUID().slice(0, 8)}`,
-  }) as { runId?: string };
+  let sendResponse: { runId?: string };
+  try {
+    sendResponse = await gatewayRpcCall('sessions.send', {
+      key: sessionKey,
+      message: params.task,
+      ...(params.thinking ? { thinking: params.thinking } : {}),
+      idempotencyKey: `subagent-spawn:${Date.now()}:${randomUUID().slice(0, 8)}`,
+    }) as { runId?: string };
+  } catch (sendError) {
+    try {
+      await gatewayRpcCall('sessions.delete', {
+        key: sessionKey,
+        deleteTranscript: true,
+      });
+    } catch (rollbackError) {
+      console.warn(`[subagent-spawn] Failed to roll back orphaned session ${sessionKey}:`, rollbackError);
+    }
+    throw sendError;
+  }
 
   startCompletionMonitor({
     parentSessionKey: params.parentSessionKey,

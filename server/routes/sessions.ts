@@ -18,7 +18,7 @@ import { access, readdir, readFile } from 'node:fs/promises';
 import { config } from '../lib/config.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { spawnSubagent } from '../lib/subagent-spawn.js';
-import { normalizeAgentId } from '../lib/agent-workspace.js';
+import { InvalidAgentIdError, normalizeAgentId } from '../lib/agent-workspace.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
 import { ALLOWED_IMAGE_TYPES, gatewayOrigin } from './chat-media.js';
 
@@ -433,7 +433,15 @@ app.get('/api/sessions/runtime', rateLimitGeneral, async (c) => {
     return c.json({ ok: false, error: 'sessionKey is required' }, 400);
   }
 
-  const sessionsDir = resolveSessionsDir(getAgentIdFromSessionKey(sessionKey));
+  let sessionsDir: string;
+  try {
+    sessionsDir = resolveSessionsDir(getAgentIdFromSessionKey(sessionKey));
+  } catch (err) {
+    if (err instanceof InvalidAgentIdError) {
+      return c.json({ ok: false, error: err.message }, 400);
+    }
+    throw err;
+  }
   const store = await loadSessionStoreFromDir(sessionsDir).catch(() => ({} as Record<string, StoredSessionSummary | undefined>));
   const session = store[sessionKey];
   const storeThinking = session?.thinkingLevel || session?.thinking;
@@ -471,7 +479,17 @@ app.get('/api/sessions/:id/model', rateLimitGeneral, async (c) => {
     return c.json({ ok: false, error: 'Invalid session ID' }, 400);
   }
 
-  const transcriptPath = await findTranscript(sessionId, resolveSessionsDir(agentId));
+  let sessionsDir: string;
+  try {
+    sessionsDir = resolveSessionsDir(agentId);
+  } catch (err) {
+    if (err instanceof InvalidAgentIdError) {
+      return c.json({ ok: false, error: err.message }, 400);
+    }
+    throw err;
+  }
+
+  const transcriptPath = await findTranscript(sessionId, sessionsDir);
   if (!transcriptPath) {
     // Avoid 404 noise in the UI when hovering sessions that no longer have transcripts
     // (e.g. one-shot cron runs that were cleaned up).

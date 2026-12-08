@@ -4,7 +4,8 @@ import { getSessionKey } from '@/types';
 import type { AgentRemovalInfo, RemoveAgentOpts, SpawnSessionOpts } from '@/contexts/SessionContext';
 import { cn } from '@/lib/utils';
 import { SessionSkeletonGroup } from '@/components/skeletons';
-import { buildAgentSidebarTree, buildSessionTree, flattenTree, getSessionType, type TreeNode } from './sessionTree';
+import { buildAgentSidebarTree, buildSessionTree, defaultSessionExpanded, flattenTree, getSessionType, type TreeNode } from './sessionTree';
+import { isSessionLive, sessionPaneState } from '@/lib/paneState';
 import { getSessionDisplayLabel, isTopLevelAgentSessionKey } from './sessionKeys';
 import { SessionNode } from './SessionNode';
 import { getRootAgentId } from './sessionKeys';
@@ -231,7 +232,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
   }, []);
 
   const handleToggleExpand = useCallback((key: string) => {
-    setExpandedState((prev) => ({ ...prev, [key]: !(prev[key] ?? true) }));
+    setExpandedState((prev) => ({ ...prev, [key]: !(prev[key] ?? defaultSessionExpanded(key)) }));
   }, []);
 
   const prevPercentsRef = useRef<Record<string, number>>({});
@@ -399,12 +400,21 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
           const isRootAgent = isTopLevelAgentSessionKey(sessionKey);
           const label = getSessionDisplayLabel(node.session, agentName);
           const isGrowing = growingSessions[sessionKey] ?? false;
-          const running = busyState[sessionKey] || node.session.state === 'running' || node.session.agentState === 'running' || node.session.busy || node.session.processing || node.session.status === 'running' || node.session.status === 'busy' || (isGrowing && isSubagent);
+          const rowAgentStatus = (isCron || isCronRun) ? undefined : agentStatus;
+          const rowLive = isSessionLive(node.session, busyState, rowAgentStatus);
+          const rowPaneState = sessionPaneState(node.session, {
+            busyState,
+            unreadSessions,
+            agentStatus: rowAgentStatus,
+            awaitingSessions,
+          });
+          const running = rowLive || (rowPaneState === 'off' && isGrowing && isSubagent && !rowAgentStatus?.[sessionKey]);
+          const paneState = rowPaneState === 'off' && running ? 'live' : rowPaneState;
           const isActive = sessionKey === currentSession;
           const currentTokens = node.session.totalTokens || 0;
           const prevTokens = prevTokensRef.current[sessionKey] || 0;
           const displayTokens = Math.max(currentTokens, prevTokens) + (streamedTokens?.[sessionKey] ?? 0);
-          const isExpanded = expandedState[sessionKey] ?? !isCron;
+          const isExpanded = expandedState[sessionKey] ?? node.isExpanded;
           // A top-level agent leaves through agents.delete; every other row keeps its session Delete.
           const isRemovableAgent = isRootAgent && Boolean(onRemoveAgent);
           const rowDelete = isRemovableAgent
@@ -418,6 +428,7 @@ export function SessionList({ sessions, currentSession, busyState, agentStatus, 
               isActive={isActive}
               isGrowing={isGrowing}
               running={running}
+              paneState={paneState}
               displayTokens={displayTokens}
               label={label}
               isExpanded={isExpanded}

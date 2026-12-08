@@ -472,5 +472,30 @@ describe('CronDialog', () => {
       await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
       expect(onSubmit.mock.calls[0]![0].payload).toMatchObject({ message });
     });
+
+    it('rejects announce delivery when no channel is configured or chosen and uses matching copy', async () => {
+      const { onSubmit } = renderDialog({
+        mode: 'create',
+        channels: [],
+      });
+
+      await userEvent.type(screen.getByLabelText('Prompt'), 'Run report');
+      await userEvent.selectOptions(screen.getByLabelText('Delivery mode'), 'announce');
+      await save(/create cron/i);
+
+      expect(screen.getByText('Select a delivery channel or switch to "Keep it inside Nerve"')).toBeInTheDocument();
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it('renders a custom option for non-preset everyMs intervals when editing', () => {
+      renderDialog({
+        mode: 'edit',
+        initialData: makeJob({ scheduleKind: 'every', everyMs: 600_000 }),
+      });
+
+      const intervalSelect = screen.getByLabelText('Interval') as HTMLSelectElement;
+      expect(intervalSelect.value).toBe('600000');
+      expect(screen.getByRole('option', { name: '10 minutes (custom)' })).toBeInTheDocument();
+    });
   });
 });

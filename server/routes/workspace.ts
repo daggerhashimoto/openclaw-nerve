@@ -17,7 +17,7 @@ import path from 'node:path';
 import { readText } from '../lib/files.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
-import { isWorkspaceLocal } from '../lib/workspace-detect.js';
+import { invalidateWorkspaceDetectCache, isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesList, gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
 import { createChatPathLinksTemplate } from '../lib/chat-path-links-config.js';
 
@@ -56,7 +56,7 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
   }
 
   const key = c.req.param('key');
-  const filename = FILE_MAP[key];
+  const filename = Object.hasOwn(FILE_MAP, key) ? FILE_MAP[key] : undefined;
   if (!filename) return c.json({ ok: false, error: 'Unknown file key' }, 400);
 
   const filePath = path.join(workspace.workspaceRoot, filename);
@@ -82,6 +82,7 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
         try {
           await fs.mkdir(path.dirname(filePath), { recursive: true });
           await fs.writeFile(filePath, content, 'utf-8');
+          invalidateWorkspaceDetectCache(workspace.workspaceRoot);
           console.warn(`[workspace] Missing ${filename}; regenerated local default template at ${filePath}`);
           return c.json({ ok: true, content });
         } catch (writeErr) {
@@ -120,7 +121,7 @@ app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
   }
 
   const key = c.req.param('key');
-  const filename = FILE_MAP[key];
+  const filename = Object.hasOwn(FILE_MAP, key) ? FILE_MAP[key] : undefined;
   if (!filename) return c.json({ ok: false, error: 'Unknown file key' }, 400);
 
   if (typeof body.content !== 'string') {
@@ -137,6 +138,7 @@ app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
     try {
       await fs.mkdir(path.dirname(filePath), { recursive: true });
       await fs.writeFile(filePath, body.content, 'utf-8');
+      invalidateWorkspaceDetectCache(workspace.workspaceRoot);
       return c.json({ ok: true });
     } catch (err) {
       console.error('[workspace] PUT local error:', (err as Error).message);

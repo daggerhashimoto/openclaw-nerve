@@ -36,6 +36,10 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
   onSaveRef.current = onSave;
   const filePathRef = useRef(file.path);
   filePathRef.current = file.path;
+  const latestContentRef = useRef(file.content);
+  latestContentRef.current = file.content;
+  const latestLockedRef = useRef(file.locked);
+  latestLockedRef.current = file.locked;
 
   // Create editor once content is available
   useEffect(() => {
@@ -44,7 +48,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     let destroyed = false;
 
     const setup = async () => {
-      const langExt = await getLanguageExtension(file.name, file.content);
+      const langExt = await getLanguageExtension(file.name, latestContentRef.current);
       if (destroyed) return;
 
       const extensions: Extension[] = [
@@ -78,7 +82,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
           }
         }),
         // readOnly via compartment: can be reconfigured without recreating
-        readOnlyCompartment.current.of(EditorState.readOnly.of(false)),
+        readOnlyCompartment.current.of(EditorState.readOnly.of(latestLockedRef.current)),
       ];
 
       if (shouldWrap(file.name)) {
@@ -90,7 +94,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
       }
 
       const state = EditorState.create({
-        doc: file.content,
+        doc: latestContentRef.current,
         extensions,
       });
 

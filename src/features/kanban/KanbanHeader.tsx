@@ -151,13 +151,13 @@ export const KanbanHeader = memo(function KanbanHeader({
               onChange={e => handleSearchChange(e.target.value)}
               placeholder="Search tasks"
               aria-label="Search tasks"
-              className="cockpit-input h-11 w-full min-w-0 pr-8 sm:h-[var(--row-unit)] sm:w-[220px]"
+              className="cockpit-input h-11 w-full min-w-0 pr-11 max-sm:min-h-[44px] sm:h-[var(--row-unit)] sm:w-[220px] sm:pr-8"
             />
             {searchValue && (
               <button
                 type="button"
                 onClick={() => handleSearchChange('')}
-                className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-[3px] text-muted-foreground hover:bg-raised hover:text-foreground"
+                className="absolute right-0 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-[3px] text-muted-foreground hover:bg-raised hover:text-foreground max-sm:min-h-[44px] max-sm:min-w-[44px] sm:right-1"
                 aria-label="Clear search"
               >
                 <X size={14} />
@@ -169,7 +169,7 @@ export const KanbanHeader = memo(function KanbanHeader({
           <button
             type="button"
             onClick={() => setShowFilters(!showFilters)}
-            className="shell-icon-button shrink-0"
+            className="shell-icon-button shrink-0 max-sm:min-h-[44px] max-sm:min-w-[44px]"
             data-active={showFilters || filters.priority.length > 0 ? 'true' : 'false'}
             title="Filter by priority"
             aria-label="Filter by priority"
@@ -185,7 +185,7 @@ export const KanbanHeader = memo(function KanbanHeader({
             <button
               type="button"
               onClick={toggleInbox}
-              className="shell-chip"
+              className="shell-chip max-sm:min-h-[44px] max-sm:min-w-[44px]"
               data-active={showInbox ? 'true' : 'false'}
               title="Agent proposals"
               aria-label={proposalsWaiting ? `Agent proposals, ${pendingProposalCount} waiting on you` : 'Agent proposals'}
@@ -216,7 +216,7 @@ export const KanbanHeader = memo(function KanbanHeader({
           </div>
 
           {/* Create */}
-          <Button size="sm" onClick={onCreateTask} className="shrink-0">
+          <Button size="sm" onClick={onCreateTask} aria-label="New task" className="shrink-0 max-sm:min-h-[44px] max-sm:min-w-[44px]">
             <Plus size={14} />
             <span className="hidden sm:inline">New task</span>
           </Button>

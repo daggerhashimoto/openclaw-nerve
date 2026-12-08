@@ -61,6 +61,34 @@ describe('GET /api/version/check', () => {
     expect(json.projectDir).toBe(TEST_REPO_ROOT);
   });
 
+  it('deduplicates concurrent /api/version/check requests while a check is in flight', async () => {
+    vi.doMock('../middleware/rate-limit.js', () => ({
+      rateLimitGeneral: vi.fn((_c: unknown, next: () => Promise<void>) => next()),
+    }));
+
+    let resolveLatest!: (val: { version: string; source: 'release' }) => void;
+    const resolveLatestVersion = vi.fn(
+      () => new Promise<{ version: string; source: 'release' }>((resolve) => { resolveLatest = resolve; }),
+    );
+    vi.doMock('../lib/release-source.js', () => ({
+      compareSemver: vi.fn(() => 1),
+      resolveLatestVersion,
+    }));
+
+    const mod = await import('./version-check.js');
+    const app = new Hono();
+    app.route('/', mod.default);
+
+    const p1 = app.request('/api/version/check');
+    const p2 = app.request('/api/version/check');
+    resolveLatest({ version: '9.9.9', source: 'release' });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(resolveLatestVersion).toHaveBeenCalledTimes(1);
+  });
+
   describe('sudoRestartUnit', () => {
     it('names the system unit when Nerve runs under one as a user other than root', async () => {
       vi.spyOn(process, 'getuid').mockReturnValue(1000);

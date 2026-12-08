@@ -595,4 +595,13 @@ describe('sessions routes', () => {
       cleanup: 'keep',
     }));
   });
+
+  it('returns 400 on InvalidAgentIdError for /api/sessions/runtime and /api/sessions/:id/model', async () => {
+    const app = await buildApp();
+    const badRuntime = await app.request('/api/sessions/runtime?sessionKey=agent:../escape:main');
+    expect(badRuntime.status).toBe(400);
+
+    const badModel = await app.request('/api/sessions/11111111-1111-4111-8111-111111111111/model?agentId=../escape');
+    expect(badModel.status).toBe(400);
+  });
 });

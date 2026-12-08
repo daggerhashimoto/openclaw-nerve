@@ -82,4 +82,16 @@ describe('ImageViewer', () => {
       '/api/files/raw?path=charts%2Fq4%20revenue.png&agentId=agent-1&v=1',
     );
   });
+
+  it('shows an empty-file message when the range probe returns 416 with Content-Range bytes */0', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 416,
+      headers: new Headers({ 'content-range': 'bytes */0' }),
+      json: async () => null,
+    })));
+    render(<ImageViewer file={baseFile} agentId="agent-1" />);
+    fireEvent.error(screen.getByAltText('q4 revenue.png'));
+    expect(await screen.findByText('This file is empty (0 bytes).')).toBeInTheDocument();
+  });
 });

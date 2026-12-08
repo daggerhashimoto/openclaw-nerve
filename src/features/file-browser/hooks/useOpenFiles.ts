@@ -788,12 +788,41 @@ export function useOpenFiles(agentId = DEFAULT_AGENT_ID) {
             const next = prev.map((file) => {
               if (file.path !== filePath) return file;
               if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
-              return { ...file, error: 'File was deleted', errorStatus: 404, locked: false, loading: false, changedOnDisk: false };
+              return {
+                ...file,
+                content: file.savedContent,
+                dirty: false,
+                saveError: undefined,
+                error: 'File was deleted',
+                errorStatus: 404,
+                locked: false,
+                loading: false,
+                changedOnDisk: false,
+              };
             });
             rememberDirtyFiles(requestAgentId, next);
             return next;
           });
+          return;
         }
+        const errorMessage = data?.error
+          || (res.status === 413 ? 'File is too large to open' : `Failed to reload file (HTTP ${res.status})`);
+        setOpenFiles((prev) => {
+          const next = prev.map((file) => {
+            if (file.path !== filePath) return file;
+            if (options?.keepUnsavedEdits && file.dirty) return { ...file, changedOnDisk: true, locked: false };
+            return {
+              ...file,
+              error: errorMessage,
+              errorStatus: res.status || undefined,
+              locked: false,
+              loading: false,
+              changedOnDisk: false,
+            };
+          });
+          rememberDirtyFiles(requestAgentId, next);
+          return next;
+        });
         return;
       }
 

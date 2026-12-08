@@ -168,7 +168,13 @@ describe('buildAgentSidebarTree', () => {
     ];
 
     const tree = buildAgentSidebarTree(sessions);
-    const flat = flattenTree(tree, {});
+    // Cron rows start collapsed by default; expanding reveals their run children.
+    expect(flattenTree(tree, {}).map((node) => node.key)).toEqual([
+      'agent:main:main',
+      'agent:main:subagent:abc123',
+      'agent:main:cron:nightly',
+    ]);
+    const flat = flattenTree(tree, { 'agent:main:cron:nightly': true });
     expect(flat.map((node) => node.key)).toEqual([
       'agent:main:main',
       'agent:main:subagent:abc123',

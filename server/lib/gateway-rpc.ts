@@ -33,6 +33,7 @@ export interface GatewayFileWithContent extends GatewayFileEntry {
 // ── Persistent connection ────────────────────────────────────────────
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 const RECONNECT_DELAY_MS = 3_000;
 
 /** Derive the WebSocket URL from the HTTP gateway URL. */
@@ -68,10 +69,13 @@ export interface GatewayRpcOptions {
 }
 
 let ws: WebSocket | null = null;
+let activeSocket: WebSocket | null = null;
 let connected = false;
 let connecting = false;
+let suppressReconnect = false;
 const pending = new Map<string, PendingCall>();
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let connectTimer: ReturnType<typeof setTimeout> | null = null;
 let connectPromise: Promise<void> | null = null;
 let connectResolve: (() => void) | null = null;
 let connectReject: ((err: Error) => void) | null = null;
@@ -161,8 +165,16 @@ function rejectAllPending(reason: string): void {
   }
 }
 
+function clearConnectTimer(): void {
+  if (connectTimer) {
+    clearTimeout(connectTimer);
+    connectTimer = null;
+  }
+}
+
 /** Reject and clear the in-flight connect promise. */
 function rejectConnect(reason: string): void {
+  clearConnectTimer();
   if (connectReject) {
     connectReject(new Error(reason));
   }
@@ -176,6 +188,7 @@ function ensureConnection(): void {
   if (ws || connecting) return;
   if (!config.gatewayToken) return; // No token = can't connect
 
+  suppressReconnect = false;
   connecting = true;
   connectPromise = new Promise<void>((resolve, reject) => {
     connectResolve = resolve;
@@ -187,9 +200,32 @@ function ensureConnection(): void {
   connectPromise.catch(() => {});
   const wsUrl = getGatewayWsUrl();
 
-  const socket = new WebSocket(wsUrl, {
-    headers: { Origin: getGatewayRequestOrigin() },
-  });
+  let socket: WebSocket;
+  try {
+    socket = new WebSocket(wsUrl, {
+      headers: { Origin: getGatewayRequestOrigin() },
+    });
+  } catch (err) {
+    connecting = false;
+    rejectConnect(`Failed to create gateway WebSocket: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+
+  activeSocket = socket;
+  clearConnectTimer();
+  connectTimer = setTimeout(() => {
+    connectTimer = null;
+    if (!connecting || activeSocket !== socket) return;
+    connecting = false;
+    activeSocket = null;
+    rejectConnect(`Gateway connect handshake timeout after ${CONNECT_TIMEOUT_MS}ms`);
+    try {
+      socket.close();
+    } catch {
+      // ignore close errors on timed-out socket
+    }
+  }, CONNECT_TIMEOUT_MS);
+  connectTimer.unref();
 
   socket.on('open', () => {
     // Wait for connect.challenge
@@ -199,7 +235,7 @@ function ensureConnection(): void {
     try {
       const msg = JSON.parse(data.toString());
 
-      // Handle connect.challenge → send connect
+      // Handle connect.challenge -> send connect
       if (msg.type === 'event' && msg.event === 'connect.challenge' && msg.payload?.nonce) {
         socket.send(JSON.stringify({
           type: 'req',
@@ -212,6 +248,7 @@ function ensureConnection(): void {
 
       // Handle connect response
       if (msg.type === 'res' && msg.id === '__connect__') {
+        clearConnectTimer();
         connecting = false;
         if (msg.ok) {
           ws = socket;
@@ -256,11 +293,14 @@ function ensureConnection(): void {
   });
 
   socket.on('close', () => {
+    if (activeSocket && activeSocket !== socket && ws !== socket) return;
     const wasConnected = connected;
     const wasConnecting = connecting;
-    ws = null;
+    if (activeSocket === socket) activeSocket = null;
+    if (ws === socket) ws = null;
     connected = false;
     connecting = false;
+    clearConnectTimer();
 
     if (!wasConnected && wasConnecting) {
       rejectConnect('Gateway connection closed before connect completed');
@@ -272,14 +312,39 @@ function ensureConnection(): void {
 
     rejectAllPending('Gateway connection closed');
 
-    // Auto-reconnect after a delay (only if we had a working connection)
-    if (wasConnected && !reconnectTimer) {
+    // Auto-reconnect after a delay (only if we had a working connection and are not closing)
+    if (wasConnected && !reconnectTimer && !suppressReconnect) {
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         ensureConnection();
       }, RECONNECT_DELAY_MS);
+      reconnectTimer.unref();
     }
   });
+}
+
+/** Close the persistent gateway RPC connection and cancel any pending reconnect. */
+export function closeGatewayRpc(): void {
+  suppressReconnect = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  clearConnectTimer();
+  const socketToClose = activeSocket ?? ws;
+  activeSocket = null;
+  ws = null;
+  connected = false;
+  connecting = false;
+  rejectConnect('Gateway RPC closed');
+  rejectAllPending('Gateway RPC closed');
+  if (socketToClose) {
+    try {
+      socketToClose.close();
+    } catch {
+      // ignore close errors during shutdown
+    }
+  }
 }
 
 // ── Core RPC call ────────────────────────────────────────────────────

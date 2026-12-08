@@ -44,12 +44,15 @@ export function LaterMenu({
   control,
   compact,
   hint = false,
+  align = 'right',
   className,
 }: {
   control: LaterControl;
   compact: boolean;
   /** Shows the h keycap. */
   hint?: boolean;
+  /** Horizontal alignment of the desktop dropdown relative to its trigger. */
+  align?: 'left' | 'right';
   className?: string;
 }) {
   const { itemKey, open: propOpen, setOpen, choose, now, dismiss, dismissLabel, dismissAriaLabel } = control;
@@ -175,7 +178,9 @@ export function LaterMenu({
               'nerve-menu-shadow flex flex-col rounded-[3px] border border-border bg-popover py-1 animate-slide-down',
               // On a phone the button can sit anywhere along a row, so the menu spans the screen
               // above the docked AskBox and status bar instead of hanging off the button.
-              compact ? 'fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom,0px)+7.5rem)] z-50' : 'absolute right-0 top-full z-30 mt-1 min-w-[15rem]',
+              compact
+                ? 'fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom,0px)+7.5rem)] z-50'
+                : cn('absolute top-full z-30 mt-1 min-w-[15rem]', align === 'left' ? 'left-0' : 'right-0'),
             )}
           >
             {LATER_CHOICES.map(({ choice, label }) => (

@@ -313,6 +313,17 @@ const REQUIRED_BOARD_COLUMNS: TaskStatus[] = ['backlog', 'todo', 'in-progress', 
 const VALID_TASK_STATUSES = new Set<string>(BUILT_IN_STATUSES);
 const VALID_TASK_PRIORITIES = new Set<TaskPriority>(['critical', 'high', 'normal', 'low']);
 
+function sanitizeLabels(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter((item): item is string => typeof item === 'string');
+}
+
+function sanitizePriority(raw: unknown): TaskPriority | undefined {
+  return typeof raw === 'string' && VALID_TASK_PRIORITIES.has(raw as TaskPriority)
+    ? (raw as TaskPriority)
+    : undefined;
+}
+
 function getConfiguredStatuses(config: KanbanBoardConfig): TaskStatus[] {
   return config.columns.map((column) => column.key);
 }
@@ -791,15 +802,16 @@ export class KanbanStore {
 
   // ── Tasks: Delete ────────────────────────────────────────────────
 
-  async deleteTask(id: string, actor?: string): Promise<void> {
+  async deleteTask(id: string, actor?: string): Promise<KanbanTask> {
     return this.withStore(async () => {
       const data = await this.readRaw();
       const idx = data.tasks.findIndex((t) => t.id === id);
       if (idx === -1) throw new TaskNotFoundError(id);
 
-      data.tasks.splice(idx, 1);
+      const [deleted] = data.tasks.splice(idx, 1);
       await this.writeRaw(data);
       await this.audit({ ts: Date.now(), action: 'delete', taskId: id, actor });
+      return deleted;
     });
   }
 
@@ -1404,29 +1416,34 @@ export class KanbanStore {
 
     const now = Date.now();
     const existingIds = new Set(data.tasks.map((t) => t.id));
-    const title = typeof payload.title === 'string' && payload.title ? payload.title : 'untitled';
+    const title = typeof payload.title === 'string' && payload.title.trim().length > 0 ? payload.title : 'untitled';
+    const description = typeof payload.description === 'string' ? payload.description : undefined;
+    const priority = sanitizePriority(payload.priority) ?? data.config.defaults.priority;
+    const labels = sanitizeLabels(payload.labels) ?? [];
     const assignee = payload.assignee == null
       ? undefined
-      : canonicalizeKanbanAssignee(String(payload.assignee));
+      : typeof payload.assignee === 'string'
+        ? canonicalizeKanbanAssignee(payload.assignee)
+        : undefined;
     const task: KanbanTask = {
       id: uniqueSlugId(title, existingIds),
       title,
-      description: payload.description as string | undefined,
+      description,
       status: targetStatus,
       ...(targetStatus === 'done' ? { completedAt: now } : {}),
-      priority: (payload.priority as TaskPriority) ?? data.config.defaults.priority,
+      priority,
       createdBy: proposedBy,
       createdAt: now,
       updatedAt: now,
       version: 1,
-      sourceSessionKey: payload.sourceSessionKey as string | undefined,
+      sourceSessionKey: typeof payload.sourceSessionKey === 'string' ? payload.sourceSessionKey : undefined,
       assignee,
-      labels: (payload.labels as string[]) ?? [],
+      labels,
       columnOrder: maxOrder + 1,
-      model: payload.model as string | undefined,
-      thinking: payload.thinking as KanbanTask['thinking'],
-      dueAt: payload.dueAt as number | undefined,
-      estimateMin: payload.estimateMin as number | undefined,
+      model: typeof payload.model === 'string' ? payload.model : undefined,
+      thinking: typeof payload.thinking === 'string' ? payload.thinking as KanbanTask['thinking'] : undefined,
+      dueAt: typeof payload.dueAt === 'number' && Number.isFinite(payload.dueAt) ? payload.dueAt : undefined,
+      estimateMin: typeof payload.estimateMin === 'number' && Number.isFinite(payload.estimateMin) ? payload.estimateMin : undefined,
       feedback: [],
     };
 
@@ -1448,16 +1465,34 @@ export class KanbanStore {
     // No CAS version check here — proposals intentionally override current state.
     // The proposal workflow (confirm/auto) serves as the gating mechanism instead.
 
-    // Build patch from payload — allowlist safe fields only
-    const ALLOWED_UPDATE_FIELDS = ['title', 'description', 'status', 'priority', 'assignee', 'labels', 'result'] as const;
+    // Build patch from payload: allowlist safe fields only and defensively sanitize types.
     const patch: Record<string, unknown> = {};
-    for (const key of ALLOWED_UPDATE_FIELDS) {
-      if (key in payload) patch[key] = payload[key];
+    if (typeof payload.title === 'string' && payload.title.trim().length > 0) {
+      patch.title = payload.title;
     }
-    if (Object.prototype.hasOwnProperty.call(patch, 'assignee')) {
-      patch.assignee = patch.assignee == null
+    if (typeof payload.description === 'string') {
+      patch.description = payload.description;
+    }
+    if ('status' in payload && payload.status !== undefined) {
+      patch.status = payload.status;
+    }
+    const safePriority = sanitizePriority(payload.priority);
+    if (safePriority !== undefined) {
+      patch.priority = safePriority;
+    }
+    if ('assignee' in payload) {
+      patch.assignee = payload.assignee == null
         ? undefined
-        : canonicalizeKanbanAssignee(String(patch.assignee));
+        : typeof payload.assignee === 'string'
+          ? canonicalizeKanbanAssignee(payload.assignee)
+          : task.assignee;
+    }
+    const safeLabels = sanitizeLabels(payload.labels);
+    if (safeLabels !== undefined) {
+      patch.labels = safeLabels;
+    }
+    if (typeof payload.result === 'string') {
+      patch.result = payload.result;
     }
 
     // If status changed, re-compute columnOrder

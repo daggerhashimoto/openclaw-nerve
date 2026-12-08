@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useMemo, useRef } from 'react';
+import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { Button } from '@/components/ui/button';
 import { useAgentHues } from '@/lib/agentColors';
@@ -89,7 +89,24 @@ export const KanbanBoard = memo(function KanbanBoard({
 
   /* Drag override: non-null only during an active drag */
   const [dragOverride, setDragOverride] = useState<KanbanTask[] | null>(null);
+  const [dragError, setDragError] = useState<string | null>(null);
   const isDraggingRef = useRef(false);
+  const dragResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearDragResetTimer = useCallback(() => {
+    if (dragResetTimerRef.current !== null) {
+      clearTimeout(dragResetTimerRef.current);
+      dragResetTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (dragResetTimerRef.current !== null) clearTimeout(dragResetTimerRef.current);
+      if (dragErrorTimerRef.current !== null) clearTimeout(dragErrorTimerRef.current);
+    };
+  }, []);
 
   // During drag use optimistic state; otherwise use server data directly
   const localTasks = dragOverride ?? propTasks;
@@ -109,8 +126,16 @@ export const KanbanBoard = memo(function KanbanBoard({
     reorderTask,
     activeColumns,
     onError: (msg) => {
-      // Clear override to fall back to prop data
+      // Clear override to fall back to prop data and surface error to the user
+      clearDragResetTimer();
+      isDraggingRef.current = false;
       setDragOverride(null);
+      setDragError(msg);
+      if (dragErrorTimerRef.current !== null) clearTimeout(dragErrorTimerRef.current);
+      dragErrorTimerRef.current = setTimeout(() => {
+        dragErrorTimerRef.current = null;
+        setDragError(null);
+      }, 5000);
       console.warn('[Kanban DnD]', msg);
     },
   });
@@ -118,30 +143,35 @@ export const KanbanBoard = memo(function KanbanBoard({
   /* Track drag state so we don't clobber optimistic updates with prop sync */
   const handleDragStart = useCallback(
     (event: Parameters<typeof onDragStart>[0]) => {
+      clearDragResetTimer();
+      setDragError(null);
       isDraggingRef.current = true;
       setDragOverride(propTasks); // snapshot current state
       onDragStart(event);
     },
-    [onDragStart, propTasks],
+    [clearDragResetTimer, onDragStart, propTasks],
   );
 
   const handleDragEnd = useCallback(
     async (event: Parameters<typeof onDragEnd>[0]) => {
       await onDragEnd(event);
       // Small delay to let API respond before clearing override
-      setTimeout(() => {
+      clearDragResetTimer();
+      dragResetTimerRef.current = setTimeout(() => {
+        dragResetTimerRef.current = null;
         isDraggingRef.current = false;
         setDragOverride(null);
       }, 500);
     },
-    [onDragEnd],
+    [clearDragResetTimer, onDragEnd],
   );
 
   const handleDragCancel = useCallback(() => {
+    clearDragResetTimer();
     onDragCancel();
     isDraggingRef.current = false;
     setDragOverride(null);
-  }, [onDragCancel]);
+  }, [clearDragResetTimer, onDragCancel]);
 
   /* Derived tasksByStatus from local state */
   const localTasksByStatus = useCallback(
@@ -220,18 +250,36 @@ export const KanbanBoard = memo(function KanbanBoard({
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
-      <div className="h-full overflow-x-auto">
-        <div className="flex h-full w-full">
-          {activeColumns.map(status => (
-            <KanbanColumn
-              key={status}
-              status={status}
-              label={titleFor(status)}
-              tasks={localTasksByStatus(status)}
-              onCardClick={onCardClick}
-              hueFor={hueForTask}
-            />
-          ))}
+      <div className="flex h-full flex-col overflow-hidden">
+        {dragError && (
+          <div
+            role="alert"
+            data-testid="kanban-drag-error"
+            className="mx-3 mt-2 flex shrink-0 items-center justify-between gap-2 rounded-[3px] border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-[0.8rem] text-destructive"
+          >
+            <span>{dragError}</span>
+            <button
+              type="button"
+              onClick={() => setDragError(null)}
+              className="cursor-pointer border-0 bg-transparent text-[0.8rem] font-medium text-destructive underline-offset-2 hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        <div className="min-h-0 flex-1 overflow-x-auto">
+          <div className="flex h-full w-full">
+            {activeColumns.map(status => (
+              <KanbanColumn
+                key={status}
+                status={status}
+                label={titleFor(status)}
+                tasks={localTasksByStatus(status)}
+                onCardClick={onCardClick}
+                hueFor={hueForTask}
+              />
+            ))}
+          </div>
         </div>
       </div>
 

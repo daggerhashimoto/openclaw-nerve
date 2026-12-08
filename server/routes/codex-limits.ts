@@ -186,10 +186,15 @@ async function parseLocalSessions(): Promise<RateLimits | null> {
 
   await findJsonlFiles(codexDir);
 
-  // Sort by mtime async
-  const fileStats = await Promise.all(
-    sessionFiles.map(async (f) => ({ file: f, mtime: (await fs.promises.stat(f)).mtime.getTime() }))
-  );
+  // Sort by mtime async, tolerating files deleted or inaccessible mid-scan
+  const fileStats = (
+    await Promise.all(
+      sessionFiles.map(async (f) => {
+        const st = await fs.promises.stat(f).catch(() => null);
+        return st ? { file: f, mtime: st.mtime.getTime() } : null;
+      }),
+    )
+  ).filter((entry): entry is { file: string; mtime: number } => entry !== null);
   fileStats.sort((a, b) => b.mtime - a.mtime);
 
   for (const { file: sessionFile } of fileStats.slice(0, 10)) {

@@ -166,9 +166,15 @@ export function KanbanPanel({
     await deleteTask(id);
   }, [deleteTask]);
 
-  /* ── Open create dialog ── */
+  /* Open create dialog (also listens for Command Palette custom event) */
   const openCreateDialog = useCallback(() => {
     setCreateOpen(true);
+  }, []);
+
+  useEffect(() => {
+    const handleOpenCreate = () => setCreateOpen(true);
+    window.addEventListener('nerve:open-create-task', handleOpenCreate);
+    return () => window.removeEventListener('nerve:open-create-task', handleOpenCreate);
   }, []);
 
   return (
@@ -210,6 +216,7 @@ export function KanbanPanel({
         open={createOpen}
         onOpenChange={setCreateOpen}
         onCreate={handleCreate}
+        columns={boardConfig?.columns}
       />
 
       {/* Task Detail Drawer */}

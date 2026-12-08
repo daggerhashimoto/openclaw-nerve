@@ -81,9 +81,31 @@ function splitDeliveryInstruction(msg: string): { message: string; channel?: str
   return { message: msg.slice(0, match.index), channel: match[1].trim(), to: match[2].trim() };
 }
 
+function formatCustomInterval(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return 'Custom interval';
+  if (ms % 86_400_000 === 0) {
+    const days = ms / 86_400_000;
+    return `${days} ${days === 1 ? 'day' : 'days'} (custom)`;
+  }
+  if (ms % 3_600_000 === 0) {
+    const hours = ms / 3_600_000;
+    return `${hours} ${hours === 1 ? 'hour' : 'hours'} (custom)`;
+  }
+  if (ms % 60_000 === 0) {
+    const minutes = ms / 60_000;
+    return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'} (custom)`;
+  }
+  if (ms % 1_000 === 0) {
+    const seconds = ms / 1_000;
+    return `${seconds} ${seconds === 1 ? 'second' : 'seconds'} (custom)`;
+  }
+  return `${ms} ms (custom)`;
+}
+
 function isoToLocal(iso: string): string {
   try {
     const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
     // datetime-local expects YYYY-MM-DDTHH:MM
     const pad = (n: number) => n.toString().padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -255,8 +277,8 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       return;
     }
 
-    if (payloadKind === 'agentTurn' && deliveryMode === 'announce' && channelOptions.length > 0 && !deliveryChannel) {
-      setError('Select a delivery channel or switch to "Run silently"');
+    if (payloadKind === 'agentTurn' && deliveryMode === 'announce' && !deliveryChannel) {
+      setError('Select a delivery channel or switch to "Keep it inside Nerve"');
       return;
     }
 
@@ -270,7 +292,9 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       schedule = { kind: 'every', everyMs: parseInt(everyMs) };
     } else {
       if (!atTime.trim()) { setError('Date/time required'); return; }
-      schedule = { kind: 'at', at: new Date(atTime).toISOString() };
+      const parsedAt = new Date(atTime);
+      if (Number.isNaN(parsedAt.getTime())) { setError('Enter a valid date/time'); return; }
+      schedule = { kind: 'at', at: parsedAt.toISOString() };
     }
 
     // Build payload
@@ -325,7 +349,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else {
       setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, channelOptions.length]);
+  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode]);
 
   if (!open) return null;
 
@@ -430,6 +454,9 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
                     onChange={e => setEveryMs(e.target.value)}
                     aria-label="Interval"
                   >
+                    {!INTERVAL_PRESETS.some((option) => option.value === everyMs) && everyMs && (
+                      <option value={everyMs}>{formatCustomInterval(Number(everyMs))}</option>
+                    )}
                     {INTERVAL_PRESETS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}

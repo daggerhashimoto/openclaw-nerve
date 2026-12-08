@@ -128,4 +128,41 @@ describe('CreateTaskDialog', () => {
     const payload = onCreate.mock.calls[0][0];
     expect(Object.prototype.hasOwnProperty.call(payload, 'assignee')).toBe(false);
   });
+
+  it('does not submit prematurely when pressing Enter on AssigneeCombobox or Cancel button', async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn(async () => {});
+    const onOpenChange = vi.fn();
+    render(
+      <CreateTaskDialog
+        open
+        onOpenChange={onOpenChange}
+        onCreate={onCreate}
+        columns={[
+          { key: 'backlog', title: 'Backlog', visible: true },
+          { key: 'todo', title: 'Queue', visible: true },
+          { key: 'done', title: 'Done', visible: true },
+        ]}
+      />,
+    );
+
+    // Custom column title from board config is reflected in status select
+    expect(screen.getByRole('option', { name: 'Queue' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Done' })).toBeNull();
+
+    await user.type(screen.getByLabelText(/title/i), 'Test Enter handling');
+    const assigneeInput = screen.getByRole('combobox', { name: 'Assignee' });
+    await user.click(assigneeInput);
+    await user.keyboard('{ArrowDown}{Enter}');
+
+    // Selecting an assignee via Enter must not submit the dialog
+    expect(onCreate).not.toHaveBeenCalled();
+
+    // Pressing Enter while focused on Cancel must not submit the dialog
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
+    cancelBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });

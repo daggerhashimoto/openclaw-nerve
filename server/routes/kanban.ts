@@ -541,10 +541,12 @@ function pollSessionCompletion(
         console.log(`[kanban] Run completed for task ${taskId} (runKey: ${identity.correlationKey})`);
 
         for (const marker of markers) {
+          const safePayload = validateMarkerPayload(marker.type, marker.payload);
+          if (!safePayload) continue;
           try {
             await createProposalAndStopAgent(store, {
               type: marker.type,
-              payload: marker.payload,
+              payload: safePayload,
               sourceSessionKey: identity.correlationKey,
               proposedBy: `agent:${identity.correlationKey}`,
             });
@@ -720,10 +722,12 @@ function pollFallbackSessionCompletion(
         console.log(`[kanban] Run completed for task ${taskId} (runKey: ${identity.correlationKey}, child: ${activeSessionKey})`);
 
         for (const marker of markers) {
+          const safePayload = validateMarkerPayload(marker.type, marker.payload);
+          if (!safePayload) continue;
           try {
             await createProposalAndStopAgent(store, {
               type: marker.type,
-              payload: marker.payload,
+              payload: safePayload,
               sourceSessionKey: activeSessionKey,
               proposedBy: task.assignee ?? 'operator',
             });
@@ -962,6 +966,20 @@ const rejectProposalSchema = z.object({
   reason: z.string().max(5000).optional(),
 });
 
+function validateMarkerPayload(
+  type: 'create' | 'update',
+  payload: unknown,
+): Record<string, unknown> | null {
+  const schema = type === 'create' ? proposalCreatePayloadSchema : proposalUpdatePayloadSchema;
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    console.warn(`[kanban] Skipping invalid ${type} proposal marker: ${details}`);
+    return null;
+  }
+  return parsed.data;
+}
+
 // ── Workflow schemas ─────────────────────────────────────────────────
 
 const executeSchema = z.object({
@@ -1161,7 +1179,10 @@ app.delete('/api/kanban/tasks/:id', rateLimitGeneral, async (c) => {
   const id = c.req.param('id');
 
   try {
-    await store.deleteTask(id, 'operator');
+    const deleted = await store.deleteTask(id, 'operator');
+    if (deleted.run?.status === 'running') {
+      stopAgentOfRun(deleted);
+    }
     return c.json({ ok: true });
   } catch (err) {
     if (err instanceof TaskNotFoundError) {
@@ -1612,7 +1633,11 @@ app.post('/api/kanban/tasks/:id/execute', rateLimitGeneral, async (c) => {
           runEnded = attached === null;
         }
       } catch (err) {
-        console.error(`[kanban] Failed to attach run metadata for task ${id}:`, err);
+        if (err instanceof TaskNotFoundError) {
+          runEnded = true;
+        } else {
+          console.error(`[kanban] Failed to attach run metadata for task ${id}:`, err);
+        }
       }
 
       if (runEnded) {
@@ -1776,10 +1801,12 @@ app.post('/api/kanban/tasks/:id/complete', rateLimitGeneral, async (c) => {
     const task = await store.completeRun(id, sessionKey, cleanResult, error);
 
     for (const marker of markers) {
+      const safePayload = validateMarkerPayload(marker.type, marker.payload);
+      if (!safePayload) continue;
       try {
         await createProposalAndStopAgent(store, {
           type: marker.type,
-          payload: marker.payload,
+          payload: safePayload,
           sourceSessionKey: sessionKey,
           proposedBy: `agent:${sessionKey}`,
         });

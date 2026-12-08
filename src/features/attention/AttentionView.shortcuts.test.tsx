@@ -658,4 +658,48 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
     }
   });
+
+  it('blocks board shortcuts behind open modal overlays and allows only Escape or ? while shortcuts panel is open', () => {
+    setSources([reviewTask({ id: 't-rev-1', title: 'Review API migration' })]);
+    sessionMock.mockReturnValue({
+      sessions: baseSessions(),
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: {},
+    });
+
+    const { container } = render(
+      <div>
+        <AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />
+        <div role="dialog" aria-modal="true" data-testid="blocking-modal">
+          Modal content
+        </div>
+      </div>,
+    );
+
+    const lead = container.querySelector<HTMLElement>('[data-nav-key="tasks:t-rev-1:review"]');
+    expect(lead).not.toBeNull();
+    lead?.focus();
+
+    // Mutating shortcut 'a' and '?' must be blocked while a modal dialog is open
+    fireEvent.keyDown(lead!, { key: 'a' });
+    expect(screen.queryByTestId('attention-receipt')).toBeNull();
+    fireEvent.keyDown(document.body, { key: '?' });
+    expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
+
+    // Remove external modal, open shortcuts panel via '?'
+    screen.getByTestId('blocking-modal').remove();
+    fireEvent.keyDown(document.body, { key: '?' });
+    const shortcuts = screen.getByTestId('attention-shortcuts');
+    expect(shortcuts).toBeInTheDocument();
+    expect(shortcuts.parentElement).toHaveAttribute('data-owns-escape', '');
+
+    // While shortcuts panel is open, mutating shortcuts must not fire
+    fireEvent.keyDown(lead!, { key: 'a' });
+    expect(screen.queryByTestId('attention-receipt')).toBeNull();
+
+    // Outside pointerdown closes the shortcuts panel
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
+  });
 });

@@ -139,7 +139,7 @@ describe('subagent-spawn helper', () => {
     }));
   });
 
-  it('does not delete the child when sessions.send fails after create', async () => {
+  it('rolls back the created child with best-effort sessions.delete when sessions.send fails', async () => {
     const rpcMock = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
       if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:canonical' };
       if (method === 'sessions.send' && params.key === 'agent:reviewer:subagent:canonical') {
@@ -154,7 +154,29 @@ describe('subagent-spawn helper', () => {
       task: 'Reply with exactly: OK',
     })).rejects.toThrow('send failed');
 
-    expect(rpcMock).not.toHaveBeenCalledWith('sessions.delete', expect.anything());
+    expect(rpcMock).toHaveBeenCalledWith('sessions.delete', {
+      key: 'agent:reviewer:subagent:canonical',
+      deleteTranscript: true,
+    });
+  });
+
+  it('rethrows the original send error even if rollback sessions.delete fails', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+      if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:canonical' };
+      if (method === 'sessions.send' && params.key === 'agent:reviewer:subagent:canonical') {
+        throw new Error('send failed');
+      }
+      if (method === 'sessions.delete') throw new Error('delete failed');
+      throw new Error(`unexpected call: ${method}`);
+    });
+
+    await expect(spawnSubagent({
+      parentSessionKey: 'agent:reviewer:main',
+      task: 'Reply with exactly: OK',
+    })).rejects.toThrow('send failed');
+
+    expect(warnSpy).toHaveBeenCalled();
   });
 
   it('reports completion back to the parent on direct success', async () => {

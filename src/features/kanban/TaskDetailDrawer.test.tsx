@@ -117,16 +117,23 @@ describe('TaskDetailDrawer', () => {
   });
 
   it('is a modal dialog only while a task is open', () => {
-    const { rerender } = render(
+    const { container, rerender } = render(
       <TaskDetailDrawer task={null} onClose={vi.fn()} onUpdate={vi.fn()} onDelete={vi.fn()} />,
     );
-    // Closed, it stays mounted off screen: still a dialog, but it must not claim to hold the page
-    expect(screen.getByRole('dialog', { name: 'Task details', hidden: true })).not.toHaveAttribute('aria-modal');
+    // Closed, it is hidden from assistive tech and interaction, and does not protrude into the viewport
+    expect(screen.queryByRole('dialog', { name: 'Task details' })).not.toBeInTheDocument();
+    const closedDrawer = container.querySelector('[role="dialog"]');
+    expect(closedDrawer).toHaveAttribute('aria-hidden', 'true');
+    expect(closedDrawer).not.toHaveAttribute('aria-modal');
+    expect(closedDrawer).toHaveClass('invisible', 'pointer-events-none');
 
     rerender(
       <TaskDetailDrawer task={makeTask()} onClose={vi.fn()} onUpdate={vi.fn()} onDelete={vi.fn()} />,
     );
-    expect(screen.getByRole('dialog', { name: 'Task details' })).toHaveAttribute('aria-modal', 'true');
+    const openDrawer = screen.getByRole('dialog', { name: 'Task details' });
+    expect(openDrawer).toHaveAttribute('aria-modal', 'true');
+    expect(openDrawer).not.toHaveAttribute('aria-hidden');
+    expect(openDrawer).toHaveClass('visible');
   });
 
   describe('Escape', () => {

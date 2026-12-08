@@ -79,4 +79,22 @@ describe('workspace-detect', () => {
     clearWorkspaceDetectCache();
     expect(await isWorkspaceLocal(workspaceRoot)).toBe(false);
   });
+
+  it('invalidateWorkspaceDetectCache invalidates a single workspace root entry', async () => {
+    const { isWorkspaceLocal, invalidateWorkspaceDetectCache } = await loadModule();
+    const rootA = path.join(tmpDir, 'ws-a');
+    const rootB = path.join(tmpDir, 'ws-b');
+    await fs.mkdir(rootB);
+
+    expect(await isWorkspaceLocal(rootA)).toBe(false);
+    expect(await isWorkspaceLocal(rootB)).toBe(true);
+
+    // Create rootA locally and remove rootB; invalidating only rootA updates rootA while keeping rootB cached
+    await fs.mkdir(rootA);
+    await fs.rm(rootB, { recursive: true });
+    invalidateWorkspaceDetectCache(rootA);
+
+    expect(await isWorkspaceLocal(rootA)).toBe(true);
+    expect(await isWorkspaceLocal(rootB)).toBe(true);
+  });
 });

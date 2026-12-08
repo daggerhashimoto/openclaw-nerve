@@ -20,6 +20,7 @@ import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/mo
 import { thinkingLevelsForSession, type ThinkingLevel } from '@/lib/thinkingLevels';
 import { nativeAgentChoosesEffort, nativeEffortText, NATIVE_EFFORT_LABEL } from '@/lib/nativeModelSelection';
 import {
+  getRootAgentId,
   getRootAgentSessionKey,
   getSessionDisplayLabel,
   getTopLevelAgentSessions,
@@ -90,6 +91,14 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
   const currentRootKey = getRootAgentSessionKey(currentSession)
     || (rootSessions[0] ? getSessionKey(rootSessions[0]) : '');
 
+  const effectiveParentRootKey = parentRootKey || currentRootKey;
+  const subagentRootId = mode === 'subagent' && effectiveParentRootKey
+    ? getRootAgentId(effectiveParentRootKey)
+    : null;
+  const modelCatalogUrl = subagentRootId && subagentRootId !== 'main'
+    ? `/api/gateway/models?agentId=${encodeURIComponent(subagentRootId)}`
+    : '/api/gateway/models';
+
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -98,7 +107,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
 
     (async () => {
       try {
-        const res = await fetch('/api/gateway/models');
+        const res = await fetch(modelCatalogUrl);
         if (!res.ok) {
           if (!cancelled) setModelLoadError('Could not load configured models');
           return;
@@ -127,7 +136,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     })();
 
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, modelCatalogUrl]);
 
   // The inherited option names the primary model when the catalog says which it is, as the chat
   // header does: its own text on the closed select, "<text> (primary)" in the list.

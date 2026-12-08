@@ -288,7 +288,7 @@ function SlotCell({
             {slot.state === 'quiet' ? 'stalled: no recent session output' : 'active'}
           </span>
         )}
-        <span className="shrink-0 font-mono text-muted-foreground/80">{SLOT_KIND_WORD[slot.kind]}</span>
+        <span className="shrink-0 font-mono text-muted-foreground">{SLOT_KIND_WORD[slot.kind]}</span>
       </div>
     </div>
   );

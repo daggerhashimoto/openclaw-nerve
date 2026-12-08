@@ -216,6 +216,7 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       if (res.status === 409) {
+        await fetchTasks(undefined, { silent: true });
         const err = new Error('version_conflict');
         (err as VersionConflictError).latest = body.latest;
         throw err;

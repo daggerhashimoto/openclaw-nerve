@@ -244,4 +244,49 @@ describe('useMemories', () => {
       vi.advanceTimersByTime(2000);
     });
   });
+
+  it('matches exact text/type/date on delete and rolls back cleanly when failure arrives after 300ms', async () => {
+    const deleteRequest = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return deleteRequest.promise;
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'item', text: 'deploy checklist full' },
+      { type: 'item', text: 'deploy' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let deletePromise!: Promise<boolean>;
+    act(() => {
+      deletePromise = result.current.deleteMemory('deploy', 'item');
+    });
+
+    // Only exact match ('deploy') is dimmed, not 'deploy checklist full'
+    expect(result.current.memories[0].deleting).toBeUndefined();
+    expect(result.current.memories[1].deleting).toBe(true);
+
+    // Advance past the 300ms optimistic removal delay before server responds
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(result.current.memories).toHaveLength(1);
+
+    // Server fails after 350ms -> deleted row rolls back into state
+    let deleted = true;
+    await act(async () => {
+      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Disk full' }, { ok: false, status: 500 }));
+      deleted = await deletePromise;
+    });
+
+    expect(deleted).toBe(false);
+    expect(result.current.error).toBe('Disk full');
+    expect(result.current.memories).toHaveLength(2);
+    expect(result.current.memories[1]).toMatchObject({ text: 'deploy', failed: true, deleting: false });
+  });
 });

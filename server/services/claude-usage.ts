@@ -377,8 +377,12 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
       }
     }
 
+    if (sessionUsed === null && weeklyUsed === null) {
+      return failure('no-data');
+    }
+
     return {
-      available: sessionUsed !== null || weeklyUsed !== null,
+      available: true,
       session_limit:
         sessionUsed !== null
           ? {

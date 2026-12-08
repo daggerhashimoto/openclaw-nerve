@@ -262,12 +262,17 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     const requestAgentId = agentIdRef.current;
     const requestGeneration = generationRef.current;
     setError(null);
-    
+
+    let rollbackSnapshot: Memory[] | null = null;
+    let targetIndices: number[] = [];
+
     // Dim the matching rows while the request runs. The request goes out whether or not a row matches:
     // the server answers for the file, and its 404 is the error shown.
     setMemories(prev => {
-      const removedIndex = prev.findIndex(m => 
-        m.text === query || m.text.includes(query)
+      const removedIndex = prev.findIndex(m =>
+        m.text === query &&
+        (type === undefined || m.type === type) &&
+        (date === undefined || m.date === date)
       );
       if (removedIndex === -1) return prev;
 
@@ -283,17 +288,44 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         indicesToDelete = Array.from({ length: endIndex - removedIndex }, (_, i) => removedIndex + i);
       }
 
-      return prev.map((m, i) => 
+      rollbackSnapshot = prev;
+      targetIndices = indicesToDelete;
+
+      return prev.map((m, i) =>
         indicesToDelete.includes(i) ? { ...m, deleting: true } : m
       );
     });
 
+    let removedAfterDelay = false;
     // Remove after brief animation delay
     const removeDeleting = () => {
+      removedAfterDelay = true;
       setMemories(prev => prev.filter(m => !m.deleting));
     };
     const removeTimeout = scheduleTimeout(removeDeleting, 300);
-    
+
+    const rollbackFailure = (message: string) => {
+      clearTimeout(removeTimeout);
+      timeoutsRef.current = timeoutsRef.current.filter(activeTimeout => activeTimeout !== removeTimeout);
+      setMemories(prev => {
+        if (removedAfterDelay && rollbackSnapshot) {
+          return rollbackSnapshot.map((m, i) =>
+            targetIndices.includes(i) ? { ...m, deleting: false, failed: true } : m
+          );
+        }
+        return prev.map(m =>
+          m.deleting ? { ...m, deleting: false, failed: true } : m
+        );
+      });
+      scheduleTimeout(() => {
+        if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
+        setMemories(prev => prev.map(m =>
+          m.failed ? { ...m, failed: false } : m
+        ));
+      }, 2000);
+      setError(message);
+    };
+
     try {
       const res = await fetch('/api/memories', {
         method: 'DELETE',
@@ -305,36 +337,14 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
 
       if (!data.ok) {
-        clearTimeout(removeTimeout);
-        timeoutsRef.current = timeoutsRef.current.filter(activeTimeout => activeTimeout !== removeTimeout);
-        setMemories(prev => prev.map(m => 
-          m.deleting ? { ...m, deleting: false, failed: true } : m
-        ));
-        scheduleTimeout(() => {
-          if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
-          setMemories(prev => prev.map(m => 
-            m.failed ? { ...m, failed: false } : m
-          ));
-        }, 2000);
-        setError(data.error || 'Failed to delete memory');
+        rollbackFailure(data.error || 'Failed to delete memory');
         return false;
       }
 
       return true;
     } catch (err) {
       if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
-      clearTimeout(removeTimeout);
-      timeoutsRef.current = timeoutsRef.current.filter(activeTimeout => activeTimeout !== removeTimeout);
-      setMemories(prev => prev.map(m => 
-        m.deleting ? { ...m, deleting: false, failed: true } : m
-      ));
-      scheduleTimeout(() => {
-        if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
-        setMemories(prev => prev.map(m => 
-          m.failed ? { ...m, failed: false } : m
-        ));
-      }, 2000);
-      setError((err as Error).message);
+      rollbackFailure((err as Error).message);
       return false;
     }
   }, [isCurrentRequest, scheduleTimeout]);

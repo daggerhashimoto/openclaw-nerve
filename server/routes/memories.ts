@@ -389,7 +389,21 @@ app.get('/api/memories/section', rateLimitGeneral, async (c) => {
 
   try {
     const filePath = getMemoryFilePath(workspace, date);
-    const content = await readText(filePath);
+    let content = await readText(filePath);
+    if (!content) {
+      const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
+      if (!isLocal) {
+        const remoteName = date ? `memory/${date}.md` : 'MEMORY.md';
+        try {
+          const file = await gatewayFilesGet(workspace.agentId, remoteName);
+          if (file) {
+            content = file.content;
+          }
+        } catch (err) {
+          console.warn(`[memories] Gateway ${remoteName} section fallback failed:`, (err as Error).message);
+        }
+      }
+    }
     if (!content) {
       return c.json({ ok: false, error: 'File not found' }, 404);
     }
@@ -476,26 +490,26 @@ app.post(
             const sectionHeader = `## ${section}`;
             const bulletLine = `- ${trimmedText}`;
 
-            if (content.includes(sectionHeader)) {
-              // Find section and append bullet after it
-              const lines = content.split('\n');
-              let sectionStart = -1;
-              let sectionEnd = lines.length;
-              for (let i = 0; i < lines.length; i++) {
-                if (sectionStart === -1) {
-                  if (lines[i].trim().toLowerCase() === sectionHeader.toLowerCase()) sectionStart = i;
-                } else if (lines[i].trim().startsWith('## ')) {
-                  sectionEnd = i;
-                  break;
-                }
+            const lines = content.split('\n');
+            let sectionStart = -1;
+            let sectionEnd = lines.length;
+            for (let i = 0; i < lines.length; i++) {
+              const trimmed = lines[i].trim();
+              if (sectionStart === -1) {
+                if (trimmed.toLowerCase() === sectionHeader.toLowerCase()) sectionStart = i;
+              } else if (trimmed.startsWith('## ')) {
+                sectionEnd = i;
+                break;
               }
-              // Insert before next section
+            }
+            if (sectionStart !== -1) {
+              // Insert after last non-blank line in section
               let insertAt = sectionEnd;
               for (let i = sectionEnd - 1; i > sectionStart; i--) {
                 if (lines[i].trim() !== '') { insertAt = i + 1; break; }
               }
               lines.splice(insertAt, 0, bulletLine);
-              content = lines.join('\n');
+              content = cleanBlankLines(lines).join('\n');
             } else {
               content = `${content.trimEnd()}\n\n${sectionHeader}\n${bulletLine}\n`;
             }

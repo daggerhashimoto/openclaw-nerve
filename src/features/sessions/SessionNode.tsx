@@ -6,8 +6,8 @@ import { cn } from '@/lib/utils';
 import { AnimatedNumber } from '@/components/ui/AnimatedNumber';
 import { MetaSwap } from '@/components/ui/MetaSwap';
 import { MorphPane } from '@/components/ui/MorphPane';
-import { paneActivity, paneActivityLabel, paneStateFor, paneStateLabel } from '@/lib/paneState';
-import { getSessionPaneState, getStatusMeta } from './statusUtils';
+import { paneActivity, paneActivityLabel, paneStateLabel, sessionPaneState, type PaneState } from '@/lib/paneState';
+import { getStatusMeta } from './statusUtils';
 import { ChevronRight, ChevronDown, EllipsisVertical, Palette, PenLine, Pin, PinOff, Square, Trash2 } from 'lucide-react';
 import { SessionInfoPanel } from './SessionInfoPanel';
 import { AGENT_HUES } from '@/lib/agentColors';
@@ -23,6 +23,8 @@ interface SessionNodeProps {
   isActive: boolean;
   isGrowing: boolean;
   running: boolean;
+  /** Optional pre-resolved pane state from SessionList (shared with fleet counts). */
+  paneState?: PaneState;
   displayTokens: number;
   label: string;
   isExpanded: boolean;
@@ -73,6 +75,7 @@ function arePropsEqual(prev: SessionNodeProps, next: SessionNodeProps): boolean 
     prev.isActive === next.isActive &&
     prev.isGrowing === next.isGrowing &&
     prev.running === next.running &&
+    prev.paneState === next.paneState &&
     prev.displayTokens === next.displayTokens &&
     prev.label === next.label &&
     prev.isExpanded === next.isExpanded &&
@@ -104,6 +107,7 @@ export const SessionNode = memo(function SessionNode({
   node,
   isActive,
   running,
+  paneState: paneStateProp,
   displayTokens,
   label,
   isExpanded,
@@ -310,10 +314,13 @@ export const SessionNode = memo(function SessionNode({
     setActionsOpen(false);
   }, [handleDeleteClick]);
 
-  // One pane per row. Granular status is authoritative for agent rows; cron rows follow the running flag.
-  const paneState = (isCron || isCronRun)
-    ? paneStateFor({ running, unread: isUnread, awaiting: isAwaitingAnswer })
-    : getSessionPaneState({ running, unread: isUnread, granularStatus, awaiting: isAwaitingAnswer });
+  // One pane per row, derived via the shared fleet pane helper.
+  const paneState = paneStateProp ?? sessionPaneState(session, {
+    busyState: running ? { [sessionKey]: true } : undefined,
+    unreadSessions: isUnread ? { [sessionKey]: true } : undefined,
+    agentStatus: !(isCron || isCronRun) && granularStatus ? { [sessionKey]: granularStatus } : undefined,
+    awaitingSessions: isAwaitingAnswer ? { [sessionKey]: true } : undefined,
+  });
   const isLive = paneState === 'live';
   // What the work is while the pane is live: thinking, writing or a tool call. Cron rows have no
   // granular status, so they keep the plain live pane.
@@ -355,7 +362,7 @@ export const SessionNode = memo(function SessionNode({
     <>
     <div
       className={cn(
-        'group relative flex w-full items-center text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised',
+        '@container group relative flex w-full items-center text-[0.867rem] transition-colors duration-[120ms] hover:bg-raised',
         compact ? 'min-h-8' : 'min-h-[var(--row-unit)]',
         isActive && 'bg-raised',
       )}
@@ -427,7 +434,7 @@ export const SessionNode = memo(function SessionNode({
           <SessionInfoPanel session={node.session} running={running}>
             <span className="flex min-w-0 items-baseline gap-2">
               <span className={cn(
-                'min-w-0 cursor-pointer truncate',
+                'min-w-0 shrink cursor-pointer truncate',
                 isCronRun ? 'text-muted-foreground' : 'text-foreground',
                 // Agents are named in the display face; their sessions stay in the reading face
                 depth === 0 ? 'font-display font-semibold' : isActive && 'font-medium',
@@ -439,9 +446,14 @@ export const SessionNode = memo(function SessionNode({
                   name={meta.name}
                   text={meta.text}
                   className={cn(
-                    'text-[0.8rem] text-muted-foreground',
-                    // A kind tag (cron, subagent, model) is short and stays whole; live tool text may truncate.
-                    liveMeta ? 'min-w-0 shrink-[3]' : 'shrink-0',
+                    'min-w-0 text-[0.8rem]',
+                    isActive ? 'text-foreground/85' : 'text-muted-foreground',
+                    // Let secondary meta shrink before the session label collapses; hide idle meta when right-side state text competes in a narrow sidebar.
+                    liveMeta
+                      ? 'shrink-[3]'
+                      : stateText
+                        ? 'hidden shrink-[100] @[280px]:grid'
+                        : 'shrink-[100]',
                   )}
                 />
               )}

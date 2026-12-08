@@ -217,6 +217,7 @@ different key. Do not use it for App Store Connect.
    bundle install
    bundle exec fastlane produce --username you@example.com --app_identifier io.github.daggerhashimoto.nerve --app_name "Nerve: Agent Cockpit" --sku nerve-ios --language en-US
    bundle exec fastlane produce enable_services --username you@example.com --app_identifier io.github.daggerhashimoto.nerve --push-notification
+   cd ..
    ```
 
    The bundle id string can match the Android package; App Store Connect
@@ -229,7 +230,8 @@ different key. Do not use it for App Store Connect.
 
 ### Upload from this Mac
 
-Check the environment first; it names anything missing without printing secrets:
+From the repository root, check the environment first; it names anything
+missing without printing secrets:
 
 ```bash
 scripts/ios-testflight-preflight.sh

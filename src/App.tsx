@@ -482,23 +482,31 @@ export default function App({ onLogout }: AppProps) {
   const [isMobileTopBarHidden, setIsMobileTopBarHidden] = useState(false);
   const [desktopRightPanelWidth, setDesktopRightPanelWidth] = useState<number | null>(null);
   const chatPanelRef = useRef<ChatPanelHandle>(null);
-  const pendingAddToChatRef = useRef<Array<{ path: string; kind: 'file' | 'directory'; agentId: string }>>([]);
+  const pendingAddToChatRef = useRef<Array<{
+    path: string;
+    kind: 'file' | 'directory';
+    agentId: string;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }>>([]);
   const attachChatPanelRef = useCallback((handle: ChatPanelHandle | null) => {
     chatPanelRef.current = handle;
     if (handle && pendingAddToChatRef.current.length > 0) {
       const queued = pendingAddToChatRef.current.splice(0);
       for (const item of queued) {
-        void handle.addWorkspacePath(item.path, item.kind, item.agentId);
+        Promise.resolve(handle.addWorkspacePath(item.path, item.kind, item.agentId))
+          .then(item.resolve, item.reject);
       }
     }
   }, []);
-  const handleAddToChat = useCallback((path: string, kind: 'file' | 'directory', agentId?: string) => {
+  const handleAddToChat = useCallback((path: string, kind: 'file' | 'directory', agentId?: string): Promise<void> => {
     const targetAgentId = agentId ?? workspaceAgentId;
     if (chatPanelRef.current) {
-      void chatPanelRef.current.addWorkspacePath(path, kind, targetAgentId);
-      return;
+      return Promise.resolve(chatPanelRef.current.addWorkspacePath(path, kind, targetAgentId));
     }
-    pendingAddToChatRef.current.push({ path, kind, agentId: targetAgentId });
+    return new Promise<void>((resolve, reject) => {
+      pendingAddToChatRef.current.push({ path, kind, agentId: targetAgentId, resolve, reject });
+    });
   }, [workspaceAgentId]);
 
   // Gateway restart

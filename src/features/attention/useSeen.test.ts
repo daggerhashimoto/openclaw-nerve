@@ -201,4 +201,39 @@ describe('useSeen fault tolerance', () => {
     expect(result.current.seen.has(crossTabKey)).toBe(true);
     expect(posted).toEqual([[crossTabKey]]);
   });
+
+  it('caps reconciled offline + cross-tab marks to 500 keys before posting unsent keys to the server', async () => {
+    const initial500 = Array.from({ length: 500 }, (_, i) => `tasks:t-${i}:task-failed:${1000 + i}`);
+    localStorage.setItem('nerve:attention:seen', JSON.stringify(initial500));
+
+    const posted: string[][] = [];
+    let pollNum = 0;
+    global.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { keys?: string[] };
+        if (body.keys) posted.push(body.keys);
+        return makeResponse(JSON.stringify({ ok: true }), 200);
+      }
+      pollNum += 1;
+      // First poll fails (offline), second poll returns empty server list after another tab wrote a 501st key.
+      if (pollNum === 1) return makeResponse('down', 500);
+      return makeResponse(JSON.stringify({ seen: [] }), 200);
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() => useSeen({ active: true }));
+    await flush();
+    expect(result.current.seen.size).toBe(500);
+
+    // Another tab writes a brand-new 501st key into localStorage.
+    const newestCrossTabKey = 'tasks:t-newest-501:task-failed:9999';
+    localStorage.setItem('nerve:attention:seen', JSON.stringify([...initial500.slice(1), newestCrossTabKey]));
+
+    await flush(POLL_MS);
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0].length).toBeLessThanOrEqual(500);
+    expect(posted[0]).toContain(newestCrossTabKey);
+    expect(result.current.seen.size).toBeLessThanOrEqual(500);
+    expect(result.current.seen.has(newestCrossTabKey)).toBe(true);
+  });
 });

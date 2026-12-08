@@ -430,6 +430,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
   const uploadsEnabled = isUploadsEnabled(uploadConfig);
   const attachByPathEnabled = uploadConfig.fileReferenceEnabled;
+  const attachByPathEnabledRef = useRef(attachByPathEnabled);
+  const uploadConfigPromiseRef = useRef<Promise<boolean> | null>(null);
   // A Gateway that advertised attachment limits takes any file in `chat.send` itself, images
   // included; a Gateway that says nothing keeps the staged-file path.
   const attachmentPolicy = useGatewayAttachmentPolicy();
@@ -563,10 +565,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   useEffect(() => {
     const controller = new AbortController();
 
-    fetch('/api/upload-config', { signal: controller.signal })
+    const request = fetch('/api/upload-config', { signal: controller.signal })
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((data) => {
-        if (controller.signal.aborted || !data) return;
+        if (controller.signal.aborted || !data) return attachByPathEnabledRef.current;
         const nextConfig: UploadFeatureConfig = {
           twoModeEnabled: Boolean(data.twoModeEnabled),
           inlineEnabled: Boolean(data.inlineEnabled),
@@ -576,11 +578,15 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
               ? data.inlineAttachmentMaxMb
               : DEFAULT_UPLOAD_FEATURE_CONFIG.inlineAttachmentMaxMb,
         };
+        attachByPathEnabledRef.current = nextConfig.fileReferenceEnabled;
         setUploadConfig(nextConfig);
+        return nextConfig.fileReferenceEnabled;
       })
       .catch((err) => {
-        if ((err as DOMException)?.name === 'AbortError') return;
+        if ((err as DOMException)?.name === 'AbortError') return attachByPathEnabledRef.current;
+        return attachByPathEnabledRef.current;
       });
+    uploadConfigPromiseRef.current = request;
 
     return () => controller.abort();
   }, []);
@@ -995,7 +1001,11 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   }, []);
 
   const stageWorkspaceFileReference = useCallback(async (path: string, agentId?: string) => {
-    if (!attachByPathEnabled) {
+    let enabled = attachByPathEnabled || attachByPathEnabledRef.current;
+    if (!enabled && uploadConfigPromiseRef.current) {
+      enabled = await uploadConfigPromiseRef.current;
+    }
+    if (!enabled) {
       setAttachmentError('Workspace path attachments are disabled by configuration.');
       return;
     }

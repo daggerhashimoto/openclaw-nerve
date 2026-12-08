@@ -11,7 +11,7 @@
  * browser's own marks stand and `status` reports the degraded state until recovery.
  */
 
-import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { addSeen, readSeen, SEEN_CAP } from './attentionStorage';
 import type { SourceStatus } from './types';
@@ -56,10 +56,12 @@ export interface SeenList {
 export function useSeen({ active, signal = 0 }: { active: boolean; signal?: number }): SeenList {
   const [seen, setSeen] = useState<ReadonlySet<string>>(readSeen);
   const seenRef = useRef<ReadonlySet<string>>(seen);
-  seenRef.current = seen;
   const [status, setStatus] = useState<SourceStatus>({ state: 'loading' });
   const statusRef = useRef(status);
-  statusRef.current = status;
+  useLayoutEffect(() => {
+    seenRef.current = seen;
+    statusRef.current = status;
+  });
   const askRef = useRef<((force?: boolean) => void) | null>(null);
   const lastVisibilityResumeAt = useRef<number | null>(null);
   const prevSignalRef = useRef(signal);
@@ -113,23 +115,32 @@ export function useSeen({ active, signal = 0 }: { active: boolean; signal?: numb
         // with in-memory seen state before computing what the server is still missing.
         const persisted = readSeen();
         const localUnion = new Set<string>(seenRef.current);
-        for (const key of persisted) localUnion.add(key);
+        for (const key of persisted) {
+          // Move persisted keys to the newest end so cross-tab marks survive the SEEN_CAP trim.
+          localUnion.delete(key);
+          localUnion.add(key);
+        }
+        const cappedLocal =
+          localUnion.size > SEEN_CAP
+            ? new Set([...localUnion].slice(-SEEN_CAP))
+            : localUnion;
         // A key the server lacks was marked here before it kept any, or while it was out of reach.
         // Once its list is full, a missing key has aged out instead: sending it back would push
         // newer marks out, and two devices would trade them on every read.
-        const unsent = keys.length < SEEN_CAP ? [...localUnion].filter((key) => !onServer.has(key)) : [];
+        const unsent = keys.length < SEEN_CAP ? [...cappedLocal].filter((key) => !onServer.has(key)) : [];
         const isInitial = statusRef.current.state === 'loading';
         const hasServerAdditions = keys.some((key) => !persisted.has(key));
-        const merged = hasServerAdditions ? addSeen(keys) : localUnion;
+        const merged = hasServerAdditions ? addSeen(keys) : cappedLocal;
         if (hasServerAdditions) {
-          for (const key of seenRef.current) merged.add(key);
+          for (const key of cappedLocal) merged.add(key);
         }
+        const cappedMerged = merged.size > SEEN_CAP ? new Set([...merged].slice(-SEEN_CAP)) : merged;
         const membershipChanged =
-          merged.size !== seenRef.current.size ||
-          [...merged].some((key) => !seenRef.current.has(key));
+          cappedMerged.size !== seenRef.current.size ||
+          [...cappedMerged].some((key) => !seenRef.current.has(key));
         const stamp = statusRef.current.state !== 'live' || membershipChanged || force;
         if (membershipChanged || stamp) {
-          const nextSeen = membershipChanged ? merged : null;
+          const nextSeen = membershipChanged ? cappedMerged : null;
           if (nextSeen) seenRef.current = nextSeen;
           const nextStatus: SourceStatus | null = stamp ? { state: 'live', checkedAt: Date.now() } : null;
           if (nextStatus) statusRef.current = nextStatus;

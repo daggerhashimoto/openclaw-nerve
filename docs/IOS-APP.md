@@ -207,8 +207,16 @@ different key. Do not use it for App Store Connect.
       from step 1, and any SKU (for example `nerve-ios`).
 
    Instead of both steps, an Apple ID login (with two-factor authentication)
-   can do it from `ios/`:
-   `bundle exec fastlane produce --username you@example.com --app_identifier io.github.daggerhashimoto.nerve --app_name "Nerve: Agent Cockpit" --sku nerve-ios --language en-US`.
+   can do it from `ios/`. Install the gems first, then create the app and
+   turn on Push Notifications (`produce` registers the App ID without it):
+
+   ```bash
+   cd ios
+   bundle install
+   bundle exec fastlane produce --username you@example.com --app_identifier io.github.daggerhashimoto.nerve --app_name "Nerve: Agent Cockpit" --sku nerve-ios --language en-US
+   bundle exec fastlane produce enable_services --username you@example.com --app_identifier io.github.daggerhashimoto.nerve --push-notification
+   ```
+
    The bundle id string can match the Android package; App Store Connect
    treats iOS and Android as separate platforms.
 3. Create an App Store Connect API key with **App Manager** or **Admin** access.
@@ -229,6 +237,7 @@ Then:
 
 ```bash
 cd ios
+xcodegen generate
 bundle install
 export APPLE_TEAM_ID=TEAM123456
 export ASC_KEY_ID=ABC123DEFG
@@ -239,7 +248,9 @@ export TESTFLIGHT_CHANGELOG="First Nerve iOS build"
 bundle exec fastlane beta
 ```
 
-The lane needs the app record from the one-time setup. It archives with
+The lane needs the app record from the one-time setup and the
+`Nerve.xcodeproj` that `xcodegen generate` writes (see [Build](#build)); the
+project is not committed. It archives with
 automatic signing and the API key (`-allowProvisioningUpdates`), exports an
 App Store build, and uploads it to TestFlight. `BUILD_NUMBER` must increase
 for every upload. Local and GitHub uploads both use the UTC minute

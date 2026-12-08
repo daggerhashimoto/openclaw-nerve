@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 
@@ -181,5 +182,69 @@ describe('SettingsDrawer Escape', () => {
     rerender(drawer({ open: false, connectionState: 'disconnected' }));
     expect(trigger).toHaveFocus();
     trigger.remove();
+  });
+});
+
+describe('SettingsDrawer focus trap under a confirmation', () => {
+  beforeEach(() => {
+    vi.stubGlobal('__APP_VERSION__', '1.6.0');
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lets Tab move from Cancel to Restart in the restart confirmation opened from Settings', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    // As in the app: Connection -> Restart opens the confirmation, rendered after the drawer.
+    function Harness() {
+      const [confirmOpen, setConfirmOpen] = useState(false);
+      return (
+        <>
+          {drawer({ onGatewayRestart: () => setConfirmOpen(true) })}
+          <ConfirmDialog
+            open={confirmOpen}
+            title="Restart OpenClaw gateway"
+            message="This will briefly interrupt gateway connectivity. Continue?"
+            confirmLabel="Restart"
+            cancelLabel="Cancel"
+            onConfirm={onConfirm}
+            onCancel={() => setConfirmOpen(false)}
+            variant="warning"
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+
+    const openRestart = screen.getByRole('button', { name: 'Restart' });
+    await user.click(openRestart);
+    const confirm = screen.getByRole('alertdialog', { name: 'Restart OpenClaw gateway' });
+    const cancel = within(confirm).getByRole('button', { name: 'Cancel' });
+    const restart = within(confirm).getByRole('button', { name: 'Restart' });
+    expect(cancel).toHaveFocus();
+
+    await user.tab();
+    expect(restart).toHaveFocus();
+    // The confirmation's own trap wraps, and Settings behind it does not take focus.
+    await user.tab();
+    expect(cancel).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(restart).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    // With the confirmation closed, Settings is the active modal again and pulls stray focus back in.
+    await user.click(cancel);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(openRestart).toHaveFocus();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Close settings' })).toHaveFocus();
+    outside.remove();
   });
 });

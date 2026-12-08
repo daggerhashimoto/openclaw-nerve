@@ -135,8 +135,8 @@ function readInitialViewMode(canShowKanban: boolean): ViewMode {
 }
 
 /**
- * Nonces for open requests sent to the workspace panel and the top bar. Both dedupe nonces in
- * module scope across remounts, so one is never reused in the page's life.
+ * Nonces for open requests sent to the workspace panel, the top bar and Tasks. The first two
+ * dedupe nonces in module scope across remounts, so one is never reused in the page's life.
  */
 let lastOpenRequestNonce = Date.now();
 function nextOpenRequestNonce(): number {
@@ -543,6 +543,8 @@ export default function App({ onLogout }: AppProps) {
   const [cameFromAttention, setCameFromAttention] = useState(false);
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
   const [pendingProposalId, setPendingProposalId] = useState<string | null>(null);
+  // A Create task request from the palette, kept until Tasks has mounted and opened its dialog.
+  const [pendingCreateTask, setPendingCreateTask] = useState<number | null>(null);
   // A task or proposal entry link may open Tasks while the operator has the Tasks
   // chip hidden. This keeps the auto-return from closing the linked board.
   const [forcedKanbanView, setForcedKanbanView] = useState(false);
@@ -862,7 +864,7 @@ export default function App({ onLogout }: AppProps) {
 
   const openCreateTask = useCallback(() => {
     chooseViewMode('kanban');
-    window.dispatchEvent(new CustomEvent('nerve:open-create-task'));
+    setPendingCreateTask(nextOpenRequestNonce());
   }, [chooseViewMode]);
 
   const staticCommands = useMemo(() => createCommands({
@@ -1833,6 +1835,8 @@ export default function App({ onLogout }: AppProps) {
                   onInitialTaskConsumed={() => setPendingTaskId(null)}
                   initialProposalId={pendingProposalId}
                   onInitialProposalConsumed={() => setPendingProposalId(null)}
+                  createTaskRequest={pendingCreateTask}
+                  onCreateTaskRequestConsumed={() => setPendingCreateTask(null)}
                 />
               </Suspense>
             </PanelErrorBoundary>

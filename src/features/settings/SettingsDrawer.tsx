@@ -54,6 +54,7 @@ type SettingsCategory = 'advanced' | 'audio' | 'appearance' | 'app' | 'host';
 type LegacySettingsCategory = SettingsCategory | 'audio-input' | 'voice-output';
 
 const SETTINGS_CATEGORY_KEY = 'nerve:settings-category';
+const MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
 
 function normalizeSavedCategory(value: string | null): SettingsCategory | null {
   const raw = value as LegacySettingsCategory | null;
@@ -175,6 +176,12 @@ export function SettingsDrawer({
     if (e.key !== 'Tab' || !drawerRef.current) return;
 
     const drawer = drawerRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    // A modal opened over Settings (the gateway restart confirmation) traps Tab itself while focus
+    // is in it; pulling focus back here would strand it behind that modal.
+    const activeModal = active?.closest(MODAL_DIALOG_SELECTOR);
+    if (activeModal && activeModal !== drawer) return;
+
     const focusableElements = Array.from(
       drawer.querySelectorAll<HTMLElement>(
         'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])'
@@ -188,7 +195,6 @@ export function SettingsDrawer({
 
     const firstElement = focusableElements[0];
     const lastElement = focusableElements[focusableElements.length - 1];
-    const active = document.activeElement as HTMLElement | null;
 
     if (!active || !drawer.contains(active)) {
       e.preventDefault();

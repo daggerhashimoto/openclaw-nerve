@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CommandPalette } from './CommandPalette';
 import type { Command } from './types';
 
@@ -288,5 +289,38 @@ describe('CommandPalette session entries', () => {
     rerender(<CommandPalette open={false} commands={commands} onClose={vi.fn()} />);
     expect(trigger).toHaveFocus();
     trigger.remove();
+  });
+});
+
+describe('CommandPalette keyboard activation', () => {
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+  });
+
+  it('runs the focused command on Enter after Shift+Tab wraps to it, not the selected first command', async () => {
+    // Real timers: user-event waits on timers between steps.
+    const user = userEvent.setup();
+    const first = vi.fn();
+    const last = vi.fn();
+    render(
+      <CommandPalette
+        open
+        commands={[staticCommand('first', 'First command', first), staticCommand('last', 'Last command', last)]}
+        onClose={vi.fn()}
+      />,
+    );
+    const search = screen.getByPlaceholderText(/search actions/i);
+    await waitFor(() => expect(search).toHaveFocus());
+
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Last command' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'First command' })).toHaveAttribute('data-selected', 'true');
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(last).toHaveBeenCalledTimes(1));
+    expect(first).not.toHaveBeenCalled();
   });
 });

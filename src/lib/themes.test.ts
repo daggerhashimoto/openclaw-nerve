@@ -259,4 +259,18 @@ describe('theme contrast, shadows, hljs, and performance mode', () => {
     expect(css).toMatch(/html\[data-world="workbench"\]\[data-performance="on"\]\s+\.nerve-shell::after\s*\{\s*display:\s*none;/);
     expect(css).toMatch(/@media\s*\(hover:\s*none\)[\s\S]*?\.code-block-actions\s+\.code-action-btn\s*\{\s*min-height:\s*44px;\s*min-width:\s*44px;/);
   });
+
+  it('puts the 44px touch rule for code actions after the base rule, which has the same specificity', () => {
+    const css = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
+    const baseRules = [...css.matchAll(/\.code-block-actions\s+\.code-action-btn\s*\{[^}]*min-height:\s*1\.6rem/g)]
+      .map((match) => match.index);
+    // One @media (hover: none) block holding the 44px rule, not a match that runs on into a later block.
+    const touchRule = css.search(
+      /@media\s*\(hover:\s*none\)\s*\{(?:(?!@media)[\s\S])*?\.code-block-actions\s+\.code-action-btn\s*\{\s*min-height:\s*44px;\s*min-width:\s*44px;/,
+    );
+
+    expect(baseRules.length).toBeGreaterThan(0);
+    expect(touchRule).toBeGreaterThanOrEqual(0);
+    for (const base of baseRules) expect(touchRule).toBeGreaterThan(base);
+  });
 });

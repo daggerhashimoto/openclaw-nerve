@@ -572,15 +572,23 @@ vi.mock('@/features/kanban/KanbanPanel', async () => {
     KanbanPanel: ({
       initialTaskId,
       initialProposalId,
+      createTaskRequest,
+      onCreateTaskRequestConsumed,
     }: {
       initialTaskId?: string | null;
       initialProposalId?: string | null;
+      createTaskRequest?: number | null;
+      onCreateTaskRequestConsumed?: () => void;
     }) => (
       <div
         data-testid="kanban-panel"
         data-initial-task-id={initialTaskId ?? ''}
         data-initial-proposal-id={initialProposalId ?? ''}
+        data-create-task-request={createTaskRequest ?? ''}
       >
+        {createTaskRequest != null ? (
+          <button type="button" onClick={onCreateTaskRequestConsumed}>Consume create request</button>
+        ) : null}
         {initialProposalId ? (
           <KanbanHeader
             filters={{ q: '', priority: [], assignee: '', labels: [] }}
@@ -2451,6 +2459,28 @@ describe('App shell UX & polish regressions', () => {
     });
     const focusReadout = await screen.findByTestId('settings-focus');
     expect(focusReadout).toHaveTextContent(/^advanced:/);
+  });
+
+  it('Create task from the palette opens Tasks and keeps the create request until the board has mounted', async () => {
+    render(<App />);
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('chat');
+    expect(screen.queryByTestId('kanban-panel')).toBeNull();
+    const createTask = () => (capturedCommandActions.current?.onCreateTask as (() => void))?.();
+
+    act(() => { createTask(); });
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('kanban');
+    // The board loads lazily after the switch; the request is still there when it arrives.
+    const panel = await screen.findByTestId('kanban-panel');
+    const first = panel.getAttribute('data-create-task-request');
+    expect(first).toMatch(/^\d+$/);
+
+    // Once the board has opened its dialog the request clears, and the next Create task sends a new one.
+    fireEvent.click(screen.getByRole('button', { name: 'Consume create request' }));
+    expect(screen.getByTestId('kanban-panel')).toHaveAttribute('data-create-task-request', '');
+    act(() => { createTask(); });
+    const second = screen.getByTestId('kanban-panel').getAttribute('data-create-task-request');
+    expect(second).toMatch(/^\d+$/);
+    expect(second).not.toBe(first);
   });
 
   it('settles an earlier pending workspace switch promise when a second switch arrives concurrently', async () => {

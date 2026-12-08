@@ -25,7 +25,7 @@ export interface CommandActions {
   onSetViewMode?: (mode: ViewMode) => void;
   /** Opens the Attention view on its Today digest. */
   onOpenToday?: () => void;
-  /** Opens Tasks and triggers the create task modal. */
+  /** Opens Tasks with its create task dialog open. Without it the palette offers no Create task. */
   onCreateTask?: () => void;
   canShowKanban?: boolean;
 }
@@ -191,20 +191,13 @@ export function createCommands(actions: CommandActions): Command[] {
         category: 'kanban' as const,
         keywords: ['kanban', 'board', 'tasks', 'view'],
       },
-      {
+      ...(actions.onCreateTask ? [{
         id: 'create-kanban-task',
         label: 'Create task',
-        action: () => {
-          if (actions.onCreateTask) {
-            actions.onCreateTask();
-          } else {
-            actions.onSetViewMode!('kanban');
-            window.dispatchEvent(new CustomEvent('nerve:open-create-task'));
-          }
-        },
+        action: actions.onCreateTask,
         category: 'kanban' as const,
         keywords: ['kanban', 'task', 'create', 'new', 'add'],
-      },
+      }] : []),
     ] : []),
     ...themeCommands,
     ...fontCommands,

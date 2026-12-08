@@ -72,6 +72,62 @@ describe('ResizablePanels', () => {
     expect(onResize).toHaveBeenLastCalledWith(85);
   });
 
+  it('steps arrow keys from the displayed split when the right pane width is fixed', () => {
+    const onResize = vi.fn();
+    const onRightWidthChange = vi.fn();
+
+    // 1000px wide with a 320px right pane shows a 68% split, while the stored percentage is 55.
+    render(
+      <ResizablePanels
+        left={<div>left</div>}
+        right={<div>right</div>}
+        leftPercent={55}
+        minLeftPercent={30}
+        maxLeftPercent={85}
+        onResize={onResize}
+        rightWidthPx={320}
+        onRightWidthChange={onRightWidthChange}
+      />,
+    );
+
+    const container = screen.getByText('left').parentElement?.parentElement as HTMLDivElement;
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1000,
+      bottom: 600,
+      width: 1000,
+      height: 600,
+      toJSON: () => ({}),
+    });
+    const rightPane = screen.getByText('right').parentElement as HTMLDivElement;
+    const separator = screen.getByRole('separator', { name: 'Resize panels' });
+    const lastRightWidth = () => onRightWidthChange.mock.lastCall?.[0] as number;
+    const lastPercent = () => onResize.mock.lastCall?.[0] as number;
+
+    // ArrowRight moves the divider right: the fixed right pane shrinks from 320px.
+    fireEvent.keyDown(separator, { key: 'ArrowRight' });
+    expect(lastPercent()).toBeCloseTo(70);
+    expect(lastRightWidth()).toBeCloseTo(300);
+    expect(parseFloat(rightPane.style.width)).toBeCloseTo(300);
+
+    // ArrowLeft moves it back left from where it now is.
+    fireEvent.keyDown(separator, { key: 'ArrowLeft', shiftKey: true });
+    expect(lastPercent()).toBeCloseTo(65);
+    expect(lastRightWidth()).toBeCloseTo(350);
+    expect(parseFloat(rightPane.style.width)).toBeCloseTo(350);
+
+    // Home and End stay absolute.
+    fireEvent.keyDown(separator, { key: 'Home' });
+    expect(lastPercent()).toBe(30);
+    expect(lastRightWidth()).toBeCloseTo(700);
+    fireEvent.keyDown(separator, { key: 'End' });
+    expect(lastPercent()).toBe(85);
+    expect(lastRightWidth()).toBeCloseTo(150);
+  });
+
   it('ignores drag updates when container width is zero and restores body styles on unmount mid-drag', () => {
     const onResize = vi.fn();
 

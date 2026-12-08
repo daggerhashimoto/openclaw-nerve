@@ -1578,17 +1578,6 @@ html[data-theme="light"] .nerve-horizon {
 .code-block-wrapper:focus-within .code-block-actions {
   opacity: 1;
 }
-
-@media (hover: none) {
-  .code-block-wrapper .code-block-actions {
-    opacity: 1;
-  }
-
-  .code-block-actions .code-action-btn {
-    min-height: 44px;
-    min-width: 44px;
-  }
-}
 .code-block-actions .code-action-btn {
   background: transparent;
   border: 1px solid transparent;
@@ -1616,6 +1605,18 @@ html[data-theme="light"] .nerve-horizon {
 }
 .code-block-actions .code-action-feedback {
   color: var(--color-green);
+}
+
+/* Touch screens: actions always shown, with 44px targets. After the base rules, which have the same specificity. */
+@media (hover: none) {
+  .code-block-wrapper .code-block-actions {
+    opacity: 1;
+  }
+
+  .code-block-actions .code-action-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 .code-diff-view {
   font-family: var(--font-mono);

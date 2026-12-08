@@ -155,6 +155,9 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
         setSelectedIndex(i => Math.max(i - 1, 0));
         break;
       case 'Enter':
+        // Enter runs the selected command only from the search box. A command button reached with
+        // Tab activates natively, so it runs the command it shows rather than the selected one.
+        if (e.target !== inputRef.current) break;
         e.preventDefault();
         if (filtered[selectedIndex]) {
           executeCommand(filtered[selectedIndex]);

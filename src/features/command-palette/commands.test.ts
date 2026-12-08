@@ -208,20 +208,26 @@ describe('createCommands view commands', () => {
     }
   });
 
-  it('Create task switches to kanban and dispatches nerve:open-create-task', () => {
+  it('Create task runs onCreateTask, which opens Tasks with the create dialog', () => {
     const onSetViewMode = vi.fn();
-    const listener = vi.fn();
-    window.addEventListener('nerve:open-create-task', listener);
-    try {
-      const cmds = createCommands({ ...noopActions(), onSetViewMode, canShowKanban: true });
-      const createTask = cmds.find((c) => c.id === 'create-kanban-task');
-      expect(createTask?.label).toBe('Create task');
-      createTask!.action();
-      expect(onSetViewMode).toHaveBeenCalledWith('kanban');
-      expect(listener).toHaveBeenCalledTimes(1);
-    } finally {
-      window.removeEventListener('nerve:open-create-task', listener);
-    }
+    const onCreateTask = vi.fn();
+    const cmds = createCommands({ ...noopActions(), onSetViewMode, onCreateTask, canShowKanban: true });
+    const createTask = cmds.find((c) => c.id === 'create-kanban-task');
+    expect(createTask?.label).toBe('Create task');
+    expect(createTask?.category).toBe('kanban');
+    createTask!.action();
+    expect(onCreateTask).toHaveBeenCalledTimes(1);
+    // The app's onCreateTask switches the view itself.
+    expect(onSetViewMode).not.toHaveBeenCalled();
+  });
+
+  it('offers no Create task without onCreateTask or when Tasks is hidden', () => {
+    const withoutHandler = createCommands({ ...noopActions(), onSetViewMode: vi.fn(), canShowKanban: true });
+    expect(withoutHandler.some((c) => c.id === 'create-kanban-task')).toBe(false);
+    expect(withoutHandler.some((c) => c.id === 'open-kanban')).toBe(true);
+
+    const hidden = createCommands({ ...noopActions(), onSetViewMode: vi.fn(), onCreateTask: vi.fn(), canShowKanban: false });
+    expect(hidden.some((c) => c.id === 'create-kanban-task')).toBe(false);
   });
 
   it('palette offers Go to Today when the app can open it', () => {

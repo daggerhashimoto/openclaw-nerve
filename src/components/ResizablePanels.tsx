@@ -150,13 +150,27 @@ export function ResizablePanels({
     onResize(defaultPercent);
   }, [applyPercent, onResize]);
 
+  const effectiveRightWidth = rightWidthPx !== null ? Math.max(0, localRightWidth ?? rightWidthPx) : null;
+
+  // The split on screen. With a fixed right width the left pane takes what is left, so the
+  // stored percentage can differ from where the divider is; read it from the widths instead.
+  const displayedPercent = useCallback(() => {
+    if (effectiveRightWidth !== null && containerRef.current) {
+      const containerWidth = containerRef.current.getBoundingClientRect().width;
+      if (Number.isFinite(containerWidth) && containerWidth > 0) {
+        return ((containerWidth - effectiveRightWidth) / containerWidth) * 100;
+      }
+    }
+    return localPercentRef.current;
+  }, [effectiveRightWidth]);
+
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? 5 : 2;
     let nextPercent: number | null = null;
     if (e.key === 'ArrowLeft') {
-      nextPercent = localPercentRef.current - step;
+      nextPercent = displayedPercent() - step;
     } else if (e.key === 'ArrowRight') {
-      nextPercent = localPercentRef.current + step;
+      nextPercent = displayedPercent() + step;
     } else if (e.key === 'Home') {
       nextPercent = minLeftPercent;
     } else if (e.key === 'End') {
@@ -168,7 +182,7 @@ export function ResizablePanels({
     e.preventDefault();
     const clamped = applyPercent(nextPercent);
     onResize(clamped);
-  }, [applyPercent, maxLeftPercent, minLeftPercent, onResize]);
+  }, [applyPercent, displayedPercent, maxLeftPercent, minLeftPercent, onResize]);
 
   useEffect(() => {
     window.addEventListener('mousemove', handleMouseMove);
@@ -183,8 +197,6 @@ export function ResizablePanels({
       }
     };
   }, [handleMouseMove, handleMouseUp]);
-
-  const effectiveRightWidth = rightWidthPx !== null ? Math.max(0, localRightWidth ?? rightWidthPx) : null;
 
   return (
     <div ref={containerRef} className="flex-1 flex overflow-hidden">

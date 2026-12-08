@@ -24,12 +24,16 @@ WebRTC.
   shows in Recents.
 - **Answer → web call.** Answer opens the same `/?call=<id>&action=answer`
   path the Android app uses; the web app posts the answer and starts the voice
-  call. The microphone foreground lifetime is kept alive by CallKit and the
-  `audio` and `voip` background modes.
+  call. The CallKit call stays up while that page loads and starts the web
+  call (up to 60 seconds), then ends when the web call ends. The microphone
+  foreground lifetime is kept alive by CallKit and the `audio` and `voip`
+  background modes.
 - **One bridge contract.** The iOS app exposes `window.NerveAndroid` (and
   `window.NerveIOS`) through a `WKScriptMessageHandler`. The web app's existing
   `call-active`, `audio-route`, `native-ring-query` and `ring-silence` messages
-  work unchanged, as do the `nerve-android:*` DOM events. The user agent adds
+  work unchanged, as do the `nerve-android:*` DOM events. Mute in the CallKit
+  call screen dispatches `nerve-android:set-muted`; the web call applies it,
+  and CallKit shows the mute only once the page confirms it. The user agent adds
   `NerveiOS/<version>`, which the web app uses to skip Web Push and service
   worker registration in the app, just as it does for `NerveAndroid/`.
 - **Sealed pushes.** At registration the app generates a random 256-bit key
@@ -41,7 +45,10 @@ WebRTC.
 ## Server configuration
 
 The native channel is off until `NERVE_NATIVE_PUSH` names a provider. Use
-`apns` for iOS only, `fcm` for Android only, or `fcm,apns` for both.
+`apns` for iOS only, `fcm` for Android only, or `fcm,apns` for both. Ringing
+Android and iOS together needs `fcm,apns` with the Firebase settings from
+[Nerve for Android](./ANDROID-APP.md) as well; `apns` alone gives Android no
+native push.
 
 1. In the Apple Developer portal, create an **APNs Auth Key** (Keys → + → Apple
    Push Notifications service). Download the `.p8` once; note its Key ID (10
@@ -55,12 +62,15 @@ The native channel is off until `NERVE_NATIVE_PUSH` names a provider. Use
    ```
 3. Add to Nerve's `.env`:
    ```bash
-   NERVE_NATIVE_PUSH=fcm,apns
+   NERVE_NATIVE_PUSH=apns
    NERVE_APNS_KEY_FILE=~/.nerve/native/AuthKey_ABC123DEFG.p8
    NERVE_APNS_KEY_ID=ABC123DEFG
    NERVE_APNS_TEAM_ID=TEAM123456
    NERVE_IOS_BUNDLE_ID=io.github.daggerhashimoto.nerve
    ```
+   If Firebase is configured for Android too, use
+   `NERVE_NATIVE_PUSH=fcm,apns` instead, so both platforms ring.
+
    Optional:
    - `NERVE_APNS_TOPIC` overrides the APNs topic. The default is
      `<NERVE_IOS_BUNDLE_ID>.voip`.
@@ -185,12 +195,22 @@ different key. Do not use it for App Store Connect.
 
 1. Join the Apple Developer Program (the free account cannot upload to
    TestFlight).
-2. Create the app record in App Store Connect with bundle id
-   `io.github.daggerhashimoto.nerve` and the name you want. The Fastlane lane
-   calls `produce`, which creates the record if it is missing; if the name is
-   already taken, set `TESTFLIGHT_APP_NAME` to an available name. The bundle id
-   string can match the Android package; App Store Connect treats iOS and
-   Android as separate platforms.
+2. Create the app record once, by hand. The Fastlane lane does not create
+   it: `produce` cannot use an App Store Connect API key, and uploading to an
+   app that has no record fails.
+   1. In the Apple Developer portal, **Certificates, Identifiers & Profiles →
+      Identifiers → +**, register an explicit App ID with bundle id
+      `io.github.daggerhashimoto.nerve` and turn on **Push Notifications**.
+   2. In App Store Connect, **Apps → + → New App**: platform iOS, the name you
+      want (it must be unused on the App Store, for example
+      `Nerve: Agent Cockpit`), primary language English (U.S.), the bundle id
+      from step 1, and any SKU (for example `nerve-ios`).
+
+   Instead of both steps, an Apple ID login (with two-factor authentication)
+   can do it from `ios/`:
+   `bundle exec fastlane produce --username you@example.com --app_identifier io.github.daggerhashimoto.nerve --app_name "Nerve: Agent Cockpit" --sku nerve-ios --language en-US`.
+   The bundle id string can match the Android package; App Store Connect
+   treats iOS and Android as separate platforms.
 3. Create an App Store Connect API key with **App Manager** or **Admin** access.
    Download the `.p8` and note the Key ID and Issuer ID.
 4. Add the phone's UDID? Not for TestFlight. TestFlight builds are distributed
@@ -214,14 +234,17 @@ export APPLE_TEAM_ID=TEAM123456
 export ASC_KEY_ID=ABC123DEFG
 export ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000
 export ASC_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_ABC123DEFG.p8"
-export BUILD_NUMBER="$(date +%Y%m%d%H%M)"
+export BUILD_NUMBER="$(date -u +%Y%m%d%H%M)"
 export TESTFLIGHT_CHANGELOG="First Nerve iOS build"
 bundle exec fastlane beta
 ```
 
-The lane creates the app record if needed, archives with automatic signing and
-the API key (`-allowProvisioningUpdates`), exports an App Store build, and
-uploads it to TestFlight. `BUILD_NUMBER` must increase for every upload.
+The lane needs the app record from the one-time setup. It archives with
+automatic signing and the API key (`-allowProvisioningUpdates`), exports an
+App Store build, and uploads it to TestFlight. `BUILD_NUMBER` must increase
+for every upload. Local and GitHub uploads both use the UTC minute
+(`YYYYMMDDHHMM`), so they keep increasing whichever one ran last; always pass
+`-u` to `date`, since local time can run hours ahead of UTC.
 
 ### Upload from GitHub Actions
 
@@ -235,7 +258,9 @@ The **Upload to TestFlight** job is manual:
    - `ASC_PRIVATE_KEY` — the full `.p8` contents, including the BEGIN/END lines.
 2. Run **Actions → iOS → Run workflow**, set `upload_to_testflight` to true, and
    optionally fill in `changelog`.
-3. The build number is the GitHub run number. When processing finishes, the
+3. The build number is the UTC minute (`YYYYMMDDHHMM`), the same scheme as an
+   upload from this Mac. To set it yourself, fill in `build_number` (digits
+   only, higher than the last uploaded build). When processing finishes, the
    build appears under TestFlight in App Store Connect.
 
 If you want a required reviewer before an upload, create an environment named
@@ -302,13 +327,15 @@ ring:
 | Unregister on the setup screen | Stored; page loads and token rotation do not register again. Only Register clears it. |
 | Nerve URL changed | The old server is told (best effort), the payload key rotates, and the phone registers with the new server unless opted out. |
 | Agent cancels or answers elsewhere | iOS stops at `ringUntil`; see the note above. |
+| A second call while one is ringing or up | Reported to CallKit and ended at once (one call at a time); PushKit requires a report for every VoIP push. |
+| Push the phone cannot open (an old key after a server change, another device id) | Reported to CallKit as a call from "Nerve" and ended at once, with no agent name or reason. |
 | Full-screen CallKit denied? | CallKit is system UI; the call still rings as a CallKit call. |
 | Logout in the web UI | The phone stays registered (v1). Unregister from the setup screen. |
 
 ## Operator checklist
 
-1. Server: `NERVE_NATIVE_PUSH=apns` (or `fcm,apns`), APNs key configured,
-   restarted, startup log says APNs is on.
+1. Server: `NERVE_NATIVE_PUSH=apns` (or `fcm,apns` when Firebase is set up for
+   Android too), APNs key configured, restarted, startup log says APNs is on.
 2. Mac: Xcode 16+, XcodeGen, Apple Developer team.
 3. App Store Connect: app record, API key, app name.
 4. GitHub: four secrets, run the workflow with `upload_to_testflight`.

@@ -32,6 +32,10 @@ on:
         description: 'TestFlight "What to test" notes'
         required: false
         default: ''
+      build_number:
+        description: 'Build number (digits only). Empty uses the UTC time, YYYYMMDDHHMM, as a local upload does'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -161,11 +165,20 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          BUILD_NUMBER: ${{ github.run_number }}
+          BUILD_NUMBER_INPUT: ${{ inputs.build_number }}
           TESTFLIGHT_CHANGELOG: ${{ inputs.changelog }}
           FASTLANE_SKIP_UPDATE_CHECK: '1'
           FASTLANE_DISABLE_COLLECTING_METRICS: '1'
         run: |
+          # One scheme for local and CI uploads: the UTC minute, YYYYMMDDHHMM.
+          # App Store Connect only accepts a build number above the last one.
+          BUILD_NUMBER="${BUILD_NUMBER_INPUT:-$(date -u +%Y%m%d%H%M)}"
+          if ! printf '%s' "$BUILD_NUMBER" | grep -Eq '^[0-9]{1,18}$'; then
+            echo "::error::build_number must be 1 to 18 digits"
+            exit 1
+          fi
+          export BUILD_NUMBER
+          echo "Build number $BUILD_NUMBER"
           if [ -z "$TESTFLIGHT_CHANGELOG" ]; then
             export TESTFLIGHT_CHANGELOG="Build $BUILD_NUMBER"
           fi

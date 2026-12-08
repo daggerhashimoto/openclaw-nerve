@@ -4,7 +4,6 @@ platform :ios do
   desc "Build Nerve for iOS and upload the build to TestFlight"
   lane :beta do
     app_identifier = ENV.fetch("APP_IDENTIFIER", "io.github.daggerhashimoto.nerve")
-    app_name = ENV.fetch("TESTFLIGHT_APP_NAME", "Nerve: Agent Cockpit")
     team_id = ENV.fetch("APPLE_TEAM_ID")
     key_id = ENV.fetch("ASC_KEY_ID")
     issuer_id = ENV.fetch("ASC_ISSUER_ID")
@@ -18,16 +17,9 @@ platform :ios do
       in_house: false
     )
 
-    # Creates the App Store Connect app record if it does not exist yet. If it
-    # does, produce() finds it by bundle id and leaves it alone.
-    produce(
-      app_identifier: app_identifier,
-      app_name: app_name,
-      team_id: team_id,
-      sku: ENV.fetch("TESTFLIGHT_SKU", "nerve-ios"),
-      language: "en-US",
-      api_key: api_key
-    )
+    # The App Store Connect app record must already exist (one-time setup in
+    # docs/IOS-APP.md). produce() cannot create it with an API key: it has no
+    # api_key option and needs an Apple ID login.
 
     build_app(
       project: "Nerve.xcodeproj",

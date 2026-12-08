@@ -114,7 +114,8 @@ interface TopBarProps {
  * A dialog that holds the page while it shows: Settings, a confirm, the call sheet, the task
  * drawer. Each is modal only while open (the task drawer drops `aria-modal` when closed).
  */
-const MODAL_DIALOG = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
+const MODAL_DIALOG =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
 
 const BRAND_PANE_LABEL: Record<PaneState, string | undefined> = {
   live: "Agents working",

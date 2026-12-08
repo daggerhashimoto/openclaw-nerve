@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState, type ComponentProps } from 'react';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 vi.mock('@/features/system/HostTab', () => ({
   HostTab: () => <section aria-label="Host readout" />,
@@ -245,6 +246,49 @@ describe('SettingsDrawer focus trap under a confirmation', () => {
     outside.focus();
     await user.tab();
     expect(screen.getByRole('button', { name: 'Close settings' })).toHaveFocus();
+    outside.remove();
+  });
+
+  it('lets Tab advance inside a Radix DialogContent (such as Voice phrases) opened over Settings', async () => {
+    const user = userEvent.setup();
+    function RadixHarness() {
+      const [modalOpen, setModalOpen] = useState(true);
+      return (
+        <>
+          {drawer()}
+          <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+            <DialogContent>
+              <DialogTitle>Voice phrases</DialogTitle>
+              <DialogDescription>Configure phrases</DialogDescription>
+              <input aria-label="Wake phrase" />
+              <button type="button">Save phrases</button>
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+
+    render(<RadixHarness />);
+    const dialog = screen.getByRole('dialog', { name: 'Voice phrases' });
+    const wakeInput = within(dialog).getByLabelText('Wake phrase');
+    const saveBtn = within(dialog).getByRole('button', { name: 'Save phrases' });
+    const closeSettingsBtn = screen.getByRole('button', { name: 'Close settings', hidden: true });
+
+    wakeInput.focus();
+    expect(wakeInput).toHaveFocus();
+
+    await user.tab();
+    expect(saveBtn).toHaveFocus();
+    expect(closeSettingsBtn).not.toHaveFocus();
+
+    // Close the Radix dialog and confirm outside-focus recovery still works when Settings owns focus
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Voice phrases' })).not.toBeInTheDocument();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    await user.tab();
+    expect(closeSettingsBtn).toHaveFocus();
     outside.remove();
   });
 });

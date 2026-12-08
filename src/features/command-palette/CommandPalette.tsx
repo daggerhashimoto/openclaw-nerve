@@ -23,6 +23,14 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])';
+const MODAL_DIALOG_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
+const INCOMING_CALL_SHEET_SELECTOR = '[data-testid="incoming-call-sheet"]';
+
+function getEnabledFocusables(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    .filter((el) => !el.matches(':disabled'));
+}
 
 /** Cmd+K command palette overlay with fuzzy search. */
 export function CommandPalette({ open, onClose, commands }: CommandPaletteProps) {
@@ -60,8 +68,16 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
 
     if (e.key !== 'Tab' || !dialogRef.current) return;
     const dialog = dialogRef.current;
-    const focusableElements = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-      .filter((el) => !el.matches(':disabled'));
+    // Suspend the palette focus trap if another modal dialog is open over it.
+    const hasOtherModal = Array.from(document.querySelectorAll(MODAL_DIALOG_SELECTOR))
+      .some((modal) => modal !== dialog);
+    if (hasOtherModal) return;
+
+    const dialogFocusables = getEnabledFocusables(dialog);
+    const callSheet = document.querySelector<HTMLElement>(INCOMING_CALL_SHEET_SELECTOR);
+    const callSheetFocusables = callSheet ? getEnabledFocusables(callSheet) : [];
+    const focusableElements = [...dialogFocusables, ...callSheetFocusables];
+
     if (focusableElements.length === 0) {
       e.preventDefault();
       dialog.focus();
@@ -71,19 +87,38 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
     const firstElement = focusableElements[0];
     const lastElement = focusableElements[focusableElements.length - 1];
     const active = document.activeElement as HTMLElement | null;
+    const inDialog = Boolean(active && dialog.contains(active));
+    const inCallSheet = Boolean(active && callSheet?.contains(active));
 
-    if (!active || !dialog.contains(active)) {
+    if (!active || (!inDialog && !inCallSheet)) {
       e.preventDefault();
       (e.shiftKey ? lastElement : firstElement).focus();
       return;
     }
 
-    if (e.shiftKey && (active === firstElement || active === dialog)) {
+    if (inDialog) {
+      const firstDialogEl = dialogFocusables[0];
+      const lastDialogEl = dialogFocusables[dialogFocusables.length - 1];
+      if (e.shiftKey && (active === firstDialogEl || active === dialog)) {
+        e.preventDefault();
+        (callSheetFocusables[callSheetFocusables.length - 1] ?? lastDialogEl ?? dialog).focus();
+      } else if (!e.shiftKey && active === lastDialogEl) {
+        e.preventDefault();
+        (callSheetFocusables[0] ?? firstDialogEl ?? dialog).focus();
+      }
+      return;
+    }
+
+    // Active element is inside the incoming call sheet: let native Tab move within
+    // the sheet and wrap cleanly back into the palette at the sheet boundaries.
+    const firstCallEl = callSheetFocusables[0];
+    const lastCallEl = callSheetFocusables[callSheetFocusables.length - 1];
+    if (e.shiftKey && active === firstCallEl) {
       e.preventDefault();
-      lastElement.focus();
-    } else if (!e.shiftKey && active === lastElement) {
+      (dialogFocusables[dialogFocusables.length - 1] ?? lastCallEl).focus();
+    } else if (!e.shiftKey && active === lastCallEl) {
       e.preventDefault();
-      firstElement.focus();
+      (dialogFocusables[0] ?? firstCallEl).focus();
     }
   }, []);
 

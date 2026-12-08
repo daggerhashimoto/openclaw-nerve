@@ -147,7 +147,8 @@ function nextOpenRequestNonce(): number {
 const NO_AWAITING_SESSIONS: Record<string, boolean> = {};
 /** Recent file changes kept for the tree and the Config tab; each handles those it has not seen yet. */
 const MAX_RECENT_FILE_CHANGES = 500;
-const MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
+const MODAL_DIALOG_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
 
 function isModalDialogOpen(): boolean {
   return typeof document !== 'undefined' && Boolean(document.querySelector(MODAL_DIALOG_SELECTOR));

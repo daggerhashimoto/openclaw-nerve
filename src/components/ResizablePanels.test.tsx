@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ResizablePanels } from './ResizablePanels';
 
@@ -164,5 +164,61 @@ describe('ResizablePanels', () => {
     unmount();
     expect(document.body.style.cursor).toBe('');
     expect(document.body.style.userSelect).toBe('');
+  });
+
+  it('reports the displayed split in aria-valuenow in fixed-width mode and updates when the container resizes', () => {
+    let observedWidth = 1000;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    const originalResizeObserver = globalThis.ResizeObserver;
+
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: observedWidth,
+      bottom: 600,
+      width: observedWidth,
+      height: 600,
+      toJSON: () => ({}),
+    }));
+
+    try {
+      render(
+        <ResizablePanels
+          left={<div>left</div>}
+          right={<div>right</div>}
+          leftPercent={55}
+          minLeftPercent={30}
+          maxLeftPercent={85}
+          onResize={vi.fn()}
+          rightWidthPx={320}
+        />,
+      );
+
+      const separator = screen.getByRole('separator', { name: 'Resize panels' });
+      // (1000 - 320) / 1000 = 68%
+      expect(separator).toHaveAttribute('aria-valuenow', '68');
+
+      // Container resizes to 800px while right pane stays 320px -> (800 - 320) / 800 = 60%
+      observedWidth = 800;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      expect(separator).toHaveAttribute('aria-valuenow', '60');
+    } finally {
+      rectSpy.mockRestore();
+      vi.stubGlobal('ResizeObserver', originalResizeObserver);
+    }
   });
 });

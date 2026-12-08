@@ -54,7 +54,9 @@ type SettingsCategory = 'advanced' | 'audio' | 'appearance' | 'app' | 'host';
 type LegacySettingsCategory = SettingsCategory | 'audio-input' | 'voice-output';
 
 const SETTINGS_CATEGORY_KEY = 'nerve:settings-category';
-const MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
+const MODAL_DIALOG_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-slot="dialog-content"]';
+const INCOMING_CALL_SHEET_SELECTOR = '[data-testid="incoming-call-sheet"]';
 
 function normalizeSavedCategory(value: string | null): SettingsCategory | null {
   const raw = value as LegacySettingsCategory | null;
@@ -177,10 +179,11 @@ export function SettingsDrawer({
 
     const drawer = drawerRef.current;
     const active = document.activeElement as HTMLElement | null;
-    // A modal opened over Settings (the gateway restart confirmation) traps Tab itself while focus
-    // is in it; pulling focus back here would strand it behind that modal.
-    const activeModal = active?.closest(MODAL_DIALOG_SELECTOR);
-    if (activeModal && activeModal !== drawer) return;
+    // A higher modal (ConfirmDialog or a Radix DialogContent such as VoicePhrasesModal) owns Tab
+    // navigation while open; also leave focus alone when the operator is inside IncomingCallSheet.
+    const hasOtherModal = Array.from(document.querySelectorAll(MODAL_DIALOG_SELECTOR))
+      .some((modal) => modal !== drawer);
+    if (hasOtherModal || active?.closest(INCOMING_CALL_SHEET_SELECTOR)) return;
 
     const focusableElements = Array.from(
       drawer.querySelectorAll<HTMLElement>(

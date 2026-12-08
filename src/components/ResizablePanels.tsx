@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, type ReactNode } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 
 /** Props for {@link ResizablePanels}. */
 interface ResizablePanelsProps {
@@ -52,6 +52,7 @@ export function ResizablePanels({
 
   const [localPercent, setLocalPercent] = useState(() => clampPercent(leftPercent));
   const [localRightWidth, setLocalRightWidth] = useState<number | null>(rightWidthPx);
+  const [containerWidth, setContainerWidth] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
   const localPercentRef = useRef(localPercent);
@@ -78,22 +79,25 @@ export function ResizablePanels({
   }, [rightWidthPx]);
 
   useLayoutEffect(() => {
-    if (!containerRef.current || rightWidthPx !== null || !onRightWidthChange) return;
+    const container = containerRef.current;
+    if (!container) return;
 
-    const reportWidth = () => {
+    const updateMeasurements = () => {
       if (!containerRef.current) return;
-      const containerWidth = containerRef.current.getBoundingClientRect().width;
-      if (!Number.isFinite(containerWidth) || containerWidth <= 0) return;
-      const width = containerWidth * ((100 - localPercent) / 100);
-      onRightWidthChange(width);
+      const measuredWidth = containerRef.current.getBoundingClientRect().width;
+      if (!Number.isFinite(measuredWidth) || measuredWidth <= 0) return;
+      setContainerWidth(measuredWidth);
+      if (rightWidthPx === null && onRightWidthChange) {
+        onRightWidthChange(measuredWidth * ((100 - localPercent) / 100));
+      }
     };
 
-    reportWidth();
+    updateMeasurements();
 
     if (typeof ResizeObserver === 'undefined') return;
 
-    const observer = new ResizeObserver(() => reportWidth());
-    observer.observe(containerRef.current);
+    const observer = new ResizeObserver(() => updateMeasurements());
+    observer.observe(container);
     return () => observer.disconnect();
   }, [localPercent, onRightWidthChange, rightWidthPx]);
 
@@ -103,9 +107,10 @@ export function ResizablePanels({
     setLocalPercent(clampedPercent);
 
     if (containerRef.current && rightWidthPx !== null) {
-      const containerWidth = containerRef.current.getBoundingClientRect().width;
-      if (Number.isFinite(containerWidth) && containerWidth > 0) {
-        const nextRightWidth = containerWidth * ((100 - clampedPercent) / 100);
+      const measuredWidth = containerRef.current.getBoundingClientRect().width;
+      if (Number.isFinite(measuredWidth) && measuredWidth > 0) {
+        setContainerWidth(measuredWidth);
+        const nextRightWidth = measuredWidth * ((100 - clampedPercent) / 100);
         setLocalRightWidth(nextRightWidth);
         onRightWidthChange?.(nextRightWidth);
       }
@@ -151,6 +156,13 @@ export function ResizablePanels({
   }, [applyPercent, onResize]);
 
   const effectiveRightWidth = rightWidthPx !== null ? Math.max(0, localRightWidth ?? rightWidthPx) : null;
+
+  const ariaValueNow = useMemo(() => {
+    if (effectiveRightWidth !== null && containerWidth !== null && containerWidth > 0) {
+      return Math.round(clampPercent(((containerWidth - effectiveRightWidth) / containerWidth) * 100));
+    }
+    return Math.round(localPercent);
+  }, [clampPercent, containerWidth, effectiveRightWidth, localPercent]);
 
   // The split on screen. With a fixed right width the left pane takes what is left, so the
   // stored percentage can differ from where the divider is; read it from the widths instead.
@@ -219,7 +231,7 @@ export function ResizablePanels({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize panels"
-        aria-valuenow={Math.round(localPercent)}
+        aria-valuenow={ariaValueNow}
         aria-valuemin={minLeftPercent}
         aria-valuemax={maxLeftPercent}
       >

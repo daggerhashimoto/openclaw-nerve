@@ -323,4 +323,47 @@ describe('CommandPalette keyboard activation', () => {
     await waitFor(() => expect(last).toHaveBeenCalledTimes(1));
     expect(first).not.toHaveBeenCalled();
   });
+
+  it('keeps incoming call sheet controls reachable in the Tab cycle while the palette is open', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <CommandPalette
+          open
+          commands={[staticCommand('first', 'First command', vi.fn())]}
+          onClose={vi.fn()}
+        />
+        <div data-testid="incoming-call-sheet">
+          <div role="alertdialog" aria-modal="false">
+            <button type="button">Decline</button>
+            <button type="button">Answer</button>
+          </div>
+        </div>
+      </>,
+    );
+
+    const search = screen.getByPlaceholderText(/search actions/i);
+    const firstCmd = screen.getByRole('button', { name: 'First command' });
+    const decline = screen.getByRole('button', { name: 'Decline' });
+    const answer = screen.getByRole('button', { name: 'Answer' });
+    await waitFor(() => expect(search).toHaveFocus());
+
+    // Tab moves from search -> command -> call sheet controls -> back to search
+    await user.tab();
+    expect(firstCmd).toHaveFocus();
+    await user.tab();
+    expect(decline).toHaveFocus();
+    await user.tab();
+    expect(answer).toHaveFocus();
+    await user.tab();
+    expect(search).toHaveFocus();
+
+    // Shift+Tab from search reaches the last incoming call control directly
+    await user.tab({ shift: true });
+    expect(answer).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(decline).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(firstCmd).toHaveFocus();
+  });
 });

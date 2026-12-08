@@ -74,15 +74,20 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
   const agentIdRef = useRef(activeAgentId);
   const enabledRef = useRef(enabled);
   const tokenRangeRef = useRef(tokenRange);
+  const memoriesReqSeqRef = useRef(0);
 
   const refreshMemories = useCallback(async (signal?: AbortSignal) => {
     const requestAgentId = activeAgentId;
+    const reqSeq = ++memoriesReqSeqRef.current;
     const params = new URLSearchParams({ agentId: requestAgentId });
 
     try {
       const res = await fetch(`/api/memories?${params.toString()}`, { signal });
-      if (!signal?.aborted && res.ok && agentIdRef.current === requestAgentId) {
-        setMemories(await res.json());
+      if (!signal?.aborted && res.ok && agentIdRef.current === requestAgentId && reqSeq === memoriesReqSeqRef.current) {
+        const data: unknown = await res.json();
+        if (!signal?.aborted && agentIdRef.current === requestAgentId && reqSeq === memoriesReqSeqRef.current && Array.isArray(data)) {
+          setMemories(data as Memory[]);
+        }
       }
     } catch (err) {
       if (err instanceof Error && err.name !== 'AbortError') {
@@ -180,6 +185,21 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
       }
     });
   }, [subscribe, connectionState]);
+
+  useEffect(() => {
+    const handleMemoriesSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ agentId?: string; memories?: Memory[] }>).detail;
+      if (!detail || detail.agentId !== agentIdRef.current) return;
+      // Invalidate any in-flight poll that started before this mutation/reconciliation
+      memoriesReqSeqRef.current += 1;
+      if (Array.isArray(detail.memories)) {
+        setMemories(detail.memories);
+        setMemoriesLoading(false);
+      }
+    };
+    window.addEventListener('nerve:memories-sync', handleMemoriesSync);
+    return () => window.removeEventListener('nerve:memories-sync', handleMemoriesSync);
+  }, []);
 
   // Initial fetch and polling
   useEffect(() => {

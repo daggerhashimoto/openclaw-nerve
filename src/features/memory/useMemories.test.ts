@@ -638,7 +638,155 @@ describe('useMemories', () => {
 
     expect(deleted).toBe(false);
     expect(result.current.error).toBe('Unexpected end of JSON input');
+    // Wait for non-blocking server reconciliation microtasks to apply
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     // Server reconciliation ensures the already-deleted row is NOT left behind as failed
     expect(result.current.memories).toEqual([{ type: 'item', text: 'still here' }]);
+  });
+
+  it('preserves item delete ownership when an item delete overlaps its section delete and the section delete fails', async () => {
+    const itemDelete = createDeferred<Response>();
+    const sectionDelete = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        const body = JSON.parse(String(init.body)) as { type?: string };
+        return body.type === 'section' ? sectionDelete.promise : itemDelete.promise;
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'section', text: 'Work' },
+      { type: 'item', text: 'x' },
+      { type: 'item', text: 'y' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    // Start deleting item x, then start deleting its parent section Work
+    let itemPromise!: Promise<boolean>;
+    let sectionPromise!: Promise<boolean>;
+    act(() => {
+      itemPromise = result.current.deleteMemory('x', 'item');
+      sectionPromise = result.current.deleteMemory('Work', 'section');
+    });
+
+    // Item delete succeeds (schedules 300ms removal); section delete fails BEFORE the 300ms timer fires
+    await act(async () => {
+      itemDelete.resolve(createJsonResponse({ ok: true }));
+      expect(await itemPromise).toBe(true);
+    });
+    await act(async () => {
+      sectionDelete.resolve(createJsonResponse({ ok: false, error: 'Section delete failed' }, { ok: false, status: 500 }));
+      expect(await sectionPromise).toBe(false);
+    });
+
+    // Work and y un-dim with failed: true, while x stays deleting under itemPromise's ownership
+    expect(result.current.memories[0]).toMatchObject({ type: 'section', text: 'Work', deleting: false, failed: true });
+    expect(result.current.memories[1]).toMatchObject({ type: 'item', text: 'x', deleting: true });
+    expect(result.current.memories[2]).toMatchObject({ type: 'item', text: 'y', deleting: false, failed: true });
+
+    // Once the 300ms timer fires, x is removed while Work and y stay visible
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual(['section:Work', 'item:y']);
+  });
+
+  it('releases the retry guard without waiting for reconciliation and cancels stale reconciliation on retry', async () => {
+    const firstDelete = createDeferred<Response>();
+    const retryDelete = createDeferred<Response>();
+    let reconcileAborted = false;
+    let deleteCalls = 0;
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        deleteCalls += 1;
+        return deleteCalls === 1 ? firstDelete.promise : retryDelete.promise;
+      }
+      if (url.pathname === '/api/memories') {
+        // Reconciliation GET hangs until aborted by retry
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reconcileAborted = true;
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [{ type: 'item', text: 'retry target' }];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let firstPromise!: Promise<boolean>;
+    act(() => {
+      firstPromise = result.current.deleteMemory('retry target', 'item');
+    });
+
+    // 404 failure resolves immediately even while follow-up reconciliation GET is still pending
+    let firstOutcome = true;
+    await act(async () => {
+      firstDelete.resolve(createJsonResponse({ ok: false, error: 'Not found' }, { ok: false, status: 404 }));
+      firstOutcome = await firstPromise;
+    });
+    expect(firstOutcome).toBe(false);
+    expect(reconcileAborted).toBe(false);
+
+    // Retrying immediately starts a new DELETE request and aborts the pending reconciliation GET
+    let retryPromise!: Promise<boolean>;
+    act(() => {
+      retryPromise = result.current.deleteMemory('retry target', 'item');
+    });
+    expect(deleteCalls).toBe(2);
+    expect(reconcileAborted).toBe(true);
+
+    await act(async () => {
+      retryDelete.resolve(createJsonResponse({ ok: true }));
+      expect(await retryPromise).toBe(true);
+      vi.advanceTimersByTime(350);
+    });
+    expect(result.current.memories).toEqual([]);
+  });
+
+  it('preserves existing memories when reconciliation GET returns HTTP 500', async () => {
+    const deleteRequest = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return deleteRequest.promise;
+      }
+      if (url.pathname === '/api/memories') {
+        return createJsonResponse({ ok: false, error: 'Failed to read MEMORY.md' }, { ok: false, status: 500 });
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'item', text: 'unrelated memory' },
+      { type: 'item', text: 'target memory' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let deletePromise!: Promise<boolean>;
+    act(() => {
+      deletePromise = result.current.deleteMemory('target memory', 'item');
+    });
+
+    await act(async () => {
+      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Memory not found' }, { ok: false, status: 404 }));
+      expect(await deletePromise).toBe(false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Unrelated memory rows are preserved when reconciliation fails with HTTP 500
+    expect(result.current.memories.map((m) => m.text)).toEqual(['unrelated memory', 'target memory']);
   });
 });

@@ -629,6 +629,33 @@ describe('memories routes', () => {
       expect(res.status).toBe(200);
       await expect(dailyRows(app)).resolves.toEqual([]);
     });
+
+    it('returns HTTP 500 instead of empty 200 or 404 when MEMORY.md fails to read with EACCES', async () => {
+      await fs.writeFile(memoryPath, '# MEMORY.md\n\n## Facts\n- Secret fact\n');
+      const app = await buildApp();
+      const origReadFile = fs.readFile.bind(fs);
+      const scopedSpy = vi.spyOn(fs, 'readFile').mockImplementation(((filePath: Parameters<typeof fs.readFile>[0], ...rest: unknown[]) => {
+        if (String(filePath) === memoryPath) {
+          const err = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+          return Promise.reject(err);
+        }
+        return (origReadFile as (...a: unknown[]) => Promise<unknown>)(filePath, ...rest);
+      }) as typeof fs.readFile);
+
+      try {
+        const getRes = await app.request('/api/memories');
+        expect(getRes.status).toBe(500);
+
+        const delRes = await app.request('/api/memories', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: 'Secret fact', type: 'item' }),
+        });
+        expect(delRes.status).toBe(500);
+      } finally {
+        scopedSpy.mockRestore();
+      }
+    });
   });
 
   describe('file watcher broadcasts', () => {

@@ -5,11 +5,13 @@
  * - Optimistic add: Shows new memory immediately, confirms on response
  * - Optimistic delete: Dims immediately while in flight, removes after confirmation, un-dims on error
  * - Pending/failed states for visual feedback
- * - Server reconciliation on ambiguous failures
+ * - Non-blocking server reconciliation on ambiguous failures
  */
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import type { Memory, MemoryCategory, MemoryApiResponse } from '@/types';
+
+const MEMORIES_SYNC_EVENT = 'nerve:memories-sync';
 
 /** Generate a unique temporary ID for optimistic updates */
 function generateTempId(): string {
@@ -23,6 +25,11 @@ function getMemoriesUrl(agentId: string): string {
 
 function isHeaderRow(m: Memory): boolean {
   return m.type === 'section' || m.type === 'daily';
+}
+
+function emitMemoriesSync(agentId: string, memories?: Memory[]): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(MEMORIES_SYNC_EVENT, { detail: { agentId, memories } }));
 }
 
 /**
@@ -63,19 +70,28 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
   // Track pending operations to avoid race conditions
   const pendingOpsRef = useRef<Set<string>>(new Set());
   const inFlightDeletesRef = useRef<Map<string, Promise<boolean>>>(new Map());
-  const deleteOwnerRef = useRef<WeakMap<Memory, string>>(new WeakMap());
+  // Each row can be owned by multiple overlapping deletes (e.g. an item delete plus its parent section delete).
+  const deleteOwnerRef = useRef<WeakMap<Memory, Set<string>>>(new WeakMap());
   const failedOwnerRef = useRef<WeakMap<Memory, string>>(new WeakMap());
   const agentIdRef = useRef(agentId);
   const generationRef = useRef(0);
+  const mutationSeqRef = useRef(0);
+  const lastReconciledRef = useRef<Memory[] | null>(null);
 
   // AbortControllers for in-flight refresh and reconciliation requests
   const refreshAbortRef = useRef<AbortController | null>(null);
-  const reconcileAbortsRef = useRef<Set<AbortController>>(new Set());
+  const reconcileAbortRef = useRef<AbortController | null>(null);
   const timeoutsRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
 
   const isCurrentRequest = useCallback((requestAgentId: string, requestGeneration: number) => (
     agentIdRef.current === requestAgentId && generationRef.current === requestGeneration
   ), []);
+
+  const cancelReconciliation = useCallback(() => {
+    mutationSeqRef.current += 1;
+    reconcileAbortRef.current?.abort();
+    reconcileAbortRef.current = null;
+  }, []);
 
   const scheduleTimeout = useCallback((callback: () => void, delayMs: number) => {
     const timeout = setTimeout(() => {
@@ -90,10 +106,8 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
   const clearPendingAsync = useCallback(() => {
     refreshAbortRef.current?.abort();
     refreshAbortRef.current = null;
-    for (const controller of reconcileAbortsRef.current) {
-      controller.abort();
-    }
-    reconcileAbortsRef.current.clear();
+    reconcileAbortRef.current?.abort();
+    reconcileAbortRef.current = null;
     for (const timeout of timeoutsRef.current) {
       clearTimeout(timeout);
     }
@@ -108,17 +122,17 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
    */
   const mergeServerMemories = useCallback((prev: Memory[], data: Memory[]): Memory[] => {
     const prevKeys = buildRowKeys(prev);
-    const deletingByKey = new Map<string, string[]>();
+    const deletingByKey = new Map<string, Array<Set<string>>>();
     const failedByKey = new Map<string, string[]>();
 
     for (let i = 0; i < prev.length; i++) {
       const m = prev[i];
       if (m.deleting) {
-        const opId = deleteOwnerRef.current.get(m);
-        if (opId) {
+        const owners = deleteOwnerRef.current.get(m);
+        if (owners && owners.size > 0) {
           const queue = deletingByKey.get(prevKeys[i]);
-          if (queue) queue.push(opId);
-          else deletingByKey.set(prevKeys[i], [opId]);
+          if (queue) queue.push(owners);
+          else deletingByKey.set(prevKeys[i], [owners]);
         }
       } else if (m.failed && !m.pending) {
         const opId = failedOwnerRef.current.get(m);
@@ -135,9 +149,9 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       const key = dataKeys[i];
       const deletingQueue = deletingByKey.get(key);
       if (deletingQueue && deletingQueue.length > 0) {
-        const opId = deletingQueue.shift()!;
+        const owners = deletingQueue.shift()!;
         const marked: Memory = { ...m, deleting: true };
-        deleteOwnerRef.current.set(marked, opId);
+        deleteOwnerRef.current.set(marked, new Set(owners));
         return marked;
       }
       const failedQueue = failedByKey.get(key);
@@ -171,6 +185,8 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
 
     agentIdRef.current = agentId;
     generationRef.current += 1;
+    mutationSeqRef.current += 1;
+    lastReconciledRef.current = null;
     pendingOpsRef.current.clear();
     inFlightDeletesRef.current.clear();
     deleteOwnerRef.current = new WeakMap();
@@ -187,6 +203,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
   useEffect(() => {
     if (prevInitialRef.current === initialMemories) return;
     prevInitialRef.current = initialMemories;
+    if (lastReconciledRef.current === initialMemories) return;
 
     const requestAgentId = agentIdRef.current;
     const requestGeneration = generationRef.current;
@@ -204,6 +221,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
   const refresh = useCallback(async () => {
     const requestAgentId = agentIdRef.current;
     const requestGeneration = generationRef.current;
+    cancelReconciliation();
 
     // Cancel any in-flight refresh to prevent stale data overwriting fresh data
     refreshAbortRef.current?.abort();
@@ -217,13 +235,19 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       if (!res.ok) {
         throw new Error(`Failed to fetch memories: ${res.status}`);
       }
-      const data: Memory[] = await res.json();
+      const data: unknown = await res.json();
+      if (!Array.isArray(data)) {
+        throw new Error('Invalid memories response');
+      }
       if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
 
+      const rows = data as Memory[];
+      lastReconciledRef.current = rows;
       setMemories(prev => {
         if (!isCurrentRequest(requestAgentId, requestGeneration)) return prev;
-        return mergeServerMemories(prev, data);
+        return mergeServerMemories(prev, rows);
       });
+      emitMemoriesSync(requestAgentId, rows);
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
       if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
@@ -233,30 +257,60 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         setIsLoading(false);
       }
     }
-  }, [isCurrentRequest, mergeServerMemories]);
+  }, [cancelReconciliation, isCurrentRequest, mergeServerMemories]);
 
-  const reconcileWithServer = useCallback(async (requestAgentId: string, requestGeneration: number) => {
+  /**
+   * Non-blocking server reconciliation for ambiguous failures (transport/parse errors or 404).
+   * Cancellable by any newer mutation or refresh, and notifies parent polls so stale snapshots
+   * started before reconciliation cannot overwrite its result.
+   */
+  const reconcileWithServer = useCallback((requestAgentId: string, requestGeneration: number) => {
+    const expectedSeq = ++mutationSeqRef.current;
+    reconcileAbortRef.current?.abort();
     const controller = new AbortController();
-    reconcileAbortsRef.current.add(controller);
-    try {
-      const res = await fetch(getMemoriesUrl(requestAgentId), { signal: controller.signal });
-      if (!res?.ok) return;
-      const data: Memory[] = await res.json();
-      if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
-      setMemories(prev => {
-        if (!isCurrentRequest(requestAgentId, requestGeneration)) return prev;
-        return mergeServerMemories(prev, data);
-      });
-    } catch {
-      // Ignore reconciliation failures (abort or offline); local rollback state stays visible.
-    } finally {
-      reconcileAbortsRef.current.delete(controller);
-    }
+    reconcileAbortRef.current = controller;
+    emitMemoriesSync(requestAgentId);
+
+    void (async () => {
+      try {
+        const res = await fetch(getMemoriesUrl(requestAgentId), { signal: controller.signal });
+        if (!res?.ok) return;
+        const data: unknown = await res.json();
+        if (!Array.isArray(data)) return;
+        if (
+          controller.signal.aborted ||
+          !isCurrentRequest(requestAgentId, requestGeneration) ||
+          mutationSeqRef.current !== expectedSeq
+        ) {
+          return;
+        }
+        const rows = data as Memory[];
+        lastReconciledRef.current = rows;
+        setMemories(prev => {
+          if (
+            controller.signal.aborted ||
+            !isCurrentRequest(requestAgentId, requestGeneration) ||
+            mutationSeqRef.current !== expectedSeq
+          ) {
+            return prev;
+          }
+          return mergeServerMemories(prev, rows);
+        });
+        emitMemoriesSync(requestAgentId, rows);
+      } catch {
+        // Ignore reconciliation failures (abort or offline); local rollback state stays visible.
+      } finally {
+        if (reconcileAbortRef.current === controller) {
+          reconcileAbortRef.current = null;
+        }
+      }
+    })();
   }, [isCurrentRequest, mergeServerMemories]);
 
   const addMemory = useCallback(async (text: string, section?: string, category: MemoryCategory = 'other'): Promise<boolean> => {
     const requestAgentId = agentIdRef.current;
     const requestGeneration = generationRef.current;
+    cancelReconciliation();
     setError(null);
 
     // Generate temp ID for tracking
@@ -325,6 +379,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         return false;
       }
 
+      cancelReconciliation();
       setMemories(prev => prev.map(m =>
         m.tempId === tempId ? { ...m, pending: false, tempId: undefined } : m
       ));
@@ -348,7 +403,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     } finally {
       pendingOpsRef.current.delete(tempId);
     }
-  }, [isCurrentRequest, refresh, scheduleTimeout]);
+  }, [cancelReconciliation, isCurrentRequest, refresh, scheduleTimeout]);
 
   const deleteMemory = useCallback((query: string, type?: Memory['type'], date?: string): Promise<boolean> => {
     const requestAgentId = agentIdRef.current;
@@ -361,6 +416,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       return existingDelete;
     }
 
+    cancelReconciliation();
     const deleteOpId = generateTempId();
 
     const runDelete = async (): Promise<boolean> => {
@@ -392,17 +448,27 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         const indexSet = new Set(indicesToDelete);
         return prev.map((m, i) => {
           if (!indexSet.has(i)) return m;
+          const nextOwners = new Set(deleteOwnerRef.current.get(m));
+          nextOwners.add(deleteOpId);
           const marked: Memory = { ...m, deleting: true };
-          deleteOwnerRef.current.set(marked, deleteOpId);
+          deleteOwnerRef.current.set(marked, nextOwners);
           return marked;
         });
       });
 
       const markOperationFailed = (message: string) => {
-        // Only un-dim rows owned by this delete operation that are still present in state.
-        // Rows already dropped by a server refresh are never reinserted.
+        // Release this operation's ownership only. Rows still owned by another overlapping delete
+        // stay dimmed under their remaining owner(s), and rows already dropped by a refresh are never reinserted.
         setMemories(prev => prev.map(m => {
-          if (deleteOwnerRef.current.get(m) !== deleteOpId) return m;
+          const owners = deleteOwnerRef.current.get(m);
+          if (!owners || !owners.has(deleteOpId)) return m;
+          const remainingOwners = new Set(owners);
+          remainingOwners.delete(deleteOpId);
+          if (remainingOwners.size > 0) {
+            const stillDeleting: Memory = { ...m, deleting: true };
+            deleteOwnerRef.current.set(stillDeleting, remainingOwners);
+            return stillDeleting;
+          }
           const restored: Memory = { ...m, deleting: false, failed: true };
           failedOwnerRef.current.set(restored, deleteOpId);
           return restored;
@@ -429,24 +495,26 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         if (!res.ok || !data.ok) {
           markOperationFailed(data.error || 'Failed to delete memory');
           if (res.status === 404) {
-            await reconcileWithServer(requestAgentId, requestGeneration);
+            reconcileWithServer(requestAgentId, requestGeneration);
           }
           return false;
         }
 
+        cancelReconciliation();
+        emitMemoriesSync(requestAgentId);
         // Remove only the rows owned by this confirmed delete after a brief fade-out delay.
         scheduleTimeout(() => {
           if (!isCurrentRequest(requestAgentId, requestGeneration)) return;
-          setMemories(prev => prev.filter(m => deleteOwnerRef.current.get(m) !== deleteOpId));
+          setMemories(prev => prev.filter(m => !deleteOwnerRef.current.get(m)?.has(deleteOpId)));
         }, 300);
 
         return true;
       } catch (err) {
         if (!isCurrentRequest(requestAgentId, requestGeneration)) return false;
         markOperationFailed((err as Error).message);
-        // Transport or response-body read failure is ambiguous: reconcile with authoritative server state
-        // so rows already deleted on disk are not left behind as failed.
-        await reconcileWithServer(requestAgentId, requestGeneration);
+        // Transport or response-body read failure is ambiguous: trigger non-blocking server reconciliation
+        // while releasing the retry guard immediately.
+        reconcileWithServer(requestAgentId, requestGeneration);
         return false;
       }
     };
@@ -458,7 +526,7 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     });
     inFlightDeletesRef.current.set(deleteKey, promise);
     return promise;
-  }, [isCurrentRequest, reconcileWithServer, scheduleTimeout]);
+  }, [cancelReconciliation, isCurrentRequest, reconcileWithServer, scheduleTimeout]);
 
   const clearError = useCallback(() => {
     setError(null);

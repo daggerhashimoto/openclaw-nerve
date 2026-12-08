@@ -184,7 +184,15 @@ async function deleteMemory(
 
   try {
     const filePath = getMemoryFilePath(workspace, type === 'daily' ? date : undefined);
-    const content = await readText(filePath);
+    let content: string;
+    try {
+      content = await fs.readFile(filePath, 'utf8');
+    } catch (readErr) {
+      if ((readErr as NodeJS.ErrnoException).code === 'ENOENT') {
+        return { deleted: false };
+      }
+      throw readErr;
+    }
     if (!content) {
       return { deleted: false };
     }
@@ -218,7 +226,7 @@ async function deleteMemory(
     return { deleted: true, file: path.basename(filePath) };
   } catch (err) {
     console.error('[memories] Failed to delete:', (err as Error).message);
-    return { deleted: false };
+    throw err;
   }
 }
 
@@ -313,10 +321,16 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
 
   const memories: MemoryItem[] = [];
 
-  // Parse MEMORY.md — try local first, then gateway fallback
-  let content = await readText(workspace.memoryPath);
-  if (!content) {
-    // Local read failed — try gateway
+  // Parse MEMORY.md: try local first, distinguish read errors from ENOENT
+  let content = '';
+  try {
+    content = await fs.readFile(workspace.memoryPath, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`[memories] Failed to read ${workspace.memoryPath}:`, (err as Error).message);
+      return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
+    }
+    // Local file missing: try gateway fallback for remote workspaces
     const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
     if (!isLocal) {
       try {
@@ -324,8 +338,9 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
         if (file) {
           content = file.content;
         }
-      } catch (err) {
-        console.warn('[memories] Gateway MEMORY.md fallback failed:', (err as Error).message);
+      } catch (gwErr) {
+        console.warn('[memories] Gateway MEMORY.md fallback failed:', (gwErr as Error).message);
+        return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
       }
     }
   }
@@ -334,7 +349,7 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
     memories.push(...parseMemoryContent(content));
   }
 
-  // Parse recent daily files — local only (gateway doesn't support subdirectories)
+  // Parse recent daily files (local only; gateway does not support subdirectories)
   try {
     const files = (await fs.readdir(workspace.memoryDir))
       .filter((f) => f.endsWith('.md'))
@@ -344,7 +359,15 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
 
     for (const f of files) {
       const date = f.replace('.md', '');
-      const lines = (await readText(path.join(workspace.memoryDir, f))).split('\n');
+      let fileContent = '';
+      try {
+        fileContent = await fs.readFile(path.join(workspace.memoryDir, f), 'utf8');
+      } catch (readErr) {
+        if ((readErr as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        console.warn(`[memories] Failed to read daily file ${f}:`, (readErr as Error).message);
+        return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
+      }
+      const lines = fileContent.split('\n');
       const wholeDay = wholeDayEntry(lines, date);
       const titles = wholeDay
         ? [wholeDay.title]
@@ -355,8 +378,11 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
       // The seven days are the newest seven files that show a row
       if (titles.length > 0 && ++days === 7) break;
     }
-  } catch {
-    // Memory dir may not exist — that's fine
+  } catch (dirErr) {
+    if ((dirErr as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`[memories] Failed to read ${workspace.memoryDir}:`, (dirErr as Error).message);
+      return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
+    }
   }
 
   return c.json(memories);

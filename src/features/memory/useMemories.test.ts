@@ -245,7 +245,7 @@ describe('useMemories', () => {
     });
   });
 
-  it('matches exact text/type/date on delete and rolls back cleanly when failure arrives after 300ms', async () => {
+  it('matches exact text/type/date on delete, keeps row dimmed while in flight past 300ms, and un-dims cleanly on failure', async () => {
     const deleteRequest = createDeferred<Response>();
 
     vi.mocked(fetch).mockImplementation(async (input, init) => {
@@ -271,13 +271,14 @@ describe('useMemories', () => {
     expect(result.current.memories[0].deleting).toBeUndefined();
     expect(result.current.memories[1].deleting).toBe(true);
 
-    // Advance past the 300ms optimistic removal delay before server responds
+    // Even after 350ms while DELETE is still in flight, the row remains dimmed in place
     await act(async () => {
       vi.advanceTimersByTime(350);
     });
-    expect(result.current.memories).toHaveLength(1);
+    expect(result.current.memories).toHaveLength(2);
+    expect(result.current.memories[1].deleting).toBe(true);
 
-    // Server fails after 350ms -> deleted row rolls back into state
+    // Server fails after 350ms -> dimmed row un-dims in place with failed state
     let deleted = true;
     await act(async () => {
       deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Disk full' }, { ok: false, status: 500 }));
@@ -290,7 +291,7 @@ describe('useMemories', () => {
     expect(result.current.memories[1]).toMatchObject({ text: 'deploy', failed: true, deleting: false });
   });
 
-  it('preserves unrelated rows added by a concurrent refresh when rolling back a late delete failure', async () => {
+  it('preserves unrelated rows added by a concurrent refresh while a delete is in flight and rolls back on failure', async () => {
     const deleteRequest = createDeferred<Response>();
 
     vi.mocked(fetch).mockImplementation(async (input, init) => {
@@ -301,6 +302,7 @@ describe('useMemories', () => {
       if (url.pathname === '/api/memories') {
         return createJsonResponse([
           { type: 'item', text: 'keep me' },
+          { type: 'item', text: 'delete me' },
           { type: 'item', text: 'added during delete' },
         ]);
       }
@@ -318,29 +320,74 @@ describe('useMemories', () => {
       deletePromise = result.current.deleteMemory('delete me', 'item');
     });
 
-    await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-    expect(result.current.memories.map((m) => m.text)).toEqual(['keep me']);
-
-    // A refresh adds a new row while the DELETE is still in flight
+    // A refresh adds a new row while the DELETE is still in flight on the server
     await act(async () => {
       await result.current.refresh();
     });
-    expect(result.current.memories.map((m) => m.text)).toEqual(['keep me', 'added during delete']);
+    expect(result.current.memories.map((m) => m.text)).toEqual(['keep me', 'delete me', 'added during delete']);
+    expect(result.current.memories[1].deleting).toBe(true);
 
-    // Now the DELETE fails: 'delete me' is restored without wiping out 'added during delete'
+    // Now the DELETE fails: 'delete me' un-dims without wiping out 'added during delete'
     await act(async () => {
       deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
       await deletePromise;
     });
 
-    expect(result.current.memories.map((m) => m.text)).toContain('keep me');
-    expect(result.current.memories.map((m) => m.text)).toContain('added during delete');
-    expect(result.current.memories.map((m) => m.text)).toContain('delete me');
+    expect(result.current.memories.map((m) => m.text)).toEqual(['keep me', 'delete me', 'added during delete']);
+    expect(result.current.memories[1]).toMatchObject({ text: 'delete me', deleting: false, failed: true });
   });
 
-  it('distinguishes identical items in different sections and restores failed section deletes on section boundaries', async () => {
+  it('scopes removal and rollback per delete operation when two different deletes overlap', async () => {
+    const deleteA = createDeferred<Response>();
+    const deleteB = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        const body = JSON.parse(String(init.body)) as { query: string };
+        return body.query === 'alpha' ? deleteA.promise : deleteB.promise;
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'item', text: 'alpha' },
+      { type: 'item', text: 'beta' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let promiseA!: Promise<boolean>;
+    let promiseB!: Promise<boolean>;
+    act(() => {
+      promiseA = result.current.deleteMemory('alpha', 'item');
+      promiseB = result.current.deleteMemory('beta', 'item');
+    });
+    expect(result.current.memories[0].deleting).toBe(true);
+    expect(result.current.memories[1].deleting).toBe(true);
+
+    // Delete A succeeds and its 300ms removal timer fires while Delete B is still pending
+    await act(async () => {
+      deleteA.resolve(createJsonResponse({ ok: true }));
+      expect(await promiseA).toBe(true);
+      vi.advanceTimersByTime(350);
+    });
+
+    // Only alpha is removed; beta stays dimmed in place
+    expect(result.current.memories.map((m) => m.text)).toEqual(['beta']);
+    expect(result.current.memories[0].deleting).toBe(true);
+
+    // Delete B fails: beta un-dims with failed: true instead of vanishing
+    await act(async () => {
+      deleteB.resolve(createJsonResponse({ ok: false, error: 'Delete B failed' }, { ok: false, status: 500 }));
+      expect(await promiseB).toBe(false);
+    });
+
+    expect(result.current.memories).toEqual([
+      expect.objectContaining({ type: 'item', text: 'beta', deleting: false, failed: true }),
+    ]);
+  });
+
+  it('keeps children under their section when adding under a deleting section and the delete fails', async () => {
     const deleteRequest = createDeferred<Response>();
 
     vi.mocked(fetch).mockImplementation(async (input, init) => {
@@ -356,11 +403,11 @@ describe('useMemories', () => {
 
     const initialMemories: Memory[] = [
       { type: 'section', text: 'A' },
-      { type: 'item', text: 'shared' },
+      { type: 'item', text: 'a' },
       { type: 'section', text: 'B' },
-      { type: 'item', text: 'shared' },
+      { type: 'item', text: 'b' },
       { type: 'section', text: 'C' },
-      { type: 'item', text: 'c-item' },
+      { type: 'item', text: 'c' },
     ];
     const { result } = renderHook(() => useMemories(initialMemories, 'main'));
 
@@ -371,30 +418,62 @@ describe('useMemories', () => {
     await act(async () => {
       vi.advanceTimersByTime(350);
     });
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
-      'section:A', 'item:shared', 'section:C', 'item:c-item',
-    ]);
 
-    // Add a new pending item under section A before B's DELETE fails
+    // Add a pending item under B while B's delete is still in flight
     act(() => {
-      void result.current.addMemory('new-in-A', 'A');
+      void result.current.addMemory('new-in-B', 'B');
     });
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
-      'section:A', 'item:shared', 'item:new-in-A', 'section:C', 'item:c-item',
-    ]);
 
-    // B's DELETE fails: B and its own 'shared' item restore cleanly right before C, keeping new-in-A under A
+    // B's DELETE fails: B, b, and new-in-B remain grouped under B before C
     await act(async () => {
       deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Failed' }, { ok: false, status: 500 }));
       await deletePromise;
     });
 
     expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
-      'section:A', 'item:shared', 'item:new-in-A', 'section:B', 'item:shared', 'section:C', 'item:c-item',
+      'section:A', 'item:a', 'section:B', 'item:b', 'item:new-in-B', 'section:C', 'item:c',
     ]);
   });
 
-  it('restores duplicate items in the same section on failed delete without adding a third copy after refresh', async () => {
+  it('keeps an item under the correct duplicate section heading occurrence when delete fails', async () => {
+    const deleteRequest = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return deleteRequest.promise;
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'x' },
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'y' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let deletePromise!: Promise<boolean>;
+    act(() => {
+      deletePromise = result.current.deleteMemory('y', 'item');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+
+    await act(async () => {
+      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Failed' }, { ok: false, status: 500 }));
+      await deletePromise;
+    });
+
+    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
+      'section:A', 'item:x', 'section:A', 'item:y',
+    ]);
+    expect(result.current.memories[3]).toMatchObject({ text: 'y', deleting: false, failed: true });
+  });
+
+  it('preserves duplicate items in the same section on failed delete without adding a third copy after refresh', async () => {
     const firstDelete = createDeferred<Response>();
     const secondDelete = createDeferred<Response>();
     let deleteCall = 0;
@@ -422,7 +501,7 @@ describe('useMemories', () => {
     ];
     const { result } = renderHook(() => useMemories(initialMemories, 'main'));
 
-    // Part 1: failed delete after 300ms restores both original copies
+    // Part 1: failed delete after 350ms preserves both original copies
     let deletePromise1!: Promise<boolean>;
     act(() => {
       deletePromise1 = result.current.deleteMemory('x', 'item');
@@ -430,8 +509,6 @@ describe('useMemories', () => {
     await act(async () => {
       vi.advanceTimersByTime(350);
     });
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual(['section:A', 'item:x']);
-
     await act(async () => {
       firstDelete.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
       await deletePromise1;
@@ -440,23 +517,14 @@ describe('useMemories', () => {
       'section:A', 'item:x', 'item:x',
     ]);
 
-    // Part 2: when a concurrent refresh already restored both copies, rollback must not add a third copy
+    // Part 2: when a concurrent refresh runs while delete is in flight and delete fails, still exactly 2 copies
     let deletePromise2!: Promise<boolean>;
     act(() => {
       deletePromise2 = result.current.deleteMemory('x', 'item');
     });
     await act(async () => {
-      vi.advanceTimersByTime(350);
-    });
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual(['section:A', 'item:x']);
-
-    await act(async () => {
       await result.current.refresh();
     });
-    expect(result.current.memories.map((m) => `${m.type}:${m.text}`)).toEqual([
-      'section:A', 'item:x', 'item:x',
-    ]);
-
     await act(async () => {
       secondDelete.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
       await deletePromise2;
@@ -483,7 +551,7 @@ describe('useMemories', () => {
     const initialMemories: Memory[] = [{ type: 'item', text: 'double click me' }];
     const { result } = renderHook(() => useMemories(initialMemories, 'main'));
 
-    // Overlapping double-click before 300ms must issue only one DELETE request
+    // Overlapping double-click before response must issue only one DELETE request
     let p1!: Promise<boolean>;
     let p2!: Promise<boolean>;
     act(() => {
@@ -496,7 +564,7 @@ describe('useMemories', () => {
       vi.advanceTimersByTime(350);
     });
 
-    // Fail the first attempt: both callers see false, row rolls back, and guard releases for retry
+    // Fail the first attempt: both callers see false, row un-dims, and guard releases for retry
     let r1 = true;
     let r2 = true;
     await act(async () => {
@@ -507,7 +575,7 @@ describe('useMemories', () => {
     expect(r2).toBe(false);
     expect(result.current.memories.map((m) => m.text)).toEqual(['double click me']);
 
-    // Retry after settlement sends a fresh DELETE and succeeds cleanly
+    // Retry after settlement sends a fresh DELETE and removes the row 300ms after confirmation
     let retryPromise!: Promise<boolean>;
     act(() => {
       retryPromise = result.current.deleteMemory('double click me', 'item');
@@ -522,5 +590,55 @@ describe('useMemories', () => {
     });
     expect(retryResult).toBe(true);
     expect(result.current.memories).toEqual([]);
+  });
+
+  it('reconciles with server state and never reinserts a row already deleted on the server when response parsing fails', async () => {
+    const deleteRequest = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return deleteRequest.promise;
+      }
+      if (url.pathname === '/api/memories') {
+        // Server has already committed the delete and no longer has 'gone on server'
+        return createJsonResponse([{ type: 'item', text: 'still here' }]);
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'item', text: 'still here' },
+      { type: 'item', text: 'gone on server' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let deletePromise!: Promise<boolean>;
+    act(() => {
+      deletePromise = result.current.deleteMemory('gone on server', 'item');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+
+    // Response body read fails after server already deleted the row
+    const brokenResponse = {
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new Error('Unexpected end of JSON input');
+      },
+    } as unknown as Response;
+
+    let deleted = true;
+    await act(async () => {
+      deleteRequest.resolve(brokenResponse);
+      deleted = await deletePromise;
+    });
+
+    expect(deleted).toBe(false);
+    expect(result.current.error).toBe('Unexpected end of JSON input');
+    // Server reconciliation ensures the already-deleted row is NOT left behind as failed
+    expect(result.current.memories).toEqual([{ type: 'item', text: 'still here' }]);
   });
 });

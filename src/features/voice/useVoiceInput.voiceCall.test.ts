@@ -284,4 +284,56 @@ describe('useVoiceInput regressions', () => {
     expect(result.current.error).toBeNull();
     expect(onTranscription).not.toHaveBeenCalled();
   });
+
+  it('marks browser transcript incomplete on service-not-allowed in stop mode so hybrid mode transcribes full audio', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/voice-phrases')) {
+        return new Response(JSON.stringify({ stopPhrases: ['done'], cancelPhrases: ['cancel'] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ text: 'first part and the rest' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const onTranscription = vi.fn();
+    const { result } = renderHook(() => useVoiceInput(onTranscription, 'Nerve', 'en', 0, 'hybrid'));
+
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(result.current.voiceState).toBe('recording');
+    expect(recognitionInstances).toHaveLength(1);
+    const rec = recognitionInstances[0];
+
+    // Partial browser transcript arrives before recognition fails with service-not-allowed
+    act(() => {
+      rec.onresult?.({
+        resultIndex: 0,
+        results: [{ 0: { transcript: 'first part' }, isFinal: false, length: 1 }],
+      });
+      rec.onerror?.({ error: 'service-not-allowed' });
+      rec.onend?.();
+    });
+
+    // Advance timers to verify no restart loop happens in stop mode either
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(recognitionInstances).toHaveLength(1);
+    expect(result.current.voiceState).toBe('recording');
+
+    // Stopping recording must fall back to /api/transcribe instead of sending only the partial browser text
+    await act(async () => {
+      result.current.stopAndTranscribe();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const transcribeCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/transcribe'));
+    expect(transcribeCalls).toHaveLength(1);
+    expect(onTranscription).toHaveBeenCalledWith('first part and the rest');
+    expect(result.current.voiceState).toBe('idle');
+  });
 });

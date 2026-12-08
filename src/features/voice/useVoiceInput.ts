@@ -479,7 +479,11 @@ export function useVoiceInput(
           intentionalStopRef.current = true;
           recognitionStartTokenRef.current += 1;
           recognitionRef.current = null;
-          if (modeRef.current === 'wake') {
+          if (modeRef.current === 'stop' && stateRef.current === 'recording') {
+            // Browser recognition stopped mid-recording, so its transcript is incomplete and
+            // hybrid mode must send the recorded audio to the backend on stop.
+            browserSessionEndedRef.current = true;
+          } else if (modeRef.current === 'wake') {
             wakeWordEnabledRef.current = false;
             setStoredWakeWordEnabled(false);
             if (stateRef.current === 'listening') {

@@ -1139,6 +1139,55 @@ describe('useModelEffort', () => {
       expect(result.current.selectedEffort).toBe('medium');
     });
 
+    it('cancels an earlier overlapping effort unlock timer before scheduling a newer one', async () => {
+      stubRuntime({ [MAIN]: GLM.id });
+      const resolvers: Array<() => void> = [];
+      const rpc = vi.fn(() => new Promise<{ ok: boolean }>((resolve) => {
+        resolvers.push(() => resolve({ ok: true }));
+      }));
+      const rooms = useRooms([{ key: MAIN, model: GLM.id, thinkingLevel: 'low' }], rpc);
+
+      const { result, rerender } = renderHook(() => useModelEffort());
+      await waitFor(() => {
+        expect(result.current.selectedEffort).toBe('low');
+      });
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      // Start two overlapping effort picks in the same room
+      let pick1: Promise<void> = Promise.resolve();
+      let pick2: Promise<void> = Promise.resolve();
+      await act(async () => {
+        pick1 = result.current.handleEffortChange('medium');
+        pick2 = result.current.handleEffortChange('high');
+      });
+      expect(resolvers).toHaveLength(2);
+      expect(result.current.selectedEffort).toBe('high');
+
+      // Pick 1 finishes first and schedules its 3s unlock timer
+      await act(async () => {
+        resolvers[0]();
+        await pick1;
+      });
+
+      // 1s later, Pick 2 finishes and replaces the unlock timer with a fresh 3s timer
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+        resolvers[1]();
+        await pick2;
+      });
+
+      // Advance 2.1s more (past Pick 1's 3s mark, before Pick 2's 3s mark)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+
+      // Stale poll must still be blocked because Pick 1's timer was cleared
+      rooms.sessions = rooms.sessions.map((row) => (row.key === MAIN ? { ...row, thinkingLevel: 'low' } : row));
+      rerender();
+      expect(result.current.selectedEffort).toBe('high');
+    });
+
     it('still lets the confirmation poll set the model of the room the pick was made in', async () => {
       const runtimeCalls = stubRuntime({ [MAIN]: GLM.id });
       const rpc = vi.fn().mockResolvedValue({ ok: true });

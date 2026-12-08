@@ -975,6 +975,10 @@ export function useModelEffort(): UseModelEffortReturn {
         });
       }
       if (stillInRoom()) {
+        if (effortUnlockTimerRef.current) {
+          clearTimeout(effortUnlockTimerRef.current);
+          effortUnlockTimerRef.current = null;
+        }
         effortUnlockTimerRef.current = setTimeout(() => {
           effortUnlockTimerRef.current = null;
           if (currentSessionRef.current === pickedInRoom) {

@@ -4,38 +4,37 @@
  * Shows a loading spinner during auth check, the login page when
  * unauthenticated, or renders children (the full app) when authenticated.
  */
-import App from '@/App';
-import { GatewayProvider } from '@/contexts/GatewayContext';
-import { SettingsProvider } from '@/contexts/SettingsContext';
-import { SessionProvider } from '@/contexts/SessionContext';
-import { ChatProvider } from '@/contexts/ChatContext';
-import { QuestionsProvider } from '@/features/questions/QuestionsContext';
-import { LoginPage } from './LoginPage';
+import { lazy, Suspense, useEffect } from 'react';
 import { useAuth } from './useAuth';
 import { BootMark } from '@/components/BootMark';
 
+const loadAuthenticatedApp = () => import('./AuthenticatedApp');
+const AuthenticatedApp = lazy(loadAuthenticatedApp);
+const LoginPage = lazy(() => import('./LoginPage').then((m) => ({ default: m.LoginPage })));
+
 export function AuthGate() {
   const { state, error, login, logout } = useAuth();
+
+  // Warm the authenticated app chunk in parallel with /api/auth/status so there is no waterfall.
+  useEffect(() => {
+    void loadAuthenticatedApp();
+  }, []);
 
   if (state === 'loading') {
     return <BootMark />;
   }
 
   if (state === 'login') {
-    return <LoginPage onLogin={login} error={error} />;
+    return (
+      <Suspense fallback={<BootMark />}>
+        <LoginPage onLogin={login} error={error} />
+      </Suspense>
+    );
   }
 
   return (
-    <GatewayProvider>
-      <SettingsProvider>
-        <SessionProvider>
-          <QuestionsProvider>
-            <ChatProvider>
-              <App onLogout={logout} />
-            </ChatProvider>
-          </QuestionsProvider>
-        </SessionProvider>
-      </SettingsProvider>
-    </GatewayProvider>
+    <Suspense fallback={<BootMark />}>
+      <AuthenticatedApp onLogout={logout} />
+    </Suspense>
   );
 }

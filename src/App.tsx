@@ -26,13 +26,11 @@ import { getSessionKey } from '@/types';
 import { useConnectionManager } from '@/hooks/useConnectionManager';
 import { useDashboardData } from '@/hooks/useDashboardData';
 import { useGatewayRestart } from '@/hooks/useGatewayRestart';
-import { ConnectDialog } from '@/features/connect/ConnectDialog';
 import { BootMark } from '@/components/BootMark';
 import { TopBar } from '@/components/TopBar';
 import { StatusBar } from '@/components/StatusBar';
-import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { WorkspaceSwitchDialog } from '@/components/WorkspaceSwitchDialog';
-import { ChatPanel, type ChatPanelHandle } from '@/features/chat/ChatPanel';
+const ConfirmDialog = lazy(() => import('@/components/ConfirmDialog').then(m => ({ default: m.ConfirmDialog })));
+import type { ChatPanelHandle } from '@/features/chat/ChatPanel';
 import type { TTSProvider } from '@/features/tts/useTTS';
 import type { ViewMode } from '@/features/command-palette/commands';
 import { ResizablePanels } from '@/components/ResizablePanels';
@@ -53,11 +51,11 @@ import { agentSwitchKeyApplies, getAdjacentAgentSessionKey } from '@/features/se
 import { usePinnedSessions } from '@/features/sessions/pinnedSessions';
 import { createAgentSwitchCommands, createCommands, createSessionCommands } from '@/features/command-palette/commands';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
-import { SpawnAgentDialog } from '@/features/sessions/SpawnAgentDialog';
 import { DEFAULT_CHAT_PATH_LINKS_CONFIG, parseChatPathLinksConfig } from '@/features/chat/chatPathLinks';
-import { FileTreePanel, TabbedContentArea, useOpenFiles, type FileTreeChangeEvent } from '@/features/file-browser';
+import { useOpenFiles } from '@/features/file-browser/hooks/useOpenFiles';
+import type { FileTreeChangeEvent } from '@/features/file-browser/FileTreePanel';
 import { useEdgeSwipeToOpen } from '@/features/file-browser/hooks/useEdgeSwipeToOpen';
-import { AttentionView, type OpenTarget } from '@/features/attention';
+import type { OpenTarget } from '@/features/attention';
 import { jumpAttention } from '@/features/attention/attentionSegment';
 import { consumeIntroFlag } from '@/features/attention/attentionStorage';
 import { getInitialViewMode } from '@/features/attention/initialViewMode';
@@ -68,14 +66,12 @@ import { buildAgentRootSessionKey, getAgentDisplayName, getSessionDisplayLabel }
 import { shouldGuardWorkspaceSwitch } from '@/features/workspace/workspaceSwitchGuard';
 import { getWorkspaceAgentId, getWorkspaceRootSessionKey } from '@/features/workspace/workspaceScope';
 import type { VoiceCallTarget } from '@/features/voice-call/useVoiceCall';
-import { IncomingCallSheet } from '@/features/calls/IncomingCallSheet';
 import { MissedCallsButton, type AgentIdentity } from '@/features/calls/MissedCallsButton';
 import { useIncomingCalls } from '@/features/calls/useIncomingCalls';
 import { buildCallBackOpening, buildIncomingCallOpening } from '@/features/calls/opening';
-import { primeCallAudio } from '@/features/calls/tones';
+
 import type { CallRequest } from '@/features/calls/types';
 import { useQuestionsContext } from '@/features/questions/QuestionsContext';
-import { QuestionDock } from '@/features/questions/QuestionDock';
 import { withQuestionSummaries } from '@/features/questions/questionSummaryRows';
 import { pendingForSession, resolvedForSession, sessionsAwaitingAnswer } from '@/features/questions/questionModel';
 import type { ImageAttachment, OutgoingUploadPayload } from '@/features/chat/types';
@@ -88,7 +84,17 @@ const CommandPalette = lazy(() => import('@/features/command-palette/CommandPale
 const SessionList = lazy(() => import('@/features/sessions/SessionList').then(m => ({ default: m.SessionList })));
 const WorkspacePanel = lazy(() => import('@/features/workspace/WorkspacePanel').then(m => ({ default: m.WorkspacePanel })));
 
-// Lazy-loaded view modes
+// Lazy-loaded view modes & heavy surfaces (keeps Desk boot bundle small)
+const loadAttentionView = () => import('@/features/attention').then(m => ({ default: m.AttentionView }));
+const AttentionView = lazy(loadAttentionView);
+const ChatPanel = lazy(() => import('@/features/chat/ChatPanel').then(m => ({ default: m.ChatPanel })));
+const FileTreePanel = lazy(() => import('@/features/file-browser/FileTreePanel').then(m => ({ default: m.FileTreePanel })));
+const TabbedContentArea = lazy(() => import('@/features/file-browser/TabbedContentArea').then(m => ({ default: m.TabbedContentArea })));
+const ConnectDialog = lazy(() => import('@/features/connect/ConnectDialog').then(m => ({ default: m.ConnectDialog })));
+const WorkspaceSwitchDialog = lazy(() => import('@/components/WorkspaceSwitchDialog').then(m => ({ default: m.WorkspaceSwitchDialog })));
+const SpawnAgentDialog = lazy(() => import('@/features/sessions/SpawnAgentDialog').then(m => ({ default: m.SpawnAgentDialog })));
+const IncomingCallSheet = lazy(() => import('@/features/calls/IncomingCallSheet').then(m => ({ default: m.IncomingCallSheet })));
+const QuestionDock = lazy(() => import('@/features/questions/QuestionDock').then(m => ({ default: m.QuestionDock })));
 const KanbanPanel = lazy(() => import('@/features/kanban/KanbanPanel').then(m => ({ default: m.KanbanPanel })));
 const VoiceCallOverlay = lazy(() => import('@/features/voice-call/VoiceCallOverlay').then(m => ({ default: m.VoiceCallOverlay })));
 
@@ -294,7 +300,7 @@ export default function App({ onLogout }: AppProps) {
 
   // Browsers keep audio locked until a gesture; unlock it early so a call can ring.
   useEffect(() => {
-    primeCallAudio();
+    void import('@/features/calls/tones').then((m) => m.primeCallAudio());
   }, []);
 
   // Settings state
@@ -444,12 +450,28 @@ export default function App({ onLogout }: AppProps) {
     setFileTreeResyncRequest((request) => request + 1);
   }, [resyncOpenFiles]);
 
-  // Dashboard data (extracted hook) — single SSE connection handles all events
+  // View mode state (attention | chat | kanban), persisted to localStorage
+  const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible));
+  // Attention stays mounted once it has been shown, so its scroll and frozen order survive a visit elsewhere
+  const [attentionMounted, setAttentionMounted] = useState(() => viewMode === 'attention');
+  const [chatMounted, setChatMounted] = useState(() => viewMode === 'chat');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteMounted, setPaletteMounted] = useState(false);
+  const [topBarDashboardNeeded, setTopBarDashboardNeeded] = useState(false);
+  if (viewMode === 'chat' && !chatMounted) setChatMounted(true);
+  if (paletteOpen && !paletteMounted) setPaletteMounted(true);
+  const handleTopBarPanelOpen = useCallback((panel: 'usage' | 'sessions' | 'workspace') => {
+    if (panel === 'usage' || panel === 'workspace') setTopBarDashboardNeeded(true);
+  }, []);
+
+  // Dashboard data (extracted hook) — single SSE connection handles all events.
+  // On compact Desk boot, memories/workspace/tokens are off-screen until Chat or a TopBar drawer opens.
   const { memories, memoriesLoading, tokenData, tokenRange, setTokenRange, remoteWorkspace, refreshMemories } = useDashboardData({
     agentId: workspaceAgentId,
     onFileChanged,
     onServerEvent: incomingCalls.handleServerEvent,
     onReconnect: onServerReconnect,
+    enabled: !isCompactLayout || chatMounted || topBarDashboardNeeded,
   });
 
   // UI state
@@ -472,15 +494,9 @@ export default function App({ onLogout }: AppProps) {
     dismissNotice,
   } = useGatewayRestart({ onRestarted: retryNow });
 
-  // Command palette state
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // Command palette / dialog state
   const [searchOpen, setSearchOpen] = useState(false);
   const [spawnDialogOpen, setSpawnDialogOpen] = useState(false);
-
-  // View mode state (attention | chat | kanban), persisted to localStorage
-  const [viewMode, setViewModeRaw] = useState<ViewMode>(() => readInitialViewMode(kanbanVisible));
-  // Attention stays mounted once it has been shown, so its scroll and frozen order survive a visit elsewhere
-  const [attentionMounted, setAttentionMounted] = useState(() => viewMode === 'attention');
   // Set when an item opened from the brief; hardware back returns to the Desk while it is set
   const [cameFromAttention, setCameFromAttention] = useState(false);
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
@@ -1242,7 +1258,7 @@ export default function App({ onLogout }: AppProps) {
     setSttModel(model);
   }, [setSttModel]);
 
-  const chatContent = (
+  const chatContent = chatMounted ? (
     <TabbedContentArea
       activeTab={activeTab}
       openFiles={openFiles}
@@ -1303,6 +1319,7 @@ export default function App({ onLogout }: AppProps) {
             backEnabled={viewMode === 'chat'}
             onCall={currentRootAgentId ? handleCallAgent : undefined}
             questionDock={questions && pendingQuestions.length > 0 ? (
+              <Suspense fallback={null}>
               <QuestionDock
                 prompts={pendingQuestions}
                 drafts={questions.state.drafts}
@@ -1320,12 +1337,13 @@ export default function App({ onLogout }: AppProps) {
                 agentHue={currentAgentHue}
                 disabled={connectionState !== 'connected'}
               />
+              </Suspense>
             ) : undefined}
           />
         </PanelErrorBoundary>
       }
     />
-  );
+  ) : null;
 
   const renderRightPanels = (onSelect: (key: string) => Promise<void> | void) => (
     <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-card text-[0.8rem] text-muted-foreground">Loading…</div>}>
@@ -1464,16 +1482,20 @@ export default function App({ onLogout }: AppProps) {
       {/* Service worker update: prompt, never an automatic reload (docs/PWA.md). */}
       <UpdateNotice />
       <PushSubscriptionSync />
-      <ConnectDialog
-        open={connectDialogOpen}
-        onConnect={handleConnect}
-        error={connectError}
-        defaultUrl={editableUrl}
-        defaultToken={editableToken}
-        officialUrl={officialUrl}
-        serverSideAuth={serverSideAuth}
-        onEdit={cancelAutoConnect}
-      />
+      {connectDialogOpen && (
+        <Suspense fallback={null}>
+          <ConnectDialog
+            open={connectDialogOpen}
+            onConnect={handleConnect}
+            error={connectError}
+            defaultUrl={editableUrl}
+            defaultToken={editableToken}
+            officialUrl={officialUrl}
+            serverSideAuth={serverSideAuth}
+            onEdit={cancelAutoConnect}
+          />
+        </Suspense>
+      )}
 
       {/* Until the first connect lands or the form opens, the boot mark covers the shell, as the loading screen before it does. */}
       {!booted && !connectDialogOpen && (
@@ -1555,52 +1577,56 @@ export default function App({ onLogout }: AppProps) {
             />
           }
           openPanelRequest={topBarPanelRequest}
+          onPanelOpen={handleTopBarPanelOpen}
         />
       )}
 
-      <PanelErrorBoundary name="Settings">
-        <Suspense fallback={null}>
-          <SettingsDrawer
-            open={settingsOpen}
-            onClose={closeSettings}
-            focus={settingsFocus}
-            gatewayUrl={editableUrl}
-            gatewayToken={editableToken}
-            onUrlChange={setEditableUrl}
-            onTokenChange={setEditableToken}
-            onReconnect={handleReconnect}
-            connectionState={connectionState}
-            soundEnabled={soundEnabled}
-            onToggleSound={toggleSound}
-            uiSoundVolume={uiSoundVolume}
-            onUiSoundVolumeChange={setUiSoundVolume}
-            ttsProvider={ttsProvider}
-            ttsModel={ttsModel}
-            onTtsProviderChange={handleTtsProviderChange}
-            onTtsModelChange={handleTtsModelChange}
-            sttProvider={sttProvider}
-            sttInputMode={sttInputMode}
-            sttModel={sttModel}
-            onSttProviderChange={handleSttProviderChange}
-            onSttInputModeChange={handleSttInputModeChange}
-            onSttModelChange={handleSttModelChange}
-            wakeWordEnabled={wakeWordEnabled}
-            onToggleWakeWord={handleToggleWakeWord}
-            liveTranscriptionPreview={liveTranscriptionPreview}
-            onToggleLiveTranscriptionPreview={toggleLiveTranscriptionPreview}
-            agentName={agentName}
-            onLogout={onLogout}
-            onGatewayRestart={handleGatewayRestart}
-            gatewayRestarting={gatewayRestarting}
-          />
-        </Suspense>
-      </PanelErrorBoundary>
+      {settingsOpen && (
+        <PanelErrorBoundary name="Settings">
+          <Suspense fallback={null}>
+            <SettingsDrawer
+              open={settingsOpen}
+              onClose={closeSettings}
+              focus={settingsFocus}
+              gatewayUrl={editableUrl}
+              gatewayToken={editableToken}
+              onUrlChange={setEditableUrl}
+              onTokenChange={setEditableToken}
+              onReconnect={handleReconnect}
+              connectionState={connectionState}
+              soundEnabled={soundEnabled}
+              onToggleSound={toggleSound}
+              uiSoundVolume={uiSoundVolume}
+              onUiSoundVolumeChange={setUiSoundVolume}
+              ttsProvider={ttsProvider}
+              ttsModel={ttsModel}
+              onTtsProviderChange={handleTtsProviderChange}
+              onTtsModelChange={handleTtsModelChange}
+              sttProvider={sttProvider}
+              sttInputMode={sttInputMode}
+              sttModel={sttModel}
+              onSttProviderChange={handleSttProviderChange}
+              onSttInputModeChange={handleSttInputModeChange}
+              onSttModelChange={handleSttModelChange}
+              wakeWordEnabled={wakeWordEnabled}
+              onToggleWakeWord={handleToggleWakeWord}
+              liveTranscriptionPreview={liveTranscriptionPreview}
+              onToggleLiveTranscriptionPreview={toggleLiveTranscriptionPreview}
+              agentName={agentName}
+              onLogout={onLogout}
+              onGatewayRestart={handleGatewayRestart}
+              gatewayRestarting={gatewayRestarting}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
+      )}
       
       <div className="nerve-shell-main flex-1 flex overflow-hidden min-h-0">
         {/* File tree: desktop inline, mobile drawer */}
-        {!isCompactLayout && (
+        {!isCompactLayout && chatMounted && (
           <div className={`nerve-col-left ${fullAreaView ? 'hidden' : fileBrowserCollapsed ? 'contents' : 'h-full min-h-0 bg-background'}`}>
             <PanelErrorBoundary name="File Explorer">
+              <Suspense fallback={null}>
               <FileTreePanel
                 workspaceAgentId={workspaceAgentId}
                 onOpenFile={openFile}
@@ -1617,11 +1643,12 @@ export default function App({ onLogout }: AppProps) {
                 onCollapseChange={setFileBrowserCollapsed}
                 agentRunning={workspaceAgentRunning}
               />
+              </Suspense>
             </PanelErrorBoundary>
           </div>
         )}
 
-        {showCompactFileBrowser && (
+        {showCompactFileBrowser && chatMounted && (
           <>
             <button
               type="button"
@@ -1632,6 +1659,7 @@ export default function App({ onLogout }: AppProps) {
             <div className={`nerve-mobile-drawer pointer-events-none fixed inset-0 z-40 hidden pb-[calc(var(--row-unit)+env(safe-area-inset-bottom,0px))] max-[900px]:flex ${isMobileTopBarHidden ? 'pt-safe' : 'pt-[calc(env(safe-area-inset-top,0px)+2.933rem)] max-[639px]:pt-[calc(env(safe-area-inset-top,0px)+89px)] max-[371px]:pt-[calc(env(safe-area-inset-top,0px)+81px)]'}`}>
               <div className="pointer-events-auto h-full w-[min(86vw,320px)] max-w-full border-r border-border bg-card pl-safe nerve-menu-shadow animate-in slide-in-from-left-4 duration-200">
                 <PanelErrorBoundary name="File Explorer">
+                  <Suspense fallback={null}>
                   <FileTreePanel
                     workspaceAgentId={workspaceAgentId}
                     onOpenFile={openFile}
@@ -1648,6 +1676,7 @@ export default function App({ onLogout }: AppProps) {
                     onCollapseChange={setFileBrowserCollapsed}
                 agentRunning={workspaceAgentRunning}
                   />
+                  </Suspense>
                 </PanelErrorBoundary>
               </div>
             </div>
@@ -1668,12 +1697,14 @@ export default function App({ onLogout }: AppProps) {
             className={`nerve-col-center boot-panel flex-1 min-w-0 min-h-0 overflow-hidden bg-background${viewMode === 'attention' ? '' : ' hidden'}`}
           >
             <PanelErrorBoundary name="Desk">
-              <AttentionView
-                active={viewMode === 'attention'}
-                compact={isCompactLayout}
-                kanbanEnabled={kanbanVisible}
-                onOpen={handleAttentionOpen}
-              />
+              <Suspense fallback={null}>
+                <AttentionView
+                  active={viewMode === 'attention'}
+                  compact={isCompactLayout}
+                  kanbanEnabled={kanbanVisible}
+                  onOpen={handleAttentionOpen}
+                />
+              </Suspense>
             </PanelErrorBoundary>
           </div>
         )}
@@ -1689,9 +1720,9 @@ export default function App({ onLogout }: AppProps) {
             </Suspense>
           </div>
         )}
-        {isCompactLayout ? (
+        {chatMounted && (isCompactLayout ? (
           <div className={`nerve-col-center flex-1 min-w-0 min-h-0 overflow-hidden bg-background boot-panel${fullAreaView ? ' hidden' : ''}`}>
-            {chatContent}
+            <Suspense fallback={null}>{chatContent}</Suspense>
           </div>
         ) : (
           <div style={{ display: fullAreaView ? 'none' : 'contents' }}>
@@ -1704,11 +1735,11 @@ export default function App({ onLogout }: AppProps) {
               onRightWidthChange={fileBrowserCollapsed ? undefined : setDesktopRightPanelWidth}
               leftClassName="nerve-col-center boot-panel overflow-hidden bg-background"
               rightClassName="nerve-col-right boot-panel flex flex-col bg-background"
-              left={chatContent}
+              left={<Suspense fallback={null}>{chatContent}</Suspense>}
               right={renderRightPanels(handleSessionChange)}
             />
           </div>
-        )}
+        ))}
       </div>
 
       {/* Status Bar */}
@@ -1733,74 +1764,97 @@ export default function App({ onLogout }: AppProps) {
       </div>
 
       {/* Command Palette */}
-      <PanelErrorBoundary name="Command Palette">
-        <Suspense fallback={null}>
-          <CommandPalette
-            open={paletteOpen}
-            onClose={closePalette}
-            commands={commands}
-          />
-        </Suspense>
-      </PanelErrorBoundary>
+      {(paletteOpen || paletteMounted) && (
+        <PanelErrorBoundary name="Command Palette">
+          <Suspense fallback={null}>
+            <CommandPalette
+              open={paletteOpen}
+              onClose={closePalette}
+              commands={commands}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
+      )}
 
       {/* Reset Session Confirmation */}
-      <ConfirmDialog
-        open={showResetConfirm}
-        title="Reset session"
-        message="This will start fresh and clear all context."
-        confirmLabel="Reset"
-        cancelLabel="Cancel"
-        onConfirm={confirmReset}
-        onCancel={cancelReset}
-        variant="danger"
-      />
+      {showResetConfirm && (
+        <Suspense fallback={null}>
+        <ConfirmDialog
+          open={showResetConfirm}
+          title="Reset session"
+          message="This will start fresh and clear all context."
+          confirmLabel="Reset"
+          cancelLabel="Cancel"
+          onConfirm={confirmReset}
+          onCancel={cancelReset}
+          variant="danger"
+        />
+        </Suspense>
+      )}
 
       {/* Gateway Restart Confirmation */}
-      <ConfirmDialog
-        open={showGatewayRestartConfirm}
-        title="Restart OpenClaw gateway"
-        message="This will briefly interrupt gateway connectivity. Continue?"
-        confirmLabel="Restart"
-        cancelLabel="Cancel"
-        onConfirm={confirmGatewayRestart}
-        onCancel={cancelGatewayRestart}
-        variant="warning"
-      />
+      {showGatewayRestartConfirm && (
+        <Suspense fallback={null}>
+        <ConfirmDialog
+          open={showGatewayRestartConfirm}
+          title="Restart OpenClaw gateway"
+          message="This will briefly interrupt gateway connectivity. Continue?"
+          confirmLabel="Restart"
+          cancelLabel="Cancel"
+          onConfirm={confirmGatewayRestart}
+          onCancel={cancelGatewayRestart}
+          variant="warning"
+        />
+        </Suspense>
+      )}
 
       {/* Close a file tab with unsaved edits */}
-      <ConfirmDialog
-        open={pendingTabClose !== undefined}
-        title="Unsaved changes"
-        message={tabCloseSaveFailed
-          ? `Could not save ${pendingTabClose?.name ?? 'this file'}. Try again, or discard its changes.`
-          : `${pendingTabClose?.name ?? 'This file'} has unsaved changes. Save them before closing it?`}
-        confirmLabel={tabCloseSaving ? 'Saving...' : 'Save'}
-        alternateLabel="Discard"
-        cancelLabel="Cancel"
-        onConfirm={handleSaveTabClose}
-        onAlternate={handleDiscardTabClose}
-        onCancel={handleCancelTabClose}
-        busy={tabCloseSaving}
-      />
+      {pendingTabClose !== undefined && (
+        <Suspense fallback={null}>
+        <ConfirmDialog
+          open={pendingTabClose !== undefined}
+          title="Unsaved changes"
+          message={tabCloseSaveFailed
+            ? `Could not save ${pendingTabClose?.name ?? 'this file'}. Try again, or discard its changes.`
+            : `${pendingTabClose?.name ?? 'This file'} has unsaved changes. Save them before closing it?`}
+          confirmLabel={tabCloseSaving ? 'Saving...' : 'Save'}
+          alternateLabel="Discard"
+          cancelLabel="Cancel"
+          onConfirm={handleSaveTabClose}
+          onAlternate={handleDiscardTabClose}
+          onCancel={handleCancelTabClose}
+          busy={tabCloseSaving}
+        />
+        </Suspense>
+      )}
 
-      <WorkspaceSwitchDialog
-        open={pendingWorkspaceSwitch !== null}
-        targetLabel={pendingWorkspaceSwitch?.targetLabel || 'the other agent'}
-        pendingAction={workspaceSwitchAction}
-        error={workspaceSwitchError}
-        onSaveAndSwitch={handleSaveAndSwitch}
-        onDiscardAndSwitch={handleDiscardAndSwitch}
-        onCancel={handleCancelWorkspaceSwitch}
-      />
+      {pendingWorkspaceSwitch !== null && (
+        <Suspense fallback={null}>
+          <WorkspaceSwitchDialog
+            open={pendingWorkspaceSwitch !== null}
+            targetLabel={pendingWorkspaceSwitch?.targetLabel || 'the other agent'}
+            pendingAction={workspaceSwitchAction}
+            error={workspaceSwitchError}
+            onSaveAndSwitch={handleSaveAndSwitch}
+            onDiscardAndSwitch={handleDiscardAndSwitch}
+            onCancel={handleCancelWorkspaceSwitch}
+          />
+        </Suspense>
+      )}
 
       {/* Spawn Agent Dialog (from command palette) */}
-      <SpawnAgentDialog
-        open={spawnDialogOpen}
-        onOpenChange={setSpawnDialogOpen}
-        onSpawn={handleSpawnSession}
-      />
+      {spawnDialogOpen && (
+        <Suspense fallback={null}>
+          <SpawnAgentDialog
+            open={spawnDialogOpen}
+            onOpenChange={setSpawnDialogOpen}
+            onSpawn={handleSpawnSession}
+          />
+        </Suspense>
+      )}
 
       {incomingCall && incomingCaller && (
+        <Suspense fallback={null}>
         <IncomingCallSheet
           key={incomingCall.request.id}
           view={incomingCall}
@@ -1809,6 +1863,7 @@ export default function App({ onLogout }: AppProps) {
           onAnswer={() => { void incomingCalls.answer(incomingCall.request.id); }}
           onDecline={() => { void incomingCalls.decline(incomingCall.request.id); }}
         />
+        </Suspense>
       )}
 
       {voiceCallTarget && (

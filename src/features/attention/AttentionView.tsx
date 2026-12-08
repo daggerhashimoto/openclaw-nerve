@@ -31,7 +31,7 @@
  *   what is typed goes into that answer. When nothing waits or fails, the top card holds it instead.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
@@ -102,6 +102,8 @@ import { TodayView, type TodayParts } from './today/TodayView';
 import { useCronRuns } from './today/useCronRuns';
 import {
   createComposer,
+  createExpandedStore,
+  createLaterMenuStore,
   findNavItem,
   focusNavItem,
   TriageProvider,
@@ -118,19 +120,19 @@ import {
   type AttentionActionsConfig,
 } from './useAttentionActions';
 import { useAttentionSources } from './useAttentionSources';
-import { useAttentionSummaries } from './useAttentionSummaries';
+import { useAttentionSummaries, type ThreadSummary } from './useAttentionSummaries';
 import { scrollBehavior, useBoardKeys } from './useBoardKeys';
 import { useInlineReplies, type InlineReply } from './useInlineReplies';
 import { useLater } from './useLater';
 import { useSeen } from './useSeen';
-import { useStableOrder, type StableOrder } from './useStableOrder';
+import { createCommittedCell, useStableOrder, type StableOrder } from './useStableOrder';
 
 type Polled = 'tasks' | 'proposals' | 'crons';
 type PolledStatuses = Record<Polled, SourceStatus>;
 type CompletedFilter = 'all' | 'tasks' | 'chats';
 
 const POLLED: Polled[] = ['tasks', 'proposals', 'crons'];
-const TICK_MS = 30_000;
+const TICK_MS = 5 * 60_000;
 const LOADING: SourceStatus = { state: 'loading' };
 const SESSIONS_LIVE: SourceStatus = { state: 'live' };
 const DISCONNECTED: SourceStatus = { state: 'error', error: NOT_CONNECTED };
@@ -273,17 +275,21 @@ function statusOf(sources: AttentionSources, source: AttentionSource): SourceSta
 }
 
 function usePlateKey(keys: string[], epoch: number | string, prefer: string | null): string | undefined {
-  const [state, setState] = useState<{ epoch: number | string; key: string | undefined }>(() => ({
-    epoch,
-    key: keys[0],
-  }));
-  let current = state;
-  if (prefer !== null && state.key !== prefer && keys.includes(prefer)) {
+  const [cell] = useState(() => createCommittedCell<{ epoch: number | string; key: string | undefined } | null>(null));
+  const state = cell.read();
+  let current: { epoch: number | string; key: string | undefined };
+  if (!state) {
+    current = { epoch, key: prefer !== null && keys.includes(prefer) ? prefer : keys[0] };
+  } else if (prefer !== null && state.key !== prefer && keys.includes(prefer)) {
     current = { epoch, key: prefer };
   } else if (state.epoch !== epoch || state.key === undefined || !keys.includes(state.key)) {
     current = { epoch, key: keys[0] };
+  } else {
+    current = state;
   }
-  if (current.epoch !== state.epoch || current.key !== state.key) setState(current);
+  useLayoutEffect(() => {
+    cell.commit(current);
+  });
   return current.key;
 }
 
@@ -320,7 +326,7 @@ export interface AttentionViewProps {
   onOpen: (target: OpenTarget) => void;
 }
 
-export function AttentionView({ active, compact, kanbanEnabled, onOpen }: AttentionViewProps) {
+export const AttentionView = memo(function AttentionView({ active, compact, kanbanEnabled, onOpen }: AttentionViewProps) {
   const { tasks, proposals, crons, sources: polled, refresh } = useAttentionSources({ active, kanbanEnabled });
   const { sessions, sessionsLoading, agentStatus, streamedTokens, busyState } = useSessionContext();
   const questions = useQuestionsContext();
@@ -348,8 +354,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const [runWindow] = useState(() => lastLook ?? Date.now() - FIRST_RUN_WINDOW_MS);
   const [tick, setTick] = useState(() => Date.now());
   const [link, setLink] = useState<Link>(() => ({ seen: connected ? 'connected' : 'none', lostAt: null, reconnects: 0 }));
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedStore] = useState(() => createExpandedStore());
+
+  const [, setExpandedSync] = useState(0);
   const [sinceOpen, setSinceOpen] = useState(false);
+  const [belowFoldReady, setBelowFoldReady] = useState(() => !compact);
 
   let currentGate = gate;
   let currentLastLook = lastLook;
@@ -432,7 +441,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     });
   }, [connectionState]);
 
-  const now = Math.max(currentTick, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
+  const latestSessionAt = useMemo(
+    () => sessions.reduce((max, s) => Math.max(max, sessionActivityMs(s)), 0),
+    [sessions],
+  );
+  const now = Math.max(currentTick, latestSessionAt, ...POLLED.map((source) => polled[source].checkedAt ?? 0));
   const dayStart = startOfWorkingDay(now);
 
   useEffect(() => {
@@ -449,18 +462,25 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const { seen, status: seenStatus, mark: markSeenKeys } = useSeen({ active, signal: refreshSignal });
 
   const nextBoundary = useMemo(() => {
-    let nextWake: number | null = null;
+    let earliest: number | null = null;
+    const consider = (ts: number | undefined) => {
+      if (typeof ts === 'number' && ts > now && (earliest === null || ts < earliest)) earliest = ts;
+    };
     for (const entry of laterList.entries.values()) {
-      if (entry.wake === 'time' && typeof entry.until === 'number' && entry.until > now) {
-        if (nextWake === null || entry.until < nextWake) nextWake = entry.until;
+      if (entry.wake === 'time') consider(entry.until);
+    }
+    for (const approval of approvals.approvals) consider(approval.expiresAt);
+    if (questions) {
+      for (const prompt of Object.values(questions.state.prompts)) {
+        if (prompt.status === 'pending') consider(prompt.expiresAtMs);
       }
     }
     return Math.min(
       nextLocalHour(now, 0),
       nextLocalHour(now, WORKING_DAY_HOUR),
-      ...(nextWake !== null ? [nextWake] : []),
+      ...(earliest !== null ? [earliest] : []),
     );
-  }, [laterList.entries, now]);
+  }, [laterList.entries, approvals.approvals, questions, now]);
 
   useEffect(() => {
     if (!active) return;
@@ -617,9 +637,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   }
   const summariesStale = stale !== null && summaries === stale;
   // The chats whose ask the board has read: read again, they keep the board as it was meanwhile.
-  const [askRead, setAskRead] = useState<ReadonlySet<string>>(() => new Set());
-  const nextAskRead = asksRead(askRead, summaries);
-  if (nextAskRead !== askRead) setAskRead(nextAskRead);
+  const [askReadCell] = useState(() => createCommittedCell<ReadonlySet<string>>(new Set()));
+  const nextAskRead = asksRead(askReadCell.read(), summaries);
+  useLayoutEffect(() => {
+    askReadCell.commit(nextAskRead);
+  });
 
   // Sessions currently holding a structured `ask_user` prompt in QuestionsContext: those sessions
   // speak through AttentionQuestionCard directly, so duplicate summary-inferred chat asks yield to them
@@ -689,9 +711,12 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const boardSources = brief.sources;
 
   const approvalsSettled = approvals.status.state !== 'loading' || !connected;
-  const [asksSettledIn, setAsksSettledIn] = useState<number | null>(null);
-  if (boardSources.asks?.state !== 'loading' && asksSettledIn !== currentEpoch) setAsksSettledIn(currentEpoch);
-  const asksSettled = asksSettledIn === currentEpoch || boardSources.asks?.state !== 'loading';
+  const [asksSettledCell] = useState(() => createCommittedCell<number | null>(null));
+  const nextAsksSettledIn = boardSources.asks?.state !== 'loading' ? currentEpoch : asksSettledCell.read();
+  useLayoutEffect(() => {
+    asksSettledCell.commit(nextAsksSettledIn);
+  });
+  const asksSettled = nextAsksSettledIn === currentEpoch || boardSources.asks?.state !== 'loading';
 
   const approvalItems = useMemo(() => brief.decide.filter((item) => item.kind === 'approval'), [brief]);
   const otherDecisions = useMemo(
@@ -735,7 +760,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     [rpc, putLater],
   );
   const deferred = useDeferredActions(sendAction);
-  const deferredVersion = useSyncExternalStore(deferred.subscribe, deferred.version);
+  useSyncExternalStore(deferred.subscribe, deferred.version);
+  const deferredSentVersion = useSyncExternalStore(deferred.subscribe, deferred.sentVersion);
   const pendingOf = (item: AttentionItem) => deferred.pendingOf(item.key);
 
   const statusFor = (source: AttentionSource): SourceStatus =>
@@ -752,10 +778,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       const sent = deferred.sentOf(item.key);
       return Boolean(sent) && sent!.action !== 'later' && !answeredSince(statusFor(item.source), sent!.at);
     },
-    // The deferred store keeps its identity; its version is what says an action went out, so the
-    // slots (which take this callback) drop a stopped run as soon as the Stop is sent.
+    // The deferred store keeps its identity; sentVersion changes only when a send lands, so
+    // pending Later/Dismiss clicks never invalidate slotsBoard or PhoneMotion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [deferred, deferredVersion, approvals.status, boardSources.asks, polled],
+    [deferred, deferredSentVersion, approvals.status, boardSources.asks, polled],
   );
 
   // Active structured `ask_user` prompts not currently parked in Later
@@ -948,28 +974,65 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     pinnedByDraft.current = false;
     setSelectedAskKey(sessionKey);
   }, []);
-  const setAskDraft = (text: string) => {
+  const askDraftStateRef = useRef({ selectedAskKey, askTarget });
+  askDraftStateRef.current = { selectedAskKey, askTarget };
+  const setAskDraft = useCallback((text: string) => {
     setAskDraftText(text);
-    if (text.trim() && !selectedAskKey && askTarget) {
+    const { selectedAskKey: curSelected, askTarget: curTarget } = askDraftStateRef.current;
+    if (text.trim() && !curSelected && curTarget) {
       pinnedByDraft.current = true;
-      setSelectedAskKey(askTarget.sessionKey);
+      setSelectedAskKey(curTarget.sessionKey);
     } else if (!text.trim() && pinnedByDraft.current) {
       pinnedByDraft.current = false;
       setSelectedAskKey('');
     }
-  };
+  }, []);
   // Typed text goes into a question only while it waits on the board: pending, not parked in Later
   // and not on its way out. The label says so on both layouts ("Reply to" rather than "Ask").
   // The first such question per session is the one the label speaks for, and the text goes to it,
   // even when an older one of that session sits parked.
   const replyTo = new Map<string, string>();
   for (const p of actionableQuestions) if (p.sessionKey && !replyTo.has(p.sessionKey)) replyTo.set(p.sessionKey, p.id);
-  const routeAsk = questions
-    ? (key: string, text: string) => replyTo.has(key) && questions.routeComposerMessage(key, text, replyTo.get(key))
-    : undefined;
+  const replyToRef = useRef(replyTo);
+  replyToRef.current = replyTo;
+  const hasQuestions = Boolean(questions);
+  const routeAsk = useMemo(
+    () =>
+      hasQuestions
+        ? (key: string, text: string) => {
+            const promptId = replyToRef.current.get(key);
+            return Boolean(promptId && questionsRef.current?.routeComposerMessage(key, text, promptId));
+          }
+        : undefined,
+    [hasQuestions],
+  );
   const askReplying = Boolean(askTarget && replyTo.has(askTarget.sessionKey));
 
+  const baseViewByKey = useMemo(() => {
+    const map = new Map<string, Omit<ItemView, 'isNew'>>();
+    for (const list of [brief.decide, brief.blocked, brief.finished, brief.seen.blocked, brief.seen.finished]) {
+      for (const item of list) {
+        if (map.has(item.key)) continue;
+        const knownName = item.ownerId ? agentNames.get(item.ownerId) : undefined;
+        const ownerName = item.ownerId
+          ? knownName && !isPlaceholderIdentityName(knownName)
+            ? knownName
+            : item.ownerId
+          : undefined;
+        map.set(item.key, {
+          reason: reasonFor(item, now),
+          ownerName,
+          hue: item.ownerId ? hueFor(item.ownerId) : undefined,
+        });
+      }
+    }
+    return map;
+  }, [brief, agentNames, hueFor, now]);
   const viewOf = (item: AttentionItem, newKeys?: ReadonlySet<string>): ItemView => {
+    const base = baseViewByKey.get(item.key);
+    if (base) {
+      return { ...base, isNew: !hideNew && Boolean(newKeys?.has(item.key)) };
+    }
     const knownName = item.ownerId ? agentNames.get(item.ownerId) : undefined;
     const ownerName = item.ownerId
       ? knownName && !isPlaceholderIdentityName(knownName)
@@ -995,8 +1058,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       if (registry.current.get(key) === handler) registry.current.delete(key);
     };
   }, []);
-  const focusRequest = useRef<{ key?: string; leaving?: string; fallback: string[] } | null>(null);
-  const renderedWork = useRef<string[]>([]);
+  const focusRequest = useRef<{ key?: string; leaving?: string; before?: string[]; fallback: string[] } | null>(null);
   // Where focus last was: its item, its place among the work items (-1 outside them) and among all items.
   const lastNav = useRef<{ key: string; index: number; at: number } | null>(null);
   const [plateCommitted, setPlateCommitted] = useState<ReadonlySet<string>>(() => new Set());
@@ -1036,7 +1098,10 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     ...actionable(decide),
   ];
 
-  const commitNow = (item: AttentionItem, action: ActionId, said?: string) => {
+  const commitStateRef = useRef({ plateKey, workItems, compact });
+  commitStateRef.current = { plateKey, workItems, compact };
+  const commitNow = useCallback((item: AttentionItem, action: ActionId, said?: string) => {
+    const { plateKey: currentPlateKey, workItems: currentWorkItems, compact: isCompact } = commitStateRef.current;
     const spoken = said ?? receiptText(action, item.title);
     const root = rootRef.current;
     const current =
@@ -1044,18 +1109,21 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         ? document.activeElement.closest<HTMLElement>('[data-nav-key]')
         : null;
     setSinceDone(true);
-    if (plateKey === item.key) setPlateCommitted((prev) => new Set([...prev, item.key]));
+    if (currentPlateKey === item.key) setPlateCommitted((prev) => new Set([...prev, item.key]));
     setPreferPlate(null);
     if (current && current.dataset.navKey !== item.key && current.dataset.navKey?.startsWith('slot:')) {
       focusRequest.current = { key: current.dataset.navKey, fallback: [] };
       announce(`${spoken}. Undo with u.`);
       return;
     }
-    const keys = navKeysIn(root, '[data-nav-group="work"]');
-    const index = keys.indexOf(item.key);
-    const nextKey = index >= 0 ? keys.slice(index + 1)[0] : undefined;
-    focusRequest.current = { key: nextKey, fallback: ['attention-needs-you', 'attention-headline'] };
-    const left = workItems.filter(
+    let nextKey: string | undefined;
+    if (!isCompact) {
+      const keys = navKeysIn(root, '[data-nav-group="work"]');
+      const index = keys.indexOf(item.key);
+      nextKey = index >= 0 ? keys.slice(index + 1)[0] : undefined;
+      focusRequest.current = { key: nextKey, fallback: ['attention-needs-you', 'attention-headline'] };
+    }
+    const left = currentWorkItems.filter(
       (other) => other.key !== item.key && deferred.pendingOf(other.key)?.key !== item.key,
     );
     const next = nextKey ? left.find((other) => other.key === nextKey) : left[0];
@@ -1063,52 +1131,68 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       ? `${left.length} left, next: ${kindWord(next)}, ${next.title}.`
       : 'Nothing else waiting.';
     announce(`${spoken}. ${rest}`);
-  };
+  }, [announce, deferred]);
 
   // Later snoozing
-  const [laterOpenKey, setLaterOpenKey] = useState<string | null>(null);
-  const parkLater = (item: AttentionItem, choice: LaterChoice, customStamp?: number) => {
-    const request = laterRequest(laterKeyOf(item), choice, now, customStamp ?? board.stampOf(item));
-    const receipt = laterReceipt(request, now);
+  const [laterMenu] = useState(() => createLaterMenuStore());
+  const laterOpsRef = useRef({ now, stampOf: board.stampOf });
+  laterOpsRef.current = { now, stampOf: board.stampOf };
+  const parkLater = useCallback((item: AttentionItem, choice: LaterChoice, customStamp?: number) => {
+    const { now: curNow, stampOf } = laterOpsRef.current;
+    const request = laterRequest(laterKeyOf(item), choice, curNow, customStamp ?? stampOf(item));
+    const receipt = laterReceipt(request, curNow);
     if (!deferred.commit(item, 'later', undefined, { later: request, receipt })) return;
     commitNow(item, 'later', `${receipt}: ‘${item.title}’`);
-  };
+  }, [deferred, commitNow]);
   // Dismiss: the item leaves Needs you for the Dismissed lines of the Later group, where Bring back
   // undoes it, and stays out until it is a new one (see dismissRequest). It goes out after the
   // Undo window like Later.
-  const dismissItem = (item: AttentionItem) => {
+  const dismissItem = useCallback((item: AttentionItem) => {
     const request = dismissRequest(item);
     const receipt = `Dismissed ‘${item.title}’`;
     if (!deferred.commit(item, 'later', undefined, { later: request, receipt })) return;
     commitNow(item, 'later', receipt);
-  };
+  }, [deferred, commitNow]);
   const laterFor = (item: AttentionItem): LaterControl => ({
-    open: laterOpenKey === item.key,
-    setOpen: (open) => setLaterOpenKey(open ? item.key : null),
+    itemKey: item.key,
+    open: false,
+    setOpen: (open) => laterMenu.setOpen(item.key, open),
     choose: (choice) => parkLater(item, choice),
     now,
     dismiss: canDismiss(item) ? () => dismissItem(item) : undefined,
   });
   // Skip goes out after the Undo window, like every other action on the board.
-  const skipQuestion = (prompt: QuestionPrompt, ownerId: string | undefined) => {
+  const skipQuestion = useCallback((prompt: QuestionPrompt, ownerId: string | undefined) => {
     const item = questionAttentionItem(prompt, ownerId);
     const receipt = receiptText('skip-question', item.title);
     if (!deferred.commit(item, 'skip-question', undefined, { receipt })) return;
     commitNow(item, 'skip-question', receipt);
-  };
+  }, [deferred, commitNow]);
+  const skipHandlers = useMemo(() => {
+    const map = new Map<string, () => void>();
+    for (const prompt of activeQuestions) {
+      const ownerId =
+        prompt.agentId ?? (prompt.sessionKey ? getSessionAgentId(prompt.sessionKey) ?? undefined : undefined);
+      map.set(prompt.id, () => skipQuestion(prompt, ownerId));
+    }
+    return map;
+  }, [activeQuestions, skipQuestion]);
 
   const allParkedItems = useMemo(
     () => [...parkedQuestionItems, ...board.later],
     [parkedQuestionItems, board.later],
   );
 
-  const bringBack = (key: string) => {
-    const parked = allParkedItems.find((entry) => entry.item.key === key);
-    setTick(laterList.bringBack(parked?.entry.key ?? key));
+  const allParkedRef = useRef(allParkedItems);
+  allParkedRef.current = allParkedItems;
+  const bringBackLater = laterList.bringBack;
+  const bringBack = useCallback((key: string) => {
+    const parked = allParkedRef.current.find((entry) => entry.item.key === key);
+    setTick(bringBackLater(parked?.entry.key ?? key));
     setRevealed((prev) => new Set([...prev, key]));
     focusRequest.current = { key, fallback: ['attention-needs-you', 'attention-headline'] };
     if (parked) announce(`‘${parked.item.title}’ is back.`);
-  };
+  }, [bringBackLater, announce]);
 
   const approveAll = (fold: Fold, who: string) => {
     const action = foldAction(fold);
@@ -1132,29 +1216,40 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         ? { label: 'Reply', run: runPrimary }
         : primary && SWIPE_ACTIONS.has(primary)
           ? {
-              label: commandHidden && !expanded.has(item.key) ? 'Show command' : ACTION_COPY[primary].label,
+              label: commandHidden && !expandedStore.has(item.key) ? 'Show command' : ACTION_COPY[primary].label,
               run: runPrimary,
             }
           : null;
     return { right, left: { label: 'Later in 1 hour', run: () => parkLater(item, 'hour') } };
   };
 
-  const actions: AttentionActionsConfig = {
-    kanbanEnabled,
-    rpc: gateway.rpc,
-    connected,
-    deferred,
-    onCommit: commitNow,
-    onDone: (item) => {
-      if (item.kind === 'approval') reloadApprovals();
-      else refresh();
-    },
-  };
+  const onActionDone = useCallback((item: AttentionItem) => {
+    if (item.kind === 'approval') reloadApprovals();
+    else refresh();
+  }, [reloadApprovals, refresh]);
+  const actions = useMemo<AttentionActionsConfig>(
+    () => ({
+      kanbanEnabled,
+      rpc: gateway.rpc,
+      connected,
+      deferred,
+      onCommit: commitNow,
+      onDone: onActionDone,
+    }),
+    [kanbanEnabled, gateway.rpc, connected, deferred, commitNow, onActionDone],
+  );
 
-  const todayActions: AttentionActionsConfig = {
-    ...actions,
-    onCommit: (item, action) => announce(`${receiptText(action, item.title)}. Undo with u.`),
-  };
+  const onTodayCommit = useCallback(
+    (item: AttentionItem, action: ActionId) => announce(`${receiptText(action, item.title)}. Undo with u.`),
+    [announce],
+  );
+  const todayActions = useMemo<AttentionActionsConfig>(
+    () => ({
+      ...actions,
+      onCommit: onTodayCommit,
+    }),
+    [actions, onTodayCommit],
+  );
 
   const connecting = connectionState === 'connecting' || connectionState === 'reconnecting';
   const nameOfSession = useCallback(
@@ -1207,26 +1302,44 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     [markSeenKeys],
   );
 
-  const toggleKey = useCallback((key: string) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const toggleFoldKey = useCallback((key: string) => {
+    expandedStore.toggle(key);
+    setExpandedSync((v) => v + 1);
+  }, [expandedStore]);
+  const summaryLookupRef = useRef({
+    baseSummaryKeySet: new Set<string>(),
+    summaries: {} as Record<string, ThreadSummary>,
+    askedSummaries: new Set<string>() as ReadonlySet<string>,
+  });
+  const readSummary = useCallback((sessionKey: string) => {
+    const cur = summaryLookupRef.current;
+    const summary = cur.summaries[sessionKey];
+    return { summary, awaited: summaryAwaited(summary, cur.askedSummaries.has(sessionKey)) };
   }, []);
-  const toggle = useCallback((item: AttentionItem) => toggleKey(item.key), [toggleKey]);
+  const toggle = useCallback((item: AttentionItem) => {
+    const opened = expandedStore.toggle(item.key);
+    const needsSync = !commandInSight(item);
+    const needsSummary =
+      opened && Boolean(item.detail.sessionKey && !summaryLookupRef.current.baseSummaryKeySet.has(item.detail.sessionKey));
+    if (needsSync) {
+      setExpandedSync((v) => v + 1);
+    } else if (needsSummary) {
+      startTransition(() => setExpandedSync((v) => v + 1));
+    }
+  }, [expandedStore]);
   const revealKeys = useCallback((keys: readonly string[]) => {
-    setExpanded((prev) => (keys.every((key) => prev.has(key)) ? prev : new Set([...prev, ...keys])));
-  }, []);
+    if (expandedStore.addAll(keys)) setExpandedSync((v) => v + 1);
+  }, [expandedStore]);
 
-  const onRefresh = () => {
-    setGate({ armed: true, baseline: polled, awaitSessions: false });
-    setStaleSummaries(summaries);
+  const refreshStateRef = useRef({ polled, summaries });
+  refreshStateRef.current = { polled, summaries };
+  const onRefresh = useCallback(() => {
+    setGate({ armed: true, baseline: refreshStateRef.current.polled, awaitSessions: false });
+    setStaleSummaries(refreshStateRef.current.summaries);
     setRefreshSignal((n) => n + 1);
     refresh();
-    void questions?.refresh();
-  };
+    void questionsRef.current?.refresh();
+  }, [refresh]);
 
   useEffect(() => {
     newLook.current = () => {
@@ -1263,10 +1376,11 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const seenFailing = failingItems(brief.seen.blocked);
 
   const markSeenItem = useCallback((item: AttentionItem) => markSeen([item]), [markSeen]);
-  const markOneSeen = (item: AttentionItem) => {
-    focusRequest.current = { leaving: item.key, fallback: ['attention-needs-you', 'attention-headline'] };
+  const markOneSeen = useCallback((item: AttentionItem) => {
+    const before = compact ? undefined : navKeysIn(rootRef.current, '[data-nav-group="work"]');
+    focusRequest.current = { leaving: item.key, before, fallback: ['attention-needs-you', 'attention-headline'] };
     markSeen([item]);
-  };
+  }, [compact, markSeen]);
   const plateLater = plate
     ? isFailurePlate
       ? {
@@ -1280,18 +1394,23 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
 
   // Summary requests for the plate and open rows. A question card shows none: `ask_user` is a tool
   // call, so its chat's summary still tells the turn before the question, not what it is about.
+  summaryLookupRef.current = { baseSummaryKeySet, summaries, askedSummaries };
   const summaryEntries: string[] = [];
   for (const item of [
     plate,
     ...[...failing, ...rows, ...finishedItems, ...brief.seen.finished, ...seenFailing].filter((entry) =>
-      expanded.has(entry.key),
+      expandedStore.has(entry.key),
     ),
   ]) {
     const key = item?.detail.sessionKey;
     if (key && !baseSummaryKeySet.has(key)) summaryEntries.push(`${key}@${item.updatedAt}`);
   }
   const nextItemSummaryId = [...new Set(summaryEntries)].slice(0, MAX_SUMMARY_KEYS).join('\n');
-  if (nextItemSummaryId !== itemSummaryId) setItemSummaryId(nextItemSummaryId);
+  useEffect(() => {
+    startTransition(() => {
+      setItemSummaryId((prev) => (prev === nextItemSummaryId ? prev : nextItemSummaryId));
+    });
+  }, [nextItemSummaryId]);
   const summaryOf = (item: AttentionItem) => (item.detail.sessionKey ? summaries[item.detail.sessionKey] : undefined);
   const summaryAwaitedOf = (item: AttentionItem) =>
     item.detail.sessionKey
@@ -1301,6 +1420,8 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   // Keyboard triage
   const [navKey, setNavKey] = useState<string | null>(null);
   const [keyboardMode, setKeyboardMode] = useState(false);
+  const keyboardModeRef = useRef(keyboardMode);
+  keyboardModeRef.current = keyboardMode;
   const [helpOpen, setHelpOpen] = useState(false);
   const hintKey = keyboardMode && !compact ? navKey : null;
   const [composer] = useState(() =>
@@ -1309,25 +1430,28 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     }),
   );
 
-  const undo = (key?: string) => {
+  const undoStateRef = useRef({ plateCommitted, slotsBoard });
+  undoStateRef.current = { plateCommitted, slotsBoard };
+  const undo = useCallback((key?: string) => {
     const entry: PendingAction | null = deferred.undo(key);
     if (!entry) {
       if (key === undefined) announce('Nothing to undo.');
       return;
     }
-    if (plateCommitted.has(entry.key)) {
+    const { plateCommitted: committed, slotsBoard: slots } = undoStateRef.current;
+    if (committed.has(entry.key)) {
       dropPlateCommit(entry.key);
       setPreferPlate(entry.key);
     }
     if (entry.action === 'request-changes' && entry.note) composer.setDraft(entry.key, 'note', entry.note);
-    const matchingSlot = slotsBoard.groups
+    const matchingSlot = slots.groups
       .flatMap((g) => g.slots)
       .find((candidate) => candidate.stopItem?.key === entry.key);
     focusRequest.current = { key: matchingSlot ? slotNavKey(matchingSlot) : entry.key, fallback: [] };
     announce(`Undone. ‘${entry.item.title}’ is back.`);
-  };
+  }, [deferred, announce, dropPlateCommit, composer]);
 
-  const triage: Triage = { composer, register, hintKey, undo };
+  const triage = useMemo<Triage>(() => ({ composer, laterMenu, expanded: expandedStore, readSummary, register, hintKey, undo }), [composer, laterMenu, expandedStore, readSummary, register, hintKey, undo]);
 
   const showNew = () => {
     if (heldCount === 0) return;
@@ -1480,22 +1604,26 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         return true;
       },
       switchTo: (next) => jumpTo(next),
-      usedKeyboard: () => setKeyboardMode(true),
+      usedKeyboard: () => {
+        setKeyboardMode(true);
+        if (lastNav.current?.key) setNavKey(lastNav.current.key);
+      },
     },
   });
 
   useLayoutEffect(() => {
+    const request = focusRequest.current;
+    const last = compact ? null : lastNav.current;
+    if (!request && !last) return;
     const root = rootRef.current;
     if (!root) return;
-    const before = renderedWork.current;
-    renderedWork.current = navKeysIn(root, '[data-nav-group="work"]');
-    const request = focusRequest.current;
     if (request) {
       focusRequest.current = null;
       if (request.key && focusNavItem(root, request.key)) return;
-      if (request.leaving) {
-        const after = before.slice(before.indexOf(request.leaving) + 1);
-        const next = after.find((key) => renderedWork.current.includes(key));
+      if (request.leaving && request.before) {
+        const currentWork = navKeysIn(root, '[data-nav-group="work"]');
+        const after = request.before.slice(request.before.indexOf(request.leaving) + 1);
+        const next = after.find((key) => currentWork.includes(key));
         if (next && focusNavItem(root, next)) return;
       }
       for (const id of request.fallback) {
@@ -1507,7 +1635,6 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       }
       return;
     }
-    const last = lastNav.current;
     const lost = !document.activeElement || document.activeElement === document.body;
     const kept = last && lost ? findNavItem(root, last.key) : null;
     const headless = kept && !kept.hasAttribute('data-nav-head') && !kept.querySelector('[data-nav-head]');
@@ -1533,17 +1660,22 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   });
 
   useEffect(() => {
+    if (compact) {
+      lastNav.current = null;
+      setNavKey(null);
+      return;
+    }
     const onFocusIn = (event: FocusEvent) => {
       const root = rootRef.current;
       const target = event.target instanceof Element ? event.target : null;
       if (!root || !target || !root.contains(target)) {
         lastNav.current = null;
-        setNavKey(null);
+        if (keyboardModeRef.current) setNavKey(null);
         return;
       }
       const item = target.closest<HTMLElement>('[data-nav-key]');
       const key = item?.dataset.navKey ?? null;
-      setNavKey(key);
+      if (keyboardModeRef.current) setNavKey(key);
       if (item && key) {
         const work = [...root.querySelectorAll<HTMLElement>('[data-nav-group="work"] [data-nav-key]')];
         const all = [...root.querySelectorAll<HTMLElement>('[data-nav-key]')].filter((el) => !el.closest('.hidden'));
@@ -1554,7 +1686,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     };
     document.addEventListener('focusin', onFocusIn);
     return () => document.removeEventListener('focusin', onFocusIn);
-  }, []);
+  }, [compact]);
 
   const receiptFor = (entry: PendingAction, className?: string) => (
     <ReceiptLine
@@ -1581,15 +1713,15 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
         view={viewOf(item, order?.newKeys)}
         now={now}
         compact={compact}
-        open={expanded.has(item.key)}
+        open={false}
         onToggle={toggle}
         onOpen={onOpen}
         onMarkSeen={options.seen ? (options.nav ? markOneSeen : markSeenItem) : undefined}
         markSeenPlacement={options.placement}
         actions={actions}
         replies={replies}
-        summary={expanded.has(item.key) ? summaryOf(item) : undefined}
-        summaryAwaited={expanded.has(item.key) && summaryAwaitedOf(item)}
+        summary={expandedStore.has(item.key) ? summaryOf(item) : undefined}
+        summaryAwaited={expandedStore.has(item.key) && summaryAwaitedOf(item)}
         history={options.history}
         answered={board.answered.has(item.key)}
         nav={options.nav}
@@ -1643,9 +1775,9 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
               hue={hueFor(fold.agentId)}
               compact={compact}
               card={compact}
-              open={expanded.has(fold.key)}
-              inSight={fold.items.every((item) => commandInSight(item) || expanded.has(item.key))}
-              onToggle={() => toggleKey(fold.key)}
+              open={expandedStore.has(fold.key)}
+              inSight={fold.items.every((item) => commandInSight(item) || expandedStore.has(item.key))}
+              onToggle={() => toggleFoldKey(fold.key)}
               onReveal={() =>
                 revealKeys(fold.items.filter((item) => !commandInSight(item)).map((item) => item.key))
               }
@@ -1670,6 +1802,13 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
   const failingLive = actionable(failing);
   const decideLive = actionable(decide).filter((item) => !board.answered.has(item.key));
   const needsYouCount = actionableQuestions.length + failingLive.length + decideLive.length;
+  useEffect(() => {
+    if (belowFoldReady || !compact || needsYouCount < 10) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.visibilityState !== 'hidden') setBelowFoldReady(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [belowFoldReady, compact, needsYouCount]);
   // Phones: with more than one thing waiting, the lead folds what it rests on behind Details.
   const crowded = needsYouCount > 1;
 
@@ -1716,7 +1855,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
           now={now}
           compact={compact}
           warmPrimary={isFirstQuestion}
-          onSkip={() => skipQuestion(prompt, ownerId)}
+          onSkip={skipHandlers.get(prompt.id)}
           onOpen={onOpen}
           folded={compact && crowded}
           jumpId={[`asks:${prompt.id}`, ...(chatAsk ? [`${chatAsk.source}:${chatAsk.sourceId}`] : [])].join(' ')}
@@ -1945,7 +2084,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
     [agentStatus, sessionTokens],
   );
 
-  const slotsRackEl = (
+  const slotsRackEl = desk ? (
     <SlotRack
       slotsBoard={slotsBoard}
       now={now}
@@ -1959,50 +2098,50 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       onSelectAskAgent={steerAgent}
       canSteer={canSteer}
     />
-  );
+  ) : null;
 
   // Composed Since-you-looked line when returning from >= 30m away. Excludes arrivals still held
   // behind the "N new · Show" pill so every clause jumps to a visible row, and includes active
   // ask_user prompts that arrived while away (without duplicating sessions already covered by a
   // newly yielded chat ask).
-  const visibleSinceWaiting = board.lanes.waiting.filter(
-    (item) =>
-      !held.has(item.key) &&
-      !isHidden(item) &&
-      (!yieldsToPrompt(item, promptSessionKeys) || replyTo.has(item.detail.sessionKey ?? '')),
-  );
-  const coveredPromptSessions = new Set(
-    visibleSinceWaiting
-      .filter(
-        (item) =>
-          yieldsToPrompt(item, promptSessionKeys) &&
-          currentLastLook !== null &&
-          item.updatedAt > currentLastLook &&
-          item.updatedAt <= now + 60_000,
-      )
-      .map((item) => item.detail.sessionKey)
-      .filter((key): key is string => Boolean(key)),
-  );
-  const sinceQuestions = actionableQuestions
-    .filter((prompt) => !prompt.sessionKey || !coveredPromptSessions.has(prompt.sessionKey))
-    .map((prompt) => {
-      const ownerId =
-        prompt.agentId ?? (prompt.sessionKey ? getSessionAgentId(prompt.sessionKey) ?? undefined : undefined);
-      return questionAttentionItem(prompt, ownerId);
+  const sinceLine = (() => {
+    if (compact || (!(!hideNew || sourcesReady)) || currentSinceDone) return null;
+    const visibleSinceWaiting = board.lanes.waiting.filter(
+      (item) =>
+        !held.has(item.key) &&
+        !isHidden(item) &&
+        (!yieldsToPrompt(item, promptSessionKeys) || replyTo.has(item.detail.sessionKey ?? '')),
+    );
+    const coveredPromptSessions = new Set(
+      visibleSinceWaiting
+        .filter(
+          (item) =>
+            yieldsToPrompt(item, promptSessionKeys) &&
+            currentLastLook !== null &&
+            item.updatedAt > currentLastLook &&
+            item.updatedAt <= now + 60_000,
+        )
+        .map((item) => item.detail.sessionKey)
+        .filter((key): key is string => Boolean(key)),
+    );
+    const sinceQuestions = actionableQuestions
+      .filter((prompt) => !prompt.sessionKey || !coveredPromptSessions.has(prompt.sessionKey))
+      .map((prompt) => {
+        const ownerId =
+          prompt.agentId ?? (prompt.sessionKey ? getSessionAgentId(prompt.sessionKey) ?? undefined : undefined);
+        return questionAttentionItem(prompt, ownerId);
+      });
+    return composeSinceLine({
+      lastLook: currentLastLook,
+      now,
+      lookStart: currentLookStart,
+      waiting: [...sinceQuestions, ...visibleSinceWaiting],
+      failing: board.lanes.failing.filter((item) => !held.has(item.key) && !isHidden(item)),
+      done: brief.finished,
+      tasks,
+      nameOf: agentName,
     });
-  const sinceLine =
-    (!hideNew || sourcesReady) && !currentSinceDone
-      ? composeSinceLine({
-          lastLook: currentLastLook,
-          now,
-          lookStart: currentLookStart,
-          waiting: [...sinceQuestions, ...visibleSinceWaiting],
-          failing: board.lanes.failing.filter((item) => !held.has(item.key) && !isHidden(item)),
-          done: brief.finished,
-          tasks,
-          nameOf: agentName,
-        })
-      : null;
+  })();
 
   const jumpToClause = (clause: SinceClause) => {
     const find = () => {
@@ -2585,23 +2724,27 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
             <SeenLine items={seenFailing} compact={compact} render={(items) => renderRows(items, undefined)} />
           </Section>
 
-          <PhoneMotion
-            slotsBoard={slotsBoard}
-            now={now}
-            sessionsLoading={sessionsLoading && !outage}
-            hasAgentError={hasNotes(boardSources, 'agents')}
-            hueFor={hueFor}
-            liveOf={liveOf}
-            actions={actions}
-            onOpen={onOpen}
-            showFree={!clear}
-            lastActiveOf={lastActiveOf}
-            onGiveWork={steerAgent}
-          />
+          {(belowFoldReady || needsYouCount < 10) && (
+            <div className={cn('flex flex-col gap-6', needsYouCount >= 4 && '[content-visibility:auto] [contain-intrinsic-size:auto_420px]')}>
+              <PhoneMotion
+                slotsBoard={slotsBoard}
+                now={now}
+                sessionsLoading={sessionsLoading && !outage}
+                hasAgentError={hasNotes(boardSources, 'agents')}
+                hueFor={hueFor}
+                liveOf={liveOf}
+                actions={actions}
+                onOpen={onOpen}
+                showFree={!clear}
+                lastActiveOf={lastActiveOf}
+                onGiveWork={steerAgent}
+              />
 
-          {handledList}
-          {renderCompletedTrail(today)}
-          {laterGroup}
+              {handledList}
+              {renderCompletedTrail(today)}
+              {laterGroup}
+            </div>
+          )}
         </div>
         {!clear && askDock(false)}
       </div>
@@ -2634,7 +2777,7 @@ export function AttentionView({ active, compact, kanbanEnabled, onOpen }: Attent
       </div>
     </div>
   );
-}
+});
 
 function SourceLine({
   sources,

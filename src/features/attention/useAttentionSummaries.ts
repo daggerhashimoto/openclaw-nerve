@@ -20,7 +20,7 @@
  * falls due meanwhile waits, and runs as soon as the page is shown again.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 
 export interface ThreadSummary {
   status: 'ready' | 'pending' | 'error' | 'empty';
@@ -255,6 +255,7 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
     ) => {
       const shouldForceRef = firstAnswer && forceNewRefOnFirst;
       firstAnswer = false;
+      startTransition(() => {
       setSummaries((prev) => {
         let changed = false;
         const next: Record<string, ThreadSummary> = { ...prev };
@@ -278,6 +279,7 @@ export function useAttentionSummaries({ active, sessionKeys, signal, forceSignal
           }
         }
         return changed || shouldForceRef ? next : prev;
+      });
       });
     };
 

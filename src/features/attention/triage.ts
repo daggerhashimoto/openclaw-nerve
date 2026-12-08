@@ -5,7 +5,8 @@
  * keeps its own field state, as before.
  */
 
-import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore } from 'react';
+import type { ThreadSummary } from './useAttentionSummaries';
 
 export type ComposerKind = 'note' | 'reply';
 
@@ -23,6 +24,8 @@ export interface Composer {
   draft: (itemKey: string, kind: ComposerKind) => string;
   setDraft: (itemKey: string, kind: ComposerKind, text: string) => void;
   subscribe: (listener: () => void) => () => void;
+  /** Subscribe only to changes affecting one (itemKey, kind) field. */
+  subscribeField: (itemKey: string, kind: ComposerKind, listener: () => void) => () => void;
   version: () => number;
 }
 
@@ -52,9 +55,24 @@ export function createComposer(fallbackFocus: (itemKey: string) => void = () => 
   const drafts = new Map<string, string>();
   const openers = new Map<string, Element>();
   const listeners = new Set<() => void>();
-  const notify = () => {
+  const fieldListeners = new Map<string, Set<() => void>>();
+  const notifyIds = (ids: Array<string | null>) => {
     version += 1;
-    for (const listener of listeners) listener();
+    const called = new Set<() => void>();
+    for (const id of ids) {
+      if (!id) continue;
+      const set = fieldListeners.get(id);
+      if (!set) continue;
+      for (const listener of set) {
+        if (!called.has(listener)) {
+          called.add(listener);
+          listener();
+        }
+      }
+    }
+    for (const listener of listeners) {
+      if (!called.has(listener)) listener();
+    }
   };
   return {
     isOpen: (itemKey, kind) => openId === idOf(itemKey, kind),
@@ -62,8 +80,9 @@ export function createComposer(fallbackFocus: (itemKey: string) => void = () => 
       const id = idOf(itemKey, kind);
       if (opener) openers.set(id, opener);
       if (openId === id) return;
+      const prev = openId;
       openId = id;
-      notify();
+      notifyIds([prev, id]);
     },
     close: (itemKey, kind, { restoreFocus = true } = {}) => {
       const id = idOf(itemKey, kind);
@@ -76,7 +95,7 @@ export function createComposer(fallbackFocus: (itemKey: string) => void = () => 
         if (opener instanceof HTMLElement && opener.isConnected && !opener.hasAttribute('disabled')) opener.focus();
         else fallbackFocus(itemKey);
       }
-      notify();
+      notifyIds([id]);
     },
     draft: (itemKey, kind) => drafts.get(idOf(itemKey, kind)) ?? '',
     setDraft: (itemKey, kind, text) => {
@@ -84,18 +103,126 @@ export function createComposer(fallbackFocus: (itemKey: string) => void = () => 
       if ((drafts.get(id) ?? '') === text) return;
       if (text) drafts.set(id, text);
       else drafts.delete(id);
-      notify();
+      notifyIds([id]);
     },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    subscribeField: (itemKey, kind, listener) => {
+      const id = idOf(itemKey, kind);
+      let set = fieldListeners.get(id);
+      if (!set) {
+        set = new Set();
+        fieldListeners.set(id, set);
+      }
+      set.add(listener);
+      return () => {
+        set?.delete(listener);
+        if (set && set.size === 0) fieldListeners.delete(id);
+      };
+    },
     version: () => version,
+  };
+}
+
+export interface LaterMenuStore {
+  isOpen: (itemKey: string) => boolean;
+  setOpen: (itemKey: string, open: boolean) => void;
+  subscribeKey: (itemKey: string, listener: () => void) => () => void;
+}
+
+export function createLaterMenuStore(): LaterMenuStore {
+  let openKey: string | null = null;
+  const keyListeners = new Map<string, Set<() => void>>();
+  const notify = (keys: Array<string | null>) => {
+    for (const k of keys) {
+      if (!k) continue;
+      const set = keyListeners.get(k);
+      if (!set) continue;
+      for (const listener of set) listener();
+    }
+  };
+  return {
+    isOpen: (itemKey) => openKey === itemKey,
+    setOpen: (itemKey, open) => {
+      const next = open ? itemKey : openKey === itemKey ? null : openKey;
+      if (next === openKey) return;
+      const prev = openKey;
+      openKey = next;
+      notify([prev, next]);
+    },
+    subscribeKey: (itemKey, listener) => {
+      let set = keyListeners.get(itemKey);
+      if (!set) {
+        set = new Set();
+        keyListeners.set(itemKey, set);
+      }
+      set.add(listener);
+      return () => {
+        set?.delete(listener);
+        if (set && set.size === 0) keyListeners.delete(itemKey);
+      };
+    },
+  };
+}
+
+export interface ExpandedStore {
+  has: (key: string) => boolean;
+  toggle: (key: string) => boolean;
+  addAll: (keys: readonly string[]) => boolean;
+  subscribeKey: (key: string, listener: () => void) => () => void;
+}
+
+export function createExpandedStore(): ExpandedStore {
+  const openKeys = new Set<string>();
+  const keyListeners = new Map<string, Set<() => void>>();
+  const notifyKey = (key: string) => {
+    const set = keyListeners.get(key);
+    if (!set) return;
+    for (const listener of set) listener();
+  };
+  return {
+    has: (key) => openKeys.has(key),
+    toggle: (key) => {
+      const next = !openKeys.has(key);
+      if (next) openKeys.add(key);
+      else openKeys.delete(key);
+      notifyKey(key);
+      return next;
+    },
+    addAll: (keys) => {
+      const added: string[] = [];
+      for (const key of keys) {
+        if (!openKeys.has(key)) {
+          openKeys.add(key);
+          added.push(key);
+        }
+      }
+      for (const key of added) notifyKey(key);
+      return added.length > 0;
+    },
+    subscribeKey: (key, listener) => {
+      let set = keyListeners.get(key);
+      if (!set) {
+        set = new Set();
+        keyListeners.set(key, set);
+      }
+      set.add(listener);
+      return () => {
+        set?.delete(listener);
+        if (set && set.size === 0) keyListeners.delete(key);
+      };
+    },
   };
 }
 
 export interface Triage {
   composer: Composer;
+  laterMenu?: LaterMenuStore;
+  expanded?: ExpandedStore;
+  /** Reads the latest thread summary for an expanded row without forcing a parent re-render. */
+  readSummary?: (sessionKey: string) => { summary?: ThreadSummary; awaited: boolean };
   /** Registers the commands an item answers while it is on the board. */
   register: (key: string, handler: CommandHandler) => () => void;
   /** The item whose keycap hints show (the keyboard-focused one, on desktop), or null. */
@@ -112,7 +239,6 @@ export function useTriage(): Triage | null {
 }
 
 const noSubscribe = () => () => {};
-const zero = () => 0;
 
 /**
  * One field's open state and draft. With the board's composer, opening it closes any other
@@ -120,7 +246,14 @@ const zero = () => 0;
  */
 export function useComposerField(itemKey: string, kind: ComposerKind) {
   const composer = useTriage()?.composer ?? null;
-  useSyncExternalStore(composer?.subscribe ?? noSubscribe, composer?.version ?? zero);
+  const subscribe = useCallback(
+    (listener: () => void) => (composer ? composer.subscribeField(itemKey, kind, listener) : () => {}),
+    [composer, itemKey, kind],
+  );
+  useSyncExternalStore(
+    composer ? subscribe : noSubscribe,
+    () => (composer ? `${composer.isOpen(itemKey, kind) ? '1' : '0'}:${composer.draft(itemKey, kind)}` : ''),
+  );
   return composer
     ? {
       managed: true as const,
@@ -150,6 +283,30 @@ export function useItemCommands(key: string, handler: CommandHandler) {
 }
 
 /** The item shows its keycap hints. */
+export function useLaterMenuOpen(itemKey: string | undefined, fallbackOpen: boolean): boolean {
+  const store = useTriage()?.laterMenu ?? null;
+  const subscribe = useCallback(
+    (listener: () => void) => (store && itemKey ? store.subscribeKey(itemKey, listener) : () => {}),
+    [store, itemKey],
+  );
+  return useSyncExternalStore(
+    store && itemKey ? subscribe : noSubscribe,
+    () => (store && itemKey ? store.isOpen(itemKey) : fallbackOpen),
+  );
+}
+
+export function useExpandedKey(key: string | undefined, fallbackOpen: boolean): boolean {
+  const store = useTriage()?.expanded ?? null;
+  const subscribe = useCallback(
+    (listener: () => void) => (store && key ? store.subscribeKey(key, listener) : () => {}),
+    [store, key],
+  );
+  return useSyncExternalStore(
+    store && key ? subscribe : noSubscribe,
+    () => (store && key ? store.has(key) : fallbackOpen),
+  );
+}
+
 export function useHints(key: string | undefined): boolean {
   const triage = useTriage();
   return Boolean(key && triage?.hintKey === key);

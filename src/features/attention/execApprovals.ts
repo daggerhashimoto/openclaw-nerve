@@ -10,7 +10,7 @@
  * methods answers "unknown method"; then the source is off and the board works without it.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { useGateway } from '@/contexts/GatewayContext';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { GatewayEvent } from '@/types';
@@ -38,6 +38,32 @@ const DECISIONS: ApprovalDecision[] = ['allow-once', 'allow-always', 'deny'];
 /** Re-read this often while the board is open, visible and online, in case an event was missed. */
 export const APPROVALS_POLL_MS = 30_000;
 const UNSUPPORTED = /unknown method|method not found|does not support|missing scope|not authorized|unauthorized|forbidden/i;
+const OFF_STATUS: SourceStatus = { state: 'off' };
+
+function sameApprovals(a: ExecApproval[], b: ExecApproval[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.command !== y.command ||
+      x.preview !== y.preview ||
+      x.cwd !== y.cwd ||
+      x.host !== y.host ||
+      x.agentId !== y.agentId ||
+      x.sessionKey !== y.sessionKey ||
+      x.warning !== y.warning ||
+      x.createdAt !== y.createdAt ||
+      x.expiresAt !== y.expiresAt ||
+      x.decisions.length !== y.decisions.length ||
+      x.decisions.some((d, j) => d !== y.decisions[j])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function isPageVisible(): boolean {
   return typeof document === 'undefined' || document.visibilityState !== 'hidden';
@@ -129,7 +155,11 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
   const rpc = typeof gateway.rpc === 'function' ? gateway.rpc : undefined;
   const subscribe = typeof gateway.subscribe === 'function' ? gateway.subscribe : undefined;
   const [approvals, setApprovals] = useState<ExecApproval[]>([]);
-  const [status, setStatus] = useState<SourceStatus>(() => (rpc ? { state: 'loading' } : { state: 'off' }));
+  const approvalsRef = useRef<ExecApproval[]>(approvals);
+  approvalsRef.current = approvals;
+  const [status, setStatus] = useState<SourceStatus>(() => (rpc ? { state: 'loading' } : OFF_STATUS));
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const [reloads, setReloads] = useState(0);
   const rpcRef = useRef(rpc);
   useEffect(() => { rpcRef.current = rpc; }, [rpc]);
@@ -139,7 +169,12 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
 
   const reload = useCallback(() => setReloads((n) => n + 1), []);
   const forget = useCallback((id: string) => {
-    setApprovals((prev) => prev.filter((approval) => approval.id !== id));
+    setApprovals((prev) => {
+      const next = prev.filter((approval) => approval.id !== id);
+      if (next.length === prev.length) return prev;
+      approvalsRef.current = next;
+      return next;
+    });
   }, []);
 
   const hasRpc = Boolean(rpc);
@@ -164,15 +199,42 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
         const answer = await call('exec.approval.list', {});
         if (cancelled || gen !== requestGen) return;
         const now = Date.now();
-        setApprovals(normalizeApprovalList(answer, now).filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now));
-        setStatus({ state: 'live', checkedAt: now });
+        const next = normalizeApprovalList(answer, now).filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now);
+        const isInitial = statusRef.current.state === 'loading';
+        const dataChanged = !sameApprovals(approvalsRef.current, next);
+        const stamp = statusRef.current.state !== 'live' || dataChanged || force;
+        if (dataChanged || stamp) {
+          if (dataChanged) approvalsRef.current = next;
+          const nextStatus: SourceStatus | null = stamp ? { state: 'live', checkedAt: now } : null;
+          if (nextStatus) statusRef.current = nextStatus;
+          const commit = () => {
+            if (dataChanged) setApprovals(next);
+            if (nextStatus) setStatus(nextStatus);
+          };
+          if (isInitial) {
+            startTransition(commit);
+          } else {
+            commit();
+          }
+        }
       } catch (error) {
         if (cancelled || gen !== requestGen) return;
         if (isUnsupportedError(error)) {
-          setApprovals([]);
-          setStatus({ state: 'off' });
+          if (approvalsRef.current.length > 0) {
+            approvalsRef.current = [];
+            setApprovals([]);
+          }
+          if (statusRef.current.state !== 'off') {
+            statusRef.current = OFF_STATUS;
+            setStatus(OFF_STATUS);
+          }
         } else {
-          setStatus({ state: 'error', error: error instanceof Error ? error.message : String(error) });
+          const message = error instanceof Error ? error.message : String(error);
+          if (statusRef.current.state !== 'error' || statusRef.current.error !== message) {
+            const nextStatus: SourceStatus = { state: 'error', error: message };
+            statusRef.current = nextStatus;
+            setStatus(nextStatus);
+          }
         }
       } finally {
         if (gen === requestGen) {
@@ -241,14 +303,25 @@ export function useExecApprovals({ active, connected, signal }: { active: boolea
       if (event.event === 'exec.approval.requested') {
         const entry = normalizeApproval(event.payload);
         if (!entry) return;
-        setApprovals((prev) => [...prev.filter((approval) => approval.id !== entry.id), entry]);
+        setApprovals((prev) => {
+          const next = [...prev.filter((approval) => approval.id !== entry.id), entry];
+          approvalsRef.current = next;
+          return next;
+        });
       } else if (event.event === 'exec.approval.resolved') {
         const id = text((event.payload as { id?: unknown } | undefined)?.id);
-        if (id) setApprovals((prev) => prev.filter((approval) => approval.id !== id));
+        if (id) {
+          setApprovals((prev) => {
+            const next = prev.filter((approval) => approval.id !== id);
+            if (next.length === prev.length) return prev;
+            approvalsRef.current = next;
+            return next;
+          });
+        }
         setReloads((n) => n + 1);
       }
     });
   }, [subscribe]);
 
-  return { approvals, status: rpc ? status : { state: 'off' }, reload, forget };
+  return { approvals, status: rpc ? status : OFF_STATUS, reload, forget };
 }

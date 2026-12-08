@@ -23,7 +23,7 @@
  * per browser. While any row is open the order is frozen (useStableOrder).
  */
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { dayHeading, dayWord } from './dayHeading';
 import { ChevronRight } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
@@ -196,7 +196,7 @@ function gapSentences(sources: Record<DaySource, SourceStatus>, hidden: (source:
   return out;
 }
 
-export function TodayView({
+export const TodayView = memo(function TodayView({
   active,
   hideHeading = false,
   compact,
@@ -251,13 +251,15 @@ export function TodayView({
 
   // Without the cron list its runs cannot be asked; the Crons note speaks for both. A lost
   // gateway is told by the view's own notice.
-  const gateHidden = (source: DaySource) => (
-    (source === 'cronRuns' && daySources.crons.state !== 'live')
-    || (source === 'sessions' && disconnectedSince !== null)
+  const cronsLive = daySources.crons.state === 'live';
+  const isDisconnected = disconnectedSince !== null;
+  const gateHidden = useCallback(
+    (source: DaySource) => (source === 'cronRuns' && !cronsLive) || (source === 'sessions' && isDisconnected),
+    [cronsLive, isDisconnected],
   );
   // The notes say nothing of a source the board's one line already names; an unreadable source
   // still keeps a section from claiming it is empty.
-  const hiddenNote = (source: DaySource) => !sourceNotes || gateHidden(source);
+  const hiddenNote = useCallback((source: DaySource) => !sourceNotes || gateHidden(source), [sourceNotes, gateHidden]);
 
   // Failures marked seen on Now stay in the day, red, so Today never shows less than the board
   // holds; but Now counts only the unseen, so the facts and the Failing count do too, and the
@@ -285,7 +287,9 @@ export function TodayView({
     .filter((source) => daySources[source].state === 'error')
     .map((source) => SOURCE_NAMES[source].toLowerCase());
   // A chat whose failure is marked seen stays red in the list but is not failing in the facts.
+  const summarizeActive = active && summarize;
   const factChats = useMemo(() => {
+    if (!summarizeActive) return day.chats;
     const unseenSessions = new Set(board.failingNow.filter((item) => !seenFailingKeys.has(item.key)).map((item) => item.detail.sessionKey));
     const settle = (rows: ChatRow[]): ChatRow[] => rows.map((row) => ({
       ...row,
@@ -294,13 +298,14 @@ export function TodayView({
       finished: settle(row.finished),
     }));
     return settle(day.chats);
-  }, [day.chats, board.failingNow, seenFailingKeys]);
+  }, [summarizeActive, day.chats, board.failingNow, seenFailingKeys]);
   // Include active ask_user prompts and exclude suppressed stale chat asks on those same sessions.
   const promptSessionKeys = useMemo(
-    () => new Set(actionableQuestions.flatMap((prompt) => (prompt.sessionKey ? [prompt.sessionKey] : []))),
-    [actionableQuestions],
+    () => (summarizeActive ? new Set(actionableQuestions.flatMap((prompt) => (prompt.sessionKey ? [prompt.sessionKey] : []))) : new Set<string>()),
+    [summarizeActive, actionableQuestions],
   );
   const waitingForFacts = useMemo<AttentionItem[]>(() => {
+    if (!summarizeActive) return [];
     const questionItems: AttentionItem[] = actionableQuestions.map((prompt) => {
       const ownerId =
         prompt.agentId ?? (prompt.sessionKey ? getSessionAgentId(prompt.sessionKey) ?? undefined : undefined);
@@ -326,8 +331,13 @@ export function TodayView({
       (item) => !(item.kind === 'ask' && promptSessionKeys.has(item.detail.sessionKey ?? '')),
     );
     return [...questionItems, ...boardWaiting];
-  }, [actionableQuestions, agentNames, board.lanes.waiting, promptSessionKeys]);
-  const facts = allAnswered ? dayFacts({ ...day, failing: unseenFailing, chats: factChats }, missing, waitingForFacts, agentNames) : null;
+  }, [summarizeActive, actionableQuestions, agentNames, board.lanes.waiting, promptSessionKeys]);
+  const missingKey = missing.join('|');
+  const facts = useMemo(
+    () => (summarizeActive && allAnswered ? dayFacts({ ...day, failing: unseenFailing, chats: factChats }, missing, waitingForFacts, agentNames) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [summarizeActive, allAnswered, day, unseenFailing, factChats, missingKey, waitingForFacts, agentNames],
+  );
   const summary = useDaySummary({
     active: active && summarize,
     facts,
@@ -336,8 +346,8 @@ export function TodayView({
 
   // Rows open in place; while any is open the order holds still.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
-  const liveDoneEpoch = `live:${day.done.map((row) => row.key).join('|')}`;
-  const liveChatsEpoch = `live:${day.chats.map((row) => row.key).join('|')}`;
+  const liveDoneEpoch = useMemo(() => `live:${day.done.map((row) => row.key).join('|')}`, [day.done]);
+  const liveChatsEpoch = useMemo(() => `live:${day.chats.map((row) => row.key).join('|')}`, [day.chats]);
   const [frozen, setFrozen] = useState<{ done: string; chats: string } | null>(null);
   const presentKeys = useMemo(() => new Set([
     ...[...day.failing, ...day.done, ...day.cronsOk].map((row) => `done:${row.key}`),
@@ -349,17 +359,23 @@ export function TodayView({
   const done = useStableOrder(day.done, holding ? frozen.done : liveDoneEpoch);
   const chats = useStableOrder(day.chats, holding ? frozen.chats : liveChatsEpoch);
 
-  const setRowOpen = (key: string, open: boolean) => {
-    if (open === expanded.has(key)) return;
-    if (open && openCount === 0) setFrozen({ done: liveDoneEpoch, chats: liveChatsEpoch });
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const openCountRef = useRef(openCount);
+  openCountRef.current = openCount;
+  const liveEpochsRef = useRef({ done: liveDoneEpoch, chats: liveChatsEpoch });
+  liveEpochsRef.current = { done: liveDoneEpoch, chats: liveChatsEpoch };
+  const setRowOpen = useCallback((key: string, open: boolean) => {
+    if (open === expandedRef.current.has(key)) return;
+    if (open && openCountRef.current === 0) setFrozen(liveEpochsRef.current);
     setExpanded((prev) => {
       const next = new Set(prev);
       if (open) next.add(key);
       else next.delete(key);
       return next;
     });
-  };
-  const toggle = (key: string) => setRowOpen(key, !expanded.has(key));
+  }, []);
+  const toggle = useCallback((key: string) => setRowOpen(key, !expandedRef.current.has(key)), [setRowOpen]);
 
   const sections = useTodaySections(compact);
   const openSection = sections.set;
@@ -375,7 +391,7 @@ export function TodayView({
 
   // Which row a reply was sent from, per target session, so only that row shows it.
   const [sentFrom, setSentFrom] = useState<Record<string, string>>({});
-  const markSent = (sessionKey: string, rowKey: string) => setSentFrom((prev) => ({ ...prev, [sessionKey]: rowKey }));
+  const markSent = useCallback((sessionKey: string, rowKey: string) => setSentFrom((prev) => ({ ...prev, [sessionKey]: rowKey })), []);
 
   // Chats' summaries come with the board; an open task row's thread that is not a chat today
   // is asked on its own.
@@ -407,13 +423,18 @@ export function TodayView({
   const itemActions = actions ?? fallbackActions;
 
   // "today" from 04:00; before it the working day is still yesterday's, named by its weekday.
-  const word = dayWord(now);
+  const word = useMemo(() => dayWord(now), [now]);
   const yet = word.lower === 'today' ? 'yet today' : `on ${word.title}`;
-  const gaps = sourceNotes ? gapSentences(daySources, hiddenNote) : [];
-  const rowProps: RowCommon = { compact, now, dayLower: word.lower, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions, awaitingSummary };
+  const rowProps = useMemo<RowCommon>(
+    () => ({ compact, now, dayLower: word.lower, replies, onOpen, hueFor, nameOf: replies.nameOf, onSent: markSent, sentFrom, actions: itemActions, awaitingSummary }),
+    [compact, now, word.lower, replies, onOpen, hueFor, markSent, sentFrom, itemActions, awaitingSummary],
+  );
 
   // Filters narrow Done to what a fact counts; Chats and Failing are never narrowed.
-  const shownDone = done.items.filter((row) => filter === null || (row.kind === 'task' && (filter === 'done' || (row.prs?.length ?? 0) > 0)));
+  const shownDone = useMemo(
+    () => done.items.filter((row) => filter === null || (row.kind === 'task' && (filter === 'done' || (row.prs?.length ?? 0) > 0))),
+    [done.items, filter],
+  );
   const showOk = filter === null && day.cronsOk.length > 0;
 
   const jump = (section: TodaySection) => {
@@ -429,8 +450,185 @@ export function TodayView({
 
   // The counts are the board's, as Now's heading shows them.
   const { stats } = day;
-  // The heading's order (failing, waiting on you), then the day: chats and the runs under them,
-  // tasks done and pull requests merged.
+
+
+  const toggleSection = sections.toggle;
+  const clearFilter = useMemo(
+    () =>
+      filter ? (
+        <button type="button" onClick={() => setFilter(null)} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
+          Show all
+        </button>
+      ) : null,
+    [filter, compact],
+  );
+
+  // The desktop board: Failing and Waiting on you hold what fails or waits, so the chats split into
+  // Working and Earlier today without them.
+  const deskChats = useMemo(() => (render ? splitDeskChats(chats.items) : { working: [], earlier: [] }), [render, chats.items]);
+  const earlierCount = useMemo(() => (render ? flattenChats(deskChats.earlier).length : 0), [render, deskChats.earlier]);
+  const earlierSection = useMemo(
+    () =>
+      render && earlierCount > 0 ? (
+        <DaySection
+          id="today-earlier"
+          title={`Earlier ${word.lower}`}
+          count={earlierCount}
+          open={sections.open.earlier}
+          onToggle={() => toggleSection('earlier')}
+          compact={compact}
+        >
+          {sections.open.earlier ? (
+            <div className="flex flex-col gap-0.5">
+              {deskChats.earlier.map((row) => (
+                <ChatRowView
+                  key={row.key}
+                  row={row}
+                  depth={0}
+                  newKeys={chats.newKeys}
+                  expanded={expanded}
+                  onToggle={toggle}
+                  setOpen={setRowOpen}
+                  summaries={threadSummaries}
+                  {...rowProps}
+                />
+              ))}
+            </div>
+          ) : null}
+        </DaySection>
+      ) : false,
+    [render, earlierCount, word.lower, sections.open.earlier, toggleSection, compact, deskChats.earlier, chats.newKeys, expanded, toggle, setRowOpen, threadSummaries, rowProps],
+  );
+
+  const doneCount = day.done.length;
+  const nothingDone = doneCount === 0 && day.cronsOk.length === 0;
+  const doneSection = useMemo(
+    () => (
+      <DaySection
+        id="today-done"
+        title={`Done ${word.lower}`}
+        count={doneCount}
+        open={sections.open.done}
+        onToggle={() => toggleSection('done')}
+        compact={compact}
+        trailing={filter ? clearFilter : null}
+      >
+        {sections.open.done ? (
+          <>
+        <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
+        {nothingDone ? (
+          <Empty compact={compact} hidden={hasNotes(daySources, 'done', gateHidden)}>{`Nothing has finished ${yet}.`}</Empty>
+        ) : (
+          <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
+            {shownDone.map((row, index) => (
+              <DoneRowView
+                key={row.key}
+                row={row}
+                showTime={index === 0 || formatClock(shownDone[index - 1].at) !== formatClock(row.at)}
+                isNew={done.newKeys.has(row.key)}
+                open={expanded.has(`done:${row.key}`)}
+                onToggle={() => toggle(`done:${row.key}`)}
+                summary={row.sessionKey ? threadSummaries[row.sessionKey] : undefined}
+                {...rowProps}
+              />
+            ))}
+            {showOk && (
+              <CronsOk
+                rows={day.cronsOk}
+                runs={stats.cronOk}
+                partial={stats.cronPartial}
+                open={okOpen}
+                onToggle={() => setOkOpen((prev) => !prev)}
+                expanded={expanded}
+                onToggleRow={toggle}
+                common={rowProps}
+              />
+            )}
+            {filter !== null && shownDone.length === 0 && (
+              <Empty compact={compact} hidden={false}>
+                {filter === 'merged' ? `Nothing merged ${yet}.` : `No task done ${yet}.`}
+              </Empty>
+            )}
+          </div>
+        )}
+          </>
+        ) : null}
+      </DaySection>
+    ),
+    [compact, word.lower, doneCount, sections.open.done, toggleSection, filter, clearFilter, daySources, hiddenNote, onOpen, nothingDone, gateHidden, yet, shownDone, done.newKeys, expanded, toggle, threadSummaries, rowProps, showOk, day.cronsOk, stats.cronOk, stats.cronPartial, okOpen],
+  );
+
+  // While a new paragraph is written the last one stands in, muted and dated, so it reads as the
+  // previous reading rather than the day as it is now; it switches back in 120ms when ready. The
+  // time sits beside its last line, never inside the text, so it adds no line and nothing below
+  // moves when it comes and goes.
+  const asOf = (summary?.status === 'pending' || summary?.stale) && summary.text ? summary.updatedAt ?? null : undefined;
+  // No text yet, and one is coming: the day is still being read or its paragraph written.
+  const paragraphLoading = summarize && !summary?.text && (summary === undefined || summary.status === 'pending');
+  const paragraph = useMemo(
+    () =>
+      !summarize
+        ? null
+        : summary?.text ? (
+            <div className="flex flex-wrap items-baseline-last gap-x-4">
+              <p
+                data-testid="today-paragraph"
+                data-stale={asOf !== undefined || undefined}
+                className={cn(
+                  'm-0 max-w-[72ch] animate-fade-in text-[1rem] leading-relaxed [text-wrap:pretty] transition-colors duration-[var(--switch-duration)] ease-[var(--switch-ease)]',
+                  asOf !== undefined ? 'text-muted-foreground' : 'text-foreground',
+                )}
+              >
+                {summary.text}
+              </p>
+              {typeof asOf === 'number' && (
+                <span data-testid="today-paragraph-as-of" className="whitespace-nowrap font-mono text-[0.8rem] tabular text-muted-foreground">{`as of ${formatClock(asOf)}`}</span>
+              )}
+            </div>
+          ) : paragraphLoading ? (
+            // Until the first paragraph lands its lines shimmer at the reading measure, so it lands in place.
+            <div data-testid="today-paragraph-shimmer" className="w-full max-w-[72ch] text-[1rem] leading-relaxed">
+              <span className="sr-only" role="status">Summarizing the day...</span>
+              <SummaryShimmer widths={compact ? ['100%', '96%', '100%', '54%'] : ['100%', '97%', '61%']} />
+            </div>
+          ) : null,
+    [summarize, summary?.text, asOf, paragraphLoading, compact],
+  );
+
+  const doneTaskIds = useMemo(
+    () => (render ? new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : []))) : new Set<string>()),
+    [render, day.done],
+  );
+  const doneCronIds = useMemo(
+    () => (render ? new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : []))) : new Set<string>()),
+    [render, day.done, day.cronsOk],
+  );
+
+  if (render) {
+    const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
+    const daySummaryError =
+      summary?.status === 'error' && (disconnectedSince === null || Boolean(summary.error))
+        ? (summary.error ?? '')
+        : undefined;
+    return (
+      <>
+        {render({
+          paragraph,
+          noParagraph,
+          paragraphLoading,
+          daySummaryError,
+          working: null,
+          earlier: earlierSection,
+          done: doneSection,
+          doneCount,
+          earlierCount,
+          doneTaskIds,
+          doneCronIds,
+        })}
+      </>
+    );
+  }
+
   type FactId = 'chats' | 'runs' | 'waiting' | 'failing' | Exclude<TodayFilter, null>;
   const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
   const factItems: Array<{ id: FactId; n: number; word: string; tone?: 'error' | 'operator' }> = [
@@ -447,20 +645,14 @@ export function TodayView({
     else if (id === 'waiting') onShowNow?.();
     else applyFilter(id);
   };
-
-  const clearFilter = filter && (
-    <button type="button" onClick={() => setFilter(null)} className={cn(variantClass('text', compact), 'text-[0.8rem]')}>
-      Show all
-    </button>
-  );
-
+  const gaps = sourceNotes ? gapSentences(daySources, hiddenNote) : [];
   const chatsSection = (
     <DaySection
       id="today-chats"
       title={`Chats ${word.lower}`}
       count={stats.chats}
       open={sections.open.chats}
-      onToggle={() => sections.toggle('chats')}
+      onToggle={() => toggleSection('chats')}
       compact={compact}
     >
       <TodayNotes sources={daySources} relevant={SECTION_SOURCES.chats} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
@@ -486,49 +678,6 @@ export function TodayView({
     </DaySection>
   );
 
-  // The desktop board: Failing and Waiting on you hold what fails or waits, so the chats split into
-  // Working and Earlier today without them.
-  const deskChats = useMemo(() => (render ? splitDeskChats(chats.items) : { working: [], earlier: [] }), [render, chats.items]);
-  const chatList = (rows: ChatRow[]) => (
-    <div className="flex flex-col gap-0.5">
-      {rows.map((row) => (
-        <ChatRowView
-          key={row.key}
-          row={row}
-          depth={0}
-          newKeys={chats.newKeys}
-          expanded={expanded}
-          onToggle={toggle}
-          setOpen={setRowOpen}
-          summaries={threadSummaries}
-          {...rowProps}
-        />
-      ))}
-    </div>
-  );
-  const workingSection = deskChats.working.length > 0 && (
-    <section id="today-working" aria-labelledby="today-working-title" className="flex min-w-0 scroll-mt-4 flex-col gap-2">
-      <div className="flex min-h-7 items-center gap-x-2 border-b border-border">
-        <h2 id="today-working-title" tabIndex={-1} className="m-0 text-[0.867rem] font-semibold text-foreground outline-none">Working</h2>
-        <span data-testid="today-working-count" className="font-mono text-[0.8rem] tabular text-muted-foreground">{deskChats.working.length}</span>
-      </div>
-      {chatList(deskChats.working)}
-    </section>
-  );
-  const earlierCount = flattenChats(deskChats.earlier).length;
-  const earlierSection = earlierCount > 0 && (
-    <DaySection
-      id="today-earlier"
-      title={`Earlier ${word.lower}`}
-      count={earlierCount}
-      open={sections.open.earlier}
-      onToggle={() => sections.toggle('earlier')}
-      compact={compact}
-    >
-      {chatList(deskChats.earlier)}
-    </DaySection>
-  );
-
   // What is failing now, by the board: never under Done. Seen ones fold, as on Now.
   const failingRow = (row: DayRow) => (
     <FailingRow
@@ -546,7 +695,7 @@ export function TodayView({
       title="Failing"
       count={unseenFailing.length}
       open={sections.open.failing}
-      onToggle={() => sections.toggle('failing')}
+      onToggle={() => toggleSection('failing')}
       compact={compact}
     >
       {unseenFailing.length > 0 && (
@@ -561,115 +710,6 @@ export function TodayView({
       </SeenFold>
     </DaySection>
   );
-
-  const doneCount = day.done.length;
-  const nothingDone = doneCount === 0 && day.cronsOk.length === 0;
-  const doneSection = (
-    <DaySection
-      id="today-done"
-      title={`Done ${word.lower}`}
-      count={doneCount}
-      open={sections.open.done}
-      onToggle={() => sections.toggle('done')}
-      compact={compact}
-      trailing={filter ? clearFilter : null}
-    >
-      <TodayNotes sources={daySources} relevant={SECTION_SOURCES.done} hidden={hiddenNote} compact={compact} onOpen={onOpen} />
-      {nothingDone ? (
-        <Empty compact={compact} hidden={hasNotes(daySources, 'done', gateHidden)}>{`Nothing has finished ${yet}.`}</Empty>
-      ) : (
-        <div className={compact ? 'flex flex-col' : 'flex flex-col gap-0.5'}>
-          {shownDone.map((row, index) => (
-            <DoneRowView
-              key={row.key}
-              row={row}
-              showTime={index === 0 || formatClock(shownDone[index - 1].at) !== formatClock(row.at)}
-              isNew={done.newKeys.has(row.key)}
-              open={expanded.has(`done:${row.key}`)}
-              onToggle={() => toggle(`done:${row.key}`)}
-              summary={row.sessionKey ? threadSummaries[row.sessionKey] : undefined}
-              {...rowProps}
-            />
-          ))}
-          {showOk && (
-            <CronsOk
-              rows={day.cronsOk}
-              runs={stats.cronOk}
-              partial={stats.cronPartial}
-              open={okOpen}
-              onToggle={() => setOkOpen((prev) => !prev)}
-              expanded={expanded}
-              onToggleRow={toggle}
-              common={rowProps}
-            />
-          )}
-          {filter !== null && shownDone.length === 0 && (
-            <Empty compact={compact} hidden={false}>
-              {filter === 'merged' ? `Nothing merged ${yet}.` : `No task done ${yet}.`}
-            </Empty>
-          )}
-        </div>
-      )}
-    </DaySection>
-  );
-
-  // While a new paragraph is written the last one stands in, muted and dated, so it reads as the
-  // previous reading rather than the day as it is now; it switches back in 120ms when ready. The
-  // time sits beside its last line, never inside the text, so it adds no line and nothing below
-  // moves when it comes and goes.
-  const asOf = (summary?.status === 'pending' || summary?.stale) && summary.text ? summary.updatedAt ?? null : undefined;
-  // No text yet, and one is coming: the day is still being read or its paragraph written.
-  const paragraphLoading = !summary?.text && (summary === undefined || summary.status === 'pending');
-  const paragraph = summary?.text ? (
-    <div className="flex flex-wrap items-baseline-last gap-x-4">
-      <p
-        data-testid="today-paragraph"
-        data-stale={asOf !== undefined || undefined}
-        className={cn(
-          'm-0 max-w-[72ch] animate-fade-in text-[1rem] leading-relaxed [text-wrap:pretty] transition-colors duration-[var(--switch-duration)] ease-[var(--switch-ease)]',
-          asOf !== undefined ? 'text-muted-foreground' : 'text-foreground',
-        )}
-      >
-        {summary.text}
-      </p>
-      {typeof asOf === 'number' && (
-        <span data-testid="today-paragraph-as-of" className="whitespace-nowrap font-mono text-[0.8rem] tabular text-muted-foreground">{`as of ${formatClock(asOf)}`}</span>
-      )}
-    </div>
-  ) : paragraphLoading ? (
-    // Until the first paragraph lands its lines shimmer at the reading measure, so it lands in place.
-    <div data-testid="today-paragraph-shimmer" className="w-full max-w-[72ch] text-[1rem] leading-relaxed">
-      <span className="sr-only" role="status">Summarizing the day...</span>
-      <SummaryShimmer widths={compact ? ['100%', '96%', '100%', '54%'] : ['100%', '97%', '61%']} />
-    </div>
-  ) : null;
-
-  if (render) {
-    const doneTaskIds = new Set(day.done.flatMap((row) => (row.taskId ? [row.taskId] : [])));
-    const doneCronIds = new Set([...day.done, ...day.cronsOk].flatMap((row) => (row.cronId ? [row.cronId] : [])));
-    const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
-    const daySummaryError =
-      summary?.status === 'error' && (disconnectedSince === null || Boolean(summary.error))
-        ? (summary.error ?? '')
-        : undefined;
-    return (
-      <>
-        {render({
-          paragraph,
-          noParagraph,
-          paragraphLoading,
-          daySummaryError,
-          working: workingSection,
-          earlier: earlierSection,
-          done: doneSection,
-          doneCount,
-          earlierCount,
-          doneTaskIds,
-          doneCronIds,
-        })}
-      </>
-    );
-  }
 
   return (
     <div className={cn('flex w-full flex-col', compact ? 'gap-4 pb-8' : 'gap-6 pb-6')}>
@@ -725,7 +765,7 @@ export function TodayView({
       </div>
     </div>
   );
-}
+});
 
 function hasNotes(sources: Record<DaySource, SourceStatus>, section: TodaySection, hidden: (source: DaySource) => boolean): boolean {
   return SECTION_SOURCES[section].some((source) => {

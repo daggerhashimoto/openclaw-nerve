@@ -9,7 +9,7 @@
  *   a question: it expires (15 minutes by default) before the shortest Later time comes.
  */
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { X } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import {
@@ -39,15 +39,55 @@ const isMac =
   typeof navigator !== 'undefined' &&
   /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent || '');
 
-function useRemainingMs(expiresAtMs: number | undefined, nowFn: () => number): number | null {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    if (expiresAtMs === undefined) return;
-    const iv = setInterval(() => setTick((n) => n + 1), 1000);
-    return () => clearInterval(iv);
-  }, [expiresAtMs]);
-  return expiresAtMs === undefined ? null : Math.max(0, expiresAtMs - nowFn());
+function formatExpiry(expiresAtMs: number): string {
+  return `${formatRemaining(Math.max(0, expiresAtMs - Date.now()))} left`;
 }
+
+/** Leaf countdown that updates its own text node every second while visible without re-rendering the card. */
+const ExpiryCountdown = memo(function ExpiryCountdown({
+  expiresAtMs,
+  className,
+}: {
+  expiresAtMs: number;
+  className?: string;
+}) {
+  const spanRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const update = () => {
+      if (spanRef.current) spanRef.current.textContent = formatExpiry(expiresAtMs);
+    };
+    const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    let iv: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (iv !== null) {
+        clearInterval(iv);
+        iv = null;
+      }
+    };
+    const start = () => {
+      if (iv !== null) return;
+      update();
+      iv = setInterval(update, 1000);
+    };
+    if (isVisible()) start();
+    const onVisibility = () => {
+      if (isVisible()) start();
+      else stop();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [expiresAtMs]);
+
+  return (
+    <span ref={spanRef} className={className}>
+      {formatExpiry(expiresAtMs)}
+    </span>
+  );
+});
 
 export interface AttentionQuestionCardProps {
   prompt: QuestionPrompt;
@@ -73,7 +113,7 @@ export interface AttentionQuestionCardProps {
   jumpId?: string;
 }
 
-export function AttentionQuestionCard({
+export const AttentionQuestionCard = memo(function AttentionQuestionCard({
   prompt,
   questionsApi,
   agentName,
@@ -107,7 +147,6 @@ export function AttentionQuestionCard({
   };
   const navKey = questionNavKey(prompt.id);
   const hints = useHints(navKey) && !compact;
-  const remaining = useRemainingMs(prompt.expiresAtMs, Date.now);
 
   const { state } = questionsApi;
   const promptDrafts = state.drafts[prompt.id];
@@ -207,13 +246,13 @@ export function AttentionQuestionCard({
   const multi = Boolean(question.multiSelect);
   const age = timeAgo(prompt.createdAtMs, now);
   const ageWords = age === 'now' ? 'just now' : age;
-  const remainingText = remaining !== null ? `${formatRemaining(remaining)} left` : null;
   const unansweredCount = prompt.questions.filter(
     (q) => !isQuestionAnswered(q, promptDrafts?.[q.questionId]),
   ).length;
   const primaryDisabled = submitting || (!isLast && !answeredHere);
   const primaryLabel = isLast ? (submitting ? 'Submitting' : 'Submit') : 'Next';
-  const whenWords = remainingText ?? ageWords;
+  const whenNode =
+    prompt.expiresAtMs !== undefined ? <ExpiryCountdown expiresAtMs={prompt.expiresAtMs} /> : ageWords;
   const stepWords = prompt.questions.length > 1 ? ` · ${step + 1} of ${prompt.questions.length}` : '';
   const nameEl = (size: string) => (
     <span
@@ -378,7 +417,7 @@ export function AttentionQuestionCard({
           <div className="flex min-w-0 items-center gap-1.5 text-[0.8rem] text-muted-foreground">
             <Pane state="operator" size="sm" label="Waiting on you" className="shrink-0" />
             {nameEl('text-[0.867rem]')}
-            <span className="min-w-0 truncate">{`asks you · ${whenWords}${stepWords}`}</span>
+            <span className="min-w-0 truncate">asks you · {whenNode}{stepWords}</span>
           </div>
           <h3 id={headingId} className="m-0 line-clamp-2 text-[1rem] font-medium leading-snug text-foreground">
             {question.question}
@@ -425,7 +464,7 @@ export function AttentionQuestionCard({
           <Pane state="operator" label="Waiting on you" className="shrink-0" />
           {nameEl('text-[1rem]')}
           <span className="min-w-0 flex-1 truncate text-[0.867rem] text-muted-foreground">
-            {`asks you · ${whenWords}${stepWords}`}
+            asks you · {whenNode}{stepWords}
           </span>
           {folded && hasSummary && step === 0 ? (
             <button
@@ -560,8 +599,8 @@ export function AttentionQuestionCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {remainingText ? (
-            <span className="font-mono tabular text-muted-foreground">{remainingText}</span>
+          {prompt.expiresAtMs !== undefined ? (
+            <ExpiryCountdown expiresAtMs={prompt.expiresAtMs} className="font-mono tabular text-muted-foreground" />
           ) : (
             <span className="font-mono tabular text-muted-foreground">{ageWords}</span>
           )}
@@ -670,4 +709,4 @@ export function AttentionQuestionCard({
       </div>
     </article>
   );
-}
+});

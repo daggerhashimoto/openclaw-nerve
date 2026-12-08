@@ -10,7 +10,7 @@
  * through `status` until recovery.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { deleteLater, fetchLater, type LaterEntry } from './later';
 import type { SourceStatus } from './types';
@@ -57,15 +57,41 @@ function canPoll(): boolean {
   return isPageVisible() && readOnlineStatus();
 }
 
+function sameLaterEntries(prev: ReadonlyMap<string, LaterEntry>, list: LaterEntry[]): boolean {
+  if (prev.size !== list.length) return false;
+  for (const entry of list) {
+    const cur = prev.get(entry.key);
+    if (
+      !cur ||
+      cur.wake !== entry.wake ||
+      cur.until !== entry.until ||
+      cur.stamp !== entry.stamp ||
+      cur.parkedAt !== entry.parkedAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useLater({ active, signal = 0 }: { active: boolean; signal?: number }): LaterList {
   const [entries, setEntries] = useState<ReadonlyMap<string, LaterEntry>>(readSeed);
+  const entriesRef = useRef<ReadonlyMap<string, LaterEntry>>(entries);
+  entriesRef.current = entries;
+  const didMountRef = useRef(false);
   const [status, setStatus] = useState<SourceStatus>({ state: 'loading' });
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const [nonce, setNonce] = useState(0);
   const askRef = useRef<((force?: boolean) => void) | null>(null);
   const prevSignalRef = useRef(signal);
   const prevNonceRef = useRef(nonce);
 
   useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
     writeSeed(entries);
   }, [entries]);
 
@@ -113,12 +139,29 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
       try {
         const list = await Promise.race([fetchLater(nextController.signal), timeoutPromise]);
         if (cancelled || nextController.signal.aborted) return;
-        setEntries(new Map(list.map((entry) => [entry.key, entry])));
-        setStatus({ state: 'live', checkedAt: Date.now() });
+        const isInitial = statusRef.current.state === 'loading';
+        const same = sameLaterEntries(entriesRef.current, list);
+        const stamp = statusRef.current.state !== 'live' || !same || force;
+        if (!same || stamp) {
+          const nextEntries = !same ? new Map(list.map((entry) => [entry.key, entry])) : null;
+          if (nextEntries) entriesRef.current = nextEntries;
+          const nextStatus: SourceStatus | null = stamp ? { state: 'live', checkedAt: Date.now() } : null;
+          if (nextStatus) statusRef.current = nextStatus;
+          const commit = () => {
+            if (nextEntries) setEntries(nextEntries);
+            if (nextStatus) setStatus(nextStatus);
+          };
+          if (isInitial) startTransition(commit);
+          else commit();
+        }
       } catch (err) {
         if (cancelled || (nextController.signal.aborted && !timedOut)) return;
         const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
-        setStatus({ state: 'error', error });
+        if (statusRef.current.state !== 'error' || statusRef.current.error !== error) {
+          const nextStatus: SourceStatus = { state: 'error', error };
+          statusRef.current = nextStatus;
+          setStatus(nextStatus);
+        }
       } finally {
         if (controller === nextController) {
           clearReqTimeout();
@@ -184,7 +227,11 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
   }, [active, signal, nonce]);
 
   const put = useCallback((entry: LaterEntry) => {
-    setEntries((prev) => new Map(prev).set(entry.key, entry));
+    setEntries((prev) => {
+      const next = new Map(prev).set(entry.key, entry);
+      entriesRef.current = next;
+      return next;
+    });
   }, []);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
@@ -195,7 +242,9 @@ export function useLater({ active, signal = 0 }: { active: boolean; signal?: num
       const entry = prev.get(key);
       if (!entry) return prev;
       // It wakes now, as the server keeps it: a woken entry still lets an old question come back.
-      return new Map(prev).set(key, { key, wake: 'time', until: woke, parkedAt: entry.parkedAt });
+      const next = new Map(prev).set(key, { key, wake: 'time', until: woke, parkedAt: entry.parkedAt });
+      entriesRef.current = next;
+      return next;
     });
     deleteLater(key).catch(() => reload());
     return woke;

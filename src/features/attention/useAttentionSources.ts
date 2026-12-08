@@ -8,7 +8,7 @@
  * Only GET requests are made, and a failed poll keeps the last good data.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
@@ -140,9 +140,12 @@ export function useAttentionSources(
     proposals: LOADING,
     crons: LOADING,
   });
+  const fetchStatusRef = useRef(fetchStatus);
+  fetchStatusRef.current = fetchStatus;
   const controllers = useRef<Partial<Record<PolledSource, AbortController>>>({});
   const timers = useRef<Partial<Record<PolledSource, ReturnType<typeof setTimeout>>>>({});
   const inFlight = useRef<Partial<Record<PolledSource, boolean>>>({});
+  const lastSerialized = useRef<Partial<Record<PolledSource, string>>>({});
   const lastVisibilityResumeAt = useRef<number | null>(null);
 
   const clearTimer = useCallback((source: PolledSource) => {
@@ -170,6 +173,7 @@ export function useAttentionSources(
     load: (signal: AbortSignal) => Promise<T>,
     apply: (value: T) => void,
     automatic: boolean,
+    alwaysStampStatus = !automatic,
   ) => {
     if (!canPoll()) return;
     if (automatic && inFlight.current[source]) return;
@@ -188,12 +192,33 @@ export function useAttentionSources(
     try {
       const value = await Promise.race([load(controller.signal), timeoutPromise]);
       if (controller.signal.aborted) return;
-      apply(value);
-      setFetchStatus((prev) => ({ ...prev, [source]: { state: 'live', checkedAt: Date.now() } }));
+      const serialized = JSON.stringify(value);
+      const isInitial = lastSerialized.current[source] === undefined;
+      const dataChanged = lastSerialized.current[source] !== serialized;
+      const shouldUpdateStatus = fetchStatusRef.current[source].state !== 'live' || dataChanged || alwaysStampStatus;
+      if (dataChanged || shouldUpdateStatus) {
+        if (dataChanged) lastSerialized.current[source] = serialized;
+        const nextStatus: SourceStatus | null = shouldUpdateStatus ? { state: 'live', checkedAt: Date.now() } : null;
+        if (nextStatus) fetchStatusRef.current = { ...fetchStatusRef.current, [source]: nextStatus };
+        const commit = () => {
+          if (dataChanged) apply(value);
+          if (nextStatus) setFetchStatus((prev) => ({ ...prev, [source]: nextStatus }));
+        };
+        if (isInitial) {
+          startTransition(commit);
+        } else {
+          commit();
+        }
+      }
     } catch (err) {
       if (controller.signal.aborted && !timedOut) return;
       const error = timedOut ? 'Timed out' : (err instanceof Error ? err.message : String(err));
-      setFetchStatus((prev) => ({ ...prev, [source]: { state: 'error', error } }));
+      const cur = fetchStatusRef.current[source];
+      if (cur.state !== 'error' || cur.error !== error) {
+        const nextStatus: SourceStatus = { state: 'error', error };
+        fetchStatusRef.current = { ...fetchStatusRef.current, [source]: nextStatus };
+        setFetchStatus((prev) => ({ ...prev, [source]: nextStatus }));
+      }
     } finally {
       if (controllers.current[source] === controller) {
         clearTimer(source);
@@ -203,15 +228,18 @@ export function useAttentionSources(
   }, [abort, clearTimer]);
 
   const fetchTasks = useCallback(
-    (automatic = false) => poll('tasks', loadTasks, setTasks, automatic),
+    (automatic = false, alwaysStampStatus = !automatic) =>
+      poll('tasks', loadTasks, setTasks, automatic, alwaysStampStatus),
     [poll],
   );
   const fetchProposals = useCallback(
-    (automatic = false) => poll('proposals', loadProposals, setProposals, automatic),
+    (automatic = false, alwaysStampStatus = !automatic) =>
+      poll('proposals', loadProposals, setProposals, automatic, alwaysStampStatus),
     [poll],
   );
   const fetchCrons = useCallback(
-    (automatic = false) => poll('crons', loadCrons, setCrons, automatic),
+    (automatic = false, alwaysStampStatus = !automatic) =>
+      poll('crons', loadCrons, setCrons, automatic, alwaysStampStatus),
     [poll],
   );
 
@@ -234,11 +262,11 @@ export function useAttentionSources(
       if (id !== null) return;
       paused = false;
       if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
-      void fetchTasks(true);
-      void fetchProposals(true);
+      void fetchTasks(true, !fromVisibility);
+      void fetchProposals(true, !fromVisibility);
       id = setInterval(() => {
-        void fetchTasks(true);
-        void fetchProposals(true);
+        void fetchTasks(true, false);
+        void fetchProposals(true, false);
       }, KANBAN_POLL_MS);
     };
 
@@ -287,9 +315,9 @@ export function useAttentionSources(
       if (id !== null) return;
       paused = false;
       if (fromVisibility) lastVisibilityResumeAt.current = Date.now();
-      void fetchCrons(true);
+      void fetchCrons(true, !fromVisibility);
       id = setInterval(() => {
-        void fetchCrons(true);
+        void fetchCrons(true, false);
       }, CRONS_POLL_MS);
     };
 

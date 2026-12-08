@@ -64,8 +64,8 @@ interface Options {
 
 export function useDaySummary({ active, facts, signal }: Options): DaySummaryState | undefined {
   const [state, setState] = useState<{ day?: string; summary?: DaySummaryState }>({});
-  const factsId = facts ? JSON.stringify(facts) : '';
-  const day = facts ? (facts as { day?: string }).day : undefined;
+  const factsId = active && facts ? JSON.stringify(facts) : '';
+  const day = active && facts ? (facts as { day?: string }).day : undefined;
 
   useEffect(() => {
     if (!active || !factsId) return;

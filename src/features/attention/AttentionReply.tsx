@@ -3,7 +3,7 @@
  * field on items that have a session, and the reply shown with either while it streams.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Pane } from '@/components/ui/Pane';
 import { nameHueStyle } from '@/lib/agentColors';
@@ -58,9 +58,18 @@ function useComposer(
     draftRef.current = draft;
   }, [draft]);
 
+  const hadDraftRef = useRef(draft.length > 0);
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
+    if (!draft) {
+      if (hadDraftRef.current) {
+        el.style.height = '';
+        hadDraftRef.current = false;
+      }
+      return;
+    }
+    hadDraftRef.current = true;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
   }, [draft, maxPx]);
@@ -115,7 +124,7 @@ export interface AskTarget {
  * by default, or any fleet agent when `targets` has more than one). Its reply shows above it,
  * so the input stays where the thumb is.
  */
-export function AskBox({
+export const AskBox = memo(function AskBox({
   config,
   target,
   targets,
@@ -266,7 +275,7 @@ export function AskBox({
       </form>
     </section>
   );
-}
+});
 
 /** The collapsed Reply on an item; it opens the field, as Request changes opens its note. */
 export function ReplyButton({
@@ -359,6 +368,22 @@ export function ReplyField({
     onClose();
   };
   useEscapeWithin(formRef, cancel);
+  useEffect(() => {
+    if (!compact) {
+      inputRef.current?.focus();
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        inputRef.current?.focus({ preventScroll: true });
+      }, 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [inputRef, compact]);
 
   return (
     <form
@@ -373,7 +398,6 @@ export function ReplyField({
       <textarea
         ref={inputRef}
         rows={1}
-        autoFocus
         value={draft}
         placeholder={placeholder}
         aria-label={placeholder.slice(0, -3)}

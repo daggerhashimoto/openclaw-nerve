@@ -113,8 +113,15 @@ export function primeCallAudio(target: Pick<Window, 'addEventListener' | 'remove
   const unlock = () => {
     target.removeEventListener('pointerdown', unlock, true);
     target.removeEventListener('keydown', unlock, true);
-    const ctx = getSharedAudioContext();
-    if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+    const finish = () => {
+      const ctx = getSharedAudioContext();
+      if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => { setTimeout(finish, 0); });
+    } else {
+      finish();
+    }
   };
   target.addEventListener('pointerdown', unlock, true);
   target.addEventListener('keydown', unlock, true);

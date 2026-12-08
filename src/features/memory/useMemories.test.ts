@@ -894,4 +894,91 @@ describe('useMemories', () => {
       window.removeEventListener(MEMORIES_SYNC_EVENT, syncSpy);
     }
   });
+
+  it('does not transfer unconfirmed deletion ownership to surviving duplicates when a broadcast snapshot arrives before DELETE confirms', async () => {
+    const headerDelete = createDeferred<Response>();
+    const itemDelete = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        const body = JSON.parse(String(init.body)) as { type?: string };
+        return body.type === 'section' ? headerDelete.promise : itemDelete.promise;
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    // Case 1: duplicate headers [A, x, A, y] -> broadcast snapshot [A, y] arrives BEFORE DELETE confirms
+    const initialHeaders: Memory[] = [
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'x' },
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'y' },
+    ];
+    const { result: hdrResult, rerender: rerenderHdr } = renderHook(
+      ({ rows }) => useMemories(rows, 'main'),
+      { initialProps: { rows: initialHeaders } },
+    );
+
+    let headerPromise!: Promise<boolean>;
+    act(() => {
+      headerPromise = hdrResult.current.deleteMemory('A', 'section');
+    });
+
+    // Server broadcasts [A, y] before the DELETE HTTP response arrives
+    await act(async () => {
+      rerenderHdr({
+        rows: [
+          { type: 'section', text: 'A' },
+          { type: 'item', text: 'y' },
+        ],
+      });
+    });
+
+    // DELETE confirms and 300ms removal timer runs: surviving section A must NOT be removed
+    await act(async () => {
+      headerDelete.resolve(createJsonResponse({ ok: true }));
+      expect(await headerPromise).toBe(true);
+      vi.advanceTimersByTime(350);
+    });
+    expect(hdrResult.current.memories).toEqual([
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'y' },
+    ]);
+
+    // Case 2: duplicate items [A, dup, dup] -> broadcast snapshot [A, dup] arrives BEFORE DELETE confirms
+    const initialItems: Memory[] = [
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'dup' },
+      { type: 'item', text: 'dup' },
+    ];
+    const { result: itemResult, rerender: rerenderItem } = renderHook(
+      ({ rows }) => useMemories(rows, 'main'),
+      { initialProps: { rows: initialItems } },
+    );
+
+    let itemPromise!: Promise<boolean>;
+    act(() => {
+      itemPromise = itemResult.current.deleteMemory('dup', 'item');
+    });
+
+    await act(async () => {
+      rerenderItem({
+        rows: [
+          { type: 'section', text: 'A' },
+          { type: 'item', text: 'dup' },
+        ],
+      });
+    });
+
+    await act(async () => {
+      itemDelete.resolve(createJsonResponse({ ok: true }));
+      expect(await itemPromise).toBe(true);
+      vi.advanceTimersByTime(350);
+    });
+    expect(itemResult.current.memories).toEqual([
+      { type: 'section', text: 'A' },
+      { type: 'item', text: 'dup' },
+    ]);
+  });
 });

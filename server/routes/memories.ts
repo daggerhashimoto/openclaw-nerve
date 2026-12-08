@@ -321,21 +321,27 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
 
   const memories: MemoryItem[] = [];
 
-  // Parse MEMORY.md: try local first, distinguish read errors from ENOENT
-  let content = '';
-  try {
-    content = await fs.readFile(workspace.memoryPath, 'utf8');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[memories] Failed to read ${workspace.memoryPath}:`, (err as Error).message);
-      return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
-    }
-  }
+  const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
 
-  if (!content) {
-    // Local file missing or empty: try gateway fallback for remote workspaces
-    const isLocal = await isWorkspaceLocal(path.dirname(workspace.memoryPath));
-    if (!isLocal) {
+  // Parse MEMORY.md: local workspaces treat non-ENOENT read errors as 500;
+  // remote workspaces ignore local read errors and fall back to gateway.
+  let content = '';
+  if (isLocal) {
+    try {
+      content = await fs.readFile(workspace.memoryPath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(`[memories] Failed to read ${workspace.memoryPath}:`, (err as Error).message);
+        return c.json({ ok: false, error: 'Failed to read MEMORY.md' }, 500);
+      }
+    }
+  } else {
+    try {
+      content = await fs.readFile(workspace.memoryPath, 'utf8');
+    } catch {
+      // Ignore local read errors in remote mode and retrieve MEMORY.md from gateway.
+    }
+    if (!content) {
       try {
         const file = await gatewayFilesGet(workspace.agentId, 'MEMORY.md');
         if (file) {
@@ -366,7 +372,7 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
       try {
         fileContent = await fs.readFile(path.join(workspace.memoryDir, f), 'utf8');
       } catch (readErr) {
-        if ((readErr as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        if (!isLocal || (readErr as NodeJS.ErrnoException).code === 'ENOENT') continue;
         console.warn(`[memories] Failed to read daily file ${f}:`, (readErr as Error).message);
         return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
       }
@@ -382,7 +388,7 @@ app.get('/api/memories', rateLimitGeneral, async (c) => {
       if (titles.length > 0 && ++days === 7) break;
     }
   } catch (dirErr) {
-    if ((dirErr as NodeJS.ErrnoException).code !== 'ENOENT') {
+    if (isLocal && (dirErr as NodeJS.ErrnoException).code !== 'ENOENT') {
       console.warn(`[memories] Failed to read ${workspace.memoryDir}:`, (dirErr as Error).message);
       return c.json({ ok: false, error: 'Failed to read daily memories' }, 500);
     }

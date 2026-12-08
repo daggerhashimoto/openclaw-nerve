@@ -139,16 +139,55 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
    */
   const mergeServerMemories = useCallback((prev: Memory[], data: Memory[]): Memory[] => {
     const prevKeys = buildRowKeys(prev);
+    const dataKeys = buildRowKeys(data);
+
+    // Detect when a heading occurrence disappeared in the incoming snapshot so shifted
+    // duplicate occurrences cannot inherit deletion ownership from a removed heading.
+    const countBaseHeaders = (list: Memory[]) => {
+      const counts = new Map<string, number>();
+      for (const m of list) {
+        if (m.pending || !isHeaderRow(m)) continue;
+        const base = `${m.type}\0${m.date ?? ''}\0${m.text}`;
+        counts.set(base, (counts.get(base) ?? 0) + 1);
+      }
+      return counts;
+    };
+
+    const prevHeaderCounts = countBaseHeaders(prev);
+    const dataHeaderCounts = countBaseHeaders(data);
+    const shrunkHeaders = new Set<string>();
+    for (const [base, prevCount] of prevHeaderCounts) {
+      if ((dataHeaderCounts.get(base) ?? 0) < prevCount) {
+        shrunkHeaders.add(base);
+      }
+    }
+
+    const prevItemCounts = new Map<string, number>();
+    for (let i = 0; i < prev.length; i++) {
+      if (prev[i].pending || isHeaderRow(prev[i])) continue;
+      prevItemCounts.set(prevKeys[i], (prevItemCounts.get(prevKeys[i]) ?? 0) + 1);
+    }
+    const dataItemCounts = new Map<string, number>();
+    for (let i = 0; i < data.length; i++) {
+      if (isHeaderRow(data[i])) continue;
+      dataItemCounts.set(dataKeys[i], (dataItemCounts.get(dataKeys[i]) ?? 0) + 1);
+    }
+
     const deletingByKey = new Map<string, Array<Set<string>>>();
     const failedByKey = new Map<string, string[]>();
 
+    let currentPrevBaseHeader = '__root__';
     for (let i = 0; i < prev.length; i++) {
       const m = prev[i];
+      if (isHeaderRow(m)) {
+        currentPrevBaseHeader = `${m.type}\0${m.date ?? ''}\0${m.text}`;
+      }
+      if (shrunkHeaders.has(currentPrevBaseHeader)) continue;
+
       if (m.deleting) {
         const owners = deleteOwnerRef.current.get(m);
         if (owners && owners.size > 0) {
-          // Do not carry confirmed-delete ownership into an authoritative post-delete snapshot
-          // (otherwise a surviving duplicate header/item could inherit the deleted row's timer).
+          // Do not carry confirmed-delete ownership into an authoritative post-delete snapshot.
           const unconfirmedOwners = new Set(
             [...owners].filter(opId => !confirmedDeletesRef.current.has(opId)),
           );
@@ -168,7 +207,16 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
       }
     }
 
-    const dataKeys = buildRowKeys(data);
+    // If duplicate items in a section already shrank in `data`, drop the corresponding leading
+    // deleting owners so surviving duplicates never inherit a deleted item's owner.
+    for (const [key, queue] of deletingByKey) {
+      if (key.startsWith('header\0')) continue;
+      const dropped = Math.max(0, (prevItemCounts.get(key) ?? 0) - (dataItemCounts.get(key) ?? 0));
+      if (dropped > 0) {
+        queue.splice(0, dropped);
+      }
+    }
+
     const merged: Memory[] = data.map((m, i) => {
       const key = dataKeys[i];
       const deletingQueue = deletingByKey.get(key);

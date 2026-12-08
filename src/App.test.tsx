@@ -42,6 +42,7 @@ const {
   resyncOpenFiles,
   closeFileSpy,
   dashboardOptions,
+  chatPanelRefReady,
   useOpenFilesMock,
 } = vi.hoisted(() => {
   const settingsContext = {
@@ -103,6 +104,7 @@ const {
     current: { onReconnect?: () => void; onFileChanged?: (path: string, agentId: string) => void } | undefined;
   } = { current: undefined };
 
+  const chatPanelRefReady = { current: true };
   const useOpenFilesMock = vi.fn((agentId: string) => ({
     openFiles: [{ path: 'shared.md', name: 'shared.md', content: 'draft', savedContent: 'draft', dirty: dirtyStateByAgent[agentId] ?? false }],
     activeTab: 'shared.md',
@@ -138,6 +140,7 @@ const {
     resyncOpenFiles,
     closeFileSpy,
     dashboardOptions,
+    chatPanelRefReady,
     useOpenFilesMock,
   };
 });
@@ -419,10 +422,10 @@ vi.mock('@/features/chat/ChatPanel', () => ({
     sessionName?: string;
     agentHue?: string;
   }, ref) => {
-    useImperativeHandle(ref, () => ({
+    useImperativeHandle(ref, () => (chatPanelRefReady.current ? {
       focusInput: vi.fn(),
       addWorkspacePath: addWorkspacePathSpy,
-    }));
+    } : null as unknown as { focusInput: () => void; addWorkspacePath: typeof addWorkspacePathSpy }));
 
     return (
       <>
@@ -634,6 +637,7 @@ describe('App file workspace scoping', () => {
     settingsContext.kanbanVisible = true;
     settingsContext.showSystemResources = false;
     topBarRenderSnapshots.length = 0;
+    chatPanelRefReady.current = true;
     useOpenFilesMock.mockClear();
 
     Object.defineProperty(window, 'matchMedia', {
@@ -660,6 +664,23 @@ describe('App file workspace scoping', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Trigger add to chat' }));
 
     expect(addWorkspacePathSpy).toHaveBeenCalledWith('docs/note.md', 'file', 'bravo');
+  });
+
+  it('queues add-to-chat clicks made before lazy ChatPanel attaches and flushes them once ready', async () => {
+    sessionContext.currentSession = 'agent:bravo:main';
+    chatPanelRefReady.current = false;
+
+    const { rerender } = render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Trigger add to chat' }));
+    expect(addWorkspacePathSpy).not.toHaveBeenCalled();
+
+    chatPanelRefReady.current = true;
+    rerender(<App />);
+
+    await waitFor(() => {
+      expect(addWorkspacePathSpy).toHaveBeenCalledWith('docs/note.md', 'file', 'bravo');
+    });
   });
 
   it('does not expose add-to-chat from the file tree when file references are disabled', async () => {
@@ -761,7 +782,7 @@ describe('App file workspace scoping', () => {
 
     render(<App />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save shared.md' }));
     await waitFor(() => expect(saveFileByAgent.alpha).toHaveBeenCalledTimes(1));
     expect(saveFileByAgent.alpha).toHaveBeenLastCalledWith('shared.md', { reportFailure: true });
 
@@ -785,11 +806,11 @@ describe('App closing a file tab with unsaved edits', () => {
     dirtyStateByAgent.bravo = false;
   });
 
-  it('closes a tab without edits at once', () => {
+  it('closes a tab without edits at once', async () => {
     dirtyStateByAgent.alpha = false;
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
 
     expect(closeFileSpy).toHaveBeenCalledWith('shared.md');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
@@ -797,7 +818,7 @@ describe('App closing a file tab with unsaved edits', () => {
 
   it('asks before closing a tab with edits, and Cancel keeps the tab and its edits', async () => {
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
 
     expect(await screen.findByRole('alertdialog', { name: 'Unsaved changes' })).toHaveTextContent('shared.md has unsaved changes');
     expect(closeFileSpy).not.toHaveBeenCalled();
@@ -811,7 +832,7 @@ describe('App closing a file tab with unsaved edits', () => {
 
   it('Discard closes the tab without saving', async () => {
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
 
     expect(closeFileSpy).toHaveBeenCalledWith('shared.md');
@@ -824,7 +845,7 @@ describe('App closing a file tab with unsaved edits', () => {
     saveFileByAgent.alpha.mockReturnValue(new Promise((resolve) => { finishSave = resolve; }));
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     expect(saveFileByAgent.alpha).toHaveBeenCalledWith('shared.md');
@@ -841,7 +862,7 @@ describe('App closing a file tab with unsaved edits', () => {
     saveFileByAgent.alpha.mockResolvedValue({ ok: false, conflict: true });
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(setActiveFileTab).toHaveBeenCalledWith('shared.md'));
@@ -853,7 +874,7 @@ describe('App closing a file tab with unsaved edits', () => {
     saveFileByAgent.alpha.mockResolvedValueOnce({ ok: false });
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText('Could not save shared.md. Try again, or discard its changes.')).toBeInTheDocument();
@@ -872,7 +893,7 @@ describe('App closing a file tab with unsaved edits', () => {
     saveFileByAgent.alpha.mockResolvedValueOnce({ ok: false });
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Close shared.md' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close shared.md' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await screen.findByText(/Could not save shared.md/);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

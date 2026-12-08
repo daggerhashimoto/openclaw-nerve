@@ -5,7 +5,7 @@
  * Earlier today folded. Storage that cannot be read or written leaves the defaults in place.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 export type TodaySection = 'failing' | 'chats' | 'done' | 'earlier';
 type Layout = 'desk' | 'phone';
@@ -56,6 +56,11 @@ export function useTodaySections(compact: boolean) {
   const current = state.compact === compact ? state.open : readSections(compact);
   if (state.compact !== compact) setState({ compact, open: current });
 
+  const visibleOpenRef = useRef(current);
+  useLayoutEffect(() => {
+    visibleOpenRef.current = current;
+  });
+
   const set = useCallback((section: TodaySection, open: boolean) => {
     writeSection(compact, section, open);
     // Functional, so two sections set in one handler both stick.
@@ -65,12 +70,10 @@ export function useTodaySections(compact: boolean) {
     });
   }, [compact]);
   const toggle = useCallback((section: TodaySection) => {
-    setState((prev) => {
-      const base = prev.compact === compact ? prev.open : readSections(compact);
-      const nextOpen = !base[section];
-      writeSection(compact, section, nextOpen);
-      return { compact, open: { ...base, [section]: nextOpen } };
-    });
-  }, [compact]);
+    // Flip against the last rendered/visible state so clicking a collapsed heading while
+    // a navigation jump's set(section, true) is still queued opens it instead of closing it.
+    const nextOpen = !visibleOpenRef.current[section];
+    set(section, nextOpen);
+  }, [set]);
   return { open: current, set, toggle };
 }

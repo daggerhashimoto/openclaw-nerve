@@ -516,7 +516,11 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
     );
     await flushAsync();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(20);
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await flushAsync();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
     });
     await flushAsync();
     expect(screen.getByTestId('attention-phone')).toBeTruthy();
@@ -715,6 +719,10 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
       </Profiler>,
     );
 
+    const countdown = screen.getByText(/\d+:\d+\s+left$/);
+    const beforeText = countdown.textContent;
+    expect(beforeText).toBeTruthy();
+
     cardCommits = 0;
     for (let s = 0; s < 5; s++) {
       await act(async () => {
@@ -722,7 +730,8 @@ describe('Desk performance regression suite (baseline 013764e)', () => {
       });
     }
 
-    // Countdown tick should be isolated in a small leaf component, not re-rendering the entire 665-line card 5x/5s
+    // Countdown text must actually tick forward while keeping the card at 0 React commits
+    expect(countdown.textContent).not.toBe(beforeText);
     expect(cardCommits).toBe(0);
   });
 

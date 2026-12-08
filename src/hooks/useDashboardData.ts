@@ -19,13 +19,6 @@ import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
 // These are just safety nets for edge cases
 const MEMORY_POLL_INTERVAL = 60000; // 60s fallback (was 10s)
 
-let cachedTimeZone: string | undefined;
-function localTimeZone(): string {
-  if (cachedTimeZone === undefined) {
-    cachedTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-  }
-  return cachedTimeZone;
-}
 const TOKEN_POLL_INTERVAL = 60000;  // 60s fallback (was 30s)
 
 export type FileChangedHandler = (path: string, agentId: string) => void;
@@ -106,7 +99,7 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
     const requestRange = tokenRangeRef.current;
     // Days start and end on the operator's calendar, so the server needs the browser's zone.
     const params = new URLSearchParams({ range: requestRange });
-    const timeZone = localTimeZone();
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (timeZone) params.set('tz', timeZone);
 
     try {

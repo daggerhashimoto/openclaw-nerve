@@ -67,13 +67,48 @@ export function CreateTaskDialog({ open, onOpenChange, onCreate, columns }: Crea
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
 
-  /* Focus title on open */
+  /* Focus title on open unless focus has already moved to a control inside the dialog */
   useEffect(() => {
-    if (open) {
-      // Small delay so the dialog animation finishes
-      const t = setTimeout(() => titleRef.current?.focus(), 120);
-      return () => clearTimeout(t);
-    }
+    if (!open) return;
+
+    const getDialogContainer = (el: HTMLElement | null): HTMLElement | null =>
+      el?.closest<HTMLElement>('[data-slot="dialog-content"], [role="dialog"]') ??
+      el?.parentElement?.parentElement ??
+      null;
+
+    let focusInteracted = false;
+    const handleFocusIn = (event: FocusEvent) => {
+      const currentTitle = titleRef.current;
+      const dialogEl = getDialogContainer(currentTitle);
+      if (
+        event.target instanceof Node &&
+        dialogEl &&
+        event.target !== dialogEl &&
+        dialogEl.contains(event.target)
+      ) {
+        focusInteracted = true;
+      }
+    };
+    document.addEventListener('focusin', handleFocusIn);
+
+    // Small delay so the dialog animation finishes
+    const t = setTimeout(() => {
+      const currentTitle = titleRef.current;
+      if (!currentTitle || focusInteracted) return;
+      const dialogEl = getDialogContainer(currentTitle);
+      const active = document.activeElement;
+      const focusAlreadyInDialog = Boolean(
+        active && dialogEl && active !== dialogEl && dialogEl.contains(active),
+      );
+      if (!focusAlreadyInDialog) {
+        currentTitle.focus();
+      }
+    }, 120);
+
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('focusin', handleFocusIn);
+    };
   }, [open]);
 
   /* Reset form on close */

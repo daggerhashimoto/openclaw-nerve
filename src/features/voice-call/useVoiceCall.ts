@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { HANGUP_EVENT } from './androidAudioRoute';
+import { HANGUP_EVENT, SET_MUTED_EVENT } from './androidAudioRoute';
 import { closeVoiceCallKeepalive, VoiceCallApiError, voiceCallApi } from './api';
 import {
   initialVoiceCallState,
@@ -283,15 +283,20 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     dispatch({ type: 'CLOSED' });
   }, [closeCurrentSession, releaseMedia]);
 
-  const toggleMute = useCallback(() => {
-    if (stateRef.current.phase !== 'connected') return;
-    const next = !mutedRef.current;
-    mutedRef.current = next;
+  /** Mute or unmute the microphone; false when no call is connected to apply it to. */
+  const setMuted = useCallback((muted: boolean): boolean => {
+    if (stateRef.current.phase !== 'connected') return false;
+    mutedRef.current = muted;
     streamRef.current?.getAudioTracks().forEach((track) => {
-      track.enabled = !next;
+      track.enabled = !muted;
     });
-    dispatch({ type: 'MUTE', muted: next });
+    dispatch({ type: 'MUTE', muted });
+    return true;
   }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted(!mutedRef.current);
+  }, [setMuted]);
 
   const resumeAudio = useCallback(async () => {
     const transport = transportRef.current;
@@ -350,6 +355,17 @@ export function useVoiceCall(target: VoiceCallTarget | null): UseVoiceCallResult
     window.addEventListener(HANGUP_EVENT, onHangUp);
     return () => window.removeEventListener(HANGUP_EVENT, onHangUp);
   }, [end]);
+
+  // Mute in the iOS system call screen sets the same state as the Mute button.
+  // preventDefault() tells the app the requested state was applied.
+  useEffect(() => {
+    const onSetMuted = (event: Event) => {
+      const muted = (event as CustomEvent<{ muted?: unknown }>).detail?.muted;
+      if (typeof muted === 'boolean' && setMuted(muted)) event.preventDefault();
+    };
+    window.addEventListener(SET_MUTED_EVENT, onSetMuted);
+    return () => window.removeEventListener(SET_MUTED_EVENT, onSetMuted);
+  }, [setMuted]);
 
   return { state, audioBlocked, start, end, retry: start, toggleMute, resumeAudio };
 }

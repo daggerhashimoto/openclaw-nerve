@@ -151,6 +151,48 @@ describe('useVoiceCall', () => {
     unmount();
   });
 
+  it('applies Mute from the iOS call screen and confirms it with preventDefault', async () => {
+    api.create.mockResolvedValue(created('voice-a'));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(result.current.state.phase).toBe('connected'));
+    const track = (await vi.mocked(navigator.mediaDevices.getUserMedia).mock.results[0].value).getAudioTracks()[0];
+
+    const mute = new CustomEvent('nerve-android:set-muted', { detail: { muted: true }, cancelable: true });
+    act(() => { window.dispatchEvent(mute); });
+    expect(mute.defaultPrevented).toBe(true);
+    expect(track.enabled).toBe(false);
+    expect(result.current.state.muted).toBe(true);
+
+    // Setting the state it already has is applied too, not toggled.
+    const again = new CustomEvent('nerve-android:set-muted', { detail: { muted: true }, cancelable: true });
+    act(() => { window.dispatchEvent(again); });
+    expect(again.defaultPrevented).toBe(true);
+    expect(track.enabled).toBe(false);
+
+    const unmute = new CustomEvent('nerve-android:set-muted', { detail: { muted: false }, cancelable: true });
+    act(() => { window.dispatchEvent(unmute); });
+    expect(unmute.defaultPrevented).toBe(true);
+    expect(track.enabled).toBe(true);
+    expect(result.current.state.muted).toBe(false);
+    unmount();
+  });
+
+  it('does not confirm Mute from the iOS call screen before the call is connected', async () => {
+    api.create.mockImplementation(() => new Promise(() => undefined));
+    const { result, unmount } = renderHook(() => useVoiceCall(TARGET));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+
+    const mute = new CustomEvent('nerve-android:set-muted', { detail: { muted: true }, cancelable: true });
+    act(() => { window.dispatchEvent(mute); });
+    expect(mute.defaultPrevented).toBe(false);
+    expect(result.current.state.muted).toBe(false);
+
+    const malformed = new CustomEvent('nerve-android:set-muted', { detail: { muted: 'yes' }, cancelable: true });
+    act(() => { window.dispatchEvent(malformed); });
+    expect(malformed.defaultPrevented).toBe(false);
+    unmount();
+  });
+
   it('closes a stale create result without touching the newer call', async () => {
     let resolveA: (value: never) => void = () => undefined;
     api.create

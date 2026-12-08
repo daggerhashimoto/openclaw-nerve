@@ -12,14 +12,18 @@
  * asks for the loudspeaker with `{ type: 'audio-route', speaker }` and learns
  * the current route from the `nerve-android:audio-route` event the app
  * dispatches. Hang up in the app's notification dispatches
- * `nerve-android:hangup`, and the call ends itself. In a browser the bridge is
- * absent and nothing here renders or sends.
+ * `nerve-android:hangup`, and the call ends itself. Mute in the iOS system
+ * call screen (CallKit) dispatches a cancelable `nerve-android:set-muted` with
+ * `{ muted }`; the call applies it and calls `preventDefault()`, which tells
+ * the app the mute took effect. In a browser the bridge is absent and nothing
+ * here renders or sends.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 
 export const AUDIO_ROUTE_EVENT = 'nerve-android:audio-route';
 export const HANGUP_EVENT = 'nerve-android:hangup';
+export const SET_MUTED_EVENT = 'nerve-android:set-muted';
 
 export interface AndroidAudioBridge {
   postMessage(message: string): void;

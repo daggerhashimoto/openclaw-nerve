@@ -72,6 +72,14 @@ final class RegistrationRulesTests: XCTestCase {
         XCTAssertEqual(RegistrationRules.attemptAfter(statusCode: 503, now: now), RegistrationRules.Attempt(stamp: now, needsSignIn: false))
     }
 
+    func testAnEvictedOrRemovedDeviceIsGone() {
+        XCTAssertTrue(RegistrationRules.isDeviceGone(statusCode: 404, removed: false, code: "not_found"))
+        XCTAssertTrue(RegistrationRules.isDeviceGone(statusCode: 502, removed: true, code: nil))
+        XCTAssertFalse(RegistrationRules.isDeviceGone(statusCode: 502, removed: false, code: nil))
+        XCTAssertFalse(RegistrationRules.isDeviceGone(statusCode: 503, removed: false, code: "native_push_disabled"))
+        XCTAssertFalse(RegistrationRules.isDeviceGone(statusCode: 404, removed: false, code: nil))
+    }
+
     func testFingerprintCoversTheOriginTokenKeyAndVersion() {
         let key = Data(repeating: 1, count: 32)
         let digest = RegistrationRules.keyDigest(key)

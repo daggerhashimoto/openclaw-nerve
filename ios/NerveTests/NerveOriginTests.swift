@@ -29,6 +29,20 @@ final class NerveOriginTests: XCTestCase {
         XCTAssertTrue(NerveOrigin.isSameOrigin("https://nerve.example.ts.net:8443", URL(string: "https://nerve.example.ts.net:8443/chat")))
     }
 
+    func testMatchesWebKitSecurityOriginsOnTheDefaultPort() {
+        let origin = "https://nerve.example.ts.net"
+        // WebKit reports port 0 for https://host.
+        XCTAssertTrue(NerveOrigin.matchesSecurityOrigin(origin, scheme: "https", host: "nerve.example.ts.net", port: 0))
+        XCTAssertTrue(NerveOrigin.matchesSecurityOrigin(origin, scheme: "https", host: "Nerve.Example.ts.net", port: 443))
+        XCTAssertTrue(NerveOrigin.matchesSecurityOrigin("https://nerve.example.ts.net:443", scheme: "https", host: "nerve.example.ts.net", port: 0))
+        XCTAssertTrue(NerveOrigin.matchesSecurityOrigin("https://nerve.example.ts.net:8443", scheme: "https", host: "nerve.example.ts.net", port: 8443))
+        XCTAssertFalse(NerveOrigin.matchesSecurityOrigin(origin, scheme: "https", host: "nerve.example.ts.net", port: 8443))
+        XCTAssertFalse(NerveOrigin.matchesSecurityOrigin("https://nerve.example.ts.net:8443", scheme: "https", host: "nerve.example.ts.net", port: 0))
+        XCTAssertFalse(NerveOrigin.matchesSecurityOrigin(origin, scheme: "http", host: "nerve.example.ts.net", port: 0))
+        XCTAssertFalse(NerveOrigin.matchesSecurityOrigin(origin, scheme: "https", host: "evil.example", port: 0))
+        XCTAssertFalse(NerveOrigin.matchesSecurityOrigin(origin, scheme: "https", host: "", port: 0))
+    }
+
     func testResolvesOnlyRelativeAppPaths() {
         let origin = "https://nerve.example.ts.net"
         XCTAssertEqual(NerveOrigin.resolve(origin, path: "/?call=call_1234&action=answer")?.absoluteString, "https://nerve.example.ts.net/?call=call_1234&action=answer")

@@ -116,6 +116,13 @@ final class WebShellController: UIViewController {
         CallKitManager.shared.onHangup = { [weak self] in
             self?.hangUpFromCallKit()
         }
+        CallKitManager.shared.onSetMuted = { [weak self] muted, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            self.setWebCallMuted(muted, completion: completion)
+        }
         CallKitManager.shared.onRingingChanged = { [weak self] in
             self?.reportNativeRing()
         }
@@ -153,6 +160,26 @@ final class WebShellController: UIViewController {
         }
     }
 
+    /// Mute in CallKit. The page applies it to its microphone track and calls
+    /// `preventDefault()` on the cancelable event, so `dispatchEvent` returns
+    /// false exactly when the web call took the requested state.
+    private func setWebCallMuted(_ muted: Bool, completion: @escaping (Bool) -> Void) {
+        guard webView != nil else {
+            completion(false)
+            return
+        }
+        let value = muted ? "true" : "false"
+        let script = """
+        (function () {
+          var event = new CustomEvent('nerve-android:set-muted', { detail: { muted: \(value) }, cancelable: true });
+          return !window.dispatchEvent(event);
+        })()
+        """
+        webView.evaluateJavaScript(script) { result, error in
+            completion(error == nil && (result as? Bool) == true)
+        }
+    }
+
     private func evaluate(_ script: String) {
         guard webView != nil else { return }
         webView.evaluateJavaScript(script, completionHandler: nil)
@@ -169,7 +196,11 @@ final class WebShellController: UIViewController {
                 // Answering in the web call sheet must stop the CallKit ring.
                 CallKitManager.shared.silence(id: nil)
                 AudioSessionManager.shared.beginCall()
+                // A call answered in CallKit is now an established web call.
+                CallKitManager.shared.webCallDidStart()
             } else {
+                // Ends only an established web call; the bootstrap message of
+                // the page that is answering a CallKit call leaves it up.
                 hangupPending = false
                 CallKitManager.shared.endFromWeb()
                 if !CallKitManager.shared.hasAnsweredCall {
@@ -201,10 +232,18 @@ final class WebShellController: UIViewController {
     // MARK: - Links and downloads
 
     private func isNerveFrame(_ frame: WKFrameInfo) -> Bool {
-        let securityOrigin = frame.securityOrigin
-        guard securityOrigin.protocol == "https" else { return false }
-        let port = securityOrigin.port == 443 ? "" : ":\(securityOrigin.port)"
-        return "https://\(securityOrigin.host.lowercased())\(port)" == origin
+        isNerveOrigin(frame.securityOrigin)
+    }
+
+    /// WebKit reports port 0 for the default port, so `https://host` arrives
+    /// as port 0; `NerveOrigin.matchesSecurityOrigin` treats 0 and 443 alike.
+    private func isNerveOrigin(_ securityOrigin: WKSecurityOrigin) -> Bool {
+        NerveOrigin.matchesSecurityOrigin(
+            origin,
+            scheme: securityOrigin.protocol,
+            host: securityOrigin.host,
+            port: securityOrigin.port
+        )
     }
 
     private func openExternally(_ url: URL) {
@@ -291,7 +330,8 @@ extension WebShellController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         model.loading = true
         hangupPending = false
-        // A new page tears down the old WebRTC call.
+        // A new page tears down the old WebRTC call. A call answered in
+        // CallKit is kept while this is its own answer navigation.
         CallKitManager.shared.endFromWeb()
     }
 
@@ -333,11 +373,8 @@ extension WebShellController: WKUIDelegate {
         type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        let port = origin.port == 443 ? "" : ":\(origin.port)"
-        let matches = origin.protocol == "https"
-            && "https://\(origin.host.lowercased())\(port)" == self.origin
         // Nerve is a voice call: microphone only, never camera.
-        decisionHandler(matches && type == .microphone ? .grant : .deny)
+        decisionHandler(isNerveOrigin(origin) && type == .microphone ? .grant : .deny)
     }
 
     func webView(

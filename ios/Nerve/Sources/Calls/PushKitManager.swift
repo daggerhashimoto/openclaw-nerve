@@ -1,3 +1,4 @@
+import CallKit
 import Foundation
 import PushKit
 
@@ -55,7 +56,14 @@ extension PushKitManager: PKPushRegistryDelegate {
         }
         let settings = NerveSettings.shared
         guard let message = CallMessage.open(data: data, deviceId: settings.deviceId, key: settings.payloadKey) else {
-            completion()
+            // Sealed with an old key (the server switched and the old one still
+            // sends), for another device id, or malformed. PushKit still needs a
+            // CallKit report: it names no agent and ends at once.
+            CallKitManager.shared.reportAndEnd(
+                callerName: CallKitManager.genericCallerName,
+                reason: .failed,
+                completion: completion
+            )
             return
         }
         switch message {
@@ -63,7 +71,13 @@ extension PushKitManager: PKPushRegistryDelegate {
             CallKitManager.shared.reportIncoming(call, completion: completion)
         case .ended(let ended):
             CallKitManager.shared.endIfRinging(id: ended.id, notifyMissed: ended.wasMissed)
-            completion()
+            // Nerve sends no call-ended over VoIP, but one that arrives still
+            // needs its own CallKit report.
+            CallKitManager.shared.reportAndEnd(
+                callerName: CallKitManager.genericCallerName,
+                reason: .remoteEnded,
+                completion: completion
+            )
         }
     }
 }

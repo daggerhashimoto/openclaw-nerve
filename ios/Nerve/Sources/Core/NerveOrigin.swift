@@ -39,6 +39,16 @@ enum NerveOrigin {
         return "https://\(host)\(port)" == origin
     }
 
+    /// True when a WebKit security origin (a frame's, or a microphone
+    /// request's) is `origin`. WebKit reports port 0 when the origin uses its
+    /// scheme's default port, so 0 and 443 both mean no port; `origin` is
+    /// compared in its normalized form, so an explicit `:443` matches too.
+    static func matchesSecurityOrigin(_ origin: String, scheme: String, host: String, port: Int) -> Bool {
+        guard scheme.lowercased() == "https", !host.isEmpty else { return false }
+        let suffix = port == 0 || port == 443 ? "" : ":\(port)"
+        return "https://\(host.lowercased())\(suffix)" == (normalize(origin) ?? origin)
+    }
+
     /// A relative app path (`/…`, not `//…`) resolved on `origin`. Absolute
     /// URLs from a push or an intent are refused.
     static func resolve(_ origin: String, path: String?) -> URL? {

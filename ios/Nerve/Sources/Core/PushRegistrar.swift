@@ -121,8 +121,17 @@ final class PushRegistrar: ObservableObject {
         do {
             let response = try await NerveAPI.request(origin: origin, method: "POST", path: "/api/native/devices/\(id)/test")
             if response.ok { return "Sent. The phone should ring within a few seconds." }
-            if (response.body?["removed"] as? Bool) == true, settings.deviceId == id {
+            let gone = RegistrationRules.isDeviceGone(
+                statusCode: response.code,
+                removed: (response.body?["removed"] as? Bool) == true,
+                code: response.body?["code"] as? String
+            )
+            if gone, settings.deviceId == id {
+                // Forget the registration so the next refresh posts it again
+                // instead of reporting the cached one as registered.
                 settings.clearRegistration()
+                settings.lastRegistrationAttempt = 0
+                report("Nerve no longer has this phone. Open Nerve or tap Register to register it again.")
                 notifyRingingChanged()
             }
             return "Test failed: \(response.error)"

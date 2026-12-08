@@ -8,6 +8,10 @@ private struct ActiveCall {
     let message: IncomingCall
     var answered: Bool
     var ended: Bool
+    /// The page reported its web call active after Answer. Until then the
+    /// call is in its answer handoff: the answer navigation and the answered
+    /// page's bootstrap `call-active=false` come first and must not end it.
+    var webCallStarted = false
 }
 
 /// Reports incoming agent calls to CallKit, handles Answer and Decline, and
@@ -16,11 +20,21 @@ private struct ActiveCall {
 final class CallKitManager: NSObject {
     static let shared = CallKitManager()
 
+    /// The caller name for a VoIP push that is reported only to be ended:
+    /// one this phone could not open or validate names no agent.
+    static let genericCallerName = "Nerve"
+    /// How long an answered call may wait for its web call to start before
+    /// CallKit's call is ended (the page never loaded, or the answer failed).
+    private static let answerHandoffLimit: TimeInterval = 60
+
     /// Set by the web shell once it exists. Until then an answered call's path
     /// waits in `pendingPath` (the app may have been launched by the call).
     var onOpenPath: ((String) -> Void)?
     /// Ask the page to end its web call when Hang up is tapped in CallKit.
     var onHangup: (() -> Void)?
+    /// Ask the page to mute or unmute its web call (Mute in CallKit). The
+    /// handler reports whether the page applied the requested state.
+    var onSetMuted: ((Bool, @escaping (Bool) -> Void) -> Void)?
     /// The answer to "does this phone ring for calls?" may have changed.
     var onRingingChanged: (() -> Void)?
 
@@ -65,13 +79,14 @@ final class CallKitManager: NSObject {
             }
             return
         }
+        // PushKit still needs a CallKit report for a push that must not ring.
         guard !reportedIds.contains(message.id) else {
-            completion()
+            reportAndEnd(callerName: message.agentName, reason: .remoteEnded, completion: completion)
             return
         }
         // One call at a time, matching the Android ring and the web call sheet.
         guard !calls.values.contains(where: { !$0.ended }) else {
-            completion()
+            reportAndEnd(callerName: message.agentName, reason: .unanswered, completion: completion)
             return
         }
 
@@ -80,16 +95,7 @@ final class CallKitManager: NSObject {
         if reportedIds.count > 64 { reportedIds.removeAll() }
         calls[uuid] = ActiveCall(uuid: uuid, message: message, answered: false, ended: false)
 
-        let update = CXCallUpdate()
-        update.remoteHandle = CXHandle(type: .generic, value: message.agentName)
-        update.localizedCallerName = message.agentName
-        update.hasVideo = false
-        update.supportsHolding = false
-        update.supportsGrouping = false
-        update.supportsUngrouping = false
-        update.supportsDTMF = false
-
-        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+        provider.reportNewIncomingCall(with: uuid, update: callUpdate(callerName: message.agentName)) { [weak self] error in
             DispatchQueue.main.async {
                 guard let self else {
                     completion()
@@ -105,6 +111,40 @@ final class CallKitManager: NSObject {
                 self.notifyRingingChanged()
                 completion()
             }
+        }
+    }
+
+    /// Report a VoIP push that must not ring to CallKit and end it at once:
+    /// a second call while one is up, a repeated push, or a payload this phone
+    /// cannot open or validate. PushKit requires a CallKit report for every
+    /// VoIP push; an app that completes one without reporting is terminated,
+    /// and repeated misses can stop its VoIP pushes. `completion` runs after
+    /// `reportNewIncomingCall` has answered.
+    func reportAndEnd(callerName: String, reason: CXCallEndedReason, completion: @escaping () -> Void = {}) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.reportAndEnd(callerName: callerName, reason: reason, completion: completion)
+            }
+            return
+        }
+        let uuid = UUID()
+        let provider = self.provider
+        provider.reportNewIncomingCall(with: uuid, update: callUpdate(callerName: callerName)) { error in
+            DispatchQueue.main.async {
+                if error == nil {
+                    provider.reportCall(with: uuid, endedAt: Date(), reason: reason)
+                }
+                completion()
+            }
+        }
+    }
+
+    /// The page says its web call is up. An answered call leaves its answer
+    /// handoff: from now on the web call ending ends the CallKit call too.
+    func webCallDidStart() {
+        for call in calls.values where call.answered && !call.ended && !call.webCallStarted {
+            calls[call.uuid]?.webCallStarted = true
+            timeouts.removeValue(forKey: call.uuid)?.cancel()
         }
     }
 
@@ -132,9 +172,12 @@ final class CallKitManager: NSObject {
         finish(call)
     }
 
-    /// The page says its web call ended, or Hang up was tapped in the app.
+    /// The page says its web call ended, or the page navigated away from an
+    /// established web call. A call still in its answer handoff is kept: the
+    /// answer navigation and the new page's bootstrap `call-active=false`
+    /// come before its web call starts.
     func endFromWeb() {
-        guard let call = calls.values.first(where: { $0.answered && !$0.ended }) else { return }
+        guard let call = calls.values.first(where: { $0.answered && !$0.ended && $0.webCallStarted }) else { return }
         provider.reportCall(with: call.uuid, endedAt: Date(), reason: .remoteEnded)
         finish(call)
     }
@@ -151,6 +194,32 @@ final class CallKitManager: NSObject {
         } else {
             pendingPath = path
         }
+    }
+
+    private func callUpdate(callerName: String) -> CXCallUpdate {
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: callerName)
+        update.localizedCallerName = callerName
+        update.hasVideo = false
+        update.supportsHolding = false
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsDTMF = false
+        return update
+    }
+
+    private func scheduleHandoffTimeout(for uuid: UUID) {
+        let work = DispatchWorkItem { [weak self] in
+            self?.handoffTimedOut(uuid)
+        }
+        timeouts[uuid] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerHandoffLimit, execute: work)
+    }
+
+    private func handoffTimedOut(_ uuid: UUID) {
+        guard let call = calls[uuid], call.answered, !call.ended, !call.webCallStarted else { return }
+        provider.reportCall(with: uuid, endedAt: Date(), reason: .failed)
+        finish(call)
     }
 
     private func scheduleTimeout(for uuid: UUID, deadline: Date) {
@@ -212,6 +281,7 @@ extension CallKitManager: CXProviderDelegate {
         timeouts.removeValue(forKey: action.callUUID)?.cancel()
         action.fulfill()
         AudioSessionManager.shared.beginCall()
+        scheduleHandoffTimeout(for: action.callUUID)
         openPath(call.message.answerPath ?? "/")
         notifyRingingChanged()
     }
@@ -233,7 +303,18 @@ extension CallKitManager: CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-        action.fulfill()
+        // The microphone belongs to the web call; only the page can mute it.
+        guard calls[action.callUUID]?.answered == true, let onSetMuted else {
+            action.fail()
+            return
+        }
+        onSetMuted(action.isMuted) { applied in
+            if applied {
+                action.fulfill()
+            } else {
+                action.fail()
+            }
+        }
     }
 
     func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {

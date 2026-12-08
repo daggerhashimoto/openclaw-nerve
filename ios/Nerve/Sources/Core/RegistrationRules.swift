@@ -51,6 +51,13 @@ enum RegistrationRules {
         statusCode == 401 ? Attempt(stamp: 0, needsSignIn: true) : Attempt(stamp: now, needsSignIn: false)
     }
 
+    /// Nerve no longer has this device: the test push said its token was
+    /// removed, or the device record is gone (`404` with `code: "not_found"`,
+    /// an evicted device). Either way the cached registration is stale.
+    static func isDeviceGone(statusCode: Int, removed: Bool, code: String?) -> Bool {
+        removed || (statusCode == 404 && code == "not_found")
+    }
+
     static func keyDigest(_ key: Data) -> String {
         SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
     }

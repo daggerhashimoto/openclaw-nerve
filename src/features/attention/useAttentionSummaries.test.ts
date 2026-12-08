@@ -863,4 +863,37 @@ describe('desk hardening regressions — AttentionView integration', () => {
       expect(screen.queryByTestId('attention-clear-title')).toBeNull();
     }
   });
+
+  it('pauses summary fetches while offline and catches up once when online', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({
+        summaries: {
+          'agent:linus:main': { status: 'ready', text: 'Done.', judged: true, lastSpeaker: 'operator', updatedAt: Date.now() },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const origDesc = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    try {
+      renderHook(() => useAttentionSummaries({
+        active: true,
+        sessionKeys: ['agent:linus:main'],
+        signal: 's1',
+      }));
+      await act(async () => { await Promise.resolve(); await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fetchMock).toHaveBeenCalledTimes(0);
+
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+      await act(async () => {
+        window.dispatchEvent(new Event('online'));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      if (origDesc) Object.defineProperty(navigator, 'onLine', origDesc);
+      else Reflect.deleteProperty(navigator, 'onLine');
+    }
+  });
 });

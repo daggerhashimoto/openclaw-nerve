@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import type { ThreadSummary } from '../useAttentionSummaries';
 
 export const DAY_SUMMARY_URL = '/api/attention/day-summary';
@@ -74,14 +75,38 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
     let timer: ReturnType<typeof setTimeout> | undefined;
     let polls = 0;
     let recoveryPolls = 0;
+    let held = false;
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    const isPaused = () => (
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      || !readOnlineStatus()
+    );
 
     const scheduleRecovery = () => {
+      if (isPaused()) {
+        held = true;
+        return;
+      }
       const delay = DAY_SUMMARY_RECOVERY_DELAYS_MS[Math.min(recoveryPolls, DAY_SUMMARY_RECOVERY_DELAYS_MS.length - 1)];
       recoveryPolls += 1;
-      timer = setTimeout(() => { void run(); }, delay);
+      timer = setTimeout(() => {
+        timer = undefined;
+        void run();
+      }, delay);
     };
 
     const run = async () => {
+      if (isPaused()) {
+        held = true;
+        return;
+      }
       const reqController = new AbortController();
       let timedOut = false;
       const onParentAbort = () => reqController.abort();
@@ -98,9 +123,16 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
         if (next.status === 'pending') {
           if (polls < DAY_SUMMARY_MAX_POLLS) {
             setState({ day: body.day, summary: next });
+            if (isPaused()) {
+              held = true;
+              return;
+            }
             const delay = DAY_SUMMARY_POLL_DELAYS_MS[Math.min(polls, DAY_SUMMARY_POLL_DELAYS_MS.length - 1)];
             polls += 1;
-            timer = setTimeout(() => { void run(); }, delay);
+            timer = setTimeout(() => {
+              timer = undefined;
+              void run();
+            }, delay);
           } else {
             // Fast polls exhausted: stop infinite shimmer while continuing bounded recovery polling.
             setState((prev) => {
@@ -130,6 +162,10 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
         }
       } catch (err) {
         if (controller.signal.aborted) return;
+        if (!readOnlineStatus()) {
+          held = true;
+          return;
+        }
         const reason = timedOut
           ? 'Timed out'
           : err instanceof Error && err.message.trim()
@@ -148,9 +184,35 @@ export function useDaySummary({ active, facts, signal }: Options): DaySummarySta
     };
     void run();
 
+    const resumeIfHeld = () => {
+      if (!held || isPaused()) return;
+      held = false;
+      clearTimer();
+      polls = 0;
+      void run();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      resumeIfHeld();
+    };
+
+    const unsubscribeOnline = subscribeToOnlineStatus((online) => {
+      if (!online) return;
+      resumeIfHeld();
+    });
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
     return () => {
       controller.abort();
-      if (timer) clearTimeout(timer);
+      clearTimer();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+      unsubscribeOnline();
     };
   }, [active, factsId, signal]);
 

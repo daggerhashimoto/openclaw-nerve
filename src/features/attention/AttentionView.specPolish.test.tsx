@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import {
@@ -728,6 +728,15 @@ describe('Desk DESIGN.md spec polish (PR 7)', () => {
     const sinceSection = container.querySelector('section[aria-labelledby="attention-since"]');
     expect(sinceSection).toBeTruthy();
     expect(sinceSection?.className).toContain('attention-rail-column');
+
+    const toggle = within(sinceSection as HTMLElement).getByRole('button', { name: /1 finished/i });
+    fireEvent.click(toggle);
+    const head = sinceSection?.querySelector('.attention-row-head');
+    expect(head).toBeTruthy();
+    expect(head?.className).toContain('grid-cols-[minmax(0,1fr)]');
+    expect(head?.className).not.toContain('gap-2');
+    expect(head?.className).not.toContain('pr-1');
+    expect(head?.querySelector('[data-testid="attention-row-main"]')).toBeNull();
 
     const css = readIndexCss();
     expect(css).toMatch(/\.attention-rail-column\s+\.attention-row-head[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)/);

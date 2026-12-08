@@ -144,4 +144,29 @@ describe('useDaySummary regressions (D-05, D-46)', () => {
     expect(result.current).toMatchObject({ status: 'ready', text: 'Recovered brief.' });
     expect((result.current as { error?: string } | undefined)?.error).toBeUndefined();
   });
+
+  it('pauses requests while offline and triggers one catch-up fetch when back online', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ summary: { status: 'ready', text: 'Online brief.', updatedAt: NOW } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const origDesc = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    try {
+      const { result } = renderHook(() => useDaySummary({ active: true, facts: BASE_FACTS, signal: 'sig-1' }));
+      await act(async () => { await Promise.resolve(); await vi.advanceTimersByTimeAsync(120_000); });
+      expect(fetchMock).toHaveBeenCalledTimes(0);
+
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+      await act(async () => {
+        window.dispatchEvent(new Event('online'));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.current).toMatchObject({ status: 'ready', text: 'Online brief.' });
+    } finally {
+      if (origDesc) Object.defineProperty(navigator, 'onLine', origDesc);
+      else Reflect.deleteProperty(navigator, 'onLine');
+    }
+  });
 });

@@ -701,5 +701,19 @@ describe('Desk keyboard shortcuts & reduced motion', () => {
     // Outside pointerdown closes the shortcuts panel
     fireEvent.pointerDown(document.body);
     expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
+
+    // An explicitly non-modal alertdialog (e.g. IncomingCallSheet) must not block board shortcuts or Escape
+    const callSheet = document.createElement('div');
+    callSheet.setAttribute('role', 'alertdialog');
+    callSheet.setAttribute('aria-modal', 'false');
+    document.body.appendChild(callSheet);
+    try {
+      fireEvent.keyDown(document.body, { key: '?' });
+      expect(screen.getByTestId('attention-shortcuts')).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(screen.queryByTestId('attention-shortcuts')).toBeNull();
+    } finally {
+      callSheet.remove();
+    }
   });
 });

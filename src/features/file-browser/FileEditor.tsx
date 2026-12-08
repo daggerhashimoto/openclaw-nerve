@@ -48,8 +48,14 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
     let destroyed = false;
 
     const setup = async () => {
-      const langExt = await getLanguageExtension(file.name, latestContentRef.current);
+      let docContent = latestContentRef.current;
+      let langExt = await getLanguageExtension(file.name, docContent);
       if (destroyed) return;
+      if (latestContentRef.current !== docContent) {
+        docContent = latestContentRef.current;
+        langExt = await getLanguageExtension(file.name, docContent);
+        if (destroyed) return;
+      }
 
       const extensions: Extension[] = [
         lineNumbers(),
@@ -94,7 +100,7 @@ export function FileEditor({ file, onContentChange, onSave, onRetry }: FileEdito
       }
 
       const state = EditorState.create({
-        doc: latestContentRef.current,
+        doc: docContent,
         extensions,
       });
 

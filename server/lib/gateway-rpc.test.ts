@@ -357,5 +357,16 @@ describe('gateway-rpc (persistent WebSocket)', () => {
       mod.closeGatewayRpc();
       await expect(pendingCall).rejects.toThrow(/Gateway RPC closed|Gateway connection closed/);
     });
+
+    it('drainAndCloseGatewayRpc waits for in-flight RPCs to settle and then rejects new calls permanently', async () => {
+      const mod = await importFreshGatewayRpc();
+      rpcHandler = () => ({ ok: true });
+      await mod.gatewayRpcCall('health.ping', {});
+
+      const drainPromise = mod.drainAndCloseGatewayRpc(500);
+      await drainPromise;
+      expect(mod.isGatewayRpcShuttingDown()).toBe(true);
+      await expect(mod.gatewayRpcCall('after.shutdown', {})).rejects.toThrow(/shutting down/i);
+    });
   });
 });

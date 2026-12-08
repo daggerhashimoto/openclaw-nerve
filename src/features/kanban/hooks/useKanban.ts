@@ -105,7 +105,7 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
 
   /* ── Fetch ── */
 
-  const fetchTasks = useCallback(async (f?: KanbanFilters, { silent = false }: { silent?: boolean } = {}) => {
+  const fetchTasks = useCallback(async (f?: KanbanFilters, { silent = false }: { silent?: boolean } = {}): Promise<boolean> => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -123,10 +123,12 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
       setTasks(data.items);
       setTotal(data.total);
       if (!silent) setError(null);
+      return true;
     } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof DOMException && err.name === 'AbortError') return false;
       // Only surface errors on explicit fetches, not silent polls
       if (!silent) setError(err instanceof Error ? err.message : 'Unknown error');
+      return false;
     } finally {
       if (!silent) setLoading(false);
     }
@@ -216,9 +218,10 @@ export function useKanban({ active = true }: { active?: boolean } = {}) {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       if (res.status === 409) {
-        await fetchTasks(undefined, { silent: true });
-        const err = new Error('version_conflict');
-        (err as VersionConflictError).latest = body.latest;
+        const refreshed = await fetchTasks(undefined, { silent: true });
+        const err = new Error('version_conflict') as VersionConflictError & { refreshed?: boolean };
+        err.latest = body.latest;
+        err.refreshed = refreshed;
         throw err;
       }
       throw new Error(body.details || body.error || `HTTP ${res.status}`);

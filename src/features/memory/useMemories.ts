@@ -263,8 +263,8 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     const requestGeneration = generationRef.current;
     setError(null);
 
-    let rollbackSnapshot: Memory[] | null = null;
-    let targetIndices: number[] = [];
+    let removedRows: Memory[] = [];
+    let anchorIndex = 0;
 
     // Dim the matching rows while the request runs. The request goes out whether or not a row matches:
     // the server answers for the file, and its 404 is the error shown.
@@ -288,8 +288,8 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
         indicesToDelete = Array.from({ length: endIndex - removedIndex }, (_, i) => removedIndex + i);
       }
 
-      rollbackSnapshot = prev;
-      targetIndices = indicesToDelete;
+      anchorIndex = removedIndex;
+      removedRows = indicesToDelete.map(i => prev[i]);
 
       return prev.map((m, i) =>
         indicesToDelete.includes(i) ? { ...m, deleting: true } : m
@@ -304,14 +304,26 @@ export function useMemories(initialMemories: Memory[] = [], agentId = 'main'): U
     };
     const removeTimeout = scheduleTimeout(removeDeleting, 300);
 
+    const sameMemoryRow = (a: Memory, b: Memory) =>
+      a.text === b.text && a.type === b.type && a.date === b.date;
+
     const rollbackFailure = (message: string) => {
       clearTimeout(removeTimeout);
       timeoutsRef.current = timeoutsRef.current.filter(activeTimeout => activeTimeout !== removeTimeout);
       setMemories(prev => {
-        if (removedAfterDelay && rollbackSnapshot) {
-          return rollbackSnapshot.map((m, i) =>
-            targetIndices.includes(i) ? { ...m, deleting: false, failed: true } : m
+        if (removedAfterDelay && removedRows.length > 0) {
+          // Restore only affected rows into current state, preserving unrelated rows added
+          // by a concurrent refresh and avoiding duplicates if already restored.
+          const next = prev.map(m =>
+            removedRows.some(r => sameMemoryRow(m, r)) ? { ...m, deleting: false, failed: true } : m
           );
+          const missing = removedRows
+            .filter(r => !next.some(m => sameMemoryRow(m, r)))
+            .map(r => ({ ...r, deleting: false, failed: true }));
+          if (missing.length === 0) return next;
+          const insertAt = Math.min(anchorIndex, next.length);
+          next.splice(insertAt, 0, ...missing);
+          return next;
         }
         return prev.map(m =>
           m.deleting ? { ...m, deleting: false, failed: true } : m

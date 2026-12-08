@@ -179,6 +179,24 @@ describe('subagent-spawn helper', () => {
     expect(warnSpy).toHaveBeenCalled();
   });
 
+  it('skips rollback deletion when sessions.send is interrupted by gateway shutdown', async () => {
+    const rpcMock = vi.spyOn(gatewayRpc, 'gatewayRpcCall').mockImplementation(async (method, params) => {
+      if (method === 'sessions.create') return { key: 'agent:reviewer:subagent:canonical' };
+      if (method === 'sessions.send' && params.key === 'agent:reviewer:subagent:canonical') {
+        throw new gatewayRpc.GatewayRpcClosedError('Gateway RPC closed');
+      }
+      if (method === 'sessions.delete') return { ok: true };
+      throw new Error(`unexpected call: ${method}`);
+    });
+
+    await expect(spawnSubagent({
+      parentSessionKey: 'agent:reviewer:main',
+      task: 'Reply with exactly: OK',
+    })).rejects.toThrow('Gateway RPC closed');
+
+    expect(rpcMock).not.toHaveBeenCalledWith('sessions.delete', expect.anything());
+  });
+
   it('reports completion back to the parent on direct success', async () => {
     const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
     let listPolls = 0;

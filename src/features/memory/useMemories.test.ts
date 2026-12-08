@@ -289,4 +289,54 @@ describe('useMemories', () => {
     expect(result.current.memories).toHaveLength(2);
     expect(result.current.memories[1]).toMatchObject({ text: 'deploy', failed: true, deleting: false });
   });
+
+  it('preserves unrelated rows added by a concurrent refresh when rolling back a late delete failure', async () => {
+    const deleteRequest = createDeferred<Response>();
+
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = getRequestUrl(input);
+      if (url.pathname === '/api/memories' && init?.method === 'DELETE') {
+        return deleteRequest.promise;
+      }
+      if (url.pathname === '/api/memories') {
+        return createJsonResponse([
+          { type: 'item', text: 'keep me' },
+          { type: 'item', text: 'added during delete' },
+        ]);
+      }
+      return createJsonResponse({ ok: false, error: 'Unexpected request' }, { ok: false, status: 500 });
+    });
+
+    const initialMemories: Memory[] = [
+      { type: 'item', text: 'keep me' },
+      { type: 'item', text: 'delete me' },
+    ];
+    const { result } = renderHook(() => useMemories(initialMemories, 'main'));
+
+    let deletePromise!: Promise<boolean>;
+    act(() => {
+      deletePromise = result.current.deleteMemory('delete me', 'item');
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(result.current.memories.map((m) => m.text)).toEqual(['keep me']);
+
+    // A refresh adds a new row while the DELETE is still in flight
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.memories.map((m) => m.text)).toEqual(['keep me', 'added during delete']);
+
+    // Now the DELETE fails: 'delete me' is restored without wiping out 'added during delete'
+    await act(async () => {
+      deleteRequest.resolve(createJsonResponse({ ok: false, error: 'Write failed' }, { ok: false, status: 500 }));
+      await deletePromise;
+    });
+
+    expect(result.current.memories.map((m) => m.text)).toContain('keep me');
+    expect(result.current.memories.map((m) => m.text)).toContain('added during delete');
+    expect(result.current.memories.map((m) => m.text)).toContain('delete me');
+  });
 });

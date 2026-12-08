@@ -509,7 +509,7 @@ app.post(
                 if (lines[i].trim() !== '') { insertAt = i + 1; break; }
               }
               lines.splice(insertAt, 0, bulletLine);
-              content = cleanBlankLines(lines).join('\n');
+              content = lines.join('\n');
             } else {
               content = `${content.trimEnd()}\n\n${sectionHeader}\n${bulletLine}\n`;
             }

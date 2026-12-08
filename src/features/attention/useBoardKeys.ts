@@ -41,7 +41,7 @@ const ITEM_KEYS: Record<string, ItemCommand> = {
 };
 
 const MODAL_OVERLAY =
-  '[role="dialog"][aria-modal="true"], [role="alertdialog"], [role="dialog"][data-slot="dialog-content"], dialog[open]';
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"]:not([aria-modal="false"]), [role="dialog"][data-slot="dialog-content"], dialog[open]';
 
 function hasExternalOverlay(): boolean {
   if (typeof document === 'undefined') return false;

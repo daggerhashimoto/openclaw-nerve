@@ -196,3 +196,20 @@ export function flattenTree(
   walk(roots);
   return result;
 }
+
+/** Flatten every node in the tree regardless of row expansion state (used by agent navigation). */
+export function flattenAllTreeNodes(roots: TreeNode[]): TreeNode[] {
+  const result: TreeNode[] = [];
+
+  function walk(nodes: TreeNode[]) {
+    for (const node of nodes) {
+      result.push(node);
+      if (node.children.length > 0) {
+        walk(node.children);
+      }
+    }
+  }
+
+  walk(roots);
+  return result;
+}

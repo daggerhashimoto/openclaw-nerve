@@ -1,6 +1,6 @@
 import type { Session } from '@/types';
 import { isTopLevelAgentSessionKey } from './sessionKeys';
-import { buildAgentSidebarTree, flattenTree } from './sessionTree';
+import { buildAgentSidebarTree, flattenAllTreeNodes } from './sessionTree';
 
 /**
  * The main agent Cmd+Up (`-1`) or Cmd+Down (`1`) opens: the nearest agent row above or below the
@@ -14,7 +14,7 @@ export function getAdjacentAgentSessionKey(
   direction: 1 | -1,
   pinnedKeys?: ReadonlySet<string>,
 ): string | null {
-  const rows = flattenTree(buildAgentSidebarTree(sessions, { pinnedKeys }), {}).map((node) => node.key);
+  const rows = flattenAllTreeNodes(buildAgentSidebarTree(sessions, { pinnedKeys })).map((node) => node.key);
   const agentRows = rows.flatMap((key, index) => (isTopLevelAgentSessionKey(key) ? [index] : []));
   if (agentRows.length === 0) return null;
 

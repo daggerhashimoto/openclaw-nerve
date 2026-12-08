@@ -16,7 +16,7 @@ import app from './app.js';
 import { releaseWhisperContext } from './services/whisper-local.js';
 import { config, validateConfig, printStartupBanner, probeGateway } from './lib/config.js';
 import { setupWebSocketProxy, closeAllWebSockets } from './lib/ws-proxy.js';
-import { closeGatewayRpc } from './lib/gateway-rpc.js';
+import { drainAndCloseGatewayRpc } from './lib/gateway-rpc.js';
 import { startFileWatcher, stopFileWatcher } from './lib/file-watcher.js';
 import { httpsListenerEnabled, startHttpsListener } from './lib/https-listener.js';
 import { getCallRequestStore } from './lib/call-requests.js';
@@ -126,7 +126,6 @@ function shutdown(signal: string) {
   console.log(`\n[openclaw-ui] ${signal} received, shutting down...`);
 
   stopFileWatcher();
-  closeGatewayRpc();
   closeAllWebSockets();
   releaseWhisperContext().catch(() => {});
 
@@ -139,6 +138,9 @@ function shutdown(signal: string) {
       console.log('[openclaw-ui] HTTPS server closed');
     });
   }
+
+  // Drain in-flight gateway RPCs before closing the persistent gateway socket.
+  void drainAndCloseGatewayRpc(4000);
 
   // Give connections 5s to drain, then force exit
   setTimeout(() => {

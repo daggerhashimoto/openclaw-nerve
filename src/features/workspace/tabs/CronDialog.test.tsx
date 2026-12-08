@@ -497,5 +497,28 @@ describe('CronDialog', () => {
       expect(intervalSelect.value).toBe('600000');
       expect(screen.getByRole('option', { name: '10 minutes (custom)' })).toBeInTheDocument();
     });
+
+    it('allows saving edits to an existing announce job whose stored channel is empty', async () => {
+      const { onSubmit } = renderDialog({
+        mode: 'edit',
+        channels: [],
+        initialData: makeJob({
+          name: 'Legacy announce',
+          message: 'Original prompt',
+          delivery: { mode: 'announce' },
+        }),
+      });
+
+      const promptInput = screen.getByLabelText('Prompt');
+      await userEvent.clear(promptInput);
+      await userEvent.type(promptInput, 'Updated prompt');
+      await save(/save changes/i);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0]![0]).toMatchObject({
+        payload: { kind: 'agentTurn', message: 'Updated prompt' },
+        delivery: { mode: 'announce' },
+      });
+    });
   });
 });

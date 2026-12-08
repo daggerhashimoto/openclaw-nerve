@@ -277,7 +277,14 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
       return;
     }
 
-    if (payloadKind === 'agentTurn' && deliveryMode === 'announce' && !deliveryChannel) {
+    const preservesExistingImplicitChannel =
+      mode === 'edit' && prefill?.delivery?.mode === 'announce' && !prefillChannel;
+    if (
+      payloadKind === 'agentTurn' &&
+      deliveryMode === 'announce' &&
+      !deliveryChannel &&
+      !preservesExistingImplicitChannel
+    ) {
       setError('Select a delivery channel or switch to "Keep it inside Nerve"');
       return;
     }
@@ -349,7 +356,7 @@ export function CronDialog({ open, onClose, onSubmit, mode, initialData }: CronD
     } else {
       setError(`Failed to ${mode === 'edit' ? 'update' : 'create'} cron job`);
     }
-  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode]);
+  }, [name, scheduleKind, cronExpr, cronTz, everyMs, atTime, payloadKind, targetSessionKey, targetAgentId, jobEnabled, message, model, savedModelRef, jobId, deliveryMode, deliveryChannel, deliveryTo, onSubmit, handleClose, mode, prefill?.delivery?.mode, prefillChannel]);
 
   if (!open) return null;
 

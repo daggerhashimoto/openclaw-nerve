@@ -136,6 +136,18 @@ export async function latestSemverTagVersionAsync(cwd: string): Promise<string |
 
 function requestJson(url: string, headers: Record<string, string>, timeoutMs: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishResolve = (value: unknown) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
     const req = https.request(
       url,
       {
@@ -151,23 +163,39 @@ function requestJson(url: string, headers: Record<string, string>, timeoutMs: nu
           body += chunk;
         });
 
+        res.on('error', (err) => {
+          finishReject(err instanceof Error ? err : new Error(String(err)));
+        });
+
+        res.on('aborted', () => {
+          finishReject(new Error('Response aborted'));
+        });
+
+        res.on('close', () => {
+          if (!res.complete) {
+            finishReject(new Error('Response closed prematurely'));
+          }
+        });
+
         res.on('end', () => {
           const status = res.statusCode ?? 0;
           if (status < 200 || status >= 300) {
-            reject(new Error(`HTTP ${status}`));
+            finishReject(new Error(`HTTP ${status}`));
             return;
           }
 
           try {
-            resolve(JSON.parse(body));
+            finishResolve(JSON.parse(body));
           } catch {
-            reject(new Error('Invalid JSON response'));
+            finishReject(new Error('Invalid JSON response'));
           }
         });
       },
     );
 
-    req.on('error', reject);
+    req.on('error', (err) => {
+      finishReject(err instanceof Error ? err : new Error(String(err)));
+    });
     req.on('timeout', () => {
       req.destroy(new Error('request timeout'));
     });

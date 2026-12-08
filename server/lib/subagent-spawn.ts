@@ -8,7 +8,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { gatewayRpcCall } from './gateway-rpc.js';
+import { GatewayRpcClosedError, gatewayRpcCall, isGatewayRpcShuttingDown } from './gateway-rpc.js';
 
 export type SubagentCleanupMode = 'keep' | 'delete';
 
@@ -472,6 +472,11 @@ async function launchDirect(params: SpawnSubagentParams): Promise<SpawnSubagentR
       idempotencyKey: `subagent-spawn:${Date.now()}:${randomUUID().slice(0, 8)}`,
     }) as { runId?: string };
   } catch (sendError) {
+    // Do not delete the child session if server shutdown interrupted the RPC:
+    // the gateway may already have accepted sessions.send.
+    if (sendError instanceof GatewayRpcClosedError || isGatewayRpcShuttingDown()) {
+      throw sendError;
+    }
     try {
       await gatewayRpcCall('sessions.delete', {
         key: sessionKey,

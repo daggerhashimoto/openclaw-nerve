@@ -452,10 +452,13 @@ export function useKanbanDragDrop({
         if (snapshotRef.current) {
           setTasksOptimistic(() => snapshotRef.current!);
         }
-        const msg =
-          err instanceof Error && err.message === 'version_conflict'
-            ? 'Task was modified by someone else — board refreshed'
-            : 'Failed to move task — reverted';
+        const isConflict = err instanceof Error && err.message === 'version_conflict';
+        const refreshed = isConflict && (err as { refreshed?: boolean }).refreshed !== false;
+        const msg = isConflict
+          ? refreshed
+            ? 'Task was modified by someone else (board refreshed)'
+            : 'Task was modified by someone else, but refreshing the board failed'
+          : 'Failed to move task; reverted';
         onError?.(msg);
       } finally {
         snapshotRef.current = null;

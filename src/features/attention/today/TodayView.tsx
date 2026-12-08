@@ -342,7 +342,7 @@ export const TodayView = memo(function TodayView({
     [summarizeActive, allAnswered, day, unseenFailing, factChats, missingKey, waitingForFacts, agentNames],
   );
   const summary = useDaySummary({
-    active: active && summarize && !offline,
+    active: active && summarize,
     facts,
     signal: `${refreshSignal}|${Math.floor(now / SUMMARY_REASK_MS)}`,
   });
@@ -610,7 +610,10 @@ export const TodayView = memo(function TodayView({
   );
 
   if (render) {
-    const noParagraph = Boolean(summary && !summary.text && summary.status !== 'pending');
+    const noParagraph = Boolean(
+      (offline && !summary?.text) ||
+      (summary && !summary.text && summary.status !== 'pending'),
+    );
     const daySummaryError =
       summary?.status === 'error' && (disconnectedSince === null || Boolean(summary.error))
         ? (summary.error ?? '')

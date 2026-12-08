@@ -362,13 +362,7 @@ The server log has the details under `[crons]` and `[gateway-rpc]`.
 
 **Automatic provider:** a request without a provider uses OpenAI if its key is set, then Replicate if its key is set, then Edge. The browser always sends its selected provider. Xiaomi MiMo is used only when selected.
 
-### Same text keeps the old voice
-
-**Symptom:** After changing the voice, a reply you already heard plays in the old voice.
-
-**Cause:** TTS audio is cached in memory (1 hour by default, `TTS_CACHE_TTL_MS`). For Edge, Replicate and Xiaomi, the voice configured on the server is not part of the cache key, so identical text returns the cached audio.
-
-**Fix:** Restart Nerve to clear the cache, or wait for the entry to expire.
+**Caching:** TTS audio is cached in memory (1 hour by default, `TTS_CACHE_TTL_MS`). The cache key includes the resolved provider, model, voice (including Qwen voice/language settings for Replicate), style/instructions, and text, so changing the voice or style in Settings takes effect immediately without replaying stale audio.
 
 ### Edge TTS fails silently
 

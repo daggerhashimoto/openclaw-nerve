@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildAccessPlan, applyAccessPlanToConfig, requiresAuthentication, serveTargetPort } from './access-plan.js';
+import { buildAccessPlan, applyAccessPlanToConfig, isWildcardHost, requiresAuthentication, serveTargetPort } from './access-plan.js';
 
 const EXAMPLE_TS_DNS = 'example-node.tail0000.ts.net';
 const EXAMPLE_TS_IPV4 = '100.64.0.42';
@@ -80,6 +80,7 @@ describe('buildAccessPlan', () => {
       sslPort: '4443',
       remoteHost: '10.0.0.5',
     })).toMatchObject({
+      bindHost: '10.0.0.5',
       browserOrigins: ['http://10.0.0.5:3080', 'https://10.0.0.5:4443'],
       gatewayAllowedOrigins: ['http://10.0.0.5:3080', 'https://10.0.0.5:4443'],
       cspConnectExtra: [
@@ -89,6 +90,74 @@ describe('buildAccessPlan', () => {
         'wss://10.0.0.5:4443',
       ],
     });
+  });
+
+  it('preserves wildcard bindHost (0.0.0.0) while deriving origins from reachable remoteHost', () => {
+    const plan = buildAccessPlan({
+      profile: 'custom',
+      port: '3080',
+      sslPort: '3443',
+      bindHost: '0.0.0.0',
+      remoteHost: '192.168.1.50',
+    });
+
+    expect(plan).toMatchObject({
+      bindHost: '0.0.0.0',
+      browserOrigins: ['http://192.168.1.50:3080', 'https://192.168.1.50:3443'],
+      gatewayAllowedOrigins: ['http://192.168.1.50:3080', 'https://192.168.1.50:3443'],
+      cspConnectExtra: [
+        'http://192.168.1.50:3080',
+        'ws://192.168.1.50:3080',
+        'https://192.168.1.50:3443',
+        'wss://192.168.1.50:3443',
+      ],
+      wsAllowedHosts: ['192.168.1.50'],
+      followUpSteps: [],
+    });
+  });
+
+  it('preserves wildcard bindHost (::) and formats IPv6 remoteHost with brackets', () => {
+    const plan = buildAccessPlan({
+      profile: 'custom',
+      port: '3080',
+      bindHost: '::',
+      remoteHost: 'fd00::10',
+    });
+
+    expect(plan).toMatchObject({
+      bindHost: '::',
+      browserOrigins: ['http://[fd00::10]:3080'],
+      gatewayAllowedOrigins: ['http://[fd00::10]:3080'],
+      cspConnectExtra: ['http://[fd00::10]:3080', 'ws://[fd00::10]:3080'],
+      wsAllowedHosts: ['fd00::10'],
+      followUpSteps: [],
+    });
+  });
+
+  it('never emits wildcard ALLOWED_ORIGINS when custom mode only receives 0.0.0.0 or ::', () => {
+    for (const wildcard of ['0.0.0.0', '::', '[::]']) {
+      const plan = buildAccessPlan({
+        profile: 'custom',
+        port: '3080',
+        remoteHost: wildcard,
+      });
+
+      expect(plan.bindHost).toBe(wildcard);
+      expect(plan.browserOrigins).toEqual([]);
+      expect(plan.cspConnectExtra).toEqual([]);
+      expect(plan.wsAllowedHosts).toEqual([]);
+      expect(plan.followUpSteps.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('recognizes IPv4 and IPv6 wildcard bind addresses via isWildcardHost', () => {
+    expect(isWildcardHost('0.0.0.0')).toBe(true);
+    expect(isWildcardHost('::')).toBe(true);
+    expect(isWildcardHost('[::]')).toBe(true);
+    expect(isWildcardHost('0:0:0:0:0:0:0:0')).toBe(true);
+    expect(isWildcardHost('127.0.0.1')).toBe(false);
+    expect(isWildcardHost('192.168.1.10')).toBe(false);
+    expect(isWildcardHost(undefined)).toBe(false);
   });
 
   it('adds the https origin to a tailscale-ip plan when HTTPS is on', () => {

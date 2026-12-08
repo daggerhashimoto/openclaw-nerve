@@ -51,6 +51,8 @@ import { detectedTokenNotice, detectedTokenPrompt, manualTokenHint, runGatewayCo
 import {
   applyAccessPlanToConfig,
   buildAccessPlan,
+  isLoopback,
+  isWildcardHost,
   requiresAuthentication,
   serveTargetPort,
   type AccessPlan,
@@ -110,11 +112,6 @@ function detectPrimaryIpv4(): string | null {
   return null;
 }
 
-/** Check whether a host string is a loopback address (IPv4, IPv6, or localhost). */
-function isLoopback(host: string): boolean {
-  return !host || host === '127.0.0.1' || host === 'localhost' || host === '::1';
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise(resolveTimer => setTimeout(resolveTimer, ms));
 }
@@ -147,7 +144,10 @@ function httpsListenerWillStart(config: EnvConfig): boolean {
  * scripts/lib/openclaw-skills.ts). install.sh and the updater run the same step
  * themselves, so under the installer there is nothing left to do here.
  */
-function installSkills(): void {
+function installSkills(isRemoteGateway: boolean): void {
+  if (isRemoteGateway) {
+    info('Remote gateway detected: run `npm run skills:install` on the gateway host (or copy skills/ into its OpenClaw skills directory) so remote agents receive the bundled skills.');
+  }
   if (process.env.NERVE_INSTALLER) return;
   installBundledSkills({
     sourceDir: SKILLS_SRC,
@@ -253,7 +253,7 @@ async function main(): Promise<void> {
   }
 
   // Run interactive setup
-  const config = await collectInteractive(existing, prereqs);
+  const { config, isRemoteGateway } = await collectInteractive(existing, prereqs);
 
   // Write .env
   if (hasExisting) {
@@ -267,7 +267,7 @@ async function main(): Promise<void> {
   success('Configuration written to .env');
 
   // Install bundled agent skills
-  installSkills();
+  installSkills(isRemoteGateway);
 
   printSummary(config);
 
@@ -283,7 +283,7 @@ async function main(): Promise<void> {
 async function collectInteractive(
   existing: EnvConfig,
   prereqs: PrereqResult,
-): Promise<EnvConfig> {
+): Promise<{ config: EnvConfig; isRemoteGateway: boolean }> {
   const config: EnvConfig = { ...existing };
 
   // ── 1/5: Gateway Connection ──────────────────────────────────────
@@ -723,20 +723,46 @@ async function collectInteractive(
     });
     config.PORT = port;
 
-    const customHost = await input({
+    const customHost = (await input({
       theme: promptTheme,
       message: 'Bind address (127.0.0.1 = local only, 0.0.0.0 = all interfaces)',
       default: existing.HOST || DEFAULTS.HOST,
-    });
+    })).trim() || DEFAULTS.HOST;
+
+    let reachableHost = customHost;
+    if (isWildcardHost(customHost)) {
+      const detectedIp = detectPrimaryIpv4();
+      const enteredHost = await input({
+        theme: promptTheme,
+        message: 'Reachable hostname or IP address for browsers (for ALLOWED_ORIGINS)',
+        default: detectedIp || '',
+        validate: (val) => {
+          const trimmed = val.trim();
+          if (!trimmed) return 'Hostname or IP address is required when binding to a wildcard address';
+          if (isWildcardHost(trimmed)) return 'Enter a reachable hostname or IP address, not a wildcard bind address';
+          if (/\s|\/|@/.test(trimmed)) return 'Enter a hostname or IP address only (without scheme or path)';
+          return true;
+        },
+      });
+      reachableHost = enteredHost.trim();
+    }
 
     if (!isLoopback(customHost)) {
-      sslPort = await offerHttpsSetup(customHost);
+      sslPort = await offerHttpsSetup(reachableHost);
     } else {
       config.SSL_PORT = '';
     }
 
-    accessPlan = buildAccessPlan({ profile: 'custom', port, remoteHost: customHost, sslPort });
-    success(`Nerve will be available at http://${customHost}:${port}`);
+    accessPlan = buildAccessPlan({
+      profile: 'custom',
+      port,
+      bindHost: customHost,
+      remoteHost: reachableHost,
+      sslPort,
+    });
+    const displayOrigin = accessPlan.browserOrigins[0]
+      || `http://${customHost.includes(':') && !customHost.startsWith('[') ? `[${customHost}]` : customHost}:${port}`;
+    success(`Nerve will be available at ${displayOrigin}`);
   }
 
   delete config.ALLOWED_ORIGINS;
@@ -925,7 +951,7 @@ async function collectInteractive(
     if (existing.SESSIONS_DIR) config.SESSIONS_DIR = existing.SESSIONS_DIR;
   }
 
-  return config;
+  return { config, isRemoteGateway };
 }
 
 // ── Summary and next steps ───────────────────────────────────────────
@@ -1170,12 +1196,18 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
       config.SSL_PORT = '';
     }
 
+    const isWildcardBind = isWildcardHost(config.HOST);
+    const defaultRemoteHost = !isLoopback(config.HOST || '') && !isWildcardBind
+      ? config.HOST
+      : detectPrimaryIpv4() || (!isWildcardBind ? config.HOST : undefined) || DEFAULTS.HOST;
+
     accessPlan = buildAccessPlan({
       profile: requestedAccessMode as InstallerAccessProfile,
       port: config.PORT,
       sslPort: config.SSL_PORT,
       httpsEnabled: httpsListenerWillStart(config),
-      remoteHost: !isLoopback(config.HOST || '') ? config.HOST : detectPrimaryIpv4() || config.HOST || DEFAULTS.HOST,
+      bindHost: requestedAccessMode === 'custom' ? config.HOST : undefined,
+      remoteHost: defaultRemoteHost,
       tailscale: prereqs.tailscale,
     });
 
@@ -1259,7 +1291,7 @@ async function runDefaults(existing: EnvConfig, prereqs: PrereqResult): Promise<
 
   success('Configuration written to .env');
 
-  installSkills();
+  installSkills(gatewayLocation.locality === 'remote');
 
   printSummary(config);
   if (shouldPrintDeploymentGuides({ invokedFromInstaller: process.env.NERVE_INSTALLER === '1', defaultsMode: true })) {

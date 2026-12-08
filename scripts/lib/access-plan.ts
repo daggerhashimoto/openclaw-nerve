@@ -24,6 +24,8 @@ export interface BuildAccessPlanInput {
   sslPort?: string;
   /** Whether the HTTPS listener will start (certificates exist). Defaults to true. */
   httpsEnabled?: boolean;
+  /** Optional explicit bind address for custom mode (e.g. 0.0.0.0 or ::). */
+  bindHost?: string | null;
   remoteHost?: string | null;
   tailscale?: TailscaleState;
 }
@@ -100,6 +102,15 @@ function dedupe(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.map(value => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
 
+export function isWildcardHost(host: string | null | undefined): boolean {
+  if (!host) return false;
+  let normalized = host.trim().toLowerCase();
+  if (normalized.startsWith('[') && normalized.endsWith(']')) {
+    normalized = normalized.slice(1, -1);
+  }
+  return normalized === '0.0.0.0' || normalized === '::' || normalized === '0:0:0:0:0:0:0:0';
+}
+
 export function isLoopback(host: string | null | undefined): boolean {
   if (!host) return true;
   // Node's URL.hostname returns bracketed IPv6 literals (e.g. "[::1]"); strip
@@ -136,12 +147,16 @@ function splitCsv(value: string | null | undefined): string[] {
   return value?.split(',').map(s => s.trim()).filter(Boolean) ?? [];
 }
 
+function formatOriginHost(host: string): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+}
+
 function httpOrigin(host: string, port: string): string {
-  return `http://${host}:${port}`;
+  return `http://${formatOriginHost(host)}:${port}`;
 }
 
 function httpsOrigin(host: string, port: string): string {
-  return `https://${host}:${port}`;
+  return `https://${formatOriginHost(host)}:${port}`;
 }
 
 function websocketOrigin(origin: string): string {
@@ -211,9 +226,23 @@ export function buildAccessPlan(input: BuildAccessPlanInput): AccessPlan {
     }
 
     case 'custom': {
-      const host = input.remoteHost?.trim() || '127.0.0.1';
-      if (isLoopback(host)) return emptyPlan('custom', host);
-      return hostedPlan('custom', host, host, port, input.sslPort);
+      const bindHost = input.bindHost?.trim() || input.remoteHost?.trim() || '127.0.0.1';
+      if (isLoopback(bindHost)) return emptyPlan('custom', bindHost);
+
+      const advertisedHost = input.remoteHost?.trim() || '';
+      if (isWildcardHost(bindHost)) {
+        if (!advertisedHost || isWildcardHost(advertisedHost)) {
+          const plan = emptyPlan('custom', bindHost);
+          plan.followUpSteps.push('Provide a reachable hostname or IP address for ALLOWED_ORIGINS instead of a wildcard bind address.');
+          return plan;
+        }
+        if (isLoopback(advertisedHost)) return emptyPlan('custom', bindHost);
+        return hostedPlan('custom', bindHost, advertisedHost, port, input.sslPort);
+      }
+
+      const originHost = advertisedHost && !isWildcardHost(advertisedHost) ? advertisedHost : bindHost;
+      if (isLoopback(originHost)) return emptyPlan('custom', bindHost);
+      return hostedPlan('custom', bindHost, originHost, port, input.sslPort);
     }
 
     case 'tailscale-ip': {

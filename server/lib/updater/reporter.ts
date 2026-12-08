@@ -65,11 +65,18 @@ export function createReporter(verboseMode: boolean): Reporter {
     },
 
     async confirm(msg: string): Promise<boolean> {
-      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      const rl = createInterface({ input: process.stdin, output: process.stderr });
       return new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (value: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
+        rl.once('close', () => finish(false));
         rl.question(`  ${RAIL}  ${YELLOW}?${NC} ${msg} (y/N) `, (answer) => {
+          finish(answer.trim().toLowerCase() === 'y');
           rl.close();
-          resolve(answer.trim().toLowerCase() === 'y');
         });
       });
     },

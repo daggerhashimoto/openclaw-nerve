@@ -401,7 +401,7 @@ Every task has a `version` that increments on each mutation. `PATCH /api/kanban/
 { "error": "version_conflict", "serverVersion": 5, "latest": { "...": "..." } }
 ```
 
-Workflow actions check the task's status. `POST /api/kanban/tasks/:id/approve` also accepts an optional `version` field and returns `409 version_conflict` if the task changed since it was reviewed; execute, complete, reject and abort do not take a version.
+Workflow actions check the task's status. `POST /api/kanban/tasks/:id/approve` also accepts an optional `version` field and returns `409 version_conflict` if the task changed since it was reviewed. That check runs only when the caller sends the reviewed `version`: without it, approving a task that changed while it was in review succeeds, as long as the task is still in review. Execute, complete, reject and abort do not take a version.
 
 ### Execution
 

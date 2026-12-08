@@ -3805,7 +3805,14 @@ Sends a test `notice` ("Nerve notifications are on"). Rate limited to 5 per minu
 
 Proxies OpenClaw browser realtime Talk sessions (WebRTC) so provider credentials never reach the browser. The Gateway creates the realtime provider session and returns a short-lived `clientSecret` and `offerUrl`, which Nerve holds in memory under a single-use `callToken` (60 second TTL, up to 64 pending offers). The browser posts its WebRTC SDP offer to Nerve with that `callToken`, and Nerve exchanges it with the voice provider on the server.
 
-All 8 routes sit behind the standard `/api/*` session cookie authentication when `NERVE_AUTH=true` and use the general rate limit (`60/min` per client, method and path). Every `sessionKey` must be agent-scoped (`agent:<id>:<rest>`, for example `agent:main:main`). Provider credentials are stripped recursively from Gateway responses (`stripSecretFields`) and redacted from error text.
+All 8 routes sit behind the standard `/api/*` session cookie authentication when `NERVE_AUTH=true` and use the general rate limit (`60/min` per client, method and path). Every `sessionKey` must be agent-scoped (`agent:<id>:<rest>`, for example `agent:main:main`). Every `voiceSessionId`, and the transcript `entryId`, must match `[A-Za-z0-9_-]{1,128}`; anything else is `400` (`code: "invalid_request"`).
+
+What each route does with credentials:
+- `create` keeps the provider `clientSecret`, `offerUrl` and `offerHeaders` in server memory and returns only the fields shown below; `offer` uses them on the server.
+- `catalog` drops credential fields (keys such as `apiKey`, `accessToken`, `clientSecret`, `secret`, `password`, `authorization`) recursively from the Gateway response (`stripSecretFields`).
+- `wait` returns only `status`, `error` and `terminalReply` (`disposition`, `text`).
+- `tool-call`, `steer`, `transcript` and `close` return the Gateway result unchanged, without `stripSecretFields`.
+- Gateway RPC errors on every route except `offer` pass through `redactCredentialText`, which masks `sk-`, `ek-` and `rk-` keys and bearer tokens in the message. `offer` makes no Gateway call: its errors carry Nerve's own message or, when the provider cannot be reached, the fetch error text, without redaction.
 
 | Method | Path | Gateway RPC | Purpose |
 |--------|------|-------------|---------|
@@ -3861,7 +3868,7 @@ Returns `502` (`code: "provider_not_ready"`) if the Gateway does not return `tra
 
 Consumes the single-use `callToken` immediately (even if the provider rejects the offer), verifies the stored `offerUrl` targets either the configured Gateway origin or `api.openai.com`, posts the SDP with `Content-Type: application/sdp` and `Authorization: Bearer <clientSecret>`, and returns `{ "sdp": "<answer-sdp>" }` (max 512 KiB).
 
-Returns `410` (`code: "offer_expired"`) if the token is unknown or expired, or `502` (`code: "connection_failed"`) on untrusted URLs, provider errors, or invalid SDP answers.
+Returns `400` (`code: "invalid_request"`) if `callToken` is missing or not 16 to 128 chars, `410` (`code: "offer_expired"`) if the token is unknown or expired, or `502` (`code: "connection_failed"`) on untrusted URLs, provider errors, or invalid SDP answers.
 
 ### `POST /api/voice-call/tool-call`
 
@@ -3883,7 +3890,7 @@ Forwards `talk.client.steer` to the Gateway and returns its JSON result.
 
 ### `POST /api/voice-call/transcript`
 
-**Request body:** `{ "sessionKey": "agent:main:main", "voiceSessionId": "vs_abc123", "entryId": "...", "role": "user" | "assistant", "text": "...", "timestamp?": 1764360000000 }` (`text` 1 to 20,000 chars; `timestamp` defaults to `Date.now()`).
+**Request body:** `{ "sessionKey": "agent:main:main", "voiceSessionId": "vs_abc123", "entryId": "...", "role": "user" | "assistant", "text": "...", "timestamp?": 1764360000000 }` (`voiceSessionId` and `entryId` must match `[A-Za-z0-9_-]{1,128}`, else `400`; `text` 1 to 20,000 chars; `timestamp` defaults to `Date.now()`).
 
 Forwards `talk.client.transcript` to the Gateway and returns its JSON result.
 
@@ -3897,8 +3904,8 @@ Clears any unused pending offer for `callToken`, forwards `talk.client.close` to
 
 | Status | `code` | Condition |
 |--------|--------|-----------|
-| `400` | `invalid_request` | Missing or invalid JSON body or schema violation |
-| `410` | `offer_expired` | `callToken` is missing, already consumed, or past its 60 s TTL |
+| `400` | `invalid_request` | Missing or invalid JSON body or schema violation, including an `offer` without a `callToken` |
+| `410` | `offer_expired` | `callToken` is unknown, already consumed or cleared by `close`, or past its 60 s TTL |
 | `502` | `provider_not_ready`, `gateway_limit`, `connection_failed`, `gateway_error` | Provider not configured, Gateway session capacity reached, SDP/provider failure, or other Gateway RPC error |
 | `504` | `gateway_unavailable` | Gateway unreachable or RPC timeout |
 

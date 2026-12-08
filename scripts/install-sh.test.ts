@@ -61,6 +61,8 @@ interface Scenario {
   /** A launchd agent plist from an earlier install. */
   existingPlist?: boolean;
   sudo?: 'nopasswd' | 'denied';
+  /** The Linux package manager on PATH: apt-get (Debian family), or dnf or yum alone (Fedora family). */
+  packageManager?: 'apt-get' | 'dnf' | 'yum';
   apt?: 'ok' | 'fail';
   ffmpeg?: boolean;
   speechModel?: 'cached' | 'download-fails';
@@ -85,7 +87,10 @@ interface Scenario {
   nodeDir?: string;
   /** false: OpenClaw has no gateway token, so the installer cannot write .env. */
   gatewayToken?: boolean;
-  /** Override primary group returned by `id -gn` for systemd Group= resolution tests. */
+  /**
+   * Primary group `id -gn` reports for the user, so systemd Group= does not depend on the
+   * host (on macOS it is usually `staff`). Defaults to the user name.
+   */
   primaryGroup?: string;
   /**
    * Runs the interactive setup wizard, which the stub `npm run setup` ends with this exit code:
@@ -177,11 +182,16 @@ case "$1" in
 esac`,
   'apt-get': `echo "apt-get $*" >> "$STUB_CALLS"
 if [ "$STUB_APT" = fail ]; then echo "E: Unable to locate package" >&2; exit 100; fi`,
+  dnf: 'echo "dnf $*" >> "$STUB_CALLS"',
+  yum: 'echo "yum $*" >> "$STUB_CALLS"',
   ffmpeg: 'exit 0',
+  // The primary group comes from the scenario; every other id call reaches the real tool.
+  id: `if [ "$1" = -gn ] && [ -n "$STUB_PRIMARY_GROUP" ]; then printf '%s\\n' "$STUB_PRIMARY_GROUP"; exit 0; fi
+exec "$STUB_REAL_ID" "$@"`,
 };
 
 /** Stubs a scenario can leave off PATH; each lives in its own directory. */
-const OPTIONAL_STUBS = ['systemctl', 'launchctl', 'apt-get', 'ffmpeg'] as const;
+const OPTIONAL_STUBS = ['systemctl', 'launchctl', 'apt-get', 'dnf', 'yum', 'ffmpeg'] as const;
 type OptionalStub = (typeof OPTIONAL_STUBS)[number];
 
 interface Toolbox {
@@ -284,6 +294,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     existingUnit: false,
     existingPlist: false,
     sudo: 'nopasswd',
+    packageManager: 'apt-get',
     apt: 'ok',
     ffmpeg: true,
     speechModel: 'cached',
@@ -300,7 +311,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     pathChars: '',
     nodeDir: undefined,
     gatewayToken: true,
-    primaryGroup: undefined,
+    primaryGroup: USERNAME,
     setupExit: undefined,
     ...scenario,
   } satisfies Scenario;
@@ -341,7 +352,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
   if (s.platform === 'Darwin') {
     present.add('launchctl');
   } else {
-    present.add('apt-get');
+    present.add(s.packageManager);
     if (s.systemd !== 'absent') present.add('systemctl');
   }
   if (s.ffmpeg) present.add('ffmpeg');
@@ -354,16 +365,6 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     symlinkSync(process.execPath, nodeBin);
     pathDirs.unshift(nodeDir);
   }
-  if (s.primaryGroup !== undefined) {
-    const idDir = path.join(root, 'id-override');
-    mkdirSync(idDir);
-    writeStub(
-      idDir,
-      'id',
-      `if [ "$1" = "-gn" ]; then printf '%s\\n' "$STUB_PRIMARY_GROUP"; exit 0; fi\nexec "${findTool('id')}" "$@"`,
-    );
-    pathDirs.unshift(idDir);
-  }
 
   const env: NodeJS.ProcessEnv = {
     HOME: home,
@@ -372,6 +373,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     PATH: pathDirs.join(':'),
     STUB_CALLS: callsFile,
     STUB_REAL_SLEEP: findTool('sleep'),
+    STUB_REAL_ID: findTool('id'),
     STUB_PLATFORM: s.platform,
     STUB_SUDO: s.sudo,
     STUB_APT: s.apt,
@@ -383,7 +385,7 @@ async function install(scenario: Scenario = {}): Promise<InstallRun> {
     STUB_LAUNCHD: s.launchd,
     STUB_NERVE_HEALTH: s.nerveHealth,
     STUB_HEALTH_DELAY: String(s.healthDelaySeconds),
-    STUB_PRIMARY_GROUP: s.primaryGroup ?? '',
+    STUB_PRIMARY_GROUP: s.primaryGroup,
     STUB_SETUP_EXIT: s.setupExit === undefined ? '' : String(s.setupExit),
   };
 
@@ -1486,6 +1488,19 @@ describe.skipIf(isRoot).concurrent('install.sh', () => {
       expect(run.output).toMatch(/ffmpeg install failed/);
       expect(run.output).toContain(SUCCESS_BANNER);
     }, TEST_TIMEOUT_MS);
+
+    for (const packageManager of ['dnf', 'yum'] as const) {
+      it(`installs ffmpeg with ${packageManager} on a Fedora-family host and finishes the install`, async ({ expect }) => {
+        const run = await install({ packageManager, ffmpeg: false });
+
+        expect(run.code).toBe(0);
+        expect(run.output).not.toMatch(/can only be used in a function/);
+        expect(run.calls).toContain(`sudo -n ${packageManager} install -y -q ffmpeg`);
+        expect(run.calls).toContain(`${packageManager} install -y -q ffmpeg`);
+        expect(run.output).toMatch(/ffmpeg installed/);
+        expect(run.output).toContain(SUCCESS_BANNER);
+      }, TEST_TIMEOUT_MS);
+    }
 
     it('skips ffmpeg auto-install with a manual hint when sudo is unavailable', async ({ expect }) => {
       const run = await install({ ffmpeg: false, sudo: 'denied' });

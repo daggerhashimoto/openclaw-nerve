@@ -1075,7 +1075,8 @@ else
         cmd "${ROOT_PREFIX}apt-get install -y ffmpeg"
       fi
     elif $IS_FEDORA; then
-      local pkg_mgr="dnf"
+      # Top-level code, not a function, so a plain assignment: `local` here is a bash error.
+      pkg_mgr="dnf"
       command -v dnf &>/dev/null || pkg_mgr="yum"
       if can_run_as_root "Installing ffmpeg"; then
         if run_with_dots "Installing ffmpeg" run_as_root_quiet "$pkg_mgr" install -y -q ffmpeg; then

@@ -271,6 +271,7 @@ For a systemd user unit, use `systemctl --user restart nerve.service` instead of
 ```bash
 cat ~/.nerve/updater/last-good.json           # Get the snapshot commit ("ref")
 git checkout --force <ref> && npm install && npm run build \
+  && { npm pkg get scripts.build | grep -q build:server || npm run build:server; } \
   && sudo systemctl restart nerve.service     # user unit: systemctl --user restart nerve.service; macOS: launchctl kickstart -k gui/$(id -u)/com.nerve.server
 ```
-The `&&` stops at the first failing step, so the service is restarted only after the checkout, install and builds all succeed.
+The `npm pkg get` step does what the updater does: when the snapshot's `build` script does not run `build:server` (older tags such as 1.4.4 build only the frontend), it runs `npm run build:server` too. Otherwise `server-dist` could still hold the server from the failed update. The `&&` stops at the first failing step, so the service is restarted only after the checkout, install and builds all succeed.

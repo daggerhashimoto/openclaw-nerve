@@ -45,6 +45,14 @@ export function carryAsks(
   for (const [key, summary] of Object.entries(summaries)) {
     if (!asks(summary)) continue;
     const held = prev.get(key);
+    // Only a finished judgment says the chat's newest message asks this. While a new one is being
+    // written (or could not be), the Desk goes on showing the question it had, now beside the
+    // chat's newer time: that is no reading of the newer message, so the question keeps the
+    // activity it landed with, and one never read as finished is not carried at all.
+    if (summary.status !== 'ready') {
+      if (held) next.set(key, held);
+      continue;
+    }
     // The same judgment keeps the activity it landed with, so a chat that moved on stays dropped.
     if (held && held.summary.lastAt === summary.lastAt && held.summary.ask === summary.ask) {
       next.set(key, held);

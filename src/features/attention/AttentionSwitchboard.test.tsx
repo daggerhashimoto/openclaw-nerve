@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KanbanTask } from '@/features/kanban/types';
 import {
@@ -900,5 +900,53 @@ describe('the quiet desktop', () => {
     expect(docked).toHaveValue('Plan the 1.8 release');
     expect(docked).toHaveFocus();
     expect(askBoxes()).toEqual([docked]);
+  });
+
+  it('a send answered after the box has moved to the dock leaves what was typed there since', async () => {
+    quiet();
+    let answer: (value: { status: string }) => void = () => {};
+    // Only the send is held open; every other call answers at once, as the gateway would.
+    const rpc = vi.fn((method: string) => (method === 'chat.send'
+      ? new Promise<{ status: string }>((resolve) => { answer = resolve; })
+      : Promise.resolve({})));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: vi.fn(() => () => {}) } as never);
+    const { rerender } = renderSwitchboard();
+    const clear = await screen.findByTestId('attention-clear');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    fireEvent.change(box, { target: { value: 'Plan the 1.8 release' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('chat.send', expect.objectContaining({ message: 'Plan the 1.8 release' })));
+
+    // A question arrives before the gateway answers: the box moves to the dock, and more is typed.
+    questionsWith([makePrompt()]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    const docked = within(screen.getByTestId('attention-ask-dock')).getByRole('textbox', { name: 'Ask Forge' });
+    fireEvent.change(docked, { target: { value: 'Plan the 1.8 release, and list what slipped' } });
+
+    await act(async () => { answer({ status: 'started' }); });
+    expect(docked).toHaveValue('Plan the 1.8 release, and list what slipped');
+  });
+
+  it('a send answered after the box has moved still clears text that was not changed', async () => {
+    quiet();
+    let answer: (value: { status: string }) => void = () => {};
+    // Only the send is held open; every other call answers at once, as the gateway would.
+    const rpc = vi.fn((method: string) => (method === 'chat.send'
+      ? new Promise<{ status: string }>((resolve) => { answer = resolve; })
+      : Promise.resolve({})));
+    gatewayMock.mockReturnValue({ connectionState: 'connected', rpc, subscribe: vi.fn(() => () => {}) } as never);
+    const { rerender } = renderSwitchboard();
+    const clear = await screen.findByTestId('attention-clear');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    fireEvent.change(box, { target: { value: 'Plan the 1.8 release' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(rpc).toHaveBeenCalled());
+
+    questionsWith([makePrompt()]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    const docked = within(screen.getByTestId('attention-ask-dock')).getByRole('textbox', { name: 'Ask Forge' });
+    expect(docked).toHaveValue('Plan the 1.8 release');
+    await act(async () => { answer({ status: 'started' }); });
+    await waitFor(() => expect(docked).toHaveValue(''));
   });
 });

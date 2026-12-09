@@ -281,7 +281,16 @@ export const LaterGroup = memo(function LaterGroup({
               className={cn('flex min-w-0 items-center gap-x-2.5 text-[0.867rem]', compact ? 'min-h-[2.933rem] border-b border-border' : 'min-h-7 pl-1')}
             >
               <Pane state="off" label={isDismissal(entry) ? 'Dismissed' : entry.wake === 'change' ? 'Later until it changes' : 'Later'} />
-              <span className="min-w-0 flex-1 truncate text-foreground">{item.title}</span>
+              <span className="min-w-0 flex-1 truncate text-foreground">
+                {item.title}
+                {/* A chat question is titled with its agent; the question follows, as on its live row. */}
+                {item.kind === 'ask' && item.detail.ask && item.detail.ask !== item.title && (
+                  <>
+                    <span aria-hidden="true" className="text-muted-foreground">{' · '}</span>
+                    {item.detail.ask}
+                  </>
+                )}
+              </span>
               <span className="shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground">{laterWords(entry, now)}</span>
               <button
                 type="button"

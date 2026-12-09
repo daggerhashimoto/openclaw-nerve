@@ -1865,26 +1865,29 @@ export default function App({ onLogout }: AppProps) {
         ))}
       </main>
 
-      {/* Status Bar */}
-      <div className="nerve-statusbar-slot boot-panel" style={{ transitionDelay: '200ms' }}>
-        <StatusBar
-          connectionState={connectionState}
-          sessionCount={sessions.length}
-          sessions={sessions}
-          busyState={busyState}
-          unreadSessions={unreadSessions}
-          agentStatus={agentStatus}
-          awaitingSessions={awaitingSessions}
-          generating={isGenerating}
-          currentSessionKey={currentSession}
-          contextTokens={contextTokens}
-          contextLimit={contextLimit}
-          lastHeartbeatAt={lastHeartbeatAt}
-          performanceMode={performanceMode}
-          showResources={showSystemResources}
-          onOpenResources={openHostSettings}
-        />
-      </div>
+      {/* Status Bar. Not on a phone's Desk: its heading already gives the counts, and the room is
+          short. The shell's own padding keeps the Desk clear of the home indicator. */}
+      {!(isCompactLayout && viewMode === 'attention') && (
+        <div data-testid="statusbar-slot" className="nerve-statusbar-slot boot-panel" style={{ transitionDelay: '200ms' }}>
+          <StatusBar
+            connectionState={connectionState}
+            sessionCount={sessions.length}
+            sessions={sessions}
+            busyState={busyState}
+            unreadSessions={unreadSessions}
+            agentStatus={agentStatus}
+            awaitingSessions={awaitingSessions}
+            generating={isGenerating}
+            currentSessionKey={currentSession}
+            contextTokens={contextTokens}
+            contextLimit={contextLimit}
+            lastHeartbeatAt={lastHeartbeatAt}
+            performanceMode={performanceMode}
+            showResources={showSystemResources}
+            onOpenResources={openHostSettings}
+          />
+        </div>
+      )}
 
       {/* Command Palette */}
       {(paletteOpen || paletteMounted) && (

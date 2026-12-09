@@ -28,6 +28,10 @@ export class Connection {
   scopes: ReadonlySet<string> = new Set();
   clientId = 'unknown';
   instanceId: string | null = null;
+  /** The peer the socket came from (Nerve's server, through its proxy), for logs and HS-10's rules. */
+  remoteAddress: string | null = null;
+  /** The upgrade request's Origin header: Nerve's proxy forwards the browser page's. */
+  origin: string | null = null;
   /** The device block the connect carried (unverified until HS-10), or why there is none. */
   device: DeviceVerdict = { status: 'absent' };
   /** Requests this connection has open. */

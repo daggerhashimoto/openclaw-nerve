@@ -8,6 +8,7 @@ import type { HermesTransport } from './http.js';
 
 export type ModelsApi = Record<string, never>;
 
-export function createModelsApi(_transport: HermesTransport): ModelsApi {
+export function createModelsApi(transport: HermesTransport): ModelsApi {
+  void transport; // the API this area's card adds will use it
   return {};
 }

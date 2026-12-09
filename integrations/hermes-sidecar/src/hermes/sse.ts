@@ -25,6 +25,9 @@ export class SseParser {
   private data: string[] = [];
   private dataBytes = 0;
   private eventType = '';
+  /** The id the next dispatched event carries (the standard's "last event ID buffer"). */
+  private idBuffer: string | null = null;
+  /** The id of the last event dispatched. */
   private lastId: string | null = null;
   /** Comment lines seen so far (keepalives). */
   comments = 0;
@@ -68,12 +71,17 @@ export class SseParser {
     return out;
   }
 
-  /** The stream ended: an event without its blank line is dropped, per the standard. */
+  /**
+   * The stream ended: an event without its blank line is dropped, per the standard, and so is an
+   * id it carried (the event never happened).
+   */
   end(): void {
     this.buffer = '';
+    this.pendingCR = false;
     this.data = [];
     this.dataBytes = 0;
     this.eventType = '';
+    this.idBuffer = this.lastId;
   }
 
   /** The id of the last event that carried one. */
@@ -101,7 +109,7 @@ export class SseParser {
         this.data.push(value);
         break;
       case 'id':
-        if (!value.includes('\u0000')) this.lastId = value;
+        if (!value.includes('\u0000')) this.idBuffer = value;
         break;
       default:
         // `retry` and unknown fields: nothing for this client to do
@@ -116,7 +124,8 @@ export class SseParser {
     this.data = [];
     this.dataBytes = 0;
     this.eventType = '';
+    this.lastId = this.idBuffer;
     if (data.length === 0) return null;
-    return { event: type || 'message', data: data.join('\n'), id: this.lastId };
+    return { event: type || 'message', data: data.join('\n'), id: this.idBuffer };
   }
 }

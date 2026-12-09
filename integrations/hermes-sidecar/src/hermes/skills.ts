@@ -6,6 +6,7 @@ import type { HermesTransport } from './http.js';
 
 export type SkillsApi = Record<string, never>;
 
-export function createSkillsApi(_transport: HermesTransport): SkillsApi {
+export function createSkillsApi(transport: HermesTransport): SkillsApi {
+  void transport; // the API this area's card adds will use it
   return {};
 }

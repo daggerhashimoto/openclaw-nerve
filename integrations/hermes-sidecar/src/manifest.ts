@@ -88,8 +88,9 @@ export const METHODS: readonly MethodEntry[] = [
   m('question.list', 'operator.questions', 'unsupported', 'HS-05', NOT_YET),
   m('question.resolve', 'operator.questions', 'unsupported', 'HS-05', NOT_YET),
 
-  // HS-06: usage
+  // HS-06: usage (sessions.usage.logs feeds Desk activity, server/lib/attention-activity.ts)
   m('sessions.usage', 'operator.read', 'unsupported', 'HS-06', NOT_YET),
+  m('sessions.usage.logs', 'operator.read', 'unsupported', 'HS-06', NOT_YET),
   m('usage.status', 'operator.read', 'unsupported', 'HS-06', NOT_YET),
 
   // HS-07: session events

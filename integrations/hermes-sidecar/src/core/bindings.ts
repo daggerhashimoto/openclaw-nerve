@@ -72,13 +72,14 @@ export function recordRunRows(state: SidecarState, send: SendRecord, rows: reado
   const lastRowId = span.length > 0 ? span[span.length - 1].id : userRowId;
   let terminal: HermesMessageRow | null = null;
   if (send.status === 'completed' || send.status === 'cancelled' || send.status === 'interrupted') {
+    // The newest reply after the last tool call: narration beside a tool call never ended a run
     for (let i = span.length - 1; i >= 0; i--) {
       const row = span[i];
+      if (row.role === 'user' || (row.role === 'assistant' && Array.isArray(row.tool_calls) && row.tool_calls.length > 0)) break;
       if (row.role === 'assistant' && row.display_kind !== 'hidden' && textOf(row.content).trim()) {
         terminal = row;
         break;
       }
-      if (row.role === 'user' || (row.role === 'assistant' && Array.isArray(row.tool_calls) && row.tool_calls.length > 0)) break;
     }
   }
   state.putSend({ ...send, userRowId, lastRowId, terminalRowId: terminal?.id ?? null });

@@ -9,6 +9,7 @@ import type { HermesTransport } from './http.js';
 
 export type JobsApi = Record<string, never>;
 
-export function createJobsApi(_transport: HermesTransport): JobsApi {
+export function createJobsApi(transport: HermesTransport): JobsApi {
+  void transport; // the API this area's card adds will use it
   return {};
 }

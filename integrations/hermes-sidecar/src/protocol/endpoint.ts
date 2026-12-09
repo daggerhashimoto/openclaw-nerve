@@ -70,7 +70,7 @@ export class GatewayEndpoint<Ctx> {
   }
 
   /** Take a newly upgraded socket. */
-  handle(ws: WebSocket, _req: IncomingMessage): void {
+  handle(ws: WebSocket, req: IncomingMessage): void {
     const { hub, log } = this.options;
     if (this.closing) {
       ws.close(1012, 'shutting down');
@@ -84,8 +84,10 @@ export class GatewayEndpoint<Ctx> {
       maxBufferedBytes: this.options.policy.maxBufferedBytes,
       frameLog: this.options.frameLog,
     });
+    conn.remoteAddress = req.socket.remoteAddress ?? null;
+    conn.origin = typeof req.headers.origin === 'string' ? req.headers.origin.slice(0, 256) : null;
     hub.add(conn);
-    log.debug('connection opened', { conn: conn.id });
+    log.debug('connection opened', { conn: conn.id, from: conn.remoteAddress, origin: conn.origin });
 
     const challengeTimer = setTimeout(() => {
       if (!conn.ready) conn.close(1008, 'connect timeout');

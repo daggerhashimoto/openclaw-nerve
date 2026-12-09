@@ -810,3 +810,95 @@ describe('Attention Switchboard features', () => {
     expect(screen.getByTestId('attention-day-slot')).toBeInTheDocument();
   });
 });
+
+describe('the quiet desktop', () => {
+  /** Every chat read and none asks, so nothing waits on the operator. */
+  function quiet() {
+    questionsWith([]);
+    summariesMock.mockImplementation((args) => Object.fromEntries(args.sessionKeys.map((key) => [key, { status: 'empty' }])));
+  }
+  const askBoxes = () => screen.getAllByRole('textbox', { name: /^(Ask|Reply to) / });
+
+  it('shows the phone\'s card in Needs you, with its Ask box and Give work, and no dock at the foot', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'requestAnimationFrame'] });
+    vi.setSystemTime(NOW);
+    quiet();
+    renderSwitchboard();
+
+    const clear = await screen.findByTestId('attention-clear');
+    expect(within(screen.getByRole('region', { name: /^Needs you/ })).getByTestId('attention-clear')).toBe(clear);
+    expect(within(clear).getByRole('heading', { level: 3 })).toHaveTextContent('Nothing needs you right now.');
+    expect(clear).toHaveTextContent('Forge, Kim and Linus are idle.');
+    expect(clear).toHaveTextContent('What should happen next?');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    expect(askBoxes()).toEqual([box]);
+    expect(screen.queryByTestId('attention-ask-dock')).toBeNull();
+    // Send is the one warm control; Give work is an outline button at the desktop row height.
+    expect(within(clear).getByRole('button', { name: 'Send' })).toHaveAttribute('data-warm', 'true');
+    const give = within(clear).getByRole('button', { name: 'Give Linus work' });
+    expect(give.className).toContain('min-h-[var(--row-unit)]');
+    expect(give.className).not.toContain('min-h-[44px]');
+    expect(within(clear).getAllByRole('button', { name: /^Give .* work$/ }).map((button) => button.textContent)).toEqual([
+      'Give Forge work',
+      'Give Kim work',
+      'Give Linus work',
+    ]);
+
+    fireEvent.click(give);
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    expect(document.activeElement).toBe(within(clear).getByRole('textbox', { name: 'Ask Linus' }));
+
+    // `/` focuses the same box, wherever it stands.
+    give.focus();
+    fireEvent.keyDown(window, { key: '/' });
+    expect(document.activeElement).toBe(within(clear).getByRole('textbox', { name: 'Ask Linus' }));
+  });
+
+  it('keeps the card while an agent works, and names who works and who is idle', async () => {
+    quiet();
+    sessionMock.mockReturnValue({
+      sessions: [...FLEET, { key: 'agent:kim:subagent:sync', label: 'Sync webhooks', spawnedBy: 'agent:kim:main', updatedAt: NOW - MINUTE } as Session],
+      sessionsLoading: false,
+      agentStatus: {},
+      busyState: { 'agent:kim:subagent:sync': true },
+    });
+    renderSwitchboard();
+
+    const clear = await screen.findByTestId('attention-clear');
+    expect(clear).toHaveTextContent('Kim is working. Forge and Linus are idle.');
+    expect(within(clear).queryByRole('button', { name: 'Give Kim work' })).toBeNull();
+    expect(askBoxes()).toHaveLength(1);
+    expect(screen.queryByTestId('attention-ask-dock')).toBeNull();
+    // The working slot stays on the right as before.
+    expect(within(screen.getByTestId('slot-agent-group')).getByText('Sync webhooks')).toBeInTheDocument();
+  });
+
+  it('keeps the dock at the foot, and no card, while something needs you', () => {
+    quiet();
+    setSources([reviewTask()]);
+    renderSwitchboard();
+
+    expect(screen.queryByTestId('attention-clear')).toBeNull();
+    const dock = screen.getByTestId('attention-ask-dock');
+    expect(askBoxes()).toEqual([within(dock).getByRole('textbox', { name: 'Ask Forge' })]);
+  });
+
+  it('a question that arrives while the card\'s box is in use moves it to the dock with its text and focus', async () => {
+    quiet();
+    const { rerender } = renderSwitchboard();
+    const clear = await screen.findByTestId('attention-clear');
+    const box = within(clear).getByRole('textbox', { name: 'Ask Forge' });
+    box.focus();
+    fireEvent.change(box, { target: { value: 'Plan the 1.8 release' } });
+
+    questionsWith([makePrompt()]);
+    rerender(<AttentionView active compact={false} kanbanEnabled onOpen={vi.fn()} />);
+    expect(screen.queryByTestId('attention-clear')).toBeNull();
+    const docked = within(screen.getByTestId('attention-ask-dock')).getByRole('textbox', { name: 'Ask Forge' });
+    expect(docked).toHaveValue('Plan the 1.8 release');
+    expect(docked).toHaveFocus();
+    expect(askBoxes()).toEqual([docked]);
+  });
+});

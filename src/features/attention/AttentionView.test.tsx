@@ -731,7 +731,7 @@ describe('AttentionView', () => {
     setSources({ tasks: [task()], sources: { ...allLive(), tasks: off, proposals: off } });
     const { unmount } = renderView({ kanbanEnabled: false });
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
     expect(screen.queryByText(/Checked .* at dd:dd/)).toBeNull();
     // A task read before Tasks was hidden does not come back as an item.
     expect(screen.queryByText('Fix the flaky retry test')).toBeNull();
@@ -745,7 +745,7 @@ describe('AttentionView', () => {
   it('empty state only when every source is live', () => {
     setSources();
     const { unmount } = renderView();
-    expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
     expect(screen.queryByText(/Checked .* at dd:dd/)).toBeNull();
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
     unmount();
@@ -807,7 +807,7 @@ describe('AttentionView', () => {
 
     // On desktop the recovery is today's, so Done today holds it and Since you looked does not list it again.
     renderView();
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Nothing needs you' })).not.toBeNull());
+    await waitFor(() => expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).not.toBeNull());
     expect(within(screen.getByRole('region', { name: 'Done today' })).getByText('Nightly backup')).toBeInTheDocument();
     // With nothing else finished, the desktop shows no empty Since you looked beside Done.
     expect(screen.queryByRole('region', { name: 'Since you looked' })).toBeNull();
@@ -862,7 +862,7 @@ describe('AttentionView', () => {
   it('disconnected never shows the all clear', () => {
     setSources();
     const { rerenderWith } = renderView();
-    expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
 
     gatewayMock.mockReturnValue({ connectionState: 'reconnecting' });
     rerenderWith({});
@@ -886,7 +886,7 @@ describe('AttentionView', () => {
   it('after an outage, sessions are not treated as live and the brief cannot read as clear', () => {
     setSources();
     const { rerenderWith } = renderView();
-    expect(screen.getByText(hasText(/^Nothing needs you\./))).toBeInTheDocument();
+    expect(screen.getByText(hasText(/^Nothing needs you right now\./))).toBeInTheDocument();
 
     gatewayMock.mockReturnValue({ connectionState: 'disconnected' });
     rerenderWith({});
@@ -964,7 +964,7 @@ describe('AttentionView', () => {
     expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Mark Fix the flaky retry test seen' }));
 
-    expect(screen.getByText('Nothing needs you.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
     const seenLine = screen.getByRole('button', { name: 'Seen (1)' });
     expect(seenLine).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('Fix the flaky retry test')).not.toBeInTheDocument();
@@ -1031,7 +1031,7 @@ describe('AttentionView', () => {
     rerenderWith({ active: true });
     // Asked again, not yet answered: the board is the one the operator left, not a loading state.
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByRole('region', { name: 'Nothing needs you' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toBeInTheDocument();
     expect(screen.queryByText(/^Loading /)).toBeNull();
 
     setSources({ sources: allLive() });
@@ -1591,7 +1591,7 @@ describe('AttentionView', () => {
       gatewayWith(rpc);
       setSources();
       renderView();
-      await waitFor(() => expect(screen.getByText('Nothing needs you.')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument());
       expect(screen.queryByText(/Approvals/)).toBeNull();
     });
 
@@ -2268,7 +2268,7 @@ describe('agent questions and evidence', () => {
           expect(clear.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
           expect(screen.getByRole('heading', { level: 2, name: 'Answered' })).toBeInTheDocument();
         } else {
-          expect(screen.getByRole('region', { name: 'Nothing needs you' })).toContainElement(row);
+          expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toContainElement(row);
         }
         expect(within(within(row).getByTestId('inline-reply')).getByText('Posted them to the channel.')).toBeInTheDocument();
         expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
@@ -2413,13 +2413,13 @@ describe('agent questions and evidence', () => {
     setSources();
     const { unmount } = renderView();
     expect(screen.getByRole('heading', { level: 1 })).not.toHaveAccessibleName('Nothing needs you');
-    expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
+    expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).toBeNull();
     expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Loading chats.')).toBeInTheDocument();
     unmount();
 
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'error' } }));
     const second = renderView();
-    expect(screen.queryByRole('region', { name: 'Nothing needs you' })).toBeNull();
+    expect(screen.queryByRole('region', { name: /^Nothing needs you/ })).toBeNull();
     expect(screen.queryByText('Loading chats.')).toBeNull();
     expect(screen.getByText('Chats could not be read, so this may be incomplete.')).toBeInTheDocument();
     second.unmount();
@@ -2447,7 +2447,7 @@ describe('agent questions and evidence', () => {
     summariesMock.mockImplementation(reply({ 'agent:kim:main': { status: 'pending', text: 'Shipped.', lastSpeaker: 'agent', lastAt: NOW } }));
     rerenderWith({});
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('Nothing needs you');
-    expect(screen.getByRole('region', { name: 'Nothing needs you' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /^Nothing needs you/ })).toBeInTheDocument();
     expect(screen.queryByText('Loading chats.')).toBeNull();
 
     // The new reply asks something: it comes in as the summary lands.

@@ -372,7 +372,8 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
   const showRanges = Boolean(onRangeChange) && data?.source !== 'files';
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    // Shrinks to the panel's height so only the rows scroll; on a short screen it keeps its full height and the panel scrolls it whole.
+    <div className="flex h-full min-h-0 flex-col [@media(max-height:520px)]:shrink-0">
       <div className="panel-header pr-3">
         <span className="panel-label">Usage</span>
         {data && showTotal && (

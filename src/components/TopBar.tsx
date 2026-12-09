@@ -52,11 +52,12 @@ const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
     contentClass: "h-[70dvh] max-h-[70dvh] overflow-hidden",
   },
   // A flex column with a bounded height, so the usage panel's header and plan
-  // limits hold still and only its provider rows scroll.
+  // limits hold still and only its provider rows scroll. On a screen too short
+  // for that (the panel stops shrinking there), this wrapper scrolls it whole.
   usage: {
     boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
     heightClass: "max-h-[min(520px,75dvh)] opacity-100",
-    contentClass: "flex max-h-[min(520px,75dvh)] flex-col overflow-hidden",
+    contentClass: "flex max-h-[min(520px,75dvh)] flex-col overflow-y-auto",
   },
   default: {
     boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",

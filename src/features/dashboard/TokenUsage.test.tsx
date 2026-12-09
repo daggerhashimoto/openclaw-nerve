@@ -202,6 +202,22 @@ describe('TokenUsage', () => {
     expect(screen.getByRole('meter', { name: 'Sonnet used' })).toHaveAttribute('aria-valuenow', '3');
   });
 
+  it('says a reset is under way only just after its time, and only that the time passed on a held-over reading', () => {
+    limits.codexLimits = {
+      available: true,
+      source: 'gateway',
+      plan: 'plus',
+      windows: [
+        { label: '5h', used_percent: 40, left_percent: 60, resets_at_epoch: Date.now() - 30_000 },
+        { label: 'Week', used_percent: 12, left_percent: 88, resets_at_epoch: Date.now() - 3_600_000 },
+      ],
+    };
+    limits.codexLastChecked = Date.now();
+    render(<TokenUsage data={data} />);
+    expect(screen.getByText('resetting now')).toBeInTheDocument();
+    expect(screen.getByText('reset time passed')).toBeInTheDocument();
+  });
+
   it('says how old a held-over reading is', () => {
     limits.claudeLimits = { available: true, source: 'gateway', plan: null, windows: [{ label: '5h', used_percent: 10, left_percent: 90, resets_at_epoch: null }] };
     limits.claudeLastChecked = Date.now() - 5 * 60_000;

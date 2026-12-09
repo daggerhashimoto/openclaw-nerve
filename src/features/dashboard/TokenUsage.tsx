@@ -43,11 +43,14 @@ function fmtDuration(ms: number): string {
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
-/** When a window resets: a countdown within the day, a date beyond it. */
+/** A reset this recently passed is under way: the next reading, a minute off at most, brings the new window. */
+const RESET_UNDER_WAY_MS = 120_000;
+
+/** When a window resets: a countdown within the day, a date beyond it. A reset long past means the reading is held over, so it says only that. */
 function resetPhrase(epochMs: number | null, now: number): string | undefined {
   if (epochMs === null) return undefined;
   const left = epochMs - now;
-  if (left <= 0) return 'resetting now';
+  if (left <= 0) return left > -RESET_UNDER_WAY_MS ? 'resetting now' : 'reset time passed';
   if (left < 18 * 3_600_000) return `resets in ${fmtDuration(left)}`;
   return `resets ${formatResetTime(epochMs, { withDate: true })}`;
 }

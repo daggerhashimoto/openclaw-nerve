@@ -77,9 +77,19 @@ describe('recordRunRows', () => {
     expect(state.send('k')).toMatchObject({ userRowId: 93, lastRowId: 97, terminalRowId: 97 });
   });
 
+  it('never binds a later turn\'s prompt when its own prompt is not in the rows read', () => {
+    // A's prompt fell out of the tail read: the first prompt in it is B's, with other words
+    state.putSession({ key: KEY, sessionId: 's', lineageRootId: 's', hermesSessionKey: null, createdBySidecar: true, lastBoundRowId: 100, updatedAt: 0 });
+    const a = send('a', 'first prompt', { status: 'completed', floorRowId: 100 });
+    send('b', 'second prompt', { status: 'running', floorRowId: 140, createdAt: Date.now() + 1 });
+    expect(recordRunRows(state, a, [row(150, 'user', 'second prompt'), row(151, 'assistant', 'b reply')], { complete: false })).toBeNull();
+    expect(state.send('a')).toMatchObject({ userRowId: null, terminalRowId: null });
+  });
+
   it('falls back to the first new user row when the text does not match (Hermes rewrote it)', () => {
-    const record = send('k', 'what was sent', { status: 'completed' });
-    recordRunRows(state, record, [row(10, 'user', 'what Hermes stored'), row(11, 'assistant', 'ok')]);
+    const record = send('k', 'what was sent', { status: 'completed', floorRowId: 9 });
+    // The read reaches back to the floor (row 9), so the first prompt after it is this send's
+    recordRunRows(state, record, [row(9, 'session_meta'), row(10, 'user', 'what Hermes stored'), row(11, 'assistant', 'ok')]);
     expect(state.send('k')).toMatchObject({ userRowId: 10, terminalRowId: 11 });
   });
 });

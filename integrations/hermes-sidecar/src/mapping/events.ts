@@ -19,6 +19,11 @@
  *   Nerve has not finalized makes it read history, which is what brings in rows the stream never
  *   showed (an aborted tool call, Hermes' canned reply to a stop).
  *
+ * - `replay.truncated` (api_server_runs.py:1346-1354) means Hermes no longer holds every event
+ *   since the stream's cursor, so text in between is missing. The next text starts a new
+ *   baseline, as after a tool, rather than being glued to text it does not follow; the final
+ *   frame then carries the reply Hermes stored.
+ *
  * Every payload carries `runId`, `sessionKey` and `agentId`, and one `seq` counter per run shared
  * by both streams (protocol v4). Nerve needs `sessionKey` on agent events (streamEventHandler.ts
  * classifyStreamEvent), though the published AgentEvent schema does not list it.
@@ -104,6 +109,16 @@ export class RunTranslator {
     return this.segment;
   }
 
+  /** The seq of the last frame made. */
+  get frameSeq(): number {
+    return this.seq;
+  }
+
+  /** Never number a frame at or below `seq` (a run resumed after a restart goes on from there). */
+  advanceSeqTo(seq: number): void {
+    if (seq > this.seq) this.seq = seq;
+  }
+
   private base(): Record<string, unknown> {
     this.seq += 1;
     return { runId: this.runId, sessionKey: this.sessionKey, agentId: this.agentId, seq: this.seq };
@@ -148,8 +163,12 @@ export class RunTranslator {
         return { frames: [], terminal: { kind: 'cancelled', status: event.event.slice(4), error: this.errorText(event.error) } };
       case 'run.failed':
         return { frames: [], terminal: { kind: 'failed', status: 'failed', error: this.errorText(event.error) ?? 'Hermes run failed' } };
+      case 'replay.truncated':
+        // Events were lost between the cursor and what Hermes still holds: start text over
+        this.toolSinceText = true;
+        return { frames: [], terminal: null };
       default:
-        // reasoning.available, approval.*, run.steered, subagent.*, replay.truncated, run.queued:
+        // reasoning.available, approval.*, run.steered, subagent.*, run.queued:
         // nothing on Nerve's chat stream (approvals are HS-04's, through RunManager listeners)
         return { frames: [], terminal: null };
     }

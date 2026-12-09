@@ -4,14 +4,18 @@
  * Hermes stores no client message id or run id on its rows (HERMES_FEASIBILITY.md §2). The sidecar
  * keeps that link itself, in the send map:
  *
- * - a send's prompt row is the first unbound user row, newer than the session's last bound row,
- *   whose text has the digest the send recorded (`bindPrompts`, run on every history read so a
- *   prompt shows its idempotency key while its run still goes);
+ * - each send records its floor before it is posted: the newest row id in the session then. Its
+ *   own rows are newer, and no newer than the floor of the next send in the session (runs in one
+ *   session never overlap: the sidecar queues them). So an older turn with the same words, in a
+ *   conversation imported from Hermes, is never taken for the send's prompt, nor is a later
+ *   send's prompt;
+ * - a send's prompt row is the first unbound user row in that window whose text has the digest
+ *   the send recorded (`bindPrompts`, run on every history read so a prompt shows its idempotency
+ *   key while its run still goes);
  * - when a run ends, the read after it records the span of rows the run wrote and the reply that
  *   ended it (`recordRunRows`).
  *
- * Runs in one session never overlap (the sidecar queues them), so a run's rows are the rows from
- * its prompt up to the next prompt. A steer delivered into a run is a `user` row with
+ * A run's rows are the rows from its prompt up to the next prompt. A steer delivered into a run is a `user` row with
  * `display_kind: 'steer'` (rig transcript hsr0-seed-runs): it belongs to the run, not a new prompt.
  */
 import { createHash } from 'node:crypto';
@@ -30,6 +34,31 @@ function isPrompt(row: HermesMessageRow): boolean {
 
 const POSTED = new Set(['posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
 
+/**
+ * The row ids a send's own rows can have: above its floor, and up to the floor of the next send
+ * posted in the session. A send from before floors were recorded falls back to the session's last
+ * bound row, with no upper bound.
+ */
+function windowOf(state: SidecarState, send: SendRecord): { low: number; high: number } {
+  const floor = send.floorRowId ?? null;
+  if (floor === null) return { low: state.session(send.sessionKey)?.lastBoundRowId ?? 0, high: Number.POSITIVE_INFINITY };
+  let high = Number.POSITIVE_INFINITY;
+  for (const other of state.sendsForSession(send.sessionKey)) {
+    const next = other.floorRowId ?? null;
+    if (other.key !== send.key && next !== null && next > floor) high = Math.min(high, next);
+  }
+  return { low: floor, high };
+}
+
+/** Prompt rows bound to sends other than `send`. */
+function promptsOfOthers(state: SidecarState, send: SendRecord): Set<number> {
+  const taken = new Set<number>();
+  for (const other of state.sendsForSession(send.sessionKey)) {
+    if (other.key !== send.key && other.userRowId !== null) taken.add(other.userRowId);
+  }
+  return taken;
+}
+
 /** Bind the prompts of posted sends in `sessionKey` to user rows among `rows`. */
 export function bindPrompts(state: SidecarState, sessionKey: string, rows: readonly HermesMessageRow[]): void {
   const entry = state.session(sessionKey);
@@ -38,16 +67,15 @@ export function bindPrompts(state: SidecarState, sessionKey: string, rows: reado
     .filter((send) => send.userRowId === null && send.hermesRunId !== null && POSTED.has(send.status))
     .sort((a, b) => a.createdAt - b.createdAt);
   if (pending.length === 0) return;
-  const userRows = rows
-    .filter((row) => isPrompt(row) && row.id > entry.lastBoundRowId)
-    .sort((a, b) => a.id - b.id);
-  if (userRows.length === 0) return;
-  const used = new Set<number>();
+  const prompts = rows.filter(isPrompt).sort((a, b) => a.id - b.id);
+  if (prompts.length === 0) return;
   let lastBound = entry.lastBoundRowId;
   for (const send of pending) {
-    const match = userRows.find((row) => !used.has(row.id) && row.id > lastBound && digestText(textOf(row.content)) === send.textDigest);
+    const { low, high } = windowOf(state, send);
+    const taken = promptsOfOthers(state, send);
+    const match = prompts.find((row) => row.id > low && row.id <= high && !taken.has(row.id)
+      && digestText(textOf(row.content)) === send.textDigest);
     if (!match) continue;
-    used.add(match.id);
     lastBound = Math.max(lastBound, match.id);
     state.putSend({ ...send, userRowId: match.id });
   }
@@ -55,27 +83,42 @@ export function bindPrompts(state: SidecarState, sessionKey: string, rows: reado
 }
 
 /**
- * After a run ended: find its prompt row (by digest, else the first new user row), the span of
- * rows it wrote, and the reply that ended it. Returns that reply row, if any.
+ * After a run ended: find its prompt row, the span of rows it wrote, and the reply that ended it.
+ * Returns that reply row, if any.
+ *
+ * The prompt is the first prompt in the send's window with its words. A prompt with other words
+ * (Hermes stored it differently) is taken only as the first prompt after the floor, and only when
+ * `read.complete` (the read holds the start of the conversation) or the rows reach back to the
+ * floor, so that first prompt is in them. A read that holds none of the run's rows changes nothing.
  */
-export function recordRunRows(state: SidecarState, send: SendRecord, rows: readonly HermesMessageRow[]): HermesMessageRow | null {
+export function recordRunRows(
+  state: SidecarState,
+  send: SendRecord,
+  rows: readonly HermesMessageRow[],
+  read: { complete: boolean } = { complete: false },
+): HermesMessageRow | null {
   const entry = state.session(send.sessionKey);
   const sorted = [...rows].sort((a, b) => a.id - b.id);
-  const floor = entry?.lastBoundRowId ?? 0;
+  const { low, high } = windowOf(state, send);
+  const own = sorted.filter((row) => row.id > low && row.id <= high);
   let userRowId = send.userRowId;
   if (userRowId === null) {
-    const fresh = sorted.filter((row) => isPrompt(row) && row.id > floor);
-    const match = fresh.find((row) => digestText(textOf(row.content)) === send.textDigest) ?? fresh[0];
-    userRowId = match?.id ?? null;
+    const taken = promptsOfOthers(state, send);
+    const prompts = own.filter((row) => isPrompt(row) && !taken.has(row.id));
+    const match = prompts.find((row) => digestText(textOf(row.content)) === send.textDigest);
+    const reachesFloor = read.complete || sorted.some((row) => row.id <= low);
+    userRowId = match?.id ?? (reachesFloor ? prompts[0]?.id ?? null : null);
   }
   if (userRowId === null) return null;
   const span: HermesMessageRow[] = [];
-  for (const row of sorted) {
+  for (const row of own) {
     if (row.id < userRowId) continue;
     if (row.id > userRowId && isPrompt(row)) break;
     span.push(row);
   }
-  const lastRowId = span.length > 0 ? span[span.length - 1].id : userRowId;
+  // Only later turns in the read: no new word on this run, so what was bound stays
+  if (span.length === 0) return null;
+  const lastRowId = Math.max(span[span.length - 1].id, send.lastRowId ?? 0);
   let terminal: HermesMessageRow | null = null;
   if (send.status === 'completed' || send.status === 'cancelled' || send.status === 'interrupted') {
     // The newest reply after the last tool call: narration beside a tool call never ended a run

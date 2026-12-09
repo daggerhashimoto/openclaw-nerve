@@ -28,9 +28,23 @@ export type RouteHandler = (req: FakeRequest, res: http.ServerResponse) => void 
 
 interface Route {
   method: string;
+  pattern: string;
   parts: string[];
   handler: RouteHandler;
   auth: boolean;
+}
+
+/**
+ * A one-shot delay on a route: `before` holds the request back before the handler sees it (the
+ * answer reflects the store as it is after the wait); `after` builds the answer now and holds its
+ * body back (the answer reflects the store as it was).
+ */
+interface DelayRule {
+  method: string;
+  pattern: string;
+  ms: number;
+  mode: 'before' | 'after';
+  remaining: number;
 }
 
 export interface LoggedRequest {
@@ -70,6 +84,7 @@ export class FakeHermes {
   /** Answer every request with this status (a Hermes in trouble); null for normal service. */
   failWith: number | null = null;
   private readonly routes: Route[] = [];
+  private readonly delays: DelayRule[] = [];
   private readonly server: http.Server;
   private readonly sockets = new Set<Socket>();
   private port = 0;
@@ -96,7 +111,19 @@ export class FakeHermes {
 
   /** Register a route. `:name` segments match one path segment, percent-decoded. */
   route(method: string, pattern: string, handler: RouteHandler, options: { auth?: boolean } = {}): void {
-    this.routes.push({ method, parts: pattern.split('/').filter(Boolean), handler, auth: options.auth ?? true });
+    this.routes.push({ method, pattern, parts: pattern.split('/').filter(Boolean), handler, auth: options.auth ?? true });
+  }
+
+  /** Delay the next `times` requests to a route (its pattern as registered, e.g. `/api/sessions/:id/messages`). */
+  delayNext(method: string, pattern: string, ms: number, options: { mode?: 'before' | 'after'; times?: number } = {}): void {
+    this.delays.push({ method, pattern, ms, mode: options.mode ?? 'before', remaining: options.times ?? 1 });
+  }
+
+  private takeDelay(route: Route): DelayRule | null {
+    const rule = this.delays.find((d) => d.method === route.method && d.pattern === route.pattern && d.remaining > 0);
+    if (!rule) return null;
+    rule.remaining -= 1;
+    return rule;
   }
 
   /** Run `fn` at close (an area's timers). */
@@ -203,6 +230,15 @@ export class FakeHermes {
       // gateway/platforms/api_server.py:1405 `_auth_failed_response`
       sendJson(res, 401, { error: { message: 'Invalid gateway API key (API_SERVER_KEY)', type: 'gateway_auth_error', code: 'gateway_auth_failed' } });
       return;
+    }
+    const delay = this.takeDelay(found.route);
+    if (delay?.mode === 'before') await new Promise((resolve) => setTimeout(resolve, delay.ms));
+    if (delay?.mode === 'after') {
+      const end = res.end.bind(res) as (...args: unknown[]) => http.ServerResponse;
+      res.end = ((...args: unknown[]) => {
+        setTimeout(() => end(...args), delay.ms);
+        return res;
+      }) as typeof res.end;
     }
     await found.route.handler({
       method: req.method ?? 'GET',

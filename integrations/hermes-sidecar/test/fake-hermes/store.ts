@@ -67,6 +67,7 @@ export type Step =
   | { hang: true }
   | { complete: string; reasoning?: string }
   | { steer: string }
+  | { gate: string }
   | { fail: string }
   | { dropStream: true }
   | { forgetStream: true }
@@ -114,6 +115,9 @@ export class FakeStore {
   /** Split each SSE frame into byte chunks written apart (to cut lines and UTF-8 characters). */
   chunkFrames = false;
   keepaliveMs = 10_000;
+  /** Events kept per run for replay; Hermes keeps 1000 (api_server_runs.py:206 BACKLOG_LIMIT). */
+  backlogLimit = 1_000;
+  private readonly gates = new Map<string, { open: boolean; wake: Set<() => void> }>();
   /** Steps run this much apart when they have no delay of their own (ms). */
   stepGapMs = 1;
   private nextRowId = 1;
@@ -246,10 +250,41 @@ export class FakeStore {
     run.wake?.();
   }
 
+  /** Let runs waiting at `{gate: name}` go on (and any that reach it later). */
+  openGate(name: string): void {
+    const gate = this.gate(name);
+    gate.open = true;
+    for (const wake of [...gate.wake]) wake();
+  }
+
+  private gate(name: string): { open: boolean; wake: Set<() => void> } {
+    let gate = this.gates.get(name);
+    if (!gate) {
+      gate = { open: false, wake: new Set() };
+      this.gates.set(name, gate);
+    }
+    return gate;
+  }
+
+  private waitGate(run: FakeRun, name: string): Promise<void> {
+    const gate = this.gate(name);
+    return new Promise((resolve) => {
+      if (gate.open || run.stopRequested || this.closed) return resolve();
+      const wake = () => {
+        gate.wake.delete(wake);
+        run.wake = null;
+        resolve();
+      };
+      gate.wake.add(wake);
+      run.wake = wake;
+    });
+  }
+
   emit(run: FakeRun, event: string, fields: Record<string, unknown> = {}): void {
     const payload = { event, run_id: run.id, timestamp: now(), ...fields };
     const item = { seq: run.nextSeq++, payload };
     run.backlog.push(item);
+    if (run.backlog.length > this.backlogLimit) run.backlog.shift();
     run.updatedAt = now();
     for (const subscriber of run.subscribers) subscriber(item);
   }
@@ -322,6 +357,8 @@ export class FakeStore {
       } else if ('steer' in step) {
         this.appendRow(run.sessionId, { role: 'user', content: `[OUT-OF-BAND USER MESSAGE] ${step.steer}`, display_kind: 'steer' });
         this.emit(run, 'run.steered', { accepted: true });
+      } else if ('gate' in step) {
+        await this.waitGate(run, step.gate);
       } else if ('hang' in step) {
         while (!run.stopRequested && !this.closed) await this.wait(run, 60_000);
       } else if ('complete' in step) {
@@ -375,6 +412,7 @@ export class FakeStore {
 
   close(): void {
     this.closed = true;
+    for (const gate of this.gates.values()) for (const wake of [...gate.wake]) wake();
     for (const run of this.runs.values()) {
       run.wake?.();
       for (const subscriber of run.subscribers) subscriber('drop');

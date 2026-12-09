@@ -1,12 +1,17 @@
 /**
  * Runs: from `chat.send` to the frames Nerve sees, through a Hermes run and back.
  *
- * - One run at a time per session. A send while a run goes is queued (bounded) and acknowledged
- *   as started; it starts when the run before it ends, as an OpenClaw gateway queues a follow-up.
- * - The run id Nerve sees is the send's idempotency key. A second send with a key already taken
- *   answers `in_flight` while that run is queued or going and `ok` once it is over, and starts
- *   nothing. The key also goes to Hermes as `Idempotency-Key`, so a POST whose answer was lost can
- *   be sent again safely (Hermes replays the run it took, api_server_runs.py:805).
+ * - One run at a time per session. A send while a run goes is queued (bounded), written to disk,
+ *   and only then acknowledged as started; it starts when the run before it ends, as an OpenClaw
+ *   gateway queues a follow-up.
+ * - The run id Nerve sees is the send's idempotency key. The key is reserved in the send map
+ *   before anything waits, so a second send with it answers `in_flight` while that run is queued
+ *   or going and `ok` once it is over, and starts nothing. The key also goes to Hermes as
+ *   `Idempotency-Key`, so a POST whose answer was lost can be sent again safely (Hermes replays the
+ *   run it took, api_server_runs.py:805). A send that fails before its POST leaves nothing behind
+ *   and can be sent again under the same key.
+ * - Before a send is posted, the newest row id in its session is recorded as the send's floor
+ *   (core/bindings.ts), so its prompt is never confused with an older turn.
  * - Runs belong to the sidecar, not to a connection: every ready connection gets their frames, a
  *   tab that drops and comes back sees the run in `chat.history` (`inFlightRun`) and its later
  *   frames, and two tabs see the same turn.
@@ -20,9 +25,10 @@
  *   shows at once), and then `sessions.changed` (phase `message`), which makes every Nerve tab on
  *   that session read history again: the live view converges on what a reload shows. A second
  *   read a moment later catches rows Hermes commits after its terminal event.
- * - Unsettled runs are in the run registry with their last event seq: a restarted sidecar resumes
- *   their streams, posts sends that were queued, and posts again a send whose POST it never heard
- *   back from.
+ * - Unsettled runs are in the run registry with their last event seq and frame seq: a restarted
+ *   sidecar replays each stream from Hermes' backlog to rebuild what it had streamed (text, tool
+ *   calls, frame numbering) without sending those frames again, then goes on; it posts sends that
+ *   were queued, and posts again a send whose POST it never heard back from.
  */
 import type { HermesClient } from '../hermes/client.js';
 import { HermesError } from '../hermes/http.js';
@@ -49,6 +55,8 @@ export interface RunTiming {
   idleTimeoutMs: number;
   maxQueuedPerSession: number;
   maxPromptChars: number;
+  /** How long startup waits for resumed runs to rebuild their state from Hermes' replay. */
+  resumeReplayMs: number;
 }
 
 export const DEFAULT_TIMING: RunTiming = {
@@ -60,6 +68,7 @@ export const DEFAULT_TIMING: RunTiming = {
   idleTimeoutMs: 45_000,
   maxQueuedPerSession: 8,
   maxPromptChars: 1_000_000,
+  resumeReplayMs: 3_000,
 };
 
 export interface RunRef {
@@ -68,8 +77,12 @@ export interface RunRef {
   hermesRunId: string;
 }
 
-/** A listener for raw Hermes run events: how HS-04 (approvals) and HS-05 (clarify) see a run. */
-export type RunEventListener = (run: RunRef, event: HermesRunEvent) => void;
+/**
+ * A listener for raw Hermes run events: how HS-04 (approvals) and HS-05 (clarify) see a run.
+ * After a restart, a resumed run's earlier events are delivered again with `replayed: true`, so a
+ * listener can rebuild what it held (a pending approval, say).
+ */
+export type RunEventListener = (run: RunRef, event: HermesRunEvent, info: { replayed: boolean }) => void;
 
 /**
  * The model a session's runs use. `/v1/runs` ignores a session's stored model lock, so the model
@@ -108,11 +121,25 @@ interface LiveRun {
   stream: RunEventStream | null;
   lastSeq: number;
   abortRequested: boolean;
+  /** Events up to this Hermes seq were streamed before a restart: replay them silently; -1 for none. */
+  replayUntil: number;
+  /** The frame seq reached before a restart: frames after the replay go on above it. */
+  frameSeqFloor: number;
+  /** Resolves once the replay is done (at once for a run that is not resumed). */
+  replayed: Promise<void>;
+  finishReplay: () => void;
 }
 
 interface QueuedSend {
   key: string;
   text: string;
+}
+
+/** createdAt values are unique, so a reservation is told apart from a later one for the same key. */
+let lastCreatedAt = 0;
+function uniqueNow(): number {
+  lastCreatedAt = Math.max(Date.now(), lastCreatedAt + 1);
+  return lastCreatedAt;
 }
 
 export class RunManager {
@@ -178,6 +205,11 @@ export class RunManager {
     if (!this.deps.directory.keys.owns(sessionKey)) {
       throw invalidRequest(`session ${sessionKey.slice(0, 80)} does not belong to agent ${this.deps.agentId}`);
     }
+    const busy = this.isBusy(sessionKey);
+    const queue = this.queues.get(sessionKey) ?? [];
+    if (busy && queue.length >= this.timing.maxQueuedPerSession) {
+      throw new MethodError(ErrorCodes.UNAVAILABLE, 'too many messages are waiting in this session; wait for the run to finish or stop it', { retryable: true });
+    }
     const record: SendRecord = {
       key,
       sessionKey,
@@ -186,20 +218,29 @@ export class RunManager {
       textDigest: digestText(text),
       pendingText: text,
       status: 'queued',
-      createdAt: Date.now(),
+      createdAt: uniqueNow(),
       endedAt: null,
       userRowId: null,
       lastRowId: null,
       terminalRowId: null,
+      // A send POSTed before (its answer lost) keeps its floor: Hermes may already hold its prompt
+      floorRowId: existing?.floorRowId ?? null,
+      postAttempted: existing?.postAttempted === true,
     };
-    if (this.isBusy(sessionKey)) {
-      const queue = this.queues.get(sessionKey) ?? [];
-      if (queue.length >= this.timing.maxQueuedPerSession) {
-        throw new MethodError(ErrorCodes.UNAVAILABLE, 'too many messages are waiting in this session; wait for the run to finish or stop it', { retryable: true });
-      }
+    // The key is reserved before anything waits: a duplicate from now on finds it
+    this.deps.state.putSend(record);
+    if (busy) {
       queue.push({ key, text });
       this.queues.set(sessionKey, queue);
-      this.deps.state.putSend(record);
+      try {
+        // On disk before it is acknowledged: a crash after the ack must not lose it
+        await this.deps.state.flush();
+      } catch (err) {
+        this.unqueue(sessionKey, key);
+        this.restore(record, existing);
+        this.deps.log.error('could not write a queued send', { runId: key, error: err });
+        throw new MethodError(ErrorCodes.UNAVAILABLE, 'the message could not be saved; try again', { retryable: true });
+      }
       this.deps.log.info('send queued behind the active run', { sessionKey, runId: key, position: queue.length });
       return { ack: { runId: key, status: 'started' }, begin: null };
     }
@@ -214,7 +255,29 @@ export class RunManager {
     return { ack: { runId: key, status: 'started' }, begin: () => this.startPump(live) };
   }
 
-  private claim(record: SendRecord, init: { hermesRunId?: string; lastSeq?: number; startedAt?: number } = {}): LiveRun {
+  /** Whether the send map still holds this reservation (not a later one for the same key). */
+  private holds(record: SendRecord): boolean {
+    return this.deps.state.send(record.key)?.createdAt === record.createdAt;
+  }
+
+  /** Undo a reservation: back to the send it replaced, or gone. */
+  private restore(record: SendRecord, previous: SendRecord | null): void {
+    if (!this.holds(record)) return;
+    if (previous) this.deps.state.putSend(previous);
+    else this.deps.state.deleteSend(record.key);
+  }
+
+  private unqueue(sessionKey: string, key: string): void {
+    const queue = (this.queues.get(sessionKey) ?? []).filter((q) => q.key !== key);
+    if (queue.length > 0) this.queues.set(sessionKey, queue);
+    else this.queues.delete(sessionKey);
+  }
+
+  private claim(record: SendRecord, init: { hermesRunId?: string; replayUntil?: number; frameSeq?: number; startedAt?: number } = {}): LiveRun {
+    let finishReplay = () => {};
+    const replayed = new Promise<void>((resolve) => { finishReplay = resolve; });
+    const replayUntil = init.replayUntil ?? -1;
+    if (replayUntil < 0) finishReplay();
     const live: LiveRun = {
       runId: record.key,
       sessionKey: record.sessionKey,
@@ -228,8 +291,12 @@ export class RunManager {
         scrub: this.deps.scrub,
       }),
       stream: null,
-      lastSeq: init.lastSeq ?? -1,
+      lastSeq: -1,
       abortRequested: false,
+      replayUntil,
+      frameSeqFloor: init.frameSeq ?? 0,
+      replayed,
+      finishReplay,
     };
     this.active.set(record.sessionKey, live);
     return live;
@@ -239,21 +306,36 @@ export class RunManager {
     if (this.active.get(live.sessionKey) === live) this.active.delete(live.sessionKey);
   }
 
+  /** The newest row id in a Hermes session now (0 for an empty one): the floor of a send about to be posted. */
+  private async readFloor(sessionId: string): Promise<number> {
+    const page = await this.deps.hermes.sessions.messages(sessionId, { limit: 1 });
+    return page.rows.reduce((max, row) => Math.max(max, row.id), 0);
+  }
+
   /**
-   * Create the Hermes session if needed and post the run. The send is on disk before the POST. A
-   * main conversation whose Hermes session was deleted starts over in a new one; another session
-   * that is gone fails the send with NOT_FOUND.
+   * Create the Hermes session if needed, record the send's floor, and post the run. The send is
+   * on disk before the POST. A main conversation whose Hermes session was deleted starts over in a
+   * new one; another session that is gone fails the send with NOT_FOUND.
+   *
+   * On failure the send is cleaned up so the key can be sent again: removed when Hermes cannot
+   * hold it, kept as `lost` (with its prompt) when a POST may have reached Hermes.
    */
   private async post(live: LiveRun, record: SendRecord, text: string): Promise<void> {
+    const postedBefore = record.postAttempted === true;
+    let floor = record.floorRowId ?? null;
     let posting: SendRecord = record;
-    let accepted;
-    for (let attempt = 0; ; attempt++) {
-      const session = await this.deps.directory.ensureForSend(record.sessionKey);
-      live.sessionId = session.sessionId;
-      posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text };
-      this.deps.state.putSend(posting);
-      await this.deps.state.flush();
+    let accepted: Awaited<ReturnType<RunManagerDeps['hermes']['runs']['start']>> | null = null;
+    for (let attempt = 0; accepted === null; attempt++) {
+      let posted = false;
       try {
+        const session = await this.deps.directory.ensureForSend(record.sessionKey);
+        live.sessionId = session.sessionId;
+        if (floor === null) floor = await this.readFloor(session.sessionId);
+        posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
+        if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the send was withdrawn', { retryable: true });
+        this.deps.state.putSend(posting);
+        await this.deps.state.flush();
+        posted = true;
         const options = this.runOptions(record.sessionKey) ?? {};
         accepted = await this.deps.hermes.runs.start({
           input: text,
@@ -262,19 +344,22 @@ export class RunManager {
           ...(options.model ? { model: options.model } : {}),
           ...(options.provider ? { provider: options.provider } : {}),
         });
-        break;
       } catch (err) {
         if (isSessionGone(err)) {
-          this.deps.directory.forget(record.sessionKey);
-          if (attempt === 0 && this.deps.directory.keys.isMain(record.sessionKey)) continue;
-          this.deps.state.deleteSend(record.key);
+          if (live.sessionId) this.deps.directory.forget(record.sessionKey, live.sessionId);
+          if (attempt === 0 && this.deps.directory.keys.isMain(record.sessionKey)) {
+            floor = null;
+            continue;
+          }
+          this.restore(record, null);
           throw new MethodError(ErrorCodes.NOT_FOUND, 'this Hermes session was deleted');
         }
-        if (err instanceof HermesError && (err.kind === 'network' || err.kind === 'timeout')) {
-          // Hermes may have taken it: keep the prompt, so a resend under the same key replays it
+        const unanswered = posted && err instanceof HermesError && (err.kind === 'network' || err.kind === 'timeout');
+        if ((unanswered || postedBefore) && this.holds(record)) {
+          // Hermes may hold it: keep the prompt, so a resend under the same key replays it
           this.deps.state.putSend({ ...posting, status: 'lost', endedAt: Date.now() });
         } else {
-          this.deps.state.deleteSend(record.key);
+          this.restore(record, null);
         }
         throw err;
       }
@@ -286,6 +371,7 @@ export class RunManager {
       hermesRunId: accepted.runId,
       sessionKey: record.sessionKey,
       lastSeq: -1,
+      frameSeq: 0,
       startedAt: live.translator.startedAt,
     });
     void this.deps.state.flush().catch((err) => this.deps.log.error('state write failed', { error: err }));
@@ -350,12 +436,12 @@ export class RunManager {
     for (const frame of frames) this.deps.hub.broadcast(frame.event, frame.payload);
   }
 
-  private notify(live: LiveRun, event: HermesRunEvent): void {
+  private notify(live: LiveRun, event: HermesRunEvent, replayed: boolean): void {
     if (!live.hermesRunId) return;
     const ref: RunRef = { runId: live.runId, sessionKey: live.sessionKey, hermesRunId: live.hermesRunId };
     for (const listener of this.listeners) {
       try {
-        listener(ref, event);
+        listener(ref, event, { replayed });
       } catch (err) {
         this.deps.log.error('run event listener failed', { error: err });
       }
@@ -363,9 +449,19 @@ export class RunManager {
   }
 
   private async pump(live: LiveRun): Promise<void> {
+    try {
+      await this.stream(live);
+    } finally {
+      live.finishReplay();
+    }
+  }
+
+  private async stream(live: LiveRun): Promise<void> {
     const hermesRunId = live.hermesRunId;
     if (!hermesRunId) return;
-    this.emit(live.translator.start());
+    // A resumed run sent its start frames before the restart: rebuild them, do not send them again
+    const startFrames = live.translator.start();
+    if (live.replayUntil < 0) this.emit(startFrames);
     const delays = this.timing.reconnectDelaysMs;
     let terminal: TerminalInfo | null = null;
     let failures = 0;
@@ -375,6 +471,7 @@ export class RunManager {
         stream = await this.deps.hermes.runs.events(hermesRunId, { lastSeq: live.lastSeq, idleTimeoutMs: this.timing.idleTimeoutMs });
       } catch (err) {
         if (this.closing) return;
+        live.finishReplay();
         if (err instanceof HermesError && err.status === 404) {
           terminal = await this.pollStatus(live);
           break;
@@ -388,18 +485,32 @@ export class RunManager {
         await this.sleep(delays[failures - 1]);
         continue;
       }
+      // Shut down while the stream was opening: close it rather than read it
+      if (this.closing) {
+        stream.close();
+        return;
+      }
       live.stream = stream;
       try {
         for await (const event of stream) {
+          let replaying = false;
           if (typeof event.seq === 'number') {
             if (event.seq <= live.lastSeq) continue;
             live.lastSeq = event.seq;
-            this.noteSeq(live);
+            replaying = event.seq <= live.replayUntil;
           }
           failures = 0;
-          this.notify(live, event);
+          if (!replaying && live.frameSeqFloor > 0) {
+            live.translator.advanceSeqTo(live.frameSeqFloor);
+            live.frameSeqFloor = 0;
+          }
+          this.notify(live, event, replaying);
           const out = live.translator.translate(event);
-          this.emit(out.frames);
+          if (!replaying) {
+            this.emit(out.frames);
+            this.noteSeq(live);
+          }
+          if (typeof event.seq === 'number' && event.seq >= live.replayUntil) live.finishReplay();
           if (out.terminal) {
             terminal = out.terminal;
             break;
@@ -411,6 +522,7 @@ export class RunManager {
       } finally {
         stream.close();
         live.stream = null;
+        live.finishReplay();
       }
       if (!terminal && !this.closing) {
         failures += 1;
@@ -429,7 +541,7 @@ export class RunManager {
 
   private noteSeq(live: LiveRun): void {
     const run = this.deps.state.run(live.runId);
-    if (run) this.deps.state.putRun({ ...run, lastSeq: live.lastSeq });
+    if (run) this.deps.state.putRun({ ...run, lastSeq: live.lastSeq, frameSeq: live.translator.frameSeq });
   }
 
   /** The run's outcome from its status, once it has one; a run Hermes forgot or cannot be asked about is lost. */
@@ -462,6 +574,7 @@ export class RunManager {
     const send = this.deps.state.send(live.runId);
     if (send) this.deps.state.putSend({ ...send, status, endedAt: Date.now(), pendingText: null });
     const replyText = await this.readBack(live);
+    live.translator.advanceSeqTo(live.frameSeqFloor);
     this.emit(live.translator.finish(terminal, replyText ?? null));
     this.deps.state.deleteRun(live.runId);
     this.release(live);
@@ -489,8 +602,8 @@ export class RunManager {
         this.deps.hermes.sessions.messages(live.sessionId, { limit: 100 }),
         this.timing.postRunReadTimeoutMs,
       );
-      this.deps.directory.noteSessionId(live.sessionKey, page.sessionId);
-      const reply = recordRunRows(this.deps.state, this.deps.state.send(live.runId) ?? send, page.rows);
+      this.deps.directory.noteSessionId(live.sessionKey, page.sessionId, live.sessionId);
+      const reply = recordRunRows(this.deps.state, this.deps.state.send(live.runId) ?? send, page.rows, { complete: !page.hasMore });
       return reply ? textOf(reply.content) : null;
     } catch (err) {
       this.deps.log.warn('could not read the transcript after the run', { runId: live.runId, error: err });
@@ -541,15 +654,18 @@ export class RunManager {
   /** After a restart: resume unsettled runs, post sends whose POST was not answered, rebuild queues. */
   async resume(): Promise<void> {
     const { state, log } = this.deps;
+    const replays: Promise<void>[] = [];
     for (const run of state.allRuns()) {
       const send = state.send(run.runId);
       if (!send || this.active.has(run.sessionKey)) {
         state.deleteRun(run.runId);
         continue;
       }
-      const live = this.claim(send, { hermesRunId: run.hermesRunId, lastSeq: run.lastSeq, startedAt: run.startedAt });
+      // Hermes replays its backlog from the start: events up to lastSeq rebuild what was streamed
+      const live = this.claim(send, { hermesRunId: run.hermesRunId, replayUntil: run.lastSeq, frameSeq: run.frameSeq ?? 0, startedAt: run.startedAt });
       log.info('resuming run after restart', { runId: run.runId, lastSeq: run.lastSeq });
       this.startPump(live);
+      replays.push(live.replayed);
     }
     const waiting = state.allSends()
       .filter((send) => send.status === 'posting' || send.status === 'queued')
@@ -567,6 +683,15 @@ export class RunManager {
     }
     for (const sessionKey of [...this.queues.keys()]) this.drain(sessionKey);
     await state.flush();
+    // A tab that reads history right after the restart sees the rebuilt run, not an empty one
+    if (replays.length > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all(replays),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, this.timing.resumeReplayMs); }),
+      ]);
+      if (timer) clearTimeout(timer);
+    }
   }
 
   // ─── Timers and shutdown ───────────────────────────────────────────────────

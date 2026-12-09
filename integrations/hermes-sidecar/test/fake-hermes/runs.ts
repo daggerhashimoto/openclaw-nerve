@@ -6,7 +6,9 @@
  *   `idempotency_key_conflict`; past `maxConcurrentRuns` it is 429.
  * - GET /v1/runs/{id}/events: SSE, `: open` first, then `id: <seq>` + `data: <json>` frames from
  *   after `Last-Event-ID` (or `last_seq`), keepalive comments, `: stream closed` at the end
- *   (:1294-1380). A run whose stream was forgotten (swept) is 404.
+ *   (:1294-1380). When the backlog no longer holds the event after the cursor, a
+ *   `replay.truncated` frame (no id) comes first (:1346-1354). A run whose stream was forgotten
+ *   (swept) is 404.
  * - GET /v1/runs/{id}: pollable status; POST /v1/runs/{id}/stop: `{run_id, status: "stopping"}`, or
  *   the status of a run already over.
  */
@@ -112,10 +114,10 @@ export function register(fake: FakeHermes): void {
     const rawLast = req.headers['last-event-id'] ?? req.query.get('last_seq');
     const lastSeq = typeof rawLast === 'string' && /^-?\d+$/.test(rawLast.trim()) ? Math.max(-1, Number(rawLast)) : -1;
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
-    stream(res, run, lastSeq);
+    stream(res, run, lastSeq, typeof rawLast === 'string');
   });
 
-  function stream(res: http.ServerResponse, run: FakeRun, lastSeq: number): void {
+  function stream(res: http.ServerResponse, run: FakeRun, lastSeq: number, cursorSent: boolean): void {
     // Writes go out one after another; with `chunkFrames` each frame is cut into byte pieces
     // written a few ms apart, so the client sees lines and UTF-8 characters split across reads.
     let chain = Promise.resolve();
@@ -167,6 +169,14 @@ export function register(fake: FakeHermes): void {
     };
     res.on('close', cleanup);
     write(': open\n\n');
+    const replay = run.backlog.filter((item) => item.seq > lastSeq);
+    if (replay.length > 0 && replay[0].seq > lastSeq + 1) {
+      const truncation = {
+        event: 'replay.truncated', run_id: run.id, timestamp: Date.now() / 1000,
+        oldest_retained_seq: replay[0].seq, ...(cursorSent ? { requested_seq: lastSeq } : {}),
+      };
+      write(`data: ${JSON.stringify(truncation)}\n\n`);
+    }
     for (const item of run.backlog) {
       if (item.seq > lastSeq) write(frameOf(item.seq, item.payload));
     }

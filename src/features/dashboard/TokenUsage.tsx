@@ -5,6 +5,8 @@ import { Pane } from '@/components/ui/Pane';
 import { fmtTokens } from '@/lib/formatting';
 import { useLimits } from './useLimits';
 import type { ProviderLimits } from './useLimits';
+import { GatewayUnavailable } from '@/components/GatewayUnavailable';
+import { GATEWAY_UNSUPPORTED_CODE } from '@/lib/gatewayPolicy';
 import {
   LIMIT_CRITICAL_PERCENT,
   LIMIT_WARNING_PERCENT,
@@ -372,14 +374,16 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
   const note = data ? incompleteNote(data) : null;
   // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
   const showTotal = !totalUnreadable(data);
-  const showRanges = Boolean(onRangeChange) && data?.source !== 'files';
+  // The gateway offers no usage report: the panel says so once, and shows no spend or ranges.
+  const unavailable = data?.code === GATEWAY_UNSUPPORTED_CODE;
+  const showRanges = Boolean(onRangeChange) && data?.source !== 'files' && !unavailable;
 
   return (
     // Shrinks to the panel's height so only the rows scroll; on a short screen it keeps its full height and the panel scrolls it whole.
     <div className="flex h-full min-h-0 flex-col [@media(max-height:520px)]:shrink-0">
       <div className="panel-header pr-3">
         <span className="panel-label">Usage</span>
-        {data && showTotal && (
+        {data && showTotal && !unavailable && (
           <span className="ml-auto text-[0.867rem]">
             <span className="font-mono tabular text-foreground">{fmtDollars(totalCost)}</span>
             <span className="text-muted-foreground"> est. spend, {rangePhrase(data.range)}</span>
@@ -415,7 +419,9 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
       {note && <p className="m-0 shrink-0 border-b border-border px-3 py-1.5 text-[0.8rem] text-operator-text">{note}</p>}
 
       <div className="flex-1 overflow-y-auto">
-        {!data ? (
+        {unavailable ? (
+          <GatewayUnavailable what="usage" className="text-left" />
+        ) : !data ? (
           <div className="flex min-h-[var(--row-unit)] items-center px-3 text-[0.8rem] text-muted-foreground">Loading usage</div>
         ) : entries.length === 0 ? (
           !data.error && (

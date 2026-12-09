@@ -19,6 +19,7 @@ import {
   MEMORIES_SYNC_EVENT,
 } from '@/features/memory/useMemories';
 import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
+import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 
 // Polling intervals - much longer now since SSE/WS provide real-time updates
 // These are just safety nets for edge cases
@@ -113,8 +114,10 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
     try {
       const res = await fetch(`/api/tokens?${params.toString()}`, { signal });
-      if (!signal?.aborted && res.ok) {
+      // A 501 "not available on this gateway" is kept too: the panel says so instead of loading forever.
+      if (!signal?.aborted && (res.ok || res.status === 501)) {
         const data = (await res.json()) as TokenData;
+        if (!res.ok && !isGatewayUnsupportedResponse(res.status, data)) return;
         // A slower answer for the range the operator just left must not replace this one's.
         if (tokenRangeRef.current === requestRange) setTokenData(data);
       }

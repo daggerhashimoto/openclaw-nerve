@@ -6,7 +6,7 @@
  * A scripted run raises an approval with a tool step's `control: { kind: 'approval', fields }`
  * (store.ts ControlSpec): it emits `approval.request`, lists the prompt in `pending_controls`, sets
  * the run's status to `waiting_for_approval`, and waits. This route answers it through
- * `store.answerControl`, which checks the body exactly as Hermes does (captures approvals-*.json).
+ * `store.answerControl`, which checks the body exactly as Hermes does.
  * HS-04 adds what else it needs here (the `always` allow-list, say) with `fake.area('approvals', ...)`.
  */
 import type { FakeHermes } from './server.js';

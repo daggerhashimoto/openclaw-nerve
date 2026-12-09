@@ -3,7 +3,8 @@
  *
  * HS-09 fills this file: a startup check that warns when Hermes reports a version the sidecar was
  * not tested against, and probes of the routes the sidecar relies on (the capabilities document
- * is not reliable for that, captures INDEX "Surprises" 36). The server calls:
+ * is not reliable for that: it says `jobs_admin: false` while `/api/jobs` works, and leaves out
+ * `/v1/runs/{id}/clarify`). The server calls:
  *
  * - `startup(ctx)` once, in the background, after the sidecar listens (it must not throw; log
  *   with `ctx.log`);

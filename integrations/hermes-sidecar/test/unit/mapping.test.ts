@@ -8,7 +8,7 @@ import { SessionKeys, slugOf } from '../../src/mapping/sessionKeys.js';
 import { CUT_MARKER, entryIdOf, mapRow, mapRows, rowIdOf, textOf } from '../../src/mapping/transcript.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-/** HS-R0 capture of `GET /api/sessions/hsr0-seed-paging/messages`: three tool turns. */
+/** A capture of `GET /api/sessions/{id}/messages` from Hermes v1.0.0: three tool turns. */
 const readback = (JSON.parse(readFileSync(path.join(here, '../fixtures/messages-default.json'), 'utf8')) as { response: { body: unknown } }).response.body;
 
 describe('SessionKeys', () => {
@@ -84,7 +84,7 @@ describe('transcript rows', () => {
     expect(entries[4].__openclaw).toEqual({ id: 'h114' });
   });
 
-  it('keeps what a stop leaves visible and hides what Hermes hid (rig transcript hsr0-seed-runs)', () => {
+  it('keeps what a stop leaves visible and hides what Hermes hid (a captured stopped run)', () => {
     const rows = [
       { id: 84, role: 'assistant', content: '', tool_calls: [{ id: 'c', function: { name: 'terminal', arguments: '{"command":"sleep 60"}' } }], finish_reason: 'tool_calls' },
       { id: 85, role: 'tool', content: '{"output": "[Command interrupted]", "exit_code": 130, "error": null}', tool_call_id: 'c', tool_name: 'terminal' },

@@ -1,7 +1,7 @@
 /**
  * Which Hermes rows belong to which send.
  *
- * Hermes stores no client message id or run id on its rows (HERMES_FEASIBILITY.md §2). The sidecar
+ * Hermes stores no client message id or run id on its rows. The sidecar
  * keeps that link itself, in the send map:
  *
  * - each send records its floor before it is posted: the newest row id in the session then. Its
@@ -16,7 +16,7 @@
  *   ended it (`recordRunRows`).
  *
  * A run's rows are the rows from its prompt up to the next prompt. A steer delivered into a run is a `user` row with
- * `display_kind: 'steer'` (rig transcript hsr0-seed-runs): it belongs to the run, not a new prompt.
+ * `display_kind: 'steer'` (as captured from Hermes v1.0.0): it belongs to the run, not a new prompt.
  */
 import { createHash } from 'node:crypto';
 import type { HermesMessageRow } from '../hermes/types.js';

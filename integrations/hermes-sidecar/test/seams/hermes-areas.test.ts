@@ -1,5 +1,5 @@
 /**
- * The Hermes client calls added for wave 1 (approval and clarify answers, pending_controls, session
+ * The Hermes client calls the method groups use (approval and clarify answers, pending_controls, session
  * delete and list filters, a run without a session, detailed health) against the fake, and the
  * fake's generic hooks (control prompts, one-shot failures, area state, extra session fields).
  */
@@ -92,7 +92,7 @@ describe('approval answers', () => {
     fake.store.scripts.push([{ ...approvalStep, control: { ...approvalStep.control, timeoutMs: 30 } }, { complete: 'blocked' }]);
     const run = await client.runs.start({ input: 'x', sessionId: fake.store.createSession().id, idempotencyKey: 'appr-4' });
     const events = await collect(run.runId);
-    // Fails closed; the settled event comes only at the end of the run ("Surprises" 6)
+    // Fails closed; the settled event comes only at the end of the run, as in Hermes
     expect(events.map((e) => e.event)).toEqual(['tool.started', 'approval.request', 'tool.completed', 'approval.settled', 'run.completed']);
     expect(events[2]).toMatchObject({ error: true });
   });

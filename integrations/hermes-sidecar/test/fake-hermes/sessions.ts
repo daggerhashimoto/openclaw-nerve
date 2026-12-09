@@ -112,7 +112,7 @@ export function register(fake: FakeHermes): void {
     sendJson(res, 200, { object: 'hermes.session', session: sessionJson(session, store.rowsOf(session.id)) });
   });
 
-  // DELETE /api/sessions/{id} (api_server.py:2677; captures sessions-delete.json, sessions-delete-error-unknown.json)
+  // DELETE /api/sessions/{id} (api_server.py:2677; shapes as captured from Hermes v1.0.0)
   fake.route('DELETE', '/api/sessions/:id', (req, res) => {
     if (!store.sessions.has(req.params.id)) {
       sendError(res, 404, `Session not found: ${req.params.id}`, 'session_not_found');

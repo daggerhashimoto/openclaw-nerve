@@ -38,8 +38,8 @@ export interface RunEventStream extends AsyncIterable<HermesRunEvent> {
 export interface RunsApi {
   /**
    * `model`/`provider` pin the run's model: `/v1/runs` ignores a session's stored model lock and
-   * routes only on the body (HS-R0 capture runs-events-model-locked-session.sse,
-   * api_server_runs.py:843-846).
+   * routes only on the body (api_server_runs.py:843-846; the lock is applied only by session
+   * chat, api_server.py:2803).
    */
   start(options: { input: string; sessionId?: string; idempotencyKey: string; model?: string; provider?: string }): Promise<HermesRunAccepted>;
   /** Events after `lastSeq` (all retained ones when it is undefined). */

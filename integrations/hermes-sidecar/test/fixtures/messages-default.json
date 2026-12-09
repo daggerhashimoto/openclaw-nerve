@@ -5,7 +5,7 @@
   "provenance": {
     "hermes_version": "1.0.0",
     "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
-    "rig": "hermes-dev-rig.service on 127.0.0.1:8742 (HS-R0)",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
     "model": "opencode-go/deepseek-v4.1-flash"
   },
   "handler": "gateway/platforms/api_server_store.py:98",

@@ -1,4 +1,4 @@
-// Write each wave 1 card's own subset of @openclaw/gateway-protocol's protocol.schema.json, so a
+// Write each card's own subset of @openclaw/gateway-protocol's protocol.schema.json, so a
 // card validates its params, results and events without touching a file another card regenerates.
 //
 // For every `test/fixtures/protocol/<card>.roots.json` (or only the cards named on the command
@@ -9,9 +9,9 @@
 //
 // A card that needs another definition adds a pattern to its own roots file and regenerates its
 // own schema file only:
-//   npm pack @openclaw/gateway-protocol@2026.12.2   # in a scratch directory, then untar it
+//   npm pack @openclaw/gateway-protocol@2026.12.2   # in an empty directory, then untar it
 //   node integrations/hermes-sidecar/scripts/extract-card-schemas.mjs \
-//     <scratch>/package/protocol.schema.json 2026.12.2 hs-03
+//     <dir>/package/protocol.schema.json 2026.12.2 hs-03
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -8,7 +8,7 @@ const base = { HERMES_API_KEY: KEY, HERMES_SIDECAR_TOKEN: TOKEN };
 
 function problems(env: Record<string, string | undefined>): string[] {
   try {
-    parseConfig(env, { homedir: '/home/someone' });
+    parseConfig(env, { homedir: '/users/someone' });
   } catch (err) {
     expect(err).toBeInstanceOf(ConfigError);
     return (err as ConfigError).problems;
@@ -18,14 +18,14 @@ function problems(env: Record<string, string | undefined>): string[] {
 
 describe('parseConfig', () => {
   it('fills the plan\'s defaults', () => {
-    const config = parseConfig(base, { homedir: '/home/someone' });
+    const config = parseConfig(base, { homedir: '/users/someone' });
     expect(config).toMatchObject({
       hermesApiKey: KEY,
       token: TOKEN,
       host: '127.0.0.1',
       port: 18791,
       agentId: 'hermes',
-      stateDir: path.resolve('/home/someone/.nerve/hermes-sidecar'),
+      stateDir: path.resolve('/users/someone/.nerve/hermes-sidecar'),
       logLevel: 'info',
       frameLog: null,
       hermesTimeoutMs: 15_000,
@@ -44,10 +44,10 @@ describe('parseConfig', () => {
       HERMES_SIDECAR_LOG_LEVEL: 'DEBUG',
       HERMES_SIDECAR_FRAME_LOG: '~/frames.jsonl',
       HERMES_SIDECAR_HERMES_TIMEOUT_MS: '2000',
-    }, { homedir: '/home/someone' });
+    }, { homedir: '/users/someone' });
     expect(config).toMatchObject({
       host: 'localhost', port: 18991, agentId: 'nous-1', logLevel: 'debug', hermesTimeoutMs: 2000,
-      stateDir: path.resolve('/home/someone/state'), frameLog: path.resolve('/home/someone/frames.jsonl'),
+      stateDir: path.resolve('/users/someone/state'), frameLog: path.resolve('/users/someone/frames.jsonl'),
     });
     expect(config.hermesUrl.pathname).toBe('/p/work');
   });

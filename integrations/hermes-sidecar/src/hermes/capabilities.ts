@@ -3,7 +3,7 @@
  * `/v1/capabilities`). `/health` needs no key and answers `{status, platform, version}`.
  *
  * `GET /health/detailed` (:2273, needs the key) reports readiness checks, gateway state and API
- * server metrics (HS-R0 capture health-detailed.json): HS-02's `status` and HS-09's probes read it.
+ * server metrics (test/fixtures/health-detailed.json): HS-02's `status` and HS-09's probes read it.
  *
  * HS-09 owns this file from here on (startup version check, route probes).
  */

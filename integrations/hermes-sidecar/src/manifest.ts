@@ -100,7 +100,7 @@ export const METHODS: readonly MethodEntry[] = [
   m('sessions.messages.subscribe', 'operator.read', 'unsupported', 'HS-07', NOT_YET),
   m('sessions.messages.unsubscribe', 'operator.read', 'unsupported', 'HS-07', NOT_YET),
 
-  // Left out of v1 (HERMES_SIDECAR_PLAN.md "What v1 leaves out")
+  // Left out of v1
   m('agents.create', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are created with its CLI; one sidecar fronts one profile'),
   m('agents.delete', 'operator.admin', 'unsupported', 'v1-out', 'Hermes profiles are removed with its CLI'),
   m('agents.files.list', 'operator.read', 'unsupported', 'v1-out', 'Hermes has no file API; remote workspace editing is left out'),

@@ -38,7 +38,7 @@ export type BoundSession = SessionMapEntry & { sessionId: string };
 /**
  * Whether Hermes refused a request because the session is gone: a run addressed to a deleted
  * (fenced) id is 409 `not_found`, a read of an unknown id 404 `session_not_found`
- * (HS-R0 captures runs-start-error-deleted-session.json, messages-error-unknown-session.json).
+ * (test/fixtures/runs-start-error-deleted-session.json, messages-error-unknown-session.json).
  */
 export function isSessionGone(err: unknown): boolean {
   if (!(err instanceof HermesError)) return false;

@@ -28,7 +28,7 @@ function statusJson(run: FakeRun): Record<string, unknown> {
     ...(run.output !== null ? { output: run.output } : {}),
     ...(run.error !== null ? { error: run.error } : {}),
     last_event: run.backlog.length > 0 ? run.backlog[run.backlog.length - 1].payload.event : null,
-    // The prompts it waits on (captures approvals-once-run-waiting.json, clarify-choice-run-waiting.json)
+    // The prompts it waits on, as Hermes lists them
     pending_controls: run.pending.map((p) => ({ ...p })),
     execution_generation: run.generation,
   };
@@ -76,7 +76,7 @@ export function register(fake: FakeHermes): void {
     }
     const sessionId = typeof body.session_id === 'string' && body.session_id ? body.session_id : null;
     if (sessionId !== null && store.fenced.has(sessionId)) {
-      // A run addressed to a deleted session (HS-R0 capture runs-start-error-deleted-session.json)
+      // A run addressed to a deleted session (test/fixtures/runs-start-error-deleted-session.json)
       sendError(res, 409, 'not_found', 'not_found');
       return;
     }

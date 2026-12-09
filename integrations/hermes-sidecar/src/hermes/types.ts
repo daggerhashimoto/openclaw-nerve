@@ -28,7 +28,7 @@ export interface HermesSession {
   cache_read_tokens?: number | null;
   cache_write_tokens?: number | null;
   reasoning_tokens?: number | null;
-  /** 0 for OpenCode Go, whose cost Hermes does not know (captures INDEX "Surprises" 41). */
+  /** 0 when Hermes has no prices for the provider; `cost_status` is then `"unknown"`. */
   estimated_cost_usd?: number | null;
   actual_cost_usd?: number | null;
   api_call_count?: number | null;
@@ -89,11 +89,11 @@ export interface HermesRunStatus {
   output?: string;
   error?: string;
   last_event?: string;
-  /** The prompts the run waits on (HS-R0 captures approvals-once-run-waiting.json, clarify-choice-run-waiting.json). */
+  /** The prompts the run waits on, as captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09. */
   pending_controls?: HermesControlPrompt[];
   /** The run's generation; an answer must name it (api_server_authority_runs.py:114 `respond_run`). */
   execution_generation?: number;
-  /** The requested model (`hermes-agent` unless one was sent), not the one that served (INDEX "Surprises" 11). */
+  /** The requested model (`hermes-agent` unless one was sent), not the one that served: `runtime` is empty too. */
   model?: string;
   created_at?: number;
   updated_at?: number;
@@ -101,13 +101,13 @@ export interface HermesRunStatus {
   runtime?: Record<string, unknown>;
 }
 
-/** Hermes' approval choices, in the order it sends them (captures INDEX "Surprises" 3). */
+/** Hermes' approval choices, in the order it sends them (captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09). */
 export type HermesApprovalChoice = 'once' | 'deny' | 'session' | 'always';
 
 /**
  * A prompt a run waits on: the `approval.request` / `clarify.request` event's fields, and an entry
- * of `pending_controls` (captures approvals-once.sse, clarify-choice.sse). Answered with
- * `request_id` = `prompt_id` and the same `execution_generation` (INDEX "Surprises" 1, 2).
+ * of `pending_controls`. Answered with `request_id` = `prompt_id` and the same
+ * `execution_generation` (api_server_authority_runs.py:114-123, api_server_runs.py:1407-1410).
  */
 export interface HermesControlPrompt {
   kind: 'approval' | 'clarify' | string;
@@ -116,14 +116,14 @@ export interface HermesControlPrompt {
   /** approval: the command, and Hermes' description of why it asks. */
   command?: string;
   description?: string;
-  /** approval: HermesApprovalChoice values; clarify: the offered answers (decorated, "Surprises" 10). */
+  /** approval: HermesApprovalChoice values; clarify: the offered answers (decorated, session_pending_controls.py:97-103). */
   choices?: string[];
   /** clarify */
   question?: string;
   multi_select?: boolean;
 }
 
-/** The answer to an approval or clarify answer (captures approvals-once-respond.json, clarify-choice-respond.json). */
+/** The answer to an approval or clarify answer, as captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09. */
 export interface HermesControlAnswered {
   run_id: string;
   status: string;

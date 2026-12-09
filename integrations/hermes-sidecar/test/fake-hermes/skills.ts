@@ -1,6 +1,6 @@
 /**
  * Fake Hermes toolsets: `GET /v1/toolsets` (gateway/platforms/api_server.py:2395), answered with the
- * HS-R0 capture in test/fixtures/toolsets.json. The list lives in `fake.area('toolsets', ...)`, so a
+ * capture in test/fixtures/toolsets.json. The list lives in `fake.area('toolsets', ...)`, so a
  * test turns clarify on by adding a toolset there (HS-05) without editing this file. Skills
  * (`GET /v1/skills`) go here if a card needs them.
  */

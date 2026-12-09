@@ -9,7 +9,8 @@
  * - message: GET /api/sessions/{id}/messages/{message_id} (api_server_store.py:160; new in 1.0.0)
  *
  * - delete: DELETE /api/sessions/{id} (:2677; `{object, id, deleted}`; 404 for an unknown id, 409
- *   `session_active_turn` while a turn runs; the id stays fenced, INDEX "Surprises" 21). Here
+ *   `session_active_turn` while a turn runs; the id stays fenced afterwards, see
+ *   test/fixtures/runs-start-error-deleted-session.json). Here
  *   because HS-01 (sessions.delete) and HS-02 (`agent` on a throwaway session) both need it.
  *
  * The rest of the session lifecycle (patch, fork, model lock) is HS-01's; it adds those calls here.

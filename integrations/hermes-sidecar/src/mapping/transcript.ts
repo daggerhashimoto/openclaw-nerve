@@ -126,8 +126,8 @@ function toolArguments(raw: unknown, maxChars: number): { value: Record<string, 
 
 /**
  * Whether a tool row's JSON content reports a failure: an `error` (as Hermes tools write it), or
- * a command a stop interrupted (`{"output": "[Command interrupted]", "exit_code": 130}`, seen on
- * the rig's hsr0-seed-runs transcript; its `tool.completed` event said `error: true`).
+ * a command a stop interrupted (`{"output": "[Command interrupted]", "exit_code": 130}`, as
+ * captured from Hermes v1.0.0; its `tool.completed` event said `error: true`).
  */
 function toolFailed(text: string): boolean {
   if (!text.startsWith('{')) return false;

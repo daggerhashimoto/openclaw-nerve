@@ -1,6 +1,6 @@
 /**
  * Fake Hermes health and capabilities: `GET /health` (no key, gateway/platforms/api_server.py:2268),
- * `GET /health/detailed` (key, :2273) and `GET /v1/capabilities`, answered with the HS-R0 captures
+ * `GET /health/detailed` (key, :2273) and `GET /v1/capabilities`, answered with the captures
  * in test/fixtures (health-detailed.json, capabilities.json). HS-09 owns this area file.
  */
 import { readFileSync } from 'node:fs';

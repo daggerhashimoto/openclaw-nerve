@@ -5,8 +5,8 @@
  * `opencode-go/deepseek-v4.1-flash`. HS-02's `models.list` lists models that way; HS-01 takes one
  * from `sessions.patch` and sends it to Hermes split into separate `provider` and `model` fields,
  * on every run body (`/v1/runs` ignores a session's stored model lock) and in a model lock.
- * A lock created with the provider-prefixed form breaks Hermes' own session chat (captures INDEX
- * "Surprises" 17), so the prefixed form never goes to Hermes as a model name.
+ * A lock created with the provider-prefixed form breaks Hermes' own session chat (every turn fails
+ * with a "model lock runtime mismatch"), so the prefixed form never goes to Hermes as a model name.
  *
  * Only the first `/` separates: a model id may hold its own (`openrouter/anthropic/claude-x` is
  * provider `openrouter`, model `anthropic/claude-x`).

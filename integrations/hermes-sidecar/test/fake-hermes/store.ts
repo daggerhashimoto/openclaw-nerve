@@ -2,15 +2,15 @@
  * The fake Hermes' model: sessions (with compression lineage), transcript rows, and runs driven by
  * scripts.
  *
- * Shapes follow Hermes v1.0.0 at 2e0157dd and the HS-R0 capture corpus (test/fixtures, and
- * projects/nerve-strategy/hermes-sidecar/captures):
+ * Shapes follow Hermes v1.0.0 at 2e0157dd and responses captured from it on 2026-12-09 (the ones
+ * the tests use are in test/fixtures):
  * - session rows: gateway/platforms/api_server.py:2438 `_session_response`;
  * - message rows: api_server.py:2473 `_message_response` (messages-default.json); prompts come back
  *   with `display_kind: "internal_notification"`;
  * - run events: api_server_runs.py:179-184 and `_run_event` :263 (runs-events-*.sse):
  *   `{event, run_id, timestamp, ...fields}` with `seq`, tool events carrying `tool_call_id`.
  *
- * Behaviour copied from the real server (the corpus, and the rig's `hsr0-seed-runs` transcript):
+ * Behaviour copied from the real server, as captured:
  * - a run persists the prompt, a `tool_calls` assistant row and a `tool` row per tool, then the
  *   reply row;
  * - a stop mid-tool ends the tool with `tool.completed {error: true}`, stores the tool row as
@@ -48,14 +48,14 @@ export interface FakeSession {
 
 /**
  * A prompt a scripted tool raises before it can finish: `approval.request` or `clarify.request`
- * (HS-R0 captures approvals-*.sse, clarify-*.sse). The run waits until it is answered through
+ * (as captured from Hermes v1.0.0). The run waits until it is answered through
  * `FakeStore.answerControl` (the approvals and clarify areas' routes), stopped, or timed out.
  */
 export interface ControlSpec {
   kind: 'approval' | 'clarify';
   /** The event's own fields: `command`, `description`, `choices` (approval) or `question`, `choices`, `multi_select` (clarify). */
   fields?: Record<string, unknown>;
-  /** Unanswered after this long: an approval fails closed, a clarify goes on with no answer ("Surprises" 6). */
+  /** Unanswered after this long: an approval fails closed, a clarify goes on with no answer (Hermes: 300 s and 90 s). */
   timeoutMs?: number;
   /** Whether the tool fails for an answer (null: unanswered). Default: an approval fails unless allowed. */
   failsOn?: (answer: string | null) => boolean;
@@ -215,8 +215,8 @@ export class FakeStore {
   }
 
   /**
-   * In-place compaction, Hermes v1.0.0's default (captures INDEX "Surprises" 22,
-   * compression-inplace-*): the session keeps its id, its rows are archived (shown only with
+   * In-place compaction, Hermes v1.0.0's default (`compression.in_place: true`,
+   * hermes_cli/config_defaults.py:668-672): the session keeps its id, its rows are archived (shown only with
    * `include_compacted=true`), and the active transcript is written again as new rows with new ids.
    * `rewrite` changes a row's content as the summary would; by default it is copied as it is.
    */
@@ -326,8 +326,8 @@ export class FakeStore {
 
   /**
    * Answer a control prompt as Hermes' `POST /v1/runs/{id}/approval` or `/clarify` does
-   * (gateway/platforms/api_server_authority_runs.py:114 `respond_run`; captures approvals-*,
-   * clarify-error-*). Returns the HTTP status and body to send.
+   * (gateway/platforms/api_server_authority_runs.py:114 `respond_run`, and as
+   * captured). Returns the HTTP status and body to send.
    */
   answerControl(runId: string, kind: 'approval' | 'clarify', body: unknown): { status: number; body: unknown } {
     const error = (status: number, code: string, message = code) => ({
@@ -538,7 +538,7 @@ export class FakeStore {
         });
         this.emit(run, 'tool.completed', { tool: openTool.name, duration: 0, error: true, ...(openTool.noCallId ? {} : { tool_call_id: openTool.id }), preview: '' });
         this.appendRow(run.sessionId, { role: 'assistant', content: '', finish_reason: 'interrupted', display_kind: 'hidden' });
-        // Stopping settles the prompts the run waited on (captures approvals-stop-while-pending-events.sse)
+        // Stopping settles the prompts the run waited on (as captured from Hermes v1.0.0)
         for (const prompt of run.pending.splice(0)) {
           this.emit(run, `${prompt.kind}.settled`, { prompt_id: prompt.prompt_id, execution_generation: prompt.execution_generation });
         }

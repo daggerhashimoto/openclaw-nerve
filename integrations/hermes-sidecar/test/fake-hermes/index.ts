@@ -1,5 +1,5 @@
 /**
- * Start a fake Hermes with every API area registered. Areas are listed once, here; a wave 1 card
+ * Start a fake Hermes with every API area registered. Areas are listed once, here; a method group
  * fills its own area file.
  */
 import { register as approvals } from './approvals.js';

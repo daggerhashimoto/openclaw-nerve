@@ -11,9 +11,9 @@
  * `startHistory`, `historyRecordsSend` and `rowsHoldSendReply` (src/features/chat/operations/
  * historyPaging.ts), and frames are classified with Nerve's stream handler.
  *
- * The first eight checks are the Hermes feasibility spike's (HERMES_FEASIBILITY.md §6), which the
- * spike's bridge passed 7 of; the byte budget is the one it failed. The rest cover the gaps the
- * spike saw live. Every frame of the session is then validated against the published schema.
+ * The checks cover the handshake, method gating, history paging (the byte budget included), a
+ * streamed run, both kinds of abort and reading a cut reply whole. Every frame of the session is
+ * then validated against the published schema.
  *
  * jsdom/undici's WebSocket and jsdom's Event come from different realms ("The event argument must
  * be an instance of Event"), so the global WebSocket is the `ws` client, which has the surface the

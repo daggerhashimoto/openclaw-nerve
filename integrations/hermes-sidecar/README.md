@@ -148,15 +148,15 @@ test/
   fake-hermes/  in-process fake of Hermes v1.0.0, one file per API area
   fixtures/     live captures from Hermes v1.0.0 (with provenance), the schema subset, protocol/<card> schema files
   unit/ gateway/ schema/ conformance/ seams/   tests; helpers/ for the harness and schema validation
-docs/           extending.md, and one file per wave 1 card
+docs/           extending.md, and one file per method-group card
 scripts/extract-protocol-subset.mjs  extract-card-schemas.mjs
 ```
 
-A method group is advertised only when its module exports handlers (and it is enabled). Each wave 1 card fills its own files and flips its entries in `src/manifest.ts`, the one shared change it needs; [docs/extending.md](docs/extending.md) lists, card by card, the files it owns and the seams it uses (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each card's own schema file).
+A method group is advertised only when its module exports handlers (and it is enabled). Each card fills its own files and flips its entries in `src/manifest.ts`, the one shared change it needs; [docs/extending.md](docs/extending.md) lists, card by card, the files it owns and the seams it uses (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each card's own schema file).
 
 ## Extending it
 
-Wave 1 cards build on the seams described in [docs/extending.md](docs/extending.md), and each writes up what it adds in its own file:
+Each method group builds on the seams described in [docs/extending.md](docs/extending.md) and writes up what it adds in its own file:
 
 - [HS-01 sessions lifecycle](docs/hs-01.md)
 - [HS-02 roster, models and status](docs/hs-02.md)
@@ -180,8 +180,8 @@ npm run typecheck:hermes-sidecar
 
 Temp files go under `os.tmpdir()`. Where `/tmp` is RAM-backed, point `TMPDIR` at a disk directory.
 
-- **The fake Hermes** copies the HS-R0 capture corpus (`projects/nerve-strategy/hermes-sidecar/captures`): event and row shapes, abort sequences, Hermes' canned reply as a `failed_turn` row, steer rows, and fenced deleted ids. The captures it uses are in `test/fixtures`, each with its provenance.
-- `test/conformance/` drives Nerve's real browser code against the sidecar: `useWebSocket` through Nerve's real `/ws` proxy, with token injection and a real ed25519 device block, plus `readChatHistory`, `startHistory`, `historyRecordsSend`, `rowsHoldSendReply` and the stream classifiers. It runs the Hermes feasibility spike's 8 checks, including the byte budget, and validates every frame of the session.
+- **The fake Hermes** copies what real Hermes does, as captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09: event and row shapes, abort sequences, Hermes' canned reply as a `failed_turn` row, steer rows, and fenced deleted ids. The captures it uses are in `test/fixtures`, each with its provenance.
+- `test/conformance/` drives Nerve's real browser code against the sidecar: `useWebSocket` through Nerve's real `/ws` proxy, with token injection and a real ed25519 device block, plus `readChatHistory`, `startHistory`, `historyRecordsSend`, `rowsHoldSendReply` and the stream classifiers. It covers the handshake, method gating, history paging with the byte budget, a streamed run, both kinds of abort and reading a cut reply whole, and validates every frame of the session.
 - `test/schema/` validates every frame of a busy scripted session against `@openclaw/gateway-protocol` 2026.12.2. The schema is a vendored subset in `test/fixtures/protocol-subset.schema.json`, regenerated with `scripts/extract-protocol-subset.mjs`; vendoring keeps the 10 MB package out of Nerve's dependencies. To check another release, set `HERMES_SIDECAR_PROTOCOL_SCHEMA` to its full `protocol.schema.json`.
 - **The one schema exception.** The published `AgentEvent` forbids `sessionKey` and `agentId`, but Nerve requires `sessionKey` on agent events, and Nerve's own gateway simulator sends both. Agent events are validated with those two fields taken out.
 - `test/manifest.test.ts` checks that hello-ok advertises exactly the manifest's implemented methods and events, that every scope matches the published schema, and that every gateway method Nerve's code calls is listed.

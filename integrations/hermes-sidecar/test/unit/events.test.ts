@@ -8,7 +8,7 @@ import { RunTranslator, toolArgs } from '../../src/mapping/events.js';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 
-/** The events of an HS-R0 capture of `GET /v1/runs/{id}/events`. */
+/** The events of a capture of `GET /v1/runs/{id}/events` from Hermes v1.0.0. */
 function capturedEvents(name = 'runs-events-tool-single'): HermesRunEvent[] {
   return new SseParser().push(readFileSync(path.join(fixtures, `${name}.sse`), 'utf8')).map((m) => asRunEvent(m.data)!);
 }

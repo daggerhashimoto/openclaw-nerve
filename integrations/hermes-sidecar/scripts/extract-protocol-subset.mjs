@@ -6,9 +6,9 @@
 // dependencies (install.sh runs a full `npm ci` for every user).
 //
 // usage:
-//   npm pack @openclaw/gateway-protocol@2026.12.2   # in a scratch directory, then untar it
+//   npm pack @openclaw/gateway-protocol@2026.12.2   # in an empty directory, then untar it
 //   node integrations/hermes-sidecar/scripts/extract-protocol-subset.mjs \
-//     <scratch>/package/protocol.schema.json 2026.12.2 \
+//     <dir>/package/protocol.schema.json 2026.12.2 \
 //     integrations/hermes-sidecar/test/fixtures/protocol-subset.schema.json
 import { readFileSync, writeFileSync } from 'node:fs';
 

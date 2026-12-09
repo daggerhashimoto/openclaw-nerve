@@ -4,9 +4,9 @@
  *
  * The HTTP layer here is generic: bearer auth with Hermes' 401 envelope, a route table, JSON
  * helpers, a request log, and switches to take the server down. Each API area registers its own
- * routes from its own file (sessions.ts, runs.ts, capabilities.ts, and the jobs/models/skills seams
- * wave 1 fills), against the shared model in store.ts. A wave 1 card adds routes in its own area
- * file and never edits this one.
+ * routes from its own file (sessions.ts, runs.ts, capabilities.ts, and the seams for jobs, models,
+ * skills and the rest), against the shared model in store.ts. A method group adds routes in its
+ * own area file and never edits this one.
  */
 import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';

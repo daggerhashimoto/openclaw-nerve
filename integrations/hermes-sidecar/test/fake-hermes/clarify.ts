@@ -6,8 +6,8 @@
  * { question, choices, multi_select } } }` (store.ts ControlSpec): it emits `clarify.request` and
  * waits; an unanswered one settles after `timeoutMs` with no answer. This route answers through
  * `store.answerControl`; an empty answer skips the question (session_pending_controls.py:97-103).
- * Remember that real Hermes only asks when `clarify` is in the API platform's toolset (captures
- * INDEX "Surprises" 9).
+ * Remember that real Hermes only asks when `clarify` is in the API platform's toolset, which
+ * leaves it out by default (tools/toolsets.py:210-213).
  */
 import type { FakeHermes } from './server.js';
 import { sendJson } from './server.js';

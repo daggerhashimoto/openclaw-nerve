@@ -23,7 +23,7 @@ const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures
 const cards = readdirSync(dir).filter((f) => f.endsWith('.schema.json')).map((f) => f.slice(0, -'.schema.json'.length)).sort();
 
 describe('each card\'s schema file', () => {
-  it('exists for every wave 1 card, next to the roots it was made from', () => {
+  it('exists for every card, next to the roots it was made from', () => {
     expect(cards).toEqual(['hs-01', 'hs-02', 'hs-03', 'hs-04', 'hs-05', 'hs-06', 'hs-07', 'hs-08', 'hs-09', 'hs-10']);
     for (const card of cards) expect(readdirSync(dir)).toContain(`${card}.roots.json`);
   });

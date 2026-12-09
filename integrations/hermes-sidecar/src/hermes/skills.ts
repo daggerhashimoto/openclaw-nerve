@@ -2,9 +2,9 @@
  * Hermes skills and toolsets.
  *
  * - toolsets: GET /v1/toolsets (gateway/platforms/api_server.py:2395) lists the API platform's
- *   toolsets, each with `enabled` and its `tools` (HS-R0 capture toolsets.json). HS-05 reads it to
- *   tell whether `clarify` is on (it is off on the API platform by default, captures INDEX
- *   "Surprises" 9); HS-09 may probe it too. Here so neither edits the other's area.
+ *   toolsets, each with `enabled` and its `tools` (test/fixtures/toolsets.json). HS-05 reads it to
+ *   tell whether `clarify` is on (the `hermes-api-server` toolset leaves it out by default,
+ *   tools/toolsets.py:210-213); HS-09 may probe it too. Here so neither edits the other's area.
  *
  * Skills (`GET /v1/skills`, :2383) are not edited by v1; a card that needs them adds the call here.
  */

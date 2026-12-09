@@ -115,7 +115,7 @@ interface Deadline {
 
 /**
  * The message and code of a Hermes error envelope: `{error: {message, code}}` (sessions, runs), or
- * `{error: "<text>"}` (jobs, captures INDEX "Surprises" 38).
+ * `{error: "<text>"}` (jobs, as Hermes v1.0.0 answers them).
  */
 function envelope(body: unknown): { message: string | null; code: string | null } {
   const error = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;

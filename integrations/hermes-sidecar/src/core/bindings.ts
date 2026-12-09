@@ -1,0 +1,120 @@
+/**
+ * Which Hermes rows belong to which send.
+ *
+ * Hermes stores no client message id or run id on its rows (HERMES_FEASIBILITY.md §2). The sidecar
+ * keeps that link itself, in the send map:
+ *
+ * - a send's prompt row is the first unbound user row, newer than the session's last bound row,
+ *   whose text has the digest the send recorded (`bindPrompts`, run on every history read so a
+ *   prompt shows its idempotency key while its run still goes);
+ * - when a run ends, the read after it records the span of rows the run wrote and the reply that
+ *   ended it (`recordRunRows`).
+ *
+ * Runs in one session never overlap (the sidecar queues them), so a run's rows are the rows from
+ * its prompt up to the next prompt.
+ */
+import { createHash } from 'node:crypto';
+import type { HermesMessageRow } from '../hermes/types.js';
+import { textOf, type Bindings, type RowBinding } from '../mapping/transcript.js';
+import type { SendRecord, SidecarState } from '../state/store.js';
+
+export function digestText(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 32);
+}
+
+const POSTED = new Set(['posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
+
+/** Bind the prompts of posted sends in `sessionKey` to user rows among `rows`. */
+export function bindPrompts(state: SidecarState, sessionKey: string, rows: readonly HermesMessageRow[]): void {
+  const entry = state.session(sessionKey);
+  if (!entry) return;
+  const pending = state.sendsForSession(sessionKey)
+    .filter((send) => send.userRowId === null && send.hermesRunId !== null && POSTED.has(send.status))
+    .sort((a, b) => a.createdAt - b.createdAt);
+  if (pending.length === 0) return;
+  const userRows = rows
+    .filter((row) => row.role === 'user' && row.id > entry.lastBoundRowId)
+    .sort((a, b) => a.id - b.id);
+  if (userRows.length === 0) return;
+  const used = new Set<number>();
+  let lastBound = entry.lastBoundRowId;
+  for (const send of pending) {
+    const match = userRows.find((row) => !used.has(row.id) && row.id > lastBound && digestText(textOf(row.content)) === send.textDigest);
+    if (!match) continue;
+    used.add(match.id);
+    lastBound = Math.max(lastBound, match.id);
+    state.putSend({ ...send, userRowId: match.id });
+  }
+  if (lastBound !== entry.lastBoundRowId) state.putSession({ ...entry, lastBoundRowId: lastBound });
+}
+
+/**
+ * After a run ended: find its prompt row (by digest, else the first new user row), the span of
+ * rows it wrote, and the reply that ended it. Returns that reply row, if any.
+ */
+export function recordRunRows(state: SidecarState, send: SendRecord, rows: readonly HermesMessageRow[]): HermesMessageRow | null {
+  const entry = state.session(send.sessionKey);
+  const sorted = [...rows].sort((a, b) => a.id - b.id);
+  const floor = entry?.lastBoundRowId ?? 0;
+  let userRowId = send.userRowId;
+  if (userRowId === null) {
+    const fresh = sorted.filter((row) => row.role === 'user' && row.id > floor);
+    const match = fresh.find((row) => digestText(textOf(row.content)) === send.textDigest) ?? fresh[0];
+    userRowId = match?.id ?? null;
+  }
+  if (userRowId === null) return null;
+  const span: HermesMessageRow[] = [];
+  for (const row of sorted) {
+    if (row.id < userRowId) continue;
+    if (row.id > userRowId && row.role === 'user') break;
+    span.push(row);
+  }
+  const lastRowId = span.length > 0 ? span[span.length - 1].id : userRowId;
+  let terminal: HermesMessageRow | null = null;
+  if (send.status === 'completed' || send.status === 'cancelled' || send.status === 'interrupted') {
+    for (let i = span.length - 1; i >= 0; i--) {
+      const row = span[i];
+      if (row.role === 'assistant' && row.display_kind !== 'hidden' && textOf(row.content).trim()) {
+        terminal = row;
+        break;
+      }
+      if (row.role === 'user' || (row.role === 'assistant' && Array.isArray(row.tool_calls) && row.tool_calls.length > 0)) break;
+    }
+  }
+  state.putSend({ ...send, userRowId, lastRowId, terminalRowId: terminal?.id ?? null });
+  if (entry && lastRowId > entry.lastBoundRowId) state.putSession({ ...entry, lastBoundRowId: lastRowId });
+  return terminal;
+}
+
+/**
+ * The binding of each row id in a session: the send whose span holds it. A run still going owns
+ * every row after its prompt; a settled run the rows up to the last one it wrote.
+ */
+export function bindingsFor(state: SidecarState, sessionKey: string): Bindings {
+  const sends = state.sendsForSession(sessionKey)
+    .filter((send): send is SendRecord & { userRowId: number } => send.userRowId !== null)
+    .sort((a, b) => a.userRowId - b.userRowId);
+  if (sends.length === 0) return () => null;
+  const live = (send: SendRecord) => send.status === 'running' || send.status === 'posting';
+  return (rowId: number): RowBinding | null => {
+    // The send with the greatest prompt row id at or below rowId
+    let lo = 0;
+    let hi = sends.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (sends[mid].userRowId <= rowId) {
+        found = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (found < 0) return null;
+    const send = sends[found];
+    if (rowId === send.userRowId) return { promptOf: send.key, runId: send.key };
+    const inSpan = send.lastRowId !== null ? rowId <= send.lastRowId : live(send);
+    if (!inSpan) return null;
+    return { runId: send.key, ...(rowId === send.terminalRowId ? { terminal: true } : {}) };
+  };
+}

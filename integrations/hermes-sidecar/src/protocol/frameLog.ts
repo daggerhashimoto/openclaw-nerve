@@ -1,0 +1,52 @@
+/**
+ * An opt-in JSONL log of every frame in and out (HERMES_SIDECAR_FRAME_LOG), for debugging a session
+ * against Nerve. Credentials are blanked before a line is written: `auth` blocks, device
+ * signatures, and any field named like a token, and the configured secrets anywhere in a string.
+ * The file stops growing at `maxBytes`.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+export interface FrameLog {
+  write(dir: 'in' | 'out', connId: string, frame: unknown): void;
+  close(): Promise<void>;
+}
+
+const SECRET_KEYS = new Set(['auth', 'token', 'signature', 'password', 'authorization', 'apikey', 'api_key']);
+
+export function redactFrame(frame: unknown, secrets: readonly string[]): unknown {
+  const live = secrets.filter((s) => s.length > 0);
+  return JSON.parse(JSON.stringify(frame, (key, value: unknown) => {
+    if (SECRET_KEYS.has(key.toLowerCase())) return '[redacted]';
+    if (typeof value === 'string') {
+      let out = value;
+      for (const secret of live) if (out.includes(secret)) out = out.split(secret).join('[redacted]');
+      return out;
+    }
+    return value;
+  }) ?? 'null');
+}
+
+export function openFrameLog(file: string, secrets: readonly string[], maxBytes = 64 * 1024 * 1024): FrameLog {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const stream = fs.createWriteStream(file, { flags: 'a', mode: 0o600 });
+  stream.on('error', () => { /* a debugging aid must never take the sidecar down */ });
+  let written = 0;
+  let full = false;
+  return {
+    write(dir, connId, frame) {
+      if (full) return;
+      const line = `${JSON.stringify({ t: new Date().toISOString(), dir, conn: connId, frame: redactFrame(frame, secrets) })}\n`;
+      written += Buffer.byteLength(line);
+      if (written > maxBytes) {
+        full = true;
+        stream.write(`${JSON.stringify({ t: new Date().toISOString(), note: 'frame log size limit reached; logging stopped' })}\n`);
+        return;
+      }
+      stream.write(line);
+    },
+    close() {
+      return new Promise((resolve) => stream.end(() => resolve()));
+    },
+  };
+}

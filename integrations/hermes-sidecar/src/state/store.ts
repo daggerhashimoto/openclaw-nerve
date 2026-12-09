@@ -1,0 +1,346 @@
+/**
+ * The sidecar's persistent state, one JSON file under HERMES_SIDECAR_STATE_DIR:
+ *
+ * - `sessions`, the session-key map: Nerve session key → Hermes session (its current id, which
+ *   compression rotates, and the lineage root that stays), plus the newest Hermes row bound to a send.
+ * - `sends`, the send map: idempotency key (= the run id Nerve sees) → session, Hermes run id,
+ *   a digest of the prompt, status, and the Hermes row ids the run wrote. The prompt itself is
+ *   kept only until Hermes has taken it (a queued send, or a POST whose answer was lost), so a
+ *   restarted sidecar can still post it; then only the digest stays.
+ * - `runs`, the run registry: runs not settled yet, with the last Hermes event seq handled, so a
+ *   restarted sidecar can resume each stream where it stopped.
+ *
+ * Writes are atomic and debounced; `flush()` forces one (before a Hermes run is posted, and at
+ * shutdown). Every table is bounded: settled sends and idle session mappings are pruned oldest
+ * first. The file holds no credential: nothing that writes here is ever given the Hermes key or
+ * the sidecar token.
+ */
+import path from 'node:path';
+import type { Logger } from '../log.js';
+import { ensurePrivateDir, readJsonFile, removeStaleTemps, writeFileAtomic } from './atomic.js';
+
+export const STATE_VERSION = 1;
+export const STATE_FILE = 'state.json';
+
+export interface SessionMapEntry {
+  key: string;
+  /** The Hermes session id the conversation lives in now; null until the first send creates it. */
+  sessionId: string | null;
+  /** The compression lineage root: stays the same when `sessionId` rotates. */
+  lineageRootId: string | null;
+  /** An `X-Hermes-Session-Key` the sidecar declared for this conversation, if any (HS-01). */
+  hermesSessionKey: string | null;
+  createdBySidecar: boolean;
+  /** The newest Hermes row id bound to a send in this session. */
+  lastBoundRowId: number;
+  updatedAt: number;
+}
+
+export type SendStatus =
+  | 'queued'
+  | 'posting'
+  | 'running'
+  | 'completed'
+  | 'cancelled'
+  | 'failed'
+  | 'interrupted'
+  | 'lost';
+
+export const SETTLED_SEND_STATUSES: ReadonlySet<SendStatus> = new Set(['completed', 'cancelled', 'failed', 'interrupted', 'lost']);
+
+export interface SendRecord {
+  /** The idempotency key Nerve sent; also the run id Nerve sees. */
+  key: string;
+  sessionKey: string;
+  sessionId: string | null;
+  hermesRunId: string | null;
+  /** sha256 of the prompt text (hex, 32 chars), to find its row in Hermes' transcript. */
+  textDigest: string;
+  /** The prompt, only while Hermes has not taken it yet; null after. */
+  pendingText: string | null;
+  status: SendStatus;
+  createdAt: number;
+  endedAt: number | null;
+  /** The Hermes row of the prompt, once found. */
+  userRowId: number | null;
+  /** The newest Hermes row the run wrote, once read back. */
+  lastRowId: number | null;
+  /** The reply row that ended the run, if it ended with one. */
+  terminalRowId: number | null;
+}
+
+export interface RunRecord {
+  runId: string;
+  hermesRunId: string;
+  sessionKey: string;
+  /** The last Hermes event seq handled; -1 before the first. */
+  lastSeq: number;
+  startedAt: number;
+}
+
+export interface StateLimits {
+  maxSessions: number;
+  maxSends: number;
+  maxRuns: number;
+}
+
+export const DEFAULT_LIMITS: StateLimits = { maxSessions: 2_000, maxSends: 5_000, maxRuns: 256 };
+
+const SEND_STATUSES = new Set<SendStatus>(['queued', 'posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
+
+function isString(value: unknown, max = 1024): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= max;
+}
+
+function nullableString(value: unknown, max = 1024): string | null {
+  return isString(value, max) ? value : null;
+}
+
+function rowId(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function loadSession(key: string, value: unknown): SessionMapEntry | null {
+  const v = asRecord(value);
+  if (!v || !isString(key, 512)) return null;
+  return {
+    key,
+    sessionId: nullableString(v.sessionId),
+    lineageRootId: nullableString(v.lineageRootId),
+    hermesSessionKey: nullableString(v.hermesSessionKey, 256),
+    createdBySidecar: v.createdBySidecar === true,
+    lastBoundRowId: rowId(v.lastBoundRowId) ?? 0,
+    updatedAt: typeof v.updatedAt === 'number' ? v.updatedAt : 0,
+  };
+}
+
+function loadSend(key: string, value: unknown): SendRecord | null {
+  const v = asRecord(value);
+  if (!v || !isString(key, 512) || !isString(v.sessionKey, 512) || !isString(v.textDigest, 64)) return null;
+  const status = SEND_STATUSES.has(v.status as SendStatus) ? v.status as SendStatus : 'lost';
+  return {
+    key,
+    sessionKey: v.sessionKey,
+    sessionId: nullableString(v.sessionId),
+    hermesRunId: nullableString(v.hermesRunId, 256),
+    textDigest: v.textDigest,
+    pendingText: typeof v.pendingText === 'string' ? v.pendingText : null,
+    status,
+    createdAt: typeof v.createdAt === 'number' ? v.createdAt : 0,
+    endedAt: typeof v.endedAt === 'number' ? v.endedAt : null,
+    userRowId: rowId(v.userRowId),
+    lastRowId: rowId(v.lastRowId),
+    terminalRowId: rowId(v.terminalRowId),
+  };
+}
+
+function loadRun(runId: string, value: unknown): RunRecord | null {
+  const v = asRecord(value);
+  if (!v || !isString(runId, 512) || !isString(v.hermesRunId, 256) || !isString(v.sessionKey, 512)) return null;
+  return {
+    runId,
+    hermesRunId: v.hermesRunId,
+    sessionKey: v.sessionKey,
+    lastSeq: typeof v.lastSeq === 'number' && Number.isInteger(v.lastSeq) ? v.lastSeq : -1,
+    startedAt: typeof v.startedAt === 'number' ? v.startedAt : 0,
+  };
+}
+
+export class SidecarState {
+  private readonly sessions = new Map<string, SessionMapEntry>();
+  private readonly sends = new Map<string, SendRecord>();
+  private readonly runs = new Map<string, RunRecord>();
+  private readonly file: string;
+  private readonly log: Logger;
+  private readonly limits: StateLimits;
+  private readonly debounceMs: number;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private writing: Promise<void> = Promise.resolve();
+  private dirty = false;
+  private closed = false;
+
+  private constructor(file: string, log: Logger, limits: StateLimits, debounceMs: number) {
+    this.file = file;
+    this.log = log;
+    this.limits = limits;
+    this.debounceMs = debounceMs;
+  }
+
+  /** Open (or create) the state under `dir`. A corrupt file is moved aside and the state starts empty. */
+  static async open(dir: string, options: { log: Logger; limits?: Partial<StateLimits>; debounceMs?: number }): Promise<SidecarState> {
+    await ensurePrivateDir(dir);
+    const file = path.join(dir, STATE_FILE);
+    await removeStaleTemps(file);
+    const state = new SidecarState(file, options.log, { ...DEFAULT_LIMITS, ...options.limits }, options.debounceMs ?? 250);
+    const read = await readJsonFile(file);
+    if (read.kind === 'corrupt') {
+      options.log.warn('state file did not parse; moved it aside and started empty', { movedTo: read.movedTo });
+    } else if (read.kind === 'ok') {
+      state.load(read.value);
+    }
+    return state;
+  }
+
+  private load(value: unknown): void {
+    const root = asRecord(value);
+    if (!root || root.version !== STATE_VERSION) {
+      this.log.warn('state file has an unknown version; starting empty');
+      return;
+    }
+    for (const [key, entry] of Object.entries(asRecord(root.sessions) ?? {})) {
+      const loaded = loadSession(key, entry);
+      if (loaded) this.sessions.set(key, loaded);
+    }
+    for (const [key, entry] of Object.entries(asRecord(root.sends) ?? {})) {
+      const loaded = loadSend(key, entry);
+      if (loaded) this.sends.set(key, loaded);
+    }
+    for (const [key, entry] of Object.entries(asRecord(root.runs) ?? {})) {
+      const loaded = loadRun(key, entry);
+      if (loaded) this.runs.set(key, loaded);
+    }
+  }
+
+  // ─── Session-key map ────────────────────────────────────────────────────────
+
+  session(key: string): SessionMapEntry | null {
+    return this.sessions.get(key) ?? null;
+  }
+
+  /** The mapping whose Hermes session (current id or lineage root) is `id`. */
+  sessionByHermesId(id: string): SessionMapEntry | null {
+    for (const entry of this.sessions.values()) {
+      if (entry.sessionId === id || entry.lineageRootId === id) return entry;
+    }
+    return null;
+  }
+
+  allSessions(): SessionMapEntry[] {
+    return [...this.sessions.values()];
+  }
+
+  putSession(entry: SessionMapEntry): void {
+    this.sessions.set(entry.key, { ...entry, updatedAt: Date.now() });
+    this.pruneSessions();
+    this.changed();
+  }
+
+  // ─── Send map ──────────────────────────────────────────────────────────────
+
+  send(key: string): SendRecord | null {
+    return this.sends.get(key) ?? null;
+  }
+
+  sendsForSession(sessionKey: string): SendRecord[] {
+    return [...this.sends.values()].filter((send) => send.sessionKey === sessionKey);
+  }
+
+  allSends(): SendRecord[] {
+    return [...this.sends.values()];
+  }
+
+  putSend(record: SendRecord): void {
+    this.sends.set(record.key, { ...record });
+    this.pruneSends();
+    this.changed();
+  }
+
+  deleteSend(key: string): void {
+    if (this.sends.delete(key)) this.changed();
+  }
+
+  // ─── Run registry ──────────────────────────────────────────────────────────
+
+  run(runId: string): RunRecord | null {
+    return this.runs.get(runId) ?? null;
+  }
+
+  allRuns(): RunRecord[] {
+    return [...this.runs.values()];
+  }
+
+  putRun(record: RunRecord): void {
+    this.runs.set(record.runId, { ...record });
+    if (this.runs.size > this.limits.maxRuns) {
+      const oldest = [...this.runs.values()].sort((a, b) => a.startedAt - b.startedAt)[0];
+      if (oldest) this.runs.delete(oldest.runId);
+    }
+    this.changed();
+  }
+
+  deleteRun(runId: string): void {
+    if (this.runs.delete(runId)) this.changed();
+  }
+
+  // ─── Bounds ────────────────────────────────────────────────────────────────
+
+  private pruneSends(): void {
+    const over = this.sends.size - this.limits.maxSends;
+    if (over <= 0) return;
+    const settled = [...this.sends.values()]
+      .filter((send) => SETTLED_SEND_STATUSES.has(send.status))
+      .sort((a, b) => (a.endedAt ?? a.createdAt) - (b.endedAt ?? b.createdAt));
+    for (const send of settled.slice(0, over)) this.sends.delete(send.key);
+  }
+
+  private pruneSessions(): void {
+    const over = this.sessions.size - this.limits.maxSessions;
+    if (over <= 0) return;
+    const busy = new Set([...this.sends.values()].filter((s) => !SETTLED_SEND_STATUSES.has(s.status)).map((s) => s.sessionKey));
+    const idle = [...this.sessions.values()]
+      .filter((entry) => !busy.has(entry.key) && !entry.key.endsWith(':main'))
+      .sort((a, b) => a.updatedAt - b.updatedAt);
+    for (const entry of idle.slice(0, over)) this.sessions.delete(entry.key);
+  }
+
+  // ─── Persistence ───────────────────────────────────────────────────────────
+
+  /** The serialized state (tests, and the writer). */
+  serialize(): string {
+    return JSON.stringify({
+      version: STATE_VERSION,
+      sessions: Object.fromEntries(this.sessions),
+      sends: Object.fromEntries(this.sends),
+      runs: Object.fromEntries(this.runs),
+    });
+  }
+
+  private changed(): void {
+    this.dirty = true;
+    if (this.closed || this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush().catch((err) => this.log.error('state write failed', { error: err }));
+    }, this.debounceMs);
+    this.timer.unref();
+  }
+
+  /** Write now (after any write already under way). */
+  flush(): Promise<void> {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.writing = this.writing.catch(() => {}).then(async () => {
+      if (!this.dirty) return;
+      this.dirty = false;
+      try {
+        await writeFileAtomic(this.file, this.serialize());
+      } catch (err) {
+        this.dirty = true;
+        throw err;
+      }
+    });
+    return this.writing;
+  }
+
+  /** Flush and stop scheduling writes. */
+  async close(): Promise<void> {
+    await this.flush();
+    this.closed = true;
+  }
+}

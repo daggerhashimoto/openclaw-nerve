@@ -136,8 +136,8 @@ Writes are atomic (temp file, fsync, rename) and debounced; a failed write leave
 
 ```
 src/
-  index.ts  config.ts  server.ts  manifest.ts  log.ts
-  protocol/   frames, handshake, scopes, device-block seam, registry, connection, hub, endpoint, frame log
+  index.ts  config.ts  server.ts  manifest.ts  log.ts  settings.ts  probes.ts
+  protocol/   frames, handshake, scopes, device-block seam, hardening hooks, registry, connection, hub, endpoint, frame log
   hermes/     transport (node:http, typed errors), SSE parser, types, one API per area
   state/      atomic files, the state store
   mapping/    session keys, transcript rows, run events → frames, paging cursors
@@ -146,24 +146,28 @@ src/
   tools/      /tools/invoke
 test/
   fake-hermes/  in-process fake of Hermes v1.0.0, one file per API area
-  fixtures/     live captures from Hermes v1.0.0 (with provenance) and the schema subset
-  unit/ gateway/ schema/ conformance/   tests; helpers/ for the harness and schema validation
-scripts/extract-protocol-subset.mjs
+  fixtures/     live captures from Hermes v1.0.0 (with provenance), the schema subset, protocol/<card> schema files
+  unit/ gateway/ schema/ conformance/ seams/   tests; helpers/ for the harness and schema validation
+docs/           extending.md, and one file per wave 1 card
+scripts/extract-protocol-subset.mjs  extract-card-schemas.mjs
 ```
 
-A method group is advertised only when its module exports handlers. Each wave 1 card fills its own files and flips its entries in `src/manifest.ts`, the one shared change it needs. It does not edit another group, the registry or `server.ts`.
+A method group is advertised only when its module exports handlers (and it is enabled). Each wave 1 card fills its own files and flips its entries in `src/manifest.ts`, the one shared change it needs; [docs/extending.md](docs/extending.md) lists, card by card, the files it owns and the seams it uses (settings, per-connection state, persistent tables, key rules, run event listeners, hardening and probe hooks, the fake's control prompts, each card's own schema file).
 
-| Card | Fills |
-|---|---|
-| HS-01 sessions lifecycle | `methods/sessions.ts` (`sessions.create/delete/reset/patch/get/send`), the per-session model through `ctx.runs.setRunOptions` from its `attach`, calls in `hermes/sessions.ts`, routes in `test/fake-hermes/sessions.ts` |
-| HS-02 roster, models, status | `methods/models.ts` (`models.list`), `methods/status.ts` (`status`, `agent`), `methods/agents.ts` (profile identity), `hermes/models.ts`, `test/fake-hermes/models.ts` |
-| HS-03 crons | `methods/cron.ts` (`cron.*`), `hermes/jobs.ts`, `test/fake-hermes/jobs.ts` |
-| HS-04 approvals | `methods/approvals.ts` (`exec.approval.*` and events, via `attach` + `ctx.runs.onEvent`; after a restart a resumed run's earlier events come again with `{ replayed: true }`, so pending approvals can be rebuilt), approval call in `hermes/runs.ts` |
-| HS-05 questions | `methods/questions.ts` (`question.*` and events, via `ctx.runs.onEvent`), clarify call in `hermes/runs.ts` |
-| HS-06 usage | `methods/usage.ts` (`sessions.usage`, `sessions.usage.logs`, `usage.status`) |
-| HS-07 session events | `methods/events.ts` (`sessions.messages.subscribe/unsubscribe`, `session.message`, `sessions.changed` for turns started outside the sidecar) |
-| HS-08 tools facade | `tools/invoke.ts` `TOOL_HANDLERS` |
-| HS-10 security | `protocol/device.ts` `verifyDeviceBlock`, `protocol/scopes.ts`, origin/peer rules on `Connection` |
+## Extending it
+
+Wave 1 cards build on the seams described in [docs/extending.md](docs/extending.md), and each writes up what it adds in its own file:
+
+- [HS-01 sessions lifecycle](docs/hs-01.md)
+- [HS-02 roster, models and status](docs/hs-02.md)
+- [HS-03 crons](docs/hs-03.md)
+- [HS-04 approvals](docs/hs-04.md)
+- [HS-05 questions](docs/hs-05.md)
+- [HS-06 usage](docs/hs-06.md)
+- [HS-07 session events](docs/hs-07.md)
+- [HS-08 tools facade](docs/hs-08.md)
+- [HS-09 conformance and drift guard](docs/hs-09.md)
+- [HS-10 security hardening](docs/hs-10.md)
 
 ## Tests
 

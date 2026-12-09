@@ -1,0 +1,190 @@
+# Extending the Hermes sidecar (wave 1)
+
+Read this before you write code. Ten cards (HS-01 to HS-10) are built at the same time, each on its own branch cut from `feat/hermes-sidecar-foundation`, each with a pull request based on that branch, and nothing merges in between. The end-to-end rig merges all ten branches into one tree. Every file two branches both change becomes a conflict on every rebuild, so the rule is:
+
+**You change only the files your card owns (the table below) and your own lines in `src/manifest.ts`. Nothing else.**
+
+The foundation has a seam for everything a card needs from shared code. If you still find you need a change in a file you do not own, stop and ask Linus. Do not change it yourself: the fix goes into the foundation branch, and every card merges it in.
+
+## The loop
+
+Run these from the root of your Nerve worktree. `TMPDIR` must point at a disk directory on this box (not `/tmp`); tests honour it.
+
+```bash
+export TMPDIR=/home/ubuntu/scratch/linus/<your-card>/tmp && mkdir -p "$TMPDIR"
+
+# Fast: the sidecar's tests only (about 10 s), or one file
+npx vitest run --project node integrations/hermes-sidecar
+npx vitest run --project node integrations/hermes-sidecar/test/methods/cron.test.ts
+
+# Types and lint of the sidecar
+npm run typecheck:hermes-sidecar
+npx eslint integrations/hermes-sidecar
+
+# The full check, green before every push (the gateway's variables removed: Nerve's own tests read them)
+flock -o -w 1800 /home/ubuntu/nerve-worktrees/.build.lock env -u OPENCLAW_STATE_DIR -u OPENCLAW_CONFIG_PATH -u OPENCLAW_HOME -u OPENCLAW_PROFILE \
+  sh -c 'npm run lint && npm run build && npm run typecheck:hermes-sidecar && npm test -- --run'
+```
+
+No test may need a real Hermes or the network. Live checks go to the remote rig (HS-E1), not to tests.
+
+## What you build on
+
+### A method group
+
+Your methods live in `src/methods/<group>.ts`, which exports `group = defineGroup({...})`. `src/methods/index.ts` already lists every group, so you never edit it.
+
+```ts
+export const settings = defineSettings('cron', (read) => ({
+  pollMs: read.integer('HERMES_SIDECAR_CRON_POLL_MS', { default: 30_000, min: 1_000, max: 600_000 }),
+}));
+
+export const group = defineGroup({
+  name: 'cron',
+  settings,                                   // parsed at startup, problems reported with the core's
+  handlers: { 'cron.list': list, 'cron.add': add },
+  events: [],                                 // events you send, advertised in hello-ok
+  enabled: (ctx) => true,                     // optional; may be async (startup waits 5 s at most)
+  attach: (ctx) => {                          // optional; once at startup; returns the cleanup
+    const off = ctx.directory.addKeyRule(cronKeys);
+    return () => off();
+  },
+});
+```
+
+- **Advertising.** hello-ok advertises a method only when a handler exists and the group is enabled. Then flip the method's line in `src/manifest.ts` to `'implemented'`. A startup check and `test/manifest.test.ts` fail if the two disagree. A disabled group's methods may stay `implemented` in the manifest.
+- **Handlers.** A handler is `(params, ctx, call) => result`.
+  - `params` is untrusted. Check it with the readers in `src/protocol/params.ts`, and check session keys with `ctx.keys.check()`.
+  - Throw `MethodError` (`src/protocol/frames.ts`) to answer `ok: false`. A thrown `HermesError` is mapped for you.
+  - `call.connection` is the connection the request came on, for per-connection state (`call.connection.data(owner, init)`). It is absent for internal calls.
+  - `call.afterResponse(fn)` runs `fn` once the answer is out.
+- **Scopes.** Each method's scope is its manifest line, copied from the published schema. The registry enforces it.
+
+### Settings
+
+Declare them in your own file with `defineSettings(owner, (read) => ...)` and read them with `ctx.settings.get(spec)`.
+
+- **Names.** Every name is `HERMES_SIDECAR_<SOMETHING>`. Use a prefix that names your area (for example `HERMES_SIDECAR_EVENTS_POLL_MS`). A name the core uses, or one that two owners both read, is a startup error.
+- **Readers.** `string`, `integer`, `boolean`, `oneOf`, `list`, and `problem` for cross-field checks.
+- **Errors.** Every problem is reported together with the core's. It names the variable, never its value; never put a value into `problem()` either.
+- **Tests.** Pass settings as `startHarness({ env: { HERMES_SIDECAR_... } })`. The process environment is only read by the CLI.
+- **Where to declare.** Method groups declare settings on the group. The tools facade uses `toolSettings` in `src/tools/invoke.ts`, the hardening uses `hardening.settings` in `src/protocol/hardening.ts`, and the probes use `probes.settings` in `src/probes.ts`.
+
+### The context (`ctx`)
+
+| | What you use |
+|---|---|
+| `ctx.hermes` | The Hermes client, one API per area: `sessions`, `runs`, `capabilities`, `jobs`, `models`, `skills`, `usage`. |
+| `ctx.state` | `state.extension<T>(owner, { maxEntries, parse })` is a persistent, bounded key → value table that is yours: a per-session model, poll cursors, a pending-approval registry. Values are JSON and never hold a credential. Do not add fields to the core tables. |
+| `ctx.directory` | `resolve(key)`, `ensureForSend(key)`, `keyFor(session)`, `listHermes()`, `invalidate()`, `noteSessionId(key, id, expected?)`, `forget(key, expected?)`, and `addKeyRule(rule)` to name your kind of Hermes session under your own keys. |
+| `ctx.runs` | `send`, `abort`, `isBusy(key)`, `snapshot(key)`, `activeRuns()`. Also `onEvent(listener)` for every raw Hermes run event; after a restart, a resumed run's earlier events come again with `{ replayed: true }`. `setRunOptions(source)` supplies the model and provider of each session's runs. |
+| `ctx.hub` | `broadcast(event, payload, filter?)`, `sendTo(connId, event, payload)`, `readyCount` (0 means nobody is connected: do not poll), `onReady(fn)`, `onClose(fn)`, `ready()`, `get(connId)`. |
+| `ctx.hooks.history` | Add a function from `attach` to change every `chat.history` answer (a compaction signal, say). |
+| `ctx.invoke(method, params)` | Call another registered method from inside the sidecar, with every scope. |
+| `ctx.keys`, `ctx.log`, `ctx.scrub`, `ctx.agentId`, `ctx.hermesVersion()` | Session-key helpers, the logger (it redacts the key and token), a redactor for text going to a client, and so on. |
+
+### The Hermes client
+
+Each API area is one file in `src/hermes/`. Put your area's types in your area file, not in `types.ts`.
+
+The calls two cards need already exist:
+- **Sessions:** `sessions.delete`, and `sessions.list({ source, includeChildren })`.
+- **Runs:**
+  - `runs.approval(runId, { promptId, executionGeneration, choice })` and `runs.clarify(runId, { promptId, executionGeneration, answer })`. The body is exactly `{request_id, execution_generation, choice|answer}` ("Surprises" 1, 2).
+  - `runs.status(id).pending_controls`.
+  - `runs.start({ input })` without a session; the run gets a session named after its run id.
+  - `HermesControlPrompt`, `asControlPrompt`, `HermesApprovalChoice` are in `types.ts`.
+- **Capabilities:** `capabilities.healthDetailed()`.
+- **Skills:** `skills.toolsets()`, which is how clarify is detected.
+
+### The fake Hermes
+
+The fake is in `test/fake-hermes/`, with one file per API area, all registered by `index.ts`. In your area file:
+
+- `fake.route(method, pattern, handler)` registers a route, answering with `sendJson` / `sendError` in Hermes' envelope.
+- `fake.area(name, init)` holds your area's own model. Do not add fields to `store.ts`.
+- `session.extra` takes more fields on a session row (cost columns, `parent_session_id`).
+- `fake.store` is the shared model. Use it, do not change it:
+  - sessions: `createSession`, `appendRow`, `seedTurn`, `rotate`, `compactInPlace` (Hermes' default compaction: same id, new row ids, old rows only with `include_compacted=true`), `deleteSession` (fenced afterwards);
+  - runs: `startRun(sessionId | null, input)`, and `scripts.push([...steps])` for the next run's script;
+  - gates: `openGate(name)` releases a run waiting at a `{ gate }` step;
+  - `answerControl(...)`, `backlogLimit`, `chunkFrames`, `maxConcurrentRuns`.
+- **Script steps:** `delta`, `interim`, `reasoning`, `tool` (with `ms`, `error`, `noCallId`, `narration`, `control`), `steer`, `gate`, `hang`, `complete`, `fail`, `dropStream`, `forgetStream`, `emit`.
+- **Approval or clarify prompts.** Give a tool step a `control: { kind: 'approval' | 'clarify', fields, timeoutMs?, failsOn? }`.
+  - The run emits `<kind>.request`, lists the prompt in `pending_controls`, and waits (an approval sets the status `waiting_for_approval`).
+  - It ends when the prompt is answered through the approvals or clarify route, timed out, or stopped. On stop: `tool.completed {error}`, then `.settled`, then `run.cancelled`, as captured.
+- **Scripted controls:**
+  - `fake.delayNext(method, pattern, ms, { mode: 'before' | 'after' })`: `after` builds the answer now and sends it late;
+  - `fake.failNext(method, pattern, status, { code, times })`;
+  - `fake.down()`, `fake.up()`, `fake.dropConnections()`;
+  - `fake.requests`, a log of what the sidecar sent.
+
+Shapes come from the HS-R0 captures in `/home/ubuntu/.openclaw/workspace/projects/nerve-strategy/hermes-sidecar/captures/` (start with `INDEX.md`, section "Surprises"). Copy the captures you rely on into `test/fixtures/` under a name that starts with your card (`hs-03-jobs-list.json`), unchanged; they carry their own provenance.
+
+### Test helpers
+
+- **`startHarness(options)`** (`test/helpers/harness.ts`) starts a fake Hermes and a sidecar on ephemeral ports. Options:
+  - `env` for settings;
+  - `seed(fake)` to set up the fake before the sidecar starts;
+  - `timing`;
+  - `sidecar: { groups, hardening, probes, policy, enableTimeoutMs }`. `groups` swaps in stand-in groups: HS-08 uses it to provide HS-01's methods it calls through `ctx.invoke`.
+
+  `h.client()` connects a `GatewayClient` with `request`, `waitFor`, `runKinds`, `streamKinds`, `streamEvents` and `waitForRunEnd`. Close the harness in `afterEach`.
+- **Schema validation** (`test/helpers/schema.ts`):
+  - `validatePayload(card, definition, value)` and `expectValidPayload(...)` check a params, result or event payload against a definition of the published schema, from your card's own file `test/fixtures/protocol/<card>.schema.json`;
+  - `validateFrames(readFrameLog(file))` checks a whole frame log (`HERMES_SIDECAR_FRAME_LOG`).
+- **Your card's schema file.** It holds the definitions your methods and events use, already generated. If you need another one, add a pattern to `<card>.roots.json` and regenerate your file only:
+
+  ```bash
+  node integrations/hermes-sidecar/scripts/extract-card-schemas.mjs <protocol.schema.json> 2026.12.2 <card>
+  ```
+
+  The protocol package is unpacked at `/home/ubuntu/scratch/linus/hermes-sidecar-foundation/proto/x/package/protocol.schema.json`. Never regenerate another card's file or `protocol-subset.schema.json`.
+
+### Docs
+
+Write what your card adds in `docs/<card>.md` (it exists): settings, behaviour, the cases a reader would ask about, and what is left out. Do not edit `README.md`; it links every card's file, and HS-11 folds them together later.
+
+## Conventions two cards must agree on
+
+- **Model references** are the string Nerve shows: `<provider>/<model>`. HS-02 lists them that way (`formatModelRef`). HS-01 takes one from `sessions.patch` and sends it to Hermes as separate `provider` and `model` fields (`parseModelRef`, split at the first `/`): in every run body through `ctx.runs.setRunOptions`, and in a model lock. Never send the prefixed form to Hermes as a model name: a lock created that way breaks Hermes' own session chat ("Surprises" 17).
+- **Session keys:**
+  - `agent:<agentId>:main` is the default conversation; other Hermes sessions are `agent:<agentId>:direct:<id or h~hash>`;
+  - your own kind gets its own keys through `ctx.directory.addKeyRule` (HS-03's cron runs);
+  - one Hermes session has one key; a second key for it is refused;
+  - only `main` gets a Hermes session made on send. A card that creates conversations (HS-01) maps the new key with `ctx.state.putSession` before sending to it.
+- **Unsupported is exact.** An unadvertised method answers `INVALID_REQUEST` `unknown method: <name>`; Nerve's fallbacks match that text.
+- **Secrets.** The Hermes key and the sidecar token never reach a client, a log line, the state or the frame log. Errors from Hermes go to clients through `ctx.scrub`. A setting's value is never echoed.
+- **Bounds.** Every map, queue and table you keep is bounded; every timer is cleared in your cleanup; there are no unhandled rejections.
+- **Citations.** Every claim about Hermes behaviour your code depends on cites the source at the pin (`gateway/platforms/api_server.py:NNNN`) or a capture.
+- **Style.** Comments say why, in plain words, as the neighbouring files do.
+
+## Cards
+
+| Card | Owns (and nothing else, besides its manifest lines) | Exports / registers | Hermes sources and captures |
+|---|---|---|---|
+| HS-01 sessions lifecycle | `src/methods/sessions.ts`, `src/hermes/sessions.ts` (patch, fork, model lock), `test/fake-hermes/sessions.ts`, `docs/hs-01.md`, `test/fixtures/protocol/hs-01.*` | handlers `sessions.create/delete/reset/patch/get/send` (keep `sessions.list`); from `attach`: `ctx.runs.setRunOptions` (model per session, from `ctx.state.extension('sessions')`), and a `ctx.hooks.history` hook if you add a compaction signal | `api_server.py:2572` create, `:2625` get, `:2633` patch (fields: "Surprises" 30), `:2677` delete, fork, model lock `:2770-2803`; captures `sessions-*`, `compression-*`; "Surprises" 16, 17, 20-26, 30 |
+| HS-02 roster, models, status | `src/methods/models.ts`, `src/methods/status.ts` (`status` and `agent`), `src/methods/agents.ts`, `src/hermes/models.ts`, `test/fake-hermes/models.ts`, `docs/hs-02.md`, `hs-02.*` | handlers `models.list`, `status`, `agent`; `agents.list` from the profile. `agent` runs on a throwaway session (`runs.start` without a session, then `sessions.delete`) and never through `ctx.runs`, so Nerve's chat does not show it | `api_server.py:2318` models, `:2335` model options, `:2273` health detailed; captures `models-*`, `health-detailed.json`, `capabilities.json`; "Surprises" 11 |
+| HS-03 crons | `src/methods/cron.ts`, `src/hermes/jobs.ts`, `test/fake-hermes/jobs.ts`, `docs/hs-03.md`, `hs-03.*` | handlers `cron.list/runs/add/update/remove/run`; a key rule for cron-run sessions (`source: "cron"`, list with `sessions.list({ source: 'cron' })`) | `api_server.py:1577-1584`, `:3292+`, `cron/jobs.py:788-860`; captures `jobs-*`; "Surprises" 36, 38, 39, 40 |
+| HS-04 approvals | `src/methods/approvals.ts`, `test/fake-hermes/approvals.ts`, `docs/hs-04.md`, `hs-04.*` | handlers `exec.approval.list/resolve`; events `exec.approval.requested/resolved`; a pending registry built from `ctx.runs.onEvent` (rebuilt from replayed events and `runs.status(id).pending_controls` of `ctx.runs.activeRuns()` after a restart), cleared on `approval.settled` and on the tool's error result; settings for how Nerve's "always" maps (never send Hermes `always` for a one-time or session choice) | `api_server_runs.py:1396`, `api_server_authority_runs.py:114`; captures `approvals-*`; "Surprises" 1-8 |
+| HS-05 questions | `src/methods/questions.ts`, `test/fake-hermes/clarify.ts`, `docs/hs-05.md`, `hs-05.*`; also `src/hermes/skills.ts` and `test/fake-hermes/skills.ts` if you need more than `toolsets()` | handlers `question.list/resolve`; events `question.requested/resolved`; `enabled`: a setting, or `skills.toolsets()` shows `clarify` enabled; tests switch it on with `fakeToolsets(fake).push(...)` | `api_server_runs.py:1462`, `gateway/session_pending_controls.py:97-103`; captures `clarify-*`, `toolsets.json`; "Surprises" 6, 9, 10 |
+| HS-06 usage | `src/methods/usage.ts`, `src/hermes/usage.ts`, `test/fake-hermes/usage.ts`, `docs/hs-06.md`, `hs-06.*` | handlers `sessions.usage`, `sessions.usage.logs`, `usage.status`; cost columns from session rows (unknown cost is unknown, not zero) | `api_server.py:2438` session fields; captures `usage-*`, `sessions-*`; "Surprises" 27, 41 |
+| HS-07 session events | `src/methods/events.ts`, `docs/hs-07.md`, `hs-07.*` | handlers `sessions.messages.subscribe/unsubscribe` (subscriptions in `call.connection.data('events', ...)`, dropped in `ctx.hub.onClose`); event `session.message` (and `sessions.changed`) for turns started outside the sidecar, by bounded polling that stops while `ctx.hub.readyCount` is 0; cursors in `ctx.state.extension('events')`; the poll interval as a setting. Simulate outside turns with `fake.store.startRun(id, text)` or `seedTurn` | captures `ws-*`, `cli-*`; "Surprises" 32-35 |
+| HS-08 tools facade | `src/tools/invoke.ts`, `docs/hs-08.md`, `hs-08.*` | `TOOL_HANDLERS` `sessions_history`, `subagents`, `sessions_list`, `session_status`, each calling its gateway method with `ctx.invoke`; `toolSettings`. Tests stand in for methods of other cards with `startHarness({ sidecar: { groups } })` | Nerve `server/lib/gateway-client.ts`, `server/routes/kanban.ts`, `server/routes/gateway.ts` |
+| HS-09 conformance and drift guard | `src/probes.ts`, `src/hermes/capabilities.ts`, `test/fake-hermes/capabilities.ts`, new files under `test/conformance/`, `docs/hs-09.md`, `hs-09.*` | `probes.startup` (warn on an untested Hermes version, probe the routes used), `probes.health` (fields under `checks` in `/health`); Nerve's paging and simulator suites against sidecar and fake, using the fake's scripted controls; validates other cards' payloads with their own schema files (read only) | `api_server.py:2268`, `:2273`, `:2355`; "Surprises" 36, 37 |
+| HS-10 security hardening | `src/protocol/hardening.ts`, `src/protocol/device.ts`, `src/protocol/scopes.ts`, `src/log.ts`, `src/config.ts` (bind rules only), `docs/hs-10.md` (with the threat model), `hs-10.*` | the hooks `admitSocket`, `admitConnect`, `admitRequest`, `admitHttp`, `limits`, `settings`; `verifyDeviceBlock`; peer and origin from `conn.remoteAddress` / `conn.origin` | Nerve `server/lib/ws-proxy.ts`, `server/lib/device-identity.ts`; "Surprises" 5, 37 |
+
+## Shared files: do not edit
+
+These belong to the foundation. Nothing in wave 1 needs a change to them:
+
+- `src/server.ts`, `src/index.ts`, `src/settings.ts`, `src/manifest.ts` (except your own lines);
+- `src/methods/index.ts`, `src/methods/context.ts`, `src/methods/chat.ts`;
+- `src/core/*`, `src/mapping/*`, `src/state/*`;
+- `src/protocol/` (except HS-10's files), `src/hermes/http.ts`, `src/hermes/sse.ts`, `src/hermes/types.ts`, `src/hermes/client.ts`, `src/hermes/runs.ts`, `src/tools/invoke.ts` (except HS-08);
+- `test/fake-hermes/server.ts`, `store.ts`, `runs.ts`, `index.ts`, `test/helpers/*`;
+- `test/fixtures/protocol-subset.schema.json`, another card's `test/fixtures/protocol/*`;
+- the existing tests, `README.md`;
+- `package.json`, `package-lock.json` (no new dependency), and everything outside `integrations/hermes-sidecar/`.
+
+If one of these stands in your way, ask Linus. Do not work around it in a shared file.

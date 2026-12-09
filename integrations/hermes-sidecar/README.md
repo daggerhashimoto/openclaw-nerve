@@ -76,11 +76,14 @@ It also sends the events `chat`, `agent`, `sessions.changed`, `tick` and `shutdo
 - `agent:hermes:main` is the default conversation. The sidecar creates its Hermes session on the first send.
 - Every other Hermes session appears in the list as `agent:hermes:direct:<id>`, including ones created in Hermes' own apps or CLI before the sidecar existed. An id with characters outside `A-Za-z0-9._-` gets a hashed slug (`h~…`) instead. Keys stay stable across calls and restarts. If the state is lost, a plain direct key is found again by asking Hermes for that id.
 - The list shows up to 200 sessions, newest activity first. Hidden, archived and delegate-child sessions are left out. There is no subagent tree in v1, so a `spawnedBy` list is empty.
-- Compression gives a Hermes session a new id. The sidecar follows the live id Hermes returns, and a `chat.history` cursor from before the rotation is answered with a fresh tail and `windowReset: true`.
+- **Compaction.** Hermes v1.0.0 compacts in place by default: the active transcript is rewritten as new rows with new ids under the same session id, and the old rows are archived. `chat.history` reads the active view, which is what the model sees. A cursor whose row was archived gets a fresh tail with `windowReset: true`, and a tail read that shares no id with what Nerve holds makes Nerve replace it. The `include_compacted=true` view would show every turn twice (archived originals and their compacted copies), so it is not used.
+- **Rotation.** With `compression.in_place: false`, compaction gives the session a new id. The sidecar follows the live id Hermes returns, and a cursor from before the rotation gets a fresh tail with `windowReset: true`.
+- **Deleted sessions.** A session deleted in Hermes' own apps or CLI reads as empty. The next send to `agent:hermes:main` starts the conversation over in a new Hermes session. A send to any other deleted conversation fails with `NOT_FOUND`, because Hermes fences deleted ids.
 
 ### Turns
 
 - **Run ids.** The run id Nerve sees is the send's idempotency key. The key also goes to Hermes as `Idempotency-Key`; a key Hermes would refuse, because it is not 1-255 visible ASCII characters, is sent as a digest.
+- **Model.** Runs use Hermes' configured model. `/v1/runs` ignores a session's stored model lock, so a model has to go in each run body; `RunManager.setRunOptions` is the seam HS-01's model picker fills.
 - **Frames.** A run streams `agent` lifecycle start, a `chat` status frame, `agent` tool start/result with Hermes' `tool_call_id`, and `chat` deltas with v4 `deltaText`. It ends with the `agent` lifecycle end (or error), then `chat` `final`, `aborted` or `error`, in the order OpenClaw 2026.9 uses. The first text after a tool call starts a new text baseline, so narration before a tool call is not glued to the answer after it.
 - **After every run end** (completed, cancelled, failed, interrupted, or the stream lost), the sidecar:
   - reads back what Hermes stored and binds those rows to the send;
@@ -146,7 +149,7 @@ A method group is advertised only when its module exports handlers. Each wave 1 
 
 | Card | Fills |
 |---|---|
-| HS-01 sessions lifecycle | `methods/sessions.ts` (`sessions.create/delete/reset/patch/get/send`), calls in `hermes/sessions.ts`, routes in `test/fake-hermes/sessions.ts` |
+| HS-01 sessions lifecycle | `methods/sessions.ts` (`sessions.create/delete/reset/patch/get/send`), the per-session model through `ctx.runs.setRunOptions` from its `attach`, calls in `hermes/sessions.ts`, routes in `test/fake-hermes/sessions.ts` |
 | HS-02 roster, models, status | `methods/models.ts` (`models.list`), `methods/status.ts` (`status`, `agent`), `methods/agents.ts` (profile identity), `hermes/models.ts`, `test/fake-hermes/models.ts` |
 | HS-03 crons | `methods/cron.ts` (`cron.*`), `hermes/jobs.ts`, `test/fake-hermes/jobs.ts` |
 | HS-04 approvals | `methods/approvals.ts` (`exec.approval.*` and events, via `attach` + `ctx.runs.onEvent`), approval call in `hermes/runs.ts` |
@@ -167,6 +170,7 @@ npm run typecheck:hermes-sidecar
 
 Temp files go under `os.tmpdir()`. Where `/tmp` is RAM-backed, point `TMPDIR` at a disk directory.
 
+- **The fake Hermes** copies the HS-R0 capture corpus (`projects/nerve-strategy/hermes-sidecar/captures`): event and row shapes, abort sequences, Hermes' canned reply as a `failed_turn` row, steer rows, and fenced deleted ids. The captures it uses are in `test/fixtures`, each with its provenance.
 - `test/conformance/` drives Nerve's real browser code against the sidecar: `useWebSocket` through Nerve's real `/ws` proxy, with token injection and a real ed25519 device block, plus `readChatHistory`, `startHistory`, `historyRecordsSend`, `rowsHoldSendReply` and the stream classifiers. It runs the Hermes feasibility spike's 8 checks, including the byte budget, and validates every frame of the session.
 - `test/schema/` validates every frame of a busy scripted session against `@openclaw/gateway-protocol` 2026.12.2. The schema is a vendored subset in `test/fixtures/protocol-subset.schema.json`, regenerated with `scripts/extract-protocol-subset.mjs`; vendoring keeps the 10 MB package out of Nerve's dependencies. To check another release, set `HERMES_SIDECAR_PROTOCOL_SCHEMA` to its full `protocol.schema.json`.
 - **The one schema exception.** The published `AgentEvent` forbids `sessionKey` and `agentId`, but Nerve requires `sessionKey` on agent events, and Nerve's own gateway simulator sends both. Agent events are validated with those two fields taken out.
@@ -179,3 +183,4 @@ Temp files go under `os.tmpdir()`. Where `/tmp` is RAM-backed, point `TMPDIR` at
 - Turns started outside the sidecar (Hermes' own apps, its CLI, its crons) show up on the next history read, not live. That is HS-07.
 - The device block is parsed and kept, not verified. That is HS-10.
 - `reasoning.available` events are not streamed live; thinking shows from history.
+- After an in-place compaction, prompts sent before it lose their `idempotencyKey` and `runId` marks, because Hermes rewrote those rows under new ids.

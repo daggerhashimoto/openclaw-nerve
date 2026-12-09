@@ -29,6 +29,24 @@
         ],
         "createdAt": "2026-11-01T19:00:09.797Z",
         "reason": "chosen on purpose after the user rejected the characterful Bricolage setting; the brief now asks for sleek over distinctive"
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "files": [
+          "src/sw/caching.test.ts"
+        ],
+        "createdAt": "2026-12-09T18:33:31.066Z",
+        "reason": "Claude triage: a Google Fonts URL (family=Inter) used as a fixture in the service worker caching test, not a UI font"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "inter",
+        "files": [
+          "src/sw/caching.test.ts"
+        ],
+        "createdAt": "2026-12-09T18:33:31.082Z",
+        "reason": "Claude triage: a Google Fonts URL (family=Inter) used as a fixture in the service worker caching test, not a UI font"
       }
     ]
   }

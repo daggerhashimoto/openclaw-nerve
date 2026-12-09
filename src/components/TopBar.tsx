@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import type { ViewMode } from "@/features/command-palette/commands";
 import type { TokenData, TokenRange } from "@/types";
-import { rangePhrase, totalUnreadable } from "@/features/dashboard/usageWords";
 import { Pane } from "@/components/ui/Pane";
 import NerveLogo from "./NerveLogo";
 import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
@@ -74,7 +73,7 @@ interface TopBarProps {
   onSettings: () => void;
   /** Token usage data for the usage panel (null while loading). */
   tokenData: TokenData | null;
-  /** The date range `tokenData` covers. The figure beside "Usage" is that range's spend. */
+  /** The date range `tokenData` covers, which the usage panel shows. */
   tokenRange?: TokenRange;
   /** Called when the usage panel's range switch changes the range. */
   onTokenRangeChange?: (range: TokenRange) => void;
@@ -243,16 +242,6 @@ export function TopBar({
     return () => document.removeEventListener("keydown", handleKey);
   }, [visiblePanel]);
 
-  const totalCost = useMemo(() => {
-    // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
-    if (!tokenData || totalUnreadable(tokenData)) return null;
-    const cost = tokenData.totalCost ?? 0;
-    return "$" + cost.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  }, [tokenData]);
-
   const panelConfig = useMemo(() => {
     if (!visiblePanel) return PANEL_CONFIG.default;
     return PANEL_CONFIG[visiblePanel] ?? PANEL_CONFIG.default;
@@ -367,7 +356,7 @@ export function TopBar({
           {/* Usage button */}
           <button
             onClick={() => togglePanel("usage")}
-            title={`Estimated spend billed per token, ${rangePhrase(tokenData?.range ?? tokenRange ?? '30d')}`}
+            title="Usage and plan limits"
             aria-label="Toggle usage panel"
             aria-expanded={visiblePanel === "usage"}
             aria-haspopup="true"
@@ -377,11 +366,6 @@ export function TopBar({
           >
             <BarChart3 size={14} aria-hidden="true" className="lg:hidden" />
             <span className="hidden text-[0.867rem] font-normal text-muted-foreground lg:inline">Usage</span>
-            {totalCost && (
-              <span className="hidden font-mono text-[0.867rem] font-normal tabular text-foreground lg:inline">
-                {totalCost}
-              </span>
-            )}
           </button>
 
           {extraActions}

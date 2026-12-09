@@ -27,35 +27,73 @@ function formatResetTime(tsMs: number, opts: { withDate?: boolean } = {}): strin
   return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-function formatTimeAgo(tsMs: number): string {
-  const seconds = Math.floor((Date.now() - tsMs) / 1000);
+function formatTimeAgo(tsMs: number, now: number): string {
+  const seconds = Math.floor((now - tsMs) / 1000);
   if (seconds < 60) return 'just now';
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ago`;
   return `${Math.floor(minutes / 60)}h ago`;
 }
 
-/** Re-render periodically so "checked 3m ago" stays honest while the panel is open. */
-function useTick(intervalMs: number) {
-  const [, tick] = useState(0);
+function fmtDuration(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+}
+
+/** When a window resets: a countdown within the day, a date beyond it. */
+function resetPhrase(epochMs: number | null, now: number): string | undefined {
+  if (epochMs === null) return undefined;
+  const left = epochMs - now;
+  if (left <= 0) return 'resetting now';
+  if (left < 18 * 3_600_000) return `resets in ${fmtDuration(left)}`;
+  return `resets ${formatResetTime(epochMs, { withDate: true })}`;
+}
+
+/** The state a window is in, in words, or null at rest. */
+function limitState(percent: number): string | null {
+  if (percent >= 100) return 'limit reached';
+  if (percent >= LIMIT_CRITICAL_PERCENT) return 'critical';
+  if (percent >= LIMIT_WARNING_PERCENT) return 'high';
+  return null;
+}
+
+/** The current time, refreshed periodically so countdowns and "last reading 3m ago" stay honest while the panel is open. */
+function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const id = setInterval(() => tick((n) => n + 1), intervalMs);
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
     return () => clearInterval(id);
   }, [intervalMs]);
+  return now;
 }
 
 // ── Meter ────────────────────────────────────────────────────────────
 
 /**
- * A thin track with a fill, the status bar's context meter idiom. Neutral by
+ * A track with a fill, the status bar's context meter idiom. Neutral by
  * default; a limit nearing exhaustion warms to Cantaloupe (the operator should
  * act) and turns Signal Red when it is about to bite. The readout says the same.
+ * `bar` is the plan limit weight; `thin` is the share-of-spend hairline.
  */
-function Meter({ percent, label, warn = false }: { percent: number; label: string; warn?: boolean }) {
+function Meter({
+  percent,
+  label,
+  warn = false,
+  size = 'thin',
+}: {
+  percent: number;
+  label: string;
+  warn?: boolean;
+  size?: 'thin' | 'bar';
+}) {
   const clamped = Math.min(100, Math.max(0, percent));
   const critical = warn && clamped >= LIMIT_CRITICAL_PERCENT;
   const warning = warn && !critical && clamped >= LIMIT_WARNING_PERCENT;
   const fill = critical ? 'bg-destructive' : warning ? 'bg-operator' : 'bg-muted-foreground';
+  const track = size === 'bar' ? 'h-[4px] w-full rounded-[2px]' : 'h-[2px] min-w-0 flex-1 rounded-[1px]';
   return (
     <div
       role="meter"
@@ -63,7 +101,7 @@ function Meter({ percent, label, warn = false }: { percent: number; label: strin
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(clamped)}
-      className="h-[2px] min-w-0 flex-1 overflow-hidden rounded-[1px] bg-border"
+      className={`overflow-hidden bg-border ${track}`}
     >
       <div className={`h-full transition-[width,background-color] duration-[120ms] ${fill}`} style={{ width: `${clamped}%` }} />
     </div>
@@ -78,88 +116,119 @@ function readoutClass(percent: number): string {
 
 // ── Plan limits ──────────────────────────────────────────────────────
 
+/** A reading older than this means the last refreshes failed and the figures are held over. */
+const LIMITS_STALE_MS = 150_000;
+
 interface LimitRowProps {
   label: string;
   usedPercent: number;
-  resetText?: string;
+  resetsAt: number | null;
+  now: number;
 }
 
-function LimitRow({ label, usedPercent, resetText }: LimitRowProps) {
+/** One quota window: its name, how much is used and in what state, when it resets, and the meter under it. */
+function LimitRow({ label, usedPercent, resetsAt, now }: LimitRowProps) {
+  const state = limitState(usedPercent);
+  const reset = resetPhrase(resetsAt, now);
+  const tone = readoutClass(usedPercent);
   return (
-    <div className="grid grid-cols-[6.4rem_1fr_auto] items-center gap-3 py-1 text-[0.8rem]">
-      <span className="text-muted-foreground">{label}</span>
-      <Meter percent={usedPercent} label={`${label} used`} warn />
-      <span className="font-mono tabular text-right">
-        <span className={readoutClass(usedPercent)}>{Math.round(usedPercent)}% used</span>
-        {resetText && <span className="text-muted-foreground">, resets {resetText}</span>}
-      </span>
+    <div className="py-1">
+      <div className="flex items-baseline gap-2 text-[0.867rem]">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-mono tabular">
+          <span className={`text-[1.067rem] ${tone}`}>{Math.round(usedPercent)}%</span>
+          <span className="text-muted-foreground"> used</span>
+        </span>
+        {state && <span className={`text-[0.8rem] ${tone}`}>{state}</span>}
+        {reset && (
+          <span
+            className="ml-auto shrink-0 font-mono text-[0.8rem] tabular text-muted-foreground"
+            title={resetsAt !== null ? `Resets ${formatResetTime(resetsAt, { withDate: true })}` : undefined}
+          >
+            {reset}
+          </span>
+        )}
+      </div>
+      <div className="mt-1">
+        <Meter percent={usedPercent} label={`${label} used`} warn size="bar" />
+      </div>
     </div>
   );
 }
 
-/** A reset more than a day out names its date; a nearer one is a time of day. */
-function resetText(epochMs: number | null): string | undefined {
-  if (epochMs === null) return undefined;
-  return formatResetTime(epochMs, { withDate: epochMs - Date.now() > 18 * 3_600_000 });
+interface PlanLimitsProps {
+  name: string;
+  limits: ProviderLimits;
+  lastChecked: number | null;
+  now: number;
 }
 
-interface LimitsSectionProps {
-  limits: ProviderLimits | null;
-  lastChecked: number | null;
-  /** Whose plan this is, when the section stands on its own and no provider row says so. */
-  name?: string;
+/** One subscription's windows under its name and plan. A failed source says why. */
+function PlanLimits({ name, limits, lastChecked, now }: PlanLimitsProps) {
+  const windows = limits.available ? limits.windows ?? [] : [];
+  const plan = limits.plan ? planName(limits.plan) : null;
+  // The Default Chrome Rule: a fresh reading carries no checked time; a held-over one says how old it is.
+  const stale = limits.available && lastChecked !== null && now - lastChecked > LIMITS_STALE_MS;
+
+  return (
+    <section aria-label={`${name} plan limits`} className="py-1">
+      <div className="flex items-baseline gap-2 text-[0.867rem]">
+        <span className="font-medium text-foreground">{name}</span>
+        {plan && <span className="text-muted-foreground">{plan}</span>}
+        {stale && lastChecked !== null && (
+          <span className="ml-auto font-mono text-[0.8rem] tabular text-operator-text">last reading {formatTimeAgo(lastChecked, now)}</span>
+        )}
+      </div>
+      {!limits.available && <p className="m-0 py-1 text-[0.8rem] text-muted-foreground">{limits.error ?? 'Unavailable'}</p>}
+      {limits.available && windows.length === 0 && (
+        <p className="m-0 py-1 text-[0.8rem] text-muted-foreground">No limit windows reported.</p>
+      )}
+      {windows.map((w) => (
+        <LimitRow key={w.label} label={windowLabel(w.label)} usedPercent={w.used_percent} resetsAt={w.resets_at_epoch} now={now} />
+      ))}
+    </section>
+  );
+}
+
+interface PlanLimitsSectionProps {
+  plans: Array<{ name: string; limits: ProviderLimits | null; lastChecked: number | null }>;
 }
 
 /**
- * The plan limits of one provider: a heading row, then one meter row per window.
- * A host with no source for them hides the section; a source that failed says why.
+ * The subscription limits, first in the panel and outside the usage range: they
+ * are what stops work. A plan this host has no source for is left out; when no
+ * plan has one, the section is gone.
  */
-function LimitsSection({ limits, lastChecked, name }: LimitsSectionProps) {
-  useTick(10_000);
-  if (limits && !limits.available && limits.reason === 'no-source') return null;
-
-  const loading = limits === null;
-  const windows = limits?.available ? limits.windows ?? [] : [];
-  const plan = limits?.plan ? planName(limits.plan) : null;
-  const heading = name ? `${name} plan limits${plan ? ` (${plan})` : ''}` : plan ? `Plan limits (${plan})` : 'Plan limits';
+function PlanLimitsSection({ plans }: PlanLimitsSectionProps) {
+  const now = useNow(10_000);
+  const shown = plans.filter(
+    (p): p is { name: string; limits: ProviderLimits; lastChecked: number | null } =>
+      p.limits !== null && !(!p.limits.available && p.limits.reason === 'no-source'),
+  );
+  const checking = plans.some((p) => p.limits === null);
+  if (shown.length === 0 && !checking) return null;
 
   return (
-    <div className="mt-1 border-t border-border pt-1.5">
-      <div className="flex items-baseline justify-between gap-3 text-[0.8rem]">
-        <span className="font-medium text-foreground">{heading}</span>
-        {loading ? (
-          <span className="text-muted-foreground">Checking</span>
-        ) : limits.available && lastChecked ? (
-          <span className="font-mono tabular text-muted-foreground">checked {formatTimeAgo(lastChecked)}</span>
-        ) : null}
-      </div>
-      {limits && !limits.available && (
-        <p className="m-0 py-1 text-[0.8rem] text-muted-foreground">{limits.error ?? 'Unavailable'}</p>
+    <div className="shrink-0 border-b border-border px-3 pb-1.5 pt-1">
+      {shown.length === 0 ? (
+        <p className="m-0 py-1 text-[0.8rem] text-muted-foreground">Checking plan limits</p>
+      ) : (
+        <div className="divide-y divide-border">
+          {shown.map((p) => (
+            <PlanLimits key={p.name} name={p.name} limits={p.limits} lastChecked={p.lastChecked} now={now} />
+          ))}
+        </div>
       )}
-      {windows.map((w) => (
-        <LimitRow key={w.label} label={windowLabel(w.label)} usedPercent={w.used_percent} resetText={resetText(w.resets_at_epoch)} />
-      ))}
     </div>
   );
 }
 
 // ── Provider row ─────────────────────────────────────────────────────
 
-/** Provider ids that share one plan, best owner of its limits first. */
-const CODEX_IDS = ['openai-codex', 'openai', 'codex'];
-const CLAUDE_IDS = ['claude-cli', 'anthropic'];
-
-/** The one listed provider that carries a plan's limits, so a plan seen under two ids shows them once. */
-function limitsOwner(entries: TokenEntry[], ids: string[]): string | null {
-  return ids.find((id) => entries.some((e) => e.source === id)) ?? null;
-}
-
 interface ProviderRowProps {
   entry: TokenEntry;
   /** Spend across the providers billed per token, for the share meter; undefined hides the meter (one provider has no share). */
   spendTotal?: number;
-  /** The plan limits this row carries, when it is the owner of a plan. */
-  limits?: { limits: ProviderLimits | null; lastChecked: number | null };
 }
 
 /** A detail line: label in Slate, value in mono. */
@@ -172,7 +241,7 @@ function Detail({ label, value, tone }: { label: string; value: string; tone?: '
   );
 }
 
-function ProviderRow({ entry, spendTotal, limits }: ProviderRowProps) {
+function ProviderRow({ entry, spendTotal }: ProviderRowProps) {
   const [expanded, setExpanded] = useState(false);
   const name = providerName(entry.source);
   const errors = entry.errorCount || 0;
@@ -237,7 +306,6 @@ function ProviderRow({ entry, spendTotal, limits }: ProviderRowProps) {
             {!onPlan && unpriced > 0 && <Detail label="No price" value={`${unpriced.toLocaleString('en-US')} messages`} />}
             {errors > 0 && <Detail label="Errors" value={errors.toLocaleString('en-US')} tone="error" />}
           </dl>
-          {limits && <LimitsSection limits={limits.limits} lastChecked={limits.lastChecked} />}
         </div>
       )}
     </div>
@@ -269,8 +337,9 @@ interface TokenUsageProps {
 }
 
 /**
- * The usage panel: what the fleet has spent, by provider, with each
- * provider's token counts and plan limits one click away. Spend is OpenClaw's
+ * The usage panel: the subscription limits first (5 hour and weekly windows per
+ * plan, always open), then what the fleet has used, by provider, with each
+ * provider's token and message counts one click away. Spend is OpenClaw's
  * estimate and counts only what is billed per token; a provider on a plan shows
  * tokens, with its API-price estimate in the detail. Sentence case, numbers in
  * mono, no decoration.
@@ -286,14 +355,10 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
   const billed = useMemo(() => entries.filter((e) => e.billing !== 'subscription'), [entries]);
   const spendTotal = useMemo(() => billed.reduce((sum, e) => sum + e.cost, 0), [billed]);
   const { codexLimits, claudeLimits, codexLastChecked, claudeLastChecked } = useLimits();
-  const codexOwner = limitsOwner(entries, CODEX_IDS);
-  const claudeOwner = limitsOwner(entries, CLAUDE_IDS);
-  // A plan with windows to show but no usage row in this range (Today, early in the day) has no row to open
-  // them from, so they stand on their own. A plan that has a row keeps them there, once.
-  const standalonePlans = [
-    { name: 'OpenAI', owner: codexOwner, limits: codexLimits, lastChecked: codexLastChecked },
-    { name: 'Claude', owner: claudeOwner, limits: claudeLimits, lastChecked: claudeLastChecked },
-  ].filter((plan) => plan.owner === null && plan.limits?.available && (plan.limits.windows?.length ?? 0) > 0);
+  const plans = [
+    { name: 'Claude', limits: claudeLimits, lastChecked: claudeLastChecked },
+    { name: 'OpenAI', limits: codexLimits, lastChecked: codexLastChecked },
+  ];
 
   const totalCost = data?.totalCost ?? 0;
   const totalInput = data?.totalInput || 0;
@@ -317,6 +382,8 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
           </span>
         )}
       </div>
+
+      <PlanLimitsSection plans={plans} />
 
       {showRanges && (
         <div role="group" aria-label="Date range" className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1">
@@ -359,13 +426,6 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
                 key={entry.source}
                 entry={entry}
                 spendTotal={billed.length > 1 && spendTotal > 0 ? spendTotal : undefined}
-                limits={
-                  entry.source === codexOwner
-                    ? { limits: codexLimits, lastChecked: codexLastChecked }
-                    : entry.source === claudeOwner
-                      ? { limits: claudeLimits, lastChecked: claudeLastChecked }
-                      : undefined
-                }
               />
             ))}
             {planEstimate > 0 && (
@@ -375,13 +435,6 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
                 and is not in the total above.
               </p>
             )}
-          </div>
-        )}
-        {data && standalonePlans.length > 0 && (
-          <div className="px-3 pb-2">
-            {standalonePlans.map((plan) => (
-              <LimitsSection key={plan.name} name={plan.name} limits={plan.limits} lastChecked={plan.lastChecked} />
-            ))}
           </div>
         )}
       </div>

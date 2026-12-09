@@ -11,8 +11,12 @@
  *     `claude-usage` folder, never a shared one such as `/tmp`
  *  3. Wait for the ready prompt (handling the workspace trust prompt for that
  *     folder, and stopping at once on a first-run or sign-in screen)
- *  4. Send `/usage` + Enter
- *  5. Parse the ANSI-stripped output for session and weekly usage percentages
+ *  4. Close any startup notice with Esc (never Enter, which would answer it),
+ *     then send `/usage` + Enter
+ *  5. Replay the output in a headless terminal and read the session and weekly
+ *     windows off the rendered screen. Claude Code redraws only the cells that
+ *     changed, so the raw stream skips letters already on screen
+ *     ("Curr\x1b[8Gnt week"); only a screen model reads it whole.
  *
  * Exported {@link getClaudeUsage} returns raw usage data consumed by the
  * `/api/claude-code-limits` route, which normalises reset timestamps.
@@ -20,6 +24,7 @@
  */
 
 import * as nodePty from 'node-pty';
+import xtermHeadless from '@xterm/headless';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import {
@@ -57,6 +62,8 @@ export interface RawClaudeLimits {
 }
 
 const START_TIMEOUT_MS = 10_000;
+const PTY_COLS = 200;
+const PTY_ROWS = 50;
 
 const FAILURE_MESSAGES: Record<Exclude<ClaudeUsageFailure, 'not-installed' | 'spawn-failed'>, string> = {
   'first-run': 'Claude Code has not finished its first-run setup. Run claude once as the user that runs Nerve, then check again.',
@@ -106,6 +113,71 @@ export function stripAnsi(s: string): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Replay PTY output in a headless terminal of the PTY's size and return the
+ * screen (with scrollback) as plain lines, the way a person would see it.
+ */
+export async function renderScreen(raw: string, cols = PTY_COLS, rows = PTY_ROWS): Promise<string> {
+  const term = new xtermHeadless.Terminal({ cols, rows, scrollback: 1000, convertEol: true, allowProposedApi: true });
+  try {
+    await new Promise<void>((resolve) => term.write(raw, resolve));
+    const buffer = term.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < buffer.length; i++) lines.push(buffer.getLine(i)?.translateToString(true) ?? '');
+    return lines.join('\n');
+  } finally {
+    term.dispose();
+  }
+}
+
+/** A dialog waiting on a choice, such as a new-default notice at startup: it would take `/usage` as its answer. */
+function hasStartupNotice(screen: string): boolean {
+  return /enter to confirm/i.test(screen) && /esc to (?:close|cancel|dismiss|skip)/i.test(screen) && !hasTrustPrompt(screen);
+}
+
+/** The visible part of a rendered screen: its last rows. */
+function visibleRows(screen: string, rows = PTY_ROWS): string {
+  return screen.split('\n').slice(-rows).join('\n');
+}
+
+interface ScreenWindows {
+  session: RawLimitWindow | null;
+  weekly: RawLimitWindow | null;
+}
+
+/**
+ * Read the windows off a rendered `/usage` screen. Each window is a heading
+ * ("Current session", "Current week (all models)"), a bar with "N% used", and
+ * "Resets <when>" on the next lines. The last reading on screen wins, since
+ * scrollback can hold an earlier frame. A per-model week ("Sonnet only") is not
+ * the weekly limit.
+ */
+export function parseUsageScreen(screen: string): ScreenWindows {
+  const lines = screen.split('\n');
+  const found: ScreenWindows = { session: null, weekly: null };
+  for (let i = 0; i < lines.length; i++) {
+    const heading = lines[i].match(/\bCurrent\s+(session|week)\b(?:\s*\(([^)]*)\))?/i);
+    if (!heading) continue;
+    const kind = heading[1].toLowerCase();
+    const scope = heading[2]?.toLowerCase() ?? '';
+    if (kind === 'week' && scope && !/all\s+models/.test(scope)) continue;
+    let used: number | null = null;
+    let resets = '';
+    for (let j = i; j < Math.min(lines.length, i + 4); j++) {
+      if (j > i && /\bCurrent\s+(session|week)\b/i.test(lines[j])) break;
+      const usedMatch = lines[j].match(/(\d{1,3})%\s*used/i);
+      if (usedMatch && used === null) used = parseInt(usedMatch[1], 10);
+      const resetMatch = lines[j].match(/Resets\s+(.+?)\s*$/i);
+      if (resetMatch && !resets) resets = resetMatch[1];
+    }
+    if (used === null) continue;
+    const window = { used_percent: used, left_percent: 100 - used, resets_at: resets };
+    if (kind === 'session') found.session = window;
+    else found.weekly = window;
+  }
+  return found;
 }
 
 /**
@@ -241,8 +313,8 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
 
     pty = nodePty.spawn(claudeBin, [], {
       name: 'xterm-256color',
-      cols: 200,
-      rows: 50,
+      cols: PTY_COLS,
+      rows: PTY_ROWS,
       cwd: ensureClaudeUsageDir(),
       env: spawnEnv,
     });
@@ -315,13 +387,21 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
       }
     }
 
-    // Step 3: Send /usage command
+    // Step 3: Close a startup notice (a new default, an announcement) with Esc. Its
+    // selection cursor passes for the ready prompt, and Enter would answer it.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!hasStartupNotice(visibleRows(await renderScreen(buffer)))) break;
+      pty.write('\x1b');
+      await sleep(1000);
+    }
+
+    // Step 4: Send /usage command
     const postReadyOffset = buffer.length;
     pty.write('/usage\r');
     await sleep(1000);
     pty.write('\r'); // confirmation Enter
 
-    // Step 4: Poll for usage data to appear (max 10s)
+    // Step 5: Poll for usage data to appear (max 10s)
     const gotUsage = await pollFor(
       () => buffer.slice(postReadyOffset),
       (clean) => /\d+%\s*used/i.test(clean) || /hit\s*your\s*limit/i.test(clean),
@@ -333,37 +413,48 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
       return failure('no-data');
     }
 
-    // Parse the collected output
+    // Read the rendered screen, giving the panel a moment to fill in its reset lines.
+    let screenWindows: ScreenWindows = { session: null, weekly: null };
+    for (let attempt = 0; attempt < 6; attempt++) {
+      screenWindows = parseUsageScreen(await renderScreen(buffer));
+      const windows = [screenWindows.session, screenWindows.weekly].filter((w) => w !== null);
+      if (windows.length > 0 && windows.every((w) => w.resets_at)) break;
+      await sleep(500);
+    }
+
+    // The stripped stream is the fallback for output the screen reader does not know.
     const output = stripAnsi(buffer.slice(postReadyOffset));
 
-    let sessionUsed: number | null = null;
-    let sessionResets: string | null = null;
-    let weeklyUsed: number | null = null;
-    let weeklyResets: string | null = null;
+    let sessionUsed: number | null = screenWindows.session?.used_percent ?? null;
+    let sessionResets: string | null = screenWindows.session?.resets_at ?? null;
+    let weeklyUsed: number | null = screenWindows.weekly?.used_percent ?? null;
+    let weeklyResets: string | null = screenWindows.weekly?.resets_at ?? null;
+    // A screen that showed any window is the whole answer: the stream still holds earlier frames.
+    const fromScreen = sessionUsed !== null || weeklyUsed !== null;
 
     // Panel format — may be multi-line or single-line after ANSI stripping:
     // Single: "Current session    █████  42%usedReses10:59pm (Europe/Berlin)"
     // Multi:  "Current session\n  █████  42% used\n  Resets 10:59pm"
     // Use [\s\S]*? to match across line boundaries
-    const mPanelSess = output.match(
+    const mPanelSess = !fromScreen ? output.match(
       /Current\s*session[\s\S]*?(\d+)%\s*used[\s\S]*?Rese?t?s?\s*([^\n]+)/i,
-    );
+    ) : null;
     if (mPanelSess) {
       sessionUsed = parseInt(mPanelSess[1], 10);
       sessionResets = mPanelSess[2].trim();
     }
 
     // Weekly — same flexible matching across line boundaries
-    const mPanelWeek = output.match(
+    const mPanelWeek = !fromScreen ? output.match(
       /Current\s*week(?:\s*\([^)]*\))?[\s\S]*?(\d+)%\s*used[\s\S]*?Rese?t?s?\s*([^\n]+)/i,
-    );
+    ) : null;
     if (mPanelWeek) {
       weeklyUsed = parseInt(mPanelWeek[1], 10);
       weeklyResets = mPanelWeek[2].trim();
     }
 
     // Footer fallbacks
-    for (const line of output.split('\n')) {
+    for (const line of fromScreen ? [] : output.split('\n')) {
       const sessionMatch = line.match(/used\s*(\d+)%\s*of\s*your\s*session\s*limit.*?rese?ts?\s*([^·]+)/i);
       if (sessionMatch) {
         sessionUsed = parseInt(sessionMatch[1], 10);
@@ -378,7 +469,12 @@ export async function getClaudeUsage(): Promise<RawClaudeLimits> {
     }
 
     if (sessionUsed === null && weeklyUsed === null) {
-      return failure('no-data');
+      console.error('Claude usage: /usage showed no window Nerve could read. Screen:', (await renderScreen(buffer)).slice(-2000));
+      return {
+        available: false,
+        reason: 'no-data',
+        error: 'Claude Code showed its usage screen, but Nerve could not read a session or weekly window from it.',
+      };
     }
 
     return {

@@ -1108,10 +1108,10 @@ describe('the phone first screen', () => {
     const page = screen.getByTestId('attention-phone');
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     const sections = [...page.querySelectorAll('h2')].map((node) => node.textContent?.replace(/\d+$/, ''));
-    expect(sections).toEqual(['Needs you', 'Also waiting', 'Working slots', 'Idle']);
+    expect(sections).toEqual(['Needs you', 'Also waiting', 'Working', 'Idle']);
     // The heading wraps between counts, never inside one.
     const counts = [...heading().querySelectorAll('.whitespace-nowrap')].map((node) => node.textContent?.replace(/^·/, ''));
-    expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working slot']);
+    expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working']);
     for (const node of heading().querySelectorAll('.whitespace-nowrap')) {
       expect(node.firstElementChild).toHaveAttribute('aria-hidden', 'true');
     }
@@ -1135,10 +1135,12 @@ describe('the desktop Working slots rack', () => {
     setSources();
     await renderView();
     const rack = screen.getByTestId('attention-slots');
-    expect(within(rack).getByTestId('attention-slots-count')).toHaveTextContent('1 active');
+    expect(within(rack).getByTestId('attention-slots-count')).toHaveTextContent(/^1$/);
     const groups = within(rack).getAllByTestId('slot-agent-group');
     expect(groups).toHaveLength(1);
     expect(groups[0]).toHaveTextContent('Forge');
+    // One thing running needs no count beside the agent.
+    expect(groups[0]).not.toHaveTextContent(/1 running|\bslots?\b/);
     expect(within(groups[0]).getAllByTestId('working-slot')).toHaveLength(1);
     expect(within(rack).getByTestId('slot-idle-roster')).toHaveTextContent('1 idle:');
     expect(within(rack).getByTestId('slot-idle-roster')).toHaveTextContent('Kim');

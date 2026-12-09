@@ -284,21 +284,21 @@ describe('AttentionView', () => {
     });
     renderView();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working slot');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 failing · 2 waiting on you · 1 working');
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
     expect(headings.map((heading) => heading?.replace(/\d+$/, ''))).toEqual([
       'Needs you',
       'Done today',
       'Chats today',
       'Since you looked',
-      'Working slots',
+      'Working',
     ]);
     // No phone segment tabs and no bare clock on desktop: Refresh and shortcuts share the heading row.
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(screen.queryByTitle(`Checked ${formatClock(NOW)}`)).toBeNull();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
     // Working slots shows the active slot and collapses idle agents into one quiet footer.
-    const slots = screen.getByRole('region', { name: 'Working slots' });
+    const slots = screen.getByRole('region', { name: 'Working' });
     expect(within(slots).getAllByTestId('working-slot')).toHaveLength(1);
     expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('2 idle:');
     // The Ask box docks after the board.
@@ -457,7 +457,7 @@ describe('AttentionView', () => {
     expect(kim.textContent).not.toContain('Shaun');
     expect(groups.find((group) => group.textContent?.includes('Linus'))).toHaveTextContent('Main chat');
     expect(screen.getByTestId('slot-idle-roster')).toHaveTextContent('Tuna');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 working slots');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('2 working');
   });
 
   it('a working slot renders its live MorphPane and names the tool it is on once', () => {
@@ -523,7 +523,7 @@ describe('AttentionView', () => {
     setSources();
     renderView();
     expect(screen.getByTestId('working-slot')).toHaveTextContent('Replying on Telegram');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working slot');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
   });
 
   it('a review with no assignee is named after the agent whose session ran it', () => {
@@ -916,7 +916,7 @@ describe('AttentionView', () => {
     });
     rerenderWith({});
 
-    expect(within(screen.getByRole('region', { name: 'Working slots' })).getByText('Research worker')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Working' })).getByText('Research worker')).toBeInTheDocument();
     expect(screen.queryByText('New')).not.toBeInTheDocument();
     expect(screen.queryByText(hasText(/Not connected since/))).not.toBeInTheDocument();
 
@@ -1976,11 +1976,11 @@ describe('agent questions and evidence', () => {
     // Needs you holds the review and the question, and nothing else lists them.
     expect(decideTitles()).toEqual(['Fix the flaky retry test', 'Kim']);
     expect(screen.getAllByText('Should I post the release notes to the channel?')).toHaveLength(1);
-    // Working slots holds the active subagent under Linus, without duplicating a Working chats section.
-    const slots = screen.getByRole('region', { name: 'Working slots' });
+    // Working holds the active subagent under Linus, without duplicating a Working chats section.
+    const slots = screen.getByRole('region', { name: 'Working' });
     expect(within(slots).getByTestId('slot-agent-group')).toHaveTextContent('Linus');
     expect(within(slots).getByTestId('working-slot')).toHaveTextContent('Draft the release');
-    expect(screen.queryByRole('region', { name: 'Working' })).toBeNull();
+    expect(screen.getAllByRole('region', { name: 'Working' })).toHaveLength(1);
     // Chats today is folded with its count, and opens in place to the other chats with their gist.
     const earlierToggle = within(screen.getByRole('region', { name: 'Chats today' })).getByRole('button', { expanded: false });
     fireEvent.click(earlierToggle);
@@ -2025,7 +2025,7 @@ describe('agent questions and evidence', () => {
       renderView({ compact: true });
 
       expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working slot');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
       const start = screen.getByRole('region', { name: 'Start here' });
       const motion = screen.getByTestId('attention-slots');
       expect(within(motion).getByTestId('attention-slots-count')).toHaveTextContent('1');
@@ -2136,8 +2136,8 @@ describe('agent questions and evidence', () => {
     setSources();
     renderView();
     expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
-    const slots = screen.getByRole('region', { name: 'Working slots' });
-    expect(within(slots).getByText('All working slots are idle.')).toBeInTheDocument();
+    const slots = screen.getByRole('region', { name: 'Working' });
+    expect(within(slots).getByText('Nothing is running.')).toBeInTheDocument();
     expect(within(slots).getByTestId('slot-idle-roster')).toHaveTextContent('3 idle:');
     const send = screen.getByRole('button', { name: 'Send' });
     expect(send).toHaveAttribute('data-warm', 'true');
@@ -2350,7 +2350,7 @@ describe('agent questions and evidence', () => {
       expect(within(expectAnsweredRow()).getByTestId('inline-reply')).toBeInTheDocument();
       // The review keeps the plate, the one warm control.
       expect(within(screen.getByRole('region', { name: 'Start here' })).getByRole('heading', { level: 3 })).toHaveTextContent('Fix the flaky retry test');
-      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working slot');
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you · 1 working');
       expect(screen.getByTestId('attention-needs-you-count')).toHaveTextContent('1');
 
       // The answer asks again: the new question waits, in sight with the reply under it.
@@ -2403,7 +2403,7 @@ describe('agent questions and evidence', () => {
     }));
     setSources();
     renderView();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working slot');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 working');
     expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull();
   });
 

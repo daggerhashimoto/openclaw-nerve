@@ -3,7 +3,7 @@
  * execution on the right.
  *
  * On desktop:
- * - Header: urgency-ordered mono counts ("1 failing · 4 waiting on you · 8 working slots · 2 later"),
+ * - Header: urgency-ordered mono counts ("1 failing · 4 waiting on you · 8 working · 2 later"),
  *   a collapsible two-sentence Day Brief (or the composed "Since HH:MM" catch-up line when back
  *   from >= 30 minutes away), Refresh, and `?` keyboard shortcuts.
  * - Left column:
@@ -17,7 +17,7 @@
  *      filterable by All | Tasks & PRs | Chats.
  *   3. Multi-agent AskBox docked sticky at the bottom of the column.
  * - Right column:
- *   Working slots (SlotRack): every concurrent task run, spawned subagent, cron run, and active
+ *   Working (SlotRack): every concurrent task run, spawned subagent, cron run, and active
  *   chat slot grouped by agent family with live MorphPane shapes, tool MetaSwap, context %,
  *   automatic 2-up shard grid at 4+ slots, inline task Stop, and a single quiet idle-agent bar.
  *
@@ -26,7 +26,7 @@
  *   decision, or when nothing else waits, the lead unseen failure on StartHerePlate with its
  *   evidence behind Details).
  * - Also waiting (or Failing): remaining items as tinted cards with one button each, swipeable.
- * - Working slots (PhoneMotion), Idle with Give work, then Done today and the rest of Today.
+ * - Working (PhoneMotion), Idle with Give work, then Done today and the rest of Today.
  * - The AskBox docked at the bottom; it reads "Reply to X" when X's question is waiting, since
  *   what is typed goes into that answer. When nothing waits or fails, the top card holds it instead.
  */
@@ -2068,7 +2068,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
     waiting: actionableQuestions.length + decideLive.length,
     working: slotsBoard.slotCount,
   };
-  const workingWord = counts.working === 1 ? 'working slot' : 'working slots';
+  const workingWord = 'working';
   const headlineAllClear =
     boardAllClear ||
     (sourcesAllLive(boardSources) && counts.failing === 0 && counts.waiting === 0 && counts.working === 0);

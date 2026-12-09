@@ -2590,3 +2590,31 @@ describe('App connection screens', () => {
     expect(screen.queryByText(/Signal lost/)).toBeNull();
   });
 });
+
+describe('App status bar on the Desk', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('nerve:attention:introduced', '1');
+    localStorage.setItem('nerve:viewMode', 'attention');
+    settingsContext.kanbanVisible = true;
+  });
+
+  it('a phone shows no status bar while the Desk is open, and shows it again in Chat', async () => {
+    mockViewport(true);
+    render(<App />);
+
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+    expect(screen.queryByTestId('statusbar-slot')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chat chip' }));
+    expect(await screen.findByTestId('statusbar-slot')).toBeInTheDocument();
+  });
+
+  it('the desktop keeps its status bar on the Desk', () => {
+    mockViewport(false);
+    render(<App />);
+
+    expect(screen.getByTestId('topbar-view-mode')).toHaveTextContent('attention');
+    expect(screen.getByTestId('statusbar-slot')).toBeInTheDocument();
+  });
+});

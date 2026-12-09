@@ -1,0 +1,359 @@
+/**
+ * The fake Hermes' model: sessions (with compression lineage), transcript rows, and runs driven by
+ * scripts.
+ *
+ * Shapes follow Hermes v1.0.0 at 2e0157dd and the captures in test/fixtures:
+ * - session rows: gateway/platforms/api_server.py:2438 `_session_response`;
+ * - message rows: api_server.py:2473 `_message_response` (hermes-v1-history-readback.json);
+ * - run events: api_server_runs.py:179-184 and `_run_event` :263 (hermes-v1-runs-events.sse):
+ *   `{event, run_id, timestamp, ...fields}` with `seq`, tool events carrying `tool_call_id`.
+ *
+ * Behaviour copied from the real server and the spike's live runs:
+ * - a run persists the prompt, a `tool_calls` assistant row and a `tool` row per tool, then the
+ *   reply row;
+ * - a stop interrupts the open tool (its result row records the interruption, its
+ *   `tool.completed` has `error: true`) and ends with `run.cancelled`; a stop before any tool ran
+ *   stores Hermes' canned reply (agent/turn_failure_copy.py:60);
+ * - the event stream replays from `Last-Event-ID` and ends with `: stream closed`.
+ */
+import { randomBytes } from 'node:crypto';
+
+export const CANNED_STOP_REPLY = 'Your request was not processed. Send it again if you still want me to carry it out.';
+
+export interface FakeSession {
+  id: string;
+  title: string | null;
+  source: string;
+  model: string | null;
+  startedAt: number;
+  lastActive: number;
+  rootId: string;
+  rotatedTo: string | null;
+  hidden: boolean;
+  archived: boolean;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface FakeRow {
+  id: number;
+  session_id: string;
+  role: string;
+  content: unknown;
+  tool_call_id: string | null;
+  tool_calls: unknown[] | null;
+  tool_name: string | null;
+  timestamp: number;
+  token_count: null;
+  finish_reason: string | null;
+  reasoning: string | null;
+  reasoning_content: string | null;
+  display_kind: string | null;
+}
+
+/** One step of a scripted run. */
+export type Step =
+  | { delay: number }
+  | { delta: string }
+  | { interim: string; alreadyStreamed?: boolean }
+  | { reasoning: string }
+  | { tool: string; preview?: string; args?: Record<string, unknown>; result?: string; error?: boolean; ms?: number; noCallId?: boolean; narration?: string }
+  | { hang: true }
+  | { complete: string; reasoning?: string }
+  | { fail: string }
+  | { dropStream: true }
+  | { forgetStream: true }
+  | { emit: string; fields?: Record<string, unknown> };
+
+export type RunStatus = 'running' | 'stopping' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
+
+export type StreamItem = { seq: number; payload: Record<string, unknown> } | 'end' | 'drop';
+
+export interface FakeRun {
+  id: string;
+  sessionId: string;
+  input: string;
+  status: RunStatus;
+  backlog: Array<{ seq: number; payload: Record<string, unknown> }>;
+  nextSeq: number;
+  subscribers: Set<(item: StreamItem) => void>;
+  streamForgotten: boolean;
+  output: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+  stopRequested: boolean;
+  wake: (() => void) | null;
+  done: Promise<void>;
+}
+
+const now = () => Date.now() / 1000;
+
+export function defaultScript(input: string): Step[] {
+  return [{ delta: 'Echo: ' }, { delta: input }, { complete: `Echo: ${input}` }];
+}
+
+export class FakeStore {
+  readonly sessions = new Map<string, FakeSession>();
+  readonly rows = new Map<string, FakeRow[]>();
+  readonly runs = new Map<string, FakeRun>();
+  readonly idempotency = new Map<string, { fingerprint: string; runId: string }>();
+  /** Scripts for the next runs, taken in order; then `script(input)`. */
+  readonly scripts: Step[][] = [];
+  script: (input: string) => Step[] = defaultScript;
+  maxConcurrentRuns = Number.POSITIVE_INFINITY;
+  /** Split each SSE frame into byte chunks written apart (to cut lines and UTF-8 characters). */
+  chunkFrames = false;
+  keepaliveMs = 10_000;
+  /** Steps run this much apart when they have no delay of their own (ms). */
+  stepGapMs = 1;
+  private nextRowId = 1;
+  private closed = false;
+
+  // ─── Sessions ──────────────────────────────────────────────────────────────
+
+  createSession(options: { id?: string; title?: string | null; source?: string; model?: string | null; lastActive?: number } = {}): FakeSession {
+    const id = options.id ?? `api_${Math.floor(now())}_${randomBytes(4).toString('hex')}`;
+    const at = options.lastActive ?? now();
+    const session: FakeSession = {
+      id,
+      title: options.title ?? null,
+      source: options.source ?? 'api_server',
+      model: options.model ?? null,
+      startedAt: at,
+      lastActive: at,
+      rootId: id,
+      rotatedTo: null,
+      hidden: false,
+      archived: false,
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+    this.sessions.set(id, session);
+    this.rows.set(id, []);
+    return session;
+  }
+
+  /** The live tip of a session id (compression moves it on). */
+  resolve(id: string): FakeSession | null {
+    let session = this.sessions.get(id) ?? null;
+    let hops = 0;
+    while (session?.rotatedTo && hops++ < 32) session = this.sessions.get(session.rotatedTo) ?? null;
+    return session;
+  }
+
+  /** Compression: a new session id continues the conversation; old ids resolve to it. */
+  rotate(id: string): FakeSession {
+    const tip = this.resolve(id);
+    if (!tip) throw new Error(`no session ${id}`);
+    const next = this.createSession({ title: tip.title, source: tip.source });
+    this.rows.delete(next.id);
+    next.rootId = tip.rootId;
+    tip.rotatedTo = next.id;
+    return next;
+  }
+
+  /** Every row of a session's lineage, oldest first. */
+  rowsOf(id: string): FakeRow[] {
+    const tip = this.resolve(id);
+    return tip ? this.rows.get(tip.rootId) ?? [] : [];
+  }
+
+  appendRow(sessionId: string, row: Partial<FakeRow> & { role: string }): FakeRow {
+    const tip = this.resolve(sessionId);
+    if (!tip) throw new Error(`no session ${sessionId}`);
+    const full: FakeRow = {
+      id: this.nextRowId++,
+      session_id: tip.id,
+      content: null,
+      tool_call_id: null,
+      tool_calls: null,
+      tool_name: null,
+      timestamp: now(),
+      token_count: null,
+      finish_reason: null,
+      reasoning: null,
+      reasoning_content: null,
+      display_kind: null,
+      ...row,
+    };
+    this.rows.get(tip.rootId)!.push(full);
+    tip.lastActive = full.timestamp;
+    return full;
+  }
+
+  /** A finished user → reply turn in a session (seed data). */
+  seedTurn(sessionId: string, prompt: string, reply: string): void {
+    this.appendRow(sessionId, { role: 'user', content: prompt });
+    this.appendRow(sessionId, { role: 'assistant', content: reply, finish_reason: 'stop' });
+    this.appendRow(sessionId, { role: 'session_meta' });
+  }
+
+  // ─── Runs ──────────────────────────────────────────────────────────────────
+
+  activeRuns(): number {
+    return [...this.runs.values()].filter((run) => run.status === 'running' || run.status === 'stopping').length;
+  }
+
+  startRun(sessionId: string, input: string): FakeRun {
+    if (!this.resolve(sessionId)) this.createSession({ id: sessionId });
+    const tip = this.resolve(sessionId)!;
+    const steps = this.scripts.shift() ?? this.script(input);
+    const run: FakeRun = {
+      id: `run_${randomBytes(16).toString('hex')}`,
+      sessionId: tip.id,
+      input,
+      status: 'running',
+      backlog: [],
+      nextSeq: 0,
+      subscribers: new Set(),
+      streamForgotten: false,
+      output: null,
+      error: null,
+      createdAt: now(),
+      updatedAt: now(),
+      stopRequested: false,
+      wake: null,
+      done: Promise.resolve(),
+    };
+    this.runs.set(run.id, run);
+    run.done = this.play(run, steps);
+    return run;
+  }
+
+  stop(run: FakeRun): void {
+    if (run.status !== 'running') return;
+    run.status = 'stopping';
+    run.stopRequested = true;
+    run.wake?.();
+  }
+
+  emit(run: FakeRun, event: string, fields: Record<string, unknown> = {}): void {
+    const payload = { event, run_id: run.id, timestamp: now(), ...fields };
+    const item = { seq: run.nextSeq++, payload };
+    run.backlog.push(item);
+    run.updatedAt = now();
+    for (const subscriber of run.subscribers) subscriber(item);
+  }
+
+  private finish(run: FakeRun, status: Exclude<RunStatus, 'running' | 'stopping'>, fields: Record<string, unknown> = {}): void {
+    run.status = status;
+    if (typeof fields.output === 'string') run.output = fields.output;
+    if (typeof fields.error === 'string') run.error = fields.error;
+    this.emit(run, `run.${status}`, fields);
+    for (const subscriber of run.subscribers) subscriber('end');
+  }
+
+  private wait(run: FakeRun, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (run.stopRequested || this.closed) return resolve();
+      const timer = setTimeout(() => {
+        run.wake = null;
+        resolve();
+      }, ms);
+      run.wake = () => {
+        clearTimeout(timer);
+        run.wake = null;
+        resolve();
+      };
+    });
+  }
+
+  private async play(run: FakeRun, steps: Step[]): Promise<void> {
+    await this.wait(run, this.stepGapMs);
+    this.appendRow(run.sessionId, { role: 'user', content: run.input });
+    let text = '';
+    let toolsRan = 0;
+    let openTool: { id: string; name: string; noCallId: boolean } | null = null;
+    const callId = () => `call_${randomBytes(12).toString('hex')}`;
+    for (const step of steps) {
+      if (run.stopRequested || this.closed) break;
+      if ('delay' in step) {
+        await this.wait(run, step.delay);
+        continue;
+      }
+      if ('delta' in step) {
+        text += step.delta;
+        this.emit(run, 'message.delta', { delta: step.delta });
+      } else if ('interim' in step) {
+        this.emit(run, 'message.interim', { text: step.interim, already_streamed: step.alreadyStreamed ?? false });
+      } else if ('reasoning' in step && !('complete' in step)) {
+        this.emit(run, 'reasoning.available', { text: step.reasoning });
+      } else if ('tool' in step) {
+        const id = callId();
+        this.appendRow(run.sessionId, {
+          role: 'assistant',
+          content: step.narration ?? '',
+          tool_calls: [{ id, call_id: id, response_item_id: `fc_${id.slice(5)}`, type: 'function', function: { name: step.tool, arguments: JSON.stringify(step.args ?? { command: step.preview ?? '' }) } }],
+          finish_reason: 'tool_calls',
+        });
+        openTool = { id, name: step.tool, noCallId: step.noCallId ?? false };
+        this.emit(run, 'tool.started', { tool: step.tool, preview: step.preview ?? '', ...(step.noCallId ? {} : { tool_call_id: id }) });
+        if (step.ms) await this.wait(run, step.ms);
+        if (run.stopRequested || this.closed) break;
+        this.appendRow(run.sessionId, {
+          role: 'tool',
+          content: JSON.stringify({ output: step.result ?? '', exit_code: step.error ? 1 : 0, error: step.error ? 'command failed' : null }),
+          tool_call_id: id,
+          tool_name: step.tool,
+        });
+        this.emit(run, 'tool.completed', { tool: step.tool, duration: (step.ms ?? 0) / 1000, error: step.error ?? false, ...(step.noCallId ? {} : { tool_call_id: id }), preview: '' });
+        openTool = null;
+        toolsRan += 1;
+        text = '';
+      } else if ('hang' in step) {
+        while (!run.stopRequested && !this.closed) await this.wait(run, 60_000);
+      } else if ('complete' in step) {
+        this.appendRow(run.sessionId, { role: 'assistant', content: step.complete, finish_reason: 'stop', reasoning_content: step.reasoning ?? null });
+        this.appendRow(run.sessionId, { role: 'session_meta' });
+        this.finish(run, 'completed', {
+          output: step.complete,
+          usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+          runtime: { provider: '', model: '', route_source: 'global' },
+          completed: true,
+          partial: false,
+          interrupted: false,
+        });
+        return;
+      } else if ('fail' in step) {
+        this.finish(run, 'failed', { error: step.fail, completed: false, partial: false, interrupted: false });
+        return;
+      } else if ('dropStream' in step) {
+        for (const subscriber of run.subscribers) subscriber('drop');
+      } else if ('forgetStream' in step) {
+        run.streamForgotten = true;
+        for (const subscriber of run.subscribers) subscriber('drop');
+      } else if ('emit' in step) {
+        this.emit(run, step.emit, step.fields ?? {});
+      }
+      await this.wait(run, this.stepGapMs);
+    }
+    if (this.closed) return;
+    if (run.stopRequested) {
+      if (openTool) {
+        this.appendRow(run.sessionId, {
+          role: 'tool',
+          content: JSON.stringify({ output: '', exit_code: -1, error: 'Interrupted by user' }),
+          tool_call_id: openTool.id,
+          tool_name: openTool.name,
+        });
+        this.emit(run, 'tool.completed', { tool: openTool.name, duration: 0, error: true, ...(openTool.noCallId ? {} : { tool_call_id: openTool.id }), preview: '' });
+      } else if (toolsRan === 0) {
+        this.appendRow(run.sessionId, { role: 'assistant', content: CANNED_STOP_REPLY, finish_reason: 'stop' });
+      }
+      this.finish(run, 'cancelled', { completed: false, partial: false, interrupted: true });
+      return;
+    }
+    // Steps ran out without an ending: complete with what was said
+    this.appendRow(run.sessionId, { role: 'assistant', content: text, finish_reason: 'stop' });
+    this.finish(run, 'completed', { output: text, completed: true, partial: false, interrupted: false });
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const run of this.runs.values()) {
+      run.wake?.();
+      for (const subscriber of run.subscribers) subscriber('drop');
+    }
+  }
+}

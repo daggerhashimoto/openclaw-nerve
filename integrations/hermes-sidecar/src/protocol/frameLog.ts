@@ -1,8 +1,8 @@
 /**
  * An opt-in JSONL log of every frame in and out (HERMES_SIDECAR_FRAME_LOG), for debugging a session
- * against Nerve. Credentials are blanked before a line is written: `auth` blocks, device
- * signatures, and any field named like a token, and the configured secrets anywhere in a string.
- * The file stops growing at `maxBytes`.
+ * against Nerve. Credentials are blanked before a line is written: fields named as credentials
+ * (`token`, `password`, device `signature`, ...) and the configured secrets anywhere in a string.
+ * The frames still hold conversation text: keep the file private. It stops growing at `maxBytes`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,10 @@ export interface FrameLog {
   close(): Promise<void>;
 }
 
-const SECRET_KEYS = new Set(['auth', 'token', 'signature', 'password', 'authorization', 'apikey', 'api_key']);
+const SECRET_KEYS = new Set([
+  'token', 'password', 'signature', 'authorization', 'apikey', 'api_key', 'secret',
+  'devicetoken', 'bootstraptoken', 'approvalruntimetoken', 'agentruntimeidentitytoken',
+]);
 
 export function redactFrame(frame: unknown, secrets: readonly string[]): unknown {
   const live = secrets.filter((s) => s.length > 0);

@@ -1,0 +1,22 @@
+: provenance: Hermes Agent v1.0.0 (commit 2e0157dd930767521e3f9ed1a7f61a7b59a0576d), GET /v1/runs/{id}/events,
+: captured live on 2026-12-09 by the Hermes feasibility spike; the stream below is unchanged.
+
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_624aba9be44c45b99ec0c18d215132a1", "timestamp": 1796846620.3250234, "tool": "terminal", "preview": "cat hello.txt", "tool_call_id": "call_00cb77c22c9740c4b535dbac", "seq": 0}
+
+id: 1
+data: {"event": "tool.completed", "run_id": "run_624aba9be44c45b99ec0c18d215132a1", "timestamp": 1796846620.4301775, "tool": "terminal", "duration": 0, "error": false, "tool_call_id": "call_00cb77c22c9740c4b535dbac", "preview": "", "seq": 1}
+
+id: 2
+data: {"event": "message.delta", "run_id": "run_624aba9be44c45b99ec0c18d215132a1", "timestamp": 1796846621.479617, "delta": "\n\nwork dir file", "seq": 2}
+
+id: 3
+data: {"event": "message.delta", "run_id": "run_624aba9be44c45b99ec0c18d215132a1", "timestamp": 1796846621.4830596, "delta": " for tool test", "seq": 3}
+
+id: 4
+data: {"event": "run.completed", "run_id": "run_624aba9be44c45b99ec0c18d215132a1", "timestamp": 1796846621.707066, "output": "work dir file for tool test", "usage": {"input_tokens": 23232, "output_tokens": 123, "total_tokens": 23355}, "runtime": {"provider": "", "model": "", "route_source": "global"}, "completed": true, "partial": false, "interrupted": false, "seq": 4}
+
+: stream closed
+

@@ -6,7 +6,8 @@
  * sendMessage.ts, historyPaging.ts, oversizedRows.ts; src/contexts/ChatContext.tsx).
  */
 import { bindingsFor, bindPrompts } from '../core/bindings.js';
-import { readHistoryPage } from '../core/historyReader.js';
+import { readHistoryPage, type HistoryReadResult } from '../core/historyReader.js';
+import { isSessionGone } from '../core/sessionDirectory.js';
 import { HermesError } from '../hermes/http.js';
 import { decodeCursor } from '../mapping/paging.js';
 import { mapRow, rowIdOf } from '../mapping/transcript.js';
@@ -57,17 +58,25 @@ const history: Handler = async (params, ctx) => {
     return { sessionKey, messages: [], ...(cursor ? {} : { hasMore: false }), ...runInfo };
   }
 
-  const page = await readHistoryPage(ctx.hermes.sessions, {
-    sessionId: entry.sessionId,
-    limit,
-    maxBytes,
-    maxChars,
-    cursor,
-    bindingsFor: (rows) => {
-      bindPrompts(ctx.state, sessionKey, rows);
-      return bindingsFor(ctx.state, sessionKey);
-    },
-  });
+  let page: HistoryReadResult;
+  try {
+    page = await readHistoryPage(ctx.hermes.sessions, {
+      sessionId: entry.sessionId,
+      limit,
+      maxBytes,
+      maxChars,
+      cursor,
+      bindingsFor: (rows) => {
+        bindPrompts(ctx.state, sessionKey, rows);
+        return bindingsFor(ctx.state, sessionKey);
+      },
+    });
+  } catch (err) {
+    // Deleted in Hermes (its own app, its CLI): the conversation is empty now, as a reset one is
+    if (!isSessionGone(err)) throw err;
+    ctx.directory.forget(sessionKey);
+    return { sessionKey, messages: [], ...(cursor ? { windowReset: true } : {}), hasMore: false, ...runInfo };
+  }
   ctx.directory.noteSessionId(sessionKey, page.sessionId);
   const tail = !cursor || page.windowReset;
   return {

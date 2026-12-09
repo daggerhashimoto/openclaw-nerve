@@ -10,8 +10,9 @@
  *   historyRecordsSend);
  * - `assistant` → `{role: 'assistant', content: [thinking?, text?, toolCall...]}`;
  * - `tool` → `{role: 'toolResult', toolCallId, toolName, content: [text], isError}`;
- * - `session_meta`, `system` and rows Hermes hid (`display_kind: 'hidden'`, api_server.py:310) are
- *   not transcript entries.
+ * - `session_meta`, `system` and rows Hermes hid (`display_kind: 'hidden'`, api_server.py:310, such as
+ *   the empty `interrupted` reply after a stop) are not transcript entries. Hermes' canned reply to
+ *   an early stop (`failed_turn`) and a steer (`user` with `display_kind: 'steer'`) are.
  *
  * `__openclaw.id` is `h<row id>`, so pages unite and rows dedupe by it. A row of a run the
  * sidecar started carries `__openclaw.runId` (the idempotency key), and the reply that ended the
@@ -119,11 +120,16 @@ function toolArguments(raw: unknown, maxChars: number): { value: Record<string, 
   }
 }
 
-/** Whether a tool row's JSON content reports an error (`{"error": "..."}`, as Hermes tools write it). */
+/**
+ * Whether a tool row's JSON content reports a failure: an `error` (as Hermes tools write it), or
+ * a command a stop interrupted (`{"output": "[Command interrupted]", "exit_code": 130}`, seen on
+ * the rig's hsr0-seed-runs transcript; its `tool.completed` event said `error: true`).
+ */
 function toolFailed(text: string): boolean {
   if (!text.startsWith('{')) return false;
   try {
-    const parsed = JSON.parse(text) as { error?: unknown };
+    const parsed = JSON.parse(text) as { error?: unknown; output?: unknown };
+    if (parsed.output === '[Command interrupted]') return true;
     return typeof parsed.error === 'string' ? parsed.error.length > 0 : Boolean(parsed.error);
   } catch {
     return false;

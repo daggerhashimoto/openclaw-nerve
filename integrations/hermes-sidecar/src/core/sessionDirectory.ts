@@ -31,6 +31,16 @@ export interface DirectoryDeps {
 
 export type BoundSession = SessionMapEntry & { sessionId: string };
 
+/**
+ * Whether Hermes refused a request because the session is gone: a run addressed to a deleted
+ * (fenced) id is 409 `not_found`, a read of an unknown id 404 `session_not_found`
+ * (HS-R0 captures runs-start-error-deleted-session.json, messages-error-unknown-session.json).
+ */
+export function isSessionGone(err: unknown): boolean {
+  if (!(err instanceof HermesError)) return false;
+  return (err.status === 409 && err.code === 'not_found') || (err.status === 404 && err.code === 'session_not_found');
+}
+
 /** How many Hermes sessions the list reads (one Hermes call). */
 export const LISTED_SESSIONS = 200;
 
@@ -135,6 +145,19 @@ export class SessionDirectory {
     this.deps.state.putSession({ ...entry, sessionId });
     this.deps.log.info('Hermes session rotated', { key, from: entry.sessionId, to: sessionId });
     return true;
+  }
+
+  /**
+   * Hermes deleted the session a key maps to. The main key loses its session (the next send makes
+   * a new one); any other key loses its mapping.
+   */
+  forget(key: string): void {
+    const entry = this.deps.state.session(key);
+    if (!entry) return;
+    if (this.deps.keys.isMain(key)) this.deps.state.putSession({ ...entry, sessionId: null, lineageRootId: null, createdBySidecar: false });
+    else this.deps.state.deleteSession(key);
+    this.listCache = null;
+    this.deps.log.info('Hermes session is gone; mapping dropped', { key, sessionId: entry.sessionId });
   }
 
   /** Hermes' sessions, newest activity first (cached for a moment). */

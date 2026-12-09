@@ -22,7 +22,12 @@ export interface RunEventStream extends AsyncIterable<HermesRunEvent> {
 }
 
 export interface RunsApi {
-  start(options: { input: string; sessionId: string; idempotencyKey: string }): Promise<HermesRunAccepted>;
+  /**
+   * `model`/`provider` pin the run's model: `/v1/runs` ignores a session's stored model lock and
+   * routes only on the body (HS-R0 capture runs-events-model-locked-session.sse,
+   * api_server_runs.py:843-846).
+   */
+  start(options: { input: string; sessionId: string; idempotencyKey: string; model?: string; provider?: string }): Promise<HermesRunAccepted>;
   /** Events after `lastSeq` (all retained ones when it is undefined). */
   events(runId: string, options?: { lastSeq?: number; idleTimeoutMs?: number }): Promise<RunEventStream>;
   status(runId: string): Promise<HermesRunStatus>;
@@ -39,12 +44,12 @@ export function hermesIdempotencyKey(key: string, digest: (value: string) => str
 
 export function createRunsApi(transport: HermesTransport): RunsApi {
   return {
-    async start({ input, sessionId, idempotencyKey }) {
+    async start({ input, sessionId, idempotencyKey, model, provider }) {
       const res = await transport.request({
         method: 'POST',
         path: ['v1', 'runs'],
         headers: { 'Idempotency-Key': idempotencyKey },
-        body: { input, session_id: sessionId },
+        body: { input, session_id: sessionId, ...(model ? { model } : {}), ...(provider ? { provider } : {}) },
       });
       return asRunAccepted(res.body);
     },

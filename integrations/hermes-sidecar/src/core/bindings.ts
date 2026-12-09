@@ -11,7 +11,8 @@
  *   ended it (`recordRunRows`).
  *
  * Runs in one session never overlap (the sidecar queues them), so a run's rows are the rows from
- * its prompt up to the next prompt.
+ * its prompt up to the next prompt. A steer delivered into a run is a `user` row with
+ * `display_kind: 'steer'` (rig transcript hsr0-seed-runs): it belongs to the run, not a new prompt.
  */
 import { createHash } from 'node:crypto';
 import type { HermesMessageRow } from '../hermes/types.js';
@@ -20,6 +21,11 @@ import type { SendRecord, SidecarState } from '../state/store.js';
 
 export function digestText(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 32);
+}
+
+/** A user row that starts a turn; a steer is part of the turn it was sent into. */
+function isPrompt(row: HermesMessageRow): boolean {
+  return row.role === 'user' && row.display_kind !== 'steer';
 }
 
 const POSTED = new Set(['posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
@@ -33,7 +39,7 @@ export function bindPrompts(state: SidecarState, sessionKey: string, rows: reado
     .sort((a, b) => a.createdAt - b.createdAt);
   if (pending.length === 0) return;
   const userRows = rows
-    .filter((row) => row.role === 'user' && row.id > entry.lastBoundRowId)
+    .filter((row) => isPrompt(row) && row.id > entry.lastBoundRowId)
     .sort((a, b) => a.id - b.id);
   if (userRows.length === 0) return;
   const used = new Set<number>();
@@ -58,7 +64,7 @@ export function recordRunRows(state: SidecarState, send: SendRecord, rows: reado
   const floor = entry?.lastBoundRowId ?? 0;
   let userRowId = send.userRowId;
   if (userRowId === null) {
-    const fresh = sorted.filter((row) => row.role === 'user' && row.id > floor);
+    const fresh = sorted.filter((row) => isPrompt(row) && row.id > floor);
     const match = fresh.find((row) => digestText(textOf(row.content)) === send.textDigest) ?? fresh[0];
     userRowId = match?.id ?? null;
   }
@@ -66,7 +72,7 @@ export function recordRunRows(state: SidecarState, send: SendRecord, rows: reado
   const span: HermesMessageRow[] = [];
   for (const row of sorted) {
     if (row.id < userRowId) continue;
-    if (row.id > userRowId && row.role === 'user') break;
+    if (row.id > userRowId && isPrompt(row)) break;
     span.push(row);
   }
   const lastRowId = span.length > 0 ? span[span.length - 1].id : userRowId;
@@ -75,7 +81,7 @@ export function recordRunRows(state: SidecarState, send: SendRecord, rows: reado
     // The newest reply after the last tool call: narration beside a tool call never ended a run
     for (let i = span.length - 1; i >= 0; i--) {
       const row = span[i];
-      if (row.role === 'user' || (row.role === 'assistant' && Array.isArray(row.tool_calls) && row.tool_calls.length > 0)) break;
+      if (isPrompt(row) || (row.role === 'assistant' && Array.isArray(row.tool_calls) && row.tool_calls.length > 0)) break;
       if (row.role === 'assistant' && row.display_kind !== 'hidden' && textOf(row.content).trim()) {
         terminal = row;
         break;

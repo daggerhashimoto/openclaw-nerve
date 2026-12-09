@@ -229,6 +229,10 @@ export class SidecarState {
     this.changed();
   }
 
+  deleteSession(key: string): void {
+    if (this.sessions.delete(key)) this.changed();
+  }
+
   // ─── Send map ──────────────────────────────────────────────────────────────
 
   send(key: string): SendRecord | null {

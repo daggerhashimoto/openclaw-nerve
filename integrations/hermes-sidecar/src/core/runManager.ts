@@ -35,7 +35,7 @@ import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import type { ConnectionHub } from '../protocol/hub.js';
 import { SETTLED_SEND_STATUSES, type SendRecord, type SendStatus, type SidecarState } from '../state/store.js';
 import { digestText, recordRunRows } from './bindings.js';
-import type { SessionDirectory } from './sessionDirectory.js';
+import { isSessionGone, type SessionDirectory } from './sessionDirectory.js';
 
 export interface RunTiming {
   /** Waits before each reconnect of a dropped event stream; after the last, the status is polled. */
@@ -70,6 +70,18 @@ export interface RunRef {
 
 /** A listener for raw Hermes run events: how HS-04 (approvals) and HS-05 (clarify) see a run. */
 export type RunEventListener = (run: RunRef, event: HermesRunEvent) => void;
+
+/**
+ * The model a session's runs use. `/v1/runs` ignores a session's stored model lock, so the model
+ * goes in every run body. HS-01 (the model picker) supplies it with `RunManager.setRunOptions`
+ * from its group's `attach`; until then runs use Hermes' configured model.
+ */
+export interface RunOptions {
+  model?: string;
+  provider?: string;
+}
+
+export type RunOptionsSource = (sessionKey: string) => RunOptions | null;
 
 export interface SendAck {
   runId: string;
@@ -113,6 +125,7 @@ export class RunManager {
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly sleepers = new Set<() => void>();
   private readonly listeners = new Set<RunEventListener>();
+  private runOptions: RunOptionsSource = () => null;
   private closing = false;
 
   constructor(deps: RunManagerDeps) {
@@ -131,6 +144,11 @@ export class RunManager {
   snapshot(sessionKey: string): InFlightSnapshot | null {
     const live = this.active.get(sessionKey);
     return live && live.hermesRunId ? live.translator.snapshot() : null;
+  }
+
+  /** Where each run's model comes from (HS-01's seam; see RunOptions). */
+  setRunOptions(source: RunOptionsSource): void {
+    this.runOptions = source;
   }
 
   /** Subscribe to raw Hermes events of every run; returns the unsubscribe. */
@@ -221,28 +239,45 @@ export class RunManager {
     if (this.active.get(live.sessionKey) === live) this.active.delete(live.sessionKey);
   }
 
-  /** Create the Hermes session if needed and post the run. The send is on disk before the POST. */
+  /**
+   * Create the Hermes session if needed and post the run. The send is on disk before the POST. A
+   * main conversation whose Hermes session was deleted starts over in a new one; another session
+   * that is gone fails the send with NOT_FOUND.
+   */
   private async post(live: LiveRun, record: SendRecord, text: string): Promise<void> {
-    const session = await this.deps.directory.ensureForSend(record.sessionKey);
-    live.sessionId = session.sessionId;
-    const posting: SendRecord = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text };
-    this.deps.state.putSend(posting);
-    await this.deps.state.flush();
+    let posting: SendRecord = record;
     let accepted;
-    try {
-      accepted = await this.deps.hermes.runs.start({
-        input: text,
-        sessionId: session.sessionId,
-        idempotencyKey: hermesIdempotencyKey(record.key, digestText),
-      });
-    } catch (err) {
-      if (err instanceof HermesError && (err.kind === 'network' || err.kind === 'timeout')) {
-        // Hermes may have taken it: keep the prompt, so a resend under the same key replays it
-        this.deps.state.putSend({ ...posting, status: 'lost', endedAt: Date.now() });
-      } else {
-        this.deps.state.deleteSend(record.key);
+    for (let attempt = 0; ; attempt++) {
+      const session = await this.deps.directory.ensureForSend(record.sessionKey);
+      live.sessionId = session.sessionId;
+      posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text };
+      this.deps.state.putSend(posting);
+      await this.deps.state.flush();
+      try {
+        const options = this.runOptions(record.sessionKey) ?? {};
+        accepted = await this.deps.hermes.runs.start({
+          input: text,
+          sessionId: session.sessionId,
+          idempotencyKey: hermesIdempotencyKey(record.key, digestText),
+          ...(options.model ? { model: options.model } : {}),
+          ...(options.provider ? { provider: options.provider } : {}),
+        });
+        break;
+      } catch (err) {
+        if (isSessionGone(err)) {
+          this.deps.directory.forget(record.sessionKey);
+          if (attempt === 0 && this.deps.directory.keys.isMain(record.sessionKey)) continue;
+          this.deps.state.deleteSend(record.key);
+          throw new MethodError(ErrorCodes.NOT_FOUND, 'this Hermes session was deleted');
+        }
+        if (err instanceof HermesError && (err.kind === 'network' || err.kind === 'timeout')) {
+          // Hermes may have taken it: keep the prompt, so a resend under the same key replays it
+          this.deps.state.putSend({ ...posting, status: 'lost', endedAt: Date.now() });
+        } else {
+          this.deps.state.deleteSend(record.key);
+        }
+        throw err;
       }
-      throw err;
     }
     live.hermesRunId = accepted.runId;
     this.deps.state.putSend({ ...posting, hermesRunId: accepted.runId, status: 'running', pendingText: null });

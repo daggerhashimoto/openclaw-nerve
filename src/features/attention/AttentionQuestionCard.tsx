@@ -249,6 +249,9 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
   const unansweredCount = prompt.questions.filter(
     (q) => !isQuestionAnswered(q, promptDrafts?.[q.questionId]),
   ).length;
+  // Beside Submit, only a prompt of several questions says how many are open, in the Chat dock's words.
+  const stillToAnswer =
+    isLast && prompt.questions.length > 1 && unansweredCount > 0 ? `${unansweredCount} still to answer` : null;
   const primaryDisabled = submitting || (!isLast && !answeredHere);
   const primaryLabel = isLast ? (submitting ? 'Submitting' : 'Submit') : 'Next';
   const whenNode =
@@ -558,8 +561,8 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
             </button>
             {later && <LaterMenu control={later} compact={compact} hint={hints} />}
             {folded && hasSummary && step === 0 && openChatButton}
-            {isLast && unansweredCount > 0 && (
-              <span className="ml-auto text-[0.867rem] text-muted-foreground">{`${unansweredCount} left`}</span>
+            {stillToAnswer && (
+              <span className="ml-auto text-[0.867rem] text-muted-foreground">{stillToAnswer}</span>
             )}
           </div>
         </div>
@@ -685,18 +688,17 @@ export const AttentionQuestionCard = memo(function AttentionQuestionCard({
           >
             Skip
           </button>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {stillToAnswer && (
+            <span className="text-[0.8rem] text-muted-foreground">{stillToAnswer}</span>
+          )}
+          {/* The key hint sits with the button it presses, not after Skip. */}
           {!compact && (
             <span className="text-[0.8rem] text-muted-foreground [@media(pointer:coarse)]:hidden">
               <kbd className="cockpit-kbd">{isMac ? '⌘' : 'Ctrl'} Enter</kbd>{' '}
               {isLast ? 'submit' : 'next'}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          {isLast && unansweredCount > 0 && (
-            <span className="text-[0.8rem] text-muted-foreground">
-              {`${unansweredCount} left`}
             </span>
           )}
           <button

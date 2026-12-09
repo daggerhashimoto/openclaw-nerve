@@ -118,8 +118,12 @@ const FLEET: Session[] = [
 ];
 
 /** A questions API over the given prompts; options toggle for real, routing is a spy. */
-function questionsWith(prompts: QuestionPrompt[], route = vi.fn<(key: string, text: string) => boolean>(() => true)) {
-  let qState: QuestionsState = { ...EMPTY_QUESTIONS_STATE, prompts: Object.fromEntries(prompts.map((p) => [p.id, p])) };
+function questionsWith(
+  prompts: QuestionPrompt[],
+  route = vi.fn<(key: string, text: string) => boolean>(() => true),
+  steps: Record<string, number> = {},
+) {
+  let qState: QuestionsState = { ...EMPTY_QUESTIONS_STATE, prompts: Object.fromEntries(prompts.map((p) => [p.id, p])), steps };
   const toggle = vi.fn((promptId: string, questionId: string, value: string) => {
     const q = qState.prompts[promptId]?.questions.find((item) => item.questionId === questionId);
     if (!q) return;
@@ -607,6 +611,34 @@ describe('Attention Switchboard features', () => {
     const group = screen.getByTestId('slot-agent-group');
     expect(group).toHaveTextContent('Compare gyms');
     expect(within(group).queryByRole('button', { name: 'Steer' })).toBeNull();
+  });
+
+  it('beside Submit: nothing for a single question, "N still to answer" for several, and the key hint sits just before Submit', () => {
+    questionsWith([makePrompt()]);
+    const single = renderSwitchboard();
+    const submit = within(screen.getByTestId('attention-question-card')).getByRole('button', { name: /^Submit/ });
+    expect(submit.parentElement).not.toHaveTextContent(/left|still to answer/);
+    // The hint reads as Submit's shortcut, not Skip's.
+    expect(submit.previousElementSibling).toHaveTextContent(/Enter submit$/);
+    single.unmount();
+
+    const two = makePrompt({
+      questions: [
+        makePrompt().questions[0],
+        { questionId: 'when', header: 'When', question: 'When should it ship?', options: [{ label: 'Today' }, { label: 'Monday' }] },
+      ],
+    });
+    questionsWith([two], undefined, { q1: 1 });
+    const several = renderSwitchboard();
+    const lastStep = within(screen.getByTestId('attention-question-card')).getByRole('button', { name: /^Submit/ });
+    expect(lastStep.parentElement).toHaveTextContent('2 still to answer');
+    expect(lastStep.parentElement).not.toHaveTextContent(/\d left/);
+    several.unmount();
+
+    // The phone card says it the same way.
+    questionsWith([two], undefined, { q1: 1 });
+    renderSwitchboard(true);
+    expect(screen.getByTestId('attention-question-card')).toHaveTextContent('2 still to answer');
   });
 
   it('the arrows move a single-select choice without stepping on, and the group is one Tab stop', () => {

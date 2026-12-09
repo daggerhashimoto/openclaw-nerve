@@ -289,7 +289,7 @@ describe('AttentionView', () => {
     expect(headings.map((heading) => heading?.replace(/\d+$/, ''))).toEqual([
       'Needs you',
       'Done today',
-      'Earlier today',
+      'Chats today',
       'Since you looked',
       'Working slots',
     ]);
@@ -1981,10 +1981,10 @@ describe('agent questions and evidence', () => {
     expect(within(slots).getByTestId('slot-agent-group')).toHaveTextContent('Linus');
     expect(within(slots).getByTestId('working-slot')).toHaveTextContent('Draft the release');
     expect(screen.queryByRole('region', { name: 'Working' })).toBeNull();
-    // Earlier today is folded with its count, and opens in place to the other chats with their gist.
-    const earlierToggle = within(screen.getByRole('region', { name: 'Earlier today' })).getByRole('button', { expanded: false });
+    // Chats today is folded with its count, and opens in place to the other chats with their gist.
+    const earlierToggle = within(screen.getByRole('region', { name: 'Chats today' })).getByRole('button', { expanded: false });
     fireEvent.click(earlierToggle);
-    const earlier = screen.getByRole('region', { name: 'Earlier today' });
+    const earlier = screen.getByRole('region', { name: 'Chats today' });
     const earlierRows = within(earlier).getAllByTestId('today-chat').map((row) => row.textContent ?? '');
     expect(earlierRows.some((text) => text.includes('Tuna labelled the gym near the park.'))).toBe(true);
     expect(earlierRows.some((text) => text.includes('fix-retry'))).toBe(false);

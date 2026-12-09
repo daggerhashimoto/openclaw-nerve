@@ -7,6 +7,6 @@
  */
 import type { FakeHermes } from './server.js';
 
-export function register(_fake: FakeHermes): void {
-  // Nothing yet.
+export function register(fake: FakeHermes): void {
+  void fake; // nothing yet
 }

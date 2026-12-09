@@ -125,9 +125,10 @@ export function validateFrames(frames: readonly LoggedFrame[], options: { inboun
       if (!def) continue;
       const fn = validator(def);
       if (frame.event === 'agent') {
-        const payload = frame.payload as Record<string, unknown>;
-        if (!fn(payload)) {
-          const { sessionKey: _sessionKey, agentId: _agentId, ...rest } = payload;
+        if (!fn(frame.payload)) {
+          const rest: Record<string, unknown> = { ...(frame.payload as Record<string, unknown>) };
+          delete rest.sessionKey;
+          delete rest.agentId;
           const ok = fn(rest);
           if (ok) report.agentSessionKeyOnly += 1;
           bump('event:agent (without sessionKey/agentId)', ok, fn.errors, frame);

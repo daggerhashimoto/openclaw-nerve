@@ -347,18 +347,18 @@ describe('the phone board, one scroll', () => {
 });
 
 describe('the desktop board', () => {
-  it('shows Now and Today as one page, and a jump from the palette opens Earlier today', () => {
+  it('shows Now and Today as one page, and a jump from the palette opens Chats today', () => {
     sessionMock.mockReturnValue({ sessions: [FORGE_MAIN], sessionsLoading: false, agentStatus: {}, busyState: {} } as never);
     setSources({ tasks: [task()] });
     renderView();
     // No tabs; Today's Done sits in the rail beside Now's sections.
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
-    const earlier = section('Earlier today');
+    const earlier = section('Chats today');
     expect(within(earlier).queryAllByTestId('today-chat')).toHaveLength(0);
 
     act(() => jumpAttention('today'));
-    expect(within(section('Earlier today')).getAllByTestId('today-chat')).toHaveLength(1);
+    expect(within(section('Chats today')).getAllByTestId('today-chat')).toHaveLength(1);
   });
 
   it('a completed filter holds only while both sides are there to pick from', () => {
@@ -908,6 +908,16 @@ describe('Today: done', () => {
     const detail = within(fold).getByTestId('today-row-detail');
     expect(within(detail).getByTestId('today-cron-output')).toHaveTextContent('Brief sent to Telegram');
     expect(detail).toHaveTextContent('Last run 07:00 · took 4s · next 19:00');
+  });
+
+  it('with only the cron line under Done, the heading has no count and the line starts where the chats\' titles start', async () => {
+    stubFetch({ runs: { c1: [{ ts: at(7), status: 'ok' }] } });
+    renderToday({ crons: [cron({ nextRun: new Date(at(19)).toISOString() })] });
+    const fold = await screen.findByTestId('today-crons-ok');
+    expect(within(section('Done today')).queryByTestId('today-done-count')).toBeNull();
+    // 4px row inset + pane + gap: no time column above it to line up with.
+    const toggle = within(fold).getByRole('button', { name: '1 cron run ok' });
+    expect(toggle.style.paddingLeft).toBe(`${0.25 + 0.667 + 0.625}rem`);
   });
 
   it('prints a shared time once and lines an open row\'s detail up with its title', () => {

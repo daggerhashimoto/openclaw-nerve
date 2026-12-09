@@ -9,7 +9,7 @@ import { EMPTY_QUESTIONS_STATE, type QuestionPrompt } from '@/features/questions
 import type { QuestionsApi } from '@/features/questions/useQuestions';
 import type { Session } from '@/types';
 import { AttentionView } from './AttentionView';
-import { publishBoardFleet, useBoardFleet } from './boardFleet';
+import { resetBoardFleet, useBoardFleet } from './boardFleet';
 import { AWAY_MS } from './sinceLine';
 import type { SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
@@ -123,7 +123,7 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
     vi.setSystemTime(NOW);
     localStorage.clear();
     localStorage.setItem('nerve:attention:introduced', '1');
-    publishBoardFleet(null);
+    resetBoardFleet();
 
     seenSet = new Set<string>();
     markSeenSpy = vi.fn((keys: string[]) => {
@@ -172,7 +172,7 @@ describe('AttentionView count accuracy and Since-line regressions', () => {
 
   afterEach(() => {
     cleanup();
-    publishBoardFleet(null);
+    resetBoardFleet();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });

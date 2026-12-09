@@ -329,28 +329,18 @@ describe('TopBar', () => {
     expect(screen.getByRole('button', { name: /toggle workspace panel/i })).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('shows the spend billed per token for the range the usage panel is on, and says which range', () => {
-    renderTopBar({
+  it('carries no spend figure on the usage button, since an API-price estimate says nothing about plan use', () => {
+    const { unmount } = renderTopBar({
       tokenData: { totalCost: 3.5, subscriptionEstimate: 293.21, range: '7d', entries: [] },
       tokenRange: '7d',
     });
     const usage = screen.getByRole('button', { name: /toggle usage panel/i });
-    expect(usage).toHaveTextContent('$3.50');
-    expect(usage).not.toHaveTextContent('293');
-    expect(usage).toHaveAttribute('title', 'Estimated spend billed per token, last 7 days');
-  });
-
-  it('shows no spend while usage could not be read, instead of $0.00, and keeps the last reading when there is one', () => {
-    const { unmount } = renderTopBar({
-      tokenData: { totalCost: 0, entries: [], error: 'Gateway connection not ready' },
-    });
-    expect(screen.getByRole('button', { name: /toggle usage panel/i })).not.toHaveTextContent('$');
+    expect(usage).not.toHaveTextContent('$');
+    expect(usage).toHaveAttribute('title', 'Usage and plan limits');
     unmount();
 
-    renderTopBar({
-      tokenData: { totalCost: 3.5, entries: [], error: 'Gateway connection not ready', stale: true },
-    });
-    expect(screen.getByRole('button', { name: /toggle usage panel/i })).toHaveTextContent('$3.50');
+    renderTopBar({ tokenData: { totalCost: 3.5, entries: [], error: 'Gateway connection not ready', stale: true } });
+    expect(screen.getByRole('button', { name: /toggle usage panel/i })).not.toHaveTextContent('$');
   });
 
   it("keeps compact launchers and Usage shrink-0 and icon-only below lg so 768px-899px never collides (D-14 / UX-45)", () => {

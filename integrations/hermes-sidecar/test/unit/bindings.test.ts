@@ -86,6 +86,13 @@ describe('recordRunRows', () => {
     expect(state.send('a')).toMatchObject({ userRowId: null, terminalRowId: null });
   });
 
+  it('keeps what a run bound when a later read holds only the next turn', () => {
+    const a = send('a', 'first', { status: 'completed', floorRowId: 9, userRowId: 10, lastRowId: 12, terminalRowId: 12 });
+    send('b', 'second', { status: 'running', floorRowId: 12, createdAt: Date.now() + 1 });
+    expect(recordRunRows(state, a, [row(13, 'user', 'second'), row(14, 'assistant', 'b reply')], { complete: false })).toBeNull();
+    expect(state.send('a')).toMatchObject({ userRowId: 10, lastRowId: 12, terminalRowId: 12 });
+  });
+
   it('falls back to the first new user row when the text does not match (Hermes rewrote it)', () => {
     const record = send('k', 'what was sent', { status: 'completed', floorRowId: 9 });
     // The read reaches back to the floor (row 9), so the first prompt after it is this send's

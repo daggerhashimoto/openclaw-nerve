@@ -30,6 +30,14 @@ describe('SessionKeys', () => {
     expect(keys.plainIdOf('agent:hermes:main')).toBeNull();
   });
 
+  it('never takes `.` or `..` for a plain id, which a URL path would read as a step', () => {
+    expect(keys.plainIdOf('agent:hermes:direct:..')).toBeNull();
+    expect(keys.plainIdOf('agent:hermes:direct:.')).toBeNull();
+    expect(keys.plainIdOf('agent:hermes:direct:project.one')).toBe('project.one');
+    expect(slugOf('..')).toMatch(/^h~[0-9a-f]{24}$/);
+    expect(keys.directKeyFor('.')).toMatch(/^agent:hermes:direct:h~/);
+  });
+
   it('checks a client\'s key before anything uses it', () => {
     expect(keys.check('agent:hermes:main')).toBe('agent:hermes:main');
     for (const bad of ['', 'main', 'agent:hermes:has space', `agent:${'x'.repeat(300)}`, 'agent:hermes:é', 42, null]) {
@@ -98,6 +106,13 @@ describe('transcript rows', () => {
     expect(tool.__openclaw).toMatchObject({ truncated: true, reason: 'display-cap', truncatedField: 'content' });
     const args = mapRow({ id: 11, role: 'assistant', content: '', tool_calls: [{ id: 'c', function: { name: 't', arguments: `{"a":"${long}"}` } }] }, { maxChars: 10 })!;
     expect(args.content[0]).toMatchObject({ type: 'toolCall', arguments: { preview: expect.stringContaining(CUT_MARKER) } });
+  });
+
+  it('never cuts between the halves of a surrogate pair', () => {
+    const entry = mapRow({ id: 1, role: 'assistant', content: 'a😀b', finish_reason: 'stop' }, { maxChars: 2 })!;
+    expect(entry.content[0]).toEqual({ type: 'text', text: `a${CUT_MARKER}` });
+    const whole = mapRow({ id: 2, role: 'assistant', content: 'a😀b', finish_reason: 'stop' }, { maxChars: 3 })!;
+    expect(whole.content[0]).toEqual({ type: 'text', text: `a😀${CUT_MARKER}` });
   });
 
   it('leaves out rows that are not transcript entries', () => {

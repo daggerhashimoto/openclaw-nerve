@@ -15,18 +15,20 @@ export async function ensurePrivateDir(dir: string): Promise<void> {
 export async function writeFileAtomic(file: string, data: string): Promise<void> {
   const dir = path.dirname(file);
   const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-  const handle = await fs.open(tmp, 'wx', 0o600);
+  let renamed = false;
   try {
-    await handle.writeFile(data, 'utf8');
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
+    const handle = await fs.open(tmp, 'wx', 0o600);
+    try {
+      await handle.writeFile(data, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await fs.rename(tmp, file);
-  } catch (err) {
-    await fs.rm(tmp, { force: true });
-    throw err;
+    renamed = true;
+  } finally {
+    // A write, sync, close or rename that failed leaves no temp file behind
+    if (!renamed) await fs.rm(tmp, { force: true }).catch(() => {});
   }
   try {
     const dirHandle = await fs.open(dir, 'r');

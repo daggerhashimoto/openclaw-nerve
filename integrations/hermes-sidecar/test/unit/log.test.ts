@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createLogger, redact } from '../../src/log.js';
-import { redactFrame } from '../../src/protocol/frameLog.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { openFrameLog, redactFrame } from '../../src/protocol/frameLog.js';
+import { makeTempDir, removeDir } from '../helpers/harness.js';
 
 const SECRET = 'the-hermes-key-0123456789';
 
@@ -54,5 +57,29 @@ describe('redactFrame', () => {
       params: { auth: { token: '[redacted]' }, device: { id: 'd', signature: '[redacted]', nonce: 'n' }, client: { id: 'x' } },
     });
     expect(redactFrame({ payload: { inputTokens: 3, text: SECRET } }, [SECRET])).toEqual({ payload: { inputTokens: 3, text: '[redacted]' } });
+  });
+});
+
+describe('openFrameLog', () => {
+  it('counts what the file held before toward its limit', async () => {
+    const dir = await makeTempDir('framelog-limit');
+    try {
+      const file = path.join(dir, 'frames.jsonl');
+      fs.writeFileSync(file, 'x'.repeat(800));
+      const log = openFrameLog(file, [], 1_000);
+      log.write('out', 'c', { type: 'event', event: 'tick', payload: { ts: 1, pad: 'y'.repeat(200) } });
+      await log.close();
+      expect(fs.statSync(file).size).toBeLessThanOrEqual(1_000);
+      expect(fs.readFileSync(file, 'utf8')).not.toContain('"tick"');
+      // However often the sidecar restarts on the same file, it never passes the limit
+      for (let i = 0; i < 5; i++) {
+        const again = openFrameLog(file, [], 1_000);
+        again.write('out', 'c', { type: 'event', event: 'tick', payload: { ts: i } });
+        await again.close();
+        expect(fs.statSync(file).size).toBeLessThanOrEqual(1_000);
+      }
+    } finally {
+      await removeDir(dir);
+    }
   });
 });

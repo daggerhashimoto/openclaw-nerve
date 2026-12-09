@@ -2,7 +2,8 @@
  * An opt-in JSONL log of every frame in and out (HERMES_SIDECAR_FRAME_LOG), for debugging a session
  * against Nerve. Credentials are blanked before a line is written: fields named as credentials
  * (`token`, `password`, device `signature`, ...) and the configured secrets anywhere in a string.
- * The frames still hold conversation text: keep the file private. It stops growing at `maxBytes`.
+ * The frames still hold conversation text: keep the file private. It stops growing at `maxBytes`,
+ * counting what it held before this process opened it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,17 +36,27 @@ export function openFrameLog(file: string, secrets: readonly string[], maxBytes 
   const stream = fs.createWriteStream(file, { flags: 'a', mode: 0o600 });
   stream.on('error', () => { /* a debugging aid must never take the sidecar down */ });
   let written = 0;
-  let full = false;
+  try {
+    written = fs.statSync(file).size;
+  } catch {
+    // A new file
+  }
+  // Frames stop short of the limit by room for the one closing note, so the file never passes it
+  const note = `${JSON.stringify({ t: new Date().toISOString(), note: 'frame log size limit reached; logging stopped' })}\n`;
+  const frameLimit = maxBytes - Buffer.byteLength(note);
+  let full = written >= frameLimit;
   return {
     write(dir, connId, frame) {
       if (full) return;
       const line = `${JSON.stringify({ t: new Date().toISOString(), dir, conn: connId, frame: redactFrame(frame, secrets) })}\n`;
-      written += Buffer.byteLength(line);
-      if (written > maxBytes) {
+      const size = Buffer.byteLength(line);
+      if (written + size > frameLimit) {
         full = true;
-        stream.write(`${JSON.stringify({ t: new Date().toISOString(), note: 'frame log size limit reached; logging stopped' })}\n`);
+        written += Buffer.byteLength(note);
+        stream.write(note);
         return;
       }
+      written += size;
       stream.write(line);
     },
     close() {

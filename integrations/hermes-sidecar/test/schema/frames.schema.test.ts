@@ -14,8 +14,11 @@ let dir = '';
 let h: Harness | null = null;
 
 afterAll(async () => {
-  await h?.close();
-  if (dir) await removeDir(dir);
+  try {
+    await h?.close();
+  } finally {
+    if (dir) await removeDir(dir);
+  }
 });
 
 describe('frames against the published schema', () => {
@@ -53,7 +56,9 @@ describe('frames against the published schema', () => {
     await c.request('chat.history', { sessionKey: 'agent:hermes:direct:seeded', limit: 3, cursor: tail.olderCursor });
     await c.request('chat.message.get', { sessionKey: 'agent:hermes:direct:seeded', messageId: tail.messages[0].__openclaw.id });
     await c.request('chat.message.get', { sessionKey: 'agent:hermes:direct:seeded', messageId: 'h99999' });
-    for (const method of ['cron.list', 'status', 'models.list']) await c.request(method, {}).catch(() => {});
+    for (const method of ['cron.list', 'status', 'models.list']) {
+      await expect(c.request(method, {})).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: `unknown method: ${method}` });
+    }
     await c.request('chat.send', { sessionKey: MAIN, message: 'x', idempotencyKey: 'bad', attachments: [{}] }).catch(() => {});
     await c.waitFor(() => c.events.some((e) => e.event === 'tick'));
     await h.client({ token: 'wrong-token-0123456789' }).catch(() => {});

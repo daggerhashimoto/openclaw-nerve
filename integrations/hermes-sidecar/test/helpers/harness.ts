@@ -70,22 +70,32 @@ export interface HarnessOptions {
 export async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
   const fake = await startFakeHermes();
   fake.store.stepGapMs = 2;
-  options.seed?.(fake);
-  const stateDir = await makeTempDir('state');
+  let stateDir: string | null = null;
   const start = () => startSidecar({
-    config: testConfig(fake, stateDir, options.env),
+    config: testConfig(fake, stateDir!, options.env),
     log: options.log ?? silentLogger,
     timing: { ...FAST_TIMING, ...options.timing },
     ...options.sidecar,
   });
-  let sidecar = await start();
+  let sidecar: RunningSidecar;
+  try {
+    options.seed?.(fake);
+    stateDir = await makeTempDir('state');
+    sidecar = await start();
+  } catch (err) {
+    // No harness to close: release what was made, and report why setup failed
+    await fake.close().catch(() => {});
+    if (stateDir) await removeDir(stateDir).catch(() => {});
+    throw err;
+  }
+  const dir = stateDir;
   const clients: GatewayClient[] = [];
   const harness: Harness = {
     fake,
     get sidecar() {
       return sidecar;
     },
-    stateDir,
+    stateDir: dir,
     clients,
     async client(clientOptions = {}) {
       const client = new GatewayClient(sidecar.url);
@@ -101,9 +111,12 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     },
     async close() {
       for (const client of clients.splice(0)) client.close();
-      await sidecar.close();
-      await fake.close();
-      await removeDir(stateDir);
+      // Every step is tried; the first failure is reported after all of them
+      const results = await Promise.allSettled([sidecar.close()]);
+      results.push(...await Promise.allSettled([fake.close()]));
+      results.push(...await Promise.allSettled([removeDir(dir)]));
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed) throw failed.reason;
     },
   };
   return harness;

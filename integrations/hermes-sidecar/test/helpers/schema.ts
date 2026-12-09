@@ -97,7 +97,8 @@ export function validateFrames(frames: readonly LoggedFrame[], options: { inboun
   };
   const methodOf = new Map<string, string>();
   for (const { dir, conn, frame } of frames) {
-    if (typeof frame.type !== 'string') continue; // a frame that did not parse (logged raw)
+    // An inbound frame that did not parse is logged raw; every outbound frame is validated, type or not
+    if (dir === 'in' && 'unparsed' in frame) continue;
     if (dir === 'in') {
       if (frame.type === 'req' && typeof frame.id === 'string') methodOf.set(`${conn}:${frame.id}`, String(frame.method));
       if (options.inbound === false) continue;
@@ -125,6 +126,12 @@ export function validateFrames(frames: readonly LoggedFrame[], options: { inboun
       if (!def) continue;
       const fn = validator(def);
       if (frame.event === 'agent') {
+        // The exception covers fields Nerve needs: an agent event without a sessionKey is a failure
+        const key = (frame.payload as { sessionKey?: unknown } | null)?.sessionKey;
+        if (typeof key !== 'string' || key.length === 0) {
+          bump('event:agent sessionKey', false, [{ instancePath: '/sessionKey', message: 'must be a non-empty string (Nerve requires it)', params: {} } as ErrorObject], frame);
+          continue;
+        }
         if (!fn(frame.payload)) {
           const rest: Record<string, unknown> = { ...(frame.payload as Record<string, unknown>) };
           delete rest.sessionKey;

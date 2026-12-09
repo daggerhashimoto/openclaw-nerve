@@ -8,6 +8,8 @@ import { createHermesClient, type HermesClient } from '../../src/hermes/client.j
 import { decodeCursor, utf8Bytes, type PageCursor } from '../../src/mapping/paging.js';
 import { noBindings, type TranscriptEntry } from '../../src/mapping/transcript.js';
 import { FAKE_API_KEY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
+import type { SessionsApi } from '../../src/hermes/sessions.js';
+import type { HermesMessagesPage } from '../../src/hermes/types.js';
 
 let fake: FakeHermes;
 let client: HermesClient;
@@ -117,5 +119,38 @@ describe('readHistoryPage', () => {
     const page = await read(null, 200, 1e9, 20);
     const tool = page.entries.find((e) => e.role === 'toolResult' && e.__openclaw.truncated);
     expect(tool).toBeDefined();
+  });
+});
+
+describe('readHistoryPage edge cases', () => {
+  it('finds visible rows behind a long run of rows that are not entries', async () => {
+    const session = fake.store.createSession();
+    fake.store.seedTurn(session.id, 'old question', 'old answer');
+    for (let i = 0; i < 400; i++) fake.store.appendRow(session.id, { role: 'session_meta' });
+    const page = await readHistoryPage(client.sessions, { sessionId: session.id, limit: 5, maxBytes: 1e9, maxChars: 8_000, cursor: null, bindingsFor: () => noBindings });
+    expect(page.entries.map((e) => e.role)).toEqual(['user', 'assistant']);
+  });
+
+  it('starts over with a fresh tail when the session moves to a new id between two fetches of one read', async () => {
+    const row = (id: number, role = 'assistant') => ({ id, role, content: `r${id}`, finish_reason: 'stop' });
+    const pages: HermesMessagesPage[] = [
+      // The first fetch finds only rows that are not entries, so the read fetches again
+      { sessionId: 'A', rows: [{ id: 50, role: 'session_meta' }], hasMore: true, nextCursor: 'cur-A' },
+      // Meanwhile Hermes rotated the conversation: the cursor now answers from the new tip
+      { sessionId: 'B', rows: [row(40)], hasMore: false, nextCursor: null },
+      // The fresh tail
+      { sessionId: 'B', rows: [row(60, 'user'), row(61)], hasMore: false, nextCursor: null },
+    ];
+    const calls: Array<string | null | undefined> = [];
+    const stub = {
+      messages: async (_id: string, options: { limit: number; beforeCursor?: string | null }) => {
+        calls.push(options.beforeCursor);
+        return pages.shift()!;
+      },
+    } as unknown as SessionsApi;
+    const page = await readHistoryPage(stub, { sessionId: 'A', limit: 10, maxBytes: 1e9, maxChars: 8_000, cursor: null, bindingsFor: () => noBindings });
+    expect(page).toMatchObject({ sessionId: 'B', windowReset: true });
+    expect(page.entries.map((e) => e.__openclaw.id)).toEqual(['h60', 'h61']);
+    expect(calls).toEqual([null, 'cur-A', null]);
   });
 });

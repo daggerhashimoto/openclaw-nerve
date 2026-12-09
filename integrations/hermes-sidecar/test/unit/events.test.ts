@@ -85,6 +85,25 @@ describe('RunTranslator', () => {
     expect(t.snapshot()).toMatchObject({ runId: 'k1', text: 'Done', startedAt: 1_000, events: [{ stream: 'tool', data: { phase: 'start', toolCallId: 'c1' } }] });
   });
 
+  it('starts text over after replay.truncated instead of gluing it to text it does not follow', () => {
+    const t = make();
+    t.translate({ event: 'message.delta', delta: 'Hello ' });
+    expect(t.translate({ event: 'replay.truncated', oldest_retained_seq: 9, requested_seq: 3 }).frames).toEqual([]);
+    const out = t.translate({ event: 'message.delta', delta: 'end.' });
+    expect(out.frames[0].payload).toMatchObject({ state: 'delta', deltaText: 'end.', replace: true, message: { content: [{ text: 'end.' }] } });
+    expect(t.text).toBe('end.');
+  });
+
+  it('never numbers a frame at or below a floor it was given', () => {
+    const t = make();
+    t.start();
+    t.advanceSeqTo(40);
+    expect(t.frameSeq).toBe(40);
+    expect(t.translate({ event: 'message.delta', delta: 'x' }).frames[0].payload.seq).toBe(41);
+    t.advanceSeqTo(5);
+    expect(t.frameSeq).toBe(41);
+  });
+
   it('streams interim commentary only when Hermes did not stream it already', () => {
     const t = make();
     expect(t.translate({ event: 'message.interim', text: 'shown', already_streamed: true }).frames).toEqual([]);

@@ -74,11 +74,13 @@ It also sends the events `chat`, `agent`, `sessions.changed`, `tick` and `shutdo
 ### Sessions
 
 - `agent:hermes:main` is the default conversation. The sidecar creates its Hermes session on the first send.
-- Every other Hermes session appears in the list as `agent:hermes:direct:<id>`, including ones created in Hermes' own apps or CLI before the sidecar existed. An id with characters outside `A-Za-z0-9._-` gets a hashed slug (`h~…`) instead. Keys stay stable across calls and restarts. If the state is lost, a plain direct key is found again by asking Hermes for that id.
+- Every other Hermes session appears in the list as `agent:hermes:direct:<id>`, including ones created in Hermes' own apps or CLI before the sidecar existed. An id with characters outside `A-Za-z0-9._-` gets a hashed slug (`h~…`) instead. Keys stay stable across calls and restarts. If the state is lost, a plain direct key is found again by asking Hermes for that id, and a hashed one among the sessions Hermes lists.
+- **One key per Hermes session.** A direct key naming a session that another key already maps (for example `agent:hermes:direct:<the main conversation's session id>`) is refused with `INVALID_REQUEST`, so two run queues never drive one Hermes session.
+- **Only `main` gets a session made for it.** A send to any other key that has no Hermes session is `NOT_FOUND`. A card that creates conversations (HS-01) maps the new key before sending to it.
 - The list shows up to 200 sessions, newest activity first. Hidden, archived and delegate-child sessions are left out. There is no subagent tree in v1, so a `spawnedBy` list is empty.
 - **Compaction.** Hermes v1.0.0 compacts in place by default: the active transcript is rewritten as new rows with new ids under the same session id, and the old rows are archived. `chat.history` reads the active view, which is what the model sees. A cursor whose row was archived gets a fresh tail with `windowReset: true`, and a tail read that shares no id with what Nerve holds makes Nerve replace it. The `include_compacted=true` view would show every turn twice (archived originals and their compacted copies), so it is not used.
 - **Rotation.** With `compression.in_place: false`, compaction gives the session a new id. The sidecar follows the live id Hermes returns, and a cursor from before the rotation gets a fresh tail with `windowReset: true`.
-- **Deleted sessions.** A session deleted in Hermes' own apps or CLI reads as empty. The next send to `agent:hermes:main` starts the conversation over in a new Hermes session. A send to any other deleted conversation fails with `NOT_FOUND`, because Hermes fences deleted ids.
+- **Deleted sessions.** A session deleted in Hermes' own apps or CLI reads as empty, under the session id `hermes-deleted:<old id>`, so a tab still holding its transcript sees another conversation and lets it go. The next send to `agent:hermes:main` starts the conversation over in a new Hermes session. A send to any other deleted conversation fails with `NOT_FOUND`, every time, because Hermes fences deleted ids. A history read that answers after `main` already moved to a new session is read again on the new one.
 
 ### Turns
 
@@ -96,17 +98,19 @@ What each awkward case does:
 
 | Case | Behaviour |
 |---|---|
-| A send while a run is going in the same session | Queued (up to 8 per session) and acknowledged as `started`. It starts when the run before it ends, as an OpenClaw gateway queues a follow-up. A ninth gets `UNAVAILABLE`. |
+| A send while a run is going in the same session | Queued (up to 8 per session), written to disk, and only then acknowledged as `started`. It starts when the run before it ends, as an OpenClaw gateway queues a follow-up. A ninth, or one that cannot be written, gets `UNAVAILABLE` and is not kept. |
 | Several sends at once to an idle session | The first is posted; the rest queue behind it in order. |
-| A duplicate idempotency key | Answers `in_flight` while that run is queued or going, and `ok` once it is over. Nothing new starts. The same key for another session is `INVALID_REQUEST`. |
+| A duplicate idempotency key | The key is reserved before the sidecar waits on anything, so a duplicate answers `in_flight` while that run is queued, being posted or going, and `ok` once it is over. Nothing new starts. The same key for another session is `INVALID_REQUEST`. |
 | `chat.abort` | Stops the run going in the session and drops what is queued. With `runId`, it stops or drops only that run. Each dropped send ends with an `aborted` frame. Answers `{ok, aborted, runIds}`. |
 | A tab that disconnects mid-run and reconnects | The run keeps going: runs belong to the sidecar, not to a connection. The tab's `chat.history` reports `sessionInfo.hasActiveRun` and an `inFlightRun` snapshot (text so far, tool calls), and the tab gets the run's later frames and its end. |
 | Two tabs on one session | Both get every frame of the run, each with its own gap-free frame `seq`. Either can stop it. |
 | The Hermes event stream drops | Reopened from the last event seq (`Last-Event-ID`); no event is repeated or lost. If Hermes no longer has the stream (it sweeps one after 5 minutes without a reader), the run's status is polled until it ends. |
 | Hermes unreachable mid-run | Retried. After 2 minutes without an answer the run ends with an error: "Lost contact with Hermes; the run may still be going." |
+| A send that fails before its POST (Hermes unreachable, the state cannot be written) | It fails, and nothing is kept, so a resend under the same key posts it. A queued send that fails this way ends with an `error` frame. |
 | Hermes refuses a send (4xx/5xx) | The send fails with the reason, and nothing is kept, so a resend posts again. |
 | A send whose POST got no answer (network, timeout) | It fails as `UNAVAILABLE`, but the prompt is kept. A resend with the same key posts again, and Hermes replays the run if it had taken it. |
-| A sidecar restart mid-run | Unsettled runs resume their streams from the last event seq, queued sends start, and a send whose POST was in flight is posted again under the same key. |
+| A sidecar restart mid-run | Each unsettled run replays its stream from Hermes' backlog: events streamed before the restart rebuild the text, tool calls and frame numbering without being sent again, so `chat.history` reports the run as it was and the next frame continues it. Queued sends start, and a send whose POST was in flight is posted again under the same key. |
+| Hermes no longer holds every event since the stream's cursor (`replay.truncated`) | The next text starts a new baseline (`replace`) rather than being glued to text it does not follow. The final frame carries the reply Hermes stored. |
 | Attachments on `chat.send` | Refused with `INVALID_REQUEST`. The sidecar advertises no attachment policy, so Nerve treats it as an older gateway. |
 
 ### History
@@ -124,7 +128,9 @@ What each awkward case does:
 - the send map: idempotency key → session, Hermes run id, a digest of the prompt, status, and the row ids the run wrote. The prompt itself is kept only until Hermes has taken it;
 - the run registry: unsettled runs with their last event seq.
 
-Writes are atomic (temp file, fsync, rename) and debounced. A corrupt file is moved aside, not overwritten. Every table is bounded, and settled sends and idle mappings are pruned first. The file never holds the Hermes key or the sidecar token.
+Each send also records its floor, the newest Hermes row id in its session just before it was posted. Its own rows are newer than its floor and no newer than the next send's floor, so an older turn with the same words (in a conversation imported from Hermes) is never taken for its prompt.
+
+Writes are atomic (temp file, fsync, rename) and debounced; a failed write leaves no temp file. A send is written before it is acknowledged or posted. A corrupt file is moved aside, not overwritten. Every table is bounded. Settled sends are pruned oldest first. Session mappings are evicted only when Hermes can give them back (`direct:` keys); the `main` mapping is always kept, and when the map is full of mappings that cannot be rebuilt, a new one of that kind is refused with `UNAVAILABLE` rather than evicting a conversation. The file never holds the Hermes key or the sidecar token.
 
 ## Layout, and where later cards go
 
@@ -152,7 +158,7 @@ A method group is advertised only when its module exports handlers. Each wave 1 
 | HS-01 sessions lifecycle | `methods/sessions.ts` (`sessions.create/delete/reset/patch/get/send`), the per-session model through `ctx.runs.setRunOptions` from its `attach`, calls in `hermes/sessions.ts`, routes in `test/fake-hermes/sessions.ts` |
 | HS-02 roster, models, status | `methods/models.ts` (`models.list`), `methods/status.ts` (`status`, `agent`), `methods/agents.ts` (profile identity), `hermes/models.ts`, `test/fake-hermes/models.ts` |
 | HS-03 crons | `methods/cron.ts` (`cron.*`), `hermes/jobs.ts`, `test/fake-hermes/jobs.ts` |
-| HS-04 approvals | `methods/approvals.ts` (`exec.approval.*` and events, via `attach` + `ctx.runs.onEvent`), approval call in `hermes/runs.ts` |
+| HS-04 approvals | `methods/approvals.ts` (`exec.approval.*` and events, via `attach` + `ctx.runs.onEvent`; after a restart a resumed run's earlier events come again with `{ replayed: true }`, so pending approvals can be rebuilt), approval call in `hermes/runs.ts` |
 | HS-05 questions | `methods/questions.ts` (`question.*` and events, via `ctx.runs.onEvent`), clarify call in `hermes/runs.ts` |
 | HS-06 usage | `methods/usage.ts` (`sessions.usage`, `sessions.usage.logs`, `usage.status`) |
 | HS-07 session events | `methods/events.ts` (`sessions.messages.subscribe/unsubscribe`, `session.message`, `sessions.changed` for turns started outside the sidecar) |

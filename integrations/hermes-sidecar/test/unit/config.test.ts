@@ -81,12 +81,23 @@ describe('parseConfig', () => {
 
   it('never echoes a secret in its errors', () => {
     const secretKey = 'super-secret-key-value-xyz';
+    let thrown: unknown = null;
     try {
       parseConfig({ HERMES_API_KEY: secretKey, HERMES_SIDECAR_TOKEN: secretKey, HERMES_URL: `http://${secretKey}.example:1` });
-      expect.unreachable();
     } catch (err) {
-      expect((err as Error).message).not.toContain(secretKey);
+      thrown = err;
     }
+    expect(thrown).toBeInstanceOf(ConfigError);
+    expect((thrown as Error).message).not.toContain(secretKey);
+  });
+
+  it('refuses a token longer than a client may send it, so startup cannot succeed with one no connect matches', () => {
+    expect(problems({ HERMES_API_KEY: KEY, HERMES_SIDECAR_TOKEN: 't'.repeat(4097) })).toEqual([expect.stringMatching(/at most 4096/)]);
+    expect(problems({ HERMES_API_KEY: KEY, HERMES_SIDECAR_TOKEN: 't'.repeat(4096) })).toEqual([]);
+  });
+
+  it('takes a bracketed IPv6 bind address and stores it bare', () => {
+    expect(parseConfig({ ...base, HERMES_SIDECAR_HOST: '[::1]' }).host).toBe('::1');
   });
 });
 

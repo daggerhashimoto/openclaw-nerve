@@ -222,3 +222,69 @@ describe('a history read that answers after main moved to a new session', () => 
   });
 });
 
+
+describe('the run state chat.history reports', () => {
+  it('is the state when the answer is built, not when the read began', async () => {
+    const c = await setup();
+    h.fake.store.scripts.push([{ gate: 'ends-during-read' }, { complete: 'done' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'go', idempotencyKey: 'sampled' });
+    await c.waitFor(() => c.streamKinds('sampled').includes('chat:status'));
+    // The read's tail fetch answers late; the run ends while it is out
+    h.fake.delayNext('GET', '/api/sessions/:id/messages', 300, { mode: 'before' });
+    const read = c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as Promise<History & { sessionInfo: { hasActiveRun: boolean } }>;
+    await sleep(30);
+    h.fake.store.openGate('ends-during-read');
+    await c.waitForRunEnd('sampled');
+    const answer = await read;
+    expect(answer.sessionInfo.hasActiveRun).toBe(false);
+    expect(answer.inFlightRun).toBeUndefined();
+  });
+});
+
+describe('a Hermes stream that lost events while the sidecar was away', () => {
+  it('starts the text over after the gap rather than gluing it on', async () => {
+    const c = await setup();
+    h.fake.store.backlogLimit = 2;
+    h.fake.store.scripts.push([
+      { delta: 'one ' }, { delta: 'two ' }, { dropStream: true }, { delta: 'lost ' }, { delta: 'three ' }, { delta: 'four' },
+      { gate: 'after-gap' }, { complete: 'one two lost three four' },
+    ]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'count', idempotencyKey: 'gap' });
+    await c.waitFor(() => c.streamEvents('gap').filter((e) => (e.payload as { state?: string }).state === 'delta').length >= 4);
+    h.fake.store.openGate('after-gap');
+    await c.waitForRunEnd('gap');
+    const deltas = c.streamEvents('gap').filter((e) => (e.payload as { state?: string }).state === 'delta').map((e) => e.payload as { deltaText: string; replace?: boolean });
+    expect(deltas.map((d) => d.deltaText)).toEqual(['one ', 'two ', 'three ', 'four']);
+    expect(deltas[2].replace).toBe(true);
+    expect(deltas[3].replace).toBeUndefined();
+    expect(textOf(c.streamEvents('gap').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('one two lost three four');
+  });
+});
+
+describe('shutting down while a run\'s stream is still opening', () => {
+  it('closes that stream instead of reading it', async () => {
+    const c = await setup();
+    h.fake.store.scripts.push([{ hang: true }]);
+    h.fake.delayNext('GET', '/v1/runs/:runId/events', 300, { mode: 'before' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'slow stream', idempotencyKey: 'closing' });
+    await sleep(50);
+    const t0 = Date.now();
+    await h.sidecar.close();
+    expect(Date.now() - t0).toBeLessThan(1_500);
+  });
+});
+
+describe('the cached session list', () => {
+  it('is not refilled by a list read that began before a change', async () => {
+    const c = await setup();
+    const dir = h.sidecar.ctx.directory;
+    h.fake.delayNext('GET', '/api/sessions', 200, { mode: 'after' });
+    const stale = dir.listHermes();
+    await sleep(50);
+    h.fake.store.createSession({ id: 'made_meanwhile' });
+    dir.invalidate();
+    expect((await stale).map((s) => s.id)).not.toContain('made_meanwhile');
+    expect((await dir.listHermes()).map((s) => s.id)).toContain('made_meanwhile');
+    void c;
+  });
+});

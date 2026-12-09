@@ -7,6 +7,7 @@
  * sidecar implements, so Nerve's method-gated features (Better) stay off by themselves.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { MAX_TOKEN_LENGTH } from '../config.js';
 import { invalidRequest, MethodError, ErrorCodes } from './frames.js';
 import { parseDeviceBlock, type DeviceVerdict } from './device.js';
 import { grantedScopes } from './scopes.js';
@@ -47,7 +48,7 @@ export function parseConnectParams(params: Readonly<Record<string, unknown>>): C
   const auth = params.auth && typeof params.auth === 'object' && !Array.isArray(params.auth)
     ? params.auth as Record<string, unknown>
     : {};
-  const token = typeof auth.token === 'string' && auth.token.length <= 4096 ? auth.token : null;
+  const token = typeof auth.token === 'string' && auth.token.length <= MAX_TOKEN_LENGTH ? auth.token : null;
   const caps = Array.isArray(params.caps)
     ? params.caps.filter((cap): cap is string => typeof cap === 'string' && cap.length <= 64).slice(0, 32)
     : [];

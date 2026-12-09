@@ -103,7 +103,11 @@ export function textOf(content: unknown): string {
 
 function cut(text: string, maxChars: number): { text: string; cut: boolean } {
   if (text.length <= maxChars) return { text, cut: false };
-  return { text: `${text.slice(0, maxChars)}${CUT_MARKER}`, cut: true };
+  // Never between the two halves of a surrogate pair (an emoji, say)
+  let end = maxChars;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return { text: `${text.slice(0, end)}${CUT_MARKER}`, cut: true };
 }
 
 const STOP_REASONS: Record<string, string> = { tool_calls: 'toolUse', stop: 'stop', length: 'length' };

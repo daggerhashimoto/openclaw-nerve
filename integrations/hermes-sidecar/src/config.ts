@@ -45,6 +45,8 @@ export const DEFAULTS = {
 
 /** The shortest sidecar token accepted: it guards a key that can run shell commands. */
 export const MIN_TOKEN_LENGTH = 16;
+/** The longest token a client may send on connect (protocol/handshake.ts): the configured one must fit. */
+export const MAX_TOKEN_LENGTH = 4096;
 
 const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const LOG_LEVELS = new Set<LogLevel>(['debug', 'info', 'warn', 'error']);
@@ -107,9 +109,11 @@ export function parseConfig(
   const token = env.HERMES_SIDECAR_TOKEN ?? '';
   if (!token) problems.push('HERMES_SIDECAR_TOKEN is required (Nerve sends it as GATEWAY_TOKEN)');
   else if (token.length < MIN_TOKEN_LENGTH) problems.push(`HERMES_SIDECAR_TOKEN must be at least ${MIN_TOKEN_LENGTH} characters (try: openssl rand -hex 32)`);
+  else if (token.length > MAX_TOKEN_LENGTH) problems.push(`HERMES_SIDECAR_TOKEN must be at most ${MAX_TOKEN_LENGTH} characters`);
   else if (token === hermesApiKey) problems.push('HERMES_SIDECAR_TOKEN must differ from HERMES_API_KEY: Nerve must never hold the Hermes key');
 
-  const host = text('HERMES_SIDECAR_HOST') || DEFAULTS.host;
+  // An IPv6 address may come in brackets ([::1]); listen() takes it bare, the URL adds them back
+  const host = (text('HERMES_SIDECAR_HOST') || DEFAULTS.host).replace(/^\[(.*)\]$/, '$1');
   if (!isLoopbackHost(host) && !flag(env.HERMES_SIDECAR_ALLOW_NON_LOOPBACK)) {
     problems.push('HERMES_SIDECAR_HOST is not a loopback address; the sidecar fronts a key that can run shell commands, so set HERMES_SIDECAR_ALLOW_NON_LOOPBACK=1 to bind it anyway');
   }

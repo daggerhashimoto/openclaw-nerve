@@ -114,6 +114,37 @@ describe('SidecarState', () => {
     await state.close();
   });
 
+  it('writes one snapshot for a burst of flushes, and a write after a write in progress waits for it', async () => {
+    const writes: Array<{ sends: number; release: () => void; done: Promise<void> }> = [];
+    let holdNext = true;
+    const writer = async (_file: string, data: string) => {
+      const sends = Object.keys((JSON.parse(data) as { sends: object }).sends).length;
+      let release = () => {};
+      const done = new Promise<void>((resolve) => { release = resolve; });
+      writes.push({ sends, release, done });
+      if (holdNext) {
+        holdNext = false;
+        await done;
+      }
+    };
+    const state = await SidecarState.open(dir, { log: silentLogger, debounceMs: 1_000, writer });
+    for (let i = 0; i < 5; i++) state.putSend(send(`x${i}`));
+    const first = Promise.all([state.flush(), state.flush(), state.flush()]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes.map((w) => w.sends)).toEqual([5]);
+    // A change while that write is out is written after it, never alongside it
+    state.putSend(send('x5'));
+    const second = state.flush();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes).toHaveLength(1);
+    writes[0].release();
+    await first;
+    await second;
+    expect(writes.map((w) => w.sends)).toEqual([5, 6]);
+    await state.close();
+    expect(writes).toHaveLength(2);
+  });
+
   it('writes once for a burst of changes, and serializes writes', async () => {
     const state = await SidecarState.open(dir, { log: silentLogger, debounceMs: 20 });
     for (let i = 0; i < 50; i++) state.putSend(send(`b${i}`));

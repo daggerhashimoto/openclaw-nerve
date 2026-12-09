@@ -330,13 +330,15 @@ describe('when Hermes refuses or cannot be reached at send time', () => {
 describe('a sidecar restart', () => {
   it('resumes a run it was streaming, and starts the send that was queued', async () => {
     const c = await setup();
-    script({ delta: 'before ' }, { delay: 300 }, { delta: 'after' }, { complete: 'before after' });
+    // The run waits at a gate until the new client is connected: however long the restart takes
+    script({ delta: 'before ' }, { gate: 'restarted' }, { delta: 'after' }, { complete: 'before after' });
     script({ complete: 'queued one done' });
     await c.request('chat.send', { sessionKey: MAIN, message: 'survive', idempotencyKey: 'r1' });
     await c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'r2' });
     await c.waitFor(() => c.runKinds('r1').includes('chat:delta'));
     await h.restart();
     const next = await h.client();
+    h.fake.store.openGate('restarted');
     await next.waitForRunEnd('r1');
     await next.waitForRunEnd('r2');
     expect(next.runKinds('r1')).toContain('chat:final');
@@ -356,8 +358,10 @@ describe('a session deleted in Hermes', () => {
     await c.waitForRunEnd('life-1');
     const old = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
     h.fake.store.deleteSession(old);
-    // History reads as empty, as a reset conversation does
-    expect(await history(c)).toMatchObject({ messages: [], hasMore: false });
+    // History reads as empty, as a reset conversation does, under a session id of its own, so a
+    // tab still holding the deleted transcript lets it go
+    expect(await history(c)).toMatchObject({ sessionId: `hermes-deleted:${old}`, messages: [], hasMore: false });
+    expect(await history(c)).toMatchObject({ sessionId: `hermes-deleted:${old}`, messages: [] });
     expect(await c.request('chat.send', { sessionKey: MAIN, message: 'second life', idempotencyKey: 'life-2' })).toEqual({ runId: 'life-2', status: 'started' });
     await c.waitForRunEnd('life-2');
     const now = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
@@ -376,7 +380,7 @@ describe('a session deleted in Hermes', () => {
     await expect(c.request('chat.send', { sessionKey: key, message: 'hello?', idempotencyKey: 'gone-1' }))
       .rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this Hermes session was deleted' });
     expect(h.sidecar.ctx.state.send('gone-1')).toBeNull();
-    expect(await history(c, { sessionKey: key })).toMatchObject({ messages: [], hasMore: false });
+    expect(await history(c, { sessionKey: key })).toMatchObject({ sessionId: 'hermes-deleted:doomed', messages: [], hasMore: false });
   });
 });
 

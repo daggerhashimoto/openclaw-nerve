@@ -18,22 +18,37 @@ import { schema } from './helpers/schema.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
-/** Gateway methods named as the first argument of an RPC call in Nerve's browser and server code. */
+/**
+ * Gateway methods named as the first argument of an RPC call in Nerve's browser and server code:
+ * a string literal, or a constant set to one (`rpc(BETTER_METHOD, …)`).
+ */
 function methodsNerveCalls(): Set<string> {
-  const found = new Set<string>();
-  const call = /\b(?:rpc|gatewayRpcCall|currentRpc|call|rpcRef\.current)\(\s*['"`]([a-z][\w.-]*)['"`]/g;
+  const files: string[] = [];
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         if (entry.name !== 'node_modules' && entry.name !== 'test') walk(full);
       } else if (/\.(ts|tsx)$/.test(entry.name) && !/\.(test|spec)\./.test(entry.name)) {
-        for (const match of fs.readFileSync(full, 'utf8').matchAll(call)) found.add(match[1]);
+        files.push(full);
       }
     }
   };
   walk(path.join(repo, 'src'));
   walk(path.join(repo, 'server'));
+  const sources = files.map((file) => fs.readFileSync(file, 'utf8'));
+  const constants = new Map<string, string>();
+  for (const source of sources) {
+    for (const match of source.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*['"`]([a-z][\w.-]*)['"`]/g)) constants.set(match[1], match[2]);
+  }
+  const found = new Set<string>();
+  const call = /\b(?:rpc|gatewayRpcCall|currentRpc|call|rpcRef\.current)\(\s*(?:['"`]([a-z][\w.-]*)['"`]|([A-Z][A-Z0-9_]*)\b)/g;
+  for (const source of sources) {
+    for (const match of source.matchAll(call)) {
+      const method = match[1] ?? constants.get(match[2]);
+      if (method) found.add(method);
+    }
+  }
   return found;
 }
 
@@ -73,8 +88,11 @@ describe('manifest', () => {
   });
 
   it('covers every gateway method Nerve\'s code calls', () => {
+    const called = methodsNerveCalls();
+    // Better calls its method through a constant (src/features/chat/better/contract.ts BETTER_METHOD)
+    expect(called.has('better-prompt.session.v1')).toBe(true);
     const listed = new Set(METHODS.map((m) => m.name));
-    const missing = [...methodsNerveCalls()].filter((name) => !listed.has(name)).sort();
+    const missing = [...called].filter((name) => !listed.has(name)).sort();
     expect(missing).toEqual([]);
   });
 });

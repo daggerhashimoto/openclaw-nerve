@@ -175,7 +175,9 @@ export class GatewayEndpoint<Ctx> {
       uptimeMs: Date.now() - startedAt,
       policy,
     })));
-    if (sent) conn.phase = 'ready';
+    // A hello-ok the outbound budget refused closed the socket: no connection to report
+    if (!sent) return;
+    conn.phase = 'ready';
     this.options.log.info('client connected', {
       conn: conn.id,
       client: request.clientId,

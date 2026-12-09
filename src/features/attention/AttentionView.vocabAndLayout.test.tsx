@@ -318,9 +318,10 @@ describe('D-34 (UX-08): unified Desk vocabulary across desktop, TopBar, and phon
     const phoneLine = designMd.split('\n').find((line) => line.startsWith('- **On phones')) ?? '';
     expect(phoneLine).not.toBe('');
     expect(phoneLine).toContain('waiting on you');
-    expect(phoneLine).toContain('Working slots');
+    expect(phoneLine).toContain('`Working` with its count');
+    expect(phoneLine).toContain('Also needs you');
     expect(phoneLine).toContain('Done today');
-    expect(phoneLine).not.toMatch(/in motion|Free now|Landed today|need you/i);
+    expect(phoneLine).not.toMatch(/in motion|Free now|Landed today|need you|working slot|Also waiting/i);
   });
 });
 

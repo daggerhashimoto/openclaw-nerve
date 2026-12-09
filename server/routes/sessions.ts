@@ -20,6 +20,7 @@ import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { spawnSubagent } from '../lib/subagent-spawn.js';
 import { InvalidAgentIdError, normalizeAgentId } from '../lib/agent-workspace.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { gatewayUnsupported, unsupportedRequirement } from '../lib/gateway-support.js';
 import { ALLOWED_IMAGE_TYPES, gatewayOrigin } from './chat-media.js';
 
 const app = new Hono();
@@ -324,6 +325,9 @@ app.get('/api/sessions/media', rateLimitGeneral, async (c) => {
     } catch (err) {
       const message = (err as Error).message;
       if (ARTIFACT_MISSING_ERRORS.has(message)) return c.json({ ok: false, error: 'Image not found' }, 404);
+      // A gateway without artifacts.download cannot hand out the image.
+      const missing = unsupportedRequirement(err);
+      if (missing) return gatewayUnsupported(c, missing);
       console.warn('[sessions] gateway media lookup failed:', message);
       return c.json({ ok: false, error: 'Gateway unavailable' }, 502);
     }

@@ -6,6 +6,7 @@ import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Pane } from '@/components/ui/Pane';
 import { formatClock, runStateLabel } from '../utils';
 import { useModelEffort } from './useModelEffort';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 
 interface ChatHeaderProps {
   onReset?: () => void;
@@ -68,6 +69,10 @@ export function ChatHeader({
   isMobileTopBarHidden = false,
   onCall,
 }: ChatHeaderProps) {
+  // Optional buttons whose gateway method is known to be absent are not offered at all.
+  const resetAbsent = useGatewayLacks('sessions.reset');
+  const callAbsent = useGatewayLacks('talk.catalog', 'talk.client.create');
+  const pickAbsent = useGatewayLacks('sessions.patch');
   const {
     modelOptions,
     effortOptions,
@@ -178,7 +183,7 @@ export function ChatHeader({
               onChange={handleModelChange}
               ariaLabel="Model"
               disabled={modelSelectorDisabled}
-              title={controlsDisabled ? 'Connect to gateway to change model' : uiError || selectedModelTitle || undefined}
+              title={controlsDisabled ? (pickAbsent ? 'Not available on this gateway' : 'Connect to gateway to change model') : uiError || selectedModelTitle || undefined}
               triggerClassName={`max-w-full sm:max-w-[15rem] ${selectTriggerClass}`}
               menuClassName="min-w-[180px] sm:min-w-[220px]"
               displayLabel={modelButtonLabel}
@@ -191,7 +196,7 @@ export function ChatHeader({
               onChange={handleEffortChange}
               ariaLabel="Effort"
               disabled={controlsDisabled || Boolean(effortUnavailableReason)}
-              title={controlsDisabled ? 'Connect to gateway to change effort' : effortUnavailableReason ?? undefined}
+              title={controlsDisabled ? (pickAbsent ? 'Not available on this gateway' : 'Connect to gateway to change effort') : effortUnavailableReason ?? undefined}
               triggerClassName={`max-w-full sm:max-w-none ${selectTriggerClass}`}
               displayLabel={selectedEffortLabel}
               options={effortOptions}
@@ -262,7 +267,7 @@ export function ChatHeader({
           )}
         </div>
 
-        {onCall && (
+        {onCall && !callAbsent && (
           <button
             type="button"
             onClick={onCall}
@@ -276,7 +281,7 @@ export function ChatHeader({
           </button>
         )}
 
-        {onReset && (
+        {onReset && !resetAbsent && (
           <button
             type="button"
             onClick={() => onReset()}

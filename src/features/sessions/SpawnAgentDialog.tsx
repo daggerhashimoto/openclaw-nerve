@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Bot, GitBranch } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { Pane } from '@/components/ui/Pane';
 import {
   Dialog,
@@ -88,6 +89,8 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     [sessions],
   );
   const hasRootAgents = rootSessions.length > 0;
+  // A new top-level agent needs agents.create; a gateway that lists its methods without it offers none.
+  const createAgentAbsent = useGatewayLacks('agents.create');
   const currentRootKey = getRootAgentSessionKey(currentSession)
     || (rootSessions[0] ? getSessionKey(rootSessions[0]) : '');
 
@@ -334,7 +337,9 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
               <button
                 type="button"
                 onClick={() => setMode('root')}
-                className={CHOICE_CARD}
+                disabled={createAgentAbsent}
+                title={createAgentAbsent ? 'Not available on this gateway' : undefined}
+                className={cn(CHOICE_CARD, 'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-card')}
               >
                 <div className="flex items-center gap-3">
                   <span className={CHOICE_ICON}>

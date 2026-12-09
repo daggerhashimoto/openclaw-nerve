@@ -20,6 +20,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { AlertTriangle, EyeOff, Plus, RefreshCw } from 'lucide-react';
 import { SpawnAgentDialog } from './SpawnAgentDialog';
 import { isUndeletableSessionKey } from './sessionDeletion';
@@ -132,7 +133,19 @@ function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
 }
 
 /** Sidebar list of agent sessions with tree structure and context menus. */
-export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete, onRemoveAgent, getAgentRemovalInfo, onSpawn, onRename, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
+export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
+  // An action whose gateway method is known to be absent is not offered: the row loses that control.
+  // New sessions need agents.create (a top-level agent) or sessions.create (a subagent).
+  const deleteAbsent = useGatewayLacks('sessions.delete');
+  const removeAbsent = useGatewayLacks('agents.delete');
+  const renameAbsent = useGatewayLacks('sessions.patch');
+  const createAgentAbsent = useGatewayLacks('agents.create');
+  const createSessionAbsent = useGatewayLacks('sessions.create');
+  const spawnAbsent = createAgentAbsent && createSessionAbsent;
+  const onDelete = deleteAbsent ? undefined : onDeleteProp;
+  const onRemoveAgent = removeAbsent ? undefined : onRemoveAgentProp;
+  const onRename = renameAbsent ? undefined : onRenameProp;
+  const onSpawn = spawnAbsent ? undefined : onSpawnProp;
   const [deleteTarget, setDeleteTarget] = useState<{ key: string; label: string; descendantCount: number; isRootAgent: boolean; error?: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<{ agentId: string; label: string; info?: AgentRemovalInfo; error?: string } | null>(null);

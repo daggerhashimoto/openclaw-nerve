@@ -18,6 +18,8 @@ import { getSessionKey } from '@/types';
 import { getSessionType } from '@/features/sessions/sessionTree';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { isGatewayRefusal } from '@/lib/gatewayRequestError';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
 import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
 import {
@@ -204,6 +206,12 @@ function newChildSessionId(): string {
 async function fetchGatewayModels(agentId?: string | null): Promise<GatewayModelsResponse | null> {
   try {
     const res = await fetch(gatewayModelsUrl(agentId));
+    if (res.status === 501) {
+      // No catalog on this gateway, and no OpenClaw config to read one from: the picker shows the
+      // session's model alone, with no error under it.
+      const body = await res.json().catch(() => null);
+      return isGatewayUnsupportedResponse(res.status, body) ? { models: [], error: null } : null;
+    }
     if (!res.ok) return null;
     const data = (await res.json()) as { models?: GatewayModelInfo[]; error?: string | null };
     return {
@@ -648,7 +656,11 @@ export function useModelEffort(): UseModelEffortReturn {
     return () => { signal.cancelled = true; };
   }, [currentSession, modelOptionsList]);
 
-  const controlsDisabled = connectionState !== 'connected' || !currentSession;
+  // A gateway that listed its methods without sessions.patch cannot take a model or effort change.
+  const patchAbsent = useGatewayLacks('sessions.patch');
+  // A chat that starts on another model needs sessions.create; without it no such chat is offered.
+  const createAbsent = useGatewayLacks('sessions.create');
+  const controlsDisabled = connectionState !== 'connected' || !currentSession || patchAbsent;
 
   // Model change strategy:
   // 1. Try WS RPC sessions.patch (fast, direct)
@@ -692,7 +704,7 @@ export function useModelEffort(): UseModelEffortReturn {
     const pickedRow = sessions.find((s) => getSessionKey(s) === pickedInRoom);
     if (pickedRow?.modelSelectionLocked === true) {
       setUiError(`This chat's model is fixed by its harness, so it can't switch to ${pickedName}.`);
-      if (!selectingInheritedPrimary) setNewChatOffer({ model: next, name: pickedName });
+      if (!selectingInheritedPrimary && !createAbsent) setNewChatOffer({ model: next, name: pickedName });
       return;
     }
 
@@ -856,9 +868,9 @@ export function useModelEffort(): UseModelEffortReturn {
       }
       setUiError(`Model: ${errMsg}`);
       // The gateway refused to move this chat to a native agent: a chat that starts on it can work.
-      if (refusal && nativePick) setNewChatOffer({ model: next, name: pickedName });
+      if (refusal && nativePick && !createAbsent) setNewChatOffer({ model: next, name: pickedName });
     }
-  }, [controlsDisabled, selectedModel, rpc, currentSession, sessions, recordPickedModel, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
+  }, [controlsDisabled, createAbsent, selectedModel, rpc, currentSession, sessions, recordPickedModel, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
 
   const confirmNativePermissions = useCallback(async () => {
     const pending = pendingNativePermissions;

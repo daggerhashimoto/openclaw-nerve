@@ -27,6 +27,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
+import { gatewayKnownToLack, gatewayLacks, gatewayUnsupported, unsupportedRequirement } from '../lib/gateway-support.js';
 import { rateLimitGeneral, rateLimitRestart } from '../middleware/rate-limit.js';
 import { resolveOpenclawBin } from '../lib/openclaw-bin.js';
 import { config } from '../lib/config.js';
@@ -507,7 +508,9 @@ async function getGatewayModelCatalog(agentId?: string): Promise<GatewayModelInf
       MODEL_LIST_TIMEOUT_MS,
     );
   } catch (err) {
-    console.warn('[gateway/models] models.list unavailable, falling back to config:', (err as Error).message);
+    if (!unsupportedRequirement(err)) {
+      console.warn('[gateway/models] models.list unavailable, falling back to config:', (err as Error).message);
+    }
     return null;
   }
 
@@ -518,7 +521,7 @@ async function getGatewayModelCatalog(agentId?: string): Promise<GatewayModelInf
   return models.length > 0 ? models : null;
 }
 
-async function getModelCatalog(): Promise<{ models: GatewayModelInfo[]; error: string | null }> {
+async function getModelCatalog(): Promise<{ models: GatewayModelInfo[]; error: string | null; configMissing?: boolean }> {
   const configPath = resolveOpenClawConfigPath();
 
   try {
@@ -532,8 +535,11 @@ async function getModelCatalog(): Promise<{ models: GatewayModelInfo[]; error: s
 
     return { models, error: null };
   } catch (err) {
-    console.warn('[gateway/models] failed to read configured models from config:', configPath, (err as Error).message);
-    return { models: [], error: CONFIG_READ_ERROR };
+    const configMissing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+    if (!configMissing || !(await gatewayLacks('models.list'))) {
+      console.warn('[gateway/models] failed to read configured models from config:', configPath, (err as Error).message);
+    }
+    return { models: [], error: CONFIG_READ_ERROR, configMissing };
   }
 }
 
@@ -550,7 +556,12 @@ app.get('/api/gateway/models', rateLimitGeneral, async (c) => {
     return c.json({ models: catalog, error: null, source: 'gateway' });
   }
 
-  const { models, error } = await getModelCatalog();
+  const { models, error, configMissing } = await getModelCatalog();
+  // No models.list on this gateway and no OpenClaw config on this host: there is no catalog to
+  // offer, which is not a failure to read one.
+  if (configMissing && await gatewayLacks('models.list')) {
+    return gatewayUnsupported(c, 'models.list', { models: [], source: 'config' });
+  }
   return c.json({ models, error, source: 'config' });
 });
 
@@ -662,7 +673,7 @@ app.get('/api/gateway/session-info', rateLimitGeneral, async (c) => {
     }
     if (info.model || info.thinking) return c.json(info);
   } catch (err) {
-    console.warn(`[gateway/session-info] sessions_list failed:`, (err as Error).message);
+    if (!unsupportedRequirement(err)) console.warn(`[gateway/session-info] sessions_list failed:`, (err as Error).message);
   }
 
   // Fallback: try global status tools (less accurate — returns global defaults, not per-session)
@@ -676,7 +687,7 @@ app.get('/api/gateway/session-info', rateLimitGeneral, async (c) => {
       if (model && !info.model) info.model = model;
       if (info.thinking && info.model) return c.json(info);
     } catch (err) {
-      console.warn(`[gateway/session-info] ${tool} failed:`, (err as Error).message);
+      if (!unsupportedRequirement(err)) console.warn(`[gateway/session-info] ${tool} failed:`, (err as Error).message);
     }
   }
 
@@ -791,6 +802,9 @@ app.post('/api/gateway/session-patch', rateLimitGeneral, async (c) => {
 const GATEWAY_RESTART_TIMEOUT_MS = 15_000;
 
 app.post('/api/gateway/restart', rateLimitRestart, async (c) => {
+  // `openclaw gateway restart` restarts this host's OpenClaw gateway. When Nerve is connected to a
+  // gateway that lists its methods without gateway.restart.request, that is not the one to restart.
+  if (gatewayKnownToLack('gateway.restart.request')) return gatewayUnsupported(c, 'gateway.restart.request');
   // DBus session vars are required for `systemctl --user` commands.
   // When Nerve runs as a system service these may be absent; provide fallbacks.
   const uid = process.getuid?.() ?? 1000;

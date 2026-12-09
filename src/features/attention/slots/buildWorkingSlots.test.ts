@@ -19,6 +19,29 @@ function makeItem(overrides: Partial<AttentionItem> & Pick<AttentionItem, 'key' 
 }
 
 describe('buildWorkingSlots', () => {
+  it('shows no age for a cron run whose start is not known, and the age it has otherwise', () => {
+    const cronItem = (detail: AttentionItem['detail']) => makeItem({
+      key: 'sessions:agent:linus:cron:job-1:session-running',
+      source: 'sessions',
+      kind: 'session-running',
+      title: 'nerve-pr-review-fix',
+      ownerId: 'linus',
+      open: { type: 'session', key: 'agent:linus:cron:job-1' },
+      detail,
+    });
+    const slotsOf = (item: AttentionItem) => buildWorkingSlots({
+      brief: { progress: [item], blocked: [], seen: { blocked: [], finished: [] } },
+      sessions: [{ key: 'agent:linus:main' }, { key: 'agent:linus:cron:job-1', status: 'running' }],
+      agentStatus: {},
+      busyState: {},
+      agentNames: new Map([['linus', 'Linus']]),
+    }).groups[0].slots;
+    const unknown = slotsOf(cronItem({ sessionKey: 'agent:linus:cron:job-1', startUnknown: true }));
+    expect(unknown[0]).toMatchObject({ kind: 'cron', title: 'nerve-pr-review-fix' });
+    expect(unknown[0].since).toBeUndefined();
+    expect(slotsOf(cronItem({ sessionKey: 'agent:linus:cron:job-1' }))[0].since).toBe(NOW - 120_000);
+  });
+
   it('lists every concurrent task, subagent, and chat slot per agent without collapsing behind +N more', () => {
     const gizmoTask = makeItem({
       key: 'tasks:t1:task-running:1',

@@ -979,6 +979,13 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   // dock. While it holds text its recipient holds too: typing pins the agent it was written for, so
   // a lead question that changes or ends cannot hand a half-typed message to another agent.
   const [askDraft, setAskDraftText] = useState('');
+  // What the box holds now, for a send answered after the box has moved: the box that sent it is
+  // gone by then and must not clear text typed into the one that took its place.
+  const askDraftRef = useRef(askDraft);
+  useLayoutEffect(() => {
+    askDraftRef.current = askDraft;
+  }, [askDraft]);
+  const readAskDraft = useCallback(() => askDraftRef.current, []);
   const pinnedByDraft = useRef(false);
   const pickAskTarget = useCallback((sessionKey: string) => {
     pinnedByDraft.current = false;
@@ -1968,6 +1975,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           onRouteQuestion={routeAsk}
           draft={askDraft}
           onDraftChange={setAskDraft}
+          readDraft={readAskDraft}
           loading={sessionsLoading && connected}
           compact={phone}
           onOpen={onOpen}
@@ -2496,6 +2504,7 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
           onRouteQuestion={routeAsk}
           draft={askDraft}
           onDraftChange={setAskDraft}
+          readDraft={readAskDraft}
           loading={sessionsLoading && connected}
           compact={compact}
           onOpen={onOpen}

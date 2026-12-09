@@ -64,6 +64,7 @@ import {
   type ReplyTarget,
 } from './buildDay';
 import { useDaySummary } from './useDaySummary';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 import { useTodaySections, type TodaySection } from './todaySections';
 
 const SOURCE_NAMES: Record<DaySource, string> = {
@@ -225,11 +226,14 @@ export const TodayView = memo(function TodayView({
   sourceNotes = true,
   openSignal,
   render,
-  summarize = true,
+  summarize: summarizeWanted = true,
   actionableQuestions = [],
   sourcesReady = true,
   offline = false,
 }: TodayViewProps) {
+  // The day brief is written by an agent turn (`agent`); a gateway that does not offer it has none.
+  const agentAbsent = useGatewayLacks('agent');
+  const summarize = summarizeWanted && !agentAbsent;
   const daySources = useMemo<Record<DaySource, SourceStatus>>(() => ({
     tasks: sources.tasks,
     crons: sources.crons,

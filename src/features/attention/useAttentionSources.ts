@@ -13,6 +13,7 @@ import type { KanbanTask } from '@/features/kanban/types';
 import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
+import { useGatewayLacks } from '@/lib/gatewayMethods';
 import type { AttentionSource, SourceStatus } from './types';
 
 type PolledSource = Exclude<AttentionSource, 'sessions' | 'approvals' | 'asks'>;
@@ -27,6 +28,7 @@ const RESUME_COALESCE_MS = 250;
 
 const LOADING: SourceStatus = { state: 'loading' };
 const OFF: SourceStatus = { state: 'off' };
+const NO_CRONS: CronJob[] = [];
 
 export interface AttentionSources {
   tasks: KanbanTask[];
@@ -135,6 +137,9 @@ export function useAttentionSources(
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [proposals, setProposals] = useState<KanbanProposal[]>([]);
   const [crons, setCrons] = useState<CronJob[]>([]);
+  // A gateway that listed its methods without cron.list has no crons: the source is off, as an
+  // unused board is, rather than a source that could not be read.
+  const cronsOff = useGatewayLacks('cron.list');
   const [fetchStatus, setFetchStatus] = useState<Record<PolledSource, SourceStatus>>({
     tasks: LOADING,
     proposals: LOADING,
@@ -300,7 +305,7 @@ export function useAttentionSources(
   }, [active, kanbanEnabled, fetchTasks, fetchProposals, abort]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || cronsOff) return;
     let id: ReturnType<typeof setInterval> | null = null;
     let paused = false;
 
@@ -347,7 +352,7 @@ export function useAttentionSources(
       if (id !== null) clearInterval(id);
       abort('crons');
     };
-  }, [active, fetchCrons, abort]);
+  }, [active, cronsOff, fetchCrons, abort]);
 
   const refresh = useCallback(() => {
     if (!active || !canPoll()) return;
@@ -361,14 +366,14 @@ export function useAttentionSources(
       void fetchTasks();
       void fetchProposals();
     }
-    void fetchCrons();
-  }, [active, kanbanEnabled, fetchTasks, fetchProposals, fetchCrons]);
+    if (!cronsOff) void fetchCrons();
+  }, [active, kanbanEnabled, cronsOff, fetchTasks, fetchProposals, fetchCrons]);
 
   const sources = useMemo<Record<PolledSource, SourceStatus>>(() => ({
     tasks: kanbanEnabled ? fetchStatus.tasks : OFF,
     proposals: kanbanEnabled ? fetchStatus.proposals : OFF,
-    crons: fetchStatus.crons,
-  }), [kanbanEnabled, fetchStatus]);
+    crons: cronsOff ? OFF : fetchStatus.crons,
+  }), [kanbanEnabled, cronsOff, fetchStatus]);
 
-  return { tasks, proposals, crons, sources, refresh };
+  return { tasks, proposals, crons: cronsOff ? NO_CRONS : crons, sources, refresh };
 }

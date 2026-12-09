@@ -1,0 +1,141 @@
+/**
+ * The protocol layer against a running sidecar: handshake, auth, dispatch, scopes, seq, tick and
+ * shutdown.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { GatewayClient, RpcError, startHarness, TEST_TOKEN, type Harness } from '../helpers/harness.js';
+
+let h: Harness;
+afterEach(async () => {
+  await h?.close();
+});
+
+async function rawClient(): Promise<GatewayClient> {
+  const client = new GatewayClient(h.sidecar.url);
+  h.clients.push(client);
+  await client.open();
+  await client.waitFor(() => client.nonce !== null);
+  return client;
+}
+
+describe('connect', () => {
+  it('sends a challenge, then answers connect with a v4 hello-ok listing exactly the implemented methods', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    expect(c.nonce).toMatch(/^[0-9a-f-]{36}$/);
+    const hello = c.hello!;
+    expect(hello).toMatchObject({
+      type: 'hello-ok',
+      protocol: 4,
+      server: { version: expect.stringMatching(/^nerve-hermes-sidecar\/0\.1\.0 \(hermes-agent /), connId: expect.any(String) },
+      snapshot: { presence: [], health: {}, stateVersion: { presence: 0, health: 0 } },
+      auth: { method: 'token', role: 'operator' },
+      policy: { maxPayload: 8 * 1024 * 1024, maxBufferedBytes: 16 * 1024 * 1024, tickIntervalMs: 30_000 },
+    });
+    expect((hello.features as { methods: string[] }).methods).toEqual(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']);
+    expect((hello.features as { events: string[] }).events).toEqual(['agent', 'chat', 'connect.challenge', 'sessions.changed', 'shutdown', 'tick']);
+    expect((hello.policy as Record<string, unknown>).attachments).toBeUndefined();
+    expect((hello.auth as { scopes: string[] }).scopes).toEqual(['operator.admin', 'operator.read', 'operator.write', 'operator.approvals', 'operator.pairing']);
+  });
+
+  it('refuses a wrong token, a missing token and a wrong protocol, and closes the socket', async () => {
+    h = await startHarness();
+    for (const token of ['wrong-token-0123456789', null]) {
+      const c = await rawClient();
+      const err = await c.connect(token).catch((e: RpcError) => e);
+      expect(err).toMatchObject({ code: 'UNAUTHORIZED', message: 'unauthorized: gateway token missing or invalid' });
+      await c.waitForClose();
+      expect(c.closeCode).toBe(1008);
+      expect(c.closeReason).toBe('unauthorized');
+    }
+    const c = await rawClient();
+    const err = await c.request('connect', { minProtocol: 5, maxProtocol: 6, client: { id: 'test' }, auth: { token: TEST_TOKEN } }).catch((e: RpcError) => e);
+    expect(err).toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringMatching(/protocol/) });
+    await c.waitForClose();
+    expect(h.sidecar.ctx.hub.ready()).toHaveLength(0);
+  });
+
+  it('closes a socket whose first request is not connect, or that sends no valid frame', async () => {
+    h = await startHarness();
+    const early = await rawClient();
+    await expect(early.request('chat.history', { sessionKey: 'agent:hermes:main' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'connect first' });
+    await early.waitForClose();
+    const junk = await rawClient();
+    junk.ws!.send('{not json');
+    await junk.waitForClose();
+    expect(junk.closeCode).toBe(1008);
+    const binary = await h.client();
+    binary.ws!.send(Buffer.from([1, 2, 3]));
+    await binary.waitForClose();
+    expect(binary.closeCode).toBe(1003);
+  });
+
+  it('closes a socket that does not connect in time', async () => {
+    h = await startHarness({ sidecar: { challengeTimeoutMs: 50 } });
+    const c = await rawClient();
+    await c.waitForClose();
+    expect(c.closeCode).toBe(1008);
+    expect(c.closeReason).toBe('connect timeout');
+  });
+
+  it('keeps a malformed device block as such and still connects with the token', async () => {
+    h = await startHarness();
+    const c = await rawClient();
+    await c.request('connect', {
+      minProtocol: 4, maxProtocol: 4, client: { id: 'test', version: '1', platform: 'node', mode: 'test' },
+      auth: { token: TEST_TOKEN }, device: { id: 'x', signature: 42 },
+    });
+    const [conn] = h.sidecar.ctx.hub.ready();
+    expect(conn.device).toMatchObject({ status: 'malformed' });
+  });
+});
+
+describe('dispatch', () => {
+  it('answers unknown and unadvertised methods with the exact text Nerve matches', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    for (const method of ['cron.list', 'sessions.patch', 'status', 'no.such.method', 'better-prompt.session.v1']) {
+      await expect(c.request(method, {})).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: `unknown method: ${method}` });
+    }
+    await expect(c.request('connect', {})).rejects.toMatchObject({ message: 'already connected' });
+  });
+
+  it('answers a malformed request by id and keeps the connection', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    c.send({ type: 'req', id: 'bad-1', method: 'chat.history', params: [1, 2] });
+    await c.waitFor(() => c.frames.some((f) => f.id === 'bad-1'));
+    expect(c.frames.find((f) => f.id === 'bad-1')).toMatchObject({ ok: false, error: { code: 'INVALID_REQUEST' } });
+    await expect(c.request('agents.list')).resolves.toMatchObject({ defaultId: 'hermes' });
+  });
+
+  it('enforces the scope a method needs', async () => {
+    h = await startHarness();
+    const reader = await h.client({ scopes: ['operator.read'] });
+    await expect(reader.request('chat.history', { sessionKey: 'agent:hermes:main' })).resolves.toMatchObject({ messages: [] });
+    await expect(reader.request('chat.send', { sessionKey: 'agent:hermes:main', message: 'x', idempotencyKey: 'k' }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN', message: 'missing scope: operator.write' });
+    const nobody = await h.client({ scopes: ['made.up'] });
+    expect((nobody.hello!.auth as { scopes: string[] }).scopes).toEqual([]);
+    await expect(nobody.request('agents.list')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+});
+
+describe('events', () => {
+  it('numbers events per connection from 1 and sends tick', async () => {
+    h = await startHarness({ sidecar: { policy: { tickIntervalMs: 40 } } });
+    const c = await h.client();
+    await c.waitFor(() => c.events.filter((e) => e.event === 'tick').length >= 2);
+    expect(c.events.slice(0, 2).map((e) => e.seq)).toEqual([1, 2]);
+    expect(c.events[0].payload).toEqual({ ts: expect.any(Number) });
+  });
+
+  it('tells clients it is shutting down, then closes them with 1012', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await h.sidecar.close();
+    await c.waitForClose();
+    expect(c.events.at(-1)).toMatchObject({ event: 'shutdown', payload: { reason: 'sidecar stopping' } });
+    expect(c.closeCode).toBe(1012);
+  });
+});

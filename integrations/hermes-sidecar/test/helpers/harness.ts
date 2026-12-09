@@ -245,6 +245,16 @@ export class GatewayClient {
     });
   }
 
+  /** `runKinds` without the `sessions.changed` nudge that follows a run's end. */
+  streamKinds(runId: string): string[] {
+    return this.runKinds(runId).filter((kind) => kind !== 'sessions.changed');
+  }
+
+  /** The run's `chat` and `agent` frames (no nudge). */
+  streamEvents(runId: string): Frame[] {
+    return this.runEvents(runId).filter((frame) => frame.event === 'chat' || frame.event === 'agent');
+  }
+
   waitForRunEnd(runId: string, timeoutMs = 5_000): Promise<void> {
     return this.waitFor(() => this.runKinds(runId).some((kind) => kind === 'chat:final' || kind === 'chat:aborted' || kind === 'chat:error'), timeoutMs, `end of run ${runId}`);
   }

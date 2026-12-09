@@ -281,6 +281,8 @@ describe('Attention Switchboard features', () => {
 
     // Clicking Steer on Kim's active slot card switches AskBox to Kim and focuses the input.
     const kimGroup = screen.getByTestId('slot-agent-group');
+    // Beside Steer, the agent's chat opens from "Open chat", in the words the rest of the UI uses.
+    expect(within(kimGroup).getByRole('button', { name: "Open Kim's chat" })).toHaveTextContent(/^Open chat$/);
     fireEvent.click(within(kimGroup).getByRole('button', { name: 'Steer' }));
     act(() => {
       vi.advanceTimersByTime(20);

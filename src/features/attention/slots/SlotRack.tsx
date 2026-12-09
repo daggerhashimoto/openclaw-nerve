@@ -354,7 +354,7 @@ function AgentGroupCard({
               )}
               title={`Main room context ${group.contextPct}%`}
             >
-              {`ctx ${group.contextPct}%`}
+              {`context ${group.contextPct}%`}
             </span>
           )}
           {group.agentId && onSelectAskAgent && (
@@ -373,7 +373,7 @@ function AgentGroupCard({
               aria-label={`Open ${group.name}'s chat`}
               className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
             >
-              Room
+              Open chat
             </button>
           )}
         </div>

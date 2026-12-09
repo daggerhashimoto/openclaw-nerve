@@ -31,11 +31,12 @@ const REDACTED = '[redacted]';
  */
 export function redact(value: unknown, secrets: readonly string[], depth = 0): unknown {
   if (typeof value === 'string') {
-    let out = value.length > 4000 ? `${value.slice(0, 4000)}…` : value;
+    // Every secret is replaced in the whole string before it is cut: a cut never leaves part of one
+    let out = value;
     for (const secret of secrets) {
       if (secret && out.includes(secret)) out = out.split(secret).join(REDACTED);
     }
-    return out;
+    return out.length > 4000 ? `${out.slice(0, 4000)}…` : out;
   }
   if (value === null || typeof value !== 'object') return value;
   if (depth >= 4) return '[…]';

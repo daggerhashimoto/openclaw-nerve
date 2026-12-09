@@ -97,9 +97,20 @@ export function buildUrl(base: URL, segments: readonly string[], query?: Request
   return url;
 }
 
-function scrub(text: string, secret: string): string {
-  const short = text.length > 300 ? `${text.slice(0, 300)}…` : text;
-  return secret ? short.split(secret).join('[redacted]') : short;
+/** The key replaced in the whole text first, then the text cut short: a cut never leaves part of the key. */
+export function scrubMessage(text: string, secret: string): string {
+  const clean = secret ? text.split(secret).join('[redacted]') : text;
+  return clean.length > 300 ? `${clean.slice(0, 300)}…` : clean;
+}
+
+/**
+ * The deadline of one request. Until the response head arrives it fails the request; after that,
+ * whoever reads the body takes it over (`expireWith`) or ends it (`clear`), so a body that stalls
+ * is bounded too.
+ */
+interface Deadline {
+  clear(): void;
+  expireWith(fn: (err: HermesError) => void): void;
 }
 
 /** The message and code of a Hermes error envelope (`{error: {message, code}}`), if it is one. */
@@ -120,7 +131,7 @@ export function createHttpTransport(options: TransportOptions): HermesTransport 
     : new http.Agent({ keepAlive: true, maxSockets: 32 });
   const maxBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
 
-  function open(req: RequestOptions, onResponse: (res: http.IncomingMessage, request: http.ClientRequest) => void, onError: (err: HermesError) => void, deadlineMs: number | null): http.ClientRequest {
+  function open(req: RequestOptions, onResponse: (res: http.IncomingMessage, request: http.ClientRequest, deadline: Deadline) => void, onError: (err: HermesError) => void, deadlineMs: number | null): http.ClientRequest {
     const url = buildUrl(options.baseUrl, req.path, req.query);
     const body = req.body === undefined ? null : Buffer.from(JSON.stringify(req.body), 'utf8');
     const headers: Record<string, string> = {
@@ -140,32 +151,39 @@ export function createHttpTransport(options: TransportOptions): HermesTransport 
       settled = true;
       onError(err);
     };
-    let deadline: ReturnType<typeof setTimeout> | null = null;
+    let expire: (err: HermesError) => void = fail;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     if (deadlineMs !== null) {
-      deadline = setTimeout(() => {
+      timer = setTimeout(() => {
+        timer = null;
         const err = new HermesError('timeout', `Hermes did not answer ${req.method} /${req.path[0] ?? ''} within ${deadlineMs} ms`);
-        fail(err);
+        expire(err);
         request.destroy(err);
       }, deadlineMs);
     }
+    const deadline: Deadline = {
+      clear() {
+        if (timer) clearTimeout(timer);
+        timer = null;
+      },
+      expireWith(fn) {
+        expire = fn;
+      },
+    };
     request.on('response', (res) => {
       settled = true;
-      if (deadline) {
-        // The deadline covers the whole body for a plain request; the caller clears it.
-        (res as http.IncomingMessage & { deadline?: ReturnType<typeof setTimeout> | null }).deadline = deadline;
-      }
-      onResponse(res, request);
+      onResponse(res, request, deadline);
     });
     request.on('error', (err) => {
-      if (deadline) clearTimeout(deadline);
-      fail(err instanceof HermesError ? err : new HermesError('network', `Hermes is not reachable: ${scrub((err as NodeJS.ErrnoException).code ?? err.message, options.apiKey)}`));
+      deadline.clear();
+      fail(err instanceof HermesError ? err : new HermesError('network', `Hermes is not reachable: ${scrubMessage((err as NodeJS.ErrnoException).code ?? err.message, options.apiKey)}`));
     });
     request.end(body ?? undefined);
     return request;
   }
 
-  function readJson(res: http.IncomingMessage, request: http.ClientRequest, what: string): Promise<JsonResponse> {
-    const deadline = (res as http.IncomingMessage & { deadline?: ReturnType<typeof setTimeout> | null }).deadline ?? null;
+  /** Read a whole JSON body within the request's deadline. */
+  function readJson(res: http.IncomingMessage, request: http.ClientRequest, what: string, deadline: Deadline): Promise<JsonResponse> {
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -173,9 +191,10 @@ export function createHttpTransport(options: TransportOptions): HermesTransport 
       const finish = (fn: () => void) => {
         if (done) return;
         done = true;
-        if (deadline) clearTimeout(deadline);
+        deadline.clear();
         fn();
       };
+      deadline.expireWith((err) => finish(() => reject(err)));
       res.on('data', (chunk: Buffer) => {
         size += chunk.length;
         if (size > maxBytes) {
@@ -200,7 +219,7 @@ export function createHttpTransport(options: TransportOptions): HermesTransport 
         const status = res.statusCode ?? 0;
         if (status < 200 || status >= 300) {
           const { message, code } = envelope(body);
-          reject(new HermesError('http', scrub(`Hermes ${what} failed (${status}): ${message ?? (typeof body === 'string' ? body : 'no detail')}`, options.apiKey), { status, code }));
+          reject(new HermesError('http', scrubMessage(`Hermes ${what} failed (${status}): ${message ?? (typeof body === 'string' ? body : 'no detail')}`, options.apiKey), { status, code }));
           return;
         }
         resolve({ status, headers: res.headers, body });
@@ -212,8 +231,8 @@ export function createHttpTransport(options: TransportOptions): HermesTransport 
     request(req) {
       const what = `${req.method} /${req.path.join('/')}`.slice(0, 120);
       return new Promise<JsonResponse>((resolve, reject) => {
-        open(req, (res, request) => {
-          readJson(res, request, what).then(resolve, reject);
+        open(req, (res, request, deadline) => {
+          readJson(res, request, what, deadline).then(resolve, reject);
         }, reject, req.timeoutMs ?? options.timeoutMs);
       });
     },
@@ -221,17 +240,17 @@ export function createHttpTransport(options: TransportOptions): HermesTransport 
     stream(req) {
       const what = `${req.method} /${req.path.join('/')}`.slice(0, 120);
       return new Promise<TextStream>((resolve, reject) => {
-        open({ ...req, headers: { Accept: 'text/event-stream', ...req.headers } }, (res, request) => {
-          const head = (res as http.IncomingMessage & { deadline?: ReturnType<typeof setTimeout> | null }).deadline;
-          if (head) clearTimeout(head);
+        open({ ...req, headers: { Accept: 'text/event-stream', ...req.headers } }, (res, request, deadline) => {
           const status = res.statusCode ?? 0;
           if (status < 200 || status >= 300) {
-            readJson(res, request, what).then(
+            // The error body is read within the request's deadline: a body that stalls cannot hold the run's pump
+            readJson(res, request, what, deadline).then(
               () => reject(new HermesError('protocol', `Hermes ${what} did not stream`)),
               reject,
             );
             return;
           }
+          deadline.clear();
           // No byte for idleTimeoutMs means the stream is dead: Hermes sends a keepalive every 10 s
           // (gateway/platforms/api_server.py:190 CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS).
           res.setTimeout(req.idleTimeoutMs, () => {

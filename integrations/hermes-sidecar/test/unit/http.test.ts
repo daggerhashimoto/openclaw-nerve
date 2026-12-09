@@ -10,6 +10,7 @@ let transport: HermesTransport | null = null;
 afterEach(async () => {
   transport?.close();
   transport = null;
+  server?.closeAllConnections();
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
   server = null;
 });
@@ -67,6 +68,28 @@ describe('createHttpTransport', () => {
     expect((err as Error).message).not.toContain(KEY);
     expect((err as Error).message).toContain('[redacted]');
   });
+
+  it('leaves no part of the key in an error message cut to length', async () => {
+    // "Hermes POST /v1/runs failed (400): " is 35 characters: the key starts 10 before the cut at 300
+    const base = await serve((_req, res) => {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: `${'f'.repeat(255)}${KEY}`, code: 'bad' } }));
+    });
+    transport = createHttpTransport({ baseUrl: base, apiKey: KEY, timeoutMs: 2_000 });
+    const err = await transport.request({ method: 'POST', path: ['v1', 'runs'], body: {} }).catch((e: HermesError) => e);
+    expect(err).toBeInstanceOf(HermesError);
+    for (let i = 0; i + 6 <= KEY.length; i++) expect((err as Error).message).not.toContain(KEY.slice(i, i + 6));
+  });
+
+  it('keeps the deadline while reading the body of a stream request that failed', async () => {
+    const base = await serve((_req, res) => {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.write('{"error": {"message": "half an ans');
+    });
+    transport = createHttpTransport({ baseUrl: base, apiKey: KEY, timeoutMs: 150 });
+    await expect(transport.stream({ method: 'GET', path: ['v1', 'runs', 'r', 'events'], idleTimeoutMs: 60_000 }))
+      .rejects.toMatchObject({ kind: 'timeout' });
+  }, 3_000);
 
   it('times out a slow answer, reports an unreachable server, and caps a huge body', async () => {
     const base = await serve((req, res) => {

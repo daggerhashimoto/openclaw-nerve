@@ -13,6 +13,15 @@ describe('redact', () => {
     expect(redact(new Error(`failed with ${SECRET}`), [SECRET])).toEqual({ name: 'Error', message: 'failed with [redacted]' });
   });
 
+  it('replaces a secret before cutting a long string, in plain strings and in errors', () => {
+    // Cut first, 8 characters of the secret would stay; replaced first, the string is cut after it
+    const padded = `${'p'.repeat(3992)}${SECRET}`;
+    for (const out of [redact(padded, [SECRET]) as string, (redact(new Error(padded), [SECRET]) as { message: string }).message]) {
+      expect(out).not.toContain(SECRET.slice(0, 8));
+      expect(out.length).toBe(4001);
+    }
+  });
+
   it('bounds what it walks', () => {
     const deep = { a: { b: { c: { d: { e: 1 } } } } };
     expect(redact(deep, [])).toEqual({ a: { b: { c: { d: '[…]' } } } });

@@ -1,0 +1,354 @@
+{
+  "capture": "toolsets",
+  "area": "toolsets",
+  "captured_at": "2026-12-09T21:20:32.997484Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "rig": "hermes-dev-rig.service on 127.0.0.1:8742 (HS-R0)",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server.py:2395",
+  "note": null,
+  "request": {
+    "method": "GET",
+    "path": "/v1/toolsets",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "7111",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 1249,
+    "body": {
+      "object": "list",
+      "platform": "api_server",
+      "data": [
+        {
+          "name": "web",
+          "label": "🔍 Web Search & Scraping",
+          "description": "web_search, web_extract",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "web_extract",
+            "web_search"
+          ]
+        },
+        {
+          "name": "browser",
+          "label": "🌐 Browser Automation",
+          "description": "navigate, click, type, scroll",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "browser_cdp",
+            "browser_dialog",
+            "browser_exec",
+            "browser_vault"
+          ]
+        },
+        {
+          "name": "terminal",
+          "label": "💻 Terminal & Processes",
+          "description": "terminal, process",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "process_manage",
+            "terminal"
+          ]
+        },
+        {
+          "name": "file",
+          "label": "📁 File Operations",
+          "description": "read, write, patch, search",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "patch",
+            "read_file",
+            "search_files",
+            "write_file"
+          ]
+        },
+        {
+          "name": "code_execution",
+          "label": "⚡ Code Execution",
+          "description": "execute_code",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "execute_code"
+          ]
+        },
+        {
+          "name": "vision",
+          "label": "👁️  Vision / Image Analysis",
+          "description": "vision_analyze",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "vision_analyze"
+          ]
+        },
+        {
+          "name": "video",
+          "label": "🎬 Video Analysis",
+          "description": "video_analyze (requires video-capable model)",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "video_analyze"
+          ]
+        },
+        {
+          "name": "image_gen",
+          "label": "🎨 Image Generation",
+          "description": "image_generate",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "image_generate"
+          ]
+        },
+        {
+          "name": "video_gen",
+          "label": "🎬 Video Generation",
+          "description": "video_generate (text/image/reference)",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "video_generate",
+            "xai_video_edit",
+            "xai_video_extend"
+          ]
+        },
+        {
+          "name": "x_search",
+          "label": "🐦 X (Twitter) Search",
+          "description": "x_search (requires xAI OAuth or XAI_API_KEY)",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "x_search"
+          ]
+        },
+        {
+          "name": "tts",
+          "label": "🔊 Text-to-Speech",
+          "description": "text_to_speech",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "text_to_speech"
+          ]
+        },
+        {
+          "name": "stt",
+          "label": "🎙️ Speech-to-Text",
+          "description": "voice transcription (gateway voice messages + voice mode)",
+          "enabled": false,
+          "configured": true,
+          "tools": []
+        },
+        {
+          "name": "skills",
+          "label": "📚 Skills",
+          "description": "list, view, manage",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "skill_manage",
+            "skill_view",
+            "skills_list"
+          ]
+        },
+        {
+          "name": "todo",
+          "label": "📋 Task Planning",
+          "description": "todo_list",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "todo_list"
+          ]
+        },
+        {
+          "name": "kanban",
+          "label": "📌 Kanban",
+          "description": "opt-in task board tools for this platform",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "kanban_attach",
+            "kanban_attach_url",
+            "kanban_attachments",
+            "kanban_block",
+            "kanban_comment",
+            "kanban_complete",
+            "kanban_create",
+            "kanban_heartbeat",
+            "kanban_link",
+            "kanban_list",
+            "kanban_request_changes",
+            "kanban_request_review",
+            "kanban_schedule",
+            "kanban_show",
+            "kanban_unblock"
+          ]
+        },
+        {
+          "name": "memory",
+          "label": "💾 Memory",
+          "description": "persistent memory across sessions",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "memory"
+          ]
+        },
+        {
+          "name": "context_engine",
+          "label": "🧩 Context Engine",
+          "description": "runtime tools from the active context engine",
+          "enabled": false,
+          "configured": true,
+          "tools": []
+        },
+        {
+          "name": "session_search",
+          "label": "🔎 Session Search",
+          "description": "search past conversations",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "session_search"
+          ]
+        },
+        {
+          "name": "connections",
+          "label": "🔌 Connections",
+          "description": "remote connector tools and account authorization",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "manage_connections"
+          ]
+        },
+        {
+          "name": "clarify",
+          "label": "❓ Clarifying Questions",
+          "description": "clarify",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "clarify"
+          ]
+        },
+        {
+          "name": "delegation",
+          "label": "👥 Task Delegation",
+          "description": "delegate_task",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "delegate_task"
+          ]
+        },
+        {
+          "name": "cronjob",
+          "label": "⏰ Cron Jobs",
+          "description": "create/list/update/pause/resume/run, with optional attached skills",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "cronjob_manage"
+          ]
+        },
+        {
+          "name": "discord",
+          "label": "💬 Discord (read/participate)",
+          "description": "fetch messages, search members, create thread",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "discord"
+          ]
+        },
+        {
+          "name": "discord_admin",
+          "label": "🛡️  Discord Server Admin",
+          "description": "list channels/roles, pin, assign roles",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "discord_admin"
+          ]
+        },
+        {
+          "name": "computer_use",
+          "label": "🖱️  Computer Use (macOS/Windows/Linux)",
+          "description": "background desktop control via cua-driver",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "computer_use"
+          ]
+        },
+        {
+          "name": "a2a",
+          "label": "🔌 A2A",
+          "description": "A2A (Agent-to-Agent) protocol v1.0 support for Hermes Agent — both directions of the open Linux Foundation standard for inter-agent communication.\nOUTBOUND (client tools): a2a_discover, a2a_call, a2a_list, a2a_history, and a2a_orchestrate let the agent fetch another agent's Agent Card and send it tasks over JSON-RPC — works with any A2A-compliant peer (Hermes, LangChain, CrewAI, Google ADK, OpenClaw, ...).\nINBOUND (platform adapter): exposes Hermes as an A2A-discoverable agent. An Agent Card is served at /.well-known/agent-card.json (v1.0 canonical path; legacy agent.json also answers) and incoming tasks are routed into the agent's live gateway session like any other platform — so the agent that replies is the same one talking to its user, with full memory and context, not a throwaway clone.\nSecurity is on by default: no bearer token configured => localhost-only bind. Inbound task text passes through prompt-injection filters; outbound text is scrubbed of credential-shaped strings; every exchange is audit-logged and persisted to disk outside the context-compaction pipeline so conversations survive compaction and restarts.\nPure stdlib transport (http.server + urllib) — no a2a-sdk dependency required.\n",
+          "enabled": false,
+          "configured": true,
+          "tools": [
+            "a2a_call",
+            "a2a_discover",
+            "a2a_history",
+            "a2a_list",
+            "a2a_orchestrate"
+          ]
+        },
+        {
+          "name": "mobile_device",
+          "label": "🔌 Mobile Device",
+          "description": "Push notifications (APNs and FCM through a push relay, with encrypted previews and Live Activity snapshots) and paired mobile device capabilities (Calendar, Reminders, Health, Contacts, location, alarms and timers) for the Hermes Agent mobile apps.",
+          "enabled": true,
+          "configured": true,
+          "tools": [
+            "mobile_alarm_cancel",
+            "mobile_alarm_create",
+            "mobile_alarms_list",
+            "mobile_calendar_create",
+            "mobile_calendar_events",
+            "mobile_contacts_search",
+            "mobile_devices",
+            "mobile_health_log",
+            "mobile_health_summary",
+            "mobile_location",
+            "mobile_reminder_complete",
+            "mobile_reminder_create",
+            "mobile_reminder_update",
+            "mobile_reminders_list",
+            "mobile_request_result",
+            "mobile_timer_start"
+          ]
+        }
+      ]
+    }
+  }
+}

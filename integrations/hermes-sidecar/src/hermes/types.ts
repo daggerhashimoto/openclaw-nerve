@@ -10,23 +10,36 @@
  */
 import { HermesError } from './http.js';
 
+/** Every field `_session_response` returns (api_server.py:2438), all optional: cards read what they need. */
 export interface HermesSession {
   id: string;
   source?: string | null;
+  user_id?: string | null;
   model?: string | null;
   title?: string | null;
   started_at?: number | null;
   ended_at?: number | null;
+  end_reason?: string | null;
   last_active?: number | null;
   message_count?: number | null;
+  tool_call_count?: number | null;
   input_tokens?: number | null;
   output_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  cache_write_tokens?: number | null;
+  reasoning_tokens?: number | null;
+  /** 0 for OpenCode Go, whose cost Hermes does not know (captures INDEX "Surprises" 41). */
+  estimated_cost_usd?: number | null;
+  actual_cost_usd?: number | null;
+  api_call_count?: number | null;
   parent_session_id?: string | null;
   preview?: string | null;
   _lineage_root_id?: string | null;
   pinned?: boolean;
   archived?: boolean;
   hidden?: boolean;
+  has_system_prompt?: boolean;
+  has_model_config?: boolean;
   is_internal_child?: boolean;
 }
 
@@ -51,6 +64,9 @@ export interface HermesMessageRow {
   reasoning_content?: string | null;
   display_kind?: string | null;
   content_truncated?: boolean;
+  token_count?: number | null;
+  content_bytes?: number | null;
+  content_chars?: number | null;
 }
 
 export interface HermesMessagesPage {
@@ -77,6 +93,12 @@ export interface HermesRunStatus {
   pending_controls?: HermesControlPrompt[];
   /** The run's generation; an answer must name it (api_server_authority_runs.py:114 `respond_run`). */
   execution_generation?: number;
+  /** The requested model (`hermes-agent` unless one was sent), not the one that served (INDEX "Surprises" 11). */
+  model?: string;
+  created_at?: number;
+  updated_at?: number;
+  usage?: Record<string, unknown>;
+  runtime?: Record<string, unknown>;
 }
 
 /** Hermes' approval choices, in the order it sends them (captures INDEX "Surprises" 3). */

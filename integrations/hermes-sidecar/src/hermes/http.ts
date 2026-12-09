@@ -113,9 +113,13 @@ interface Deadline {
   expireWith(fn: (err: HermesError) => void): void;
 }
 
-/** The message and code of a Hermes error envelope (`{error: {message, code}}`), if it is one. */
+/**
+ * The message and code of a Hermes error envelope: `{error: {message, code}}` (sessions, runs), or
+ * `{error: "<text>"}` (jobs, captures INDEX "Surprises" 38).
+ */
 function envelope(body: unknown): { message: string | null; code: string | null } {
   const error = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;
+  if (typeof error === 'string') return { message: error, code: null };
   if (!error || typeof error !== 'object') return { message: null, code: null };
   const { message, code } = error as { message?: unknown; code?: unknown };
   return {

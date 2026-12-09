@@ -8,6 +8,7 @@ import { createHermesClient, type HermesClient } from '../../src/hermes/client.j
 import { HermesError } from '../../src/hermes/http.js';
 import type { HermesRunEvent } from '../../src/hermes/types.js';
 import { FAKE_API_KEY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
+import { fakeToolsets } from '../fake-hermes/skills.js';
 
 let fake: FakeHermes;
 let client: HermesClient;
@@ -141,9 +142,46 @@ describe('sessions, runs and health calls', () => {
     expect(await client.sessions.delete(run.runId)).toBe(true);
   });
 
+  it('reads the toolsets, and a test can switch clarify on', async () => {
+    const before = await client.skills.toolsets();
+    expect(before.find((t) => t.name === 'terminal')).toMatchObject({ enabled: true, tools: ['process_manage', 'terminal'] });
+    expect(before.some((t) => t.enabled && t.tools.includes('clarify'))).toBe(false);
+    fakeToolsets(fake).push({ name: 'clarify', enabled: true, configured: true, tools: ['clarify'] });
+    expect((await client.skills.toolsets()).some((t) => t.enabled && t.tools.includes('clarify'))).toBe(true);
+  });
+
   it('reads the detailed health document', async () => {
     const detailed = await client.capabilities.healthDetailed();
     expect(detailed).toMatchObject({ status: 'ok', version: '1.0.0', gateway_state: 'running', readiness: { status: 'ok' } });
+  });
+});
+
+describe('error envelopes', () => {
+  it('reads the jobs routes\' plain-text error as the message', async () => {
+    fake.route('GET', '/api/jobs/:id', (_req, res) => {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Job not found: nope' }));
+    });
+    const transport = (await import('../../src/hermes/http.js')).createHttpTransport({ baseUrl: new URL(fake.url), apiKey: FAKE_API_KEY, timeoutMs: 1_000 });
+    await expect(transport.request({ method: 'GET', path: ['api', 'jobs', 'nope'] })).rejects.toMatchObject({ status: 404, message: expect.stringContaining('Job not found: nope') });
+    transport.close();
+  });
+});
+
+describe('in-place compaction in the fake', () => {
+  it('keeps the session id, gives the active rows new ids, and shows the old ones only with include_compacted', async () => {
+    const session = fake.store.createSession({ id: 'compact_1' });
+    fake.store.seedTurn(session.id, 'turn 1', 'noted 1');
+    const before = await client.sessions.messages('compact_1', { limit: 50 });
+    fake.store.compactInPlace('compact_1', (row) => (row.role === 'assistant' ? 'summary of 1' : row.content));
+    const after = await client.sessions.messages('compact_1', { limit: 50 });
+    expect(after.sessionId).toBe('compact_1');
+    expect(after.rows.map((r) => r.role)).toEqual(['user', 'assistant']);
+    expect(after.rows.some((r) => before.rows.some((b) => b.id === r.id))).toBe(false);
+    expect(after.rows[1].content).toBe('summary of 1');
+    const res = await fetch(`${fake.url}/api/sessions/compact_1/messages?include_compacted=true`, { headers: { Authorization: `Bearer ${FAKE_API_KEY}` } });
+    const display = (await res.json()) as { data: Array<{ id: number }> };
+    expect(display.data.map((r) => r.id)).toEqual([...before.rows.map((r) => r.id), ...after.rows.map((r) => r.id)].sort((a, b) => a - b));
   });
 });
 

@@ -134,7 +134,11 @@ export function register(fake: FakeHermes): void {
       sendError(res, 400, 'limit and offset must be non-negative integers', 'invalid_pagination');
       return;
     }
-    let rows = store.rowsOf(tip.id);
+    // include_compacted=true is the display view: rows an in-place compaction archived, too
+    const compacted = ['1', 'true', 'yes', 'on'].includes((req.query.get('include_compacted') ?? '').toLowerCase());
+    let rows = compacted
+      ? [...(store.compacted.get(tip.rootId) ?? []), ...store.rowsOf(tip.id)].sort((a, b) => a.id - b.id)
+      : store.rowsOf(tip.id);
     const rawCursor = req.query.get('before_cursor');
     if (rawCursor !== null) {
       const cursor = decodeCursor(rawCursor);

@@ -144,6 +144,8 @@ export class FakeStore {
   readonly idempotency = new Map<string, { fingerprint: string; runId: string }>();
   /** Ids of deleted sessions: Hermes fences them, so they cannot be used or created again. */
   readonly fenced = new Set<string>();
+  /** Rows an in-place compaction archived, by lineage root: shown only with `include_compacted=true`. */
+  readonly compacted = new Map<string, FakeRow[]>();
   /** Scripts for the next runs, taken in order; then `script(input)`. */
   readonly scripts: Step[][] = [];
   script: (input: string) => Step[] = defaultScript;
@@ -210,6 +212,34 @@ export class FakeStore {
     next.rootId = tip.rootId;
     tip.rotatedTo = next.id;
     return next;
+  }
+
+  /**
+   * In-place compaction, Hermes v1.0.0's default (captures INDEX "Surprises" 22,
+   * compression-inplace-*): the session keeps its id, its rows are archived (shown only with
+   * `include_compacted=true`), and the active transcript is written again as new rows with new ids.
+   * `rewrite` changes a row's content as the summary would; by default it is copied as it is.
+   */
+  compactInPlace(sessionId: string, rewrite: (row: FakeRow) => unknown = (row) => row.content): FakeRow[] {
+    const tip = this.resolve(sessionId);
+    if (!tip) throw new Error(`no session ${sessionId}`);
+    const old = this.rows.get(tip.rootId) ?? [];
+    this.compacted.set(tip.rootId, [...(this.compacted.get(tip.rootId) ?? []), ...old]);
+    this.rows.set(tip.rootId, []);
+    return old
+      .filter((row) => row.role !== 'session_meta')
+      .map((row) => this.appendRow(tip.id, {
+        role: row.role,
+        content: rewrite(row),
+        tool_call_id: row.tool_call_id,
+        tool_calls: row.tool_calls,
+        tool_name: row.tool_name,
+        finish_reason: row.finish_reason,
+        reasoning: row.reasoning,
+        reasoning_content: row.reasoning_content,
+        // The copies of prompts lose `internal_notification` (compression-inplace-after-messages-old-id.json)
+        display_kind: row.display_kind === 'internal_notification' ? null : row.display_kind,
+      }));
   }
 
   /** Every row of a session's lineage, oldest first. */

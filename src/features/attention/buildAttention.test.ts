@@ -464,6 +464,24 @@ describe('buildAttention', () => {
       expect(brief.progress[0].updatedAt).toBe(NOW - 90_000);
     });
 
+    it('does not time a new run by the run before it, when a list is a read behind', () => {
+      const live = { [KEY]: { status: 'THINKING' as const, since: NOW - 20_000 } };
+      // The session list still holds the last run's start and end.
+      const stale = buildAttention(input({
+        sessions: [{ ...reused, startedAt: NOW - 30 * 60_000, endedAt: NOW - 26 * 60_000 }],
+        crons: [{ ...job, nextRun: new Date(NOW + 20 * 60_000).toISOString() }],
+        agentStatus: live,
+      }));
+      expect(stale.progress[0].updatedAt).toBe(NOW - 20_000);
+      // The cron list still holds the due time of a run that has since ended.
+      const behind = buildAttention(input({
+        sessions: [{ ...reused, endedAt: NOW - 60_000 }],
+        crons: [{ ...job, nextRun: new Date(NOW - 5 * 60_000).toISOString() }],
+        agentStatus: live,
+      }));
+      expect(behind.progress[0].updatedAt).toBe(NOW - 20_000);
+    });
+
     it('says its start is unknown when the run began outside its schedule', () => {
       const brief = buildAttention(input({
         sessions: [reused],

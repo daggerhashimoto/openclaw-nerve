@@ -9,7 +9,7 @@ import type { OpenTarget, SourceStatus } from './types';
 import type { ThreadSummary } from './useAttentionSummaries';
 import { AttentionView } from './AttentionView';
 import { UNDO_WINDOW_MS } from './deferredActions';
-import { useBoardFleet } from './boardFleet';
+import { publishBackgroundFleet, resetBoardFleet, useBoardFleet } from './boardFleet';
 import { fleetWords, type FleetCounts } from '@/lib/paneState';
 import { startOfWorkingDay } from './today/buildDay';
 
@@ -2525,7 +2525,7 @@ describe('agent questions and evidence', () => {
     expect(text.className).not.toContain('line-clamp-6');
   });
 
-  it('gives the top bar the counts its heading shows while it is on screen, and takes them back after', () => {
+  it('gives the top bar the counts its heading shows while it is on screen, and leaves them standing when it goes', () => {
     const seen: Array<FleetCounts | null> = [];
     function Probe() {
       seen.push(useBoardFleet());
@@ -2539,8 +2539,12 @@ describe('agent questions and evidence', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 failing · 1 waiting on you');
     expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
     expect(fleetWords(seen.at(-1)!)).toBe('1 failing, 1 waiting on you');
+    // Off screen its last counts stand until the background reader has read the board again.
     rerender(<><AttentionView active={false} compact={false} kanbanEnabled onOpen={onOpen} /><Probe /></>);
-    expect(seen.at(-1)).toBeNull();
+    expect(seen.at(-1)).toEqual({ total: 3, running: 0, waiting: 1, failed: 1 });
+    act(() => publishBackgroundFleet({ total: 3, running: 0, waiting: 0, failed: 1 }));
+    expect(fleetWords(seen.at(-1)!)).toBe('1 failing');
+    act(() => resetBoardFleet());
   });
 });
 

@@ -62,6 +62,7 @@ import { AttentionRow } from './AttentionRow';
 import { useAttentionJump, useAttentionSegment, type AttentionSegment } from './attentionSegment';
 import { readLastLook, writeLastLook } from './attentionStorage';
 import { publishBoardFleet } from './boardFleet';
+import { noteJudgedAsks } from './carriedAsks';
 import {
   failingItems,
   formatClock,
@@ -621,6 +622,11 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
   });
   const chatSummariesError = effectiveSources.sessions.state === 'live'
     && trackedChatKeys.some((key) => summaries[key]?.status === 'error');
+  // The chat questions read here are carried for the top bar's count while another view is open,
+  // where no chat is judged (see carriedAsks).
+  useEffect(() => {
+    if (active) noteJudgedAsks(summaries, sessions);
+  }, [active, summaries, sessions]);
 
   const itemSendsId = useSyncExternalStore(replyStore.subscribe, () =>
     JSON.stringify(

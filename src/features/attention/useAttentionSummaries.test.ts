@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GatewayEvent, Session } from '@/types';
 import type { KanbanTask } from '@/features/kanban/types';
 import { AttentionView } from './AttentionView';
-import { publishBoardFleet } from './boardFleet';
+import { resetBoardFleet } from './boardFleet';
 import { SUMMARIES_URL, SUMMARY_CLIENT_BATCH_SIZE, SUMMARY_REASK_MS, useAttentionSummaries } from './useAttentionSummaries';
 
 const gatewaySubscribers = new Set<(event: GatewayEvent) => void>();
@@ -651,7 +651,7 @@ describe('desk hardening regressions — AttentionView integration', () => {
 
   afterEach(() => {
     cleanup();
-    publishBoardFleet(null);
+    resetBoardFleet();
   });
 
   it('[D-17/F6a] re-fetches chat summaries when session.updatedAt advances within the same 60-second bucket', async () => {

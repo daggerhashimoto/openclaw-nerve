@@ -375,6 +375,7 @@ vi.mock('@/components/TopBar', () => ({
 }));
 
 vi.mock('@/features/attention', () => ({
+  BoardFleetReader: () => null,
   AttentionView: ({ active, onOpen }: {
     active: boolean;
     onOpen: (target: { type: string; [key: string]: unknown }) => void;

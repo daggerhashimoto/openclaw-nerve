@@ -352,7 +352,7 @@ function AgentGroupCard({
                     ? 'text-operator-text'
                     : 'text-muted-foreground',
               )}
-              title={`Main room context ${group.contextPct}%`}
+              title={`Main chat context ${group.contextPct}%`}
             >
               {`context ${group.contextPct}%`}
             </span>
@@ -602,7 +602,7 @@ function IdleAgentChip({
       data-nav-head=""
       onClick={() => (steer ? steer() : onOpen(agent.open))}
       onDoubleClick={() => onOpen(agent.open)}
-      title={steer ? `Steer ${agent.name} (o or double-click opens the room)` : `Open ${agent.name}'s room`}
+      title={steer ? `Steer ${agent.name} (o or double-click opens the chat)` : `Open ${agent.name}'s chat`}
       className={cn(
         'inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] px-1.5 py-0.5 transition-colors duration-[120ms] ease-[var(--switch-ease)] hover:bg-raised focus-visible:outline-2 focus-visible:outline-ring',
         compact && 'min-h-[2.933rem] px-2',

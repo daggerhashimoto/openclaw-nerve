@@ -167,8 +167,9 @@ function familyOf(key: string): string {
  * agent with a failed run is failed, else working while any of its sessions works (the open
  * session generating counts before the gateway says so), else waiting while any of its finished
  * work is unread. The top bar shows the Desk's own counts instead once they are known, on every
- * view (see `useBoardFleet`), so its words match the Desk's heading; this count stands in for the
- * first moments after a load, and when the board cannot be read.
+ * view (see `useBoardFleet`), so its words match the Desk's heading. This count stands in only
+ * while no board count is known yet: the first moments after a load, or a board that has never
+ * been read. Once one is known, the last one stands through a later read that fails.
  */
 export function fleetCounts({ sessions, busyState, unreadSessions, agentStatus, awaitingSessions, generating, currentSessionKey }: FleetActivityInput): FleetCounts {
   const families = new Map<string, PaneState>();

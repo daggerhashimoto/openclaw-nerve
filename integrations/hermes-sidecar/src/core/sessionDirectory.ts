@@ -48,6 +48,18 @@ export function isSessionGone(err: unknown): boolean {
 /** How many Hermes sessions the list reads (one Hermes call). */
 export const LISTED_SESSIONS = 200;
 
+/**
+ * A naming rule for Hermes sessions that are not plain conversations (HS-03's cron runs under
+ * `agent:<id>:cron:<job>:run:<session>`, say). A group adds it from its `attach`. A session already
+ * mapped keeps its key; an unmapped one gets the first rule's key, else the default `direct:` key.
+ */
+export interface SessionKeyRule {
+  /** The key a listed Hermes session gets, or null to leave it to the next rule. Keys must be this agent's. */
+  keyFor(session: HermesSession): string | null;
+  /** The Hermes session id a key of this rule names, or null when the key is not this rule's. */
+  sessionIdFor(key: string): string | null;
+}
+
 /** What `chat.history` reports as the session of a conversation Hermes deleted. */
 export function deletedSessionId(hermesSessionId: string): string {
   return `hermes-deleted:${hermesSessionId}`;
@@ -60,6 +72,7 @@ export class SessionDirectory {
   private listing: { generation: number; promise: Promise<HermesSession[]> } | null = null;
   /** Bumped by `invalidate`: a list read that began before it is not cached. */
   private listGeneration = 0;
+  private readonly rules: SessionKeyRule[] = [];
 
   constructor(deps: DirectoryDeps) {
     this.deps = deps;
@@ -67,6 +80,31 @@ export class SessionDirectory {
 
   get keys(): SessionKeys {
     return this.deps.keys;
+  }
+
+  /** Add a naming rule (see SessionKeyRule); returns its removal. */
+  addKeyRule(rule: SessionKeyRule): () => void {
+    this.rules.push(rule);
+    return () => {
+      const at = this.rules.indexOf(rule);
+      if (at >= 0) this.rules.splice(at, 1);
+    };
+  }
+
+  private ruleKeyFor(session: HermesSession): string | null {
+    for (const rule of this.rules) {
+      const key = rule.keyFor(session);
+      if (key && this.deps.keys.owns(key)) return key;
+    }
+    return null;
+  }
+
+  private ruleSessionIdFor(key: string): string | null {
+    for (const rule of this.rules) {
+      const id = rule.sessionIdFor(key);
+      if (id) return id;
+    }
+    return null;
   }
 
   /**
@@ -79,6 +117,16 @@ export class SessionDirectory {
     const entry = this.deps.state.session(key);
     if (entry) return entry;
     if (!this.deps.keys.owns(key)) return null;
+    const ruled = this.ruleSessionIdFor(key);
+    if (ruled) {
+      this.refuseAlias(key, [ruled]);
+      try {
+        return this.adopt(key, await this.deps.hermes.sessions.get(ruled));
+      } catch (err) {
+        if (err instanceof HermesError && err.status === 404) return this.tombstone(key, ruled);
+        throw err;
+      }
+    }
     const plain = this.deps.keys.plainIdOf(key);
     if (plain) {
       this.refuseAlias(key, [plain]);
@@ -175,6 +223,11 @@ export class SessionDirectory {
     if (mapped) {
       if (mapped.sessionId !== session.id && mapped.lineageRootId === root) this.noteSessionId(mapped.key, session.id);
       return mapped.key;
+    }
+    const ruled = this.ruleKeyFor(session);
+    if (ruled && !this.deps.state.session(ruled)) {
+      this.adopt(ruled, session);
+      return ruled;
     }
     const key = this.deps.keys.directKeyFor(root);
     const taken = this.deps.state.session(key);

@@ -5,6 +5,9 @@
  * Method groups are listed once, in methods/index.ts. A later task fills its own group's module and
  * the manifest entry for it; it does not edit this file or server.ts.
  */
+import type { SettingsSpec } from '../settings.js';
+import type { Connection } from './connection.js';
+
 /** What a handler knows about the call besides its params. */
 export interface CallInfo {
   /** The connection's id, for logs and per-connection state. */
@@ -13,6 +16,11 @@ export interface CallInfo {
   scopes: ReadonlySet<string>;
   /** Runs `fn` once the response to this request has been sent. */
   afterResponse(fn: () => void): void;
+  /**
+   * The connection the request came on: per-connection state (`connection.data(owner, init)`),
+   * targeted sends. Absent for a call made inside the sidecar (`ctx.invoke`).
+   */
+  connection?: Connection;
 }
 
 export type MethodHandler<Ctx> = (params: Readonly<Record<string, unknown>>, ctx: Ctx, call: CallInfo) => unknown;
@@ -26,9 +34,17 @@ export interface MethodGroup<Ctx> {
   events?: readonly string[];
   /**
    * Called once at startup with the shared context, for a group that must watch runs or poll
-   * Hermes. The returned function is called at shutdown.
+   * Hermes. The returned function is called at shutdown. Not called for a disabled group.
    */
   attach?(ctx: Ctx): void | (() => void | Promise<void>);
+  /** The group's own environment settings (settings.ts); read them with `ctx.settings.get(spec)`. */
+  settings?: SettingsSpec<unknown>;
+  /**
+   * Whether the group runs in this sidecar, decided once at startup (from its settings, or by
+   * probing Hermes; startup waits a few seconds at most). A disabled group advertises nothing and
+   * is not attached; its manifest entries can still say `implemented`. Absent: always enabled.
+   */
+  enabled?(ctx: Ctx): boolean | Promise<boolean>;
 }
 
 export interface RegisteredMethod<Ctx> {

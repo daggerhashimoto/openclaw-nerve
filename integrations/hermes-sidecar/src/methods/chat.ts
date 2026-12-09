@@ -75,6 +75,16 @@ function emptyHistory(ctx: SidecarContext, query: HistoryQuery, goneSessionId: s
   };
 }
 
+/** The answer as the history hooks leave it (context.ts HistoryAnswerHook). */
+function hooked(ctx: SidecarContext, query: HistoryQuery, answer: Record<string, unknown>): Record<string, unknown> {
+  let out = answer;
+  for (const hook of ctx.hooks.history) {
+    const changed = hook(out, { sessionKey: query.sessionKey, cursorRead: query.cursor !== null });
+    if (changed) out = changed;
+  }
+  return out;
+}
+
 async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = false): Promise<Record<string, unknown>> {
   const { sessionKey, cursor } = query;
   const entry = ctx.keys.owns(sessionKey) ? await ctx.directory.resolve(sessionKey) : null;
@@ -126,7 +136,8 @@ const history: Handler = async (params, ctx) => {
   const rawCursor = optionalString(params, 'cursor', { maxLength: 4096 });
   const cursor = rawCursor ? decodeCursor(rawCursor) : null;
   if (rawCursor && !cursor) throw invalidRequest('cursor is not valid');
-  return readHistory(ctx, { sessionKey, limit, maxBytes, maxChars, cursor });
+  const query = { sessionKey, limit, maxBytes, maxChars, cursor };
+  return hooked(ctx, query, await readHistory(ctx, query));
 };
 
 const abort: Handler = async (params, ctx) => {

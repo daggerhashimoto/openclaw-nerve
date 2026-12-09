@@ -167,6 +167,15 @@ export class RunManager {
     return this.active.has(sessionKey) || (this.queues.get(sessionKey)?.length ?? 0) > 0;
   }
 
+  /** The runs Hermes holds now (posted, not settled), one per session at most. */
+  activeRuns(): RunRef[] {
+    const out: RunRef[] = [];
+    for (const live of this.active.values()) {
+      if (live.hermesRunId) out.push({ runId: live.runId, sessionKey: live.sessionKey, hermesRunId: live.hermesRunId });
+    }
+    return out;
+  }
+
   /** The run going in a session, as chat.history reports it; null when none has been posted. */
   snapshot(sessionKey: string): InFlightSnapshot | null {
     const live = this.active.get(sessionKey);

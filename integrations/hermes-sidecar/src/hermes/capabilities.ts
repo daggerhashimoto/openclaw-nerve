@@ -2,7 +2,10 @@
  * Hermes health and capabilities (gateway/platforms/api_server.py:2268 `/health`, :49-83
  * `/v1/capabilities`). `/health` needs no key and answers `{status, platform, version}`.
  *
- * HS-09 adds the startup version check against the pinned Hermes release here.
+ * `GET /health/detailed` (:2273, needs the key) reports readiness checks, gateway state and API
+ * server metrics (HS-R0 capture health-detailed.json): HS-02's `status` and HS-09's probes read it.
+ *
+ * HS-09 owns this file from here on (startup version check, route probes).
  */
 import type { HermesTransport } from './http.js';
 
@@ -14,6 +17,8 @@ export interface HermesHealth {
 export interface CapabilitiesApi {
   health(options?: { timeoutMs?: number }): Promise<HermesHealth>;
   capabilities(): Promise<Record<string, unknown>>;
+  /** The detailed health document, as Hermes sends it (an object). */
+  healthDetailed(): Promise<Record<string, unknown>>;
 }
 
 export function createCapabilitiesApi(transport: HermesTransport): CapabilitiesApi {
@@ -30,6 +35,11 @@ export function createCapabilitiesApi(transport: HermesTransport): CapabilitiesA
     async capabilities() {
       const res = await transport.request({ method: 'GET', path: ['v1', 'capabilities'] });
       return res.body && typeof res.body === 'object' ? res.body as Record<string, unknown> : {};
+    },
+
+    async healthDetailed() {
+      const res = await transport.request({ method: 'GET', path: ['health', 'detailed'], timeoutMs: 5_000 });
+      return res.body && typeof res.body === 'object' && !Array.isArray(res.body) ? res.body as Record<string, unknown> : {};
     },
   };
 }

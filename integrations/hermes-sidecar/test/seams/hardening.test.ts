@@ -1,0 +1,109 @@
+/**
+ * The hardening and probes seams (src/protocol/hardening.ts, src/probes.ts): every door asks its
+ * hook, and the limits and health checks come from them. Tests replace the hooks through
+ * `startSidecar({ hardening, probes })`; HS-10 and HS-09 fill the modules themselves.
+ */
+import http from 'node:http';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { ErrorCodes } from '../../src/protocol/frames.js';
+import { GatewayClient, sleep, startHarness, TEST_TOKEN, type Harness } from '../helpers/harness.js';
+
+let h: Harness;
+afterEach(async () => {
+  await h?.close();
+});
+
+function get(port: number, path: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path }, (res) => {
+      let body = '';
+      res.on('data', (c: Buffer) => { body += c; });
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+    }).on('error', reject);
+  });
+}
+
+describe('hardening hooks', () => {
+  it('refuses a socket before the upgrade', async () => {
+    h = await startHarness({ sidecar: { hardening: { admitSocket: (req) => (req.headers.origin === 'https://evil.example' ? { code: ErrorCodes.FORBIDDEN, message: 'origin not allowed' } : null) } } });
+    const refused = await new Promise<number>((resolve) => {
+      const ws = new WebSocket(h.sidecar.url, { origin: 'https://evil.example' });
+      ws.on('unexpected-response', (_req, res) => { resolve(res.statusCode ?? 0); ws.terminate(); });
+      ws.on('open', () => { resolve(101); ws.close(); });
+      ws.on('error', () => {});
+    });
+    expect(refused).toBe(403);
+    await expect(h.client()).resolves.toBeDefined();
+  });
+
+  it('refuses a connect after the token matched, and closes the socket', async () => {
+    const seen: Array<{ device: string; client: string }> = [];
+    h = await startHarness({
+      sidecar: {
+        hardening: {
+          admitConnect: (conn, request) => {
+            seen.push({ device: conn.device.status, client: request.clientId });
+            return request.clientId === 'openclaw-control-ui' ? null : { code: ErrorCodes.FORBIDDEN, message: 'client not allowed' };
+          },
+        },
+      },
+    });
+    await h.client();
+    const other = new GatewayClient(h.sidecar.url);
+    h.clients.push(other);
+    await other.open();
+    await other.waitFor(() => other.nonce !== null);
+    await expect(other.request('connect', { minProtocol: 4, maxProtocol: 4, client: { id: 'cli', version: '1', platform: 'node', mode: 'cli' }, auth: { token: TEST_TOKEN } }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN', message: 'client not allowed' });
+    await other.waitForClose();
+    expect(other.closeCode).toBe(1008);
+    expect(seen).toEqual([{ device: 'absent', client: 'openclaw-control-ui' }, { device: 'absent', client: 'cli' }]);
+  });
+
+  it('refuses a request and keeps the connection', async () => {
+    let calls = 0;
+    h = await startHarness({ sidecar: { hardening: { admitRequest: () => (++calls === 2 ? { code: ErrorCodes.UNAVAILABLE, message: 'slow down' } : null) } } });
+    const c = await h.client();
+    await expect(c.request('agents.list')).resolves.toBeDefined();
+    await expect(c.request('agents.list')).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'slow down' });
+    await expect(c.request('agents.list')).resolves.toBeDefined();
+  });
+
+  it('refuses an HTTP request, and sets limits', async () => {
+    h = await startHarness({
+      sidecar: {
+        hardening: {
+          admitHttp: (req) => (req.url?.startsWith('/health') ? { code: ErrorCodes.FORBIDDEN, message: 'not from here', httpStatus: 403 } : null),
+          limits: () => ({ policy: { tickIntervalMs: 12_345 }, maxConnections: 1 }),
+        },
+      },
+    });
+    expect(await get(h.sidecar.port, '/health')).toEqual({ status: 403, body: JSON.stringify({ ok: false, error: { type: 'FORBIDDEN', message: 'not from here' } }) });
+    const c = await h.client();
+    expect((c.hello!.policy as { tickIntervalMs: number }).tickIntervalMs).toBe(12_345);
+    const second = new GatewayClient(h.sidecar.url);
+    h.clients.push(second);
+    await second.open();
+    await second.waitForClose();
+    expect(second.closeCode).toBe(1013);
+  });
+});
+
+describe('probes', () => {
+  it('run their startup check once, and add their fields to /health', async () => {
+    let started = 0;
+    h = await startHarness({
+      sidecar: {
+        probes: {
+          startup: (ctx) => { started += 1; ctx.log.info('probed'); },
+          health: (ctx) => ({ testedVersion: ctx.hermesVersion() === '1.0.0' }),
+        },
+      },
+    });
+    await sleep(100);
+    expect(started).toBe(1);
+    const health = await get(h.sidecar.port, '/health');
+    expect(JSON.parse(health.body)).toEqual({ ok: true, status: 'live', hermes: 'ok', hermesVersion: '1.0.0', checks: { testedVersion: true } });
+  });
+});

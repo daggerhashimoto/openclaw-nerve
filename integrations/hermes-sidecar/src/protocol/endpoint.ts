@@ -24,10 +24,11 @@ import {
   okResponse,
   parseInboundFrame,
   unknownMethodError,
+  type ErrorCode,
   type ErrorShape,
   type RequestFrame,
 } from './frames.js';
-import { buildHelloOk, parseConnectParams, tokenMatches, unauthorizedError, type ConnectionPolicy } from './handshake.js';
+import { buildHelloOk, parseConnectParams, tokenMatches, unauthorizedError, type ConnectionPolicy, type ConnectRequest } from './handshake.js';
 import type { ConnectionHub } from './hub.js';
 import type { CallInfo, MethodRegistry } from './registry.js';
 import { scopeAllows } from './scopes.js';
@@ -51,6 +52,10 @@ export interface EndpointOptions<Ctx> {
   challengeTimeoutMs?: number;
   maxConnections?: number;
   maxInFlight?: number;
+  /** After the token matched, before hello-ok: a refusal closes the socket (hardening.ts). */
+  admitConnect?: (conn: Connection, request: ConnectRequest) => { code: ErrorCode; message: string } | null;
+  /** Before a request is dispatched: a refusal answers it, and the connection goes on. */
+  admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string } | null;
 }
 
 export class GatewayEndpoint<Ctx> {
@@ -164,6 +169,12 @@ export class GatewayEndpoint<Ctx> {
     conn.scopes = new Set(request.scopes);
     conn.clientId = request.clientId;
     conn.instanceId = request.instanceId;
+    const refusal = this.options.admitConnect?.(conn, request) ?? null;
+    if (refusal) {
+      this.options.log.warn('connect refused', { conn: conn.id, client: request.clientId, code: refusal.code });
+      fail(new MethodError(refusal.code, refusal.message), 'refused');
+      return;
+    }
     const { registry, policy, startedAt, serverVersion } = this.options;
     const sent = conn.send(okResponse(frame.id, buildHelloOk({
       connId: conn.id,
@@ -178,6 +189,7 @@ export class GatewayEndpoint<Ctx> {
     // A hello-ok the outbound budget refused closed the socket: no connection to report
     if (!sent) return;
     conn.phase = 'ready';
+    this.options.hub.markReady(conn);
     this.options.log.info('client connected', {
       conn: conn.id,
       client: request.clientId,
@@ -190,6 +202,11 @@ export class GatewayEndpoint<Ctx> {
     const { registry, ctx, log } = this.options;
     if (frame.method === 'connect') {
       conn.send(errorResponse(frame.id, invalidRequest('already connected').toShape()));
+      return;
+    }
+    const refusal = this.options.admitRequest?.(conn, frame) ?? null;
+    if (refusal) {
+      conn.send(errorResponse(frame.id, new MethodError(refusal.code, refusal.message).toShape()));
       return;
     }
     const method = registry.lookup(frame.method);
@@ -210,6 +227,7 @@ export class GatewayEndpoint<Ctx> {
       connId: conn.id,
       scopes: conn.scopes,
       afterResponse: (fn) => { after.push(fn); },
+      connection: conn,
     };
     conn.inFlight += 1;
     try {

@@ -3,14 +3,16 @@
  * Reads the environment (see README.md), starts the sidecar, and stops it cleanly on SIGTERM or
  * SIGINT. A second signal exits at once.
  */
-import { ConfigError, parseConfig } from './config.js';
+import { ConfigError } from './config.js';
 import { createLogger, redact } from './log.js';
-import { startSidecar } from './server.js';
+import { loadConfiguration, startSidecar } from './server.js';
 
 async function main(): Promise<void> {
   let config;
+  let settings;
   try {
-    config = parseConfig(process.env);
+    // The core's settings and every group's, checked together: all problems in one report
+    ({ config, settings } = loadConfiguration(process.env));
   } catch (err) {
     if (err instanceof ConfigError) {
       process.stderr.write(`[hermes-sidecar] ${err.message}\n`);
@@ -28,7 +30,7 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
-  const sidecar = await startSidecar({ config, log });
+  const sidecar = await startSidecar({ config, log, settings });
   log.info(`listening on ${sidecar.url}`, {
     hermes: config.hermesUrl.origin,
     agentId: config.agentId,

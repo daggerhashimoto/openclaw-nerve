@@ -4,16 +4,22 @@
  * answer `{ok, result}` or `{ok: false, error: {message}}`).
  *
  * Seam for HS-08: it adds `sessions_history`, `subagents`, `sessions_list` and `session_status` to
- * TOOL_HANDLERS and flips their manifest entries. Until then every tool answers 404 "unsupported
- * tool", which Nerve's callers already treat as a failed tool call.
+ * TOOL_HANDLERS and flips their manifest entries. A tool that stands for a gateway method calls it
+ * with `ctx.invoke(method, params)` rather than importing another group's file; settings go in
+ * `toolSettings`. Until then every tool answers 404 "unsupported tool", which Nerve's callers
+ * already treat as a failed tool call.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SidecarContext } from '../methods/context.js';
 import { tokenMatches } from '../protocol/handshake.js';
+import { defineSettings } from '../settings.js';
 
 export type ToolHandler = (args: Readonly<Record<string, unknown>>, ctx: SidecarContext) => Promise<unknown>;
 
 export const TOOL_HANDLERS: Readonly<Record<string, ToolHandler>> = {};
+
+/** The tools facade's own environment settings (settings.ts); read with `ctx.settings.get(toolSettings)`. */
+export const toolSettings = defineSettings('tools', () => ({}));
 
 const MAX_BODY_BYTES = 256 * 1024;
 

@@ -8,6 +8,7 @@ import { createModelsApi, type ModelsApi } from './models.js';
 import { createRunsApi, type RunsApi } from './runs.js';
 import { createSessionsApi, type SessionsApi } from './sessions.js';
 import { createSkillsApi, type SkillsApi } from './skills.js';
+import { createUsageApi, type UsageApi } from './usage.js';
 
 export interface HermesClient {
   sessions: SessionsApi;
@@ -16,6 +17,7 @@ export interface HermesClient {
   jobs: JobsApi;
   models: ModelsApi;
   skills: SkillsApi;
+  usage: UsageApi;
   close(): void;
 }
 
@@ -27,6 +29,7 @@ export function createHermesClientFromTransport(transport: HermesTransport): Her
     jobs: createJobsApi(transport),
     models: createModelsApi(transport),
     skills: createSkillsApi(transport),
+    usage: createUsageApi(transport),
     close: () => transport.close(),
   };
 }

@@ -1,0 +1,13 @@
+{
+ "card": "hs-09",
+ "what": "conformance and drift guard: the frames; HS-09 validates other cards' payloads with their own files (test/helpers/schema.ts validatePayload)",
+ "patterns": [
+  "^RequestFrame$",
+  "^ResponseFrame$",
+  "^EventFrame$",
+  "^HelloOk$",
+  "^ChatEvent$",
+  "^AgentEvent$"
+ ],
+ "note": "Owned by HS-09: add a pattern here and regenerate only hs-09.schema.json (scripts/extract-card-schemas.mjs ... hs-09)."
+}

@@ -73,6 +73,39 @@ export interface HermesRunStatus {
   output?: string;
   error?: string;
   last_event?: string;
+  /** The prompts the run waits on (HS-R0 captures approvals-once-run-waiting.json, clarify-choice-run-waiting.json). */
+  pending_controls?: HermesControlPrompt[];
+  /** The run's generation; an answer must name it (api_server_authority_runs.py:114 `respond_run`). */
+  execution_generation?: number;
+}
+
+/** Hermes' approval choices, in the order it sends them (captures INDEX "Surprises" 3). */
+export type HermesApprovalChoice = 'once' | 'deny' | 'session' | 'always';
+
+/**
+ * A prompt a run waits on: the `approval.request` / `clarify.request` event's fields, and an entry
+ * of `pending_controls` (captures approvals-once.sse, clarify-choice.sse). Answered with
+ * `request_id` = `prompt_id` and the same `execution_generation` (INDEX "Surprises" 1, 2).
+ */
+export interface HermesControlPrompt {
+  kind: 'approval' | 'clarify' | string;
+  prompt_id: string;
+  execution_generation: number;
+  /** approval: the command, and Hermes' description of why it asks. */
+  command?: string;
+  description?: string;
+  /** approval: HermesApprovalChoice values; clarify: the offered answers (decorated, "Surprises" 10). */
+  choices?: string[];
+  /** clarify */
+  question?: string;
+  multi_select?: boolean;
+}
+
+/** The answer to an approval or clarify answer (captures approvals-once-respond.json, clarify-choice-respond.json). */
+export interface HermesControlAnswered {
+  run_id: string;
+  status: string;
+  prompt_id: string;
 }
 
 /** One run event, as `GET /v1/runs/{id}/events` sends it; fields beyond `event` vary by kind. */
@@ -162,6 +195,18 @@ export function asRunAccepted(value: unknown): HermesRunAccepted {
 export function asRunStatus(value: unknown): HermesRunStatus {
   if (!isRecord(value) || typeof value.run_id !== 'string' || typeof value.status !== 'string') throw protocolError('run status');
   return value as unknown as HermesRunStatus;
+}
+
+export function asControlAnswered(value: unknown): HermesControlAnswered {
+  if (!isRecord(value) || typeof value.run_id !== 'string' || typeof value.status !== 'string') throw protocolError('control answer');
+  return { run_id: value.run_id, status: value.status, prompt_id: typeof value.prompt_id === 'string' ? value.prompt_id : '' };
+}
+
+/** A control prompt from an event or a `pending_controls` entry, or null when it is not one. */
+export function asControlPrompt(value: unknown): HermesControlPrompt | null {
+  if (!isRecord(value) || typeof value.prompt_id !== 'string' || !value.prompt_id) return null;
+  if (typeof value.execution_generation !== 'number' || !Number.isInteger(value.execution_generation)) return null;
+  return value as unknown as HermesControlPrompt;
 }
 
 /** A run event from one SSE `data` payload, or null for anything that is not one. */

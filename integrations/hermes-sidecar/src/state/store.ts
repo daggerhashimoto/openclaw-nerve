@@ -181,6 +181,30 @@ function isMainKey(key: string): boolean {
   return /^agent:[^:]+:main$/.test(key);
 }
 
+/**
+ * A persistent key → value table of one owner (a method group, the tools, the hardening), kept in
+ * the state file under `ext.<owner>`: HS-01's per-session model, HS-07's poll cursors, and so on.
+ * Bounded (oldest set first is dropped); values are JSON and never hold a credential.
+ */
+export interface ExtensionTable<T> {
+  get(key: string): T | null;
+  set(key: string, value: T): void;
+  delete(key: string): void;
+  keys(): string[];
+  entries(): Array<[string, T]>;
+  clear(): void;
+  readonly size: number;
+}
+
+export interface ExtensionOptions<T> {
+  /** Entries kept; the oldest set is dropped past it. Default 1000. */
+  maxEntries?: number;
+  /** Checks a value read back from the file; null drops it. Default: kept as it is. */
+  parse?: (value: unknown) => T | null;
+}
+
+const OWNER_RE = /^[a-z][a-z0-9-]{0,63}$/;
+
 /** Writes the serialized state to its file (atomically); replaceable in tests. */
 export type StateWriter = (file: string, data: string) => Promise<void>;
 
@@ -188,6 +212,9 @@ export class SidecarState {
   private readonly sessions = new Map<string, SessionMapEntry>();
   private readonly sends = new Map<string, SendRecord>();
   private readonly runs = new Map<string, RunRecord>();
+  /** Extension tables opened in this process, and ones read from the file but not opened yet. */
+  private readonly extensions = new Map<string, { table: Map<string, unknown>; max: number }>();
+  private readonly extensionsRaw = new Map<string, Record<string, unknown>>();
   private readonly file: string;
   private readonly log: Logger;
   private readonly limits: StateLimits;
@@ -239,6 +266,54 @@ export class SidecarState {
       const loaded = loadRun(key, entry);
       if (loaded) this.runs.set(key, loaded);
     }
+    for (const [owner, table] of Object.entries(asRecord(root.ext) ?? {})) {
+      const entries = asRecord(table);
+      if (OWNER_RE.test(owner) && entries) this.extensionsRaw.set(owner, entries);
+    }
+  }
+
+  // ─── Extension tables ───────────────────────────────────────────────────────
+
+  /** The persistent table of one owner (see ExtensionTable). Open it once, from the owner's own file. */
+  extension<T>(owner: string, options: ExtensionOptions<T> = {}): ExtensionTable<T> {
+    if (!OWNER_RE.test(owner)) throw new Error(`extension owner must be lowercase letters, digits and -: ${owner.slice(0, 64)}`);
+    let slot = this.extensions.get(owner);
+    if (!slot) {
+      const max = Math.max(1, options.maxEntries ?? 1_000);
+      const table = new Map<string, unknown>();
+      for (const [key, raw] of Object.entries(this.extensionsRaw.get(owner) ?? {})) {
+        const value = options.parse ? options.parse(raw) : raw;
+        if (value !== null && value !== undefined) table.set(key, value);
+      }
+      this.extensionsRaw.delete(owner);
+      while (table.size > max) table.delete(table.keys().next().value as string);
+      slot = { table, max };
+      this.extensions.set(owner, slot);
+    }
+    const { table, max } = slot;
+    const changed = () => this.changed();
+    return {
+      get: (key) => (table.has(key) ? table.get(key) as T : null),
+      set: (key, value) => {
+        table.delete(key);
+        table.set(key, value);
+        while (table.size > max) table.delete(table.keys().next().value as string);
+        changed();
+      },
+      delete: (key) => {
+        if (table.delete(key)) changed();
+      },
+      keys: () => [...table.keys()],
+      entries: () => [...table.entries()] as Array<[string, T]>,
+      clear: () => {
+        if (table.size === 0) return;
+        table.clear();
+        changed();
+      },
+      get size() {
+        return table.size;
+      },
+    };
   }
 
   // ─── Session-key map ────────────────────────────────────────────────────────
@@ -365,6 +440,12 @@ export class SidecarState {
       sessions: Object.fromEntries(this.sessions),
       sends: Object.fromEntries(this.sends),
       runs: Object.fromEntries(this.runs),
+      ...(this.extensions.size + this.extensionsRaw.size > 0 ? {
+        ext: {
+          ...Object.fromEntries(this.extensionsRaw),
+          ...Object.fromEntries([...this.extensions].map(([owner, slot]) => [owner, Object.fromEntries(slot.table)])),
+        },
+      } : {}),
     });
   }
 

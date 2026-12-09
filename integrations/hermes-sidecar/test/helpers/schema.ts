@@ -38,6 +38,45 @@ export function validator(definition: string | null): ValidateFunction {
   return fn;
 }
 
+// ─── One card's payloads ───────────────────────────────────────────────────────
+
+const CARD_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/protocol');
+const cardAjv = new Ajv({ allErrors: true, strict: false, validateFormats: false });
+const cardsLoaded = new Set<string>();
+
+/**
+ * The validator of a definition in a card's own schema file (test/fixtures/protocol/<card>.schema.json,
+ * written by scripts/extract-card-schemas.mjs from <card>.roots.json), or in the core subset for
+ * `core`. With HERMES_SIDECAR_PROTOCOL_SCHEMA set, the full schema it names is used for every card.
+ */
+export function cardValidator(card: string, definition: string): ValidateFunction {
+  if (process.env.HERMES_SIDECAR_PROTOCOL_SCHEMA || card === 'core') return validator(definition);
+  if (!/^hs-\d{2}$/.test(card)) throw new Error(`no schema file for card ${card}`);
+  const id = `card-${card}`;
+  if (!cardsLoaded.has(card)) {
+    const file = JSON.parse(readFileSync(path.join(CARD_DIR, `${card}.schema.json`), 'utf8')) as Record<string, unknown>;
+    delete file.$id;
+    cardAjv.addSchema(file, id);
+    cardsLoaded.add(card);
+  }
+  const fn = cardAjv.getSchema(`${id}#/definitions/${definition}`);
+  if (!fn) throw new Error(`${definition} is not in ${card}.schema.json: add a pattern to ${card}.roots.json and regenerate it`);
+  return fn;
+}
+
+/** Why a payload does not match a definition of a card's schema; empty when it does. */
+export function validatePayload(card: string, definition: string, value: unknown): string[] {
+  const fn = cardValidator(card, definition);
+  if (fn(value)) return [];
+  return (fn.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}${(e.params as { additionalProperty?: string }).additionalProperty ? ` (${(e.params as { additionalProperty: string }).additionalProperty})` : ''}`);
+}
+
+/** Throw a readable error unless a payload matches a definition of a card's schema. */
+export function expectValidPayload(card: string, definition: string, value: unknown): void {
+  const errors = validatePayload(card, definition, value);
+  if (errors.length > 0) throw new Error(`${definition} (${card}): ${errors.slice(0, 6).join('; ')}`);
+}
+
 export interface LoggedFrame {
   dir: 'in' | 'out';
   conn: string;

@@ -12,7 +12,10 @@
  * @openclaw/gateway-protocol 2026.12.2 protocol.schema.json); the registry enforces it.
  *
  * When a card implements a method it flips that method's entry here: the one change in shared
- * code its PR needs. Entries are grouped by card so those changes do not touch each other.
+ * code its PR needs. Entries are grouped by card, each group set apart by a blank line and a
+ * comment, so two cards' changes never touch each other (git merges them without a conflict).
+ * A method of a group that is off (`enabled` false, HS-05's questions without clarify) stays
+ * `implemented` here; the startup check allows for it.
  */
 
 export type ManifestStatus = 'implemented' | 'unsupported';
@@ -123,17 +126,26 @@ export const TOOLS: readonly ToolEntry[] = [
 ];
 
 export const EVENTS: readonly EventEntry[] = [
+  // HS-00
   { kind: 'event', name: 'connect.challenge', status: 'implemented', owner: 'HS-00' },
   { kind: 'event', name: 'tick', status: 'implemented', owner: 'HS-00' },
   { kind: 'event', name: 'shutdown', status: 'implemented', owner: 'HS-00' },
   { kind: 'event', name: 'chat', status: 'implemented', owner: 'HS-00' },
   { kind: 'event', name: 'agent', status: 'implemented', owner: 'HS-00' },
   { kind: 'event', name: 'sessions.changed', status: 'implemented', owner: 'HS-00', reason: 'HS-00 sends it at the end of runs the sidecar started; HS-07 adds the rest' },
+
+  // HS-07: session events
   { kind: 'event', name: 'session.message', status: 'unsupported', owner: 'HS-07', reason: NOT_YET },
+
+  // HS-04: approvals
   { kind: 'event', name: 'exec.approval.requested', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },
   { kind: 'event', name: 'exec.approval.resolved', status: 'unsupported', owner: 'HS-04', reason: NOT_YET },
+
+  // HS-05: questions
   { kind: 'event', name: 'question.requested', status: 'unsupported', owner: 'HS-05', reason: NOT_YET },
   { kind: 'event', name: 'question.resolved', status: 'unsupported', owner: 'HS-05', reason: NOT_YET },
+
+  // Left out of v1
   { kind: 'event', name: 'cron', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },
   { kind: 'event', name: 'presence', status: 'unsupported', owner: 'v1-out', reason: 'Nerve has no listener for it (only a type in src/types.ts)' },
 ];

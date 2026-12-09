@@ -44,6 +44,7 @@ function sessionJson(session: FakeSession, rows: FakeRow[]): Record<string, unkn
     has_system_prompt: false,
     has_model_config: false,
     is_internal_child: false,
+    ...session.extra,
   };
 }
 
@@ -67,8 +68,13 @@ export function register(fake: FakeHermes): void {
   fake.route('GET', '/api/sessions', (req, res) => {
     const limit = Math.min(Number(req.query.get('limit') ?? 50) || 50, 200);
     const offset = Number(req.query.get('offset') ?? 0) || 0;
+    // `source` filters by origin; delegate children (a `parent_session_id` in `extra`) only with include_children
+    const source = req.query.get('source');
+    const children = ['1', 'true', 'yes', 'on'].includes((req.query.get('include_children') ?? '').toLowerCase());
     const tips = [...store.sessions.values()]
       .filter((s) => s.rotatedTo === null && !s.hidden)
+      .filter((s) => !source || s.source === source)
+      .filter((s) => children || !s.extra.parent_session_id)
       .sort((a, b) => b.lastActive - a.lastActive);
     const page = tips.slice(offset, offset + limit);
     sendJson(res, 200, {
@@ -104,6 +110,16 @@ export function register(fake: FakeHermes): void {
       return;
     }
     sendJson(res, 200, { object: 'hermes.session', session: sessionJson(session, store.rowsOf(session.id)) });
+  });
+
+  // DELETE /api/sessions/{id} (api_server.py:2677; captures sessions-delete.json, sessions-delete-error-unknown.json)
+  fake.route('DELETE', '/api/sessions/:id', (req, res) => {
+    if (!store.sessions.has(req.params.id)) {
+      sendError(res, 404, `Session not found: ${req.params.id}`, 'session_not_found');
+      return;
+    }
+    store.deleteSession(req.params.id);
+    sendJson(res, 200, { object: 'hermes.session.deleted', id: req.params.id, deleted: true });
   });
 
   fake.route('GET', '/api/sessions/:id/messages', (req, res) => {

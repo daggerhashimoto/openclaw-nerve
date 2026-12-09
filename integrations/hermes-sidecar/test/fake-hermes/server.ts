@@ -39,6 +39,15 @@ interface Route {
  * answer reflects the store as it is after the wait); `after` builds the answer now and holds its
  * body back (the answer reflects the store as it was).
  */
+/** A one-shot failure on a route: the next `remaining` requests get `status` with Hermes' error envelope. */
+interface FailRule {
+  method: string;
+  pattern: string;
+  status: number;
+  code: string;
+  remaining: number;
+}
+
 interface DelayRule {
   method: string;
   pattern: string;
@@ -85,6 +94,8 @@ export class FakeHermes {
   failWith: number | null = null;
   private readonly routes: Route[] = [];
   private readonly delays: DelayRule[] = [];
+  private readonly failures: FailRule[] = [];
+  private readonly areas = new Map<string, unknown>();
   private readonly server: http.Server;
   private readonly sockets = new Set<Socket>();
   private port = 0;
@@ -117,6 +128,30 @@ export class FakeHermes {
   /** Delay the next `times` requests to a route (its pattern as registered, e.g. `/api/sessions/:id/messages`). */
   delayNext(method: string, pattern: string, ms: number, options: { mode?: 'before' | 'after'; times?: number } = {}): void {
     this.delays.push({ method, pattern, ms, mode: options.mode ?? 'before', remaining: options.times ?? 1 });
+  }
+
+  /**
+   * Fail the next `times` requests to a route with `status` (a page that cannot be read, a Hermes
+   * that is busy): HS-09's scripted controls, and any card's error paths.
+   */
+  failNext(method: string, pattern: string, status: number, options: { code?: string; times?: number } = {}): void {
+    this.failures.push({ method, pattern, status, code: options.code ?? 'fake_failure', remaining: options.times ?? 1 });
+  }
+
+  /**
+   * State of one fake area (jobs, approvals, usage, ...), made by `init` on first use. An area
+   * file keeps its own model here instead of editing store.ts.
+   */
+  area<T>(name: string, init: () => T): T {
+    if (!this.areas.has(name)) this.areas.set(name, init());
+    return this.areas.get(name) as T;
+  }
+
+  private takeFailure(route: Route): FailRule | null {
+    const rule = this.failures.find((f) => f.method === route.method && f.pattern === route.pattern && f.remaining > 0);
+    if (!rule) return null;
+    rule.remaining -= 1;
+    return rule;
   }
 
   private takeDelay(route: Route): DelayRule | null {
@@ -229,6 +264,11 @@ export class FakeHermes {
     if (found.route.auth && !authorized) {
       // gateway/platforms/api_server.py:1405 `_auth_failed_response`
       sendJson(res, 401, { error: { message: 'Invalid gateway API key (API_SERVER_KEY)', type: 'gateway_auth_error', code: 'gateway_auth_failed' } });
+      return;
+    }
+    const failure = this.takeFailure(found.route);
+    if (failure) {
+      sendError(res, failure.status, 'fake hermes is failing this route on purpose', failure.code);
       return;
     }
     const delay = this.takeDelay(found.route);

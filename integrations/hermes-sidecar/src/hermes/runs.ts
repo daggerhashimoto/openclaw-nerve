@@ -9,12 +9,26 @@
  * - status: GET /v1/runs/{id} (:1287)
  * - stop: POST /v1/runs/{id}/stop (:1546; `{status: "stopping"}` or the terminal status)
  *
- * Approval and clarify answers (`/approval`, `/clarify`) are HS-04 and HS-05's; they add calls here.
+ * - approval / clarify: POST /v1/runs/{id}/approval and /clarify, whose body is exactly
+ *   `{request_id, execution_generation, choice}` / `{request_id, execution_generation, answer}`
+ *   (api_server_authority_runs.py:114 `respond_run`; any other key set is 400 `invalid_params`, an
+ *   old generation 409 `stale_generation`, an answered or unknown prompt 409
+ *   `approval_not_pending`, also for clarify). HS-04 and HS-05 use these; they add nothing here.
  */
 import type { HermesTransport } from './http.js';
 import { HermesError } from './http.js';
 import { SseParser } from './sse.js';
-import { asRunAccepted, asRunEvent, asRunStatus, type HermesRunAccepted, type HermesRunEvent, type HermesRunStatus } from './types.js';
+import {
+  asControlAnswered,
+  asRunAccepted,
+  asRunEvent,
+  asRunStatus,
+  type HermesApprovalChoice,
+  type HermesControlAnswered,
+  type HermesRunAccepted,
+  type HermesRunEvent,
+  type HermesRunStatus,
+} from './types.js';
 
 /** A run's event stream; iterate it for events, `close()` to stop reading. */
 export interface RunEventStream extends AsyncIterable<HermesRunEvent> {
@@ -27,11 +41,15 @@ export interface RunsApi {
    * routes only on the body (HS-R0 capture runs-events-model-locked-session.sse,
    * api_server_runs.py:843-846).
    */
-  start(options: { input: string; sessionId: string; idempotencyKey: string; model?: string; provider?: string }): Promise<HermesRunAccepted>;
+  start(options: { input: string; sessionId?: string; idempotencyKey: string; model?: string; provider?: string }): Promise<HermesRunAccepted>;
   /** Events after `lastSeq` (all retained ones when it is undefined). */
   events(runId: string, options?: { lastSeq?: number; idleTimeoutMs?: number }): Promise<RunEventStream>;
   status(runId: string): Promise<HermesRunStatus>;
   stop(runId: string): Promise<HermesRunStatus | { run_id: string; status: string }>;
+  /** Answer an approval prompt (`prompt_id` and `execution_generation` from the event or `pending_controls`). */
+  approval(runId: string, answer: { promptId: string; executionGeneration: number; choice: HermesApprovalChoice }): Promise<HermesControlAnswered>;
+  /** Answer a clarify prompt; an empty answer skips the question (session_pending_controls.py:97-103). */
+  clarify(runId: string, answer: { promptId: string; executionGeneration: number; answer: string }): Promise<HermesControlAnswered>;
 }
 
 /** How long a run stream may stay silent before it counts as dropped (Hermes keeps it alive every 10 s). */
@@ -49,7 +67,8 @@ export function createRunsApi(transport: HermesTransport): RunsApi {
         method: 'POST',
         path: ['v1', 'runs'],
         headers: { 'Idempotency-Key': idempotencyKey },
-        body: { input, session_id: sessionId, ...(model ? { model } : {}), ...(provider ? { provider } : {}) },
+        // Without a session id the run gets a session named after its run id (api_server_runs.py:878)
+        body: { input, ...(sessionId ? { session_id: sessionId } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}) },
       });
       return asRunAccepted(res.body);
     },
@@ -97,6 +116,24 @@ export function createRunsApi(transport: HermesTransport): RunsApi {
     async stop(runId) {
       const res = await transport.request({ method: 'POST', path: ['v1', 'runs', runId, 'stop'], body: {} });
       return asRunStatus(res.body);
+    },
+
+    async approval(runId, { promptId, executionGeneration, choice }) {
+      const res = await transport.request({
+        method: 'POST',
+        path: ['v1', 'runs', runId, 'approval'],
+        body: { request_id: promptId, execution_generation: executionGeneration, choice },
+      });
+      return asControlAnswered(res.body);
+    },
+
+    async clarify(runId, { promptId, executionGeneration, answer }) {
+      const res = await transport.request({
+        method: 'POST',
+        path: ['v1', 'runs', runId, 'clarify'],
+        body: { request_id: promptId, execution_generation: executionGeneration, answer },
+      });
+      return asControlAnswered(res.body);
     },
   };
 }

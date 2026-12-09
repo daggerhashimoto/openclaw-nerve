@@ -75,6 +75,8 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     config: testConfig(fake, stateDir!, options.env),
     log: options.log ?? silentLogger,
     timing: { ...FAST_TIMING, ...options.timing },
+    // Group settings come from the same object as the core's, never from the process environment
+    env: { ...options.env },
     ...options.sidecar,
   });
   let sidecar: RunningSidecar;

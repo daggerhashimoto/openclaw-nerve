@@ -38,6 +38,7 @@ export class Connection {
   inFlight = 0;
   /** Answered the last heartbeat ping. */
   alive = true;
+  private readonly extensions = new Map<string, unknown>();
   private seq = 0;
   private readonly options: ConnectionOptions;
 
@@ -50,6 +51,15 @@ export class Connection {
 
   get ready(): boolean {
     return this.phase === 'ready';
+  }
+
+  /**
+   * Per-connection state of one owner (a method group, the hardening): made by `init` on first use,
+   * dropped with the connection. Owners keep to their own name.
+   */
+  data<T>(owner: string, init: () => T): T {
+    if (!this.extensions.has(owner)) this.extensions.set(owner, init());
+    return this.extensions.get(owner) as T;
   }
 
   /** The seq the next event frame gets (tests). */

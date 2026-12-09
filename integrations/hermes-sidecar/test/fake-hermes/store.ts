@@ -39,6 +39,26 @@ export interface FakeSession {
   archived: boolean;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * More fields for this session's rows in `GET /api/sessions[/{id}]` (cost columns, `pinned`,
+   * `parent_session_id`, ...): a card sets them here rather than editing the sessions area.
+   */
+  extra: Record<string, unknown>;
+}
+
+/**
+ * A prompt a scripted tool raises before it can finish: `approval.request` or `clarify.request`
+ * (HS-R0 captures approvals-*.sse, clarify-*.sse). The run waits until it is answered through
+ * `FakeStore.answerControl` (the approvals and clarify areas' routes), stopped, or timed out.
+ */
+export interface ControlSpec {
+  kind: 'approval' | 'clarify';
+  /** The event's own fields: `command`, `description`, `choices` (approval) or `question`, `choices`, `multi_select` (clarify). */
+  fields?: Record<string, unknown>;
+  /** Unanswered after this long: an approval fails closed, a clarify goes on with no answer ("Surprises" 6). */
+  timeoutMs?: number;
+  /** Whether the tool fails for an answer (null: unanswered). Default: an approval fails unless allowed. */
+  failsOn?: (answer: string | null) => boolean;
 }
 
 export interface FakeRow {
@@ -63,7 +83,7 @@ export type Step =
   | { delta: string }
   | { interim: string; alreadyStreamed?: boolean }
   | { reasoning: string }
-  | { tool: string; preview?: string; args?: Record<string, unknown>; result?: string; error?: boolean; ms?: number; noCallId?: boolean; narration?: string }
+  | { tool: string; preview?: string; args?: Record<string, unknown>; result?: string; error?: boolean; ms?: number; noCallId?: boolean; narration?: string; control?: ControlSpec }
   | { hang: true }
   | { complete: string; reasoning?: string }
   | { steer: string }
@@ -73,7 +93,15 @@ export type Step =
   | { forgetStream: true }
   | { emit: string; fields?: Record<string, unknown> };
 
-export type RunStatus = 'running' | 'stopping' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
+export type RunStatus = 'running' | 'waiting_for_approval' | 'stopping' | 'completed' | 'cancelled' | 'failed' | 'interrupted';
+
+/** A control prompt the run waits on, as `pending_controls` lists it. */
+export interface PendingControl {
+  kind: 'approval' | 'clarify';
+  prompt_id: string;
+  execution_generation: number;
+  [field: string]: unknown;
+}
 
 export type StreamItem = { seq: number; payload: Record<string, unknown> } | 'end' | 'drop';
 
@@ -93,6 +121,14 @@ export interface FakeRun {
   stopRequested: boolean;
   wake: (() => void) | null;
   done: Promise<void>;
+  /** The run's execution generation; an answer must name it. */
+  generation: number;
+  /** Prompts waiting for an answer. */
+  pending: PendingControl[];
+  /** Answers given, in order ({prompt_id, value}; null for a prompt that timed out). */
+  answers: Array<{ kind: string; prompt_id: string; value: string | null }>;
+  /** `*.settled` events held back until the run ends (an approval that timed out). */
+  lateSettles: PendingControl[];
 }
 
 const now = () => Date.now() / 1000;
@@ -141,6 +177,7 @@ export class FakeStore {
       archived: false,
       inputTokens: 0,
       outputTokens: 0,
+      extra: {},
     };
     this.sessions.set(id, session);
     this.rows.set(id, []);
@@ -214,15 +251,18 @@ export class FakeStore {
   // ─── Runs ──────────────────────────────────────────────────────────────────
 
   activeRuns(): number {
-    return [...this.runs.values()].filter((run) => run.status === 'running' || run.status === 'stopping').length;
+    return [...this.runs.values()].filter((run) => run.status === 'running' || run.status === 'waiting_for_approval' || run.status === 'stopping').length;
   }
 
-  startRun(sessionId: string, input: string): FakeRun {
-    if (!this.resolve(sessionId)) this.createSession({ id: sessionId });
-    const tip = this.resolve(sessionId)!;
+  /** Start a scripted run; with no session id, its session is named after the run (api_server_runs.py:878). */
+  startRun(sessionId: string | null, input: string): FakeRun {
+    const runId = `run_${randomBytes(16).toString('hex')}`;
+    const target = sessionId ?? runId;
+    if (!this.resolve(target)) this.createSession({ id: target });
+    const tip = this.resolve(target)!;
     const steps = this.scripts.shift() ?? this.script(input);
     const run: FakeRun = {
-      id: `run_${randomBytes(16).toString('hex')}`,
+      id: runId,
       sessionId: tip.id,
       input,
       status: 'running',
@@ -237,6 +277,10 @@ export class FakeStore {
       stopRequested: false,
       wake: null,
       done: Promise.resolve(),
+      generation: 1,
+      pending: [],
+      answers: [],
+      lateSettles: [],
     };
     this.runs.set(run.id, run);
     run.done = this.play(run, steps);
@@ -244,10 +288,65 @@ export class FakeStore {
   }
 
   stop(run: FakeRun): void {
-    if (run.status !== 'running') return;
+    if (run.status !== 'running' && run.status !== 'waiting_for_approval') return;
     run.status = 'stopping';
     run.stopRequested = true;
     run.wake?.();
+  }
+
+  /**
+   * Answer a control prompt as Hermes' `POST /v1/runs/{id}/approval` or `/clarify` does
+   * (gateway/platforms/api_server_authority_runs.py:114 `respond_run`; captures approvals-*,
+   * clarify-error-*). Returns the HTTP status and body to send.
+   */
+  answerControl(runId: string, kind: 'approval' | 'clarify', body: unknown): { status: number; body: unknown } {
+    const error = (status: number, code: string, message = code) => ({
+      status, body: { error: { message, type: 'invalid_request_error', param: null, code } },
+    });
+    const run = this.runs.get(runId);
+    if (!run) return error(404, 'run_not_found', `Run not found: ${runId}`);
+    const field = kind === 'approval' ? 'choice' : 'answer';
+    const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort() : [];
+    if (keys.join(',') !== ['execution_generation', field, 'request_id'].sort().join(',')) return error(400, 'invalid_params');
+    const { request_id: promptId, execution_generation: generation } = body as Record<string, unknown>;
+    const value = (body as Record<string, unknown>)[field];
+    const live = run.status === 'running' || run.status === 'waiting_for_approval';
+    if (!live || generation !== run.generation) return error(409, 'stale_generation');
+    const at = run.pending.findIndex((p) => p.kind === kind && p.prompt_id === promptId);
+    if (at < 0 || typeof value !== 'string') return error(409, 'approval_not_pending');
+    const [prompt] = run.pending.splice(at, 1);
+    run.answers.push({ kind, prompt_id: prompt.prompt_id, value });
+    if (run.pending.length === 0 && run.status === 'waiting_for_approval') run.status = 'running';
+    this.emit(run, `${kind}.settled`, { prompt_id: prompt.prompt_id, execution_generation: prompt.execution_generation });
+    run.wake?.();
+    return { status: 200, body: { run_id: run.id, status: 'resolved', prompt_id: prompt.prompt_id } };
+  }
+
+  /** Raise a control prompt and wait for its answer; null when it timed out or the run stopped. */
+  private async control(run: FakeRun, spec: ControlSpec): Promise<{ answer: string | null; stopped: boolean }> {
+    const prompt: PendingControl = {
+      kind: spec.kind,
+      prompt_id: randomBytes(spec.kind === 'approval' ? 16 : 5).toString('hex'),
+      execution_generation: run.generation,
+      ...spec.fields,
+    };
+    run.pending.push(prompt);
+    if (spec.kind === 'approval') run.status = 'waiting_for_approval';
+    this.emit(run, `${spec.kind}.request`, { ...prompt });
+    const deadline = spec.timeoutMs !== undefined ? Date.now() + spec.timeoutMs : Number.POSITIVE_INFINITY;
+    const answered = () => run.answers.some((a) => a.prompt_id === prompt.prompt_id);
+    while (!answered() && !run.stopRequested && !this.closed && Date.now() < deadline) {
+      await this.wait(run, Math.min(60_000, Math.max(1, deadline - Date.now())));
+    }
+    if (answered()) return { answer: run.answers.find((a) => a.prompt_id === prompt.prompt_id)!.value, stopped: false };
+    if (run.stopRequested || this.closed) return { answer: null, stopped: true };
+    // Timed out: no answer; a clarify settles now, an approval when the run ends
+    run.pending = run.pending.filter((p) => p !== prompt);
+    if (run.pending.length === 0 && run.status === 'waiting_for_approval') run.status = 'running';
+    run.answers.push({ kind: spec.kind, prompt_id: prompt.prompt_id, value: null });
+    if (spec.kind === 'clarify') this.emit(run, 'clarify.settled', { prompt_id: prompt.prompt_id, execution_generation: prompt.execution_generation });
+    else run.lateSettles.push(prompt);
+    return { answer: null, stopped: false };
   }
 
   /** Let runs waiting at `{gate: name}` go on (and any that reach it later). */
@@ -289,7 +388,11 @@ export class FakeStore {
     for (const subscriber of run.subscribers) subscriber(item);
   }
 
-  private finish(run: FakeRun, status: Exclude<RunStatus, 'running' | 'stopping'>, fields: Record<string, unknown> = {}): void {
+  private finish(run: FakeRun, status: Exclude<RunStatus, 'running' | 'waiting_for_approval' | 'stopping'>, fields: Record<string, unknown> = {}): void {
+    for (const prompt of run.lateSettles.splice(0)) {
+      this.emit(run, `${prompt.kind}.settled`, { prompt_id: prompt.prompt_id, execution_generation: prompt.execution_generation });
+    }
+    run.pending = [];
     run.status = status;
     if (typeof fields.output === 'string') run.output = fields.output;
     if (typeof fields.error === 'string') run.error = fields.error;
@@ -342,15 +445,22 @@ export class FakeStore {
         });
         openTool = { id, name: step.tool, noCallId: step.noCallId ?? false };
         this.emit(run, 'tool.started', { tool: step.tool, preview: step.preview ?? '', ...(step.noCallId ? {} : { tool_call_id: id }) });
+        let failed = step.error ?? false;
+        if (step.control) {
+          const { answer, stopped } = await this.control(run, step.control);
+          if (stopped) break;
+          const failsOn = step.control.failsOn ?? ((a: string | null) => step.control!.kind === 'approval' && (a === null || a === 'deny'));
+          if (failsOn(answer)) failed = true;
+        }
         if (step.ms) await this.wait(run, step.ms);
         if (run.stopRequested || this.closed) break;
         this.appendRow(run.sessionId, {
           role: 'tool',
-          content: JSON.stringify({ output: step.result ?? '', exit_code: step.error ? 1 : 0, error: step.error ? 'command failed' : null }),
+          content: JSON.stringify({ output: step.result ?? '', exit_code: failed ? 1 : 0, error: failed ? 'command failed' : null }),
           tool_call_id: id,
           tool_name: step.tool,
         });
-        this.emit(run, 'tool.completed', { tool: step.tool, duration: (step.ms ?? 0) / 1000, error: step.error ?? false, ...(step.noCallId ? {} : { tool_call_id: id }), preview: '' });
+        this.emit(run, 'tool.completed', { tool: step.tool, duration: (step.ms ?? 0) / 1000, error: failed, ...(step.noCallId ? {} : { tool_call_id: id }), preview: '' });
         openTool = null;
         toolsRan += 1;
         text = '';
@@ -398,6 +508,10 @@ export class FakeStore {
         });
         this.emit(run, 'tool.completed', { tool: openTool.name, duration: 0, error: true, ...(openTool.noCallId ? {} : { tool_call_id: openTool.id }), preview: '' });
         this.appendRow(run.sessionId, { role: 'assistant', content: '', finish_reason: 'interrupted', display_kind: 'hidden' });
+        // Stopping settles the prompts the run waited on (captures approvals-stop-while-pending-events.sse)
+        for (const prompt of run.pending.splice(0)) {
+          this.emit(run, `${prompt.kind}.settled`, { prompt_id: prompt.prompt_id, execution_generation: prompt.execution_generation });
+        }
       } else if (toolsRan === 0) {
         reason = 'interrupted_during_api_call';
         this.appendRow(run.sessionId, { role: 'assistant', content: CANNED_STOP_REPLY, display_kind: 'failed_turn' });

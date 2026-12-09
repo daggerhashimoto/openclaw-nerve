@@ -18,7 +18,7 @@ import { HermesError } from './hermes/http.js';
 import { createLogger, redact, type Logger } from './log.js';
 import { implementedMethods, methodScope } from './manifest.js';
 import { SessionKeys } from './mapping/sessionKeys.js';
-import type { SidecarContext } from './methods/context.js';
+import type { Group, SidecarContext } from './methods/context.js';
 import { METHOD_GROUPS } from './methods/index.js';
 import { GatewayEndpoint, PROTOCOL_EVENTS } from './protocol/endpoint.js';
 import { openFrameLog, type FrameLog } from './protocol/frameLog.js';
@@ -27,7 +27,13 @@ import type { ConnectionPolicy } from './protocol/handshake.js';
 import { ConnectionHub } from './protocol/hub.js';
 import { MethodRegistry } from './protocol/registry.js';
 import { SidecarState, type StateLimits } from './state/store.js';
-import { handleToolsInvoke } from './tools/invoke.js';
+import { handleToolsInvoke, toolSettings } from './tools/invoke.js';
+import { ConfigError, parseConfig } from './config.js';
+import { hardening as defaultHardening, type Hardening, type Refusal } from './protocol/hardening.js';
+import { unknownMethodError } from './protocol/frames.js';
+import type { CallInfo, MethodGroup } from './protocol/registry.js';
+import { probes as defaultProbes, type Probes } from './probes.js';
+import { parseSettings, type Env, type SettingsSpec, type SettingsStore } from './settings.js';
 
 export const SIDECAR_VERSION = '0.1.0';
 
@@ -46,6 +52,55 @@ export interface SidecarOptions {
   stateLimits?: Partial<StateLimits>;
   policy?: Partial<ConnectionPolicy>;
   challengeTimeoutMs?: number;
+  /**
+   * The settings of the groups, the tools, the hardening and the probes, already parsed
+   * (`loadConfiguration`). Without it they are parsed from `env`.
+   */
+  settings?: SettingsStore;
+  /** Where settings are read when `settings` is not given (tests pass an object); default the process environment. */
+  env?: Env;
+  /** Method groups to run instead of METHOD_GROUPS (tests of a seam). The manifest check is skipped then. */
+  groups?: readonly Group[];
+  /** Hooks to use instead of protocol/hardening.ts (tests). */
+  hardening?: Partial<Hardening>;
+  /** Hooks to use instead of probes.ts (tests). */
+  probes?: Partial<Probes>;
+  /** How long startup waits for a group's `enabled` answer before taking it as disabled. */
+  enableTimeoutMs?: number;
+}
+
+/** Every settings spec the sidecar parses: each group's, the tools', the hardening's, the probes'. */
+export function settingsSpecs(
+  groups: readonly Group[] = METHOD_GROUPS,
+  hardening: Pick<Hardening, 'settings'> = defaultHardening,
+  probes: Pick<Probes, 'settings'> = defaultProbes,
+): SettingsSpec<unknown>[] {
+  return [...groups.map((group) => group.settings).filter((spec): spec is SettingsSpec<unknown> => Boolean(spec)), toolSettings, hardening.settings, probes.settings];
+}
+
+/**
+ * The core configuration and every owner's settings, from one environment. All problems are
+ * reported together, in one ConfigError, each naming its variable and never its value.
+ */
+export function loadConfiguration(env: Env, options: { homedir?: string } = {}): { config: SidecarConfig; settings: SettingsStore } {
+  const problems: string[] = [];
+  let config: SidecarConfig | null = null;
+  try {
+    config = parseConfig(env, options);
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    problems.push(...err.problems);
+  }
+  const parsed = parseSettings(settingsSpecs(), env);
+  problems.push(...parsed.problems);
+  if (problems.length > 0 || !config) throw new ConfigError(problems);
+  return { config, settings: parsed.store };
+}
+
+function httpRefusal(res: http.ServerResponse, refusal: Refusal): void {
+  const body = JSON.stringify({ ok: false, error: { type: refusal.code, message: refusal.message } });
+  res.writeHead(refusal.httpStatus ?? 403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(body);
 }
 
 export interface RunningSidecar {
@@ -74,6 +129,15 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
   const log = options.log ?? createLogger({ level: config.logLevel, secrets });
   const scrub = (text: string) => redact(text, secrets) as string;
   const startedAt = Date.now();
+  const groups = options.groups ?? METHOD_GROUPS;
+  const hardening: Hardening = { ...defaultHardening, ...options.hardening };
+  const probes: Probes = { ...defaultProbes, ...options.probes };
+  let settings = options.settings;
+  if (!settings) {
+    const parsed = parseSettings(settingsSpecs(groups, hardening, probes), options.env ?? process.env);
+    if (parsed.problems.length > 0) throw new ConfigError(parsed.problems);
+    settings = parsed.store;
+  }
 
   const state = await SidecarState.open(config.stateDir, { log, limits: options.stateLimits });
   const hermes = options.hermes ?? createHermesClient({
@@ -112,17 +176,61 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
     scrub,
     startedAt,
     hermesVersion: () => hermesVersion,
+    settings,
+    invoke: (method, params = {}) => invoke(method, params),
+    hooks: { history: new Set() },
   };
 
-  const registry = new MethodRegistry<SidecarContext>(METHOD_GROUPS, methodScope, PROTOCOL_EVENTS);
-  const advertised = registry.methods();
-  const declared = implementedMethods();
-  if (advertised.join(',') !== declared.join(',')) {
-    throw new Error(`method groups and manifest disagree: advertised [${advertised.join(', ')}], manifest implements [${declared.join(', ')}]`);
+  // Which groups run: each decides once, at startup (a probe gets a few seconds at most)
+  const enabled: MethodGroup<SidecarContext>[] = [];
+  const disabledMethods = new Set<string>();
+  for (const group of groups) {
+    let on = true;
+    if (group.enabled) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        on = await Promise.race([
+          Promise.resolve(group.enabled(ctx)),
+          new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), options.enableTimeoutMs ?? 5_000); }),
+        ]);
+      } catch (err) {
+        log.warn('a method group could not tell whether it runs; it is off', { group: group.name, error: err });
+        on = false;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    if (on) enabled.push(group);
+    else {
+      for (const name of Object.keys(group.handlers)) disabledMethods.add(name);
+      log.info('method group is off', { group: group.name });
+    }
   }
 
+  const registry = new MethodRegistry<SidecarContext>(enabled, methodScope, PROTOCOL_EVENTS);
+  if (!options.groups) {
+    const advertised = registry.methods();
+    // A group that is off advertises nothing, though the manifest says its methods are implemented
+    const declared = implementedMethods().filter((name) => !disabledMethods.has(name));
+    if (advertised.join(',') !== declared.join(',')) {
+      throw new Error(`method groups and manifest disagree: advertised [${advertised.join(', ')}], manifest implements [${declared.join(', ')}]`);
+    }
+  }
+
+  /** ctx.invoke: a registered method called from inside the sidecar, with every scope. */
+  const invoke = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
+    const found = registry.lookup(method);
+    if (!found) throw unknownMethodError(method);
+    const after: Array<() => void> = [];
+    const call: CallInfo = { connId: 'internal', scopes: new Set(['operator.admin']), afterResponse: (fn) => { after.push(fn); } };
+    const result = await found.handler(params, ctx, call);
+    for (const fn of after) fn();
+    return result;
+  };
+
+  const limits = hardening.limits(ctx);
   const frameLog: FrameLog | null = config.frameLog ? openFrameLog(config.frameLog, secrets) : null;
-  const policy: ConnectionPolicy = { ...DEFAULT_POLICY, ...options.policy };
+  const policy: ConnectionPolicy = { ...DEFAULT_POLICY, ...limits.policy, ...options.policy };
   const endpoint = new GatewayEndpoint<SidecarContext>({
     registry,
     ctx,
@@ -135,10 +243,21 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
     frameLog,
     mapError: hermesErrorShape,
     challengeTimeoutMs: options.challengeTimeoutMs,
+    maxConnections: limits.maxConnections,
+    maxInFlight: limits.maxInFlight,
+    admitConnect: (conn, request) => hardening.admitConnect(conn, request, ctx),
+    admitRequest: (conn, frame) => hardening.admitRequest(conn, frame, ctx),
   });
 
   const server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
+    if (path === '/health' || path === '/tools/invoke') {
+      const refusal = hardening.admitHttp(req, ctx);
+      if (refusal) {
+        httpRefusal(res, refusal);
+        return;
+      }
+    }
     if (path === '/health') {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.writeHead(405, { Allow: 'GET, HEAD' });
@@ -146,9 +265,16 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
         return;
       }
       void probeHermes().then((ok) => {
+        let checks: Record<string, unknown> = {};
+        try {
+          checks = probes.health(ctx);
+        } catch (err) {
+          log.error('health checks failed', { error: err });
+        }
+        const extra = Object.keys(checks).length > 0 ? { checks } : {};
         const body = JSON.stringify(ok
-          ? { ok: true, status: 'live', hermes: 'ok', ...(hermesVersion ? { hermesVersion } : {}) }
-          : { ok: false, status: 'hermes-unreachable', hermes: 'unreachable' });
+          ? { ok: true, status: 'live', hermes: 'ok', ...(hermesVersion ? { hermesVersion } : {}), ...extra }
+          : { ok: false, status: 'hermes-unreachable', hermes: 'unreachable', ...extra });
         res.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(req.method === 'HEAD' ? undefined : body);
       });
@@ -170,6 +296,12 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: policy.maxPayload, perMessageDeflate: false });
   server.on('upgrade', (req, socket, head) => {
+    const refusal = hardening.admitSocket(req, ctx);
+    if (refusal) {
+      const status = refusal.httpStatus ?? 403;
+      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => endpoint.handle(ws, req));
   });
 
@@ -184,7 +316,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
   const host = config.host.includes(':') && !config.host.startsWith('[') ? `[${config.host}]` : config.host;
 
   const detach: Array<() => void | Promise<void>> = [];
-  for (const group of METHOD_GROUPS) {
+  for (const group of enabled) {
     const dispose = group.attach?.(ctx);
     if (dispose) detach.push(dispose);
   }
@@ -192,7 +324,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
   void probeHermes().then((ok) => {
     if (ok) log.info('Hermes reachable', { version: hermesVersion });
     else log.warn('Hermes is not reachable yet; requests will fail until it is');
-  });
+  }).then(() => probes.startup(ctx)).catch((err) => log.error('startup checks failed', { error: err }));
   await runs.resume();
 
   let closing: Promise<void> | null = null;

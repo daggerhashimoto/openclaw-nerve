@@ -70,6 +70,11 @@ export function register(fake: FakeHermes): void {
       return;
     }
     const sessionId = typeof body.session_id === 'string' && body.session_id ? body.session_id : `run_session_${store.runs.size + 1}`;
+    if (store.fenced.has(sessionId)) {
+      // A run addressed to a deleted session (HS-R0 capture runs-start-error-deleted-session.json)
+      sendError(res, 409, 'not_found', 'not_found');
+      return;
+    }
     const run = store.startRun(sessionId, input);
     if (key) store.idempotency.set(key, { fingerprint, runId: run.id });
     sendJson(res, 202, { run_id: run.id, status: 'started', replayed: false });

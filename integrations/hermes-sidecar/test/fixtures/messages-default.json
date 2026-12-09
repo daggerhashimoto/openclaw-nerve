@@ -1,0 +1,279 @@
+{
+  "capture": "messages-default",
+  "area": "messages",
+  "captured_at": "2026-12-09T21:30:08.314816Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "rig": "hermes-dev-rig.service on 127.0.0.1:8742 (HS-R0)",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server_store.py:98",
+  "note": "No params: latest page of up to 500, with pagination.next_cursor.",
+  "request": {
+    "method": "GET",
+    "path": "/api/sessions/hsr0-seed-paging/messages",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "5173",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 32,
+    "body": {
+      "object": "list",
+      "session_id": "hsr0-seed-paging",
+      "data": [
+        {
+          "id": 108,
+          "session_id": "hsr0-seed-paging",
+          "role": "user",
+          "content": "Use the terminal tool to run `echo page-1`, then reply 'done 1'.",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1796851797.425562,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": "internal_notification"
+        },
+        {
+          "id": 109,
+          "session_id": "hsr0-seed-paging",
+          "role": "assistant",
+          "content": "",
+          "tool_call_id": null,
+          "tool_calls": [
+            {
+              "id": "call_feeda80b1533425c8b68b273",
+              "call_id": "call_feeda80b1533425c8b68b273",
+              "response_item_id": "fc_feeda80b1533425c8b68b273",
+              "type": "function",
+              "function": {
+                "name": "terminal",
+                "arguments": "{\"command\":\"echo page-1\"}"
+              }
+            }
+          ],
+          "tool_name": null,
+          "timestamp": 1796851800.3140075,
+          "token_count": null,
+          "finish_reason": "tool_calls",
+          "reasoning": null,
+          "reasoning_content": " ",
+          "display_kind": null
+        },
+        {
+          "id": 111,
+          "session_id": "hsr0-seed-paging",
+          "role": "tool",
+          "content": "{\"output\": \"page-1\", \"exit_code\": 0, \"error\": null}",
+          "tool_call_id": "call_feeda80b1533425c8b68b273",
+          "tool_calls": null,
+          "tool_name": "terminal",
+          "timestamp": 1796851800.917463,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 112,
+          "session_id": "hsr0-seed-paging",
+          "role": "assistant",
+          "content": "done 1",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1796851801.9347284,
+          "token_count": null,
+          "finish_reason": "stop",
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 113,
+          "session_id": "hsr0-seed-paging",
+          "role": "session_meta",
+          "content": null,
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1796851802.0077984,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 114,
+          "session_id": "hsr0-seed-paging",
+          "role": "user",
+          "content": "Use the terminal tool to run `echo page-2`, then reply 'done 2'.",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1796851802.123972,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": "internal_notification"
+        },
+        {
+          "id": 115,
+          "session_id": "hsr0-seed-paging",
+          "role": "assistant",
+          "content": "",
+          "tool_call_id": null,
+          "tool_calls": [
+            {
+              "id": "call_dd64ed1675c245ab82ff19ab",
+              "call_id": "call_dd64ed1675c245ab82ff19ab",
+              "response_item_id": "fc_dd64ed1675c245ab82ff19ab",
+              "type": "function",
+              "function": {
+                "name": "terminal",
+                "arguments": "{\"command\":\"echo page-2\"}"
+              }
+            }
+          ],
+          "tool_name": null,
+          "timestamp": 1796851803.5632358,
+          "token_count": null,
+          "finish_reason": "tool_calls",
+          "reasoning": null,
+          "reasoning_content": " ",
+          "display_kind": null
+        },
+        {
+          "id": 116,
+          "session_id": "hsr0-seed-paging",
+          "role": "tool",
+          "content": "{\"output\": \"page-2\", \"exit_code\": 0, \"error\": null}",
+          "tool_call_id": "call_dd64ed1675c245ab82ff19ab",
+          "tool_calls": null,
+          "tool_name": "terminal",
+          "timestamp": 1796851803.6857991,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 117,
+          "session_id": "hsr0-seed-paging",
+          "role": "assistant",
+          "content": "done 2",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1796851804.7310498,
+          "token_count": null,
+          "finish_reason": "stop",
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 118,
+          "session_id": "hsr0-seed-paging",
+          "role": "user",
+          "content": "Use the terminal tool to run `echo page-3`, then reply 'done 3'.",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1796851804.842257,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": "internal_notification"
+        },
+        {
+          "id": 120,
+          "session_id": "hsr0-seed-paging",
+          "role": "assistant",
+          "content": "",
+          "tool_call_id": null,
+          "tool_calls": [
+            {
+              "id": "call_87795a2315674b499aaafb8e",
+              "call_id": "call_87795a2315674b499aaafb8e",
+              "response_item_id": "fc_87795a2315674b499aaafb8e",
+              "type": "function",
+              "function": {
+                "name": "terminal",
+                "arguments": "{\"command\":\"echo page-3\"}"
+              }
+            }
+          ],
+          "tool_name": null,
+          "timestamp": 1796851806.395116,
+          "token_count": null,
+          "finish_reason": "tool_calls",
+          "reasoning": null,
+          "reasoning_content": " ",
+          "display_kind": null
+        },
+        {
+          "id": 121,
+          "session_id": "hsr0-seed-paging",
+          "role": "tool",
+          "content": "{\"output\": \"page-3\", \"exit_code\": 0, \"error\": null}",
+          "tool_call_id": "call_87795a2315674b499aaafb8e",
+          "tool_calls": null,
+          "tool_name": "terminal",
+          "timestamp": 1796851806.4891229,
+          "token_count": null,
+          "finish_reason": null,
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        },
+        {
+          "id": 126,
+          "session_id": "hsr0-seed-paging",
+          "role": "assistant",
+          "content": "done 3",
+          "tool_call_id": null,
+          "tool_calls": null,
+          "tool_name": null,
+          "timestamp": 1796851808.1449034,
+          "token_count": null,
+          "finish_reason": "stop",
+          "reasoning": null,
+          "reasoning_content": null,
+          "display_kind": null
+        }
+      ],
+      "pagination": {
+        "limit": 500,
+        "offset": 0,
+        "order": "latest",
+        "returned": 13,
+        "has_more": false,
+        "next_cursor": null
+      }
+    }
+  }
+}

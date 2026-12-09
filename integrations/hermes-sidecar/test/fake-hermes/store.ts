@@ -2,18 +2,24 @@
  * The fake Hermes' model: sessions (with compression lineage), transcript rows, and runs driven by
  * scripts.
  *
- * Shapes follow Hermes v1.0.0 at 2e0157dd and the captures in test/fixtures:
+ * Shapes follow Hermes v1.0.0 at 2e0157dd and the HS-R0 capture corpus (test/fixtures, and
+ * projects/nerve-strategy/hermes-sidecar/captures):
  * - session rows: gateway/platforms/api_server.py:2438 `_session_response`;
- * - message rows: api_server.py:2473 `_message_response` (hermes-v1-history-readback.json);
- * - run events: api_server_runs.py:179-184 and `_run_event` :263 (hermes-v1-runs-events.sse):
+ * - message rows: api_server.py:2473 `_message_response` (messages-default.json); prompts come back
+ *   with `display_kind: "internal_notification"`;
+ * - run events: api_server_runs.py:179-184 and `_run_event` :263 (runs-events-*.sse):
  *   `{event, run_id, timestamp, ...fields}` with `seq`, tool events carrying `tool_call_id`.
  *
- * Behaviour copied from the real server and the spike's live runs:
+ * Behaviour copied from the real server (the corpus, and the rig's `hsr0-seed-runs` transcript):
  * - a run persists the prompt, a `tool_calls` assistant row and a `tool` row per tool, then the
  *   reply row;
- * - a stop interrupts the open tool (its result row records the interruption, its
- *   `tool.completed` has `error: true`) and ends with `run.cancelled`; a stop before any tool ran
- *   stores Hermes' canned reply (agent/turn_failure_copy.py:60);
+ * - a stop mid-tool ends the tool with `tool.completed {error: true}`, stores the tool row as
+ *   `[Command interrupted]` (exit 130) and a hidden `interrupted` assistant row, then
+ *   `run.cancelled {turn_exit_reason: "interrupted_by_user"}` (runs-events-abort-mid-tool.sse);
+ * - a stop during the model call is a lone `run.cancelled {turn_exit_reason:
+ *   "interrupted_during_api_call"}` (runs-events-abort-before-tool.sse), and the transcript holds
+ *   Hermes' canned reply as a `failed_turn` row (agent/turn_failure_copy.py:60);
+ * - a steer lands as a `user` row with `display_kind: "steer"` inside the run;
  * - the event stream replays from `Last-Event-ID` and ends with `: stream closed`.
  */
 import { randomBytes } from 'node:crypto';
@@ -60,6 +66,7 @@ export type Step =
   | { tool: string; preview?: string; args?: Record<string, unknown>; result?: string; error?: boolean; ms?: number; noCallId?: boolean; narration?: string }
   | { hang: true }
   | { complete: string; reasoning?: string }
+  | { steer: string }
   | { fail: string }
   | { dropStream: true }
   | { forgetStream: true }
@@ -98,6 +105,8 @@ export class FakeStore {
   readonly rows = new Map<string, FakeRow[]>();
   readonly runs = new Map<string, FakeRun>();
   readonly idempotency = new Map<string, { fingerprint: string; runId: string }>();
+  /** Ids of deleted sessions: Hermes fences them, so they cannot be used or created again. */
+  readonly fenced = new Set<string>();
   /** Scripts for the next runs, taken in order; then `script(input)`. */
   readonly scripts: Step[][] = [];
   script: (input: string) => Step[] = defaultScript;
@@ -132,6 +141,15 @@ export class FakeStore {
     this.sessions.set(id, session);
     this.rows.set(id, []);
     return session;
+  }
+
+  /** Delete a session as Hermes' own apps can: its id is fenced from then on. */
+  deleteSession(id: string): void {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    this.sessions.delete(id);
+    this.rows.delete(session.rootId);
+    this.fenced.add(id);
   }
 
   /** The live tip of a session id (compression moves it on). */
@@ -261,7 +279,7 @@ export class FakeStore {
 
   private async play(run: FakeRun, steps: Step[]): Promise<void> {
     await this.wait(run, this.stepGapMs);
-    this.appendRow(run.sessionId, { role: 'user', content: run.input });
+    this.appendRow(run.sessionId, { role: 'user', content: run.input, display_kind: 'internal_notification' });
     let text = '';
     let toolsRan = 0;
     let openTool: { id: string; name: string; noCallId: boolean } | null = null;
@@ -301,6 +319,9 @@ export class FakeStore {
         openTool = null;
         toolsRan += 1;
         text = '';
+      } else if ('steer' in step) {
+        this.appendRow(run.sessionId, { role: 'user', content: `[OUT-OF-BAND USER MESSAGE] ${step.steer}`, display_kind: 'steer' });
+        this.emit(run, 'run.steered', { accepted: true });
       } else if ('hang' in step) {
         while (!run.stopRequested && !this.closed) await this.wait(run, 60_000);
       } else if ('complete' in step) {
@@ -330,18 +351,21 @@ export class FakeStore {
     }
     if (this.closed) return;
     if (run.stopRequested) {
+      let reason = 'interrupted_by_user';
       if (openTool) {
         this.appendRow(run.sessionId, {
           role: 'tool',
-          content: JSON.stringify({ output: '', exit_code: -1, error: 'Interrupted by user' }),
+          content: JSON.stringify({ output: '[Command interrupted]', exit_code: 130, error: null }),
           tool_call_id: openTool.id,
           tool_name: openTool.name,
         });
         this.emit(run, 'tool.completed', { tool: openTool.name, duration: 0, error: true, ...(openTool.noCallId ? {} : { tool_call_id: openTool.id }), preview: '' });
+        this.appendRow(run.sessionId, { role: 'assistant', content: '', finish_reason: 'interrupted', display_kind: 'hidden' });
       } else if (toolsRan === 0) {
-        this.appendRow(run.sessionId, { role: 'assistant', content: CANNED_STOP_REPLY, finish_reason: 'stop' });
+        reason = 'interrupted_during_api_call';
+        this.appendRow(run.sessionId, { role: 'assistant', content: CANNED_STOP_REPLY, display_kind: 'failed_turn' });
       }
-      this.finish(run, 'cancelled', { completed: false, partial: false, interrupted: true });
+      this.finish(run, 'cancelled', { completed: false, partial: false, interrupted: true, turn_exit_reason: reason });
       return;
     }
     // Steps ran out without an ending: complete with what was said

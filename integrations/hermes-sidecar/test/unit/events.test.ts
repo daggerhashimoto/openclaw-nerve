@@ -6,10 +6,23 @@ import { SseParser } from '../../src/hermes/sse.js';
 import { asRunEvent, type HermesRunEvent } from '../../src/hermes/types.js';
 import { RunTranslator, toolArgs } from '../../src/mapping/events.js';
 
-const fixture = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hermes-v1-runs-events.sse'), 'utf8');
+const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 
-function capturedEvents(): HermesRunEvent[] {
-  return new SseParser().push(fixture).map((m) => asRunEvent(m.data)!);
+/** The events of an HS-R0 capture of `GET /v1/runs/{id}/events`. */
+function capturedEvents(name = 'runs-events-tool-single'): HermesRunEvent[] {
+  return new SseParser().push(readFileSync(path.join(fixtures, `${name}.sse`), 'utf8')).map((m) => asRunEvent(m.data)!);
+}
+
+function play(name: string) {
+  const t = new RunTranslator({ runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', startedAt: 1_000, now: () => 5_000 });
+  const frames = [...t.start()];
+  let terminal = null;
+  for (const event of capturedEvents(name)) {
+    const out = t.translate(event);
+    frames.push(...out.frames);
+    terminal = out.terminal ?? terminal;
+  }
+  return { t, frames, terminal };
 }
 
 const make = () => new RunTranslator({ runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', startedAt: 1_000, now: () => 5_000 });
@@ -24,19 +37,42 @@ describe('RunTranslator', () => {
       frames.push(...out.frames);
       terminal = out.terminal ?? terminal;
     }
-    expect(terminal).toEqual({ kind: 'completed', status: 'completed', output: 'work dir file for tool test' });
+    expect(terminal).toEqual({ kind: 'completed', status: 'completed', output: 'Linux 7.0.0-44-generic' });
     frames.push(...t.finish(terminal!, null));
     expect(frames.map((f) => f.payload)).toEqual([
       { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 1, stream: 'lifecycle', ts: 5_000, data: { phase: 'start', startedAt: 1_000 } },
       { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 2, state: 'status', phase: 'waiting_for_model' },
-      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 3, stream: 'tool', ts: 5_000, data: { phase: 'start', name: 'terminal', toolCallId: 'call_00cb77c22c9740c4b535dbac', args: { command: 'cat hello.txt' } } },
-      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 4, stream: 'tool', ts: 5_000, data: { phase: 'result', name: 'terminal', toolCallId: 'call_00cb77c22c9740c4b535dbac', isError: false } },
-      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 5, state: 'delta', deltaText: '\n\nwork dir file', message: { role: 'assistant', content: [{ type: 'text', text: '\n\nwork dir file' }], timestamp: 5_000 } },
-      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 6, state: 'delta', deltaText: ' for tool test' },
+      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 3, stream: 'tool', ts: 5_000, data: { phase: 'start', name: 'terminal', toolCallId: 'call_c26e5dba2c5b416b95dca8f4', args: { command: 'uname -sr' } } },
+      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 4, stream: 'tool', ts: 5_000, data: { phase: 'result', name: 'terminal', toolCallId: 'call_c26e5dba2c5b416b95dca8f4', isError: false } },
+      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 5, state: 'delta', deltaText: '\n\nLinux 7.0.', message: { role: 'assistant', content: [{ type: 'text', text: '\n\nLinux 7.0.' }], timestamp: 5_000 } },
+      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 6, state: 'delta', deltaText: '0-44-generic' },
       { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 7, stream: 'lifecycle', ts: 5_000, data: { phase: 'end', endedAt: 5_000 } },
-      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 8, state: 'final', stopReason: 'stop', message: { role: 'assistant', content: [{ type: 'text', text: 'work dir file for tool test' }], timestamp: 5_000 } },
+      { runId: 'k1', sessionKey: 'agent:hermes:main', agentId: 'hermes', seq: 8, state: 'final', stopReason: 'stop', message: { role: 'assistant', content: [{ type: 'text', text: 'Linux 7.0.0-44-generic' }], timestamp: 5_000 } },
     ]);
     expect(frames.map((f) => f.event)).toEqual(['agent', 'chat', 'agent', 'agent', 'chat', 'chat', 'agent', 'chat']);
+  });
+
+  it('ends the captured abort mid-tool with a failed tool result, then aborted', () => {
+    const { t, frames, terminal } = play('runs-events-abort-mid-tool');
+    expect(terminal).toEqual({ kind: 'cancelled', status: 'cancelled', error: undefined });
+    frames.push(...t.finish(terminal!, null));
+    expect(frames.map((f) => f.payload.stream ? `agent:${f.payload.stream}:${(f.payload.data as { phase: string }).phase}` : `chat:${f.payload.state}`)).toEqual([
+      'agent:lifecycle:start', 'chat:status', 'agent:tool:start', 'agent:tool:result', 'agent:lifecycle:end', 'chat:aborted',
+    ]);
+    expect(frames[3].payload.data).toEqual({ phase: 'result', name: 'terminal', toolCallId: 'call_9dec2b97b30540a3999612c0', isError: true });
+  });
+
+  it('ends the captured abort during the model call (a lone run.cancelled) with Hermes\' stored reply', () => {
+    const { t, terminal } = play('runs-events-abort-before-tool');
+    expect(terminal).toMatchObject({ kind: 'cancelled' });
+    expect(t.finish(terminal!, 'Your request was not processed. Send it again if you still want me to carry it out.')[1].payload)
+      .toMatchObject({ state: 'aborted', message: { content: [{ type: 'text', text: expect.stringMatching(/^Your request was not processed/) }] } });
+  });
+
+  it('ends the captured failed run with its error', () => {
+    const { t, terminal } = play('runs-events-failed');
+    expect(terminal).toEqual({ kind: 'failed', status: 'failed', error: expect.stringMatching(/^Unknown provider 'hsr0-no-such-provider'/) });
+    expect(t.finish(terminal!, null)[1].payload).toMatchObject({ state: 'error', errorMessage: expect.stringMatching(/^Unknown provider/) });
   });
 
   it('starts a new text baseline after a tool, so narration is not glued to the answer', () => {

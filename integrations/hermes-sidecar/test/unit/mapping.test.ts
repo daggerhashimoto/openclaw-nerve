@@ -8,7 +8,8 @@ import { SessionKeys, slugOf } from '../../src/mapping/sessionKeys.js';
 import { CUT_MARKER, entryIdOf, mapRow, mapRows, rowIdOf, textOf } from '../../src/mapping/transcript.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const readback = (JSON.parse(readFileSync(path.join(here, '../fixtures/hermes-v1-history-readback.json'), 'utf8')) as { capture: unknown }).capture;
+/** HS-R0 capture of `GET /api/sessions/hsr0-seed-paging/messages`: three tool turns. */
+const readback = (JSON.parse(readFileSync(path.join(here, '../fixtures/messages-default.json'), 'utf8')) as { response: { body: unknown } }).response.body;
 
 describe('SessionKeys', () => {
   const keys = new SessionKeys('hermes');
@@ -41,31 +42,51 @@ describe('SessionKeys', () => {
 });
 
 describe('transcript rows', () => {
-  it('maps the captured Hermes read-back into the entries Nerve reads', () => {
+  it('maps the captured Hermes transcript into the entries Nerve reads', () => {
     const page = asMessagesPage(readback, 'x');
+    expect(page).toMatchObject({ sessionId: 'hsr0-seed-paging', hasMore: false, nextCursor: null });
     const entries = mapRows(page.rows, { maxChars: 8_000 });
-    expect(entries.map((e) => e.role)).toEqual(['user', 'assistant', 'toolResult', 'assistant']);
+    // session_meta (113) is not an entry; prompts come back as internal_notification and stay prompts
+    expect(entries.map((e) => `${e.__openclaw.id}:${e.role}`)).toEqual([
+      'h108:user', 'h109:assistant', 'h111:toolResult', 'h112:assistant',
+      'h114:user', 'h115:assistant', 'h116:toolResult', 'h117:assistant',
+      'h118:user', 'h120:assistant', 'h121:toolResult', 'h126:assistant',
+    ]);
     const [user, call, result, reply] = entries;
     expect(user).toEqual({
       role: 'user',
-      content: [{ type: 'text', text: 'Use your terminal tool to run `ls -la` in the current working directory, then tell me in one sentence which files are there.' }],
-      timestamp: 1796846544042,
-      __openclaw: { id: 'h1' },
+      content: [{ type: 'text', text: "Use the terminal tool to run `echo page-1`, then reply 'done 1'." }],
+      timestamp: expect.any(Number),
+      __openclaw: { id: 'h108' },
     });
-    // The capture's reasoning_content is a single space: no thinking block
-    expect(call.content).toEqual([{ type: 'toolCall', id: 'call_bb991e229cff4d65ad46be3f', name: 'terminal', arguments: { command: 'ls -la' } }]);
+    // reasoning_content is a single space here: no thinking block
+    expect(call.content).toEqual([{ type: 'toolCall', id: 'call_feeda80b1533425c8b68b273', name: 'terminal', arguments: { command: 'echo page-1' } }]);
     expect(call.stopReason).toBe('toolUse');
-    expect(result).toMatchObject({ toolCallId: 'call_bb991e229cff4d65ad46be3f', toolName: 'terminal', isError: false, __openclaw: { id: 'h3' } });
-    expect(reply).toMatchObject({ stopReason: 'stop', content: [{ type: 'text', text: 'The directory is empty except for one file, hello.txt (28 bytes).' }] });
+    expect(result).toMatchObject({ toolCallId: 'call_feeda80b1533425c8b68b273', toolName: 'terminal', isError: false, content: [{ type: 'text', text: '{"output": "page-1", "exit_code": 0, "error": null}' }] });
+    expect(reply).toMatchObject({ stopReason: 'stop', content: [{ type: 'text', text: 'done 1' }] });
   });
 
   it('puts the send\'s key on its prompt and the run on its rows', () => {
     const page = asMessagesPage(readback, 'x');
-    const bindings = (id: number) => (id === 1 ? { promptOf: 'k', runId: 'k' } : id === 4 ? { runId: 'k', terminal: true } : { runId: 'k' });
+    const bindings = (id: number) => (id === 108 ? { promptOf: 'k', runId: 'k' } : id === 112 ? { runId: 'k', terminal: true } : id < 113 ? { runId: 'k' } : null);
     const entries = mapRows(page.rows, { maxChars: 8_000, bindings });
     expect(entries[0].idempotencyKey).toBe('k:user');
-    expect(entries[1].__openclaw).toEqual({ id: 'h2', runId: 'k' });
-    expect(entries[3].__openclaw).toEqual({ id: 'h4', runId: 'k', runTerminal: true });
+    expect(entries[1].__openclaw).toEqual({ id: 'h109', runId: 'k' });
+    expect(entries[3].__openclaw).toEqual({ id: 'h112', runId: 'k', runTerminal: true });
+    expect(entries[4].__openclaw).toEqual({ id: 'h114' });
+  });
+
+  it('keeps what a stop leaves visible and hides what Hermes hid (rig transcript hsr0-seed-runs)', () => {
+    const rows = [
+      { id: 84, role: 'assistant', content: '', tool_calls: [{ id: 'c', function: { name: 'terminal', arguments: '{"command":"sleep 60"}' } }], finish_reason: 'tool_calls' },
+      { id: 85, role: 'tool', content: '{"output": "[Command interrupted]", "exit_code": 130, "error": null}', tool_call_id: 'c', tool_name: 'terminal' },
+      { id: 86, role: 'assistant', content: '', display_kind: 'hidden', finish_reason: 'interrupted' },
+      { id: 88, role: 'assistant', content: 'Your request was not processed. Send it again if you still want me to carry it out.', display_kind: 'failed_turn' },
+      { id: 96, role: 'user', content: '[OUT-OF-BAND USER MESSAGE] go on', display_kind: 'steer' },
+    ];
+    const entries = mapRows(rows, { maxChars: 8_000 });
+    expect(entries.map((e) => `${e.__openclaw.id}:${e.role}`)).toEqual(['h84:assistant', 'h85:toolResult', 'h88:assistant', 'h96:user']);
+    expect(entries[1].isError).toBe(true);
   });
 
   it('cuts long text fields as OpenClaw does, flagging the entry', () => {

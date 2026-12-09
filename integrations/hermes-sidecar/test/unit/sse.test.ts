@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SseParseError, SseParser, type SseMessage } from '../../src/hermes/sse.js';
 
-const fixture = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hermes-v1-runs-events.sse'), 'utf8');
+const fixture = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/runs-events-tool-single.sse'), 'utf8');
 
 function feed(chunks: string[]): SseMessage[] {
   const parser = new SseParser();

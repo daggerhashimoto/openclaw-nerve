@@ -1,7 +1,6 @@
 /**
  * Fake Hermes health and capabilities: `GET /health` (no key, gateway/platforms/api_server.py:2268)
- * and `GET /v1/capabilities`, answered with the live capture in
- * test/fixtures/hermes-v1-capabilities.json.
+ * and `GET /v1/capabilities`, answered with the HS-R0 capture in test/fixtures/capabilities.json.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,8 +9,8 @@ import type { FakeHermes } from './server.js';
 import { sendJson } from './server.js';
 
 // A path, not a URL object: in a jsdom test realm `URL` is jsdom's, which fs does not take
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/hermes-v1-capabilities.json');
-const capabilities = (JSON.parse(readFileSync(fixture, 'utf8')) as { capture: unknown }).capture;
+const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/capabilities.json');
+const capabilities = (JSON.parse(readFileSync(fixture, 'utf8')) as { response: { body: unknown } }).response.body;
 
 export function register(fake: FakeHermes): void {
   fake.route('GET', '/health', (_req, res) => {

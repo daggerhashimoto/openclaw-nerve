@@ -152,6 +152,25 @@ describe('chat.send and the run it starts', () => {
     expect(c.streamEvents('f1').at(-1)?.payload).toMatchObject({ state: 'error', errorMessage: 'provider said no' });
   });
 
+  it('sends the model a card supplies for the session in the run body (HS-01\'s seam)', async () => {
+    const c = await setup();
+    h.sidecar.ctx.runs.setRunOptions((key) => (key === MAIN ? { model: 'deepseek-v4.1-flash', provider: 'opencode-go' } : null));
+    await c.request('chat.send', { sessionKey: MAIN, message: 'pinned', idempotencyKey: 'pin' });
+    await c.waitForRunEnd('pin');
+    expect(runPosts()[0].body).toEqual({ input: 'pinned', session_id: expect.any(String), model: 'deepseek-v4.1-flash', provider: 'opencode-go' });
+  });
+
+  it('keeps a steer inside its run: the reply after it still ends the run', async () => {
+    const c = await setup();
+    script({ tool: 'terminal', preview: 'sleep 1', result: '' }, { steer: 'also say why' }, { complete: 'done, because you asked' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'sleep then explain', idempotencyKey: 'steered' });
+    await c.waitForRunEnd('steered');
+    const read = await history(c);
+    expect(read.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'toolResult', 'user', 'assistant']);
+    expect(read.messages[3].__openclaw.runId).toBe('steered');
+    expect(read.messages[4].__openclaw).toMatchObject({ runId: 'steered', runTerminal: true });
+  });
+
   it('pairs tool events Hermes sent without a tool_call_id', async () => {
     const c = await setup();
     script({ tool: 'read_file', preview: '/etc/hostname', noCallId: true, result: 'box' }, { complete: 'box' });
@@ -311,6 +330,37 @@ describe('a sidecar restart', () => {
     expect(runPosts()).toHaveLength(2);
     const read = await history(next);
     expect(read.messages.filter((m) => m.__openclaw.runTerminal).map((m) => m.__openclaw.runId)).toEqual(['r1', 'r2']);
+  });
+});
+
+describe('a session deleted in Hermes', () => {
+  it('starts the main conversation over in a new Hermes session', async () => {
+    const c = await setup();
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first life', idempotencyKey: 'life-1' });
+    await c.waitForRunEnd('life-1');
+    const old = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    h.fake.store.deleteSession(old);
+    // History reads as empty, as a reset conversation does
+    expect(await history(c)).toMatchObject({ messages: [], hasMore: false });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'second life', idempotencyKey: 'life-2' })).toEqual({ runId: 'life-2', status: 'started' });
+    await c.waitForRunEnd('life-2');
+    const now = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    expect(now).not.toBe(old);
+    const read = await history(c);
+    expect(read.sessionId).toBe(now);
+    expect(read.messages.map((m) => m.idempotencyKey).filter(Boolean)).toEqual(['life-2:user']);
+  });
+
+  it('refuses a send to another conversation that is gone, and reads it as empty', async () => {
+    h = await startHarness({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'doomed' }).id, 'q', 'a') });
+    const c = await h.client();
+    const key = 'agent:hermes:direct:doomed';
+    expect((await history(c, { sessionKey: key })).messages).toHaveLength(2);
+    h.fake.store.deleteSession('doomed');
+    await expect(c.request('chat.send', { sessionKey: key, message: 'hello?', idempotencyKey: 'gone-1' }))
+      .rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this Hermes session was deleted' });
+    expect(h.sidecar.ctx.state.send('gone-1')).toBeNull();
+    expect(await history(c, { sessionKey: key })).toMatchObject({ messages: [], hasMore: false });
   });
 });
 

@@ -67,6 +67,16 @@ describe('recordRunRows', () => {
     expect(recordRunRows(state, failed, [row(4, 'user', 'again'), row(5, 'assistant', 'partial')])).toBeNull();
   });
 
+  it('keeps a steer inside the run it was sent into', () => {
+    const record = send('k', 'go', { status: 'completed' });
+    const reply = recordRunRows(state, record, [
+      row(93, 'user', 'go'), row(94, 'assistant', '', { tool_calls: [{ id: 'c' }] }), row(95, 'tool', '{}'),
+      row(96, 'user', '[OUT-OF-BAND USER MESSAGE] also say why', { display_kind: 'steer' }), row(97, 'assistant', 'done, because'),
+    ]);
+    expect(reply?.id).toBe(97);
+    expect(state.send('k')).toMatchObject({ userRowId: 93, lastRowId: 97, terminalRowId: 97 });
+  });
+
   it('falls back to the first new user row when the text does not match (Hermes rewrote it)', () => {
     const record = send('k', 'what was sent', { status: 'completed' });
     recordRunRows(state, record, [row(10, 'user', 'what Hermes stored'), row(11, 'assistant', 'ok')]);

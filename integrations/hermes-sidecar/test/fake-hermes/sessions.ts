@@ -82,6 +82,10 @@ export function register(fake: FakeHermes): void {
 
   fake.route('POST', '/api/sessions', (req, res) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as { id?: unknown; title?: unknown };
+    if (typeof body.id === 'string' && store.fenced.has(body.id)) {
+      sendError(res, 409, `Session was deleted; its id cannot be reused: ${body.id}`, 'session_deleted');
+      return;
+    }
     if (typeof body.id === 'string' && store.sessions.has(body.id)) {
       sendError(res, 409, `Session already exists: ${body.id}`, 'session_exists');
       return;

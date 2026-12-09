@@ -1,0 +1,17 @@
+: provenance: Hermes Agent v1.0.0 (commit 2e0157dd930767521e3f9ed1a7f61a7b59a0576d), GET /v1/runs/{id}/events
+: (gateway/platforms/api_server_runs.py:1294), HS-R0 capture corpus file runs-events-abort-mid-tool.sse, 2026-12-09, rig on 127.0.0.1:8742,
+: model opencode-go/deepseek-v4.1-flash. The stream below is unchanged.
+
+: open
+
+id: 0
+data: {"event": "tool.started", "run_id": "run_f56a88c9eac0436188d5836faa04e77b", "timestamp": 1796851713.0499616, "tool": "terminal", "preview": "sleep 60", "tool_call_id": "call_9dec2b97b30540a3999612c0", "seq": 0}
+
+id: 1
+data: {"event": "tool.completed", "run_id": "run_f56a88c9eac0436188d5836faa04e77b", "timestamp": 1796851715.3586023, "tool": "terminal", "duration": 0, "error": true, "tool_call_id": "call_9dec2b97b30540a3999612c0", "preview": "", "seq": 1}
+
+id: 2
+data: {"event": "run.cancelled", "run_id": "run_f56a88c9eac0436188d5836faa04e77b", "timestamp": 1796851715.4747856, "completed": false, "partial": false, "interrupted": true, "turn_exit_reason": "interrupted_by_user", "seq": 2}
+
+: stream closed
+

@@ -411,7 +411,7 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
         </div>
       )}
 
-      {data?.error && (
+      {data?.error && !unavailable && (
         <p role="alert" className="m-0 shrink-0 border-b border-border px-3 py-1.5 text-[0.8rem] text-destructive">
           {data.stale ? 'Showing the last reading. ' : ''}Usage could not be read: {data.error}
         </p>

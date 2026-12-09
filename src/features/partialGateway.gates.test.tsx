@@ -190,8 +190,9 @@ describe('Memory tab on a workspace that lives on the gateway (agents.files.get)
 describe('Usage panel (the 501 from /api/tokens)', () => {
   it('shows the unavailable state, and no spend, for a typed answer', async () => {
     const { TokenUsage } = await import('@/features/dashboard/TokenUsage');
-    render(<TokenUsage data={{ entries: [], totalCost: 0, source: 'gateway', range: '30d', code: 'gateway_unsupported' }} onRangeChange={() => {}} />);
+    render(<TokenUsage data={{ entries: [], totalCost: 0, source: 'gateway', range: '30d', code: 'gateway_unsupported', error: 'Not available on this gateway.' }} onRangeChange={() => {}} />);
     expect(screen.getByText('Not available on this gateway')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText(/est\. spend/)).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Date range' })).not.toBeInTheDocument();
   });

@@ -237,7 +237,7 @@ afterEach(() => {
 });
 
 describe('D-34 (UX-08): unified Desk vocabulary across desktop, TopBar, and phone', () => {
-  it('uses waiting on you, working slot(s), done, Working slots, Idle, and Done today on phone', () => {
+  it('uses waiting on you, working, done, Working, Idle, and Done today on phone', () => {
     sessionMock.mockReturnValue({
       sessions: [
         ...baseSessions(),
@@ -279,10 +279,10 @@ describe('D-34 (UX-08): unified Desk vocabulary across desktop, TopBar, and phon
     const { unmount } = render(<AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />);
 
     const headline = screen.getByTestId('attention-headline');
-    expect(headline).toHaveAccessibleName('1 failing · 1 waiting on you · 2 working slots · 1 done');
+    expect(headline).toHaveAccessibleName('1 failing · 1 waiting on you · 2 working · 1 done');
     expect(headline.textContent).not.toMatch(/need(s)? you|in motion|landed/i);
 
-    expect(screen.getByRole('heading', { level: 2, name: /^Working slots/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /^Working\s*\d*$/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: /^Idle/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: /^Done today/ })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /In motion|Free now|Landed today/i })).toBeNull();
@@ -310,7 +310,7 @@ describe('D-34 (UX-08): unified Desk vocabulary across desktop, TopBar, and phon
     });
     setSources({ tasks: [reviewTask()] });
     render(<AttentionView active compact={true} kanbanEnabled onOpen={vi.fn()} />);
-    expect(screen.getByTestId('attention-headline')).toHaveAccessibleName('1 waiting on you · 1 working slot');
+    expect(screen.getByTestId('attention-headline')).toHaveAccessibleName('1 waiting on you · 1 working');
   });
 
   it('reconciles DESIGN.md phone paragraph to the single unified Desk vocabulary', () => {

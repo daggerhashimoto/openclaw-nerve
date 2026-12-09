@@ -335,9 +335,10 @@ function AgentGroupCard({
           >
             {group.name}
           </span>
-          <span className="font-mono text-[0.8rem] tabular text-live-text">
-            {`${group.slots.length} ${group.slots.length === 1 ? 'slot' : 'slots'}`}
-          </span>
+          {/* One thing running needs no count; more than one says how many. */}
+          {group.slots.length > 1 && (
+            <span className="font-mono text-[0.8rem] tabular text-live-text">{`${group.slots.length} running`}</span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5 text-[0.8rem]">
@@ -466,10 +467,10 @@ export const SlotRack = memo(function SlotRack({
       {compact ? (
         <>
           <h2 id="attention-slots-title" tabIndex={-1} className="sr-only">
-            Working slots
+            Working
           </h2>
           <span data-testid="attention-slots-count" className="sr-only">
-            {slotsBoard.slotCount > 0 ? `${slotsBoard.slotCount} active` : '0 active'}
+            {slotsBoard.slotCount}
           </span>
         </>
       ) : (
@@ -480,7 +481,7 @@ export const SlotRack = memo(function SlotRack({
               tabIndex={-1}
               className="m-0 text-[0.867rem] font-semibold text-foreground outline-none"
             >
-              Working slots
+              Working
             </h2>
             <span
               data-testid="attention-slots-count"
@@ -489,13 +490,8 @@ export const SlotRack = memo(function SlotRack({
                 slotsBoard.slotCount > 0 ? 'text-live-text' : 'text-muted-foreground',
               )}
             >
-              {slotsBoard.slotCount > 0 ? `${slotsBoard.slotCount} active` : '0 active'}
+              {slotsBoard.slotCount}
             </span>
-            {slotsBoard.agentCount > 0 && (
-              <span className="text-[0.8rem] text-muted-foreground">
-                {`· ${slotsBoard.agentCount} ${slotsBoard.agentCount === 1 ? 'agent' : 'agents'}`}
-              </span>
-            )}
           </div>
 
           {slotsBoard.slotCount > 1 && (() => {
@@ -503,14 +499,14 @@ export const SlotRack = memo(function SlotRack({
             const gridActive = density === 'grid' || (density === 'auto' && autoGrid);
             const listActive = !gridActive;
             return (
-              <div className="seg-track" role="group" aria-label="Slot layout">
+              <div className="seg-track" role="group" aria-label="Working layout">
                 <button
                   type="button"
-                  aria-label="Detailed slot list"
+                  aria-label="Detailed list"
                   aria-pressed={listActive}
                   data-active={listActive}
                   onClick={() => changeDensity('list')}
-                  title="Detailed slot rows"
+                  title="One detailed row each"
                   className="shell-chip gap-1 px-2! text-[0.8rem]!"
                 >
                   <List size={12} aria-hidden="true" />
@@ -518,11 +514,11 @@ export const SlotRack = memo(function SlotRack({
                 </button>
                 <button
                   type="button"
-                  aria-label="Compact two-column slot grid"
+                  aria-label="Compact two-column grid"
                   aria-pressed={gridActive}
                   data-active={gridActive}
                   onClick={() => changeDensity('grid')}
-                  title="2-up shard grid"
+                  title="Two columns"
                   className="shell-chip gap-1 px-2! text-[0.8rem]!"
                 >
                   <LayoutGrid size={12} aria-hidden="true" />
@@ -542,7 +538,7 @@ export const SlotRack = memo(function SlotRack({
               className="plate flex flex-col gap-2 px-3.5 py-3"
             >
               <span className="text-[0.867rem] text-foreground">
-                {totalAgents === 0 ? NO_CHATS_YET : 'All working slots are idle.'}
+                {totalAgents === 0 ? NO_CHATS_YET : 'Nothing is running.'}
               </span>
               {idleRosterLine}
             </div>
@@ -824,14 +820,14 @@ export const PhoneMotion = memo(function PhoneMotion({
         {groups.length > 0 ? (
           <PhoneHead
             id="attention-slots-title"
-            title="Working slots"
+            title="Working"
             count={slotsBoard.slotCount}
             tone="live"
             countTestId="attention-slots-count"
           />
         ) : (
           <h2 id="attention-slots-title" tabIndex={-1} className="sr-only">
-            Working slots
+            Working
           </h2>
         )}
         {noAgents && <p className="m-0 px-4 text-[0.867rem] text-muted-foreground">{NO_CHATS_YET}</p>}

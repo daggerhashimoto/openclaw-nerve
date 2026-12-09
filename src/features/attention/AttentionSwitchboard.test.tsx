@@ -242,14 +242,19 @@ describe('Attention Switchboard features', () => {
 
     renderSwitchboard();
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('4 working slots');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('4 working');
     const group = screen.getByTestId('slot-agent-group');
     expect(within(group).getAllByTestId('working-slot')).toHaveLength(4);
+    // The panel is titled Working with what runs; the agent says how many it runs.
+    expect(screen.getByRole('heading', { level: 2, name: 'Working' })).toBeInTheDocument();
+    expect(screen.getByTestId('attention-slots-count')).toHaveTextContent(/^4$/);
+    expect(group).toHaveTextContent('4 running');
+    expect(group).not.toHaveTextContent(/slots?\b/);
     const slotContainer = within(group).getAllByTestId('working-slot')[0].parentElement!;
     expect(slotContainer.className).toContain('@[28rem]:grid-cols-2');
 
-    // Operator switches to Detailed slot list -> persists in localStorage and switches to 1-column list.
-    const listBtn = screen.getByRole('button', { name: 'Detailed slot list' });
+    // Operator switches to the detailed list -> persists in localStorage and switches to 1-column list.
+    const listBtn = screen.getByRole('button', { name: 'Detailed list' });
     fireEvent.click(listBtn);
     expect(localStorage.getItem('nerve:attention:slotDensity')).toBe('list');
     expect(within(screen.getByTestId('slot-agent-group')).getAllByTestId('working-slot')[0].parentElement!.className).toContain('divide-y');
@@ -469,7 +474,7 @@ describe('Attention Switchboard features', () => {
     } as never);
     renderSwitchboard();
     expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName('1 waiting on you');
-    expect(screen.getByTestId('attention-slots-count')).toHaveTextContent('0 active');
+    expect(screen.getByTestId('attention-slots-count')).toHaveTextContent(/^0$/);
     // Not free either: the idle roster offers work to the other two only.
     expect(screen.getByTestId('slot-idle-roster')).not.toHaveTextContent('Linus');
   });

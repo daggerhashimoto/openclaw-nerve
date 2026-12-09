@@ -68,7 +68,7 @@ Terminology: agent, fleet, gateway, session, subagent, cron, workspace, memory, 
 - README with feature descriptions and capability table.
 - README screenshots under `docs/screenshots/`: a desktop hero, four phone screens and a gallery of twelve views.
 - Discord community and a public contributors graph on GitHub.
-- CHANGELOG with release history (current release 1.6.0).
+- CHANGELOG with release history (current release 1.7.0).
 
 Absent, do not fabricate: testimonials, user counts, star counts beyond the live badge, benchmarks, press, or named customers.
 

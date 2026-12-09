@@ -3,6 +3,8 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { gatewayLacksNow, useGatewayLacks } from '@/lib/gatewayMethods';
+import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 
 export interface SkillMissing {
   bins?: string[];
@@ -33,8 +35,11 @@ export function useSkills(agentId: string = 'main') {
   const abortRef = useRef<AbortController>(undefined);
   const requestVersionRef = useRef(0);
   const agentIdRef = useRef(agentId);
+  // A gateway that lists its methods without skills.status has no OpenClaw skills: nothing is asked.
+  const unavailable = useGatewayLacks('skills.status');
 
   const refresh = useCallback(async () => {
+    if (gatewayLacksNow('skills.status')) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -53,6 +58,11 @@ export function useSkills(agentId: string = 'main') {
       }
 
       const data = (await res.json().catch(() => null)) as { ok?: boolean; skills?: Skill[]; error?: string } | null;
+      if (isGatewayUnsupportedResponse(res.status, data)) {
+        setSkills([]);
+        setIsLoading(false);
+        return;
+      }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch skills');
 
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
@@ -85,5 +95,5 @@ export function useSkills(agentId: string = 'main') {
     return () => abortRef.current?.abort();
   }, [agentId, refresh]);
 
-  return { skills, isLoading, error, refresh };
+  return { skills, isLoading, error, refresh, unavailable };
 }

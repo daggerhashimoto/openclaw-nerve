@@ -8,6 +8,7 @@ import { InlineSelect } from '@/components/ui/InlineSelect';
 import { Button } from '@/components/ui/button';
 import { useWorkspaceFile } from '../hooks/useWorkspaceFile';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 import { createChatPathLinksTemplate, type ChatPathLinksSeedContext } from '@/features/chat/chatPathLinks';
 import { Pane } from '@/components/ui/Pane';
 import type { FileTreeChangeEvent } from '@/features/file-browser';
@@ -81,7 +82,7 @@ export function ConfigTab({
   onViewChange,
 }: ConfigTabProps) {
   const [selectedKey, setSelectedKey] = useState(() => getInitialSelectedKey(agentId));
-  const { content, isLoading, error, exists, load, save } = useWorkspaceFile(agentId);
+  const { content, isLoading, error, exists, load, save, unavailable } = useWorkspaceFile(agentId);
   const initialDraft = readPersistedDraft<string>(getConfigDraftKind(getInitialSelectedKey(agentId)), agentId);
   const [editing, setEditing] = useState(() => initialDraft !== null);
   const [editContent, setEditContent] = useState(() => initialDraft ?? '');
@@ -304,7 +305,8 @@ export function ConfigTab({
       )}
 
       <div className="flex-1 overflow-y-auto">
-        {!exists && !isLoading && !error && (
+        {unavailable && <GatewayUnavailable what="workspace files" />}
+        {!exists && !isLoading && !error && !unavailable && (
           <div className="px-3 py-4 text-center text-[0.8rem] text-muted-foreground">
             <p>File does not exist yet</p>
             <button

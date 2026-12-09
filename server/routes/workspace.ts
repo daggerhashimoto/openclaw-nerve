@@ -19,6 +19,7 @@ import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { InvalidAgentIdError, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { invalidateWorkspaceDetectCache, isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesList, gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
+import { gatewayLacks, gatewayUnsupported, unsupportedRequirement } from '../lib/gateway-support.js';
 import { createChatPathLinksTemplate } from '../lib/chat-path-links-config.js';
 
 const app = new Hono();
@@ -93,6 +94,11 @@ app.get('/api/workspace/:key', rateLimitGeneral, async (c) => {
     }
   }
 
+  // A remote workspace on a gateway without agents.files.get cannot be read at all.
+  if (!workspaceIsLocal && await gatewayLacks('agents.files.get')) {
+    return gatewayUnsupported(c, 'agents.files.get', { remoteWorkspace: true });
+  }
+
   try {
     const file = await gatewayFilesGet(workspace.agentId, filename);
     if (file) {
@@ -151,6 +157,8 @@ app.put('/api/workspace/:key', rateLimitGeneral, async (c) => {
     await gatewayFilesSet(workspace.agentId, filename, body.content);
     return c.json({ ok: true, remoteWorkspace: true });
   } catch (err) {
+    const missing = unsupportedRequirement(err);
+    if (missing) return gatewayUnsupported(c, missing, { remoteWorkspace: true });
     console.error('[workspace] PUT gateway error:', (err as Error).message);
     return c.json({ ok: false, error: 'Failed to write file' }, 500);
   }
@@ -193,7 +201,7 @@ app.get('/api/workspace', rateLimitGeneral, async (c) => {
         files.push({ key, filename, exists: !!remote && !remote.missing });
       }
     } catch (err) {
-      console.warn('[workspace] Gateway list fallback failed:', (err as Error).message);
+      if (!unsupportedRequirement(err)) console.warn('[workspace] Gateway list fallback failed:', (err as Error).message);
       // Return all as non-existent
       for (const [key, filename] of Object.entries(FILE_MAP)) {
         files.push({ key, filename, exists: false });

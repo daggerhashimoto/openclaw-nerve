@@ -3,12 +3,15 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 
 interface WorkspaceFileState {
   content: string | null;
   isLoading: boolean;
   error: string | null;
   exists: boolean;
+  /** The workspace is on the gateway, and the gateway does not offer its files. */
+  unavailable?: boolean;
 }
 
 export type WorkspaceFileSaveResult = 'saved' | 'stale' | 'error';
@@ -58,6 +61,10 @@ export function useWorkspaceFile(agentId: string) {
       }
 
       const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string } | null;
+      if (isGatewayUnsupportedResponse(res.status, data)) {
+        setState({ content: null, isLoading: false, error: null, exists: false, unavailable: true });
+        return;
+      }
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to load');
 
       if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {

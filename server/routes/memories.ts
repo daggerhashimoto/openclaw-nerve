@@ -22,6 +22,7 @@ import type { MemoryItem } from '../types.js';
 import { resolveAgentWorkspace, type AgentWorkspace } from '../lib/agent-workspace.js';
 import { isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
+import { gatewayUnsupported, unsupportedRequirement } from '../lib/gateway-support.js';
 
 const app = new Hono();
 
@@ -551,6 +552,8 @@ app.post(
             await gatewayFilesSet(workspace.agentId, 'MEMORY.md', content);
           });
         } catch (err) {
+          const missing = unsupportedRequirement(err);
+          if (missing) return gatewayUnsupported(c, missing);
           console.error('[memories] Gateway MEMORY.md write failed:', (err as Error).message);
           return c.json({ ok: false, error: 'Failed to store memory (remote workspace)' }, 500);
         }
@@ -564,8 +567,10 @@ app.post(
           importance: body.importance ?? 0.7,
         });
       } catch (err) {
-        // Gateway store is best-effort; file write is what matters
-        console.warn('[memories] Gateway memory_store failed (non-fatal):', (err as Error).message);
+        // Gateway store is best-effort; file write is what matters. A gateway without the tool is not news.
+        if (!unsupportedRequirement(err)) {
+          console.warn('[memories] Gateway memory_store failed (non-fatal):', (err as Error).message);
+        }
       }
 
       // Broadcast memory change to all SSE clients

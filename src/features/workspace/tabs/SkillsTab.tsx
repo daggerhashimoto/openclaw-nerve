@@ -5,6 +5,7 @@
 import { useState, useCallback, type ReactNode } from 'react';
 import { RefreshCw, ExternalLink, ChevronDown, ChevronRight, Puzzle } from 'lucide-react';
 import { useSkills, type Skill, type SkillMissing } from '../hooks/useSkills';
+import { GatewayUnavailable } from '@/components/GatewayUnavailable';
 
 /** Format missing requirements into a human-readable string. */
 function formatMissing(missing: SkillMissing): string {
@@ -92,7 +93,7 @@ interface SkillsTabProps {
 
 /** Workspace tab listing installed skills and flagging missing dependencies. */
 export function SkillsTab({ agentId, picker }: SkillsTabProps) {
-  const { skills, isLoading, error, refresh } = useSkills(agentId);
+  const { skills, isLoading, error, refresh, unavailable } = useSkills(agentId);
   const [showUnavailable, setShowUnavailable] = useState(false);
 
   const eligibleSkills = skills.filter(s => s.eligible);
@@ -122,6 +123,7 @@ export function SkillsTab({ agentId, picker }: SkillsTabProps) {
       )}
       {/* Content */}
       <div className="flex-1 overflow-y-auto">
+        {unavailable && <GatewayUnavailable what="skills" />}
         {/* Skills count row */}
         {!isLoading && skills.length > 0 && (
           <div className="flex min-h-[var(--row-unit)] items-center gap-2 border-b border-border pl-3 pr-1">
@@ -150,7 +152,7 @@ export function SkillsTab({ agentId, picker }: SkillsTabProps) {
         )}
 
         {/* Empty state */}
-        {!isLoading && !eligibleSkills.length && !error && (
+        {!isLoading && !eligibleSkills.length && !error && !unavailable && (
           <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-muted-foreground">
             <Puzzle size={16} aria-hidden="true" />
             <span className="text-[0.8rem]">No skills found</span>

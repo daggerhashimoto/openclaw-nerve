@@ -13,6 +13,7 @@ import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { resolveOpenclawBin } from '../lib/openclaw-bin.js';
 import { InvalidAgentIdError, normalizeAgentId, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { config } from '../lib/config.js';
+import { gatewayKnownToLack, gatewayUnsupported } from '../lib/gateway-support.js';
 
 const app = new Hono();
 
@@ -245,6 +246,8 @@ async function execOpenclawSkills(agentId?: string): Promise<RawSkill[]> {
 }
 
 app.get('/api/skills', rateLimitGeneral, async (c) => {
+  // A gateway that lists its methods without skills.status has no OpenClaw skills to list.
+  if (gatewayKnownToLack('skills.status')) return gatewayUnsupported(c, 'skills.status', { skills: [] });
   try {
     const skills = await execOpenclawSkills(c.req.query('agentId'));
     return c.json({ ok: true, skills });

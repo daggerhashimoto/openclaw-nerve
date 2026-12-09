@@ -200,7 +200,7 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
           kind,
           state: 'live',
           title: isChannelChat ? `Replying on ${channelName(ch)}` : item.title,
-          since: item.updatedAt,
+          since: item.detail.startUnknown ? undefined : item.updatedAt,
           open: item.open ?? (sKey ? { type: 'session', key: sKey } : roomOpen),
           sessionKey: sKey,
           gist: slotGist(sKey, summaries),

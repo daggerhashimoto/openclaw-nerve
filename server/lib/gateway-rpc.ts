@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { config } from './config.js';
 import { createDeviceBlock } from './device-identity.js';
+import { noteGatewayConnect, noteGatewayDisconnect, setGatewayMethodProbe } from './gateway-support.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -57,6 +58,7 @@ interface PendingCall {
   timer: ReturnType<typeof setTimeout>;
   /** Keep waiting past an `accepted` ack for the second, final response on the same id. */
   expectFinal: boolean;
+  method: string;
 }
 
 export interface GatewayRpcOptions {
@@ -88,6 +90,85 @@ export class GatewayRpcResponseError extends Error {
     this.name = 'GatewayRpcResponseError';
   }
 }
+
+/**
+ * A request Nerve did not send because the gateway listed its methods without this one. The
+ * message is the refusal the gateway itself would give, so code that already copes with
+ * `unknown method: X` keeps coping.
+ */
+export class GatewayMethodUnsupportedError extends GatewayRpcResponseError {
+  readonly method: string;
+  /** What is missing, read by `unsupportedRequirement` in `gateway-support.ts`. */
+  readonly gatewayUnsupported: string;
+  constructor(method: string) {
+    super(`unknown method: ${method}`);
+    this.name = 'GatewayMethodUnsupportedError';
+    this.method = method;
+    this.gatewayUnsupported = method;
+  }
+}
+
+// ── What the gateway takes ──────────────────────────────────────────
+
+/**
+ * Methods OpenClaw takes without listing them (its method policy marks them `advertise: false`;
+ * checked on OpenClaw 2026.12.2). A list that leaves one of these out says nothing about it.
+ */
+const TAKEN_UNLISTED: ReadonlySet<string> = new Set(['sessions.get', 'sessions.usage', 'sessions.usage.logs']);
+
+/** The method list of a connect reply, or null when the gateway sent none (an older OpenClaw). */
+export function readAdvertisedMethods(hello: unknown): ReadonlySet<string> | null {
+  if (!hello || typeof hello !== 'object') return null;
+  const features = (hello as { features?: unknown }).features;
+  if (!features || typeof features !== 'object') return null;
+  const methods = (features as { methods?: unknown }).methods;
+  if (!Array.isArray(methods) || !methods.every((method) => typeof method === 'string')) return null;
+  return new Set(methods);
+}
+
+/** The list the current connection's gateway sent at connect; null before connect, after a drop, or when it sent none. */
+let advertisedMethods: ReadonlySet<string> | null = null;
+/**
+ * Unlisted methods (see TAKEN_UNLISTED) that a gateway which did send a list refused as unknown on
+ * this connection. The list cannot speak for them, so the refusal does, until the next connect.
+ */
+const refusedUnlisted = new Set<string>();
+
+function noteRefusal(method: string, message: string): void {
+  if (advertisedMethods !== null && TAKEN_UNLISTED.has(method) && message === `unknown method: ${method}`) {
+    refusedUnlisted.add(method);
+  }
+}
+
+/**
+ * Whether the connected gateway is known not to take `method`: it listed its methods at connect
+ * and left this one out. False without a connection or without a list, where nothing is known.
+ * Forgotten when the connection drops and learned again from the next connect reply.
+ */
+export function gatewayLacksMethod(method: string): boolean {
+  if (advertisedMethods === null || advertisedMethods.has(method)) return false;
+  return !TAKEN_UNLISTED.has(method) || refusedUnlisted.has(method);
+}
+
+/**
+ * `gatewayLacksMethod` for a route that must know before it starts: connects first when there is
+ * no connection yet. A connection that cannot be made answers false (nothing known), and the
+ * route goes on to fail the way it always has.
+ */
+export async function gatewayLacksMethodNow(method: string): Promise<boolean> {
+  if (shuttingDown) return false;
+  ensureConnection();
+  if (!connected && connectPromise) {
+    try {
+      await connectPromise;
+    } catch {
+      return false;
+    }
+  }
+  return gatewayLacksMethod(method);
+}
+
+setGatewayMethodProbe({ known: gatewayLacksMethod, afterConnect: gatewayLacksMethodNow });
 
 let ws: WebSocket | null = null;
 let activeSocket: WebSocket | null = null;
@@ -299,6 +380,9 @@ function ensureConnection(): void {
         if (msg.ok) {
           ws = socket;
           connected = true;
+          advertisedMethods = readAdvertisedMethods(msg.payload);
+          refusedUnlisted.clear();
+          noteGatewayConnect(advertisedMethods !== null);
           if (connectResolve) {
             connectResolve();
           }
@@ -321,6 +405,7 @@ function ensureConnection(): void {
         pending.delete(msg.id);
         clearTimeout(call.timer);
         if (msg.ok === false) {
+          noteRefusal(call.method, String(msg.error?.message ?? ''));
           call.reject(new GatewayRpcResponseError(msg.error?.message || 'RPC error'));
         } else {
           call.resolve(msg.payload ?? msg.result ?? msg);
@@ -348,6 +433,9 @@ function ensureConnection(): void {
     if (ws === socket) ws = null;
     connected = false;
     connecting = false;
+    advertisedMethods = null;
+    refusedUnlisted.clear();
+    noteGatewayDisconnect();
     clearConnectTimer();
 
     if (!wasConnected && wasConnecting) {
@@ -387,6 +475,9 @@ export function closeGatewayRpc(options: { permanent?: boolean } = {}): void {
   ws = null;
   connected = false;
   connecting = false;
+  advertisedMethods = null;
+  refusedUnlisted.clear();
+  noteGatewayDisconnect();
   rejectConnect('Gateway RPC closed', GatewayRpcClosedError);
   rejectAllPending('Gateway RPC closed', GatewayRpcClosedError);
   if (socketToClose) {
@@ -446,6 +537,11 @@ export async function gatewayRpcCall(
     await connectPromise;
   }
 
+  // A method the gateway listed itself without would only be refused: refuse it here instead.
+  if (gatewayLacksMethod(method)) {
+    throw new GatewayMethodUnsupportedError(method);
+  }
+
   return new Promise((resolve, reject) => {
     const reqId = randomUUID();
 
@@ -455,7 +551,7 @@ export async function gatewayRpcCall(
       reject(new GatewayRpcTransportError(`Gateway RPC timeout after ${timeoutMs}ms calling ${method}`));
     }, timeoutMs);
 
-    pending.set(reqId, { resolve, reject, timer, expectFinal: options.expectFinal === true });
+    pending.set(reqId, { resolve, reject, timer, expectFinal: options.expectFinal === true, method });
 
     const sent = wsSend(JSON.stringify({ type: 'req', id: reqId, method, params }));
     if (!sent) {
@@ -494,7 +590,7 @@ export async function gatewayFilesGet(agentId: string, name: string): Promise<Ga
     if (!file || file.missing) return null;
     return file;
   } catch (err) {
-    console.debug('[gateway-rpc] filesGet error:', (err as Error).message);
+    if (!(err instanceof GatewayMethodUnsupportedError)) console.debug('[gateway-rpc] filesGet error:', (err as Error).message);
     return null;
   }
 }

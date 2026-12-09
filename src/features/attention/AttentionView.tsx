@@ -25,7 +25,7 @@
  * - The date and the counts, then the lead item on the warm card (an `ask_user` prompt, the lead
  *   decision, or when nothing else waits, the lead unseen failure on StartHerePlate with its
  *   evidence behind Details).
- * - Also waiting (or Failing): remaining items as tinted cards with one button each, swipeable.
+ * - Also needs you (or Failing): remaining items as tinted cards with one button each, swipeable.
  * - Working (PhoneMotion), Idle with Give work, then Done today and the rest of Today.
  * - The AskBox docked at the bottom; it reads "Reply to X" when X's question is waiting, since
  *   what is typed goes into that answer. When nothing waits or fails, the top card holds it instead.
@@ -2543,8 +2543,8 @@ export const AttentionView = memo(function AttentionView({ active, compact, kanb
         ? isFailurePlate
           ? failingRows.length > 0
             ? 'Failing'
-            : 'Also waiting'
-          : 'Also waiting'
+            : 'Also needs you'
+          : 'Also needs you'
         : failingRows.length > 0
           ? 'Failing'
           : 'Waiting';

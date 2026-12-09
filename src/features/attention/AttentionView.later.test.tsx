@@ -1108,7 +1108,7 @@ describe('the phone first screen', () => {
     const page = screen.getByTestId('attention-phone');
     expect(screen.queryByRole('group', { name: 'Attention view' })).toBeNull();
     const sections = [...page.querySelectorAll('h2')].map((node) => node.textContent?.replace(/\d+$/, ''));
-    expect(sections).toEqual(['Needs you', 'Also waiting', 'Working', 'Idle']);
+    expect(sections).toEqual(['Needs you', 'Also needs you', 'Working', 'Idle']);
     // The heading wraps between counts, never inside one.
     const counts = [...heading().querySelectorAll('.whitespace-nowrap')].map((node) => node.textContent?.replace(/^·/, ''));
     expect(counts).toEqual(['1 failing', '1 waiting on you', '1 working']);

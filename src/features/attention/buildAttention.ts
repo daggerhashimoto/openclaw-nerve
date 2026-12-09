@@ -138,6 +138,17 @@ function cronRunDue(key: string, crons: CronJob[], now: number): number | undefi
   return due !== undefined && due <= now ? due : undefined;
 }
 
+/**
+ * When the cron run now going began, as far as it is known. A time counts only if no run of the
+ * session ended at or after it: the session list or the cron list can be a read behind, still
+ * holding the run before (its start and end, or its due time), while a new run is already live.
+ */
+function cronRunSince(session: Session, key: string, input: AttentionInput, liveSince: number | undefined): number | undefined {
+  const ended = session.endedAt;
+  const ofThisRun = (at: number | undefined) => (at !== undefined && (ended === undefined || ended < at) ? at : undefined);
+  return ofThisRun(session.startedAt) ?? ofThisRun(cronRunDue(key, input.crons, input.now)) ?? liveSince;
+}
+
 function contributes(status: SourceStatus): boolean {
   return status.state !== 'off';
 }
@@ -487,7 +498,7 @@ function sessionItems(input: AttentionInput, linkedKeys: ReadonlySet<string>): A
       // A cron's run is timed by its own start or by when it was due, never by its session, whose
       // times belong to earlier runs ("10d" on a run that began a minute ago).
       const cron = isCronSessionKey(key) || isCronRunSessionKey(key);
-      const cronSince = cron ? session.startedAt ?? cronRunDue(key, input.crons, input.now) ?? granular?.since : undefined;
+      const cronSince = cron ? cronRunSince(session, key, input, granular?.since) : undefined;
       items.push({
         ...base,
         key: `sessions:${key}:session-running`,

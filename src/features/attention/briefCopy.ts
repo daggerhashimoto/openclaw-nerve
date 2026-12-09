@@ -220,6 +220,7 @@ export function reasonFor(item: AttentionItem, now: number): string {
     }
     case 'task-running':
     case 'session-running': {
+      if (item.detail.startUnknown) return 'Running';
       const age = timeAgo(item.updatedAt, now);
       return age === 'now' ? 'Just started' : `Running for ${age}`;
     }

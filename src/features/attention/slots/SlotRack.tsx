@@ -370,10 +370,11 @@ function AgentGroupCard({
             <button
               type="button"
               onClick={() => onOpen(group.roomOpen!)}
-              aria-label={`Open ${group.name}'s chat`}
+              aria-label={group.roomOpen.type === 'task' ? `Open ${group.name}'s task` : `Open ${group.name}'s chat`}
               className={cn(TEXT_BUTTON, 'text-[0.8rem]')}
             >
-              Open chat
+              {/* A run whose agent has no chat listed opens its task instead. */}
+              {group.roomOpen.type === 'task' ? 'Open task' : 'Open chat'}
             </button>
           )}
         </div>

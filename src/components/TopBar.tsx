@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import type { ViewMode } from "@/features/command-palette/commands";
 import type { TokenData, TokenRange } from "@/types";
-import { rangePhrase, totalUnreadable } from "@/features/dashboard/usageWords";
 import { Pane } from "@/components/ui/Pane";
 import NerveLogo from "./NerveLogo";
 import { fleetWords, type FleetCounts, type PaneState } from "@/lib/paneState";
@@ -52,10 +51,13 @@ const PANEL_CONFIG: Record<Exclude<PanelId, null> | "default", PanelConfig> = {
     heightClass: "max-h-[75dvh] opacity-100",
     contentClass: "h-[70dvh] max-h-[70dvh] overflow-hidden",
   },
+  // A flex column with a bounded height, so the usage panel's header and plan
+  // limits hold still and only its provider rows scroll. On a screen too short
+  // for that (the panel stops shrinking there), this wrapper scrolls it whole.
   usage: {
     boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
-    heightClass: "max-h-[400px] opacity-100",
-    contentClass: "max-h-[400px] overflow-y-auto",
+    heightClass: "max-h-[min(520px,75dvh)] opacity-100",
+    contentClass: "flex max-h-[min(520px,75dvh)] flex-col overflow-y-auto",
   },
   default: {
     boxClass: "w-[480px] max-w-[calc(100vw-1.067rem)]",
@@ -74,7 +76,7 @@ interface TopBarProps {
   onSettings: () => void;
   /** Token usage data for the usage panel (null while loading). */
   tokenData: TokenData | null;
-  /** The date range `tokenData` covers. The figure beside "Usage" is that range's spend. */
+  /** The date range `tokenData` covers, which the usage panel shows. */
   tokenRange?: TokenRange;
   /** Called when the usage panel's range switch changes the range. */
   onTokenRangeChange?: (range: TokenRange) => void;
@@ -243,16 +245,6 @@ export function TopBar({
     return () => document.removeEventListener("keydown", handleKey);
   }, [visiblePanel]);
 
-  const totalCost = useMemo(() => {
-    // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
-    if (!tokenData || totalUnreadable(tokenData)) return null;
-    const cost = tokenData.totalCost ?? 0;
-    return "$" + cost.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  }, [tokenData]);
-
   const panelConfig = useMemo(() => {
     if (!visiblePanel) return PANEL_CONFIG.default;
     return PANEL_CONFIG[visiblePanel] ?? PANEL_CONFIG.default;
@@ -367,7 +359,7 @@ export function TopBar({
           {/* Usage button */}
           <button
             onClick={() => togglePanel("usage")}
-            title={`Estimated spend billed per token, ${rangePhrase(tokenData?.range ?? tokenRange ?? '30d')}`}
+            title="Usage and plan limits"
             aria-label="Toggle usage panel"
             aria-expanded={visiblePanel === "usage"}
             aria-haspopup="true"
@@ -377,11 +369,6 @@ export function TopBar({
           >
             <BarChart3 size={14} aria-hidden="true" className="lg:hidden" />
             <span className="hidden text-[0.867rem] font-normal text-muted-foreground lg:inline">Usage</span>
-            {totalCost && (
-              <span className="hidden font-mono text-[0.867rem] font-normal tabular text-foreground lg:inline">
-                {totalCost}
-              </span>
-            )}
           </button>
 
           {extraActions}

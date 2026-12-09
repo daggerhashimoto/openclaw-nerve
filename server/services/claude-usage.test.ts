@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { dirname } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const { spawnMock, ensureSpawnHelperExecutableMock, cli } = vi.hoisted(() => ({
   spawnMock: vi.fn(),
@@ -32,7 +33,7 @@ vi.mock('../lib/claude-cli.js', () => ({
   claudeUsageDir: () => cli.usageDir,
 }));
 
-import { getClaudeUsage, getTrustPromptKeys, stripAnsi } from './claude-usage.js';
+import { getClaudeUsage, getTrustPromptKeys, parseUsageScreen, renderScreen, stripAnsi } from './claude-usage.js';
 
 interface FakePty {
   writes: string[];
@@ -554,6 +555,87 @@ describe('claude-usage', () => {
 
       expect(result).toMatchObject({ available: false, reason: 'no-data' });
       expect(result.error).toMatch(/full Claude login/);
+    });
+  });
+
+  describe('Claude Code 2.1.337 usage screen', () => {
+    // Captured from Claude Code 2.1.337 signed in with a setup token: a startup notice, then a /usage
+    // panel with only the weekly window. The CLI redraws only changed cells, so the raw stream reads
+    // "Curr\x1b[8Gnt week" and "Resets De\x1b[13G 8".
+    const capture = readFileSync(join(__dirname, '__fixtures__', 'claude-2.1.337-usage-weekly-only.txt'), 'utf8');
+
+    it('reads the weekly window off the rendered screen, where the raw stream has skipped letters', async () => {
+      vi.useRealTimers();
+      expect(stripAnsi(capture)).not.toMatch(/Current\s*week/);
+      const screen = await renderScreen(capture);
+      expect(screen).toContain('Current week (all models)');
+      expect(parseUsageScreen(screen)).toEqual({
+        session: null,
+        weekly: { used_percent: 97, left_percent: 3, resets_at: 'Dec 8, 8pm (UTC)' },
+      });
+    });
+
+    it('ignores a per-model week and keeps the last reading on screen', () => {
+      const screen = [
+        'Current session',
+        '  ███  10% used',
+        '  Resets 3pm (UTC)',
+        'Current week (all models)',
+        '  ███  40% used',
+        '  Resets Dec 9, 8pm (UTC)',
+        'Current week (Sonnet only)',
+        '  ███  5% used',
+        '  Resets Dec 9, 8pm (UTC)',
+        'Current session',
+        '  ███  12% used',
+        '  Resets 3pm (UTC)',
+      ].join('\n');
+      expect(parseUsageScreen(screen)).toEqual({
+        session: { used_percent: 12, left_percent: 88, resets_at: '3pm (UTC)' },
+        weekly: { used_percent: 40, left_percent: 60, resets_at: 'Dec 9, 8pm (UTC)' },
+      });
+    });
+
+    it('closes a startup notice with Esc instead of letting /usage answer it, then reads a weekly-only panel', async () => {
+      let noticeOpen = true;
+      const pty = createFakePty((data, self) => {
+        if (data === '\x1b' && noticeOpen) {
+          noticeOpen = false;
+          self.emit('\x1b[2J\x1b[H❯ ');
+          return;
+        }
+        if (data === '/usage\r' && !noticeOpen) {
+          // A frame with "Current session" on row 3, then a redraw that skips the "e" already in column 7.
+          self.emit('\x1b[2J\x1b[3;3HCurrent session');
+          self.emit('\x1b[3;3HCurr\x1b[8Gnt week (all models)\r\n  ████▌  97% used\r\n  Resets De\x1b[13G 8, 8pm (UTC)');
+          self.emit('\x1b[5;12Hc');
+        }
+      });
+
+      const promise = getClaudeUsage();
+      pty.emit('Autocompact now defaults to 400k tokens\r\n❯ Apply (all models)    Keep 1M\r\nEnter to confirm · Esc to close');
+      await vi.advanceTimersByTimeAsync(10_000);
+      const result = await promise;
+
+      expect(pty.writes).toEqual(['\x1b', '/usage\r', '\r']);
+      expect(result).toEqual({
+        available: true,
+        session_limit: null,
+        weekly_limit: { used_percent: 97, left_percent: 3, resets_at: 'Dec 8, 8pm (UTC)' },
+      });
+    });
+
+    it('says the usage screen could not be read when it shows a percentage but no window', async () => {
+      const pty = createFakePty((data, self) => {
+        if (data === '/usage\r') self.emit('\x1b[2J\x1b[HSomething new  50% used');
+      });
+      const promise = getClaudeUsage();
+      pty.emit('❯ ');
+      await vi.advanceTimersByTimeAsync(10_000);
+      const result = await promise;
+
+      expect(result).toMatchObject({ available: false, reason: 'no-data' });
+      expect(result.error).toMatch(/could not read/);
     });
   });
 });

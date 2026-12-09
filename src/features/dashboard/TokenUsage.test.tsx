@@ -144,66 +144,108 @@ describe('TokenUsage', () => {
     expect(screen.getByText('Per message').nextElementSibling).toHaveTextContent('$0.0081');
   });
 
-  it('shows the plan windows the Gateway reports, once, under the provider that owns the plan', () => {
+  it('leads with the plan windows, open without a click, ahead of the provider rows', () => {
     limits.codexLimits = {
       available: true,
       source: 'gateway',
       plan: 'plus',
       windows: [
-        { label: '5h', used_percent: 84, left_percent: 16, resets_at_epoch: Date.now() + 2 * 3_600_000 },
+        { label: '5h', used_percent: 84, left_percent: 16, resets_at_epoch: Date.now() + 2 * 3_600_000 + 10_000 },
         { label: 'Week', used_percent: 12, left_percent: 88, resets_at_epoch: Date.now() + 3 * 86_400_000 },
       ],
     };
-    limits.codexLastChecked = Date.now() - 3 * 60_000;
-    render(<TokenUsage data={data} />);
-    fireEvent.click(screen.getByRole('button', { name: 'OpenAI, on a plan, 6.3M tokens' }));
+    limits.codexLastChecked = Date.now();
+    const { container } = render(<TokenUsage data={data} />);
 
-    expect(screen.getByText('Plan limits (Plus)')).toBeInTheDocument();
-    expect(screen.getByText('checked 3m ago')).toBeInTheDocument();
+    const openai = screen.getByRole('region', { name: 'OpenAI plan limits' });
+    expect(openai).toHaveTextContent('Plus');
     expect(screen.getByRole('meter', { name: '5 hour window used' })).toHaveAttribute('aria-valuenow', '84');
     expect(screen.getByRole('meter', { name: 'Weekly used' })).toHaveAttribute('aria-valuenow', '12');
-    expect(screen.getByText('84% used')).toHaveClass('text-operator-text');
-    expect(screen.getByText('12% used')).toHaveClass('text-foreground');
-    expect(screen.getAllByText(/resets/)).toHaveLength(2);
-    // The Anthropic row does not also open with these windows.
-    fireEvent.click(screen.getByRole('button', { name: 'Anthropic, $1.00' }));
-    expect(screen.getAllByText('Plan limits (Plus)')).toHaveLength(1);
+    expect(screen.getByText('84%')).toHaveClass('text-operator-text');
+    expect(screen.getByText('high')).toHaveClass('text-operator-text');
+    expect(screen.getByText('12%')).toHaveClass('text-foreground');
+    expect(screen.getByText('resets in 2h')).toBeInTheDocument();
+    expect(screen.getAllByText(/^resets/)).toHaveLength(2);
+    // A fresh reading carries no checked time.
+    expect(screen.queryByText(/last reading|checked/)).toBeNull();
+
+    // The limits come before the usage rows in the panel.
+    const firstRow = screen.getByRole('button', { name: 'Claude Code, on a plan, 382.8M tokens' });
+    expect(openai.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Opening a provider row shows its counts, not the windows again.
+    fireEvent.click(screen.getByRole('button', { name: 'OpenAI, on a plan, 6.3M tokens' }));
+    expect(screen.getAllByRole('meter', { name: '5 hour window used' })).toHaveLength(1);
+    expect(container.querySelectorAll('section')).toHaveLength(1);
   });
 
-  it('puts Claude windows under Claude Code when the Gateway or the CLI provides them', () => {
+  it('shows both plans, Claude first, and names a window at its limit', () => {
     limits.claudeLimits = {
       available: true,
       source: 'gateway',
       plan: 'Max (20x)',
       windows: [
-        { label: '5h', used_percent: 41, left_percent: 59, resets_at_epoch: Date.now() + 3_600_000 },
+        { label: '5h', used_percent: 100, left_percent: 0, resets_at_epoch: Date.now() + 40 * 60_000 },
         { label: 'Sonnet', used_percent: 3, left_percent: 97, resets_at_epoch: null },
       ],
     };
+    limits.codexLimits = { available: true, source: 'gateway', plan: 'plus', windows: [{ label: 'Week', used_percent: 96, left_percent: 4, resets_at_epoch: null }] };
     limits.claudeLastChecked = Date.now();
+    limits.codexLastChecked = Date.now();
     render(<TokenUsage data={data} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Claude Code, on a plan, 382.8M tokens' }));
-    expect(screen.getByText('Plan limits (Max (20x))')).toBeInTheDocument();
+
+    const sections = screen.getAllByRole('region');
+    expect(sections.map((s) => s.getAttribute('aria-label'))).toEqual(['Claude plan limits', 'OpenAI plan limits']);
+    expect(sections[0]).toHaveTextContent('Max (20x)');
+    expect(screen.getByText('limit reached')).toHaveClass('text-destructive');
+    expect(screen.getByText('resets in 40m')).toBeInTheDocument();
+    expect(screen.getByText('critical')).toHaveClass('text-destructive');
     expect(screen.getByRole('meter', { name: 'Sonnet used' })).toHaveAttribute('aria-valuenow', '3');
   });
 
-  it('says why plan limits are unavailable when a source failed, and hides the section when there is none', () => {
+  it('says a reset is under way only just after its time, and only that the time passed on a held-over reading', () => {
+    limits.codexLimits = {
+      available: true,
+      source: 'gateway',
+      plan: 'plus',
+      windows: [
+        { label: '5h', used_percent: 40, left_percent: 60, resets_at_epoch: Date.now() - 30_000 },
+        { label: 'Week', used_percent: 12, left_percent: 88, resets_at_epoch: Date.now() - 3_600_000 },
+      ],
+    };
+    limits.codexLastChecked = Date.now();
+    render(<TokenUsage data={data} />);
+    expect(screen.getByText('resetting now')).toBeInTheDocument();
+    expect(screen.getByText('reset time passed')).toBeInTheDocument();
+  });
+
+  it('says how old a held-over reading is', () => {
+    limits.claudeLimits = { available: true, source: 'gateway', plan: null, windows: [{ label: '5h', used_percent: 10, left_percent: 90, resets_at_epoch: null }] };
+    limits.claudeLastChecked = Date.now() - 5 * 60_000;
+    render(<TokenUsage data={data} />);
+    expect(screen.getByText('last reading 5m ago')).toHaveClass('text-operator-text');
+  });
+
+  it('says why plan limits are unavailable when a source failed, and leaves out a plan with no source', () => {
     limits.claudeLimits = { available: false, reason: 'error', error: 'Claude Code has not finished its first-run setup. Run claude once as the user that runs Nerve, then check again.' };
     limits.codexLimits = { available: false, reason: 'no-source', error: 'No Codex data found' };
     render(<TokenUsage data={data} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Claude Code, on a plan, 382.8M tokens' }));
-    expect(screen.getByText(/first-run setup/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'OpenAI, on a plan, 6.3M tokens' }));
+    expect(screen.getByRole('region', { name: 'Claude plan limits' })).toHaveTextContent(/first-run setup/);
+    expect(screen.queryByRole('region', { name: 'OpenAI plan limits' })).toBeNull();
     expect(screen.queryByText('No Codex data found')).toBeNull();
-    expect(screen.getAllByText(/Plan limits/)).toHaveLength(1);
+  });
+
+  it('hides the section when no plan has a source', () => {
+    limits.claudeLimits = { available: false, reason: 'no-source' };
+    limits.codexLimits = { available: false, reason: 'no-source' };
+    render(<TokenUsage data={data} />);
+    expect(screen.queryByRole('region')).toBeNull();
+    expect(screen.queryByText(/plan limits/i)).toBeNull();
   });
 
   it('says it is checking while the limits load', () => {
     render(<TokenUsage data={data} />);
-    fireEvent.click(screen.getByRole('button', { name: 'OpenAI, on a plan, 6.3M tokens' }));
-    expect(screen.getByText('Checking')).toBeInTheDocument();
+    expect(screen.getByText('Checking plan limits')).toBeInTheDocument();
   });
 
   it('sums the fleet in the footer, with the error count, and names an empty range', () => {
@@ -217,7 +259,7 @@ describe('TokenUsage', () => {
     expect(screen.getByText('No usage recorded in this range.')).toBeInTheDocument();
   });
 
-  it('shows the plan windows in a range with no usage, where no provider row can carry them', () => {
+  it('shows the plan windows in a range with no usage', () => {
     limits.codexLimits = {
       available: true,
       source: 'gateway',
@@ -238,35 +280,10 @@ describe('TokenUsage', () => {
     render(<TokenUsage data={{ entries: [], range: 'today', totalCost: 0 }} />);
 
     expect(screen.getByText('No usage recorded in this range.')).toBeInTheDocument();
-    expect(screen.getByText('OpenAI plan limits (Plus)')).toBeInTheDocument();
-    expect(screen.getByText('Claude plan limits (Max (20x))')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'OpenAI plan limits' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Claude plan limits' })).toBeInTheDocument();
     expect(screen.getAllByRole('meter', { name: '5 hour window used' })).toHaveLength(2);
     expect(screen.getByRole('meter', { name: 'Weekly used' })).toHaveAttribute('aria-valuenow', '12');
-  });
-
-  it('keeps a plan\'s windows under its provider row when there is one, and gives only the other plan its own section', () => {
-    const window = { label: '5h', used_percent: 20, left_percent: 80, resets_at_epoch: null };
-    limits.codexLimits = { available: true, source: 'gateway', plan: 'plus', windows: [window] };
-    limits.claudeLimits = { available: true, source: 'gateway', plan: 'Max (20x)', windows: [window] };
-    const onlyClaude: TokenData = { ...data, entries: data.entries.filter((e) => e.source === 'claude-cli') };
-    render(<TokenUsage data={onlyClaude} />);
-
-    // OpenAI has no row here, so its windows stand alone; Claude Code has one, so its windows wait inside it.
-    expect(screen.getByText('OpenAI plan limits (Plus)')).toBeInTheDocument();
-    expect(screen.queryByText(/Claude plan limits/)).toBeNull();
-    expect(screen.getAllByRole('meter', { name: '5 hour window used' })).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Claude Code, on a plan, 382.8M tokens' }));
-    expect(screen.getByText('Plan limits (Max (20x))')).toBeInTheDocument();
-    expect(screen.getAllByRole('meter', { name: '5 hour window used' })).toHaveLength(2);
-  });
-
-  it('leaves out a plan whose limits are still loading, failed or have no source when no row carries them', () => {
-    limits.codexLimits = { available: false, reason: 'error', error: 'The Gateway could not report plan limits: not connected' };
-    render(<TokenUsage data={{ entries: [], range: 'today', totalCost: 0 }} />);
-
-    expect(screen.getByText('No usage recorded in this range.')).toBeInTheDocument();
-    expect(screen.queryByText(/plan limits/i)).toBeNull();
   });
 
   it('marks totals incomplete while OpenClaw refreshes and when messages have no price', () => {

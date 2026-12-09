@@ -267,7 +267,7 @@ export function buildWorkingSlots(input: WorkingSlotsInput): WorkingSlotsBoard {
           kind,
           state: isQuiet ? 'quiet' : 'live',
           title: item.title,
-          since: item.updatedAt,
+          since: item.detail.startUnknown ? undefined : item.updatedAt,
           quietSince: isQuiet ? item.detail.quietSince ?? item.updatedAt : undefined,
           open: item.open ?? (sKey ? { type: 'session', key: sKey } : null),
           sessionKey: sKey,

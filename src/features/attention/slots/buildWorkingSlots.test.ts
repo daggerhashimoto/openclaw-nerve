@@ -42,6 +42,30 @@ describe('buildWorkingSlots', () => {
     expect(slotsOf(cronItem({ sessionKey: 'agent:linus:cron:job-1' }))[0].since).toBe(NOW - 120_000);
   });
 
+  it('shows no age for a cron run of unknown start whose agent has no chat listed', () => {
+    const board = buildWorkingSlots({
+      brief: {
+        progress: [makeItem({
+          key: 'sessions:agent:ghost:cron:job-9:session-running',
+          source: 'sessions',
+          kind: 'session-running',
+          title: 'nightly-report',
+          ownerId: 'ghost',
+          open: { type: 'session', key: 'agent:ghost:cron:job-9' },
+          detail: { sessionKey: 'agent:ghost:cron:job-9', startUnknown: true },
+        })],
+        blocked: [],
+        seen: { blocked: [], finished: [] },
+      },
+      sessions: [{ key: 'agent:ghost:cron:job-9', status: 'running' }],
+      agentStatus: {},
+      busyState: {},
+      agentNames: new Map(),
+    });
+    expect(board.groups[0].slots[0].title).toBe('nightly-report');
+    expect(board.groups[0].slots[0].since).toBeUndefined();
+  });
+
   it('lists every concurrent task, subagent, and chat slot per agent without collapsing behind +N more', () => {
     const gizmoTask = makeItem({
       key: 'tasks:t1:task-running:1',

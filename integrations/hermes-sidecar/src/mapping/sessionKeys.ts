@@ -20,6 +20,11 @@ export const MAX_SESSION_KEY_LENGTH = 256;
 const KEY_CHARS = /^[\x21-\x7e]+$/;
 const PLAIN_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
+/** A Hermes id usable as a key segment as it is: plain characters, and never `.` or `..`, which a URL path would read as a step. */
+function isPlainId(id: string): boolean {
+  return PLAIN_ID.test(id) && id !== '.' && id !== '..';
+}
+
 export class SessionKeys {
   readonly agentId: string;
   readonly mainKey: string;
@@ -54,17 +59,22 @@ export class SessionKeys {
     return `${this.prefix}direct:${slugOf(hermesSessionId)}`;
   }
 
+  /** Whether a key is a direct key of this agent (`agent:<id>:direct:<slug>`). */
+  isDirect(key: string): boolean {
+    return key.startsWith(`${this.prefix}direct:`) && key.length > `${this.prefix}direct:`.length;
+  }
+
   /** The Hermes id a direct key names, when its slug is a plain id (not a hash); else null. */
   plainIdOf(key: string): string | null {
     const direct = `${this.prefix}direct:`;
     if (!key.startsWith(direct)) return null;
     const slug = key.slice(direct.length);
-    return PLAIN_ID.test(slug) ? slug : null;
+    return isPlainId(slug) ? slug : null;
   }
 }
 
 /** A Hermes session id as a key segment: the id itself when plain, else `h~<sha256 prefix>`. */
 export function slugOf(hermesSessionId: string): string {
-  if (PLAIN_ID.test(hermesSessionId)) return hermesSessionId;
+  if (isPlainId(hermesSessionId)) return hermesSessionId;
   return `h~${createHash('sha256').update(hermesSessionId, 'utf8').digest('hex').slice(0, 24)}`;
 }

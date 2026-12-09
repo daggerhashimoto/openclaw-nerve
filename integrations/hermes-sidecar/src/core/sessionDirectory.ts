@@ -2,10 +2,14 @@
  * Which Hermes session a Nerve session key means, through the session-key map in the state.
  *
  * - A mapped key resolves to its Hermes session.
- * - An unmapped `direct:<plain id>` key (the map was lost, say) is recovered by asking Hermes for
- *   that session.
- * - A send to an unmapped key of this agent (the main key's first send) creates a Hermes session.
- *   Creation is serialized per key, so two sends at once make one session.
+ * - An unmapped `direct:` key (the map was lost or the mapping evicted) is found again: a plain id
+ *   by asking Hermes for that session, a hashed slug among the sessions Hermes lists.
+ * - One Hermes session has one key: a direct key naming a session another key maps is refused,
+ *   so two run queues never drive one Hermes session.
+ * - Only the main conversation gets a Hermes session made for it (on its first send, or after
+ *   Hermes deleted the one it had). A send to any other key with no Hermes session is NOT_FOUND:
+ *   a deleted conversation stays deleted. A card that creates conversations (HS-01) maps the new
+ *   key itself before sending to it. Creation is serialized per key.
  * - Listing Hermes sessions is cached briefly: Nerve asks for the session list often.
  *
  * Compression rotates a Hermes session's id while its lineage root stays (Hermes resolves an old id
@@ -18,7 +22,7 @@ import type { HermesClient } from '../hermes/client.js';
 import type { HermesSession } from '../hermes/types.js';
 import type { Logger } from '../log.js';
 import type { SessionKeys } from '../mapping/sessionKeys.js';
-import { invalidRequest } from '../protocol/frames.js';
+import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import type { SessionMapEntry, SidecarState } from '../state/store.js';
 
 export interface DirectoryDeps {
@@ -44,11 +48,18 @@ export function isSessionGone(err: unknown): boolean {
 /** How many Hermes sessions the list reads (one Hermes call). */
 export const LISTED_SESSIONS = 200;
 
+/** What `chat.history` reports as the session of a conversation Hermes deleted. */
+export function deletedSessionId(hermesSessionId: string): string {
+  return `hermes-deleted:${hermesSessionId}`;
+}
+
 export class SessionDirectory {
   private readonly deps: DirectoryDeps;
   private readonly creating = new Map<string, Promise<BoundSession>>();
   private listCache: { at: number; sessions: HermesSession[] } | null = null;
-  private listing: Promise<HermesSession[]> | null = null;
+  private listing: { generation: number; promise: Promise<HermesSession[]> } | null = null;
+  /** Bumped by `invalidate`: a list read that began before it is not cached. */
+  private listGeneration = 0;
 
   constructor(deps: DirectoryDeps) {
     this.deps = deps;
@@ -58,22 +69,58 @@ export class SessionDirectory {
     return this.deps.keys;
   }
 
-  /** The mapping for a key, recovering a plain direct key from Hermes; null when there is none. */
+  /**
+   * The mapping for a key, finding an unmapped direct key again from Hermes; null when there is
+   * none. A plain direct key whose session Hermes does not have answers an unstored tombstone
+   * (`sessionId` null, `goneSessionId` set). Throws INVALID_REQUEST for a direct key naming a
+   * session another key maps.
+   */
   async resolve(key: string): Promise<SessionMapEntry | null> {
     const entry = this.deps.state.session(key);
     if (entry) return entry;
-    const plain = this.deps.keys.owns(key) ? this.deps.keys.plainIdOf(key) : null;
-    if (!plain) return null;
-    try {
-      const session = await this.deps.hermes.sessions.get(plain);
+    if (!this.deps.keys.owns(key)) return null;
+    const plain = this.deps.keys.plainIdOf(key);
+    if (plain) {
+      this.refuseAlias(key, [plain]);
+      let session: HermesSession;
+      try {
+        session = await this.deps.hermes.sessions.get(plain);
+      } catch (err) {
+        if (err instanceof HermesError && err.status === 404) return this.tombstone(key, plain);
+        throw err;
+      }
       return this.adopt(key, session);
-    } catch (err) {
-      if (err instanceof HermesError && err.status === 404) return null;
-      throw err;
+    }
+    if (this.deps.keys.isDirect(key)) {
+      // A hashed slug: the session is one of those Hermes lists, under the same slug
+      const session = (await this.listHermes()).find((s) => this.deps.keys.directKeyFor(s._lineage_root_id ?? s.id) === key
+        || this.deps.keys.directKeyFor(s.id) === key);
+      if (session) return this.adopt(key, session);
+    }
+    return null;
+  }
+
+  private tombstone(key: string, goneSessionId: string): SessionMapEntry {
+    return {
+      key, sessionId: null, lineageRootId: null, hermesSessionKey: null, createdBySidecar: false,
+      lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId,
+    };
+  }
+
+  /** Refuse `key` when another key already maps one of these Hermes ids. */
+  private refuseAlias(key: string, ids: readonly string[]): void {
+    for (const id of ids) {
+      const other = this.deps.state.sessionByHermesId(id);
+      if (other && other.key !== key) {
+        throw invalidRequest(`Hermes session ${id.slice(0, 128)} is the conversation ${other.key}; use that key`);
+      }
     }
   }
 
-  /** The Hermes session a send to `key` goes to, created on first use. */
+  /**
+   * The Hermes session a send to `key` goes to. The main conversation gets one made when it has
+   * none; any other key with no Hermes session is NOT_FOUND.
+   */
   ensureForSend(key: string): Promise<BoundSession> {
     const pending = this.creating.get(key);
     if (pending) return pending;
@@ -81,6 +128,9 @@ export class SessionDirectory {
       const entry = await this.resolve(key);
       if (entry?.sessionId) return entry as BoundSession;
       if (!this.deps.keys.owns(key)) throw invalidRequest(`session ${key.slice(0, 80)} does not belong to agent ${this.deps.keys.agentId}`);
+      if (!this.deps.keys.isMain(key)) {
+        throw new MethodError(ErrorCodes.NOT_FOUND, entry?.goneSessionId ? 'this Hermes session was deleted' : 'this conversation has no Hermes session');
+      }
       const created = await this.deps.hermes.sessions.create({});
       const bound: BoundSession = {
         key,
@@ -90,9 +140,10 @@ export class SessionDirectory {
         createdBySidecar: true,
         lastBoundRowId: entry?.lastBoundRowId ?? 0,
         updatedAt: Date.now(),
+        goneSessionId: null,
       };
       this.deps.state.putSession(bound);
-      this.listCache = null;
+      this.invalidate();
       this.deps.log.info('created Hermes session', { key, sessionId: created.id });
       return bound;
     })();
@@ -102,6 +153,7 @@ export class SessionDirectory {
   }
 
   private adopt(key: string, session: HermesSession): SessionMapEntry {
+    this.refuseAlias(key, [session.id, session._lineage_root_id ?? session.id]);
     const entry: SessionMapEntry = {
       key,
       sessionId: session.id,
@@ -110,6 +162,7 @@ export class SessionDirectory {
       createdBySidecar: false,
       lastBoundRowId: 0,
       updatedAt: Date.now(),
+      goneSessionId: null,
     };
     this.deps.state.putSession(entry);
     return entry;
@@ -137,49 +190,65 @@ export class SessionDirectory {
 
   /**
    * Record the session id Hermes answered with for a key (the live tip). Returns true when it
-   * differs from the one held: the conversation rotated under compression.
+   * differs from the one held: the conversation rotated under compression. With
+   * `expectedSessionId` (the id a read started from), nothing changes unless the key still maps
+   * that id: a late answer never takes a key back from a session it moved to since.
    */
-  noteSessionId(key: string, sessionId: string): boolean {
+  noteSessionId(key: string, sessionId: string, expectedSessionId?: string | null): boolean {
     const entry = this.deps.state.session(key);
     if (!entry || entry.sessionId === sessionId) return false;
+    if (expectedSessionId !== undefined && entry.sessionId !== expectedSessionId) return false;
     this.deps.state.putSession({ ...entry, sessionId });
     this.deps.log.info('Hermes session rotated', { key, from: entry.sessionId, to: sessionId });
     return true;
   }
 
   /**
-   * Hermes deleted the session a key maps to. The main key loses its session (the next send makes
-   * a new one); any other key loses its mapping.
+   * Hermes deleted the session a key maps to. The main key keeps a tombstone (its next send makes
+   * a new session); any other key loses its mapping. With `expectedSessionId`, nothing changes
+   * unless the key still maps that id. Returns whether it forgot.
    */
-  forget(key: string): void {
+  forget(key: string, expectedSessionId?: string | null): boolean {
     const entry = this.deps.state.session(key);
-    if (!entry) return;
-    if (this.deps.keys.isMain(key)) this.deps.state.putSession({ ...entry, sessionId: null, lineageRootId: null, createdBySidecar: false });
-    else this.deps.state.deleteSession(key);
-    this.listCache = null;
+    if (!entry) return expectedSessionId === undefined;
+    if (expectedSessionId !== undefined && entry.sessionId !== expectedSessionId) return false;
+    if (this.deps.keys.isMain(key)) {
+      this.deps.state.putSession({
+        ...entry, sessionId: null, lineageRootId: null, createdBySidecar: false,
+        goneSessionId: entry.sessionId ?? entry.goneSessionId ?? null,
+      });
+    } else {
+      this.deps.state.deleteSession(key);
+    }
+    this.invalidate();
     this.deps.log.info('Hermes session is gone; mapping dropped', { key, sessionId: entry.sessionId });
+    return true;
   }
 
   /** Hermes' sessions, newest activity first (cached for a moment). */
   async listHermes(): Promise<HermesSession[]> {
     const ttl = this.deps.listTtlMs ?? 1_500;
     if (this.listCache && Date.now() - this.listCache.at < ttl) return this.listCache.sessions;
-    if (this.listing) return this.listing;
-    this.listing = (async () => {
-      try {
-        const { sessions } = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
-        const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child);
-        this.listCache = { at: Date.now(), sessions: visible };
-        return visible;
-      } finally {
-        this.listing = null;
-      }
+    const generation = this.listGeneration;
+    if (this.listing && this.listing.generation === generation) return this.listing.promise;
+    const promise = (async () => {
+      const { sessions } = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
+      const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child);
+      // A list read that began before a change is not kept: the next read asks again
+      if (generation === this.listGeneration) this.listCache = { at: Date.now(), sessions: visible };
+      return visible;
     })();
-    return this.listing;
+    const listing = { generation, promise };
+    this.listing = listing;
+    void promise.finally(() => {
+      if (this.listing === listing) this.listing = null;
+    }).catch(() => {});
+    return promise;
   }
 
   /** Forget the cached list (a session was created or changed). */
   invalidate(): void {
     this.listCache = null;
+    this.listGeneration += 1;
   }
 }

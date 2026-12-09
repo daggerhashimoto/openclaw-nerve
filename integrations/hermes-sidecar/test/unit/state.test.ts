@@ -82,12 +82,35 @@ describe('SidecarState', () => {
     state.putSend(send('live', { status: 'running', createdAt: 0 }));
     for (let i = 0; i < 5; i++) state.putSend(send(`s${i}`, { endedAt: 10 + i }));
     expect(state.allSends().map((s) => s.key).sort()).toEqual(['live', 's3', 's4']);
-    for (const key of ['agent:hermes:main', 'agent:hermes:a', 'agent:hermes:b']) {
+    // The main key does not count; direct keys are evicted oldest first
+    for (const key of ['agent:hermes:main', 'agent:hermes:direct:a', 'agent:hermes:direct:b', 'agent:hermes:direct:c']) {
       state.putSession({ key, sessionId: key, lineageRootId: key, hermesSessionKey: null, createdBySidecar: false, lastBoundRowId: 0, updatedAt: 0 });
     }
-    expect(state.allSessions().map((s) => s.key).sort()).toEqual(['agent:hermes:b', 'agent:hermes:main']);
+    expect(state.allSessions().map((s) => s.key).sort()).toEqual(['agent:hermes:direct:b', 'agent:hermes:direct:c', 'agent:hermes:main']);
     for (let i = 0; i < 3; i++) state.putRun({ runId: `r${i}`, hermesRunId: 'h', sessionKey: 'k', lastSeq: -1, startedAt: i });
     expect(state.allRuns().map((r) => r.runId)).toEqual(['r1', 'r2']);
+    await state.close();
+  });
+
+  it('evicts only mappings it can rebuild from Hermes, and refuses a new one it cannot when full', async () => {
+    const state = await SidecarState.open(dir, { log: silentLogger, limits: { maxSessions: 3 } });
+    const put = (key: string) => state.putSession({ key, sessionId: key, lineageRootId: key, hermesSessionKey: null, createdBySidecar: false, lastBoundRowId: 0, updatedAt: 0 });
+    put('agent:hermes:custom');
+    put('agent:hermes:main');
+    for (const id of ['a', 'b', 'c']) put(`agent:hermes:direct:${id}`);
+    const keys = state.allSessions().map((s) => s.key);
+    expect(keys).toContain('agent:hermes:custom');
+    expect(keys).toContain('agent:hermes:main');
+    expect(keys.filter((k) => !k.endsWith(':main'))).toHaveLength(3);
+    // Each new mapping that cannot be rebuilt evicts a direct one, until none is left
+    put('agent:hermes:custom-2');
+    put('agent:hermes:custom-3');
+    expect(state.allSessions().map((s) => s.key).sort()).toEqual(['agent:hermes:custom', 'agent:hermes:custom-2', 'agent:hermes:custom-3', 'agent:hermes:main']);
+    expect(() => put('agent:hermes:custom-4')).toThrow(/full/);
+    // A direct key is then not stored (Hermes gives it back when needed), and nothing is refused
+    put('agent:hermes:direct:d');
+    expect(state.session('agent:hermes:direct:d')).toBeNull();
+    expect(state.session('agent:hermes:custom')).not.toBeNull();
     await state.close();
   });
 

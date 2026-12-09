@@ -10,13 +10,17 @@
  * - `runs`, the run registry: runs not settled yet, with the last Hermes event seq handled, so a
  *   restarted sidecar can resume each stream where it stopped.
  *
- * Writes are atomic and debounced; `flush()` forces one (before a Hermes run is posted, and at
- * shutdown). Every table is bounded: settled sends and idle session mappings are pruned oldest
- * first. The file holds no credential: nothing that writes here is ever given the Hermes key or
- * the sidecar token.
+ * Writes are atomic and debounced; `flush()` forces one (before a send is acknowledged or posted,
+ * and at shutdown). Every table is bounded: settled sends are pruned oldest first; a session
+ * mapping is evicted only when Hermes can give it back (a `direct:` key, found again from Hermes
+ * by its session id or slug), and a mapping that cannot be rebuilt is refused when the map is
+ * full rather than evicted, so a conversation never silently changes session. The main key is
+ * always kept. The file holds no credential: nothing that writes here is ever given the Hermes
+ * key or the sidecar token.
  */
 import path from 'node:path';
 import type { Logger } from '../log.js';
+import { ErrorCodes, MethodError } from '../protocol/frames.js';
 import { ensurePrivateDir, readJsonFile, removeStaleTemps, writeFileAtomic } from './atomic.js';
 
 export const STATE_VERSION = 1;
@@ -34,6 +38,11 @@ export interface SessionMapEntry {
   /** The newest Hermes row id bound to a send in this session. */
   lastBoundRowId: number;
   updatedAt: number;
+  /**
+   * The Hermes session this key had before Hermes deleted it (a tombstone; `sessionId` is null).
+   * History reports it changed, so a tab still showing it starts over.
+   */
+  goneSessionId?: string | null;
 }
 
 export type SendStatus =
@@ -67,6 +76,13 @@ export interface SendRecord {
   lastRowId: number | null;
   /** The reply row that ended the run, if it ended with one. */
   terminalRowId: number | null;
+  /**
+   * The newest Hermes row in the session before this send was posted: the send's own rows are
+   * newer, so an older turn with the same words is never taken for its prompt. Null until known.
+   */
+  floorRowId?: number | null;
+  /** A POST for this send was made at least once: Hermes may hold it, whatever came back. */
+  postAttempted?: boolean;
 }
 
 export interface RunRecord {
@@ -75,6 +91,8 @@ export interface RunRecord {
   sessionKey: string;
   /** The last Hermes event seq handled; -1 before the first. */
   lastSeq: number;
+  /** The last frame seq sent for the run, so a resumed run never numbers a frame lower. */
+  frameSeq?: number;
   startedAt: number;
 }
 
@@ -115,6 +133,7 @@ function loadSession(key: string, value: unknown): SessionMapEntry | null {
     createdBySidecar: v.createdBySidecar === true,
     lastBoundRowId: rowId(v.lastBoundRowId) ?? 0,
     updatedAt: typeof v.updatedAt === 'number' ? v.updatedAt : 0,
+    goneSessionId: nullableString(v.goneSessionId),
   };
 }
 
@@ -135,6 +154,8 @@ function loadSend(key: string, value: unknown): SendRecord | null {
     userRowId: rowId(v.userRowId),
     lastRowId: rowId(v.lastRowId),
     terminalRowId: rowId(v.terminalRowId),
+    floorRowId: typeof v.floorRowId === 'number' && Number.isSafeInteger(v.floorRowId) && v.floorRowId >= 0 ? v.floorRowId : null,
+    postAttempted: v.postAttempted === true,
   };
 }
 
@@ -146,9 +167,22 @@ function loadRun(runId: string, value: unknown): RunRecord | null {
     hermesRunId: v.hermesRunId,
     sessionKey: v.sessionKey,
     lastSeq: typeof v.lastSeq === 'number' && Number.isInteger(v.lastSeq) ? v.lastSeq : -1,
+    frameSeq: typeof v.frameSeq === 'number' && Number.isInteger(v.frameSeq) && v.frameSeq >= 0 ? v.frameSeq : 0,
     startedAt: typeof v.startedAt === 'number' ? v.startedAt : 0,
   };
 }
+
+/** A mapping Hermes can give back after it is evicted: a `direct:` key names its session. */
+export function isReconstructibleKey(key: string): boolean {
+  return /^agent:[^:]+:direct:./.test(key);
+}
+
+function isMainKey(key: string): boolean {
+  return /^agent:[^:]+:main$/.test(key);
+}
+
+/** Writes the serialized state to its file (atomically); replaceable in tests. */
+export type StateWriter = (file: string, data: string) => Promise<void>;
 
 export class SidecarState {
   private readonly sessions = new Map<string, SessionMapEntry>();
@@ -158,24 +192,26 @@ export class SidecarState {
   private readonly log: Logger;
   private readonly limits: StateLimits;
   private readonly debounceMs: number;
+  private readonly writer: StateWriter;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> = Promise.resolve();
   private dirty = false;
   private closed = false;
 
-  private constructor(file: string, log: Logger, limits: StateLimits, debounceMs: number) {
+  private constructor(file: string, log: Logger, limits: StateLimits, debounceMs: number, writer: StateWriter) {
     this.file = file;
     this.log = log;
     this.limits = limits;
     this.debounceMs = debounceMs;
+    this.writer = writer;
   }
 
   /** Open (or create) the state under `dir`. A corrupt file is moved aside and the state starts empty. */
-  static async open(dir: string, options: { log: Logger; limits?: Partial<StateLimits>; debounceMs?: number }): Promise<SidecarState> {
+  static async open(dir: string, options: { log: Logger; limits?: Partial<StateLimits>; debounceMs?: number; writer?: StateWriter }): Promise<SidecarState> {
     await ensurePrivateDir(dir);
     const file = path.join(dir, STATE_FILE);
     await removeStaleTemps(file);
-    const state = new SidecarState(file, options.log, { ...DEFAULT_LIMITS, ...options.limits }, options.debounceMs ?? 250);
+    const state = new SidecarState(file, options.log, { ...DEFAULT_LIMITS, ...options.limits }, options.debounceMs ?? 250, options.writer ?? writeFileAtomic);
     const read = await readJsonFile(file);
     if (read.kind === 'corrupt') {
       options.log.warn('state file did not parse; moved it aside and started empty', { movedTo: read.movedTo });
@@ -223,9 +259,18 @@ export class SidecarState {
     return [...this.sessions.values()];
   }
 
+  /**
+   * Store a mapping. A new one when the map is full first evicts the oldest idle mapping Hermes
+   * can give back. When none can go: a new mapping that can be rebuilt is not stored (it is
+   * rebuilt when next needed), and one that cannot is refused with UNAVAILABLE.
+   */
   putSession(entry: SessionMapEntry): void {
+    const isNew = !this.sessions.has(entry.key);
+    if (isNew && !isMainKey(entry.key) && this.countedSessions() >= this.limits.maxSessions && !this.evictSession()) {
+      if (isReconstructibleKey(entry.key)) return;
+      throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar\'s session map is full; remove sessions you no longer need');
+    }
     this.sessions.set(entry.key, { ...entry, updatedAt: Date.now() });
-    this.pruneSessions();
     this.changed();
   }
 
@@ -291,14 +336,24 @@ export class SidecarState {
     for (const send of settled.slice(0, over)) this.sends.delete(send.key);
   }
 
-  private pruneSessions(): void {
-    const over = this.sessions.size - this.limits.maxSessions;
-    if (over <= 0) return;
+  /** Mappings that count against the limit: every one but the main conversations. */
+  private countedSessions(): number {
+    let count = 0;
+    for (const key of this.sessions.keys()) if (!isMainKey(key)) count += 1;
+    return count;
+  }
+
+  /** Evict the oldest idle mapping Hermes can give back; false when there is none. */
+  private evictSession(): boolean {
     const busy = new Set([...this.sends.values()].filter((s) => !SETTLED_SEND_STATUSES.has(s.status)).map((s) => s.sessionKey));
-    const idle = [...this.sessions.values()]
-      .filter((entry) => !busy.has(entry.key) && !entry.key.endsWith(':main'))
-      .sort((a, b) => a.updatedAt - b.updatedAt);
-    for (const entry of idle.slice(0, over)) this.sessions.delete(entry.key);
+    let oldest: SessionMapEntry | null = null;
+    for (const entry of this.sessions.values()) {
+      if (!isReconstructibleKey(entry.key) || busy.has(entry.key)) continue;
+      if (!oldest || entry.updatedAt < oldest.updatedAt) oldest = entry;
+    }
+    if (!oldest) return false;
+    this.sessions.delete(oldest.key);
+    return true;
   }
 
   // ─── Persistence ───────────────────────────────────────────────────────────
@@ -333,7 +388,7 @@ export class SidecarState {
       if (!this.dirty) return;
       this.dirty = false;
       try {
-        await writeFileAtomic(this.file, this.serialize());
+        await this.writer(this.file, this.serialize());
       } catch (err) {
         this.dirty = true;
         throw err;

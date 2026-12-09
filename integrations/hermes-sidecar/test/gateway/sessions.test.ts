@@ -20,6 +20,9 @@ describe('sessions.list', () => {
         fake.store.seedTurn(desktop.id, 'hi from desktop', 'hello');
         const odd = fake.store.createSession({ id: 'weird id/with:chars', title: null, lastActive: 1_795_000_000 });
         fake.store.seedTurn(odd.id, 'odd', 'yes');
+        // A turn stamps the session with now: set the order the test means after seeding
+        desktop.lastActive = 1_796_000_000;
+        odd.lastActive = 1_795_000_000;
         fake.store.createSession({ id: 'hidden_one' }).hidden = true;
       },
     });

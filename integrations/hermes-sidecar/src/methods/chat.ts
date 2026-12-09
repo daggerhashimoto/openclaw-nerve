@@ -7,13 +7,13 @@
  */
 import { bindingsFor, bindPrompts } from '../core/bindings.js';
 import { readHistoryPage, type HistoryReadResult } from '../core/historyReader.js';
-import { isSessionGone } from '../core/sessionDirectory.js';
+import { deletedSessionId, isSessionGone } from '../core/sessionDirectory.js';
 import { HermesError } from '../hermes/http.js';
-import { decodeCursor } from '../mapping/paging.js';
+import { decodeCursor, type PageCursor } from '../mapping/paging.js';
 import { mapRow, rowIdOf } from '../mapping/transcript.js';
 import { invalidRequest } from '../protocol/frames.js';
 import { optionalInteger, optionalString, requiredString } from '../protocol/params.js';
-import { defineGroup, type Handler } from './context.js';
+import { defineGroup, type Handler, type SidecarContext } from './context.js';
 
 /** OpenClaw's default page budget for chat.history (src/test/sim/gatewaySim.ts SIM_PAGE_BYTES). */
 export const DEFAULT_PAGE_BYTES = 512 * 1024;
@@ -38,33 +38,56 @@ const send: Handler = async (params, ctx, call) => {
   return ack;
 };
 
-const history: Handler = async (params, ctx) => {
-  const sessionKey = ctx.keys.check(params.sessionKey);
-  const limit = optionalInteger(params, 'limit', { min: 1, max: 1000 }) ?? DEFAULT_LIMIT;
-  const maxBytes = Math.min(optionalInteger(params, 'maxBytes', { min: 1 }) ?? DEFAULT_PAGE_BYTES, MAX_PAGE_BYTES);
-  const maxChars = optionalInteger(params, 'maxChars', { min: 1, max: 500_000 }) ?? DEFAULT_MAX_CHARS;
-  const rawCursor = optionalString(params, 'cursor', { maxLength: 4096 });
-  const cursor = rawCursor ? decodeCursor(rawCursor) : null;
-  if (rawCursor && !cursor) throw invalidRequest('cursor is not valid');
+interface HistoryQuery {
+  sessionKey: string;
+  limit: number;
+  maxBytes: number;
+  maxChars: number;
+  cursor: PageCursor | null;
+}
 
+/**
+ * The run going in a session as the answer reports it. Sampled when the answer is built, after
+ * the transcript was read, as OpenClaw does: a run that ended during the read is reported over.
+ */
+function runInfo(ctx: SidecarContext, sessionKey: string): Record<string, unknown> {
   const running = ctx.runs.isBusy(sessionKey);
   const snapshot = ctx.runs.snapshot(sessionKey);
-  const runInfo = {
+  return {
     sessionInfo: { hasActiveRun: running, ...(running ? { status: 'running' } : {}) },
     ...(snapshot ? { inFlightRun: snapshot } : {}),
   };
+}
+
+/**
+ * An empty conversation. When Hermes deleted the session the key had, the answer names a session
+ * id of its own (`hermes-deleted:<id>`): a tab still holding the old transcript sees another
+ * conversation and lets it go, as after a reset (src/features/chat/operations/historyPaging.ts
+ * absorbTail).
+ */
+function emptyHistory(ctx: SidecarContext, query: HistoryQuery, goneSessionId: string | null): Record<string, unknown> {
+  return {
+    sessionKey: query.sessionKey,
+    ...(goneSessionId ? { sessionId: deletedSessionId(goneSessionId) } : {}),
+    messages: [],
+    ...(query.cursor ? (goneSessionId ? { windowReset: true } : {}) : { hasMore: false }),
+    ...runInfo(ctx, query.sessionKey),
+  };
+}
+
+async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = false): Promise<Record<string, unknown>> {
+  const { sessionKey, cursor } = query;
   const entry = ctx.keys.owns(sessionKey) ? await ctx.directory.resolve(sessionKey) : null;
-  if (!entry?.sessionId) {
-    return { sessionKey, messages: [], ...(cursor ? {} : { hasMore: false }), ...runInfo };
-  }
+  if (!entry?.sessionId) return emptyHistory(ctx, query, entry?.goneSessionId ?? null);
+  const startedOn = entry.sessionId;
 
   let page: HistoryReadResult;
   try {
     page = await readHistoryPage(ctx.hermes.sessions, {
-      sessionId: entry.sessionId,
-      limit,
-      maxBytes,
-      maxChars,
+      sessionId: startedOn,
+      limit: query.limit,
+      maxBytes: query.maxBytes,
+      maxChars: query.maxChars,
       cursor,
       bindingsFor: (rows) => {
         bindPrompts(ctx.state, sessionKey, rows);
@@ -72,12 +95,16 @@ const history: Handler = async (params, ctx) => {
       },
     });
   } catch (err) {
-    // Deleted in Hermes (its own app, its CLI): the conversation is empty now, as a reset one is
+    // Deleted in Hermes (its own app, its CLI): the conversation is empty now, as a reset one is.
+    // Unless the key moved to another session while the read was out: then read that one.
     if (!isSessionGone(err)) throw err;
-    ctx.directory.forget(sessionKey);
-    return { sessionKey, messages: [], ...(cursor ? { windowReset: true } : {}), hasMore: false, ...runInfo };
+    if (!ctx.directory.forget(sessionKey, startedOn) && !again) return readHistory(ctx, query, true);
+    return emptyHistory(ctx, query, startedOn);
   }
-  ctx.directory.noteSessionId(sessionKey, page.sessionId);
+  // The key moved to another session while the read was out (a send replaced a deleted one): the
+  // answer belongs to the old one, so read the current one instead
+  if (ctx.state.session(sessionKey)?.sessionId !== startedOn && !again) return readHistory(ctx, query, true);
+  ctx.directory.noteSessionId(sessionKey, page.sessionId, startedOn);
   const tail = !cursor || page.windowReset;
   return {
     sessionKey,
@@ -87,8 +114,19 @@ const history: Handler = async (params, ctx) => {
     // Only a tail read says whether there is more; a cursor page says it by its cursor
     ...(tail ? { hasMore: page.olderCursor !== null } : {}),
     ...(page.windowReset ? { windowReset: true } : {}),
-    ...runInfo,
+    ...runInfo(ctx, sessionKey),
   };
+}
+
+const history: Handler = async (params, ctx) => {
+  const sessionKey = ctx.keys.check(params.sessionKey);
+  const limit = optionalInteger(params, 'limit', { min: 1, max: 1000 }) ?? DEFAULT_LIMIT;
+  const maxBytes = Math.min(optionalInteger(params, 'maxBytes', { min: 1 }) ?? DEFAULT_PAGE_BYTES, MAX_PAGE_BYTES);
+  const maxChars = optionalInteger(params, 'maxChars', { min: 1, max: 500_000 }) ?? DEFAULT_MAX_CHARS;
+  const rawCursor = optionalString(params, 'cursor', { maxLength: 4096 });
+  const cursor = rawCursor ? decodeCursor(rawCursor) : null;
+  if (rawCursor && !cursor) throw invalidRequest('cursor is not valid');
+  return readHistory(ctx, { sessionKey, limit, maxBytes, maxChars, cursor });
 };
 
 const abort: Handler = async (params, ctx) => {

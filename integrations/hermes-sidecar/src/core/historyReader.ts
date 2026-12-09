@@ -21,6 +21,8 @@ export interface HistoryReadInput {
   cursor: PageCursor | null;
   /** Called with each page of rows read: binds what it can and returns the bindings to map with. */
   bindingsFor(rows: readonly HermesMessageRow[]): Bindings;
+  /** Fresh tails already read for this request after the conversation changed under it. */
+  resets?: number;
 }
 
 export interface HistoryReadResult {
@@ -38,8 +40,15 @@ const HARD_FETCHES = 12;
 /** Extra rows fetched with the tail, for rows appended since the cursor was made. */
 const TAIL_MARGIN = 50;
 
+/** How many times one request starts over on a conversation that keeps changing under it. */
+const MAX_RESETS = 2;
+
 export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadInput): Promise<HistoryReadResult> {
-  const reset = async (): Promise<HistoryReadResult> => ({ ...(await readHistoryPage(sessions, { ...input, cursor: null })), windowReset: true });
+  const reset = async (): Promise<HistoryReadResult> => {
+    const resets = (input.resets ?? 0) + 1;
+    if (resets > MAX_RESETS) throw new HermesError('protocol', 'the conversation kept changing while it was read');
+    return { ...(await readHistoryPage(sessions, { ...input, cursor: null, resets })), windowReset: true };
+  };
   const { cursor } = input;
   if (cursor && cursor.sid !== input.sessionId) return reset();
 
@@ -47,7 +56,8 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
   let hc = cursor?.hc ?? null;
   let before = cursor?.before ?? null;
   let skip = cursor?.skip ?? 0;
-  let resolvedId = input.sessionId;
+  /** The live tip every fetch must answer from: a cursor's, or the first fetch's for a tail read. */
+  let resolvedId: string | null = cursor?.sid ?? null;
   let fetches = 0;
 
   const fetch = async (limit: number): Promise<HermesMessagesPage | null> => {
@@ -61,8 +71,14 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
     }
   };
 
+  /** The fetch answered from another session than the read began on (a rotation under it). */
+  const moved = (page: HermesMessagesPage): boolean => {
+    if (resolvedId === null) resolvedId = page.sessionId;
+    return page.sessionId !== resolvedId;
+  };
+
   const done = (next: PageCursor | null): HistoryReadResult => ({
-    sessionId: resolvedId,
+    sessionId: resolvedId ?? input.sessionId,
     entries: budget.oldestFirst(),
     olderCursor: next ? encodeCursor(next) : null,
     windowReset: false,
@@ -71,11 +87,10 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
   for (;;) {
     const need = input.limit - budget.count;
     const margin = hc === null && before !== null ? TAIL_MARGIN : 8;
-    let fetchLimit = Math.min(HERMES_PAGE_MAX, skip + need + margin);
+    // Nothing visible found yet after a fetch: take whole pages, so the bound covers long runs of hidden rows
+    let fetchLimit = fetches > 0 && budget.count === 0 ? HERMES_PAGE_MAX : Math.min(HERMES_PAGE_MAX, skip + need + margin);
     let page = await fetch(fetchLimit);
-    if (!page) return reset();
-    if (cursor && fetches === 1 && page.sessionId !== cursor.sid) return reset();
-    resolvedId = page.sessionId;
+    if (!page || moved(page)) return reset();
 
     let rows = page.rows;
     if (before !== null) {
@@ -83,7 +98,7 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
       if (at < 0 && fetchLimit < HERMES_PAGE_MAX && page.nextCursor !== null) {
         fetchLimit = HERMES_PAGE_MAX;
         page = await fetch(fetchLimit);
-        if (!page) return reset();
+        if (!page || moved(page)) return reset();
         rows = page.rows;
         at = rows.findIndex((row) => row.id === before);
       }
@@ -98,7 +113,7 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
     for (let i = rows.length - 1; i >= 0; i--) {
       const entry = mapRow(rows[i], { maxChars: input.maxChars, bindings });
       if (entry && !budget.offer(entry, utf8Bytes(entry))) {
-        return done({ sid: resolvedId, hc, before: oldest, skip: above + walked });
+        return done({ sid: resolvedId!, hc, before: oldest, skip: above + walked });
       }
       oldest = rows[i].id;
       walked += 1;
@@ -111,7 +126,7 @@ export async function readHistoryPage(sessions: SessionsApi, input: HistoryReadI
     skip = 0;
     const enough = budget.full || fetches >= SOFT_FETCHES;
     if ((enough && budget.count > 0) || fetches >= HARD_FETCHES) {
-      return done({ sid: resolvedId, hc, before: null, skip: 0 });
+      return done({ sid: resolvedId!, hc, before: null, skip: 0 });
     }
   }
 }

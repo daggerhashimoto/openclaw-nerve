@@ -310,8 +310,9 @@ const sessionsUsageLogs: Handler = async (params, ctx) => {
       hasMore = read.hasMore;
       cursor = read.nextCursor;
     } catch (err) {
-      // A conversation Hermes deleted has nothing more to show
-      if (isSessionGone(err)) break;
+      // A conversation Hermes deleted has nothing to show, whatever pages came before: the part
+      // read would answer as the whole transcript
+      if (isSessionGone(err)) return { logs: [] };
       throw err;
     }
     scanned += rows.length;

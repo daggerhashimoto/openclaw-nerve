@@ -371,6 +371,25 @@ describe('sessions.usage.logs', () => {
     expect(await c.request('sessions.usage.logs', { key: 'agent:hermes:direct:mostly_meta', limit: 10 })).toMatchObject({ logs: expect.arrayContaining([{ timestamp: expect.any(Number), role: 'user', content: 'entry 59' }]) });
   });
 
+  it('is empty when Hermes deletes the conversation between pages, never the part read before', async () => {
+    h = await startHarness({
+      seed: (fake) => {
+        const s = fake.store.createSession({ id: 'deleted_mid_read' });
+        for (let i = 0; i < 700; i++) fake.store.appendRow(s.id, { role: 'user', content: `entry ${i}` });
+      },
+    });
+    const c = await h.client();
+    // The first page is built at once and sent late; the conversation is deleted while it is on its way
+    h.fake.delayNext('GET', '/api/sessions/:id/messages', 150, { mode: 'after' });
+    const pending = c.request('sessions.usage.logs', { key: 'agent:hermes:direct:deleted_mid_read', limit: 1_000 });
+    const pages = () => h.fake.requests.filter((r) => r.path === '/api/sessions/deleted_mid_read/messages');
+    for (let i = 0; i < 100 && pages().length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(pages()).toHaveLength(1);
+    h.fake.store.deleteSession('deleted_mid_read');
+    expect(await pending).toEqual({ logs: [] });
+    expect(pages()).toHaveLength(2);
+  });
+
   it('is empty for a conversation with no Hermes session or one Hermes deleted, and refuses a bad key', async () => {
     h = await startHarness({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'to_delete' }).id, 'q', 'a') });
     const c = await h.client();

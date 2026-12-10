@@ -153,7 +153,8 @@ export class GatewayEndpoint<Ctx> {
     if (conn.phase === 'closed') return;
     const parsed = parseInboundFrame(raw);
     if (!parsed.ok) {
-      this.options.frameLog?.write('in', conn.id, { unparsed: raw.slice(0, 2000) });
+      // The reason only: a frame that did not parse cannot be redacted field by field, so its text is not kept
+      this.options.frameLog?.write('in', conn.id, { rejected: parsed.reason, bytes: Buffer.byteLength(raw) });
       if (parsed.id) conn.send(errorResponse(parsed.id, invalidRequest(parsed.reason).toShape()));
       if (!conn.ready) conn.close(1008, 'invalid frame');
       return;

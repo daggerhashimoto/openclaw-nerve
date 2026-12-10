@@ -22,7 +22,7 @@ import { EVENTS, METHODS, TOOLS } from '../../src/manifest.js';
 import { makeTempDir, removeDir, startHarness } from '../helpers/harness.js';
 import { readFrameLog, type LoggedFrame } from '../helpers/schema.js';
 import { readNerveSources, scanNerve, type ScanResult, type Source } from './hs09-drift-scan.js';
-import { describeDiff, diffMatters, diffProtocol, readVendored, releaseProblems, SUBSET_FILE, vendoredReleases, type ProtocolSchema } from './hs09-protocol-diff.js';
+import { describeDiff, diffMatters, diffProtocol, localRelease, readVendored, releaseProblems, SUBSET_FILE, vendoredReleases, type ProtocolSchema } from './hs09-protocol-diff.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const vendored = readVendored();
@@ -45,14 +45,28 @@ const NOT_GATEWAY_EVENTS: Record<string, string> = {
 /** Whether an event name is one of the declared exceptions (own keys only: `constructor` is not one). */
 const notGatewayEvent = (name: string) => Object.hasOwn(NOT_GATEWAY_EVENTS, name);
 
-/** Call sites whose method or tool the scan cannot read, each with why it is fine. Empty today. */
-const UNRESOLVED_OK: Array<{ file: string; via: string; why: string }> = [];
+/**
+ * Call sites whose method or tool the scan cannot read, each with why it is fine. Empty today. An
+ * entry names one site exactly (file, callee and argument as written) and must match exactly one:
+ * a second call like it is a new site, to be reviewed on its own.
+ */
+interface Exemption { file: string; via: string; arg: string; why: string }
+const UNRESOLVED_OK: Exemption[] = [];
+
+/** The sites no exemption explains, and the exemptions that do not match exactly one site. */
+function checkExemptions(sites: ScanResult['unresolvedMethods'], exemptions: readonly Exemption[]): { unexplained: string[]; badExemptions: string[] } {
+  const matches = (ok: Exemption, site: ScanResult['unresolvedMethods'][number]) => ok.file === site.file && ok.via === site.via && ok.arg === site.arg;
+  return {
+    unexplained: sites.filter((site) => !exemptions.some((ok) => matches(ok, site))).map((site) => `${site.file}:${site.line} ${site.via}(${site.arg})`),
+    badExemptions: exemptions.map((ok) => ({ ok, count: sites.filter((site) => matches(ok, site)).length })).filter(({ count }) => count !== 1).map(({ ok, count }) => `${ok.file} ${ok.via}(${ok.arg}) matches ${count} sites`),
+  };
+}
 
 const manifestMethods = new Set(METHODS.map((m) => m.name));
 const manifestTools = new Set(TOOLS.map((t) => t.name));
 const manifestEvents = new Set(EVENTS.map((e) => e.name));
 const where = (sites: Array<{ file: string; line: number }> = []) => sites.slice(0, 3).map((s) => `${s.file}:${s.line}`).join(', ');
-const unexplained = (sites: ScanResult['unresolvedMethods']) => sites.filter((site) => !UNRESOLVED_OK.some((ok) => ok.file === site.file && ok.via === site.via));
+const unexplained = (sites: ScanResult['unresolvedMethods']) => checkExemptions(sites, UNRESOLVED_OK.filter((ok) => sites.some((site) => site.file === ok.file))).unexplained;
 
 describe('what Nerve\'s code asks of the gateway', () => {
   let scan: ScanResult;
@@ -81,9 +95,19 @@ describe('what Nerve\'s code asks of the gateway', () => {
     expect(named.map((name) => `${name} (${where(scan.methodLiterals.get(name))})`)).toEqual([]);
   });
 
-  it('has no call whose method or tool cannot be read', () => {
-    expect(unexplained(scan.unresolvedMethods)).toEqual([]);
-    expect(unexplained(scan.unresolvedTools)).toEqual([]);
+  it('has no call whose method or tool cannot be read, and no exemption that does not match exactly one call', () => {
+    const all = [...scan.unresolvedMethods, ...scan.unresolvedTools];
+    expect(checkExemptions(all, UNRESOLVED_OK)).toEqual({ unexplained: [], badExemptions: [] });
+  });
+
+  it('holds an exemption to the one call it was written for', () => {
+    const site = (line: number, arg: string) => ({ file: 'src/x.ts', line, via: 'rpc', arg });
+    const ok: Exemption = { file: 'src/x.ts', via: 'rpc', arg: 'entry.method', why: 'reviewed' };
+    expect(checkExemptions([site(10, 'entry.method')], [ok])).toEqual({ unexplained: [], badExemptions: [] });
+    // A second unreadable call in the same file, through the same callee, is not covered
+    expect(checkExemptions([site(10, 'entry.method'), site(20, 'other.method')], [ok]).unexplained).toEqual(['src/x.ts:20 rpc(other.method)']);
+    // Nor is a copy of the reviewed call: the exemption now matches two sites
+    expect(checkExemptions([site(10, 'entry.method'), site(30, 'entry.method')], [ok]).badExemptions).toEqual(['src/x.ts rpc(entry.method) matches 2 sites']);
   });
 
   it('invokes only tools the manifest lists', () => {
@@ -245,6 +269,47 @@ describe('planted drift in Nerve\'s code', () => {
     expect(scan.methodHelpers.has('knownToLack')).toBe(false);
     expect(scan.unresolvedMethods).toEqual([]);
     expect([...scan.methodLiterals.keys()].sort()).toEqual(['gateway.restart.request', 'tools.invoke']);
+  });
+
+  it('a property some code assigns to is not read from its initializer', () => {
+    const scan = plant({
+      ...senders,
+      'src/a.ts': 'let cfg = { name: "chat.history" }; cfg.name = "new.method"; export function a() { const { rpc } = useGateway(); return rpc(cfg.name, {}); }',
+      'src/b.ts': 'const cfg = { name: "chat.history" }; export function reset() { cfg.name = "other.method"; } export function b() { const { rpc } = useGateway(); return rpc(cfg.name, {}); }',
+      // Never written, in a const: read
+      'src/c.ts': 'const CFG = { nested: { name: "logs.tail" } }; export function c() { const { rpc } = useGateway(); return rpc(CFG.nested.name, {}); }',
+    });
+    expect([...scan.methods.keys()]).toEqual(['logs.tail']);
+    expect(scan.unresolvedMethods.map((site) => `${site.file} ${site.arg}`).sort()).toEqual(['src/a.ts cfg.name', 'src/b.ts cfg.name']);
+  });
+
+  it('a helper called under another name, through a renamed import', () => {
+    const scan = plant({
+      ...senders,
+      'server/lib/send.ts': 'export function send(m: string) { return gatewayRpcCall(m, {}); }',
+      'server/routes/r.ts': 'import { send as dispatch } from "../lib/send.js"; export const r = () => dispatch("new.method");',
+    });
+    expect(scan.methodHelpers.get('send')).toEqual([0]);
+    expect([...scan.methods.keys()]).toEqual(['new.method']);
+  });
+
+  it('a local that shadows a forwarded parameter is read as itself', () => {
+    const scan = plant({
+      ...senders,
+      'server/lib/wrap.ts': 'function wrap(method: string) { gatewayRpcCall(method, {}); { const method = "new.method"; gatewayRpcCall(method, {}); } }\nexport const x = wrap("chat.history");',
+    });
+    expect([...scan.methods.keys()].sort()).toEqual(['chat.history', 'new.method']);
+    expect(scan.unresolvedMethods).toEqual([]);
+  });
+
+  it('the readable branch of a check of the advertised list whose other branch is not', () => {
+    const scan = plant({ 'server/y.ts': 'export function y(advertisedMethods: Set<string>, flag: boolean) { return advertisedMethods.has(flag ? "health" : fallback()); }' });
+    expect([...scan.methodLiterals.keys()]).toEqual(['health']);
+  });
+
+  it('a computed argument to a callee known by its name only is reported, a timeout is not', () => {
+    const scan = plant({ 'src/t.ts': 'export function t(transport: Transport, x: string) { transport.rpcCall(methodFor(x), {}); transport.rpcCall("a" + x, {}); transport.rpcCall(5000); transport.rpcCall({ retry: true }); }' });
+    expect(scan.unresolvedMethods.map((site) => site.arg)).toEqual(['methodFor(x)', '"a" + x']);
   });
 
   it('an event name only the prototype has is no declared exception', () => {
@@ -418,6 +483,23 @@ describe('planted drift in a protocol release', () => {
     expect(releaseProblems({})).toEqual(['no `methods` map', 'no `definitions` map', 'no root frame union (`oneOf`)']);
     expect(releaseProblems([])).toEqual(['not a JSON object']);
     expect(releaseProblems({ ...whole(), methods: { 'chat.send': 'operator.write' } })).toEqual(['a `methods` entry is not an object']);
+    // A scope that is neither a string nor absent, on a method the manifest does not use
+    expect(releaseProblems({ ...whole(), methods: { ...whole().methods, health: { scope: 42 } } })).toEqual(['a method `scope` is neither a string nor absent']);
+    expect(releaseProblems({ ...whole(), methods: { ...whole().methods, health: { scope: null } } })).toEqual([]);
+  });
+
+  it('takes a local schema\'s release only from the protocol package\'s own package.json', async () => {
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    const place = (name: string, meta: unknown) => {
+      const folder = path.join(dir, name);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, 'protocol.schema.json'), '{}');
+      if (meta !== undefined) writeFileSync(path.join(folder, 'package.json'), JSON.stringify(meta));
+      return path.join(folder, 'protocol.schema.json');
+    };
+    expect(localRelease(place('package', { name: '@openclaw/gateway-protocol', version: '2026.12.9' }))).toBe('2026.12.9');
+    expect(localRelease(place('workspace', { name: 'openclaw-nerve', version: '1.7.0' }))).toBe('unknown');
+    expect(localRelease(place('bare', undefined))).toBe('unknown');
   });
 
   it('leaves the names file as it was when told to write it from a file that is not a release', async () => {

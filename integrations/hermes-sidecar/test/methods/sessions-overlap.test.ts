@@ -4,9 +4,9 @@
  * fake's held requests and gates, not with timing.
  */
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DISCARD_RETRY_MS } from '../../src/core/sessionDirectory.js';
-import { LIFE_RECHECK, MAX_LIFE, MAX_PREFS } from '../../src/methods/sessions.js';
+import { LIFE_RECHECK, MAX_LIFE, MAX_PREFS, RESET_DEADLINE_MS } from '../../src/methods/sessions.js';
 import { writeFileAtomic } from '../../src/state/atomic.js';
 import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
 
@@ -192,6 +192,53 @@ describe('a send during a reset', () => {
     expect([...h.fake.store.runs.values()].filter((r) => r.input === 'slow one').map((r) => r.sessionId)).not.toContain(fresh);
     // A new key is a new message, as ever
     expect(await c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'pr-u3' })).toMatchObject({ status: 'started' });
+  });
+
+  it('a reset that would be done after the client stopped waiting is refused and changes nothing', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN, label: 'Ops desk' });
+    const old = hermesIdOf(MAIN);
+    const before = new Set(h.fake.store.sessions.keys());
+    const making = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const resetting = c.request('sessions.reset', { key: MAIN });
+    await making.reached;
+    const id = [...h.fake.store.sessions.keys()].find((s) => !before.has(s))!;
+    // Hermes took longer than the client waits (Nerve gives up after 30 s)
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + RESET_DEADLINE_MS + 1_000);
+    try {
+      making.release();
+      await expect(resetting).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/took too long/) });
+    } finally {
+      clock.mockRestore();
+    }
+    const refusal = c.frames.filter((f) => f.type === 'res' && f.ok === false).at(-1);
+    expect((refusal?.error as { retryable?: boolean } | undefined)?.retryable).toBe(true);
+    expect(hermesIdOf(MAIN)).toBe(old);
+    expect(h.fake.store.sessions.get(old)?.title).toBe('Ops desk');
+    await until(() => h.fake.store.fenced.has(id), 'the removal');
+  });
+
+  it('a rename asked during a reset wins over the label the reset moves after it', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN, label: 'Ops desk' });
+    const old = hermesIdOf(MAIN);
+    const making = h.fake.holdNext('POST', '/api/sessions');
+    const resetting = c.request('sessions.reset', { key: MAIN });
+    await making.reached;
+    // Waits for the reset (the key's queue); the label move is queued after it
+    const renaming = c.request('sessions.patch', { key: MAIN, label: 'Renamed' });
+    await c.request('agents.list', {});
+    making.release();
+    const { sessionId: fresh } = await resetting as { sessionId: string };
+    expect(await renaming).toMatchObject({ ok: true });
+    await c.request('sessions.patch', { key: MAIN });
+    expect(h.fake.store.sessions.get(fresh)?.title).toBe('Renamed');
+    expect(h.fake.store.sessions.get(old)?.title).toBe('Ops desk');
+    expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Renamed', sessionId: fresh });
+    expect(h.fake.requests.filter((r) => r.method === 'PATCH' && r.path === `/api/sessions/${old}`)).toEqual([]);
   });
 
   it('sessions.send during a reset waits for it, then goes to the new session', async () => {

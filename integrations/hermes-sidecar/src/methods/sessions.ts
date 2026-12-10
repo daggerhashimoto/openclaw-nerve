@@ -687,6 +687,13 @@ function isUnanswered(send: SendRecord): boolean {
 
 /** How long a reset waits for the run it stopped to end. */
 export const RESET_SETTLE_MS = 15_000;
+/**
+ * How long after it was asked a reset may still move its key to the new session. Nerve stops
+ * waiting for an answer after 30 seconds and shows the reset as failed (src/hooks/useWebSocket.ts
+ * RPC_TIMEOUT_MS, src/contexts/ChatContext.tsx `sessions.reset`), so a later reset is refused,
+ * retryable, and changes nothing.
+ */
+export const RESET_DEADLINE_MS = 25_000;
 const RESET_POLL_MS = 25;
 
 /**
@@ -709,6 +716,10 @@ function watchesOf(ctx: SidecarContext): Map<string, ResetWatch> {
     watches.set(ctx, map);
   }
   return map;
+}
+
+function resetTooSlow(): MethodError {
+  return new MethodError(ErrorCodes.UNAVAILABLE, 'the reset took too long and was not done; reset again', { retryable: true });
 }
 
 function sentDuringReset(): MethodError {
@@ -752,16 +763,18 @@ async function quiesce(ctx: SidecarContext, key: string, mark: number, watch: Re
 
 /**
  * The second half of a reset, with no await in it: bind the key to the new Hermes session, if
- * nothing was sent since the reset began and nothing is going. Throws, retryable, otherwise; the
- * caller then removes the new session.
+ * nothing was sent since the reset began, nothing is going, and the reset was asked less than
+ * RESET_DEADLINE_MS ago (`asked`). Throws, retryable, otherwise; the caller then removes the new
+ * session.
  */
-function resetFence(ctx: SidecarContext, key: string, mark: number, watch: ResetWatch, created: HermesSession): void {
+function resetFence(ctx: SidecarContext, key: string, mark: number, watch: ResetWatch, created: HermesSession, asked: number): void {
   if (ctx.runs.isBusy(key) || sentSince(ctx, key, mark, watch)) throw sentDuringReset();
   const t = tables(ctx);
   // Everything that can refuse is asked before the key moves
   if (t.life.get(key) === null && !roomForLife(ctx, ctx.keys.isMain(key))) {
     throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
   }
+  if (Date.now() - asked > RESET_DEADLINE_MS) throw resetTooSlow();
   const before = ctx.state.session(key);
   ctx.directory.bindMade(key, created);
   retireUnanswered(ctx, key, before?.lineageRootId ?? before?.sessionId ?? null);
@@ -1106,7 +1119,23 @@ async function moveLabel(ctx: SidecarContext, key: string, label: string, holder
   }
 }
 
+/**
+ * Move the label after the reset answered: up to three Hermes calls (moveLabel), which the answer
+ * does not wait for (the row it answers already shows the label, from the life entry). In the key's
+ * queue, so after what was asked of the key meanwhile, and only when nothing changed since: the key
+ * still maps the new session and still has that label, where it was. A rename in between wins.
+ */
+function moveLabelLater(ctx: SidecarContext, key: string, label: string, holder: string, created: HermesSession): void {
+  void exclusive(ctx, key, async () => {
+    if (detached.has(ctx)) return;
+    const life = tables(ctx).life.get(key);
+    if (ctx.state.session(key)?.sessionId !== created.id || life?.label !== label || (life.labelOn ?? holder) !== holder) return;
+    if (await moveLabel(ctx, key, label, holder, created)) ctx.directory.invalidate();
+  }).catch((err: unknown) => ctx.log.warn('reset: the label did not move to the new session', { key, error: err }));
+}
+
 const reset: Handler = async (params, ctx) => {
+  const asked = Date.now();
   refuseUnsupported('sessions.reset', params, RESET_PARAMS);
   checkAgent(ctx, params);
   const key = ownedKey(ctx, params.key);
@@ -1138,7 +1167,7 @@ const reset: Handler = async (params, ctx) => {
       const made = await ctx.directory.makeSession();
       let bound = false;
       try {
-        resetFence(ctx, key, mark, watch, made.session);
+        resetFence(ctx, key, mark, watch, made.session, asked);
         bound = true;
       } finally {
         if (bound) made.done();
@@ -1147,15 +1176,15 @@ const reset: Handler = async (params, ctx) => {
       ctx.directory.invalidate();
       const created = made.session;
       const life = tables(ctx).life.get(key);
-      let session: HermesSession = created;
       const old = entry?.sessionId ?? null;
       const holder = life?.labelOn ?? old;
-      if (holder && life?.label) session = await moveLabel(ctx, key, life.label, holder, created) ?? created;
+      // The reset is done: the label follows without holding up the answer
+      if (holder && life?.label) moveLabelLater(ctx, key, life.label, holder, created);
       ctx.log.info('reset: new Hermes session', { key, from: old, to: created.id });
       // Every tab showing it reads history again, sees the new session id, and lets the old one go.
       // Only to connections that may read a session: the event names the conversation
       ctx.hub.broadcast('sessions.changed', { sessionKey: key, phase: 'message', reason: 'reset', ts: Date.now() }, mayReadSessions);
-      return { ok: true, key, sessionId: created.id, entry: rowFor(ctx, key, session) };
+      return { ok: true, key, sessionId: created.id, entry: rowFor(ctx, key, created) };
     } finally {
       if (watching.get(key) === watch) watching.delete(key);
     }

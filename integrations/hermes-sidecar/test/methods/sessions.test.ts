@@ -33,6 +33,14 @@ async function rowOf(c: GatewayClient, key: string, params: Record<string, unkno
 }
 
 /** The bodies of the runs the sidecar posted, oldest first. */
+/**
+ * Wait for what a reset left to do on the key (the label move, after the answer): a request on the
+ * key runs after it (src/methods/sessions.ts `exclusive`).
+ */
+async function settled(c: GatewayClient, key: string): Promise<void> {
+  await c.request('sessions.patch', { key });
+}
+
 function runBodies(): Array<Record<string, unknown>> {
   return h.fake.requests
     .filter((r) => r.method === 'POST' && r.path === '/v1/runs')
@@ -370,6 +378,7 @@ describe('sessions.reset', () => {
     expect(c.runKinds(ack.runId)).toContain('chat:aborted');
     const fresh = hermesIdOf(key);
     expect(fresh).not.toBe(old);
+    await settled(c, key);
     expect(h.fake.store.sessions.get(fresh)?.title).toBe('Worker');
     expect(h.fake.store.sessions.get(old)?.title).toBeNull();
     // The run outcome is the new conversation's: none yet
@@ -400,9 +409,29 @@ describe('sessions.reset', () => {
     await c.request('sessions.patch', { key: MAIN, label: 'Ops desk' });
     expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk' });
     const { sessionId: third } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
+    await settled(c, MAIN);
     expect(h.fake.store.sessions.get(third)?.title).toBe('Ops desk');
     expect(h.fake.store.sessions.get(second)?.title).toBeNull();
     expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk' });
+  });
+
+  it('answers a reset without waiting for its label to move', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN, label: 'Ops desk' });
+    const first = hermesIdOf(MAIN);
+    // Hermes is slow to let the old session's title go: the reset is done and answers anyway, with
+    // the label on its row
+    const clearing = h.fake.holdNext('PATCH', '/api/sessions/:id');
+    const answer = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string; entry: Row };
+    expect(answer.entry).toMatchObject({ label: 'Ops desk', sessionId: answer.sessionId });
+    await clearing.reached;
+    expect(h.fake.store.sessions.get(first)?.title).toBe('Ops desk');
+    clearing.release();
+    await settled(c, MAIN);
+    expect(h.fake.store.sessions.get(first)?.title).toBeNull();
+    expect(h.fake.store.sessions.get(answer.sessionId)?.title).toBe('Ops desk');
+    expect(h.sidecar.ctx.state.extension('sessions-life').get(MAIN)).toMatchObject({ label: 'Ops desk', labelOn: answer.sessionId });
   });
 
   it('keeps the label when the new session does not take it, and moves it at the next reset', async () => {
@@ -420,11 +449,13 @@ describe('sessions.reset', () => {
     clearing.release();
     const { sessionId: second } = await resetting as { sessionId: string };
     expect(second).not.toBe(first);
+    await settled(c, MAIN);
     expect(h.fake.store.sessions.get(first)?.title).toBe('Ops desk');
     expect(h.fake.store.sessions.get(second)?.title).toBeNull();
     expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk', sessionId: second });
     // The next reset takes it from where it is
     const { sessionId: third } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
+    await settled(c, MAIN);
     expect(h.fake.store.sessions.get(third)?.title).toBe('Ops desk');
     expect(h.fake.store.sessions.get(first)?.title).toBeNull();
     expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk', sessionId: third });

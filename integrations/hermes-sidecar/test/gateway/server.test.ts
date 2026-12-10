@@ -31,7 +31,11 @@ describe('GET /health', () => {
     h = await startHarness();
     const live = await call(h.sidecar.port, 'GET', '/health');
     expect(live.status).toBe(200);
-    expect(JSON.parse(live.text)).toEqual({ ok: true, status: 'live', hermes: 'ok', hermesVersion: '1.0.0' });
+    // What /health guarantees; the probes may add their findings under `checks`
+    const body = JSON.parse(live.text) as Record<string, unknown>;
+    expect(body).toMatchObject({ ok: true, status: 'live', hermes: 'ok', hermesVersion: '1.0.0' });
+    expect(Object.keys(body).filter((k) => !['ok', 'status', 'hermes', 'hermesVersion', 'checks'].includes(k))).toEqual([]);
+    if ('checks' in body) expect(typeof body.checks).toBe('object');
     await h.fake.down();
     await new Promise((resolve) => setTimeout(resolve, 2_100));
     const down = await call(h.sidecar.port, 'GET', '/health');

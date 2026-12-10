@@ -110,10 +110,16 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
   if (!entry?.sessionId) return emptyHistory(ctx, query, entry?.goneSessionId ?? null);
   const startedOn = entry.sessionId;
   const lineage = entry.lineageRootId;
-  /** The key still names the conversation the read began on (a newer live tip of it included). */
+  /**
+   * The key still names the conversation the read began on (a newer live tip of it included). A key
+   * with no stored mapping (a direct key the full map did not take, or one evicted since) still
+   * names its session by its slug: it has not moved. A stored mapping without a session (main's
+   * tombstone) or with another one has.
+   */
   const stillOn = (): boolean => {
     const now = ctx.state.session(sessionKey);
-    if (!now?.sessionId) return false;
+    if (!now) return true;
+    if (!now.sessionId) return false;
     return now.sessionId === startedOn || (lineage !== null && now.lineageRootId === lineage);
   };
 

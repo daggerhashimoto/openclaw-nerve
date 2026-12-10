@@ -291,6 +291,26 @@ describe('a direct conversation deleted in Hermes', () => {
   });
 });
 
+describe('a conversation the full session map cannot hold', () => {
+  it('is read from Hermes all the same, not taken for one that moved', async () => {
+    const c = await setup({
+      sidecar: { stateLimits: { maxSessions: 1 } },
+      seed: (fake) => {
+        fake.store.createSession({ id: 'busy_1' });
+        fake.store.seedTurn(fake.store.createSession({ id: 'other_1' }).id, 'hello', 'hi there');
+      },
+    });
+    // The one counted mapping is busy, so it cannot be evicted for another
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: 'agent:hermes:direct:busy_1', message: 'long', idempotencyKey: 'full-busy' });
+    const read = await c.request('chat.history', { sessionKey: 'agent:hermes:direct:other_1', limit: 20 }) as History;
+    expect(read.sessionId).toBe('other_1');
+    expect(read.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(h.sidecar.ctx.state.session('agent:hermes:direct:other_1')).toBeNull();
+    await c.request('chat.abort', { sessionKey: 'agent:hermes:direct:busy_1' });
+  });
+});
+
 describe('a conversation under a hashed key, deleted in Hermes', () => {
   it('reads as deleted in every tab, not only in the first one that noticed', async () => {
     const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'has space' }).id, 'hi', 'hello') });

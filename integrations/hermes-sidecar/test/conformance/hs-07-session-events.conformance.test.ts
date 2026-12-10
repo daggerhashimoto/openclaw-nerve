@@ -343,8 +343,8 @@ describe('Nerve\'s chat on a session someone else uses in Hermes', () => {
   it('empties the tab when Hermes deletes the session, and the sidecar stops reading it', async () => {
     const c = await openTab(CLI_KEY);
     await waitFor(() => expect(texts(c).length).toBeGreaterThan(0), { timeout: 5_000, interval: 20 });
-    // The list's first read (1 s after the subscribe here) is the start the changes are told against
-    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    // The list's first read is the start the changes are told against: wait until it is in
+    await waitFor(() => expect(sessionEventsOf(sidecar!.ctx)?.listStarted).toBe(true), { timeout: 5_000, interval: 20 });
     // A session made in Hermes meanwhile, for a create notice
     hermes().store.createSession({ id: 'hs07_conf_new', title: 'Made in Hermes' });
     await act(async () => { hermes().store.deleteSession(CLI_ID); });

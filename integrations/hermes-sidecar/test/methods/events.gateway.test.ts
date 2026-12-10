@@ -53,6 +53,13 @@ async function start(env: Record<string, string> = {}, options: HarnessOptions =
   return h;
 }
 
+/** Wait until the session events have the list's first read in: changes are told against it. */
+async function listStarted(): Promise<void> {
+  const service = sessionEventsOf(h.sidecar.ctx)!;
+  for (let waited = 0; waited < 5_000 && !service.listStarted; waited += 20) await sleep(20);
+  expect(service.listStarted).toBe(true);
+}
+
 async function history(c: GatewayClient, sessionKey: string): Promise<Entry[]> {
   return ((await c.request('chat.history', { sessionKey, limit: 200 })) as { messages: Entry[] }).messages;
 }
@@ -108,6 +115,8 @@ describe('a turn sent from one client, in a second client on the same session', 
     await a.request('sessions.messages.subscribe', { key: MAIN });
     await b.request('sessions.messages.subscribe', { key: MAIN });
     h.fake.store.scripts.push([
+      // The tool starts once tab 2 has the prompt: the order checked below does not hang on timing
+      { gate: 'tool' },
       { tool: 'terminal', preview: 'sleep 6', args: { command: 'sleep 6' }, result: 'slept', ms: 400 },
       { gate: 'answer' },
       { delta: 'Done.' },
@@ -122,6 +131,7 @@ describe('a turn sent from one client, in a second client on the same session', 
     const promptAt = b.events.findIndex((e) => e.event === 'session.message');
     expect(toolResultAt() === -1 || promptAt < toolResultAt()).toBe(true);
     const prompt = committed(b)[0];
+    h.fake.store.openGate('tool');
     expect(prompt).toMatchObject({ sessionKey: MAIN, agentId: 'hermes', runId: 'two-tabs', message: { role: 'user', idempotencyKey: 'two-tabs:user', content: [{ type: 'text', text: 'Run sleep 6, then say done.' }] } });
 
     // The tool call and its result, while the run is still going
@@ -219,7 +229,7 @@ describe('a turn made by someone else in Hermes', () => {
     await start({}, { seed: seedCli });
     const c = await h.client();
     await c.request('sessions.messages.subscribe', { key: CLI_KEY });
-    await sleep(1_200);
+    await listStarted();
     h.fake.store.deleteSession(CLI_ID);
     await c.waitFor(() => changes(c).some((p) => p.sessionKey === CLI_KEY && p.phase === 'message'), 3_000, 'the notice');
     await c.waitFor(() => changes(c).some((p) => p.sessionKey === CLI_KEY && p.reason === 'delete'), 6_000, 'the list change');
@@ -254,7 +264,7 @@ describe('the session tree', () => {
     await start();
     const c = await h.client();
     await c.request('sessions.messages.subscribe', { key: MAIN });
-    await sleep(1_200);
+    await listStarted();
     const keys = async () => ((await c.request('sessions.list', {})) as { sessions: Array<{ key: string; displayName: string }> }).sessions;
 
     h.fake.store.createSession({ id: 'made_in_hermes', title: 'Made in Hermes' });
@@ -301,7 +311,7 @@ describe('sessions the sidecar keeps out of the list', () => {
     await c.request('sessions.messages.subscribe', { key: MAIN });
     const off = h.sidecar.ctx.directory.excludeSessions((id) => id === 'throwaway_run');
     try {
-      await sleep(1_300);
+      await listStarted();
       h.fake.store.createSession({ id: 'throwaway_run', title: 'A one-shot run' });
       h.fake.store.createSession({ id: 'listed_one', title: 'Listed' });
       await c.waitFor(() => changes(c).some((p) => p.reason === 'create' && p.sessionKey === 'agent:hermes:direct:listed_one'), 4_000, 'the listed one');

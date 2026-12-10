@@ -197,6 +197,8 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
         const accepted: Record<string, CronRunEntry[]> = {};
         for (let i = 0; i < pending.length; i += CRON_RUNS_BATCH_SIZE) {
           const batch = pending.slice(i, i + CRON_RUNS_BATCH_SIZE);
+          // The connection these reads are made on: an answer belongs to it, not to one that began since
+          const batchConnection = gatewayRouteEpochNow();
           const results = await Promise.allSettled(
             batch.map(({ id }) => loadCronRunsWithTimeout(id, nextController.signal)),
           );
@@ -211,7 +213,9 @@ export function useCronRuns({ active, crons, cronsStatus, dayStart, signal = 0 }
             // The gateway keeps no run history: the job is read, with no runs to add, not a failure
             if (result.value === CRON_RUNS_UNAVAILABLE) {
               completedJobSigRef.current.set(id, jobSig);
-              unavailableOnRef.current.set(id, gatewayRouteEpochNow());
+              // Recorded for the connection it was asked on; if that is no longer this one, the next
+              // render drops it and the job is read again here
+              unavailableOnRef.current.set(id, batchConnection);
               setUnavailableSeen(true);
               return;
             }

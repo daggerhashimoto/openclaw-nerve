@@ -7,8 +7,9 @@
  * - each send records its floor before it is posted: the newest row id in the session then. Its
  *   own rows are newer, and no newer than the floor of the next send in the session (runs in one
  *   session never overlap: the sidecar queues them). So an older turn with the same words, in a
- *   conversation imported from Hermes, is never taken for the send's prompt, nor is a later
- *   send's prompt;
+ *   conversation imported from Hermes, is not taken for the send's prompt, nor is a later send's
+ *   prompt. A send whose POST got no answer keeps its first floor when it is sent again (Hermes
+ *   may hold its prompt), so a turn with its words made outside the sidecar in between can be;
  * - a send's prompt row is the first unbound user row in that window whose text has the digest
  *   the send recorded (`bindPrompts`, run on every history read so a prompt shows its idempotency
  *   key while its run still goes);
@@ -38,6 +39,11 @@ const POSTED = new Set(['posting', 'running', 'completed', 'cancelled', 'failed'
  * The row ids a send's own rows can have: above its floor, and up to the floor of the next send
  * posted in the session. A send from before floors were recorded falls back to the session's last
  * bound row, with no upper bound.
+ *
+ * "Next" is by reservation (`createdAt`), not by floor: a send whose POST got no answer keeps its
+ * first floor when it is sent again, under a new reservation, so the sends posted in between do
+ * not cap it; and a send in main's new session (floor 0, after Hermes deleted the old one) is not
+ * capped by the floors of the old session's sends, which came before it.
  */
 function windowOf(state: SidecarState, send: SendRecord): { low: number; high: number } {
   const floor = send.floorRowId ?? null;
@@ -45,7 +51,7 @@ function windowOf(state: SidecarState, send: SendRecord): { low: number; high: n
   let high = Number.POSITIVE_INFINITY;
   for (const other of state.sendsForSession(send.sessionKey)) {
     const next = other.floorRowId ?? null;
-    if (other.key !== send.key && next !== null && next > floor) high = Math.min(high, next);
+    if (other.key !== send.key && other.createdAt > send.createdAt && next !== null && next > floor) high = Math.min(high, next);
   }
   return { low: floor, high };
 }

@@ -94,6 +94,8 @@ export interface RunRecord {
   /** The last frame seq sent for the run, so a resumed run never numbers a frame lower. */
   frameSeq?: number;
   startedAt: number;
+  /** Run listeners were told the run ended: a later process tells them again marked `replayed`. */
+  endNotified?: boolean;
 }
 
 export interface StateLimits {
@@ -169,6 +171,7 @@ function loadRun(runId: string, value: unknown): RunRecord | null {
     lastSeq: typeof v.lastSeq === 'number' && Number.isInteger(v.lastSeq) ? v.lastSeq : -1,
     frameSeq: typeof v.frameSeq === 'number' && Number.isInteger(v.frameSeq) && v.frameSeq >= 0 ? v.frameSeq : 0,
     startedAt: typeof v.startedAt === 'number' ? v.startedAt : 0,
+    ...(v.endNotified === true ? { endNotified: true } : {}),
   };
 }
 

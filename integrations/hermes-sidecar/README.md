@@ -69,7 +69,7 @@ Startup errors list every problem at once, name the variable, and never print a 
 | `sessions.list` | `GET /api/sessions` |
 | `agents.list` | (the one agent this sidecar fronts) |
 
-It also sends the events `chat`, `agent`, `sessions.changed`, `tick` and `shutdown`, serves `GET /health` (200 while Hermes answers, otherwise 503; also 503, with `status` `starting` or `stopping`, while the sidecar starts or stops, when it refuses WebSocket upgrades too), and mounts `POST /tools/invoke`, which answers 404 `unsupported tool` for every tool until HS-08. A frame before `connect` is at most 64 KiB (the socket closes with 1009), and a run's `chat`, `agent` and `sessions.changed` frames go only to connections with the scope to read a chat.
+It also sends the events `chat`, `agent`, `sessions.changed`, `tick` and `shutdown`, serves `GET /health` (200 while Hermes answers, otherwise 503; also 503, with `status` `starting` or `stopping`, while the sidecar starts or stops, when it refuses WebSocket upgrades too), and mounts `POST /tools/invoke`, which answers 404 `unsupported tool` for every tool until HS-08. A frame before `connect` is at most 64 KiB (the socket closes with 1009); an event larger than a quarter of a client's buffer (at most 4 MiB) is not sent to it, and the gap it leaves in `seq` makes Nerve read history again, and a run's `chat`, `agent` and `sessions.changed` frames go only to connections with the scope to read a chat.
 
 ### Sessions
 

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Bot, GitBranch } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { fetchGatewayRoute, useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
 import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 import { Pane } from '@/components/ui/Pane';
 import {
@@ -92,6 +92,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
   const hasRootAgents = rootSessions.length > 0;
   // A new top-level agent needs agents.create; a gateway that lists its methods without it offers none.
   const createAgentAbsent = useGatewayLacks('agents.create');
+  const subagentAbsent = useSubagentSpawnAbsent();
   const currentRootKey = getRootAgentSessionKey(currentSession)
     || (rootSessions[0] ? getSessionKey(rootSessions[0]) : '');
 
@@ -377,10 +378,11 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
               <button
                 type="button"
                 onClick={() => {
-                  if (!hasRootAgents) return;
+                  if (!hasRootAgents || subagentAbsent) return;
                   setMode('subagent');
                 }}
-                disabled={!hasRootAgents}
+                disabled={!hasRootAgents || subagentAbsent}
+                title={subagentAbsent ? 'Not available on this gateway' : undefined}
                 className={cn(CHOICE_CARD, 'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-card')}
               >
                 <div className="flex items-center gap-3">

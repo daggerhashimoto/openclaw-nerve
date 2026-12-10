@@ -47,6 +47,16 @@ export function useGatewayLacks(...names: string[]): boolean {
   return gatewayLacks(useSyncExternalStore(subscribe, snapshot, snapshot), ...names);
 }
 
+/**
+ * Whether no subagent can be started on this gateway. The server starts one with sessions.create and
+ * sessions.send, and falls back to asking the parent (sessions.list and chat.send) when the gateway
+ * does not take those: only a gateway that lacks both ways has none.
+ */
+export function useSubagentSpawnAbsent(): boolean {
+  const methods = useSyncExternalStore(subscribe, snapshot, snapshot);
+  return gatewayLacks(methods, 'sessions.create', 'sessions.send') && gatewayLacks(methods, 'sessions.list', 'chat.send');
+}
+
 /** Typed "not available on this gateway" answers by route key, for the current connection. */
 const unsupportedRoutes = new Map<string, unknown>();
 /** The newest request made for each key, so a late answer to an older one is not remembered. */

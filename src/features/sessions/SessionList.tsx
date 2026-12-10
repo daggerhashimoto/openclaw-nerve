@@ -20,7 +20,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { useGatewayLacks } from '@/lib/gatewayMethods';
+import { useGatewayLacks, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
 import { AlertTriangle, EyeOff, Plus, RefreshCw } from 'lucide-react';
 import { SpawnAgentDialog } from './SpawnAgentDialog';
 import { isUndeletableSessionKey } from './sessionDeletion';
@@ -135,13 +135,13 @@ function findAncestorKeys(nodes: TreeNode[], targetKey: string): string[] {
 /** Sidebar list of agent sessions with tree structure and context menus. */
 export function SessionList({ sessions, currentSession, busyState, agentStatus, streamedTokens, unreadSessions, awaitingSessions, onSelect, onPrefetch, onRefresh, onDelete: onDeleteProp, onRemoveAgent: onRemoveAgentProp, getAgentRemovalInfo, onSpawn: onSpawnProp, onRename: onRenameProp, onAbort, isLoading, agentName = 'Agent', compact = false }: SessionListProps) {
   // An action whose gateway method is known to be absent is not offered: the row loses that control.
-  // New sessions need agents.create (a top-level agent) or sessions.create (a subagent).
+  // A new session is a top-level agent (agents.create) or a subagent (see useSubagentSpawnAbsent).
   const deleteAbsent = useGatewayLacks('sessions.delete');
   const removeAbsent = useGatewayLacks('agents.delete');
   const renameAbsent = useGatewayLacks('sessions.patch');
   const createAgentAbsent = useGatewayLacks('agents.create');
-  const createSessionAbsent = useGatewayLacks('sessions.create');
-  const spawnAbsent = createAgentAbsent && createSessionAbsent;
+  const subagentAbsent = useSubagentSpawnAbsent();
+  const spawnAbsent = createAgentAbsent && subagentAbsent;
   const onDelete = deleteAbsent ? undefined : onDeleteProp;
   const onRemoveAgent = removeAbsent ? undefined : onRemoveAgentProp;
   const onRename = renameAbsent ? undefined : onRenameProp;

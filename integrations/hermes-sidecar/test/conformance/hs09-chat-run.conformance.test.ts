@@ -41,17 +41,20 @@ describe('a run, and the connection under it', () => {
     await start(12);
     const app = await mount();
     await settle(app.gw);
-    harness().fake.store.scripts.push([{ delta: 'On it. ' }, { tool: 'terminal', preview: 'sleep 1', args: { command: 'sleep 1' }, result: 'slept', ms: 30 }, { gate: 'mid-run' }, { delta: 'Slept well.' }, { complete: 'Slept well.' }]);
+    harness().fake.store.scripts.push([{ delta: 'On it. ' }, { tool: 'terminal', preview: 'sleep 1', args: { command: 'sleep 1' }, result: 'slept', ms: 800 }, { gate: 'mid-run' }, { delta: 'Slept well.' }, { complete: 'Slept well.' }]);
     await act(async () => { await app.getChat().handleSend('Sleep for a second'); });
-    await until(() => app.getChat().isGenerating, 'the run on screen');
-    await act(async () => { await sleep(150); });
+    const events = () => [...harness().fake.store.runs.values()].find((run) => run.input === 'Sleep for a second')?.backlog.map((item) => item.payload.event) ?? [];
+    // The view shows the tool running; Hermes has not finished it
+    await until(() => app.getChat().activityLog.some((entry) => entry.phase === 'running'), 'the tool on screen');
+    expect(events()).not.toContain('tool.completed');
     act(() => app.gw.drop());
     app.rerender();
-    await act(async () => { await sleep(200); });
-    harness().fake.store.openGate('mid-run');
-    await act(async () => { await sleep(100); });
+    // The tool ends while the connection is down: its result frame never reaches this view
+    await until(() => events().includes('tool.completed'), 'the tool to end', 5_000);
     await app.gw.reconnect();
     app.rerender();
+    await act(async () => { await sleep(100); });
+    harness().fake.store.openGate('mid-run');
     await expectLiveEqualsFreshLoad(app);
   }, 30_000);
 

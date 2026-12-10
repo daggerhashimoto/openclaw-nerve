@@ -183,8 +183,11 @@ describe('a client that sends garbage', () => {
       await c.request('chat.send', { sessionKey: MAIN, message: 'still fine?', idempotencyKey: key });
       await c.waitForRunEnd(key, 10_000);
       expect(c.runKinds(key)).toContain('chat:final');
-      const read = await c.request('chat.history', { sessionKey: SEEDED, limit: 100 }) as { messages: unknown[] };
-      expect(read.messages).toHaveLength(24);
+      // The seeded turns are intact; a fuzzed send the sidecar accepted may have added turns after them
+      const read = await c.request('chat.history', { sessionKey: SEEDED, limit: 1000 }) as { messages: Array<{ role: string; content: unknown }> };
+      const textOf = (m: { content: unknown }) => (typeof m.content === 'string' ? m.content : (m.content as Array<{ text?: string }>).map((b) => b.text ?? '').join(''));
+      const seeded = Array.from({ length: 12 }, (_, i) => [`user:question ${i} ${'ü'.repeat(i * 7)}`, `assistant:answer ${i} ${'🚀'.repeat(i * 5)}`]).flat();
+      expect(read.messages.slice(0, 24).map((m) => `${m.role}:${textOf(m)}`), `seed ${s}`).toEqual(seeded);
     }, 40_000);
   }
 

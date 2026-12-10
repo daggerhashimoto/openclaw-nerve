@@ -8,7 +8,7 @@
  */
 
 import { config } from './config.js';
-import { gatewayConnection } from './gateway-support.js';
+import { gatewayConnection, gatewayKnownToLack } from './gateway-support.js';
 
 const { gatewayUrl: GATEWAY_URL, gatewayToken: GATEWAY_TOKEN } = config;
 
@@ -54,8 +54,12 @@ export async function invokeGatewayTool(
   // A gateway that lists its methods and answered 404 for this tool on this connection is not
   // asked again until it reconnects: the same refusal comes back at once.
   const connection = gatewayConnection();
+  // A gateway that lists tools.invoke has tools, and one it does not offer for this session is an
+  // ordinary failure, as it always was. Only a gateway that lists its methods without tools.invoke
+  // has no tools at all, and is taken at its word.
+  const noTools = gatewayKnownToLack('tools.invoke');
   const absent = absentTools.get(tool);
-  if (absent && connection.listsMethods && absent.generation === connection.generation) {
+  if (absent && noTools && absent.generation === connection.generation) {
     throw new GatewayToolUnavailableError(tool, absent.message);
   }
 
@@ -72,8 +76,7 @@ export async function invokeGatewayTool(
   if (!response.ok) {
     const text = await response.text();
     const message = `Gateway tool invoke failed: ${response.status} ${text}`;
-    // Only a gateway that lists its methods is taken at its word; an older one fails as it always did
-    if (response.status === 404 && connection.listsMethods) {
+    if (response.status === 404 && noTools) {
       absentTools.set(tool, { generation: connection.generation, message });
       throw new GatewayToolUnavailableError(tool, message);
     }

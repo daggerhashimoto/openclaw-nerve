@@ -11,7 +11,9 @@
  * typed answer: the route's usual fields (an empty list, a `source`), then `ok: false`,
  * `code: 'gateway_unsupported'`, `error` and `missing`. The client tells it apart from a failure by
  * `code`, never by the status. On a full OpenClaw gateway, and on one that sends no method list,
- * no route gives it.
+ * no route gives it. Tools are not methods: a tool 404 counts as "not there" only from a gateway
+ * that lists its methods without `tools.invoke` (no tools at all, see `gateway-client.ts`); from
+ * one that has tools it is an ordinary failure, as before.
  *
  * The status depends on what the request was, and the difference is deliberate:
  *

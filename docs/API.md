@@ -4084,13 +4084,13 @@ A gateway lists the methods it takes in its connect reply. When a route needs a 
 { "ok": false, "code": "gateway_unsupported", "error": "Not available on this gateway.", "missing": "cron.list" }
 ```
 
-`missing` names what is not there: a gateway method, `tool:<name>`, or `openclaw-cli`. Tell this answer apart by `code`, not by the status, because the status depends on the request:
+`missing` names what is not there: a gateway method, `tool:<name>` (only from a gateway that lists its methods without `tools.invoke`, that is, one with no tools at all), or `openclaw-cli`. Tell this answer apart by `code`, not by the status, because the status depends on the request:
 
 - **200** for a read the page makes on its own: `GET /api/crons`, `GET /api/crons/:id/runs`, `GET /api/gateway/models`, `GET /api/tokens`, `GET /api/workspace/:key`, `GET /api/skills`, `POST /api/attention/summaries` and `POST /api/attention/day-summary`. "This gateway does not offer that" is a complete answer to a read, and a browser logs every non-2xx response as a console error.
 - **501** for a request that carries out something the operator asked for: cron changes and runs, `POST /api/gateway/session-patch`, `POST /api/gateway/restart`, `PUT /api/workspace/:key`, `POST /api/memories`, `POST /api/kanban/tasks/:id/execute` and the voice-call routes. The action did not happen, and a client must not read that as success.
 - `GET /api/sessions/media` also answers **501**, though the page reads it on its own: a 200 from it is image bytes.
 
-A gateway that lists every method, or sends no list (an older OpenClaw), never gets this answer.
+A gateway that lists every method Nerve uses, `tools.invoke` included (current OpenClaw does), or sends no list (an older OpenClaw), never gets this answer. On such a gateway a tool it does not offer for a session is an ordinary failure, as it always was.
 
 ---
 

@@ -372,6 +372,23 @@ describe('a conversation under a hashed key, deleted in Hermes', () => {
   });
 });
 
+describe('a conversation under a plain-id key, deleted in Hermes', () => {
+  it('reads as deleted without asking Hermes again on every read', async () => {
+    const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'plain_gone' }).id, 'hi', 'hello') });
+    const key = 'agent:hermes:direct:plain_gone';
+    expect((await c.request('chat.history', { sessionKey: key, limit: 5 }) as History).messages).toHaveLength(2);
+    h.fake.store.deleteSession('plain_gone');
+    const lookups = () => h.fake.requests.filter((r) => r.method === 'GET' && r.path === '/api/sessions/plain_gone').length;
+    expect(await c.request('chat.history', { sessionKey: key, limit: 5 })).toMatchObject({ sessionId: 'hermes-deleted:plain_gone', messages: [] });
+    const before = lookups();
+    for (let read = 0; read < 3; read++) {
+      expect(await c.request('chat.history', { sessionKey: key, limit: 5 })).toMatchObject({ sessionId: 'hermes-deleted:plain_gone', messages: [] });
+    }
+    expect(lookups()).toBe(before);
+    await expect(c.request('chat.send', { sessionKey: key, message: 'hello?', idempotencyKey: 'plain-gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
 describe('a history read that answers after main moved to a new session', () => {
   async function mainOnA(c: GatewayClient): Promise<string> {
     await c.request('chat.send', { sessionKey: MAIN, message: 'on A', idempotencyKey: 'on-a' });

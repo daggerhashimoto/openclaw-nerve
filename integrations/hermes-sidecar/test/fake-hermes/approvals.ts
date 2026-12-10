@@ -68,6 +68,17 @@ export function approvalStep(options: { fields?: Record<string, unknown>; timeou
   };
 }
 
+/**
+ * Answer a prompt as Hermes does, and do what an accepted answer does besides: `always` adds the
+ * prompt's pattern to the allow-list (approval/gate.py:492-503), whoever answered.
+ */
+function answer(fake: FakeHermes, runId: string, prompt: Record<string, unknown> | undefined, body: unknown): { status: number; body: unknown } {
+  const result = fake.store.answerControl(runId, 'approval', body);
+  const choice = body && typeof body === 'object' ? (body as Record<string, unknown>).choice : undefined;
+  if (result.status === 200 && prompt && choice === 'always') approvalsArea(fake).allowlist.push(String(prompt.description ?? prompt.command ?? ''));
+  return result;
+}
+
 export function register(fake: FakeHermes): void {
   fake.route('POST', '/v1/runs/:runId/approval', (req, res) => {
     const area = approvalsArea(fake);
@@ -86,15 +97,14 @@ export function register(fake: FakeHermes): void {
       if (area.answeredElsewhere > 0) {
         area.answeredElsewhere -= 1;
         const offered = !Array.isArray(prompt.choices) || prompt.choices.includes(area.elsewhereChoice);
-        const other = offered ? fake.store.answerControl(run.id, 'approval', { ...body, choice: area.elsewhereChoice }) : null;
+        const other = offered ? answer(fake, run.id, prompt, { ...body, choice: area.elsewhereChoice }) : null;
         if (other?.status === 200) {
           sendJson(res, 200, { run_id: run.id, status: 'already_resolved', prompt_id: prompt.prompt_id });
           return;
         }
       }
     }
-    const { status, body: answer } = fake.store.answerControl(req.params.runId, 'approval', req.body);
-    if (status === 200 && prompt && body?.choice === 'always') area.allowlist.push(String(prompt.description ?? prompt.command ?? ''));
-    sendJson(res, status, answer);
+    const { status, body: answered } = answer(fake, req.params.runId, prompt, req.body);
+    sendJson(res, status, answered);
   });
 }

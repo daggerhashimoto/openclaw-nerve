@@ -101,21 +101,54 @@ describe('a route answer (Crons tab)', () => {
     expect(result.current.jobs).toHaveLength(0);
   });
 
-  it('says run history is unavailable for the connection, and asks again on the next (review thread 2)', async () => {
-    routes['/api/crons/'] = () => Response.json({ result: { entries: [] }, ...UNSUPPORTED, missing: 'cron.runs' });
+  it('keeps each job\'s run-history answer for the connection, and asks again on the next', async () => {
+    routes['/api/crons/j1/runs'] = () => Response.json({ result: { entries: [] }, ...UNSUPPORTED, missing: 'cron.runs' });
+    routes['/api/crons/j2/runs'] = () => Response.json({ ok: true, result: { entries: [{ ts: 1, status: 'ok' }] } });
     const { useCrons } = await import('@/features/workspace/hooks/useCrons');
-    const { loadCronRuns } = await import('@/features/attention/today/useCronRuns');
+    const { CRON_RUNS_UNAVAILABLE, loadCronRuns } = await import('@/features/attention/today/useCronRuns');
     const { result } = renderHook(() => useCrons());
     await flush();
 
     expect(await result.current.fetchRuns('j1')).toEqual([]);
-    expect(await result.current.fetchRuns('j2')).toEqual([]);
-    expect(await loadCronRuns('j3')).toEqual([]);
-    expect(asked('/api/crons/')).toBe(1);
+    expect(await loadCronRuns('j1')).toBe(CRON_RUNS_UNAVAILABLE);
+    expect(asked('/api/crons/j1/runs')).toBe(1);
 
     startNewConnection(null);
     await result.current.fetchRuns('j1');
-    expect(asked('/api/crons/')).toBe(2);
+    expect(asked('/api/crons/j1/runs')).toBe(2);
+  });
+
+  it('asks each job for its own run history: one without it does not hide another\'s (review round 5, thread 2)', async () => {
+    routes['/api/crons/j1/runs'] = () => Response.json({ result: { entries: [] }, ...UNSUPPORTED, missing: 'cron.runs' });
+    routes['/api/crons/j2/runs'] = () => Response.json({ ok: true, result: { entries: [{ ts: 1, status: 'ok' }] } });
+    const { useCrons } = await import('@/features/workspace/hooks/useCrons');
+    const { result } = renderHook(() => useCrons());
+    await flush();
+
+    expect(await result.current.fetchRuns('j1')).toEqual([]);
+    expect(await result.current.fetchRuns('j2')).toHaveLength(1);
+    expect(asked('/api/crons/j2/runs')).toBe(1);
+  });
+
+  it('counts a job without run history as read on the Desk, not as a failure to retry (review round 5, thread 1)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      routes['/api/crons/'] = () => Response.json({ result: { entries: [] }, ...UNSUPPORTED, missing: 'cron.runs' });
+      const { useCronRuns } = await import('@/features/attention/today/useCronRuns');
+      const dayStart = new Date(2026, 11, 10).getTime();
+      const job = { id: 'j1', name: 'Morning', enabled: true, lastRun: new Date(dayStart + 3_600_000).toISOString() };
+      const { result } = renderHook(() => useCronRuns({
+        active: true, crons: [job] as never, cronsStatus: { state: 'live', checkedAt: dayStart }, dayStart,
+      }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(result.current.status.state).toBe('live');
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(result.current.status.state).toBe('live');
+      expect(asked('/api/crons/j1/runs')).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -213,5 +246,56 @@ describe('a catalog in the new-session dialog (review thread 3)', () => {
     expect(asked('/api/gateway/models')).toBe(2);
     screen.getByRole('button', { name: /Select model/ }).click();
     expect(await screen.findByRole('option', { name: /model-2/ })).toBeInTheDocument();
+  });
+});
+
+describe('pending answers across a reconnect (review round 5)', () => {
+  it('reads a file again when a read pending at the reconnect comes back "not available" (thread 3)', async () => {
+    let release!: () => void;
+    let calls = 0;
+    routes['/api/workspace/soul'] = () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => { release = () => resolve(Response.json({ remoteWorkspace: true, ...UNSUPPORTED })); });
+      }
+      return Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
+    };
+    const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
+    const { result } = renderHook(() => useWorkspaceFile('ops'));
+    let loading!: Promise<void>;
+    act(() => { loading = result.current.load('soul'); });
+    await flush();
+
+    startNewConnection(FULL);
+    await act(async () => { release(); await loading; });
+    await flush();
+
+    expect(calls).toBe(2);
+    expect(result.current.unavailable).toBeFalsy();
+    expect(result.current.content).toBe('soul');
+  });
+
+  it('lets only the newest read-only recheck change what is shown (thread 4)', async () => {
+    let releaseB!: () => void;
+    let answer: () => Response | Promise<Response> = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true, readOnly: true });
+    routes['/api/workspace/soul'] = () => answer();
+    const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
+    const { result } = renderHook(() => useWorkspaceFile('ops'));
+    await act(async () => { await result.current.load('soul'); });
+    expect(result.current.readOnly).toBe(true);
+
+    // Connection B: its recheck says writable, but answers late
+    answer = () => new Promise<Response>((resolve) => { releaseB = () => resolve(Response.json({ ok: true, content: 'soul', remoteWorkspace: true })); });
+    startNewConnection(FULL);
+    await flush();
+    // Connection C: its recheck says read-only, and answers first
+    answer = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true, readOnly: true });
+    startNewConnection(PARTIAL);
+    await flush();
+    expect(result.current.readOnly).toBe(true);
+
+    await act(async () => { releaseB(); });
+    await flush();
+    expect(result.current.readOnly).toBe(true);
   });
 });

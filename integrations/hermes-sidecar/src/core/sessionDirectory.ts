@@ -46,6 +46,9 @@ export function isSessionGone(err: unknown): boolean {
   return (err.status === 409 && err.code === 'not_found') || (err.status === 404 && err.code === 'session_not_found');
 }
 
+/** When a failed removal of an unused session is tried again (ms after the one before). */
+export const DISCARD_RETRY_MS: readonly number[] = [1_000, 5_000, 30_000];
+
 /** How many Hermes sessions the list reads (one Hermes call). */
 export const LISTED_SESSIONS = 200;
 
@@ -82,6 +85,9 @@ export class SessionDirectory {
   private readonly exclusions: Array<(hermesId: string) => boolean> = [];
   /** Ids of Hermes sessions being made here now (`makeSession`), not bound to their key yet. */
   private readonly making = new Set<string>();
+  /** Removals of unused sessions waiting to be tried again (`discard`). */
+  private readonly discarding = new Set<{ timer: ReturnType<typeof setTimeout>; release: () => void }>();
+  private closed = false;
 
   constructor(deps: DirectoryDeps) {
     this.deps = deps;
@@ -260,11 +266,72 @@ export class SessionDirectory {
         const session = await this.deps.hermes.sessions.create({ id, ...(options.title ? { title: options.title } : {}) });
         return { session, done: () => this.making.delete(id) };
       } catch (err) {
+        // No answer: Hermes may have made it. Remove it if it is there (a 404 says it never was),
+        // keeping the id out of the list until that is settled, so nothing is left behind
+        if (err instanceof HermesError && (err.kind === 'network' || err.kind === 'timeout')) {
+          this.discard(id, () => this.making.delete(id));
+          throw err;
+        }
         this.making.delete(id);
         const taken = err instanceof HermesError && err.status === 409 && (err.code === 'session_exists' || err.code === 'session_deleted');
         if (!taken || attempt > 0) throw err;
       }
     }
+  }
+
+  /**
+   * Remove a Hermes session made here that no key will use, keeping it out of the list until Hermes
+   * confirms it is gone (a 404 says so too), then `release` (which ends that). A failed removal is
+   * tried again (DISCARD_RETRY_MS); after the last try, or at close, it is let go and shows as a
+   * conversation of its own.
+   */
+  discard(sessionId: string, release: () => void): void {
+    const finish = () => {
+      // A list read while it was being removed may hold it: read again before it can show
+      this.invalidate();
+      release();
+    };
+    const attempt = (tries: number): void => {
+      void this.removeSession(sessionId).then((gone) => {
+        if (gone) return finish();
+        if (this.closed || tries >= DISCARD_RETRY_MS.length) {
+          this.deps.log.warn('left an unused Hermes session in Hermes', { sessionId });
+          return finish();
+        }
+        const slot = {
+          release: finish,
+          timer: setTimeout(() => {
+            this.discarding.delete(slot);
+            attempt(tries + 1);
+          }, DISCARD_RETRY_MS[tries]),
+        };
+        slot.timer.unref();
+        this.discarding.add(slot);
+      });
+    };
+    attempt(0);
+  }
+
+  /** Delete a session; true once Hermes no longer has it (a 404 says so too). */
+  private async removeSession(sessionId: string): Promise<boolean> {
+    try {
+      await this.deps.hermes.sessions.delete(sessionId);
+      return true;
+    } catch (err) {
+      if (err instanceof HermesError && err.status === 404) return true;
+      this.deps.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
+      return false;
+    }
+  }
+
+  /** At shutdown: stop the removals still to be tried, and let their sessions go. */
+  close(): void {
+    this.closed = true;
+    for (const slot of this.discarding) {
+      clearTimeout(slot.timer);
+      slot.release();
+    }
+    this.discarding.clear();
   }
 
   /**
@@ -304,9 +371,9 @@ export class SessionDirectory {
   }
 
   /**
-   * Delete a session made here that no key took, keeping it out of the list until Hermes answered
-   * (`done` ends that). A session another key holds by now (it was read, or used, under its own key
-   * meanwhile) is that key's conversation: it is kept, and listed again.
+   * Remove a session made here that no key took (`discard`). A session another key holds by now (it
+   * was read, or used, under its own key meanwhile) is that key's conversation: it is kept, and
+   * listed again.
    */
   private removeUnused(sessionId: string, done: () => void): void {
     if (this.deps.state.sessionByHermesId(sessionId)) {
@@ -314,13 +381,7 @@ export class SessionDirectory {
       done();
       return;
     }
-    void this.deps.hermes.sessions.delete(sessionId).catch((err: unknown) => {
-      this.deps.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
-    }).finally(() => {
-      // A list read while it was being removed may hold it: read again before it can show
-      this.invalidate();
-      done();
-    });
+    this.discard(sessionId, done);
   }
 
   private adopt(key: string, session: HermesSession): SessionMapEntry {

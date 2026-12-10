@@ -232,6 +232,7 @@ export function isStartAborted(err: unknown): boolean {
  *  3. Requests still being handled finish (bounded).
  *  4. The runs stop: nothing new is posted, event streams close, pumps and sends still being
  *     prepared finish (bounded). A send not posted yet stays on disk and is posted at the next start.
+ *     Removals of unused Hermes sessions still to be tried again stop.
  *  5. The background startup checks finish (bounded).
  *  6. The groups detach, the last attached first.
  *  7. The HTTP connections and the listener close.
@@ -321,6 +322,7 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       });
       // 4. Runs
       await step('runs', () => runs.close(CLOSE_WAIT_MS));
+      directory.close();
       // 5. Startup checks
       await step('startup checks', () => within(startupChecks, CLOSE_WAIT_MS));
       // 6. Groups, last attached first

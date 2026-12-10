@@ -101,6 +101,37 @@ describe('the rows a send can bind', () => {
     expect(marks(read).slice(-2)).toEqual([['user', 'retry-a:user', 'retry-a', false], ['assistant', null, 'retry-a', true]]);
     expect(marks(read).filter(([role]) => role === 'user').map(([, key]) => key)).toEqual(['warm-r:user', 'then-beta:user', 'then-gamma:user', 'retry-a:user']);
   });
+
+  it('do not hold the turn of an earlier send with the same words that is still unbound, for a resent prompt', async () => {
+    const c = await setup();
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'warm-u' });
+    await c.waitForRunEnd('warm-u');
+    // A's POST is cut before Hermes reads it: A keeps its floor, to be sent again
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'resent-a' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'gamma', idempotencyKey: 'between-c' });
+    await c.waitForRunEnd('between-c');
+    await sleep(200); // C's second read after its run is done too
+    // B has A's words, and both reads after its run fail: B stays unbound
+    h.fake.store.scripts.push([{ gate: 'b' }, { complete: 'reply for b' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'same-b' });
+    h.fake.failNext('GET', '/api/sessions/:id/messages', 503, { times: 2 });
+    h.fake.store.openGate('b');
+    await c.waitForRunEnd('same-b');
+    await sleep(200);
+    expect(h.sidecar.ctx.state.send('same-b')).toMatchObject({ status: 'completed', userRowId: null });
+    // A goes again: its run's reply is its own, not B's
+    h.fake.store.scripts.push([{ complete: 'reply for a' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'resent-a' });
+    await c.waitForRunEnd('resent-a');
+    expect(textOf(c.streamEvents('resent-a').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('reply for a');
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 30 }) as History;
+    expect(marks(read).filter(([role]) => role === 'user').map(([, key]) => key)).toEqual(['warm-u:user', 'between-c:user', 'same-b:user', 'resent-a:user']);
+    expect(marks(read).at(-1)).toEqual(['assistant', null, 'resent-a', true]);
+  });
 });
 
 describe('the idempotency key is reserved before anything waits', () => {

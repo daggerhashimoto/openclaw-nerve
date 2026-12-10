@@ -178,6 +178,11 @@ const history: Handler = async (params, ctx) => {
   const cursor = rawCursor ? decodeCursor(rawCursor) : null;
   if (rawCursor && !cursor) throw invalidRequest('cursor is not valid');
   const query = { sessionKey, limit, maxBytes, maxChars, cursor };
+  // After a restart a run's earlier text comes back from Hermes' replay: until it has, the answer
+  // would show less of the run than a tab already saw
+  if (!(await ctx.runs.restored(sessionKey))) {
+    throw new MethodError(ErrorCodes.UNAVAILABLE, 'the run in this conversation is still being restored after a restart; read it again', { retryable: true });
+  }
   return hooked(ctx, query, await readHistory(ctx, query));
 };
 

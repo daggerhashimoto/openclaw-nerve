@@ -45,9 +45,10 @@ export function openFrameLog(file: string, secrets: readonly string[], maxBytes 
   const note = `${JSON.stringify({ t: new Date().toISOString(), note: 'frame log size limit reached; logging stopped' })}\n`;
   const frameLimit = maxBytes - Buffer.byteLength(note);
   let full = written >= frameLimit;
+  let closed = false;
   return {
     write(dir, connId, frame) {
-      if (full) return;
+      if (full || closed) return;
       const line = `${JSON.stringify({ t: new Date().toISOString(), dir, conn: connId, frame: redactFrame(frame, secrets) })}\n`;
       const size = Buffer.byteLength(line);
       if (written + size > frameLimit) {
@@ -60,6 +61,8 @@ export function openFrameLog(file: string, secrets: readonly string[], maxBytes 
       stream.write(line);
     },
     close() {
+      // A frame after close is dropped, not written to an ended stream
+      closed = true;
       return new Promise((resolve) => stream.end(() => resolve()));
     },
   };

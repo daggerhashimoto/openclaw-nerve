@@ -62,6 +62,8 @@ export class GatewayEndpoint<Ctx> {
   private readonly options: EndpointOptions<Ctx>;
   private timer: ReturnType<typeof setInterval> | null = null;
   private closing = false;
+  /** Frames being handled (a request's handler may still be running): close waits for them. */
+  private readonly inflight = new Set<Promise<void>>();
 
   constructor(options: EndpointOptions<Ctx>) {
     this.options = options;
@@ -112,7 +114,10 @@ export class GatewayEndpoint<Ctx> {
         conn.close(1003, 'binary frames are not supported');
         return;
       }
-      void this.onMessage(conn, rawText(data), () => clearTimeout(challengeTimer));
+      const work = this.onMessage(conn, rawText(data), () => clearTimeout(challengeTimer))
+        .catch((err: unknown) => log.error('frame handling failed', { conn: conn.id, error: err }));
+      this.inflight.add(work);
+      void work.finally(() => this.inflight.delete(work));
     });
 
     conn.sendEvent('connect.challenge', { nonce: conn.nonce, ts: Date.now() });
@@ -273,7 +278,11 @@ export class GatewayEndpoint<Ctx> {
     }
   }
 
-  /** Tell every client the sidecar is going away, then close the sockets (1012). */
+  /**
+   * Tell every client the sidecar is going away, close the sockets (1012, cut after `timeoutMs`),
+   * then wait (bounded by `timeoutMs` too) for the frames still being handled: a request's handler
+   * finishes before the state and Hermes are closed under it.
+   */
   async close(reason = 'sidecar stopping', timeoutMs = 2_000): Promise<void> {
     this.closing = true;
     if (this.timer) clearInterval(this.timer);
@@ -289,6 +298,13 @@ export class GatewayEndpoint<Ctx> {
       conn.ws.once('close', () => { clearTimeout(timer); resolve(); });
       conn.close(1012, 'service restart');
     })));
+    if (this.inflight.size === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled([...this.inflight]),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+    ]);
+    if (timer) clearTimeout(timer);
   }
 }
 

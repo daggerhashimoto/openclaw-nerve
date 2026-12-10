@@ -462,8 +462,13 @@ export class SidecarState {
     this.timer.unref();
   }
 
-  /** Write now (after any write already under way). */
+  /** Write now (after any write already under way). After close nothing is written. */
   flush(): Promise<void> {
+    if (this.closed) {
+      if (this.dirty) this.log.warn('a state change after close was not written');
+      this.dirty = false;
+      return Promise.resolve();
+    }
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -481,9 +486,13 @@ export class SidecarState {
     return this.writing;
   }
 
-  /** Flush and stop scheduling writes. */
+  /** Write a last time; from then on nothing is written (a change after close is dropped, with a warning). */
   async close(): Promise<void> {
-    await this.flush();
-    this.closed = true;
+    if (this.closed) return;
+    try {
+      await this.flush();
+    } finally {
+      this.closed = true;
+    }
   }
 }

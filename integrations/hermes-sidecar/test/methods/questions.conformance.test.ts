@@ -36,7 +36,7 @@ import { config as nerveConfig } from '../../../../server/lib/config.js';
 import { closeAllWebSockets, setupWebSocketProxy } from '../../../../server/lib/ws-proxy.js';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { useQuestions } from '@/features/questions/useQuestions';
-import { pendingForSession, resolvedForSession, type QuestionPrompt } from '@/features/questions/questionModel';
+import { answerLabel, pendingForSession, resolvedForSession, type QuestionPrompt } from '@/features/questions/questionModel';
 import type { GatewayEvent } from '@/types';
 import { silentLogger } from '../../src/log.js';
 import { QUESTION_ID } from '../../src/methods/clarifyPrompts.js';
@@ -162,27 +162,33 @@ describe('Nerve\'s question store on the sidecar', () => {
       questionId: QUESTION_ID,
       header: '',
       question: 'Which colour do you prefer?',
-      options: [{ label: 'red', value: 'red', recommended: true }, { label: 'green' }, { label: 'blue' }],
+      options: [
+        { label: 'red', value: 'clarify-choice:1', recommended: true },
+        { label: 'green', value: 'clarify-choice:2' },
+        { label: 'blue', value: 'clarify-choice:3' },
+      ],
     }]);
     expect(prompt.expiresAtMs - prompt.createdAtMs).toBe(90_000);
-    act(() => questions().toggleOption(prompt.id, QUESTION_ID, 'red'));
+    act(() => questions().toggleOption(prompt.id, QUESTION_ID, 'clarify-choice:1'));
     let ok = false;
     await act(async () => { ok = await questions().submit(prompt.id); });
     expect(ok).toBe(true);
     expect(run().answers.map((a) => a.value)).toEqual(['red']);
     const ended = await settled(prompt.id);
-    expect(ended).toMatchObject({ status: 'answered', answers: { [QUESTION_ID]: ['red'] } });
+    expect(ended).toMatchObject({ status: 'answered', answers: { [QUESTION_ID]: ['clarify-choice:1'] } });
+    // The transcript summary shows the option's label
+    expect(answerLabel(ended.questions[0], 'clarify-choice:1')).toBe('red');
     expect(pendingForSession(questions().state, MAIN)).toEqual([]);
   });
 
   it('toggles several choices of a multi-select question; Hermes gets the JSON array', async () => {
     const { prompt, run } = await ask([clarifyStep(multiSelectClarify()), { complete: 'ok' }], 'Where should the fix go, conformance?');
     expect(prompt.questions[0].multiSelect).toBe(true);
-    act(() => questions().toggleOption(prompt.id, QUESTION_ID, 'staging'));
-    act(() => questions().toggleOption(prompt.id, QUESTION_ID, 'preview'));
+    act(() => questions().toggleOption(prompt.id, QUESTION_ID, 'clarify-choice:1'));
+    act(() => questions().toggleOption(prompt.id, QUESTION_ID, 'clarify-choice:3'));
     await act(async () => { await questions().submit(prompt.id); });
     expect(run().answers.map((a) => a.value)).toEqual(['["staging","preview"]']);
-    expect((await settled(prompt.id)).answers).toEqual({ [QUESTION_ID]: ['staging', 'preview'] });
+    expect((await settled(prompt.id)).answers).toEqual({ [QUESTION_ID]: ['clarify-choice:1', 'clarify-choice:3'] });
   });
 
   it('types a free-form answer; Hermes gets the text', async () => {
@@ -240,10 +246,10 @@ describe('Nerve\'s question store on the sidecar', () => {
       await act(async () => { await tab.result.current.ws.connect(`ws://127.0.0.1:${sidecar.port}`, ''); });
       await waitFor(() => expect(pendingForSession(tab.result.current.store.state, MAIN).map((p) => p.id)).toEqual([prompt.id]), { timeout: 5_000, interval: 20 });
       expect(pendingForSession(tab.result.current.store.state, MAIN)[0].questions).toEqual(prompt.questions);
-      act(() => tab.result.current.store.toggleOption(prompt.id, QUESTION_ID, 'blue'));
+      act(() => tab.result.current.store.toggleOption(prompt.id, QUESTION_ID, 'clarify-choice:3'));
       await act(async () => { await tab.result.current.store.submit(prompt.id); });
       expect(run().answers.map((a) => a.value)).toEqual(['blue']);
-      expect(await settled(prompt.id)).toMatchObject({ status: 'answered', answers: { [QUESTION_ID]: ['blue'] } });
+      expect(await settled(prompt.id)).toMatchObject({ status: 'answered', answers: { [QUESTION_ID]: ['clarify-choice:3'] } });
     } finally {
       act(() => tab.result.current.ws.disconnect());
       tab.unmount();

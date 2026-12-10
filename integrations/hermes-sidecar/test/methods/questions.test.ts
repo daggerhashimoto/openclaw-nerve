@@ -9,7 +9,7 @@ import { QUESTION_ID } from '../../src/methods/clarifyPrompts.js';
 import { MAX_RECONCILES } from '../../src/methods/questions.js';
 import type { FakeRun, Step } from '../fake-hermes/store.js';
 import { capturedClarify, clarifyStep, enableClarify, multiSelectClarify } from '../fake-hermes/clarify.js';
-import { startHarness, waitUntil, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
+import { startHarness, TEST_TOKEN, waitUntil, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
 
 const MAIN = 'agent:hermes:main';
@@ -74,6 +74,28 @@ async function answer(c: GatewayClient, params: Record<string, unknown>): Promis
 }
 
 const answers = (values: string[]) => ({ answers: { [QUESTION_ID]: values } });
+/** The option values of the captured choice prompt (red, green, blue) and the multi-select one (staging, production, preview), as Nerve answers with them. */
+const RED = 'clarify-choice:1';
+const GREEN = 'clarify-choice:2';
+const BLUE = 'clarify-choice:3';
+const STAGING = 'clarify-choice:1';
+const PREVIEW = 'clarify-choice:3';
+
+/**
+ * An answer whose reply is lost before Hermes reads it, which Hermes then takes (Hermes frozen
+ * while the answer waits on its socket, then resumed): the request fails first, and only then does
+ * Hermes take the answer and settle the prompt.
+ */
+async function lostThenTaken(c: GatewayClient, harness: Harness, run: FakeRun, params: Record<string, unknown>): Promise<void> {
+  const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify');
+  const pending = c.request('question.resolve', params);
+  await held.reached;
+  harness.fake.dropConnections();
+  await expect(pending).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Hermes did not confirm the answer; try again' });
+  const before = run.answers.length;
+  held.release();
+  await waitUntil(() => run.answers.length > before, 5_000, 'Hermes to take the answer');
+}
 
 /** What Nerve does on (re)connect: list until the question is there. */
 async function listed(c: GatewayClient, count: number): Promise<QuestionRecordShape[]> {
@@ -153,20 +175,20 @@ describe('a clarify prompt as a question', () => {
       runId: key,
       agentId: 'hermes',
       status: 'pending',
-      questions: [{ questionId: QUESTION_ID, header: '', question: 'Which colour do you prefer?', options: [{ label: 'red (Recommended)', value: 'red' }, { label: 'green' }, { label: 'blue' }] }],
+      questions: [{ questionId: QUESTION_ID, header: '', question: 'Which colour do you prefer?', options: [{ label: 'red (Recommended)', value: RED }, { label: 'green', value: GREEN }, { label: 'blue', value: BLUE }] }],
     });
     expect(record.expiresAtMs - record.createdAtMs).toBe(90_000);
     expect((await list(c)).map((q) => q.id)).toEqual([record.id]);
 
-    expect(await answer(c, { id: record.id, answers: answers(['green']) })).toEqual({ status: 'answered', answers: answers(['green']) });
+    expect(await answer(c, { id: record.id, answers: answers([GREEN]) })).toEqual({ status: 'answered', answers: answers([GREEN]) });
     expect(run.answers).toEqual([{ kind: 'clarify', prompt_id: run.answers[0].prompt_id, value: 'green' }]);
-    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers(['green']) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
     await c.waitForRunEnd(key);
     expect(c.runKinds(key)).toContain('chat:final');
     expect(await list(c)).toEqual([]);
     expect(questionEvents(c, 'question.requested')).toHaveLength(1);
     // Answered once: the same answer again is refused, and Hermes got one answer
-    await expect(c.request('question.resolve', { id: record.id, answers: answers(['green']) })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this question is no longer pending' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([GREEN]) })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this question is no longer pending' });
     expect(run.answers).toHaveLength(1);
   });
 
@@ -174,7 +196,7 @@ describe('a clarify prompt as a question', () => {
     const harness = await start();
     const c = await harness.client();
     const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'red' }], 'Pick for me.');
-    await answer(c, { id: record.id, answers: answers(['red']) });
+    await answer(c, { id: record.id, answers: answers([RED]) });
     expect(run.answers[0].value).toBe('red');
   });
 
@@ -198,7 +220,7 @@ describe('a clarify prompt as a question', () => {
     const { record, run } = await ask(c, harness, [clarifyStep(multiSelectClarify()), { complete: 'ok' }], 'Where should the fix go?');
     expect(record.questions[0]).toMatchObject({ multiSelect: true, question: 'Which environments should get the fix?' });
     await expect(c.request('question.resolve', { id: record.id, answers: answers([]) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringContaining('empty') });
-    await answer(c, { id: record.id, answers: answers(['staging', 'preview']) });
+    await answer(c, { id: record.id, answers: answers([STAGING, PREVIEW]) });
     expect(run.answers[0].value).toBe('["staging","preview"]');
   });
 
@@ -206,11 +228,11 @@ describe('a clarify prompt as a question', () => {
     const harness = await start();
     const c = await harness.client();
     const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'blue' }], 'One colour only.');
-    await expect(c.request('question.resolve', { id: record.id, answers: answers(['red', 'blue']) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question takes one answer' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([RED, BLUE]) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question takes one answer' });
     await expect(c.request('question.resolve', { id: record.id, answers: { answers: { other: ['x'] } } })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
     await expect(c.request('question.resolve', { id: record.id, cancel: 'yes' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
     expect(run.answers).toEqual([]);
-    await answer(c, { id: record.id, answers: answers(['blue']) });
+    await answer(c, { id: record.id, answers: answers([BLUE]) });
     expect(run.answers[0].value).toBe('blue');
   });
 
@@ -242,7 +264,7 @@ describe('questions that end without an answer', () => {
     await c.waitForRunEnd(key);
     expect(run.answers).toEqual([{ kind: 'clarify', prompt_id: run.answers[0].prompt_id, value: null }]);
     expect(await list(c)).toEqual([]);
-    await expect(c.request('question.resolve', { id: record.id, answers: answers(['red']) })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([RED]) })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('reports an unanswered question expired when nothing after the settle tells why it settled', async () => {
@@ -250,10 +272,11 @@ describe('questions that end without an answer', () => {
     const c = await harness.client();
     const { record } = await ask(c, harness, [clarifyStep(capturedClarify('unanswered'), { timeoutMs: 100 }), { gate: 'quiet' }, { complete: 'none' }], 'Ask, then go quiet.');
     await c.waitFor(() => harness.fake.store.runs.size > 0 && [...harness.fake.store.runs.values()].some((r) => r.answers.length > 0), 5_000, 'the timeout');
-    // Settled, the tool ended (which tells nothing), and the run waits: not listed, not answerable
-    expect(await list(c)).toEqual([]);
+    // Settled, the tool ended (which tells nothing), and the run waits: still listed until its outcome is sent, not answerable
+    expect((await list(c)).map((q) => q.id)).toEqual([record.id]);
     await expect(c.request('question.resolve', { id: record.id, cancel: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'expired' });
+    expect(await list(c)).toEqual([]);
     harness.fake.store.openGate('quiet');
   });
 
@@ -293,7 +316,7 @@ describe('questions that end without an answer', () => {
     expect(renewed.createdAtMs).toBe(record.createdAtMs);
     expect(renewed.expiresAtMs).toBeGreaterThan(record.expiresAtMs);
     expect(questionEvents(c, 'question.resolved')).toEqual([]);
-    await answer(c, { id: record.id, answers: answers(['green']) });
+    await answer(c, { id: record.id, answers: answers([GREEN]) });
   });
 
   it('does not give more time to a question Hermes settled at its timeout', async () => {
@@ -310,7 +333,7 @@ describe('questions that end without an answer', () => {
     const other = await harness.client();
     const { record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'x' }], 'Ask, Hermes forgets.');
     harness.fake.failNext('POST', '/v1/runs/:runId/clarify', 409, { code: 'approval_not_pending' });
-    await expect(c.request('question.resolve', { id: record.id, answers: answers(['green']) })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this question is no longer pending' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([GREEN]) })).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'this question is no longer pending' });
     expect(await resolved(other, record.id)).toEqual({ id: record.id, status: 'expired' });
     expect(await list(c)).toEqual([]);
     await c.request('chat.abort', { sessionKey: MAIN });
@@ -323,10 +346,10 @@ describe('answering once', () => {
     const c = await harness.client();
     const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Two tabs answer.');
     harness.fake.delayNext('POST', '/v1/runs/:runId/clarify', 300);
-    const first = c.request('question.resolve', { id: record.id, answers: answers(['green']) });
+    const first = c.request('question.resolve', { id: record.id, answers: answers([GREEN]) });
     await new Promise((resolve) => setTimeout(resolve, 50));
-    await expect(c.request('question.resolve', { id: record.id, answers: answers(['blue']) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question is already being answered' });
-    await expect(first).resolves.toEqual({ status: 'answered', answers: answers(['green']) });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([BLUE]) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question is already being answered' });
+    await expect(first).resolves.toEqual({ status: 'answered', answers: answers([GREEN]) });
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
   });
 
@@ -336,11 +359,11 @@ describe('answering once', () => {
     const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Run ends before the reply.');
     // Hermes takes the answer, the run completes, and the reply comes later
     harness.fake.delayNext('POST', '/v1/runs/:runId/clarify', 400, { mode: 'after' });
-    const first = c.request('question.resolve', { id: record.id, answers: answers(['green']) });
+    const first = c.request('question.resolve', { id: record.id, answers: answers([GREEN]) });
     await c.waitForRunEnd(key);
-    await expect(c.request('question.resolve', { id: record.id, answers: answers(['blue']) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question is already being answered' });
-    await expect(first).resolves.toEqual({ status: 'answered', answers: answers(['green']) });
-    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers(['green']) });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([BLUE]) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'this question is already being answered' });
+    await expect(first).resolves.toEqual({ status: 'answered', answers: answers([GREEN]) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
     expect(questionEvents(c, 'question.resolved')).toHaveLength(1);
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
   });
@@ -351,8 +374,8 @@ describe('answering once', () => {
     const { record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Settle before reply.');
     // Hermes takes the answer (and streams clarify.settled) now, and replies later
     harness.fake.delayNext('POST', '/v1/runs/:runId/clarify', 200, { mode: 'after' });
-    await answer(c, { id: record.id, answers: answers(['green']) });
-    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers(['green']) });
+    await answer(c, { id: record.id, answers: answers([GREEN]) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
     expect(questionEvents(c, 'question.resolved')).toHaveLength(1);
   });
 
@@ -361,7 +384,7 @@ describe('answering once', () => {
     const c = await harness.client();
     const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('unanswered'), { timeoutMs: 300 }), { delta: 'none' }, { complete: 'none' }], 'Refused, then nobody answers.');
     harness.fake.failNext('POST', '/v1/runs/:runId/clarify', 503, { code: 'server_error' });
-    await expect(c.request('question.resolve', { id: record.id, answers: answers(['green']) })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([GREEN]) })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'expired' });
     expect(run.answers.map((a) => a.value)).toEqual([null]);
   });
@@ -372,7 +395,7 @@ describe('answering once', () => {
     const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('unanswered'), { timeoutMs: 400 }), { delta: 'none' }, { complete: 'none' }], 'No reply, then nobody answers.');
     // The answer never reaches Hermes: its connection is cut while Hermes has not read it
     const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify');
-    const pending = c.request('question.resolve', { id: record.id, answers: answers(['green']) });
+    const pending = c.request('question.resolve', { id: record.id, answers: answers([GREEN]) });
     await held.reached;
     harness.fake.dropConnections();
     await expect(pending).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Hermes did not confirm the answer; try again' });
@@ -385,48 +408,152 @@ describe('answering once', () => {
     const harness = await start();
     const c = await harness.client();
     const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { delta: 'green' }, { complete: 'green' }], 'Hermes takes it, the reply is lost.');
-    // Hermes reads and takes the answer, but its reply never comes back
-    const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify', { mode: 'after' });
-    const pending = c.request('question.resolve', { id: record.id, answers: answers(['green']) });
-    await held.reached;
-    harness.fake.dropConnections();
-    await expect(pending).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'Hermes did not confirm the answer; try again' });
+    await lostThenTaken(c, harness, run, { id: record.id, answers: answers([GREEN]) });
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
-    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers(['green']) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
     await c.waitForRunEnd(key);
     expect(questionEvents(c, 'question.resolved')).toHaveLength(1);
+  });
+
+  it('answers the request with what Hermes took when its settle comes before the request fails', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { key, record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { delta: 'green' }, { gate: 'settle-first' }, { complete: 'green' }], 'Settle first, then the reply is lost.');
+    // Hermes takes the answer and streams on (settle, the tool's end, text), but its reply waits
+    const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify', { mode: 'after' });
+    const pending = c.request('question.resolve', { id: record.id, answers: answers([GREEN]) });
+    await held.reached;
+    // The text after the clarify tool reached the client: the sidecar has handled the settle
+    await c.waitFor(() => c.runKinds(key).includes('chat:delta'), 5_000, 'the text after the answer');
+    harness.fake.dropConnections();
+    await expect(pending).resolves.toEqual({ status: 'answered', answers: answers([GREEN]) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
+    expect(questionEvents(c, 'question.resolved')).toHaveLength(1);
+    expect(run.answers.map((a) => a.value)).toEqual(['green']);
     held.release();
+    harness.fake.store.openGate('settle-first');
   });
 
   it('tells a retry after a lost reply what Hermes took, and reports it once', async () => {
     const harness = await start();
     const c = await harness.client();
     const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { gate: 'retry' }, { complete: 'green' }], 'Retry after a lost reply.');
-    const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify', { mode: 'after' });
-    const pending = c.request('question.resolve', { id: record.id, answers: answers(['green']) });
-    await held.reached;
-    harness.fake.dropConnections();
-    await expect(pending).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await lostThenTaken(c, harness, run, { id: record.id, answers: answers([GREEN]) });
     // The operator tries again (another choice, even): Hermes already took the first
-    await expect(answer(c, { id: record.id, answers: answers(['blue']) })).resolves.toEqual({ status: 'answered', answers: answers(['green']) });
-    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers(['green']) });
+    await expect(answer(c, { id: record.id, answers: answers([BLUE]) })).resolves.toEqual({ status: 'answered', answers: answers([GREEN]) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
     expect(questionEvents(c, 'question.resolved')).toHaveLength(1);
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
-    held.release();
     harness.fake.store.openGate('retry');
   });
 
   it('reports a skip Hermes took although its reply was lost as skipped', async () => {
     const harness = await start();
     const c = await harness.client();
-    const { record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'none' }], 'Skip taken, reply lost.');
-    const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify', { mode: 'after' });
-    const pending = c.request('question.resolve', { id: record.id, cancel: true });
-    await held.reached;
-    harness.fake.dropConnections();
-    await expect(pending).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'none' }], 'Skip taken, reply lost.');
+    await lostThenTaken(c, harness, run, { id: record.id, cancel: true });
     expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'cancelled' });
-    held.release();
+  });
+
+  it('keeps listing a question while what Hermes took is read, so a refreshing tab keeps its outcome', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'List while it is read.');
+    const read = harness.fake.holdNext('GET', '/api/sessions/:id/messages');
+    await lostThenTaken(c, harness, run, { id: record.id, answers: answers([GREEN]) });
+    await read.reached;
+    // A tab that lists now (a session switch) still holds the question, so its outcome lands
+    expect((await list(c)).map((q) => q.id)).toEqual([record.id]);
+    read.release();
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
+    expect(await list(c)).toEqual([]);
+  });
+
+  it('keeps listing a settled question until it is known why it settled', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record } = await ask(c, harness, [clarifyStep(capturedClarify('unanswered'), { timeoutMs: 300 }), { gate: 'why' }, { delta: 'none' }, { complete: 'none' }], 'Settled, reason not known yet.');
+    // Hermes settles it at its timeout; the turn has not gone on yet
+    await waitUntil(() => harness.fake.store.runs.size > 0 && [...harness.fake.store.runs.values()].some((r) => r.answers.length > 0), 5_000, 'the timeout');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await list(c)).map((q) => q.id)).toEqual([record.id]);
+    harness.fake.store.openGate('why');
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'expired' });
+  });
+
+  it('does not take the next question of a clarify call as Hermes having taken the answer sent here', async () => {
+    const harness = await start({ env: { HERMES_SIDECAR_QUESTIONS_TIMEOUT_S: '60' } });
+    const c = await harness.client();
+    const ask1 = { kind: 'clarify', prompt_id: 'pa', execution_generation: 1, question: 'First?', choices: ['green', 'blue'], multi_select: false };
+    const ask2 = { ...ask1, prompt_id: 'pb', question: 'Second?' };
+    // One clarify call with two questions (Hermes asks them in turn, gateway/run_turn_runner.py:745-760)
+    harness.fake.store.scripts.push([
+      { emit: 'tool.started', fields: { tool: 'clarify', preview: 'First?', tool_call_id: 'call_two' } },
+      { emit: 'clarify.request', fields: ask1 },
+      { gate: 'first' },
+      { emit: 'clarify.settled', fields: { prompt_id: 'pa', execution_generation: 1 } },
+      { emit: 'clarify.request', fields: ask2 },
+      { gate: 'second' },
+      { emit: 'clarify.settled', fields: { prompt_id: 'pb', execution_generation: 1 } },
+      { emit: 'tool.completed', fields: { tool: 'clarify', tool_call_id: 'call_two', duration: 0, error: false, preview: '' } },
+      { complete: 'done' },
+    ]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'Two questions.', idempotencyKey: 'q-two' });
+    const first = await requested(c);
+    // Two answers whose replies are both lost: which one Hermes took (if any) is not known
+    for (const value of ['green', 'blue']) {
+      const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify');
+      const pending = c.request('question.resolve', { id: first.id, answers: answers([value]) });
+      await held.reached;
+      harness.fake.dropConnections();
+      await expect(pending).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+      held.release();
+    }
+    harness.fake.store.openGate('first');
+    await requested(c, 2);
+    harness.fake.store.openGate('second');
+    // The transcript holds no clarify result for the call: nothing says which answer counted
+    expect(await resolved(c, first.id)).toEqual({ id: first.id, status: 'expired' });
+  });
+
+  it('reads what Hermes took for a question recovered from pending_controls from its own clarify call', async () => {
+    const harness = await start({ timing: { resumeReplayMs: 100 } });
+    let c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'Recovered, then a second call.');
+    run.backlog.splice(0);
+    await harness.restart();
+    c = await harness.client();
+    expect((await listed(c, 1)).map((q) => q.id)).toEqual([record.id]);
+    // The read of the transcript waits until the run has started its next clarify call
+    const read = harness.fake.holdNext('GET', '/api/sessions/:id/messages');
+    await lostThenTaken(c, harness, run, { id: record.id, answers: answers([GREEN]) });
+    await read.reached;
+    // The next clarify call asks (this tab saw the first question through the list, not an event)
+    expect((await requested(c, 1)).questions[0].question).toBe('What is your favourite animal?');
+    read.release();
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
+  });
+
+  it('finds what Hermes took on a session that was rotated', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Rotated, then the reply is lost.');
+    harness.fake.store.rotate(run.sessionId);
+    await lostThenTaken(c, harness, run, { id: record.id, answers: answers([GREEN]) });
+    expect(await resolved(c, record.id)).toEqual({ id: record.id, status: 'answered', answers: answers([GREEN]) });
+  });
+
+  it('never sends a client a configured secret typed into an answer, and gives it to Hermes as typed', async () => {
+    const harness = await start();
+    const c = await harness.client();
+    const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('free')), { complete: 'ok' }], 'A secret in the answer.');
+    const typed = `my token is ${TEST_TOKEN}`;
+    const result = await answer(c, { id: record.id, answers: answers([typed]) });
+    expect(run.answers.map((a) => a.value)).toEqual([typed]);
+    const event = await resolved(c, record.id);
+    expect(JSON.stringify(result)).not.toContain(TEST_TOKEN);
+    expect(JSON.stringify(event)).not.toContain(TEST_TOKEN);
+    expect(event).toEqual({ id: record.id, status: 'answered', answers: answers(['my token is [redacted]']) });
   });
 
   it('reports a question cancelled when the run is stopped while an answer Hermes never replied to was on its way', async () => {
@@ -434,7 +561,7 @@ describe('answering once', () => {
     const c = await harness.client();
     const { key, record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'never' }], 'Stopped while answering.');
     const held = harness.fake.holdNext('POST', '/v1/runs/:runId/clarify');
-    const pending = c.request('question.resolve', { id: record.id, answers: answers(['green']) });
+    const pending = c.request('question.resolve', { id: record.id, answers: answers([GREEN]) });
     await held.reached;
     await c.request('chat.abort', { sessionKey: MAIN });
     await c.waitForRunEnd(key);
@@ -449,9 +576,9 @@ describe('answering once', () => {
     const c = await harness.client();
     const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { complete: 'green' }], 'Hermes hiccups.');
     harness.fake.failNext('POST', '/v1/runs/:runId/clarify', 503, { code: 'server_error' });
-    await expect(c.request('question.resolve', { id: record.id, answers: answers(['green']) })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(c.request('question.resolve', { id: record.id, answers: answers([GREEN]) })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     expect((await list(c)).map((q) => q.id)).toEqual([record.id]);
-    await answer(c, { id: record.id, answers: answers(['green']) });
+    await answer(c, { id: record.id, answers: answers([GREEN]) });
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
   });
 });
@@ -476,7 +603,7 @@ describe('many runs at once', () => {
     }
     await waitUntil(() => [...harness.fake.store.runs.values()].filter((r) => r.subscribers.size > 0).length >= STREAMS, 5_000, 'every stream open');
     const started = Date.now();
-    await expect(answer(c, { id: record.id, answers: answers(['green']) })).resolves.toEqual({ status: 'answered', answers: answers(['green']) });
+    await expect(answer(c, { id: record.id, answers: answers([GREEN]) })).resolves.toEqual({ status: 'answered', answers: answers([GREEN]) });
     expect(Date.now() - started).toBeLessThan(1_000);
     harness.fake.store.openGate('busy');
   }, 30_000);
@@ -509,7 +636,7 @@ describe('a restart while a question waits', () => {
     expect(again[0].questions).toEqual(record.questions);
     // The time it was asked comes from the replayed event
     expect(Math.abs(again[0].createdAtMs - record.createdAtMs)).toBeLessThan(50);
-    await answer(c, { id: record.id, answers: answers(['green']) });
+    await answer(c, { id: record.id, answers: answers([GREEN]) });
     expect(run.answers.map((a) => a.value)).toEqual(['green']);
     await c.waitForRunEnd(key);
     expect(await list(c)).toEqual([]);
@@ -571,7 +698,7 @@ describe('a restart while a question waits', () => {
     const harness = await start();
     let c = await harness.client();
     const { record, run } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { gate: 'after-answer' }, { complete: 'done' }], 'Answered, replay stops short.');
-    await answer(c, { id: record.id, answers: answers(['blue']) });
+    await answer(c, { id: record.id, answers: answers([BLUE]) });
     // The replay holds the prompt but not yet its settle, and the check of the run is slow
     const settles = run.backlog.filter((item) => item.payload.event === 'clarify.settled');
     expect(settles).toHaveLength(1);
@@ -593,7 +720,7 @@ describe('a restart while a question waits', () => {
     const harness = await start();
     let c = await harness.client();
     const { record } = await ask(c, harness, [clarifyStep(capturedClarify('choice')), { gate: 'after-answer' }, { complete: 'done' }], 'Answered, then restart.');
-    await answer(c, { id: record.id, answers: answers(['blue']) });
+    await answer(c, { id: record.id, answers: answers([BLUE]) });
     await harness.restart();
     c = await harness.client();
     await new Promise((resolve) => setTimeout(resolve, 200));

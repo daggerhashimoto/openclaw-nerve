@@ -33,8 +33,6 @@ const MAX_CHOICES = 16;
 const MAX_CHOICE_CHARS = 8_000;
 const MAX_QUESTION_CHARS = 20_000;
 const MAX_PROMPT_ID_CHARS = 256;
-/** What OpenClaw's schema allows for an option's value (QuestionOption.value maxLength). */
-const MAX_OPTION_VALUE_CHARS = 4_096;
 /**
  * The longest answer the sidecar sends. Hermes caps an answer at this length on its attached
  * responder path (session_pending_controls.py:87-90) and has no cap of its own on the API path.
@@ -43,6 +41,12 @@ export const MAX_ANSWER_CHARS = 16_384;
 const MAX_ANSWER_VALUES = 64;
 /** A prompt Hermes waits on without limit still needs an end time in OpenClaw's record. */
 export const UNLIMITED_HORIZON_MS = 24 * 60 * 60 * 1000;
+/**
+ * An option's value: `clarify-choice:<n>`, its place among the choices. Nerve answers with an
+ * option's value (src/features/questions/questionModel.ts optionValue) and with typed "Other" text
+ * as typed, so a value names an option, and text that reads like an option's label is still text.
+ */
+const CHOICE_VALUE_PREFIX = 'clarify-choice:';
 
 /**
  * The "reply skip" line Hermes appends to a clarify question on every surface but the local CLI
@@ -164,8 +168,8 @@ function clip(text: string, max: number): string {
  *
  * Each option shows a text of its own: two choices that read alike once scrubbed (a credential
  * taken out of both) get " (2)", " (3)" added, as Hermes itself does for choices that redact alike
- * (tools/clarify_tool.py:126-136). An option's identity (its value, else its label) is what an
- * answer names, so each one maps back to its own choice.
+ * (tools/clarify_tool.py:126-136). Each option's value names its place (`clarify-choice:<n>`), so
+ * an answer that names it maps back to its own choice, and typed text is never taken for one.
  */
 export function mapClarifyPrompt(prompt: ClarifyPrompt, scrub: (text: string) => string): MappedQuestion {
   const options: QuestionOption[] = [];
@@ -177,9 +181,7 @@ export function mapClarifyPrompt(prompt: ClarifyPrompt, scrub: (text: string) =>
     let shown = base;
     for (let n = 2; taken.has(shown); n++) shown = `${base} (${n})`;
     taken.add(shown);
-    options.push(recommended
-      ? { label: `${shown} ${RECOMMENDED_LABEL}`, ...(shown.length <= MAX_OPTION_VALUE_CHARS ? { value: shown } : {}) }
-      : { label: shown });
+    options.push({ label: recommended ? `${shown} ${RECOMMENDED_LABEL}` : shown, value: `${CHOICE_VALUE_PREFIX}${options.length + 1}` });
     choices.push(text);
   }
   const question = clip(scrub(stripSkipHint(prompt.question)), MAX_QUESTION_CHARS);
@@ -197,14 +199,11 @@ export function mapClarifyPrompt(prompt: ClarifyPrompt, scrub: (text: string) =>
 }
 
 /**
- * The choice an answer value names, or null for typed text: an option's identity (its value, else
- * its label) first, then a label, then the choice as Hermes sent it.
+ * The choice an answer value names (an option's value), or null for typed text, which goes to
+ * Hermes as typed even when it reads like an option's label.
  */
 function choiceFor(mapped: MappedQuestion, value: string): string | null {
-  const options = mapped.question.options;
-  let at = options.findIndex((option) => (option.value ?? option.label) === value);
-  if (at < 0) at = options.findIndex((option) => option.label === value);
-  if (at < 0) at = mapped.choices.indexOf(value);
+  const at = mapped.question.options.findIndex((option) => option.value === value);
   return at >= 0 ? mapped.choices[at] : null;
 }
 

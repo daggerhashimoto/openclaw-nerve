@@ -113,7 +113,8 @@ export function register(fake: FakeHermes): void {
     // Hermes writes the clarify tool's result to the transcript; the fake's own tool row (an
     // `{output}` row written after it, under the same call id) is not shaped like one
     if (run && asked && status === 200 && (body as { status?: unknown }).status === 'resolved') {
-      const rows = fake.store.rows.get(fake.store.resolve(run.sessionId)?.id ?? run.sessionId) ?? [];
+      // The session's rows wherever they live (a rotated session keeps them under its root)
+      const rows = fake.store.rowsOf(run.sessionId);
       const call = [...rows].reverse().flatMap((row) => (row.tool_calls ?? []) as Array<{ id?: string; function?: { name?: string } }>).find((c) => c.function?.name === 'clarify');
       const answer = (req.body as { answer?: unknown }).answer;
       if (call?.id && typeof answer === 'string') {

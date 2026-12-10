@@ -59,6 +59,7 @@ import {
   readAnswerValues,
   readClarifyPrompt,
   readClarifyResult,
+  stripSkipHint,
   waitMs,
   type ClarifyPrompt,
   type MappedQuestion,
@@ -111,6 +112,14 @@ const SETTLE_DECIDE_MS = 2_000;
  */
 const VERIFY_ATTEMPTS = 8;
 const VERIFY_RETRY_MS = 400;
+/**
+ * The result is written when the whole clarify call ends, after its last question
+ * (tools/clarify_tool.py:145-149, gateway/run_turn_runner.py:745-760): the read waits for the
+ * call's end (`tool.completed`, or the run's end) this long at most.
+ */
+const VERIFY_WAIT_MS = 10 * 60_000;
+/** How long a `question.resolve` waits for that read before it answers that the outcome follows. */
+const VERIFY_ANSWER_WAIT_MS = 10_000;
 /** Rows read for the tool result: the newest page, which holds the call and its result. */
 const VERIFY_ROWS = 100;
 /** Events that come between a settle and what tells why it settled (the clarify tool's own end, for one). */
@@ -150,8 +159,8 @@ interface Entry {
    * out): Hermes may have taken it. A settle then reads what Hermes took (`verify`).
    */
   unconfirmed: Outcome | null;
-  /** Hermes asked the next question of the same call: it took an answer to this one. */
-  movedOn: boolean;
+  /** Its clarify call ended (`tool.completed`), or its run did: the call's result is written. */
+  callEnded: boolean;
   /** The run was stopped. */
   stopSeen: boolean;
   /** The read of what Hermes took, once started: how the question ended, and whether Hermes said so. */
@@ -210,9 +219,12 @@ class QuestionDesk {
     const now = Date.now();
     // A replayed prompt is not shown before its run's check says Hermes still waits on it: the
     // replay may not have reached its settle yet. The check announces it (or, when Hermes cannot be
-    // asked, shows it anyway).
+    // asked, shows it anyway). A question Hermes settled stays listed until its outcome is sent: a
+    // tab that lists meanwhile would drop it and could not show that outcome
+    // (src/features/questions/questionModel.ts applyPendingList, applyResolved). Answering it then
+    // is refused, or told the outcome.
     const listed = [...this.entries.values()]
-      .filter((entry) => entry.announced && entry.phase !== 'settling' && entry.phase !== 'verifying')
+      .filter((entry) => entry.announced)
       .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
     return { questions: listed.map((entry) => this.record(entry, now)) };
   }
@@ -232,9 +244,9 @@ class QuestionDesk {
     // Before the run's liveness: an answer on its way may have ended the run, and its reply says how the question ended
     if (entry.phase === 'answering') throw invalidRequest('this question is already being answered');
     // Hermes settled it after an answer it did not confirm: this answer is told what Hermes took
-    if (entry.verifying) return this.answerOf(await entry.verifying);
+    if (entry.verifying) return this.answerOf(entry.verifying);
     if (!this.runAlive(entry)) {
-      if (entry.unconfirmed) return this.answerOf(await this.verify(entry, 'expired'));
+      if (entry.unconfirmed) return this.answerOf(this.verify(entry, 'expired'));
       this.end(entry, { status: 'expired' });
       throw gone();
     }
@@ -244,7 +256,8 @@ class QuestionDesk {
       if ('error' in built) throw invalidRequest(built.error);
       answer = built.answer;
     }
-    const outcome: Outcome = skip ? { status: 'cancelled' } : { status: 'answered', answers: { [QUESTION_ID]: values } };
+    // Hermes gets the answer as given; clients get it scrubbed (an option's value is unchanged)
+    const outcome: Outcome = skip ? { status: 'cancelled' } : { status: 'answered', answers: { [QUESTION_ID]: values.map((v) => this.ctx.scrub(v)) } };
     entry.phase = 'answering';
     entry.settledWhileAnswering = false;
     entry.runEndWhileAnswering = null;
@@ -259,7 +272,7 @@ class QuestionDesk {
       if (err instanceof HermesError && err.kind === 'http' && (err.status === 404 || err.status === 409)) {
         // Not pending any more (answered elsewhere, timed out, the run stopped or is gone): this
         // answer did not count, but an earlier one Hermes did not confirm may have
-        if (entry.unconfirmed) return this.answerOf(await this.verify(entry, entry.runEndWhileAnswering ?? 'expired'));
+        if (entry.unconfirmed) return this.answerOf(this.verify(entry, entry.runEndWhileAnswering ?? 'expired'));
         this.end(entry, { status: entry.runEndWhileAnswering ?? 'expired' });
         throw gone();
       }
@@ -276,7 +289,7 @@ class QuestionDesk {
       if (entry.runEndWhileAnswering || entry.settledWhileAnswering) {
         const fallback = entry.runEndWhileAnswering ?? 'expired';
         entry.settledWhileAnswering = false;
-        if (entry.unconfirmed) return this.answerOf(await this.verify(entry, fallback));
+        if (entry.unconfirmed) return this.answerOf(this.verify(entry, fallback));
         if (entry.runEndWhileAnswering) this.end(entry, { status: fallback });
         else this.settle(entry);
         throw new MethodError(ErrorCodes.NOT_FOUND, 'this question is no longer pending; Hermes did not confirm the answer');
@@ -286,7 +299,7 @@ class QuestionDesk {
     }
     if (status !== 'resolved') {
       // 200 `already_resolved`: it ended between Hermes' check and the answer (session_pending_controls.py:80-81)
-      if (entry.unconfirmed) return this.answerOf(await this.verify(entry, entry.runEndWhileAnswering ?? 'expired'));
+      if (entry.unconfirmed) return this.answerOf(this.verify(entry, entry.runEndWhileAnswering ?? 'expired'));
       this.end(entry, { status: entry.runEndWhileAnswering ?? 'expired' });
       throw gone();
     }
@@ -315,9 +328,12 @@ class QuestionDesk {
     if (this.entries.size === 0) return;
     // After a stop the run ends cancelled; after a timeout the turn goes on (hs-05-clarify-unanswered.sse)
     const stopped = event.event === 'run.cancelled' || event.event === 'run.interrupted';
+    const callEnd = event.event === 'tool.completed' && event.tool === 'clarify' ? (typeof event.tool_call_id === 'string' ? event.tool_call_id : '') : null;
     for (const entry of this.ofRun(run.hermesRunId)) {
       if (stopped) entry.stopSeen = true;
-      // What a read of the transcript waits for may be there now (the clarify tool's end, for one)
+      // Its call's result is written now (a call whose id is not known: any clarify call's end)
+      if (TERMINAL_RUN_EVENTS.has(event.event) || (callEnd !== null && (entry.toolCallId === null || callEnd === '' || callEnd === entry.toolCallId))) entry.callEnded = true;
+      // What a read of the transcript waits for may be there now
       entry.wake?.();
     }
     if (NOT_DECISIVE.has(event.event)) return;
@@ -345,12 +361,6 @@ class QuestionDesk {
     const call = this.calls.get(run.hermesRunId);
     const index = call ? call.asked++ : null;
     const callId = call?.id ?? null;
-    // Hermes asks the next question of a call only once the one before was answered or skipped
-    for (const earlier of this.ofRun(run.hermesRunId)) {
-      if (earlier.id === id || earlier.toolCallId === null || earlier.toolCallId !== callId) continue;
-      earlier.movedOn = true;
-      earlier.wake?.();
-    }
     const known = this.entries.get(id);
     if (known) {
       // Found in pending_controls first: the replayed event says when it was asked, and in which call
@@ -422,11 +432,12 @@ class QuestionDesk {
   /**
    * End a question Hermes settled after an answer sent here that it did not confirm, as what Hermes
    * took. The settle event cannot tell (it is the same for an answer and a timeout, hs-05-clarify-
-   * choice.sse and hs-05-clarify-unanswered.sse), so the sources, in order: Hermes asked the next
-   * question of the same call (it took an answer to this one: the answer sent here, as no other
-   * answer reaches this run's prompt through the sidecar); the clarify tool's result in the
-   * transcript (its `status` and `user_response` for this question). With neither, `fallback`
-   * (`cancelled` if the run was stopped). Resolves with how it ended; a second call shares the read.
+   * choice.sse and hs-05-clarify-unanswered.sse). Nor can the next question of the same call: Hermes
+   * asks it after any answer or skip (gateway/run_turn_runner.py:745-760), from this sidecar or
+   * another client (gateway/session_pending_controls.py:76-112), so it does not say which answer
+   * counted. What does is the clarify tool's result in the transcript, written when the call ends:
+   * its `status` and `user_response` for this question. Without it, `fallback` (`cancelled` if the
+   * run was stopped). Resolves with how it ended; a second call shares the read.
    */
   private verify(entry: Entry, fallback: 'expired' | 'cancelled'): Promise<{ outcome: Outcome; taken: boolean }> {
     if (entry.verifying) return entry.verifying;
@@ -452,11 +463,15 @@ class QuestionDesk {
 
   /** What Hermes took for the question (see `verify`), or null when nothing says. */
   private async readTaken(entry: Entry): Promise<Outcome | null> {
+    // The call's result is written when its last question is done
+    const deadline = Date.now() + VERIFY_WAIT_MS;
+    while (!entry.callEnded && !this.closed && this.followed(entry.run) && Date.now() < deadline) {
+      await this.pause(entry, Math.min(5_000, deadline - Date.now()));
+    }
     let sessionId: string | null = null;
     for (let attempt = 0; attempt < VERIFY_ATTEMPTS; attempt++) {
       if (attempt > 0) await this.pause(entry, VERIFY_RETRY_MS);
       if (this.closed) return null;
-      if (entry.movedOn) return entry.unconfirmed;
       try {
         sessionId ??= (await this.ctx.hermes.runs.status(entry.run.hermesRunId)).session_id ?? null;
         if (!sessionId) return null;
@@ -468,7 +483,7 @@ class QuestionDesk {
         if (attempt === VERIFY_ATTEMPTS - 1) throw err;
       }
     }
-    return entry.movedOn ? entry.unconfirmed : null;
+    return null;
   }
 
   /**
@@ -476,20 +491,10 @@ class QuestionDesk {
    * result row, null when the row says nothing for it (it was not answered, or it cannot be read).
    */
   private async toolResult(sessionId: string, entry: Entry): Promise<Outcome | null | 'not yet'> {
+    // Only the question's own call says what it took: one the sidecar does not know is not guessed
+    const callId = entry.toolCallId;
+    if (callId === null) return null;
     const { rows } = await this.ctx.hermes.sessions.messages(sessionId, { limit: VERIFY_ROWS });
-    // Without the call's start in the events, the newest clarify call in the transcript: Hermes
-    // writes a tool call before it runs it (agent/turn_tool_round.py:139-142)
-    let callId = entry.toolCallId;
-    if (callId === null) {
-      for (const row of [...rows].reverse()) {
-        const call = (row.tool_calls ?? []).find((c) => c.function?.name === 'clarify');
-        if (call) {
-          callId = call.id ?? null;
-          break;
-        }
-      }
-    }
-    if (callId === null) return 'not yet';
     const results = rows.filter((row) => row.role === 'tool' && row.tool_call_id === callId);
     if (results.length === 0) return 'not yet';
     for (const row of results) {
@@ -525,9 +530,17 @@ class QuestionDesk {
    * The answer to a `question.resolve` whose question ended in a read of what Hermes took: what it
    * took (an answer, or a skip), else "no longer pending".
    */
-  private answerOf({ outcome, taken }: { outcome: Outcome; taken: boolean }): Record<string, unknown> {
-    if (!taken || outcome.status === 'expired') throw gone();
-    return resultOf(outcome);
+  private async answerOf(read: Promise<{ outcome: Outcome; taken: boolean }>): Promise<Record<string, unknown>> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = await Promise.race([
+      read,
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), VERIFY_ANSWER_WAIT_MS); }),
+    ]);
+    if (timer) clearTimeout(timer);
+    // Its clarify call goes on (a later question waits): the outcome comes as question.resolved
+    if (!done) throw new MethodError(ErrorCodes.UNAVAILABLE, 'Hermes has not said yet whether it took the answer; the outcome will follow', { retryable: true });
+    if (!done.taken || done.outcome.status === 'expired') throw gone();
+    return resultOf(done.outcome);
   }
 
   // ─── After a restart, and runs that ended unseen ───────────────────────────
@@ -596,8 +609,10 @@ class QuestionDesk {
     }
     let pending: ClarifyPrompt[];
     let stopped = false;
+    let sessionId: string | null = null;
     try {
       const status = await this.ctx.hermes.runs.status(run.hermesRunId);
+      sessionId = status.session_id ?? null;
       const live = !TERMINAL_RUN_STATUSES.has(status.status);
       stopped = status.status === 'cancelled' || status.status === 'interrupted';
       const controls: unknown[] = Array.isArray(status.pending_controls) ? status.pending_controls.slice(0, 64) : [];
@@ -622,6 +637,9 @@ class QuestionDesk {
       if (this.ended.has(id)) continue;
       // Not in the replay (Hermes keeps the last 1000 events): when it was asked is not known
       const entry = this.entries.get(id) ?? this.add(run, prompt, Date.now(), false);
+      // Its call, while Hermes still waits on it, so what it took can be read later
+      if (entry.toolCallId === null && sessionId !== null) await this.bindCall(entry, sessionId);
+      if (this.closed || this.entries.get(id) !== entry) continue;
       if (entry.phase === 'pending' && !entry.announced) this.announce(entry);
     }
     for (const entry of this.ofRun(run.hermesRunId)) {
@@ -630,6 +648,31 @@ class QuestionDesk {
       this.finish(entry, stopped ? 'cancelled' : 'expired');
     }
     return true;
+  }
+
+  /**
+   * Tie a question the run's events did not place (found in `pending_controls`, its call's start not
+   * replayed) to its clarify call: the newest clarify call in the transcript that has no result yet.
+   * Hermes writes a tool call before it runs it and its result when it ends
+   * (agent/turn_tool_round.py:139-142, agent/tool_executor.py:205-218), and asks one call's
+   * questions at a time, so while Hermes waits on this question, that call is its own. Which of the
+   * call's questions it is: the one whose text it is (or the only one).
+   */
+  private async bindCall(entry: Entry, sessionId: string): Promise<void> {
+    try {
+      const { rows } = await this.ctx.hermes.sessions.messages(sessionId, { limit: VERIFY_ROWS });
+      const done = new Set(rows.filter((row) => row.role === 'tool' && row.tool_call_id).map((row) => row.tool_call_id));
+      for (const row of [...rows].reverse()) {
+        const call = (row.tool_calls ?? []).find((c) => c.function?.name === 'clarify' && typeof c.id === 'string' && !done.has(c.id));
+        if (!call?.id) continue;
+        if (entry.toolCallId !== null) return;
+        entry.toolCallId = call.id;
+        entry.questionIndex = questionIndexIn(call.function?.arguments, entry.rawQuestion);
+        return;
+      }
+    } catch (err) {
+      this.ctx.log.debug('could not find the clarify call of a question', { runId: entry.run.runId, error: err });
+    }
   }
 
   /** Whether the run manager still holds a run: it lets a run go once it ended (runManager.ts settle). */
@@ -672,7 +715,7 @@ class QuestionDesk {
       toolCallId: null,
       questionIndex: null,
       unconfirmed: null,
-      movedOn: false,
+      callEnded: false,
       stopSeen: false,
       verifying: null,
       wake: null,
@@ -714,8 +757,8 @@ class QuestionDesk {
     }
     entry.renewTimer = this.later(Math.max(0, entry.expiresAtMs + RENEW_AFTER_MS - Date.now()), () => {
       entry.renewTimer = null;
-      // A settled question ends within SETTLE_DECIDE_MS; an ended one is gone
-      if (this.entries.get(entry.id) !== entry || entry.phase === 'settling') return;
+      // Still listed (a settled one too, until its outcome is sent), so still renewed
+      if (this.entries.get(entry.id) !== entry) return;
       const now = Date.now();
       if (entry.expiresAtMs <= now + RENEW_AFTER_MS) entry.expiresAtMs = now + entry.waitMs;
       this.broadcast('question.requested', this.record(entry, now));
@@ -797,6 +840,24 @@ class QuestionDesk {
     this.reconciling.clear();
     this.waitingReconciles.clear();
   }
+}
+
+/** Which question of a clarify call's arguments (`{questions: [{question}]}`) a prompt asks, if it can tell. */
+function questionIndexIn(args: unknown, rawQuestion: string): number | null {
+  let parsed: unknown = args;
+  if (typeof args === 'string') {
+    try {
+      parsed = JSON.parse(args);
+    } catch {
+      return null;
+    }
+  }
+  const questions = parsed && typeof parsed === 'object' ? (parsed as { questions?: unknown }).questions : undefined;
+  if (!Array.isArray(questions)) return null;
+  if (questions.length === 1) return 0;
+  const asked = stripSkipHint(rawQuestion);
+  const at = questions.findIndex((q) => q && typeof q === 'object' && (q as { question?: unknown }).question === asked);
+  return at >= 0 ? at : null;
 }
 
 function gone(): MethodError {

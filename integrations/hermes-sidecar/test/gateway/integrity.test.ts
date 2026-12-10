@@ -112,16 +112,20 @@ describe('the rows a send can bind', () => {
     await held.reached;
     h.fake.dropConnections();
     await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    // The reads after a run: one before its last frame, one a moment later
+    const readsAfterRuns = () => h.fake.requests.filter((r) => r.method === 'GET' && r.path.endsWith('/messages') && r.query.limit === '100').length;
+    let before = readsAfterRuns();
     await c.request('chat.send', { sessionKey: MAIN, message: 'gamma', idempotencyKey: 'between-c' });
     await c.waitForRunEnd('between-c');
-    await sleep(200); // C's second read after its run is done too
+    await waitUntil(() => readsAfterRuns() >= before + 2, 5_000, 'both reads after C\'s run');
     // B has A's words, and both reads after its run fail: B stays unbound
     h.fake.store.scripts.push([{ gate: 'b' }, { complete: 'reply for b' }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'same-b' });
     h.fake.failNext('GET', '/api/sessions/:id/messages', 503, { times: 2 });
+    before = readsAfterRuns();
     h.fake.store.openGate('b');
     await c.waitForRunEnd('same-b');
-    await sleep(200);
+    await waitUntil(() => readsAfterRuns() >= before + 2, 5_000, 'both reads after B\'s run');
     expect(h.sidecar.ctx.state.send('same-b')).toMatchObject({ status: 'completed', userRowId: null });
     // A goes again: its run's reply is its own, not B's
     h.fake.store.scripts.push([{ complete: 'reply for a' }]);
@@ -177,6 +181,21 @@ describe('a queued send', () => {
     await c.request('chat.abort', { sessionKey: MAIN });
   });
 
+  it('to an idle session that cannot be written is refused as a queued one is: UNAVAILABLE, retryable, and not kept', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    writes.failNext({ times: 10, match: (data) => data.includes('"idle-w"') });
+    const err = await c.request('chat.send', { sessionKey: MAIN, message: 'idle', idempotencyKey: 'idle-w' }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'UNAVAILABLE', message: 'the message could not be saved; try again' });
+    const frame = c.frames.find((f) => f.type === 'res' && f.ok === false && (f.error as { message?: string } | undefined)?.message === 'the message could not be saved; try again');
+    expect((frame?.error as { retryable?: boolean } | undefined)?.retryable).toBe(true);
+    expect(h.sidecar.ctx.state.send('idle-w')).toBeNull();
+    expect(runPosts()).toHaveLength(0);
+    writes.clear();
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'idle', idempotencyKey: 'idle-w' })).toEqual({ runId: 'idle-w', status: 'started' });
+    await c.waitForRunEnd('idle-w');
+  });
+
   it('is refused, and not kept, when it cannot be written', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });
@@ -188,7 +207,7 @@ describe('a queued send', () => {
     expect(await c.request('chat.abort', { sessionKey: MAIN })).toEqual({ ok: true, aborted: true, runIds: ['w-a'] });
   });
 
-  it('is not posted when the run before it ends while its first write is still out, and that write fails', async () => {
+  it('is not taken off the queue, nor posted, while its first write is still out, and not at all when that write fails', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });
     h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'first done' }]);
@@ -199,12 +218,12 @@ describe('a queued send', () => {
     const held = writes.holdNext((data) => data.includes('"wd-b"'), { fail: true });
     const queued = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'wd-b' });
     await held.reached;
-    // Meanwhile the run before it ends, and the queue moves on to it: it reads its floor, then waits for its write
+    // Meanwhile the run before it ends: the queue does not take the send before its own write is done
     const floorsBefore = floorReads();
     h.fake.store.openGate('first');
     await c.waitForRunEnd('wd-a');
-    await c.waitFor(() => floorReads() > floorsBefore);
-    await sleep(30);
+    await sleep(100);
+    expect(floorReads()).toBe(floorsBefore);
     held.release();
     await expect(queued).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     await sleep(150);
@@ -219,21 +238,51 @@ describe('a queued send', () => {
     expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first', 'second']);
   });
 
-  it('that fails before its POST can be sent again under the same key', async () => {
+  it('acknowledged, that fails before its POST, is kept as failed with its error, and answers a resend as settled', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'f-a' });
-    await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' })).toEqual({ runId: 'f-b', status: 'started' });
     // The write before its POST fails: every write that holds it as being posted
     writes.failNext({ times: 5, match: (data) => /"f-b":\{[^}]*"status":"posting"/.test(data) });
     await c.request('chat.abort', { sessionKey: MAIN, runId: 'f-a' });
     await c.waitForRunEnd('f-b');
     expect(c.streamKinds('f-b').at(-1)).toBe('chat:error');
     writes.clear();
-    expect(h.sidecar.ctx.state.send('f-b')).toBeNull();
-    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' })).toEqual({ runId: 'f-b', status: 'started' });
-    await c.waitFor(() => c.streamKinds('f-b').includes('chat:final'));
+    // Its caller was told it started: it stays, as a failed run with what went wrong
+    expect(h.sidecar.ctx.state.send('f-b')).toMatchObject({ status: 'failed', error: 'the message could not be saved; try again', pendingText: null });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' })).toEqual({ runId: 'f-b', status: 'ok' });
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['long']);
+  });
+
+  it('answers a duplicate only once the first is on disk, and with the first one\'s refusal when it is not', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'dup-a' });
+    // The first write of B is held, then fails
+    const held = writes.holdNext((data) => data.includes('"dup-b"'), { fail: true });
+    const first = c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dup-b' });
+    await held.reached;
+    const duplicate = c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dup-b' });
+    let answered = false;
+    void duplicate.then(() => { answered = true; }, () => { answered = true; });
+    await sleep(50);
+    expect(answered).toBe(false);
+    held.release();
+    await expect(first).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(duplicate).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(h.sidecar.ctx.state.send('dup-b')).toBeNull();
+    // When the first is written, the duplicate answers in_flight after it
+    const held2 = writes.holdNext((data) => data.includes('"dup-c"'));
+    const first2 = c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dup-c' });
+    await held2.reached;
+    const duplicate2 = c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dup-c' });
+    held2.release();
+    expect(await first2).toEqual({ runId: 'dup-c', status: 'started' });
+    expect(await duplicate2).toEqual({ runId: 'dup-c', status: 'in_flight' });
+    await c.request('chat.abort', { sessionKey: MAIN });
   });
 });
 
@@ -271,6 +320,30 @@ describe('one Hermes session, one key', () => {
     await expect(c.request('chat.history', { sessionKey: alias })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
     expect(h.sidecar.ctx.state.session(alias)).toBeNull();
     expect(runPosts()).toHaveLength(1);
+  });
+});
+
+describe('the Hermes session a send makes for main', () => {
+  it('has one key: a listing or a read while it is being made does not give it another', async () => {
+    const c = await setup();
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'made-once' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    expect(id).toMatch(/^api_\d+_[0-9a-f]{8}$/);
+    // A listing while Hermes has made it and the sidecar has not heard back
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    // A read of its plain direct key meanwhile maps it; binding main takes that key back
+    await c.request('chat.history', { sessionKey: `agent:hermes:direct:${id}`, limit: 5 });
+    made.release();
+    expect(await send).toEqual({ runId: 'made-once', status: 'started' });
+    await c.waitForRunEnd('made-once');
+    const holders = h.sidecar.ctx.state.allSessions().filter((e) => e.sessionId === id || e.lineageRootId === id).map((e) => e.key);
+    expect(holders).toEqual([MAIN]);
+    const after = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(after.sessions.filter((s) => s.sessionId === id).map((s) => s.key)).toEqual([MAIN]);
   });
 });
 
@@ -326,6 +399,67 @@ describe('a conversation under a hashed key, deleted in Hermes', () => {
     }
     expect(await c.request('chat.history', { sessionKey: key, limit: 20, cursor: tail.olderCursor })).toMatchObject({ sessionId: 'hermes-deleted:has space', messages: [], windowReset: true });
     await expect(c.request('chat.send', { sessionKey: key, message: 'hello?', idempotencyKey: 'hashed-gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
+describe('a conversation under a plain-id key, deleted in Hermes', () => {
+  it('reads as deleted without asking Hermes again on every read', async () => {
+    const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'plain_gone' }).id, 'hi', 'hello') });
+    const key = 'agent:hermes:direct:plain_gone';
+    expect((await c.request('chat.history', { sessionKey: key, limit: 5 }) as History).messages).toHaveLength(2);
+    h.fake.store.deleteSession('plain_gone');
+    const lookups = () => h.fake.requests.filter((r) => r.method === 'GET' && r.path === '/api/sessions/plain_gone').length;
+    expect(await c.request('chat.history', { sessionKey: key, limit: 5 })).toMatchObject({ sessionId: 'hermes-deleted:plain_gone', messages: [] });
+    const before = lookups();
+    for (let read = 0; read < 3; read++) {
+      expect(await c.request('chat.history', { sessionKey: key, limit: 5 })).toMatchObject({ sessionId: 'hermes-deleted:plain_gone', messages: [] });
+    }
+    expect(lookups()).toBe(before);
+    await expect(c.request('chat.send', { sessionKey: key, message: 'hello?', idempotencyKey: 'plain-gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
+describe('a history cursor that ends at a Hermes page edge', () => {
+  type Page = History & { olderCursor?: string; windowReset?: boolean; hasMore?: boolean };
+  const KEY = 'agent:hermes:direct:edge';
+  /** A tail read that walks Hermes pages of rows Nerve does not see, so it stops at a Hermes page edge. */
+  async function edgeCursor(): Promise<{ c: GatewayClient; tail: Page }> {
+    const c = await setup({
+      seed: (fake) => {
+        fake.store.createSession({ id: 'edge' });
+        for (let i = 0; i < 20; i++) fake.store.seedTurn('edge', `old q${i}`, `old a${i}`);
+        for (let i = 0; i < 400; i++) fake.store.appendRow('edge', { role: 'session_meta' });
+        fake.store.seedTurn('edge', 'new q1', 'new a1');
+        fake.store.seedTurn('edge', 'new q2', 'new a2');
+      },
+    });
+    const tail = await c.request('chat.history', { sessionKey: KEY, limit: 10 }) as Page;
+    expect(tail.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(tail.olderCursor).toBeDefined();
+    return { c, tail };
+  }
+
+  it('still leads to the older turns when nothing changed', async () => {
+    const { c, tail } = await edgeCursor();
+    let cursor = tail.olderCursor;
+    const older: string[] = [];
+    for (let page = 0; page < 10 && cursor; page++) {
+      const read = await c.request('chat.history', { sessionKey: KEY, limit: 10, cursor }) as Page;
+      expect(read.windowReset).toBeUndefined();
+      older.unshift(...read.messages.map((m) => (m.content[0]?.text ?? '')));
+      cursor = read.olderCursor;
+    }
+    expect(cursor).toBeUndefined();
+    expect(older).toHaveLength(40);
+    expect(older[0]).toBe('old q0');
+  });
+
+  it('is checked against the conversation: after an in-place compaction it answers a fresh tail with windowReset', async () => {
+    const { c, tail } = await edgeCursor();
+    h.fake.store.compactInPlace('edge');
+    const after = await c.request('chat.history', { sessionKey: KEY, limit: 10, cursor: tail.olderCursor }) as Page;
+    expect(after.windowReset).toBe(true);
+    expect(after.messages.length).toBeGreaterThan(0);
   });
 });
 

@@ -201,6 +201,27 @@ describe('hooks and rules a group adds from attach', () => {
     expect(read.messages).toHaveLength(2);
   });
 
+  it('keeps the sessions a group excludes out of the session list, and only while that group is on', async () => {
+    const seed = (fake: Parameters<NonNullable<HarnessOptions['seed']>>[0]) => {
+      fake.store.createSession({ id: 'seam-test-throwaway-1' });
+      fake.store.createSession({ id: 'kept_1' });
+    };
+    const excluding = (enabled: boolean) => defineGroup({
+      name: 'seam-test',
+      handlers: {},
+      enabled: () => enabled,
+      excludeSession: (id) => id.startsWith('seam-test-throwaway-'),
+    });
+    let c = await start(withGroups(excluding(true)), { seed });
+    let listed = (await c.request('sessions.list', {}) as { sessions: Array<{ key: string }> }).sessions.map((s) => s.key);
+    expect(listed).toContain('agent:hermes:direct:kept_1');
+    expect(listed.some((key) => key.includes('seam-test-throwaway'))).toBe(false);
+    await h.close();
+    c = await start(withGroups(excluding(false)), { seed });
+    listed = (await c.request('sessions.list', {}) as { sessions: Array<{ key: string }> }).sessions.map((s) => s.key);
+    expect(listed).toContain('agent:hermes:direct:seam-test-throwaway-1');
+  });
+
   it('lists the runs Hermes holds', async () => {
     const c = await start(METHOD_GROUPS);
     h.fake.store.scripts.push([{ hang: true }]);

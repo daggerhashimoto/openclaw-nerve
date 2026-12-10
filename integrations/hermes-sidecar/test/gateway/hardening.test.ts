@@ -3,6 +3,7 @@
  * request floods, oversized frames, origins and peers, and what a Hermes auth failure lets out.
  */
 import http from 'node:http';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -236,6 +237,49 @@ describe('limits', () => {
     // The lockout ends
     await sleep(1_050);
     await expect(h.client()).resolves.toBeDefined();
+  });
+
+  it('counts a /tools/invoke 401 before a request on another connection is admitted', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
+    const body = JSON.stringify({ tool: 'sessions_list', args: {} });
+    const one = `POST /tools/invoke HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong-token-0123456789\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`;
+    // Twenty connections, each with one wrong-token request, opened first and then written together
+    const sockets = await Promise.all(Array.from({ length: 20 }, () => new Promise<net.Socket>((resolve, reject) => {
+      const socket = net.connect(h.sidecar.port, '127.0.0.1', () => resolve(socket));
+      socket.on('error', reject);
+    })));
+    const statuses = await Promise.all(sockets.map((socket) => new Promise<number>((resolve) => {
+      let text = '';
+      socket.on('data', (chunk: Buffer) => { text += chunk.toString('utf8'); });
+      socket.on('close', () => resolve(Number(/^HTTP\/1\.1 (\d{3}) /.exec(text)?.[1] ?? 0)));
+      socket.write(one);
+    })));
+    // Exactly the limit is refused for the token; every other one finds the client locked out
+    expect(statuses.filter((status) => status === 401)).toHaveLength(3);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(17);
+  });
+
+  it('counts each pipelined /tools/invoke 401 before the next request on the connection is admitted', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_AUTH_MAX_FAILURES: '3' } });
+    const body = JSON.stringify({ tool: 'sessions_list', args: {} });
+    const one = `POST /tools/invoke HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong-token-0123456789\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+    // Twenty requests written at once on one connection, which reads nothing for a while
+    const statuses = await new Promise<number[]>((resolve, reject) => {
+      let text = '';
+      const done = () => resolve([...text.matchAll(/HTTP\/1\.1 (\d{3}) /g)].map((m) => Number(m[1])));
+      const socket = net.connect(h.sidecar.port, '127.0.0.1', () => {
+        socket.pause();
+        socket.write(one.repeat(20));
+        setTimeout(() => socket.resume(), 300);
+      });
+      socket.on('data', (chunk: Buffer) => {
+        text += chunk.toString('utf8');
+        if ((text.match(/HTTP\/1\.1 \d{3} /g) ?? []).length >= 20) { done(); socket.destroy(); }
+      });
+      socket.on('close', done);
+      socket.on('error', reject);
+    });
+    expect(statuses).toEqual([401, 401, 401, ...Array(17).fill(429)]);
   });
 
   it('tells a locked-out or rate-limited HTTP client when to come back (Retry-After)', async () => {

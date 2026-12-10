@@ -178,6 +178,9 @@ function isWithdrawn(err: unknown): boolean {
   return err instanceof MethodError && err.message === WITHDRAWN;
 }
 
+/** Errors of sends `fail` kept as failed (a WeakSet: nothing to clean up). */
+const keptFailed = new WeakSet<object>();
+
 /** createdAt values are unique, so a reservation is told apart from a later one for the same key. */
 let lastCreatedAt = 0;
 function uniqueNow(): number {
@@ -375,11 +378,16 @@ export class RunManager {
     else this.deps.state.deleteSend(record.key);
   }
 
-  /** A send acknowledged as queued that failed before Hermes took it: kept as `failed`, with its error. */
+  /**
+   * A send acknowledged as queued that failed before Hermes took it: kept as `failed`, with its error.
+   * The outcome is noted on the error too, for the queue to tell listeners: the send map may prune the
+   * record at once.
+   */
   private fail(record: SendRecord, err: unknown): void {
     if (!this.holds(record)) return;
     const current = this.deps.state.send(record.key) ?? record;
     this.deps.state.putSend({ ...current, status: 'failed', endedAt: Date.now(), pendingText: null, error: failureText(err, this.deps.scrub) });
+    if (err && typeof err === 'object') keptFailed.add(err);
   }
 
   private unqueue(sessionKey: string, key: string): void {
@@ -883,7 +891,7 @@ export class RunManager {
           this.deps.log.warn('queued send failed', { runId: record.key, error: err });
           this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: message }, null));
           // Kept as failed: run listeners hear it ended, as they hear of every run's end
-          if (this.deps.state.send(record.key)?.status === 'failed') this.notifyNeverPosted(record, message);
+          if (err && typeof err === 'object' && keptFailed.has(err)) this.notifyNeverPosted(record, message);
           this.nudge(sessionKey, record.key);
         }
         this.drain(sessionKey);

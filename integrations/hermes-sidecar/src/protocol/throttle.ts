@@ -19,6 +19,13 @@
  *   that has got in before (Nerve's) is not held by its group's lockout, only by its own.
  */
 
+/**
+ * The clock lockouts and rates are measured on: monotonic, so a change of the system clock neither
+ * shortens a lockout nor drains a bucket. (Device signatures are checked against the wall clock, in
+ * device.ts.)
+ */
+export const monotonicNow = (): number => performance.now();
+
 export interface AuthThrottleOptions {
   /** Authentication failures of one key within `windowMs` that lock the key out. */
   maxFailures: number;
@@ -29,7 +36,11 @@ export interface AuthThrottleOptions {
   lockoutMs: number;
   /** Handshakes one key may have unfinished at once. */
   maxPendingPerKey: number;
-  /** Keys (and groups) tracked at once; past this, those with nothing to remember are dropped first. */
+  /**
+   * Keys (and groups) tracked at once; past this, those with nothing to remember are dropped. A
+   * locked or recently failed one is never dropped: a key that finds no room is counted for its
+   * group only, and a group that finds no room shares one overflow count with every other such group.
+   */
   maxKeys: number;
   now?: () => number;
 }
@@ -78,9 +89,16 @@ export class AuthThrottle {
   private readonly options: Required<AuthThrottleOptions>;
   private readonly keys = new Map<string, KeyState>();
   private readonly groups = new Map<string, Counter>();
+  /** The count of every group that found the group table full of entries still in use. */
+  private readonly overflow: Counter = { failures: [], lockedUntil: 0, trips: 0 };
 
   constructor(options: AuthThrottleOptions) {
-    this.options = { now: Date.now, ...options };
+    this.options = { now: monotonicNow, ...options };
+  }
+
+  /** A group's count: its own, or while the table is full and it has none, the shared overflow one. */
+  private groupCounter(group: string): Counter | undefined {
+    return this.groups.get(group) ?? (this.groups.size >= this.options.maxKeys ? this.overflow : undefined);
   }
 
   get size(): number {
@@ -95,7 +113,7 @@ export class AuthThrottle {
     const now = this.options.now();
     const state = this.keys.get(key);
     const own = state ? state.lockedUntil - now : 0;
-    const shared = group === undefined || state?.proven ? 0 : (this.groups.get(group)?.lockedUntil ?? 0) - now;
+    const shared = group === undefined || state?.proven ? 0 : (this.groupCounter(group)?.lockedUntil ?? 0) - now;
     return Math.max(0, own, shared);
   }
 
@@ -146,8 +164,14 @@ export class AuthThrottle {
     let shared = this.groups.get(group);
     if (!shared) {
       if (this.groups.size >= this.options.maxKeys) this.evictGroups(now);
-      shared = { failures: [], lockedUntil: 0, trips: 0 };
-      this.groups.set(group, shared);
+      if (this.groups.size < this.options.maxKeys) {
+        shared = { failures: [], lockedUntil: 0, trips: 0 };
+        this.groups.set(group, shared);
+      } else {
+        // Every group in the table is locked or failed recently: none is dropped, and this one is
+        // counted with the others that found no room
+        shared = this.overflow;
+      }
     }
     return { lockedForMs, groupLockedForMs: this.count(shared, this.options.maxGroupFailures, now) };
   }
@@ -187,13 +211,9 @@ export class AuthThrottle {
     return false;
   }
 
-  /** Drop idle groups; a group table that stays full forgets its oldest entry (it holds no socket). */
+  /** Drop the groups with nothing left to remember; a locked or recently failed one stays. */
   private evictGroups(now: number): void {
     for (const [group, counter] of this.groups) if (this.idle(counter, now)) this.groups.delete(group);
-    if (this.groups.size >= this.options.maxKeys) {
-      const oldest = this.groups.keys().next();
-      if (!oldest.done) this.groups.delete(oldest.value);
-    }
   }
 }
 
@@ -205,7 +225,7 @@ export class TokenBucket {
   private tokens: number;
   private at: number;
 
-  constructor(burst: number, perSecond: number, now: () => number = Date.now) {
+  constructor(burst: number, perSecond: number, now: () => number = monotonicNow) {
     this.burst = burst;
     this.perSecond = perSecond;
     this.now = now;
@@ -244,7 +264,7 @@ export class KeyedBuckets {
   private readonly maxKeys: number;
   private readonly now: () => number;
 
-  constructor(burst: number, perSecond: number, maxKeys: number, now: () => number = Date.now) {
+  constructor(burst: number, perSecond: number, maxKeys: number, now: () => number = monotonicNow) {
     this.burst = burst;
     this.perSecond = perSecond;
     this.maxKeys = maxKeys;

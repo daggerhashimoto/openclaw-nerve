@@ -1,7 +1,7 @@
 /**
  * HS-10: authentication lockout, handshake slots and token buckets (src/protocol/throttle.ts), on a fake clock.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthThrottle, KeyedBuckets, TokenBucket, type Attempt } from '../../src/protocol/throttle.js';
 
 function clock(start = 1_000_000) {
@@ -135,6 +135,25 @@ describe('AuthThrottle', () => {
     expect(t.begin('k', 'peer', 0)).toMatchObject({ ok: false, reason: 'pending' });
   });
 
+  it('keeps a locked group when the group table is full, and counts a group with no room in a shared overflow', () => {
+    const c = clock();
+    const t = throttle(c, { maxFailures: 100, maxGroupFailures: 2, maxKeys: 2 });
+    // Two peers lock their unproven clients out: the group table is full of live lockouts
+    for (const peer of ['A', 'B']) for (let i = 0; i < 2; i++) t.fail(`${peer} ${i}`, peer);
+    expect(t.lockedFor('A new', 'A')).toBe(10_000);
+    // A third peer fails: no lockout is dropped to make room for it
+    expect(t.fail('C 0', 'C').groupLockedForMs).toBeNull();
+    expect(t.lockedFor('A new', 'A')).toBe(10_000);
+    expect(t.begin('A new', 'A')).toMatchObject({ ok: false, reason: 'group-locked' });
+    // Its failures are still counted, in the overflow count it shares with any other such peer
+    expect(t.fail('C 1', 'C').groupLockedForMs).toBe(10_000);
+    expect(t.begin('D 0', 'D')).toMatchObject({ ok: false, reason: 'group-locked' });
+    // Once the lockouts are over, the table makes room again
+    c.advance(60_001);
+    expect(t.fail('E 0', 'E').groupLockedForMs).toBeNull();
+    expect(t.begin('E new', 'E').ok).toBe(true);
+  });
+
   it('bounds the keys it tracks, dropping the ones with nothing to remember first', () => {
     const c = clock();
     const t = throttle(c, { maxKeys: 3 });
@@ -152,6 +171,28 @@ describe('AuthThrottle', () => {
     c.advance(60_001);
     t.settle(held);
     expect(t.begin('another', 'peer').ok).toBe(true);
+  });
+});
+
+describe('the clock', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('is monotonic by default: a system clock set back neither drains a bucket nor stretches a lockout', () => {
+    // The system clock, which a test can set back (installed before anything reads it)
+    const real = Date.now.bind(Date);
+    let shift = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + shift);
+    const bucket = new TokenBucket(1, 1);
+    const keyed = new KeyedBuckets(1, 1, 8);
+    const t = new AuthThrottle({ maxFailures: 1, maxGroupFailures: 100, windowMs: 60_000, lockoutMs: 10_000, maxPendingPerKey: 4, maxKeys: 8 });
+    expect(bucket.take()).toBe(true);
+    expect(keyed.take('k')).toBe(true);
+    expect(t.fail('a', 'peer').lockedForMs).toBe(10_000);
+    // The system clock goes back a minute
+    shift = -60_000;
+    expect(bucket.waitMs()).toBeLessThanOrEqual(1_000);
+    expect(keyed.waitMs('k')).toBeLessThanOrEqual(1_000);
+    expect(t.lockedFor('a')).toBeLessThanOrEqual(10_000);
   });
 });
 

@@ -161,13 +161,22 @@ function clip(text: string, max: number): string {
  * shows as a badge (src/features/questions/questionModel.ts parseOption), and its value is the bare
  * choice, so the answer carries the choice as the model wrote it. `scrub` cleans text going to a
  * client.
+ *
+ * Each option shows a text of its own: two choices that read alike once scrubbed (a credential
+ * taken out of both) get " (2)", " (3)" added, as Hermes itself does for choices that redact alike
+ * (tools/clarify_tool.py:126-136). An option's identity (its value, else its label) is what an
+ * answer names, so each one maps back to its own choice.
  */
 export function mapClarifyPrompt(prompt: ClarifyPrompt, scrub: (text: string) => string): MappedQuestion {
   const options: QuestionOption[] = [];
   const choices: string[] = [];
+  const taken = new Set<string>();
   for (const raw of prompt.choices) {
     const { text, recommended } = splitRecommended(raw);
-    const shown = clip(scrub(text), MAX_CHOICE_CHARS);
+    const base = clip(scrub(text), MAX_CHOICE_CHARS);
+    let shown = base;
+    for (let n = 2; taken.has(shown); n++) shown = `${base} (${n})`;
+    taken.add(shown);
     options.push(recommended
       ? { label: `${shown} ${RECOMMENDED_LABEL}`, ...(shown.length <= MAX_OPTION_VALUE_CHARS ? { value: shown } : {}) }
       : { label: shown });
@@ -187,14 +196,16 @@ export function mapClarifyPrompt(prompt: ClarifyPrompt, scrub: (text: string) =>
   };
 }
 
-/** The choice an answer value names: an option's value or label, or the choice itself; null for typed text. */
+/**
+ * The choice an answer value names, or null for typed text: an option's identity (its value, else
+ * its label) first, then a label, then the choice as Hermes sent it.
+ */
 function choiceFor(mapped: MappedQuestion, value: string): string | null {
   const options = mapped.question.options;
-  for (let i = 0; i < options.length; i++) {
-    const option = options[i];
-    if (value === (option.value ?? option.label) || value === option.label || value === mapped.choices[i]) return mapped.choices[i];
-  }
-  return null;
+  let at = options.findIndex((option) => (option.value ?? option.label) === value);
+  if (at < 0) at = options.findIndex((option) => option.label === value);
+  if (at < 0) at = mapped.choices.indexOf(value);
+  return at >= 0 ? mapped.choices[at] : null;
 }
 
 /**

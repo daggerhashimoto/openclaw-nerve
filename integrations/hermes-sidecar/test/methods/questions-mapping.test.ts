@@ -146,6 +146,28 @@ describe('undoing the decoration', () => {
     expect(hermesAnswer(mapped, ['***'])).toEqual({ answer: 'SECRET' });
   });
 
+  it('keeps two choices that read alike once scrubbed apart, each answering with its own choice', () => {
+    const scrub = (t: string) => t.replaceAll('SECRET', '***');
+    const plain = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, question: 'Which token?', choices: ['token SECRET', 'token ***'] })!, scrub);
+    expect(plain.question.options).toEqual([{ label: 'token ***' }, { label: 'token *** (2)' }]);
+    expect(hermesAnswer(plain, ['token ***'])).toEqual({ answer: 'token SECRET' });
+    expect(hermesAnswer(plain, ['token *** (2)'])).toEqual({ answer: 'token ***' });
+
+    const recommended = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, question: 'Which?', choices: ['use SECRET (Recommended)', 'use ***', 'use *** (2)'] })!, scrub);
+    expect(recommended.question.options).toEqual([
+      { label: 'use *** (Recommended)', value: 'use ***' },
+      { label: 'use *** (2)' },
+      { label: 'use *** (2) (2)' },
+    ]);
+    expect(hermesAnswer(recommended, ['use ***'])).toEqual({ answer: 'use SECRET' });
+    expect(hermesAnswer(recommended, ['use *** (2)'])).toEqual({ answer: 'use ***' });
+    expect(hermesAnswer(recommended, ['use *** (2) (2)'])).toEqual({ answer: 'use *** (2)' });
+    expectValidPayload('hs-05', 'QuestionRequestQuestion', recommended.question);
+    // Nerve shows them apart and answers each with its own value
+    const shown = parseQuestionRecord({ id: 'hq_1', questions: [recommended.question], createdAtMs: 1, expiresAtMs: 2, status: 'pending' })!.questions[0].options;
+    expect(new Set(shown.map((o) => o.value ?? o.label)).size).toBe(3);
+  });
+
   it('cuts an oversized question or choice, and leaves out a value longer than the schema allows', () => {
     const long = 'x'.repeat(5_000);
     const mapped = mapClarifyPrompt(readClarifyPrompt({ prompt_id: 'p', execution_generation: 1, question: 'q'.repeat(30_000), choices: [`${long} (Recommended)`, 'b'] })!, same);

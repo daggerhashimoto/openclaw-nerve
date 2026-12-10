@@ -353,3 +353,84 @@ describe('after startup', () => {
     expect(healthReads(h.fake)).toBe(stopped);
   });
 });
+
+describe('what a check keeps from the one before it', () => {
+  it('drops the route verdicts of an earlier Hermes when the next one needs no probes', async () => {
+    h = await startHarness({
+      env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '30' },
+      seed: (fake) => {
+        fakeHealth(fake).version = '2.0.0';
+        fake.failNext('GET', '/v1/runs/:runId/events', 405);
+      },
+    });
+    const c = await h.client();
+    await until(() => compatibility(h!.sidecar.ctx)?.routes.at != null, 'the route probes');
+    expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBe(false);
+    // Hermes is replaced by the tested release
+    fakeHealth(h.fake).version = null;
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'tested', 'the re-check');
+    expect(compatibility(h.sidecar.ctx)!.routes).toEqual({ at: null, verdicts: {} });
+    expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBeNull();
+    expect((await get(h.sidecar.port, '/health')).body.checks).toBeUndefined();
+    c.close();
+  });
+
+  it('checks again when Hermes stops reporting a version it can read', async () => {
+    const log = recorder();
+    h = await startHarness({ log, env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '30' } });
+    const c = await h.client();
+    await until(() => compatibility(h!.sidecar.ctx) !== null, 'the startup check');
+    expect(log.warnings()).toEqual([]);
+    fakeHealth(h.fake).raw = { status: 200, body: JSON.stringify({ status: 'ok', platform: 'hermes-agent' }), contentType: 'application/json' };
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'unknown', 'the re-check');
+    await until(() => compatibility(h!.sidecar.ctx)?.routes.at != null, 'the route probes');
+    expect(log.warnings().filter((l) => l.message.startsWith('Hermes did not report a version'))).toHaveLength(1);
+    c.close();
+  });
+
+  it('probes the routes at every check with `always`, so a route that changes behind the same version is found', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_ROUTES: 'always', HERMES_SIDECAR_PROBES_INTERVAL_MS: '30' } });
+    const c = await h.client();
+    await until(() => compatibility(h!.sidecar.ctx)?.routes.at != null, 'the route probes');
+    expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBe(true);
+    // Same version; one route now gone
+    h.fake.failNext('GET', '/v1/runs/:runId/events', 405, { times: 1_000 });
+    await until(() => compatibility(h!.sidecar.ctx)?.routes.verdicts['GET /v1/runs/{run_id}/events'] === 'missing', 'a later probe');
+    expect(compatibility(h.sidecar.ctx)!.version?.reported).toBe('1.0.0');
+    c.close();
+  });
+
+  it('runs the first check from a /health request when Hermes was not there at startup', async () => {
+    const log = recorder();
+    // No polling: only a /health request can prompt it
+    h = await startHarness({
+      log,
+      env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '0' },
+      seed: async (fake) => {
+        fakeHealth(fake).version = '1.5.0';
+        await fake.down();
+      },
+    });
+    await sleep(150);
+    expect(compatibility(h.sidecar.ctx)).toBeNull();
+    await h.fake.up();
+    await get(h.sidecar.port, '/health');
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.reported === '1.5.0', 'the first check');
+    expect(log.warnings().map((l) => l.message)).toEqual(expect.arrayContaining([expect.stringContaining('Hermes 1.5.0 is newer')]));
+  });
+
+  it('does not let the server\'s older read of the version undo a newer check', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '30' } });
+    const c = await h.client();
+    await until(() => compatibility(h!.sidecar.ctx) !== null, 'the startup check');
+    // A poll sees Hermes updated; the server still holds the version it read at startup
+    fakeHealth(h.fake).version = '1.6.0';
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.reported === '1.6.0', 'the poll');
+    c.close();
+    await until(() => h!.sidecar.ctx.hub.readyCount === 0, 'polling stopped');
+    expect(h.sidecar.ctx.hermesVersion()).toBe('1.0.0');
+    await get(h.sidecar.port, '/health');
+    await sleep(150);
+    expect(compatibility(h.sidecar.ctx)!.version?.reported).toBe('1.6.0');
+  });
+});

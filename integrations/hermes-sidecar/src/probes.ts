@@ -283,9 +283,15 @@ async function check(ctx: SidecarContext, state: ProbeState, reported: string | 
   }
   const probe = settings.routes === 'always' || (settings.routes === 'auto' && version.verdict !== 'tested');
   if (probe) await probeRoutes(ctx, state, settings.routes === 'always' ? 'always' : 'auto', settings.timeoutMs);
+  // Verdicts of an earlier Hermes say nothing about this one
+  else state.compat.routes = { at: null, verdicts: {} };
 }
 
-/** Run a check unless one is going; never rejects. */
+/**
+ * Run a check unless one is going; never rejects. With `always`, every answered read checks the
+ * routes again (a route can change behind the same version); otherwise only a Hermes that came
+ * back, or that reports another version (none included), is checked again.
+ */
 function runCheck(ctx: SidecarContext, state: ProbeState, read: () => Promise<{ reachable: boolean; version: string | null }>): Promise<void> {
   if (state.running) return state.running;
   state.running = (async () => {
@@ -293,9 +299,9 @@ function runCheck(ctx: SidecarContext, state: ProbeState, read: () => Promise<{ 
     const now = await read();
     state.reachable = now.reachable;
     if (!now.reachable) return;
-    // Hermes came back, or came back as another version: check it again
-    const changed = !before.checked || before.reachable === false || (now.version !== null && now.version !== before.version);
-    if (changed) await check(ctx, state, now.version);
+    const version = now.version === null ? null : now.version.slice(0, 64);
+    const changed = !before.checked || before.reachable === false || version !== before.version;
+    if (changed || ctx.settings.get(probesSettings).routes === 'always') await check(ctx, state, version);
     else state.compat.checkedAt = Date.now();
   })().catch((err: unknown) => {
     ctx.log.error('Hermes compatibility check failed', { error: err });
@@ -360,13 +366,17 @@ export const probes: Probes = {
 
   health(ctx) {
     const state = STATES.get(ctx);
-    if (!state || state.compat.checkedAt === null) return {};
-    const { version, routes } = state.compat;
-    // Another version than the last check saw, read by the server for this request: look again (in the background)
+    if (!state) return {};
+    // No check yet (Hermes was not there at startup), or the server read another version than the
+    // last check saw: check again from a read of Hermes of its own, in the background. The server's
+    // version can be older than the last check's (it keeps its read for a while), so it only
+    // prompts a read and is never taken as the answer.
     const seen = ctx.hermesVersion();
-    if (seen !== null && version && seen.slice(0, 64) !== version.reported) {
-      void runCheck(ctx, state, async () => ({ reachable: true, version: seen }));
+    const { version, routes } = state.compat;
+    if (state.compat.checkedAt === null || (seen !== null && seen.slice(0, 64) !== (version?.reported ?? null))) {
+      void runCheck(ctx, state, () => readHealth(ctx, ctx.settings.get(probesSettings).timeoutMs));
     }
+    if (state.compat.checkedAt === null) return {};
     if (version?.verdict === 'tested' && routes.at === null) return {};
     const problems = Object.entries(routes.verdicts).filter(([, verdict]) => verdict !== 'ok');
     return {

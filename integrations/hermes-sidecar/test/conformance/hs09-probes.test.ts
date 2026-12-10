@@ -7,7 +7,7 @@
  * otherwise (`fake.failNext`), a refused key, and a `/health` that answers garbage.
  */
 import http from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { classifyProbeAnswer } from '../../src/hermes/capabilities.js';
 import type { Logger, LogFields } from '../../src/log.js';
 import { checkVersion, compatibility, featureRoutesOk, ROUTE_PROBES, TESTED_HERMES } from '../../src/probes.js';
@@ -17,6 +17,7 @@ import { sleep, startHarness, type Harness } from '../helpers/harness.js';
 let h: Harness | null = null;
 
 afterEach(async () => {
+  vi.useRealTimers();
   await h?.close();
   h = null;
 });
@@ -39,12 +40,48 @@ function get(port: number, path: string): Promise<{ status: number; body: Record
   });
 }
 
+// performance.now, not Date: some tests freeze Date
 async function until(test: () => boolean, what: string, timeoutMs = 3_000): Promise<void> {
-  const end = Date.now() + timeoutMs;
+  const end = performance.now() + timeoutMs;
   while (!test()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(10);
   }
+}
+
+/**
+ * Count the probes' own reads of Hermes' /health, and fail the next `fail` of them. The probes ask
+ * with options (their deadline), the server without: its reads are left alone and not counted.
+ */
+function probeReads(harness: Harness, fail = 0): { count: number; fail: number } {
+  const caps = harness.sidecar.ctx.hermes.capabilities;
+  const real = caps.health.bind(caps);
+  const counter = { count: 0, fail };
+  caps.health = (options) => {
+    if (options) {
+      counter.count += 1;
+      if (counter.fail > 0) {
+        counter.fail -= 1;
+        return Promise.reject(new Error('the probe read failed (test)'));
+      }
+    }
+    return real(options);
+  };
+  return counter;
+}
+
+/**
+ * Freeze the clock the probes and the server's /health cache read (Date only: sockets and timers
+ * stay real), and return a function that moves it on.
+ */
+function freezeDate(): (ms: number) => void {
+  let now = Date.now();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(now);
+  return (ms) => {
+    now += ms;
+    vi.setSystemTime(now);
+  };
 }
 
 const probePaths = (fake: Harness['fake']) => fake.requests.filter((r) => r.path.includes('nerve-sidecar-probe') || r.path.includes('run_nerve_sidecar_probe'));
@@ -453,36 +490,37 @@ describe('a /health request with no client connected', () => {
     // No route probes: a check ends at once, so a running check cannot hide a read the next request makes
     h = await startHarness({ env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '1500', HERMES_SIDECAR_PROBES_ROUTES: 'off' } });
     await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'tested', 'the startup check');
-    // Hermes stops reporting a version; past the interval (and the server's own 2 s cache), a request finds it
+    const advance = freezeDate();
+    const reads = probeReads(h);
+    // Hermes stops reporting a version; past the interval (and the server's 2 s cache), a request finds it
     fakeHealth(h.fake).raw = { status: 200, body: JSON.stringify({ status: 'ok', platform: 'hermes-agent' }), contentType: 'application/json' };
-    await sleep(2_050);
+    advance(2_100);
     await get(h.sidecar.port, '/health');
     await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'unknown', 'the re-check');
+    expect(reads.count).toBe(1);
+    // The server still says 1.0.0 (it keeps the last version it read), which differs from the check's none.
+    // The clock stands still: inside the interval and the server's cache, requests read Hermes no more
     expect(h.sidecar.ctx.hermesVersion()).toBe('1.0.0');
-    // The server still says 1.0.0 (it keeps the last version it read), which differs from the check's none:
-    // within the interval and the server's cache, further requests read Hermes no more
-    const reads = healthReads(h.fake);
-    for (let i = 0; i < 3; i++) {
-      await get(h.sidecar.port, '/health');
-      await sleep(20);
-    }
-    expect(healthReads(h.fake) - reads).toBe(0);
+    for (let i = 0; i < 3; i++) await get(h.sidecar.port, '/health');
+    expect(reads.count).toBe(1);
   });
 
   it('reads again for a server version whose read failed', async () => {
     // No polling and no interval reads: only the server's version can prompt a read
-    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '0', HERMES_SIDECAR_PROBES_ROUTES: 'off', HERMES_SIDECAR_PROBES_TIMEOUT_MS: '100' } });
+    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '0', HERMES_SIDECAR_PROBES_ROUTES: 'off' } });
     await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'tested', 'the startup check');
+    const advance = freezeDate();
+    const reads = probeReads(h, 1);
     fakeHealth(h.fake).version = '1.7.0';
-    await sleep(2_050); // past the server's own 2 s cache of /health
-    // The server's read and the probes' read are both slow: the server's (3 s deadline) answers, the probes' (100 ms) does not
-    h.fake.delayNext('GET', '/health', 300, { times: 2 });
+    // Past the server's cache: the server reads 1.7.0, and the probes' read under it fails
+    advance(2_100);
     await get(h.sidecar.port, '/health');
     expect(h.sidecar.ctx.hermesVersion()).toBe('1.7.0');
-    await sleep(400);
+    await until(() => h!.sidecar.ctx.hermesVersion() === '1.7.0' && reads.count === 1 && reads.fail === 0, 'the failed read');
     expect(compatibility(h.sidecar.ctx)!.version?.reported).toBe('1.0.0');
-    // The next request (inside the server's cache) reads again, and this time it answers
+    // The next request (the clock stands still: inside the server's cache) reads again, and this one answers
     await get(h.sidecar.port, '/health');
     await until(() => compatibility(h!.sidecar.ctx)?.version?.reported === '1.7.0', 'the retried read');
+    expect(reads.count).toBe(2);
   });
 });

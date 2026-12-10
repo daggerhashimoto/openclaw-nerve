@@ -22,6 +22,21 @@ if (!schemaPath || !version) {
   process.exit(2);
 }
 
+/**
+ * The definition a local reference points into: the first JSON Pointer token after
+ * `#/definitions/`, decoded (`#/definitions/B/properties/x` is inside B). Throws when the pointer
+ * does not resolve, so a subset never holds a reference it cannot satisfy.
+ */
+function definitionOf(schema, ref) {
+  const tokens = decodeURIComponent(ref.slice(2)).split('/').map((t) => t.replace(/~1/g, '/').replace(/~0/g, '~'));
+  let node = schema;
+  for (const token of tokens) {
+    node = node !== null && typeof node === 'object' && Object.hasOwn(node, token) ? node[token] : undefined;
+    if (node === undefined) throw new Error(`reference ${ref} does not resolve`);
+  }
+  return tokens[1];
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = path.join(here, '../test/fixtures/protocol');
 const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
@@ -53,7 +68,7 @@ for (const card of onlyCards.length > 0 ? onlyCards : cards) {
     if (!node || typeof node !== 'object') return;
     const ref = node.$ref;
     if (typeof ref === 'string' && ref.startsWith('#/definitions/')) {
-      const name = ref.slice('#/definitions/'.length);
+      const name = definitionOf(schema, ref);
       if (!keep.has(name)) {
         keep.add(name);
         visit(schema.definitions[name]);

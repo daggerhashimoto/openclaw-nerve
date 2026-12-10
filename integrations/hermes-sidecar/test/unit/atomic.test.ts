@@ -1,15 +1,21 @@
 /**
- * A failed atomic write leaves no temp file behind (the file system made to fail on fsync).
+ * A failed atomic write leaves no temp file behind (the file system made to fail on open or fsync,
+ * the same whatever user the tests run as).
  */
 import fs from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeTempDir, removeDir } from '../helpers/harness.js';
 
-const failures = { sync: 0 };
+const failures = { sync: 0, createTemp: 0 };
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const open = async (...args: Parameters<typeof actual.open>) => {
+    // The temp file is created exclusively ('wx')
+    if (args[1] === 'wx' && failures.createTemp > 0) {
+      failures.createTemp -= 1;
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    }
     const handle = await actual.open(...args);
     const sync = handle.sync.bind(handle);
     handle.sync = async () => {
@@ -32,6 +38,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   failures.sync = 0;
+  failures.createTemp = 0;
   await removeDir(dir);
 });
 
@@ -48,12 +55,8 @@ describe('writeFileAtomic', () => {
   });
 
   it('removes nothing it did not make when the temp file cannot be created', async () => {
-    await fs.chmod(dir, 0o500);
-    try {
-      await expect(writeFileAtomic(`${dir}/state.json`, '{}')).rejects.toMatchObject({ code: 'EACCES' });
-    } finally {
-      await fs.chmod(dir, 0o700);
-    }
+    failures.createTemp = 1;
+    await expect(writeFileAtomic(`${dir}/state.json`, '{}')).rejects.toMatchObject({ code: 'EACCES' });
     expect(await fs.readdir(dir)).toEqual([]);
   });
 });

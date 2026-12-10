@@ -286,8 +286,12 @@ describe('cost', () => {
     expect(h.fake.requests.length).toBe(quiet);
     const c = await h.client();
     await c.request('sessions.messages.subscribe', { key: CLI_KEY });
-    await sleep(1_300);
-    expect(h.fake.requests.length).toBeGreaterThan(0);
+    // Polling starts once the subscribe is answered: a head or list read comes after it
+    const answered = h.fake.requests.length;
+    const polled = () => h.fake.requests.slice(answered).some((r) => r.method === 'GET'
+      && (r.path === '/api/sessions' || r.path === `/api/sessions/${CLI_ID}/messages`));
+    for (let waited = 0; waited < 3_000 && !polled(); waited += 50) await sleep(50);
+    expect(polled()).toBe(true);
     c.close();
     await sleep(200);
     const service = sessionEventsOf(h.sidecar.ctx)!;

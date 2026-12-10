@@ -91,9 +91,9 @@ const CLI_ID = CLI_PAGE.sessionId;
 const CLI_KEY = `agent:hermes:direct:${CLI_ID}`;
 const RoomContext = (SessionModule as unknown as { RoomContext: Context<string> }).RoomContext;
 
-let fake: FakeHermes;
-let sidecar: RunningSidecar;
-let proxy: http.Server;
+let fake: FakeHermes | undefined;
+let sidecar: RunningSidecar | undefined;
+let proxy: http.Server | undefined;
 let proxyPort = 0;
 const dirs: string[] = [];
 let frameLog = '';
@@ -109,6 +109,8 @@ class NodeWebSocket extends WsClient {
 interface Tab {
   gateway: ReturnType<typeof useGateway>;
   chat: ReturnType<typeof useChat>;
+  /** Every event the tab's gateway connection got, as Nerve's handlers get it. */
+  events: GatewayEvent[];
   unmount: () => void;
 }
 
@@ -124,7 +126,7 @@ function Probe({ report }: { report: (gateway: Tab['gateway'], chat: Tab['chat']
 
 /** One Nerve tab showing `room`, connected to the sidecar through Nerve's proxy. */
 async function openTab(room: string): Promise<Tab> {
-  const tab: Partial<Tab> = {};
+  const tab: Partial<Tab> = { events: [] };
   const tree = (children: ReactNode) => createElement(RoomContext.Provider, { value: room },
     createElement(GatewayProvider, null, createElement(ChatProvider, null, children)));
   const report = (gateway: Tab['gateway'], chat: Tab['chat']) => {
@@ -133,14 +135,17 @@ async function openTab(room: string): Promise<Tab> {
   };
   const view = render(tree(createElement(Probe, { report })));
   let mounted = true;
+  let stopListening = () => {};
   tab.unmount = () => {
     if (!mounted) return;
     mounted = false;
+    stopListening();
     view.unmount();
   };
   open.push(tab as Tab);
   await waitFor(() => expect(tab.gateway).toBeDefined());
-  await act(async () => { await tab.gateway!.connect(`ws://127.0.0.1:${sidecar.port}`, ''); });
+  stopListening = tab.gateway!.subscribe((msg) => { tab.events!.push(msg); });
+  await act(async () => { await tab.gateway!.connect(`ws://127.0.0.1:${sidecar!.port}`, ''); });
   await waitFor(() => expect(tab.chat?.historyLoaded).toBe(true), { timeout: 10_000, interval: 20 });
   return tab as Tab;
 }
@@ -150,6 +155,41 @@ const open: Tab[] = [];
 afterEach(() => {
   for (const tab of open.splice(0)) tab.unmount();
 });
+
+/**
+ * The `session.message` and `sessions.changed` events a tab got, through Nerve's own readers
+ * (src/features/chat/operations/streamEventHandler.ts, heartbeatRuns.ts, sessionKeys.ts). The
+ * published schema has no definition of either payload, so this is the check of their shape: a row
+ * is a committed row of its room, never a stream or heartbeat frame; a read-again notice is a
+ * committed row without one; a list notice is neither. Returns the events by kind.
+ */
+function expectNerveReads(tab: Tab): { rows: GatewayEvent[]; notices: GatewayEvent[]; listed: GatewayEvent[] } {
+  const frames = tab.events.filter((f) => f.event === 'session.message' || f.event === 'sessions.changed');
+  const rows = frames.filter((f) => f.event === 'session.message');
+  const notices = frames.filter((f) => f.event === 'sessions.changed' && (f.payload as { phase?: string }).phase === 'message' && !(f.payload as { runId?: string }).runId);
+  const listed = frames.filter((f) => f.event === 'sessions.changed' && typeof (f.payload as { reason?: string }).reason === 'string');
+  const heartbeats = new HeartbeatRuns();
+  for (const frame of frames) {
+    expect(classifyStreamEvent(frame)).toBeNull();
+    expect(heartbeats.observe(frame)).toBeNull();
+  }
+  for (const frame of rows) {
+    const payload = frame.payload as { sessionKey: string; message: { role: string; content: unknown[] }; messageId: string };
+    const committed = classifyCommittedRow(frame);
+    expect(committed).toEqual({ sessionKey: payload.sessionKey, role: payload.message.role });
+    expect(isFrameOfRoom(committed?.sessionKey, payload.sessionKey)).toBe(true);
+    expect(['user', 'assistant', 'toolResult']).toContain(committed?.role);
+    expect(payload.messageId).toMatch(/^h\d+$/);
+    // An assistant row goes through extractFinalMessage for speech
+    if (payload.message.role === 'assistant' && payload.message.content.some((b) => (b as { type?: string }).type === 'text')) {
+      expect(extractFinalMessage({ state: 'final', message: payload.message } as unknown as ChatEventPayload)?.text).toBeTruthy();
+    }
+  }
+  for (const frame of notices) expect(classifyCommittedRow(frame)).toEqual({ sessionKey: (frame.payload as { sessionKey: string }).sessionKey });
+  // A list notice is not about a transcript: ChatContext does not read history for it
+  for (const frame of listed) expect(classifyCommittedRow(frame)).toBeNull();
+  return { rows, notices, listed };
+}
 
 const texts = (tab: Tab) => tab.chat.messages.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => m.rawText).filter(Boolean);
 
@@ -179,21 +219,36 @@ beforeAll(async () => {
   const mutable = nerveConfig as { gatewayUrl: string; gatewayToken: string };
   mutable.gatewayUrl = `http://127.0.0.1:${sidecar.port}`;
   mutable.gatewayToken = TEST_TOKEN;
-  proxy = http.createServer();
-  setupWebSocketProxy(proxy);
-  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
-  proxyPort = (proxy.address() as AddressInfo).port;
+  const server = http.createServer();
+  proxy = server;
+  setupWebSocketProxy(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  proxyPort = (server.address() as AddressInfo).port;
 });
 
+// Whatever part of the setup was made is released, every step tried; the first failure is reported
 afterAll(async () => {
-  closeAllWebSockets();
-  await new Promise<void>((resolve) => proxy.close(() => resolve()));
-  await sidecar.close();
-  await fake.close();
-  for (const dir of dirs) await removeDir(dir);
+  const server = proxy;
+  const steps: Array<() => unknown> = [
+    () => closeAllWebSockets(),
+    () => (server ? new Promise<void>((resolve) => server.close(() => resolve())) : undefined),
+    () => sidecar?.close(),
+    () => fake?.close(),
+    ...dirs.map((dir) => () => removeDir(dir)),
+  ];
+  const results: PromiseSettledResult<unknown>[] = [];
+  for (const step of steps) results.push(...await Promise.allSettled([Promise.resolve().then(step)]));
   delete process.env.NERVE_DATA_DIR;
   vi.restoreAllMocks();
+  const failed = results.find((x): x is PromiseRejectedResult => x.status === 'rejected');
+  if (failed) throw failed.reason;
 });
+
+/** The fake Hermes, once the setup made it. */
+function hermes(): FakeHermes {
+  if (!fake) throw new Error('the fake Hermes did not start');
+  return fake;
+}
 
 describe('Nerve\'s chat in two tabs on one session', () => {
   it('shows a turn sent from tab A in tab B while it runs: prompt, tool rows, answer, each once', async () => {
@@ -201,9 +256,9 @@ describe('Nerve\'s chat in two tabs on one session', () => {
     const b = await openTab(MAIN);
     expect(a.gateway.methods?.has('sessions.messages.subscribe')).toBe(true);
     // Both tabs subscribed to the session they show
-    await waitFor(() => expect(sidecar.ctx.hub.ready().length).toBe(2));
+    await waitFor(() => expect(sidecar!.ctx.hub.ready().length).toBe(2));
     const prompt = 'Run sleep 6 with the terminal tool, then say done.';
-    fake.store.scripts.push([
+    hermes().store.scripts.push([
       { tool: 'terminal', preview: 'sleep 6', args: { command: 'sleep 6' }, result: 'slept', ms: 1_500 },
       { gate: 'two-tabs-answer' },
       { delta: 'Done, it slept.' },
@@ -213,7 +268,7 @@ describe('Nerve\'s chat in two tabs on one session', () => {
 
     // Tab B: the prompt and a run going, before the tool has ended
     await waitFor(() => expect(texts(b)).toContain(prompt), { timeout: 5_000, interval: 20 });
-    const toolEnded = fake.store.runs.size > 0 && [...fake.store.runs.values()].some((r) => r.backlog.some((e) => e.payload.event === 'tool.completed'));
+    const toolEnded = hermes().store.runs.size > 0 && [...hermes().store.runs.values()].some((r) => r.backlog.some((e) => e.payload.event === 'tool.completed'));
     expect(toolEnded).toBe(false);
     await waitFor(() => expect(b.chat.isGenerating).toBe(true), { timeout: 5_000, interval: 20 });
 
@@ -221,7 +276,7 @@ describe('Nerve\'s chat in two tabs on one session', () => {
     await waitFor(() => expect(b.chat.messages.some((m) => m.role !== 'user' && /sleep 6|slept/.test(`${m.rawText} ${m.html}`))).toBe(true), { timeout: 8_000, interval: 20 });
     expect(b.chat.isGenerating).toBe(true);
 
-    await act(async () => { fake.store.openGate('two-tabs-answer'); });
+    await act(async () => { hermes().store.openGate('two-tabs-answer'); });
     await waitFor(() => expect(texts(b)).toContain('Done, it slept.'), { timeout: 8_000, interval: 20 });
     await waitFor(() => expect(b.chat.isGenerating).toBe(false), { timeout: 8_000, interval: 20 });
     await new Promise((resolve) => setTimeout(resolve, 800));
@@ -230,6 +285,10 @@ describe('Nerve\'s chat in two tabs on one session', () => {
       expect(texts(tab).filter((t) => t === 'Done, it slept.')).toHaveLength(1);
       expect(texts(tab).indexOf(prompt)).toBeLessThan(texts(tab).indexOf('Done, it slept.'));
     }
+    // Tab B got the turn's rows as session.message, each read by Nerve as a committed row of main
+    const { rows } = expectNerveReads(b);
+    expect(rows.map((f) => (f.payload as { message: { role: string } }).message.role)).toEqual(['user', 'assistant', 'toolResult', 'assistant']);
+    expectNerveReads(a);
   }, 30_000);
 });
 
@@ -237,12 +296,12 @@ describe('Nerve\'s chat on a session someone else uses in Hermes', () => {
   it('shows a CLI turn within the poll interval, once, in order, with no reload', async () => {
     const c = await openTab(CLI_KEY);
     await waitFor(() => expect(texts(c)).toEqual(['Reply with the single word: cli-one', 'cli-one']), { timeout: 5_000, interval: 20 });
-    fake.store.scripts.push([
+    hermes().store.scripts.push([
       { tool: 'terminal', preview: 'uname -sr', args: { command: 'uname -sr' }, result: 'Linux 6.8', ms: 50 },
       { complete: 'Linux 6.8' },
     ]);
     const t0 = Date.now();
-    const run = fake.store.startRun(CLI_ID, 'Reply with the kernel version.');
+    const run = hermes().store.startRun(CLI_ID, 'Reply with the kernel version.');
     await waitFor(() => expect(texts(c)).toContain('Reply with the kernel version.'), { timeout: 5_000, interval: 20 });
     await run.done;
     await waitFor(() => expect(texts(c).at(-1)).toBe('Linux 6.8'), { timeout: 5_000, interval: 20 });
@@ -250,6 +309,8 @@ describe('Nerve\'s chat on a session someone else uses in Hermes', () => {
     expect(Date.now() - t0).toBeLessThan(5_000);
     await new Promise((resolve) => setTimeout(resolve, 800));
     expect(texts(c)).toEqual(['Reply with the single word: cli-one', 'cli-one', 'Reply with the kernel version.', 'Linux 6.8']);
+    const { rows } = expectNerveReads(c);
+    expect(rows.length).toBe(4);
   }, 30_000);
 
   it('empties the tab when Hermes deletes the session, and the sidecar stops reading it', async () => {
@@ -258,64 +319,34 @@ describe('Nerve\'s chat on a session someone else uses in Hermes', () => {
     // The list's first read (1 s after the subscribe here) is the start the changes are told against
     await new Promise((resolve) => setTimeout(resolve, 1_300));
     // A session made in Hermes meanwhile, for a create notice
-    fake.store.createSession({ id: 'hs07_conf_new', title: 'Made in Hermes' });
-    await act(async () => { fake.store.deleteSession(CLI_ID); });
+    hermes().store.createSession({ id: 'hs07_conf_new', title: 'Made in Hermes' });
+    await act(async () => { hermes().store.deleteSession(CLI_ID); });
     await waitFor(() => expect(texts(c)).toEqual([]), { timeout: 8_000, interval: 20 });
-    const reads = () => fake.requests.filter((r) => r.path.includes(CLI_ID)).map((r) => `${r.method} ${r.path}`);
+    const reads = () => hermes().requests.filter((r) => r.path.includes(CLI_ID)).map((r) => `${r.method} ${r.path}`);
     await new Promise((resolve) => setTimeout(resolve, 300));
     const after = reads().length;
     // Several head and list intervals (250 ms and 1 s here): nothing more is asked about it
     await new Promise((resolve) => setTimeout(resolve, 2_500));
     expect(reads().slice(after)).toEqual([]);
+    const { notices, listed } = expectNerveReads(c);
+    expect(notices.length).toBe(1);
+    expect(listed.map((f) => (f.payload as { reason: string }).reason)).toEqual(expect.arrayContaining(['create', 'delete']));
   }, 30_000);
 });
 
 describe('every frame of these sessions against @openclaw/gateway-protocol 2026.12.2', () => {
+  // Last in the file: it closes the sidecar. It makes its own rows first, so it also runs on its own
   it('validates, except agent events for the sessionKey/agentId Nerve needs', async () => {
-    await sidecar.close();
+    const id = 'hs07_conf_frames';
+    hermes().store.createSession({ id, title: 'Frames' });
+    const tab = await openTab(`agent:hermes:direct:${id}`);
+    hermes().store.appendRow(id, { role: 'user', content: 'a row for the frame log' });
+    await waitFor(() => expect(tab.events.some((f) => f.event === 'session.message')).toBe(true), { timeout: 5_000, interval: 20 });
+    expectNerveReads(tab);
+    await sidecar!.close();
     const report = validateFrames(readFrameLog(frameLog));
     expect(report.failures).toEqual([]);
     const events = readFrameLog(frameLog).map((f) => f.frame as { type?: string; event?: string });
-    expect(events.filter((f) => f.type === 'event' && f.event === 'session.message').length).toBeGreaterThan(4);
-  });
-});
-
-describe('the session.message and sessions.changed payloads, read by Nerve\'s own handler', () => {
-  // After the sidecar closed (the test above): the frame log is complete
-  it('a row is a committed row of its room, never a stream frame; a read-again notice too; a list notice neither', () => {
-    const frames = readFrameLog(frameLog)
-      .filter((f) => f.dir === 'out')
-      .map((f) => f.frame as unknown as GatewayEvent & { type?: string })
-      .filter((f) => f.type === 'event' && (f.event === 'session.message' || f.event === 'sessions.changed'));
-    const rows = frames.filter((f) => f.event === 'session.message');
-    const notices = frames.filter((f) => f.event === 'sessions.changed' && (f.payload as { phase?: string }).phase === 'message');
-    const listed = frames.filter((f) => f.event === 'sessions.changed' && typeof (f.payload as { reason?: string }).reason === 'string');
-    expect(rows.length).toBeGreaterThan(4);
-    expect(notices.length).toBeGreaterThan(0);
-    expect(listed.map((f) => (f.payload as { reason: string }).reason)).toEqual(expect.arrayContaining(['create', 'delete']));
-    const heartbeats = new HeartbeatRuns();
-    for (const frame of frames) {
-      // Not a chat or agent frame: ChatContext and SessionContext give it no run, no heartbeat
-      expect(classifyStreamEvent(frame)).toBeNull();
-      expect(heartbeats.observe(frame)).toBeNull();
-    }
-    for (const frame of rows) {
-      const payload = frame.payload as { sessionKey: string; message: { role: string; content: unknown[] }; messageId: string };
-      const committed = classifyCommittedRow(frame);
-      expect(committed).toEqual({ sessionKey: payload.sessionKey, role: payload.message.role });
-      // ChatContext takes it for the room it names (isFrameOfRoom) and reads history for it
-      expect(isFrameOfRoom(committed?.sessionKey, payload.sessionKey)).toBe(true);
-      expect(['user', 'assistant', 'toolResult']).toContain(committed?.role);
-      expect(payload.messageId).toMatch(/^h\d+$/);
-      // An assistant row goes through extractFinalMessage for speech
-      if (payload.message.role === 'assistant' && payload.message.content.some((b) => (b as { type?: string }).type === 'text')) {
-        expect(extractFinalMessage({ state: 'final', message: payload.message } as unknown as ChatEventPayload)?.text).toBeTruthy();
-      }
-    }
-    for (const frame of notices) {
-      expect(classifyCommittedRow(frame)).toEqual({ sessionKey: (frame.payload as { sessionKey: string }).sessionKey });
-    }
-    // A list notice is not about a transcript: ChatContext does not read history for it
-    for (const frame of listed) expect(classifyCommittedRow(frame)).toBeNull();
-  });
+    expect(events.some((f) => f.type === 'event' && f.event === 'session.message')).toBe(true);
+  }, 30_000);
 });

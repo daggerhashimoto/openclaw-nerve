@@ -112,6 +112,17 @@ describe('recordRunRows', () => {
     expect(state.send('a')?.userRowId).toBe(110);
   });
 
+  it('does not hold back a prompt for a send that never reached Hermes', () => {
+    // B was queued, kept its floor, and failed before its POST: it cannot own any row
+    send('b', 'alpha', { createdAt: 2, floorRowId: 2, status: 'failed', hermesRunId: null, postAttempted: true });
+    const a = send('a', 'alpha', { createdAt: 3, floorRowId: 2, status: 'completed' });
+    const rows = [];
+    for (let id = 10; id < 109; id++) rows.push(row(id, 'session_meta'));
+    rows.push(row(110, 'user', 'alpha'), row(111, 'assistant', 'reply for a'));
+    expect(recordRunRows(state, a, rows, { complete: false })?.id).toBe(111);
+    expect(state.send('a')?.userRowId).toBe(110);
+  });
+
   it('falls back to the first new user row when the text does not match (Hermes rewrote it)', () => {
     const record = send('k', 'what was sent', { status: 'completed', floorRowId: 9 });
     // The read reaches back to the floor (row 9), so the first prompt after it is this send's

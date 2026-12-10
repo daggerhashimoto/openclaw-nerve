@@ -130,12 +130,17 @@ function envelope(body: unknown): { message: string | null; code: string | null 
 
 export function createHttpTransport(options: TransportOptions): HermesTransport {
   const isHttps = options.baseUrl.protocol === 'https:';
+  // Two pools: a run's event stream holds its socket for the whole run, so streams get their own,
+  // and an answer to a question or an approval never waits behind 32 runs that are streaming
   const agent = isHttps
     ? new https.Agent({ keepAlive: true, maxSockets: 32 })
     : new http.Agent({ keepAlive: true, maxSockets: 32 });
+  const streamAgent = isHttps
+    ? new https.Agent({ keepAlive: false, maxSockets: 512 })
+    : new http.Agent({ keepAlive: false, maxSockets: 512 });
   const maxBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
 
-  function open(req: RequestOptions, onResponse: (res: http.IncomingMessage, request: http.ClientRequest, deadline: Deadline) => void, onError: (err: HermesError) => void, deadlineMs: number | null): http.ClientRequest {
+  function open(req: RequestOptions, onResponse: (res: http.IncomingMessage, request: http.ClientRequest, deadline: Deadline) => void, onError: (err: HermesError) => void, deadlineMs: number | null, lane: 'request' | 'stream' = 'request'): http.ClientRequest {
     const url = buildUrl(options.baseUrl, req.path, req.query);
     const body = req.body === undefined ? null : Buffer.from(JSON.stringify(req.body), 'utf8');
     const headers: Record<string, string> = {
@@ -148,7 +153,7 @@ export function createHttpTransport(options: TransportOptions): HermesTransport 
       headers['Content-Type'] = 'application/json';
       headers['Content-Length'] = String(body.length);
     }
-    const request = (isHttps ? https : http).request(url, { method: req.method, headers, agent });
+    const request = (isHttps ? https : http).request(url, { method: req.method, headers, agent: lane === 'stream' ? streamAgent : agent });
     let settled = false;
     const fail = (err: HermesError) => {
       if (settled) return;
@@ -283,12 +288,13 @@ export function createHttpTransport(options: TransportOptions): HermesTransport 
               }
             },
           });
-        }, reject, req.timeoutMs ?? options.timeoutMs);
+        }, reject, req.timeoutMs ?? options.timeoutMs, 'stream');
       });
     },
 
     close() {
       agent.destroy();
+      streamAgent.destroy();
     },
   };
 }

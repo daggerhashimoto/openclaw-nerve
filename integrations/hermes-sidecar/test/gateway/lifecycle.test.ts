@@ -330,6 +330,32 @@ describe('a run restored after a restart', () => {
   });
 });
 
+describe('a run whose replay Hermes truncated after a restart', () => {
+  it('is reported without the run\'s snapshot, which would lack what was streamed before', async () => {
+    const { fake, stateDir } = await world();
+    const first = await start(fake, stateDir);
+    const c1 = await connect(first);
+    fake.store.scripts.push([{ delta: 'Hello ' }, { gate: 'truncate-1' }, { delta: 'wor' }, { gate: 'truncate-2' }, { complete: 'Hello world' }]);
+    await c1.request('chat.send', { sessionKey: MAIN, message: 'greet', idempotencyKey: 'truncated-run' });
+    await c1.waitFor(() => c1.runKinds('truncated-run').includes('chat:delta'));
+    await first.close();
+    // While the sidecar is down Hermes keeps only its newest event: 'Hello ' is gone from its backlog
+    fake.store.backlogLimit = 1;
+    fake.store.openGate('truncate-1');
+    await waitUntil(() => [...fake.store.runs.values()].some((r) => r.backlog.some((item) => JSON.stringify(item.payload).includes('wor'))));
+    const sidecar = await start(fake, stateDir);
+    cleanup.push(() => sidecar.close());
+    const c = await connect(sidecar);
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as { inFlightRun?: unknown; sessionInfo: { hasActiveRun: boolean } };
+    expect(read.sessionInfo.hasActiveRun).toBe(true);
+    expect(read.inFlightRun).toBeUndefined();
+    fake.store.openGate('truncate-2');
+    await c.waitForRunEnd('truncated-run');
+    const final = c.streamEvents('truncated-run').find((e) => (e.payload as { state?: string }).state === 'final');
+    expect(JSON.stringify(final?.payload)).toContain('Hello world');
+  });
+});
+
 describe('close', () => {
   it('cuts a socket refused at the connection limit that never answers the close handshake', async () => {
     const { fake, stateDir } = await world();

@@ -40,7 +40,7 @@ describe('parseAgentParams', () => {
 
   it('takes the sidecar\'s agent id and Nerve\'s default one, nothing else', () => {
     expect(() => parseAgentParams({ ...base, agentId: 'main', sessionKey: 'agent:main:explicit:x' }, 'hermes', 1_000)).not.toThrow();
-    expect(() => parseAgentParams({ ...base, agentId: 'kim' }, 'hermes', 1_000)).toThrow('unknown agent id: kim');
+    expect(() => parseAgentParams({ ...base, agentId: 'other' }, 'hermes', 1_000)).toThrow('unknown agent id: other');
     expect(() => parseAgentParams({ ...base, sessionKey: 'agent:hermes:direct:abc' }, 'hermes', 1_000)).toThrow(/one-shot/);
     expect(() => parseAgentParams({ ...base, sessionKey: 'agent:hermes:explicit:has space' }, 'hermes', 1_000)).toThrow(/one-shot/);
   });
@@ -63,7 +63,7 @@ describe('parseThrowawayRecord', () => {
     const ok = { sessionId: `${THROWAWAY_PREFIX}a`, runId: null, createdAt: 1 };
     expect(parseThrowawayRecord(ok)).toEqual(ok);
     expect(parseThrowawayRecord({ ...ok, runId: 'run_1' })).toEqual({ ...ok, runId: 'run_1' });
-    for (const bad of [null, 'x', { ...ok, sessionId: 'hsr0-seed-main' }, { ...ok, runId: 5 }, { ...ok, createdAt: 'now' }, { ...ok, sessionId: `${THROWAWAY_PREFIX}${'x'.repeat(200)}` }]) {
+    for (const bad of [null, 'x', { ...ok, sessionId: 'some-other-session' }, { ...ok, runId: 5 }, { ...ok, createdAt: 'now' }, { ...ok, sessionId: `${THROWAWAY_PREFIX}${'x'.repeat(200)}` }]) {
       expect(parseThrowawayRecord(bad)).toBeNull();
     }
   });

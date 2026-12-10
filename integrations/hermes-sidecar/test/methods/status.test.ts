@@ -86,11 +86,11 @@ describe('agents.list', () => {
   });
 
   it('takes the name from HERMES_SIDECAR_AGENT_NAME', async () => {
-    h = await startHarness({ env: { HERMES_SIDECAR_AGENT_NAME: 'Ada Lovelace' } });
+    h = await startHarness({ env: { HERMES_SIDECAR_AGENT_NAME: 'Atlas' } });
     const c = await h.client();
     const result = await c.request('agents.list', {}) as { agents: Array<{ id: string; name: string; identity: { name: string } }> };
     expectValidPayload('hs-02', 'AgentsListResult', result);
-    expect(result.agents).toEqual([{ id: 'hermes', name: 'Ada Lovelace', identity: { name: 'Ada Lovelace', emoji: '☤' } }]);
+    expect(result.agents).toEqual([{ id: 'hermes', name: 'Atlas', identity: { name: 'Atlas', emoji: '☤' } }]);
   });
 
   it('refuses a name that is not printable text, naming the variable and not the value', async () => {

@@ -71,9 +71,9 @@ export const METHODS: readonly MethodEntry[] = [
   m('sessions.send', 'operator.write', 'unsupported', 'HS-01', NOT_YET),
 
   // HS-02: roster, models, status
-  m('models.list', 'operator.read', 'unsupported', 'HS-02', NOT_YET),
-  m('status', 'operator.read', 'unsupported', 'HS-02', NOT_YET),
-  m('agent', 'dynamic', 'unsupported', 'HS-02', NOT_YET),
+  m('models.list', 'operator.read', 'implemented', 'HS-02'),
+  m('status', 'operator.read', 'implemented', 'HS-02'),
+  m('agent', 'dynamic', 'implemented', 'HS-02'),
 
   // HS-03: crons
   m('cron.list', 'operator.read', 'unsupported', 'HS-03', NOT_YET),

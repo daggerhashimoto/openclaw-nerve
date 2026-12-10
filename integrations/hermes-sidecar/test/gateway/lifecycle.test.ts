@@ -87,6 +87,7 @@ async function portIsFree(port: number): Promise<boolean> {
 /** A run left going in the state: started, then the sidecar closed. Its replay is what a next start waits on. */
 async function leaveRunGoing(fake: FakeHermes, stateDir: string, extra: Partial<SidecarOptions> = {}): Promise<void> {
   const sidecar = await start(fake, stateDir, extra);
+  cleanup.push(() => sidecar.close());
   const c = await connect(sidecar);
   fake.store.scripts.push([{ delta: 'Hello ' }, { gate: 'left-going' }, { complete: 'Hello world' }]);
   await c.request('chat.send', { sessionKey: MAIN, message: 'greet', idempotencyKey: 'left-going' });
@@ -208,6 +209,7 @@ describe('start', () => {
       const { fake, stateDir } = await world();
       // A send left being posted: resume puts it back on its queue, which is a write
       const first = await start(fake, stateDir);
+    cleanup.push(() => first.close());
       const c = await connect(first);
       const post = fake.holdNext('POST', '/v1/runs');
       void c.request('chat.send', { sessionKey: MAIN, message: 'held', idempotencyKey: 'left-posting' }).catch(() => null);
@@ -285,6 +287,7 @@ describe('a run restored after a restart', () => {
     const { fake, stateDir } = await world();
     // Two deltas streamed before the restart
     const first = await start(fake, stateDir);
+    cleanup.push(() => first.close());
     const c1 = await connect(first);
     fake.store.scripts.push([{ delta: 'Hel' }, { delta: 'lo ' }, { gate: 'cut-replay' }, { complete: 'Hello world' }]);
     await c1.request('chat.send', { sessionKey: MAIN, message: 'greet', idempotencyKey: 'cut-replay' });
@@ -327,6 +330,61 @@ describe('a run restored after a restart', () => {
     expect(read.inFlightRun).toMatchObject({ text: 'Hello ' });
     fake.store.openGate('cut-replay');
     await c.waitForRunEnd('cut-replay');
+  });
+});
+
+describe('a run whose replay Hermes truncated after a restart', () => {
+  it('is reported without the run\'s snapshot, which would lack what was streamed before', async () => {
+    const { fake, stateDir } = await world();
+    const first = await start(fake, stateDir);
+    cleanup.push(() => first.close());
+    const c1 = await connect(first);
+    fake.store.scripts.push([{ delta: 'Hello ' }, { gate: 'truncate-1' }, { delta: 'wor' }, { gate: 'truncate-2' }, { complete: 'Hello world' }]);
+    await c1.request('chat.send', { sessionKey: MAIN, message: 'greet', idempotencyKey: 'truncated-run' });
+    await c1.waitFor(() => c1.runKinds('truncated-run').includes('chat:delta'));
+    await first.close();
+    // While the sidecar is down Hermes keeps only its newest event: 'Hello ' is gone from its backlog
+    fake.store.backlogLimit = 1;
+    fake.store.openGate('truncate-1');
+    await waitUntil(() => [...fake.store.runs.values()].some((r) => r.backlog.some((item) => JSON.stringify(item.payload).includes('wor'))));
+    const sidecar = await start(fake, stateDir);
+    cleanup.push(() => sidecar.close());
+    const c = await connect(sidecar);
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as { inFlightRun?: unknown; sessionInfo: { hasActiveRun: boolean } };
+    expect(read.sessionInfo.hasActiveRun).toBe(true);
+    expect(read.inFlightRun).toBeUndefined();
+    fake.store.openGate('truncate-2');
+    await c.waitForRunEnd('truncated-run');
+    const final = c.streamEvents('truncated-run').find((e) => (e.payload as { state?: string }).state === 'final');
+    expect(JSON.stringify(final?.payload)).toContain('Hello world');
+  });
+});
+
+describe('a run restored with no saved event checkpoint', () => {
+  it('is reported without its snapshot when Hermes truncated the replay', async () => {
+    const { fake, stateDir } = await world();
+    const first = await start(fake, stateDir);
+    cleanup.push(() => first.close());
+    const c1 = await connect(first);
+    fake.store.scripts.push([{ delta: 'Hello ' }, { gate: 'nockpt-1' }, { delta: 'wor' }, { gate: 'nockpt-2' }, { complete: 'Hello world' }]);
+    await c1.request('chat.send', { sessionKey: MAIN, message: 'greet', idempotencyKey: 'no-checkpoint' });
+    await c1.waitFor(() => c1.runKinds('no-checkpoint').includes('chat:delta'));
+    // As if the process stopped before its checkpoint of the streamed events reached disk
+    const { state } = first.ctx;
+    state.putRun({ ...state.run('no-checkpoint')!, lastSeq: -1, frameSeq: 0 });
+    await first.close();
+    fake.store.backlogLimit = 1;
+    fake.store.openGate('nockpt-1');
+    await waitUntil(() => [...fake.store.runs.values()].some((r) => r.backlog.some((item) => JSON.stringify(item.payload).includes('wor'))));
+    const sidecar = await start(fake, stateDir);
+    cleanup.push(() => sidecar.close());
+    const c = await connect(sidecar);
+    await sleep(100);
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as { inFlightRun?: unknown; sessionInfo: { hasActiveRun: boolean } };
+    expect(read.sessionInfo.hasActiveRun).toBe(true);
+    expect(read.inFlightRun).toBeUndefined();
+    fake.store.openGate('nockpt-2');
+    await c.waitForRunEnd('no-checkpoint');
   });
 });
 

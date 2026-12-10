@@ -87,9 +87,26 @@ describe('SidecarState', () => {
       state.putSession({ key, sessionId: key, lineageRootId: key, hermesSessionKey: null, createdBySidecar: false, lastBoundRowId: 0, updatedAt: 0 });
     }
     expect(state.allSessions().map((s) => s.key).sort()).toEqual(['agent:hermes:direct:b', 'agent:hermes:direct:c', 'agent:hermes:main']);
-    for (let i = 0; i < 3; i++) state.putRun({ runId: `r${i}`, hermesRunId: 'h', sessionKey: 'k', lastSeq: -1, startedAt: i });
-    expect(state.allRuns().map((r) => r.runId)).toEqual(['r1', 'r2']);
+    // Run records are never dropped (each is a run Hermes holds); the registry says when it is full
+    for (let i = 0; i < 2; i++) state.putRun({ runId: `r${i}`, hermesRunId: 'h', sessionKey: 'k', lastSeq: -1, startedAt: i });
+    expect(state.hasRoomForRun()).toBe(false);
+    state.putRun({ runId: 'r2', hermesRunId: 'h', sessionKey: 'k', lastSeq: -1, startedAt: 2 });
+    expect(state.allRuns().map((r) => r.runId)).toEqual(['r0', 'r1', 'r2']);
     await state.close();
+  });
+
+  it('keeps the floor and the first request of a pruned unanswered send through a restart', async () => {
+    const posted = { sessionId: 's1', model: 'm1', provider: 'p1', modelOptions: { effort: 'low' } };
+    const state = await SidecarState.open(dir, { log: silentLogger, limits: { maxSends: 1 } });
+    state.putSend(send('lost', { status: 'lost', lineageRootId: 'root1', floorRowId: 7, postAttempted: true, posted, pendingText: 'hi', endedAt: 1 }));
+    state.putSend(send('later', { endedAt: 5 }));
+    expect(state.send('lost')).toBeNull();
+    const expected = { sessionKey: 'agent:hermes:main', unanswered: true, sessionId: 's1', lineageRootId: 'root1', floorRowId: 7, posted };
+    expect(state.retiredSend('lost')).toEqual(expected);
+    await state.close();
+    const again = await SidecarState.open(dir, { log: silentLogger, limits: { maxSends: 1 } });
+    expect(again.retiredSend('lost')).toEqual(expected);
+    await again.close();
   });
 
   it('evicts only mappings it can rebuild from Hermes, and refuses a new one it cannot when full', async () => {

@@ -222,12 +222,158 @@ describe('hooks and rules a group adds from attach', () => {
     expect(listed).toContain('agent:hermes:direct:seam-test-throwaway-1');
   });
 
+  it('applies a group\'s exclusion to a list read from the cache too', async () => {
+    const throwaway = new Set<string>();
+    const group = defineGroup({ name: 'seam-test', handlers: {}, excludeSession: (id) => throwaway.has(id) });
+    await start(withGroups(group), { seed: (fake) => { fake.store.createSession({ id: 'made_then_hidden' }); } });
+    const { directory } = h.sidecar.ctx;
+    expect((await directory.listHermes()).map((s) => s.id)).toContain('made_then_hidden');
+    // Excluded after the list was read and cached: the next read, from the cache, leaves it out
+    throwaway.add('made_then_hidden');
+    expect((await directory.listHermes()).map((s) => s.id)).not.toContain('made_then_hidden');
+    throwaway.delete('made_then_hidden');
+    expect((await directory.listHermes()).map((s) => s.id)).toContain('made_then_hidden');
+  });
+
+  it('says whether Hermes cut the session list short', async () => {
+    await start(METHOD_GROUPS, { seed: (fake) => { for (let i = 0; i < 205; i++) fake.store.createSession({ id: `many_${i}` }); } });
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.truncated).toBe(true);
+    expect(page.sessions).toHaveLength(200);
+    await h.close();
+    await start(METHOD_GROUPS, { seed: (fake) => { fake.store.createSession({ id: 'few_1' }); } });
+    expect(await h.sidecar.ctx.directory.listHermesPage()).toMatchObject({ truncated: false, sessions: [expect.objectContaining({ id: 'few_1' })] });
+  });
+
+  it('fills a full list again when a group\'s exclusions take sessions out of it, and says where Hermes\' list stopped', async () => {
+    const excluded = new Set<string>();
+    const group = defineGroup({ name: 'seam-test', handlers: {}, excludeSession: (id) => excluded.has(id) });
+    await start(withGroups(group), {
+      seed: (fake) => {
+        // 205 sessions, the newest most active; ten of the newest are a group's own
+        for (let i = 0; i < 205; i++) fake.store.createSession({ id: `s_${String(i).padStart(3, '0')}`, lastActive: 2_000_000 - i });
+        for (let i = 0; i < 10; i++) excluded.add(`s_${String(i).padStart(3, '0')}`);
+      },
+    });
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.sessions).toHaveLength(195);
+    expect(page.sessions.some((s) => excluded.has(s.id))).toBe(false);
+    // Two reads are two queries: a list put together from them is never taken as complete
+    expect(page.truncated).toBe(true);
+    expect(page.oldestActive).toBe(2_000_000 - 204);
+  });
+
+  it('takes oldestActive from the sessions in Hermes\' activity window, not the pinned ones it adds after it', async () => {
+    await start(METHOD_GROUPS, {
+      seed: (fake) => {
+        for (let i = 0; i < 5; i++) fake.store.createSession({ id: `w_${i}`, lastActive: 4_000_000 - i });
+        // Hermes lists pinned sessions after its window, whatever their activity
+        fake.store.createSession({ id: 'pinned_old', lastActive: 1_000 }).extra.pinned = true;
+      },
+    });
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.sessions.map((s) => s.id)).toContain('pinned_old');
+    expect(page).toMatchObject({ truncated: false, oldestActive: 4_000_000 - 4 });
+  });
+
+  it('says where Hermes\' list stopped when it cut it short', async () => {
+    await start(METHOD_GROUPS, { seed: (fake) => { for (let i = 0; i < 300; i++) fake.store.createSession({ id: `t_${i}`, lastActive: 3_000_000 - i }); } });
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page).toMatchObject({ truncated: true });
+    expect(page.sessions).toHaveLength(200);
+    expect(page.oldestActive).toBe(3_000_000 - 199);
+  });
+
+  it('keeps the pinned sessions Hermes adds after its 200-session window, and still leaves out the ones a group excludes', async () => {
+    const excluded = new Set<string>(['pinned_hidden_by_group']);
+    const group = defineGroup({ name: 'seam-test', handlers: {}, excludeSession: (id) => excluded.has(id) });
+    await start(withGroups(group), {
+      seed: (fake) => {
+        for (const id of ['pinned_old', 'pinned_hidden_by_group']) fake.store.createSession({ id, lastActive: 1_000 }).extra.pinned = true;
+        for (let i = 0; i < 205; i++) fake.store.createSession({ id: `newer_${i}`, lastActive: 5_000_000 - i });
+      },
+    });
+    // Hermes answers its activity window, then the pinned sessions not in it (sessions.py:1436-1461)
+    const { hermes } = h.sidecar.ctx;
+    const windowOnly = hermes.sessions.list.bind(hermes.sessions);
+    hermes.sessions.list = async (options = {}) => {
+      const page = await windowOnly(options);
+      if ((options.offset ?? 0) !== 0) return page;
+      const shown = new Set(page.sessions.map((s) => s.id));
+      const pins = [...h.fake.store.sessions.values()].filter((s) => s.extra.pinned === true && !shown.has(s.id));
+      return { ...page, sessions: [...page.sessions, ...await Promise.all(pins.map((s) => hermes.sessions.get(s.id)))] };
+    };
+    h.sidecar.ctx.directory.invalidate();
+    const c = await h.client();
+    const listed = await c.request('sessions.list', { limit: 500 }) as { sessions: Array<{ key: string }> };
+    const keys = listed.sessions.map((s) => s.key);
+    expect(keys).toContain('agent:hermes:direct:pinned_old');
+    expect(keys).not.toContain('agent:hermes:direct:pinned_hidden_by_group');
+    expect(keys.filter((k) => k.includes(':direct:newer_'))).toHaveLength(200);
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.truncated).toBe(true);
+    expect(page.oldestActive).toBe(5_000_000 - 199);
+  });
+
+  /**
+   * The client's list made to answer as Hermes does (sessions.py:1411-1461): an activity window of
+   * `limit` rows at `offset`, `has_more` from the count of unpinned rows only, then the pinned sessions
+   * outside the window (on the first page).
+   */
+  function hermesLikeList(): void {
+    const { hermes } = h.sidecar.ctx;
+    const all = () => [...h.fake.store.sessions.values()].filter((s) => s.rotatedTo === null).sort((a, b) => b.lastActive - a.lastActive);
+    hermes.sessions.list = async (options = {}) => {
+      const limit = options.limit ?? 50;
+      const offset = options.offset ?? 0;
+      const rows = all();
+      const window = rows.slice(offset, offset + limit);
+      const unpinned = rows.filter((s) => s.extra.pinned !== true);
+      const inWindow = new Set(window.map((s) => s.id));
+      const pins = offset === 0 ? rows.filter((s) => s.extra.pinned === true && !inWindow.has(s.id)) : [];
+      const sessions = await Promise.all([...window, ...pins].map((s) => hermes.sessions.get(s.id)));
+      return { sessions, hasMore: unpinned.length > offset + limit };
+    };
+    h.sidecar.ctx.directory.invalidate();
+  }
+
+  it('backfills from the end of Hermes\' activity window, not from the end of its answer with pins appended', async () => {
+    const excluded = new Set<string>(['newer_000']);
+    const group = defineGroup({ name: 'seam-test', handlers: {}, excludeSession: (id) => excluded.has(id) });
+    await start(withGroups(group), {
+      seed: (fake) => {
+        fake.store.createSession({ id: 'pinned_old', lastActive: 1_000 }).extra.pinned = true;
+        for (let i = 0; i < 205; i++) fake.store.createSession({ id: `newer_${String(i).padStart(3, '0')}`, lastActive: 5_000_000 - i });
+      },
+    });
+    hermesLikeList();
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    const ids = page.sessions.map((s) => s.id);
+    // newer_200 is the first session past the window: the one to fill in for the excluded newer_000
+    expect(ids).toContain('newer_200');
+    expect(ids).toContain('pinned_old');
+    expect(ids.filter((id) => id.startsWith('newer_'))).toHaveLength(200);
+  });
+
+  it('does not take a full window holding a pin for a complete list', async () => {
+    await start(METHOD_GROUPS, {
+      seed: (fake) => {
+        fake.store.createSession({ id: 'pinned_recent', lastActive: 9_000_000 }).extra.pinned = true;
+        for (let i = 0; i < 200; i++) fake.store.createSession({ id: `u_${String(i).padStart(3, '0')}`, lastActive: 5_000_000 - i });
+      },
+    });
+    hermesLikeList();
+    const page = await h.sidecar.ctx.directory.listHermesPage();
+    expect(page.sessions.map((s) => s.id)).toContain('u_199');
+    expect(page.truncated).toBe(true);
+  });
+
   it('lists the runs Hermes holds', async () => {
     const c = await start(METHOD_GROUPS);
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'active-1' });
     await c.waitFor(() => c.runKinds('active-1').includes('chat:status'));
-    expect(h.sidecar.ctx.runs.activeRuns()).toEqual([{ runId: 'active-1', sessionKey: MAIN, hermesRunId: expect.stringMatching(/^run_/) }]);
+    expect(h.sidecar.ctx.runs.activeRuns()).toEqual([{ runId: 'active-1', sessionKey: MAIN, hermesRunId: expect.stringMatching(/^run_/), createdAt: h.sidecar.ctx.state.send('active-1')!.createdAt }]);
     await c.request('chat.abort', { sessionKey: MAIN });
     await c.waitForRunEnd('active-1');
     expect(h.sidecar.ctx.runs.activeRuns()).toEqual([]);

@@ -29,6 +29,7 @@ import {
   type PendingApproval,
   type RegistryOptions,
 } from '../../src/methods/approvals.js';
+import { HermesError } from '../../src/hermes/http.js';
 import { SidecarState } from '../../src/state/store.js';
 import { makeTempDir, removeDir } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
@@ -331,7 +332,9 @@ interface Stand {
   controls: Map<string, unknown[]>;
   /** While set, a status read takes its answer now and returns it when this resolves. */
   hold: Promise<void> | null;
-  feed(run: RunRef, event: Record<string, unknown>): void;
+  /** Approval answers sent to Hermes, each waiting until the test settles it. */
+  posts: Array<{ runId: string; promptId: string; settle: (outcome: { status: string } | Error) => void }>;
+  feed(run: RunRef, event: Record<string, unknown>, replayed?: boolean): void;
 }
 
 const stands: Array<() => Promise<void>> = [];
@@ -342,16 +345,19 @@ afterEach(async () => {
 async function standIn(runs: RunRef[], options: Partial<RegistryOptions> = {}): Promise<Stand> {
   const dir = await makeTempDir('hs04-registry');
   const state = await SidecarState.open(dir, { log: silentLogger });
-  stands.push(async () => {
-    await state.close();
-    await removeDir(dir);
-  });
   const stand = {
     reads: [] as string[],
     broadcasts: [] as Stand['broadcasts'],
     controls: new Map<string, unknown[]>(),
     hold: null as Promise<void> | null,
+    posts: [] as Stand['posts'],
   };
+  stands.push(async () => {
+    // Answers still out fail, so nothing waits past the test
+    for (const post of stand.posts.splice(0)) post.settle(new HermesError('network', 'test over'));
+    await state.close();
+    await removeDir(dir);
+  });
   const ctx = {
     agentId: 'hermes',
     state,
@@ -372,11 +378,18 @@ async function standIn(runs: RunRef[], options: Partial<RegistryOptions> = {}): 
           if (stand.hold) await stand.hold;
           return answer;
         },
+        approval: (runId: string, answer: { promptId: string }) => new Promise((resolve, reject) => {
+          stand.posts.push({
+            runId,
+            promptId: answer.promptId,
+            settle: (outcome) => (outcome instanceof Error ? reject(outcome) : resolve({ run_id: runId, status: outcome.status, prompt_id: answer.promptId })),
+          });
+        }),
       },
     },
   } as unknown as SidecarContext;
   const registry = new ApprovalRegistry(ctx, { allowAlways: 'session', reconcileMs: 60_000, timeoutS: 300, ...options });
-  return Object.assign(stand, { registry, feed: (run: RunRef, event: Record<string, unknown>) => registry.onEvent(run, event as HermesRunEvent, false) });
+  return Object.assign(stand, { registry, feed: (run: RunRef, event: Record<string, unknown>, replayed = false) => registry.onEvent(run, event as HermesRunEvent, replayed) });
 }
 
 const runRef = (i: number): RunRef => ({ runId: `nerve-${i}`, sessionKey: `agent:hermes:direct:s${i}`, hermesRunId: `run_${String(i).padStart(4, '0')}` });
@@ -532,5 +545,53 @@ describe('deadlines', () => {
     await stand.registry.reconcileAll(true);
     expect(stand.registry.size).toBe(0);
     await expect(stand.registry.resolve(id, 'allow-once')).rejects.toMatchObject({ message: 'approval expired or not found: its time to answer is over (Hermes approvals.timeout)' });
+  });
+});
+
+describe('answers on their way', () => {
+  it('a new prompt is not shown while every held one has an answer out: none of those is lost if its answer fails', async () => {
+    const runs = Array.from({ length: LIMITS.maxPending / LIMITS.maxPerRun + 1 }, (_, i) => runRef(i));
+    const stand = await standIn(runs);
+    const held: string[] = [];
+    for (const run of runs.slice(0, -1)) {
+      for (let i = 0; i < LIMITS.maxPerRun; i++) {
+        stand.feed(run, { event: 'approval.request', ...promptOf(`p${i}`) });
+        held.push(approvalId(run.hermesRunId, `p${i}`));
+      }
+    }
+    expect(stand.registry.size).toBe(LIMITS.maxPending);
+    const answers = held.map((id) => stand.registry.resolve(id, 'allow-once').catch((err: unknown) => err));
+    expect(stand.posts).toHaveLength(LIMITS.maxPending);
+    // Full, and every one is being answered: the new prompt waits instead of pushing one out
+    const extra = runs[runs.length - 1];
+    stand.feed(extra, { event: 'approval.request', ...promptOf('p-new') });
+    expect(stand.registry.get(approvalId(extra.hermesRunId, 'p-new'))).toBeNull();
+    expect(held.every((id) => stand.registry.get(id) !== null)).toBe(true);
+    // Hermes is busy: every answer fails, every approval can be answered again
+    for (const post of stand.posts.splice(0)) post.settle(new HermesError('http', 'busy', { status: 503 }));
+    await Promise.all(answers);
+    expect(held.every((id) => stand.registry.get(id) !== null)).toBe(true);
+    const retry = stand.registry.resolve(held[0], 'deny');
+    expect(stand.posts).toHaveLength(1);
+    stand.posts[0].settle({ status: 'resolved' });
+    expect(await retry).toEqual({ ok: true });
+  });
+
+  it('a replayed approval a tab listed and answered is not announced once Hermes settled it, while that answer is out', async () => {
+    const run = runRef(1);
+    const stand = await standIn([run]);
+    const id = approvalId(run.hermesRunId, 'p1');
+    // Rebuilt by a replay, so not announced yet; a tab lists it and answers it
+    stand.feed(run, { event: 'approval.request', ...promptOf('p1') }, true);
+    expect(stand.registry.list().map((e) => e.id)).toEqual([id]);
+    const answer = stand.registry.resolve(id, 'allow-once');
+    // Hermes settles it on the live stream before it answers the POST
+    stand.feed(run, { event: 'approval.settled', prompt_id: 'p1', execution_generation: 1 });
+    expect(named(stand, 'exec.approval.requested')).toEqual([]);
+    expect(stand.registry.list()).toEqual([]);
+    stand.posts[0].settle({ status: 'resolved' });
+    expect(await answer).toEqual({ ok: true });
+    expect(named(stand, 'exec.approval.requested')).toEqual([]);
+    expect(named(stand, 'exec.approval.resolved').map((b) => b.payload)).toEqual([{ id, decision: 'allow-once', ts: expect.any(Number) }]);
   });
 });

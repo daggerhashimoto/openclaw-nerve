@@ -681,10 +681,15 @@ export class ApprovalRegistry {
     if (this.table.size >= LIMITS.maxPending) {
       // Never one whose answer is on its way: its outcome decides how it leaves
       const [oldest] = this.table.entries().map(([, e]) => e).filter((e) => !this.inFlight.has(e.id)).sort((a, b) => a.createdAtMs - b.createdAtMs);
-      if (oldest) {
-        this.ctx.log.warn('pending approvals are full; the oldest is no longer shown and fails closed in Hermes', { runId: oldest.runId });
-        this.drop(oldest, { reason: 'evicted' });
+      if (!oldest) {
+        // Every one has an answer on its way: taking one out would lose it if that answer fails and
+        // must be given again (the table would drop its oldest row unseen). The new one waits:
+        // `pending_controls` brings it once there is room, else it fails closed in Hermes
+        this.ctx.log.warn('pending approvals are full and all being answered; this one is not shown yet', { runId: entry.runId });
+        return null;
       }
+      this.ctx.log.warn('pending approvals are full; the oldest is no longer shown and fails closed in Hermes', { runId: oldest.runId });
+      this.drop(oldest, { reason: 'evicted' });
     }
     this.gone.delete(entry.id);
     this.table.set(entry.id, entry);
@@ -759,7 +764,8 @@ export class ApprovalRegistry {
   /** Announce entries of a run that were rebuilt from a replay, once the run is live again. */
   private announceRun(hermesRunId: string): void {
     for (const entry of this.entriesOf(hermesRunId)) {
-      if (!this.announced.has(entry.id)) this.announce(entry);
+      // Not one Hermes stopped waiting on while an answer to it is out: `list` leaves it out too
+      if (!this.announced.has(entry.id) && !this.inFlight.get(entry.id)?.stopped) this.announce(entry);
     }
   }
 

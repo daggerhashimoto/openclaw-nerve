@@ -427,6 +427,8 @@ describe('when Hermes stops waiting', () => {
     expect(requested(b)[0].id).toBe(listed.id);
     await a.request('chat.abort', { sessionKey: MAIN });
     await a.waitForRunEnd('listed-first');
+    // Each socket is read on its own: wait for B's own event before looking at it
+    await b.waitFor(() => resolvedIds(b).includes(listed.id), 5_000, 'the resolved event for tab B');
     for (const tab of [a, b]) expect(resolvedIds(tab)).toEqual([listed.id]);
   });
 

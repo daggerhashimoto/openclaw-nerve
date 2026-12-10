@@ -189,4 +189,18 @@ describe('the fake answers as the captures do', () => {
     expect(fake.store.compacted.has(session.rootId)).toBe(false);
     expect(unread.has('compacted_one')).toBe(false);
   });
+
+  it('a delete forgets the copies every compaction of the session wrote, archived ones too', async () => {
+    fake = await startFakeHermes();
+    const session = fake.store.createSession({ id: 'compacted_twice' });
+    fake.store.seedTurn(session.id, 'q', 'a');
+    const first = compactTracked(fake, session.id).map((row) => row.id);
+    // The second compaction archives the first one's copies
+    compactTracked(fake, session.id);
+    const { copies } = autoTitles(fake);
+    expect(first.every((id) => copies.has(id))).toBe(true);
+    expect(fake.store.compacted.get(session.rootId)?.map((row) => row.id)).toEqual(expect.arrayContaining(first));
+    await call('DELETE', '/api/sessions/compacted_twice');
+    expect(copies.size).toBe(0);
+  });
 });

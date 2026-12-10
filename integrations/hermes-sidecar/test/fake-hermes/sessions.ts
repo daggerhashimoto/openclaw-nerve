@@ -298,7 +298,9 @@ export function register(fake: FakeHermes): void {
       store.deleteSession(s.id);
       unread.delete(s.id);
     }
-    // The archived rows of an in-place compaction go with it
+    // The archived rows of an in-place compaction go with it, and with them the copies an earlier
+    // compaction wrote (a later one archives them)
+    for (const row of store.compacted.get(session.rootId) ?? []) titles.copies.delete(row.id);
     store.compacted.delete(session.rootId);
     titles.userMark.delete(session.rootId);
     sendJson(res, 200, { object: 'hermes.session.deleted', id: req.params.id, deleted: true });

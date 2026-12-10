@@ -356,6 +356,14 @@ export class RunManager {
         // A queued send can be taken off the queue while its own first write is still out; when that
         // write fails, its caller is told it was not taken and the reservation is undone. Never post it then.
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
+        // The key was mapped to another conversation while this waited (a card reset it, say): post
+        // there instead, with that session's floor. A send posted before stays where Hermes may hold it.
+        const now = this.deps.state.session(record.sessionKey);
+        const moved = now?.sessionId && now.sessionId !== session.sessionId && now.lineageRootId !== session.lineageRootId;
+        if (moved && !postedBefore && attempt < 3) {
+          floor = null;
+          continue;
+        }
         posted = true;
         const options = this.runOptions(record.sessionKey) ?? {};
         accepted = await this.deps.hermes.runs.start({

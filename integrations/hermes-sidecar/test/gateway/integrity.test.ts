@@ -381,6 +381,23 @@ describe('a key mapped while the directory waited on Hermes', () => {
     expect(await lookup).toMatchObject({ sessionId: 'made_1', goneSessionId: null });
   });
 
+  it('sends to the session main was mapped to while the send read its floor', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'reset_2' }) });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'floor-1' });
+    await c.waitForRunEnd('floor-1');
+    const { state } = h.sidecar.ctx;
+    const held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'floor-2' });
+    await held.reached;
+    state.putSession(mapping(MAIN, 'reset_2'));
+    held.release();
+    expect(await send).toEqual({ runId: 'floor-2', status: 'started' });
+    await c.waitForRunEnd('floor-2');
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first', 'second']);
+    expect((runPosts()[1].body as { session_id?: string }).session_id).toBe('reset_2');
+    expect(state.send('floor-2')).toMatchObject({ sessionId: 'reset_2', status: 'completed' });
+  });
+
   it('sends to the session main was mapped to while the send made one, and removes the one it made', async () => {
     const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'reset_1' }) });
     const { state } = h.sidecar.ctx;

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "http://127.0.0.1:3997/"}
 /**
- * Conformance (HS-02): Nerve's own code against the sidecar and a fake Hermes, for roster, models,
- * status and one-shot runs.
+ * Conformance (HS-02): Nerve's own code against the sidecar (default settings) and a fake Hermes, for
+ * roster, models and status, and Desk summaries while `agent` is off (agentRuns.conformance.test.ts
+ * has them on).
  *
  * Browser side, through Nerve's real `/ws` proxy (server/lib/ws-proxy.ts) as in
  * nerve-client.conformance.test.ts:
@@ -14,8 +15,8 @@
  * - `models.list`: Nerve's real `/api/gateway/models` route (server/routes/gateway.ts), with no
  *   OpenClaw config to enrich it, and the picker's labels (src/lib/modelLabels.ts);
  * - `agents.list`: server/lib/agent-names.ts;
- * - `agent`: Nerve's real Desk thread summaries (server/lib/attention-summaries.ts) and the day
- *   brief's `runOneShot` as `agent:main:main`; no throwaway session may be left or listed.
+ * - `agent` is off by default: Nerve's real Desk thread summaries (server/lib/attention-summaries.ts)
+ *   get `unknown method: agent`, record an error, and nothing reaches Hermes.
  *
  * Every params and result payload of these methods that went over the wire is then validated
  * against @openclaw/gateway-protocol 2026.12.2.
@@ -54,12 +55,11 @@ import { closeAllWebSockets, setupWebSocketProxy } from '../../../../server/lib/
 import { closeGatewayRpc, gatewayRpcCall } from '../../../../server/lib/gateway-rpc.js';
 import gatewayRoutes from '../../../../server/routes/gateway.js';
 import { lookupAgentDisplayName, resetAgentNames } from '../../../../server/lib/agent-names.js';
-import { buildAgentParams, createAttentionSummaries, runOneShot } from '../../../../server/lib/attention-summaries.js';
+import { createAttentionSummaries } from '../../../../server/lib/attention-summaries.js';
 import { GatewayProvider, useGateway } from '@/contexts/GatewayContext';
 import { readAgentIdentityNames, readAgentIds } from '@/contexts/SessionContext';
 import { modelDisplay } from '@/lib/modelLabels';
 import { silentLogger } from '../../src/log.js';
-import { THROWAWAY_PREFIX } from '../../src/methods/oneShotRuns.js';
 import { startSidecar, type RunningSidecar } from '../../src/server.js';
 import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
@@ -87,8 +87,6 @@ class NodeWebSocket extends WsClient {
 const wrapper = ({ children }: { children: ReactNode }) => createElement(GatewayProvider, null, children);
 const gateway = renderHook(() => useGateway(), { wrapper });
 
-const throwaways = () => [...fake.store.sessions.keys()].filter((id) => id.startsWith(THROWAWAY_PREFIX));
-const fencedThrowaways = () => [...fake.store.fenced].filter((id) => id.startsWith(THROWAWAY_PREFIX));
 
 beforeAll(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -138,11 +136,12 @@ afterAll(async () => {
 });
 
 describe('browser: GatewayProvider and SessionContext', () => {
-  it('advertises models.list, status and agent', async () => {
+  it('advertises models.list, status and agents.list, and not agent', async () => {
     await act(async () => { await gateway.result.current.connect(`ws://127.0.0.1:${sidecar.port}`, ''); });
     expect(gateway.result.current.connectionState).toBe('connected');
     const methods = gateway.result.current.methods;
-    for (const method of ['models.list', 'status', 'agent', 'agents.list']) expect(methods?.has(method), method).toBe(true);
+    for (const method of ['models.list', 'status', 'agents.list']) expect(methods?.has(method), method).toBe(true);
+    expect(methods?.has('agent')).toBe(false);
   });
 
   it('shows Hermes\' default model from status, and no thinking level', async () => {
@@ -188,42 +187,13 @@ describe('server: models route, agent names, Desk summaries', () => {
     expect(await lookupAgentDisplayName('hermes', 5_000)).toBe('Hermes');
   });
 
-  it('writes a Desk thread summary through agent, and leaves no session behind', async () => {
-    fake.store.scripts.push([{ complete: 'SUMMARY: Listed the project files and found hello.txt.\nASK: Shall I open hello.txt?' }]);
+  it('records an error for a Desk summary while agent is off, and asks Hermes for nothing', async () => {
     const summaries = createAttentionSummaries({ rpc: gatewayRpcCall, minIntervalMs: 0 });
-    expect(await summaries.get([SEEDED])).toMatchObject({ [SEEDED]: { status: 'pending', lastSpeaker: 'agent' } });
+    await summaries.get([SEEDED]);
     await summaries.whenIdle();
-    expect(await summaries.get([SEEDED])).toMatchObject({
-      [SEEDED]: { status: 'ready', text: 'Listed the project files and found hello.txt.', judged: true, ask: 'Shall I open hello.txt?' },
-    });
-    expect(throwaways()).toEqual([]);
-    expect(fencedThrowaways()).toHaveLength(1);
-    // The thread it summarised was only read
+    expect(await summaries.get([SEEDED])).toMatchObject({ [SEEDED]: { status: 'error', lastSpeaker: 'agent' } });
+    expect(fake.requests.filter((r) => r.method !== 'GET')).toEqual([]);
     expect(fake.store.rowsOf('hs02_seed')).toHaveLength(3);
-  });
-
-  it('runs the day brief as agent:main:main, with and without a model', async () => {
-    fake.store.scripts.push([{ complete: 'A quiet day: one thread moved.' }], [{ complete: 'Same, on GLM.' }]);
-    const plain = await runOneShot(gatewayRpcCall, { sessionKey: 'agent:main:main', prompt: 'Write the day brief.', modelRef: undefined, timeoutMs: 10_000 });
-    expect(plain).toBe('A quiet day: one thread moved.');
-    const withModel = await runOneShot(gatewayRpcCall, { sessionKey: 'agent:main:main', prompt: 'Again.', modelRef: 'opencode-go/glm-5.3', timeoutMs: 10_000 });
-    expect(withModel).toBe('Same, on GLM.');
-    const starts = fake.requests.filter((r) => r.path === '/v1/runs');
-    expect(starts[starts.length - 1].body).toMatchObject({ input: 'Again.', provider: 'opencode-go', model: 'glm-5.3' });
-    expect(throwaways()).toEqual([]);
-  });
-
-  it('turns a failed run into the error Nerve records for the thread', async () => {
-    fake.store.scripts.push([{ fail: "Unknown provider 'nope'." }]);
-    await expect(runOneShot(gatewayRpcCall, { sessionKey: SEEDED, prompt: 'Fail.', modelRef: undefined, timeoutMs: 10_000 }))
-      .rejects.toThrow("Unknown provider 'nope'.");
-    expect(throwaways()).toEqual([]);
-  });
-
-  it('never listed a throwaway session, nor mapped one to a key', async () => {
-    const list = await gateway.result.current.rpc('sessions.list', { limit: 200 }) as { sessions: Array<{ key: string; sessionId?: string }> };
-    expect(list.sessions.some((s) => s.sessionId?.startsWith(THROWAWAY_PREFIX))).toBe(false);
-    for (const id of fencedThrowaways()) expect(sidecar.ctx.state.sessionByHermesId(id)).toBeNull();
   });
 });
 
@@ -233,7 +203,7 @@ describe('every HS-02 payload of this session against @openclaw/gateway-protocol
     const frames = readFrameLog(frameLog);
     const methodOf = new Map<string, string>();
     const checked: Record<string, number> = {};
-    const PARAMS: Record<string, string> = { 'models.list': 'ModelsListParams', agent: 'AgentParams', 'agents.list': 'AgentsListParams' };
+    const PARAMS: Record<string, string> = { 'models.list': 'ModelsListParams', 'agents.list': 'AgentsListParams' };
     const RESULTS: Record<string, string> = { 'models.list': 'ModelsListResult', 'agents.list': 'AgentsListResult' };
     for (const { dir, conn, frame } of frames) {
       if (dir === 'in' && frame.type === 'req' && typeof frame.method === 'string') {
@@ -256,12 +226,8 @@ describe('every HS-02 payload of this session against @openclaw/gateway-protocol
     expect(checked).toMatchObject({
       'params:models.list': expect.any(Number),
       'result:models.list': expect.any(Number),
-      'params:agent': 4,
       'params:agents.list': expect.any(Number),
       'result:agents.list': expect.any(Number),
     });
-    // What Nerve's buildAgentParams makes, with and without a model, is valid on its own too
-    expectValidPayload('hs-02', 'AgentParams', buildAgentParams(SEEDED, 'p', undefined));
-    expectValidPayload('hs-02', 'AgentParams', buildAgentParams('agent:main:main', 'p', 'opencode-go/glm-5.3'));
   });
 });

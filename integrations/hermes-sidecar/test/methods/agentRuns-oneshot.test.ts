@@ -1,18 +1,25 @@
 /**
- * One-shot runs: the `agent` params, the answer as Nerve's own reader takes it, and the runner's
- * sweep and bounds against the fake Hermes.
+ * One-shot runs (the `agent` method's runner): the params, the answer as Nerve's own reader takes
+ * it, what counts as tool use, and the runner's sweep and bounds against the fake Hermes.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readAgentOutput } from '../../../../server/lib/attention-summaries.js';
 import { createHermesClient, type HermesClient } from '../../src/hermes/client.js';
 import { silentLogger, type Logger } from '../../src/log.js';
+import type { HermesRunStatus } from '../../src/hermes/types.js';
 import {
   agentAnswer,
   MAX_TRACKED,
+  ONE_SHOT_PREFACE,
   OneShotRunner,
   parseAgentParams,
   parseThrowawayRecord,
+  statusToolSign,
   THROWAWAY_PREFIX,
+  THROWAWAY_TABLE,
+  toolSign,
+  withoutPreface,
+  withPreface,
   type ThrowawayRecord,
 } from '../../src/methods/oneShotRuns.js';
 import { SidecarState, type ExtensionTable } from '../../src/state/store.js';
@@ -58,6 +65,37 @@ describe('agentAnswer, as Nerve reads it (server/lib/attention-summaries.ts read
   });
 });
 
+describe('what counts as going beyond text', () => {
+  it('reads tool, subagent and prompt events, and nothing else', () => {
+    expect(toolSign('tool.started', 'terminal')).toBe('the tool terminal');
+    expect(toolSign('tool.completed', 'web_fetch')).toBe('the tool web_fetch');
+    expect(toolSign('tool.started', 'name with spaces\nand a line')).toBe('a tool');
+    expect(toolSign('subagent.start')).toBe('a subagent');
+    expect(toolSign('approval.request')).toBe('a command that needs an approval');
+    expect(toolSign('clarify.request')).toBe('a question to the operator');
+    expect(toolSign('something.request')).toBe('a prompt to the operator');
+    for (const event of ['message.delta', 'message.interim', 'reasoning.available', 'run.completed', 'run.steered', 'replay.truncated']) {
+      expect(toolSign(event), event).toBeNull();
+    }
+  });
+
+  it('reads a run status: waiting on a prompt, a prompt pending, or a tool as its last event', () => {
+    const status = (fields: Partial<HermesRunStatus>): HermesRunStatus => ({ run_id: 'r', status: 'running', ...fields });
+    expect(statusToolSign(status({ status: 'waiting_for_approval' }))).toBe('a command that needs an approval');
+    expect(statusToolSign(status({ pending_controls: [{ kind: 'clarify', prompt_id: 'p', execution_generation: 1 }] }))).toBe('a question to the operator');
+    expect(statusToolSign(status({ last_event: 'tool.started' }))).toBe('a tool');
+    expect(statusToolSign(status({ last_event: 'message.delta' }))).toBeNull();
+    expect(statusToolSign(status({ status: 'completed', last_event: 'run.completed', pending_controls: [] }))).toBeNull();
+  });
+
+  it('puts the preface first, and takes it out of a reply that repeats it', () => {
+    expect(withPreface('Text.').startsWith(`${ONE_SHOT_PREFACE}\n\n---\n\n`)).toBe(true);
+    expect(withoutPreface(`Echo: ${withPreface('Text.')}`)).toBe('Echo: Text.');
+    expect(withoutPreface(`${ONE_SHOT_PREFACE} SUMMARY: ok`)).toBe('SUMMARY: ok');
+    expect(withoutPreface('SUMMARY: untouched  ')).toBe('SUMMARY: untouched  ');
+  });
+});
+
 describe('parseThrowawayRecord', () => {
   it('keeps only records of the sidecar\'s own sessions', () => {
     const ok = { sessionId: `${THROWAWAY_PREFIX}a`, runId: null, createdAt: 1 };
@@ -85,7 +123,7 @@ describe('OneShotRunner', () => {
     hermes = createHermesClient({ baseUrl: new URL(fake.url), apiKey: FAKE_API_KEY, timeoutMs: 2_000 });
     dir = await makeTempDir('oneshot');
     state = await SidecarState.open(dir, { log: silentLogger });
-    table = state.extension<ThrowawayRecord>('status', { maxEntries: MAX_TRACKED + 16, parse: parseThrowawayRecord });
+    table = state.extension<ThrowawayRecord>(THROWAWAY_TABLE, { maxEntries: MAX_TRACKED + 16, parse: parseThrowawayRecord });
     warnings.length = 0;
   });
 

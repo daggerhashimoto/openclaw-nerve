@@ -83,6 +83,8 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
   const [spawning, setSpawning] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<ModelEntry[]>([]);
   const [modelLoadError, setModelLoadError] = useState('');
+  // The gateway has no catalog to give ("not available"): the session starts on its default model
+  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
   const [spawnError, setSpawnError] = useState('');
 
   const rootSessions = useMemo(
@@ -109,6 +111,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     let cancelled = false;
     setFetchedModels([]);
     setModelLoadError('');
+    setCatalogUnavailable(false);
 
     (async () => {
       try {
@@ -120,7 +123,10 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
         const data = await res.json() as ModelCatalogResponse;
         if (cancelled) return;
         // No catalog on this gateway: the dialog offers the default model, with no error
-        if (isGatewayUnsupported(data)) return;
+        if (isGatewayUnsupported(data)) {
+          setCatalogUnavailable(true);
+          return;
+        }
         const models = Array.isArray(data.models)
           ? data.models.map((entry) => ({
               id: entry.id,
@@ -154,7 +160,9 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
 
   // Every option reads `<Harness> - <Model>`, the same text as the chat header's list.
   const modelOptions = useMemo<InlineSelectOption[]>(() => {
-    if (fetchedModels.length === 0) return [];
+    if (fetchedModels.length === 0) {
+      return catalogUnavailable ? [{ value: INHERITED_MODEL_VALUE, label: inheritedModel.option }] : [];
+    }
     const labels = modelOptionLabels(fetchedModels, [inheritedModel.option]);
     return [
       { value: INHERITED_MODEL_VALUE, label: inheritedModel.option },
@@ -163,7 +171,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
         label: labels.get(entry.id) ?? entry.label,
       })),
     ];
-  }, [fetchedModels, inheritedModel]);
+  }, [catalogUnavailable, fetchedModels, inheritedModel]);
 
   const visibleModelOptions = useMemo<InlineSelectOption[]>(() => {
     if (modelOptions.length > 0) return modelOptions;
@@ -205,13 +213,14 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
       : undefined);
 
   const defaultModelId = useMemo(
-    () => (fetchedModels.length > 0 ? INHERITED_MODEL_VALUE : ''),
-    [fetchedModels],
+    () => (fetchedModels.length > 0 || catalogUnavailable ? INHERITED_MODEL_VALUE : ''),
+    [catalogUnavailable, fetchedModels],
   );
 
   useEffect(() => {
     if (fetchedModels.length === 0) {
-      if (model !== '') setModel('');
+      const only = catalogUnavailable ? INHERITED_MODEL_VALUE : '';
+      if (model !== only) setModel(only);
       return;
     }
 
@@ -219,7 +228,7 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     if (!hasValidSelection) {
       setModel(defaultModelId);
     }
-  }, [defaultModelId, fetchedModels, model]);
+  }, [catalogUnavailable, defaultModelId, fetchedModels, model]);
 
   // A level the newly selected model does not offer must not leak into the spawn payload.
   useEffect(() => {

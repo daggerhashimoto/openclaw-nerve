@@ -83,6 +83,8 @@ export interface SendRecord {
   floorRowId?: number | null;
   /** A POST for this send was made at least once: Hermes may hold it, whatever came back. */
   postAttempted?: boolean;
+  /** Why a send acknowledged as queued failed before Hermes took it (scrubbed, short). */
+  error?: string | null;
 }
 
 export interface RunRecord {
@@ -158,6 +160,7 @@ function loadSend(key: string, value: unknown): SendRecord | null {
     terminalRowId: rowId(v.terminalRowId),
     floorRowId: typeof v.floorRowId === 'number' && Number.isSafeInteger(v.floorRowId) && v.floorRowId >= 0 ? v.floorRowId : null,
     postAttempted: v.postAttempted === true,
+    ...(typeof v.error === 'string' ? { error: v.error.slice(0, 2_000) } : {}),
   };
 }
 

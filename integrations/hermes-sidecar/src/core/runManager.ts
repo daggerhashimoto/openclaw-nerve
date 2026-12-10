@@ -9,7 +9,9 @@
  *   or going and `ok` once it is over, and starts nothing. The key also goes to Hermes as
  *   `Idempotency-Key`, so a POST whose answer was lost can be sent again safely (Hermes replays the
  *   run it took, api_server_runs.py:805). A send that fails before its POST leaves nothing behind
- *   and can be sent again under the same key.
+ *   and can be sent again under the same key, unless it was acknowledged as queued: then it is kept
+ *   as failed, with its error. A duplicate that comes while the first answer is still being
+ *   prepared waits for it and gets the same outcome.
  * - Before a send is posted, the newest row id in its session is recorded as the send's floor
  *   (core/bindings.ts), so its prompt is never confused with an older turn.
  * - Runs belong to the sidecar, not to a connection: every ready connection gets their frames, a
@@ -90,7 +92,9 @@ export interface RunRef {
  * ended it: Hermes' own when it came on the stream; otherwise one the sidecar makes from the outcome
  * it learned (the run's status after its stream was swept, a run Hermes no longer knows, a run that
  * ended across a restart), with `synthesized: true` and no `seq`. When a previous process already
- * told its listeners the run ended, the end comes again with `replayed: true`.
+ * told its listeners the run ended, the end comes again with `replayed: true`. A send acknowledged
+ * as queued that fails before Hermes took it ends with a synthesized `run.failed` too; Hermes never
+ * had it, so its `RunRef.hermesRunId` is ''.
  */
 export type RunEventListener = (run: RunRef, event: HermesRunEvent, info: RunEventInfo) => void;
 
@@ -183,6 +187,11 @@ export class RunManager {
   private readonly pumps = new Set<Promise<void>>();
   /** Sends being prepared and posted (`post`): close waits for them as for the pumps. */
   private readonly posts = new Set<Promise<unknown>>();
+  /**
+   * The answer still being prepared for a reserved send (until it is on disk, or posted): a
+   * duplicate waits for it and shares its outcome, and the queue does not take the send before.
+   */
+  private readonly acking = new Map<string, { createdAt: number; done: Promise<void> }>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly sleepers = new Set<() => void>();
   private readonly listeners = new Set<RunEventListener>();
@@ -259,7 +268,12 @@ export class RunManager {
       if (existing.sessionKey !== sessionKey) throw invalidRequest('idempotencyKey was already used for another session');
       const unanswered = existing.status === 'lost' && existing.hermesRunId === null && existing.pendingText !== null;
       if (!unanswered) {
-        return { ack: { runId: key, status: SETTLED_SEND_STATUSES.has(existing.status) ? 'ok' : 'in_flight' }, begin: null };
+        // Still being saved or posted for the first caller: answer only once that is done, and with
+        // its refusal when it fails (the reservation is undone then)
+        const pending = this.acking.get(key);
+        if (pending && pending.createdAt === existing.createdAt) await pending.done;
+        const now = this.deps.state.send(key) ?? existing;
+        return { ack: { runId: key, status: SETTLED_SEND_STATUSES.has(now.status) ? 'ok' : 'in_flight' }, begin: null };
       }
     }
     if (!this.deps.directory.keys.owns(sessionKey)) {
@@ -287,8 +301,27 @@ export class RunManager {
       floorRowId: existing?.floorRowId ?? null,
       postAttempted: existing?.postAttempted === true,
     };
-    // The key is reserved before anything waits: a duplicate from now on finds it
+    // The key is reserved before anything waits: a duplicate from now on finds it, and waits for this answer
     this.deps.state.putSend(record);
+    let settle: (err?: unknown) => void = () => {};
+    const done = new Promise<void>((resolve, reject) => { settle = (err) => (err === undefined ? resolve() : reject(err)); });
+    done.catch(() => {});
+    this.acking.set(key, { createdAt: record.createdAt, done });
+    try {
+      const answer = await this.reserved(record, existing, text, busy, queue);
+      settle();
+      return answer;
+    } catch (err) {
+      settle(err ?? new Error('send failed'));
+      throw err;
+    } finally {
+      if (this.acking.get(key)?.done === done) this.acking.delete(key);
+    }
+  }
+
+  /** The rest of `send`, once the key is reserved: queue it on disk, or post it. */
+  private async reserved(record: SendRecord, existing: SendRecord | null, text: string, busy: boolean, queue: QueuedSend[]): Promise<{ ack: SendAck; begin: (() => void) | null }> {
+    const { key, sessionKey } = record;
     if (busy) {
       queue.push({ key, text });
       this.queues.set(sessionKey, queue);
@@ -331,6 +364,13 @@ export class RunManager {
     if (!this.holds(record)) return;
     if (previous) this.deps.state.putSend(previous);
     else this.deps.state.deleteSend(record.key);
+  }
+
+  /** A send acknowledged as queued that failed before Hermes took it: kept as `failed`, with its error. */
+  private fail(record: SendRecord, err: unknown): void {
+    if (!this.holds(record)) return;
+    const current = this.deps.state.send(record.key) ?? record;
+    this.deps.state.putSend({ ...current, status: 'failed', endedAt: Date.now(), pendingText: null, error: failureText(err, this.deps.scrub) });
   }
 
   private unqueue(sessionKey: string, key: string): void {
@@ -458,13 +498,18 @@ export class RunManager {
             floor = null;
             continue;
           }
-          this.restore(record, null);
-          throw new MethodError(ErrorCodes.NOT_FOUND, 'this Hermes session was deleted');
+          const gone = new MethodError(ErrorCodes.NOT_FOUND, 'this Hermes session was deleted');
+          if (acked) this.fail(record, gone);
+          else this.restore(record, null);
+          throw gone;
         }
         const unanswered = posted && err instanceof HermesError && (err.kind === 'network' || err.kind === 'timeout');
         if ((unanswered || postedBefore) && this.holds(record)) {
           // Hermes may hold it: keep the prompt, so a resend under the same key replays it
           this.deps.state.putSend({ ...posting, status: 'lost', endedAt: Date.now() });
+        } else if (acked) {
+          // Its caller was told it started: keep it, as a run that failed, with what went wrong
+          this.fail(record, err);
         } else {
           this.restore(record, null);
         }
@@ -569,6 +614,22 @@ export class RunManager {
       if (run && !run.endNotified) {
         this.deps.state.putRun({ ...run, endNotified: true });
         void this.deps.state.flush().catch((err) => this.deps.log.error('state write failed', { error: err }));
+      }
+    }
+  }
+
+  /**
+   * The end of a send acknowledged as queued that failed before Hermes took it: a synthesized
+   * `run.failed` with its error. Hermes never had it, so its `hermesRunId` is ''.
+   */
+  private notifyNeverPosted(record: SendRecord, error: string): void {
+    const ref: RunRef = { runId: record.key, sessionKey: record.sessionKey, hermesRunId: '' };
+    const event: HermesRunEvent = { event: 'run.failed', run_id: '', timestamp: Date.now() / 1000, error };
+    for (const listener of this.listeners) {
+      try {
+        listener(ref, event, { replayed: false, synthesized: true });
+      } catch (err) {
+        this.deps.log.error('run event listener failed', { error: err });
       }
     }
   }
@@ -774,16 +835,24 @@ export class RunManager {
       return;
     }
     const live = this.claim(record);
-    void this.track(this.post(live, record, next.text, true)).then(
+    // A send whose own first write is still out is taken only once it is on disk; when that write
+    // fails, its caller was refused and it is withdrawn
+    const saving = this.acking.get(record.key);
+    const saved = saving && saving.createdAt === record.createdAt
+      ? saving.done.catch(() => { throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true }); })
+      : Promise.resolve();
+    void this.track(saved.then(() => this.post(live, record, next.text, true))).then(
       () => this.startPump(live),
       (err) => {
         this.release(live);
         // A withdrawn send was already answered with an error, and one stopped by close is posted at
         // the next start: no frame says anything more about either
         if (!isWithdrawn(err) && !this.closing) {
-          const message = err instanceof MethodError || err instanceof HermesError ? err.message : 'the queued message could not be sent';
+          const message = failureText(err, this.deps.scrub);
           this.deps.log.warn('queued send failed', { runId: record.key, error: err });
-          this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: this.deps.scrub(message) }, null));
+          this.emit(live.translator.finish({ kind: 'failed', status: 'failed', error: message }, null));
+          // Kept as failed: run listeners hear it ended, as they hear of every run's end
+          if (this.deps.state.send(record.key)?.status === 'failed') this.notifyNeverPosted(record, message);
           this.nudge(sessionKey, record.key);
         }
         this.drain(sessionKey);
@@ -880,6 +949,12 @@ export class RunManager {
     ]);
     if (timer) clearTimeout(timer);
   }
+}
+
+/** What a failure says to a client: a method or Hermes error's message (scrubbed, short), else a plain sentence. */
+function failureText(err: unknown, scrub: (text: string) => string): string {
+  const message = err instanceof MethodError || err instanceof HermesError ? err.message : 'the queued message could not be sent';
+  return scrub(message).slice(0, 2_000);
 }
 
 function sendStatusFor(terminal: TerminalInfo): SendStatus {

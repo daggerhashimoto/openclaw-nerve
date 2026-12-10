@@ -207,7 +207,7 @@ describe('a queued send', () => {
     expect(await c.request('chat.abort', { sessionKey: MAIN })).toEqual({ ok: true, aborted: true, runIds: ['w-a'] });
   });
 
-  it('is not posted when the run before it ends while its first write is still out, and that write fails', async () => {
+  it('is not taken off the queue, nor posted, while its first write is still out, and not at all when that write fails', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });
     h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'first done' }]);
@@ -218,12 +218,12 @@ describe('a queued send', () => {
     const held = writes.holdNext((data) => data.includes('"wd-b"'), { fail: true });
     const queued = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'wd-b' });
     await held.reached;
-    // Meanwhile the run before it ends, and the queue moves on to it: it reads its floor, then waits for its write
+    // Meanwhile the run before it ends: the queue does not take the send before its own write is done
     const floorsBefore = floorReads();
     h.fake.store.openGate('first');
     await c.waitForRunEnd('wd-a');
-    await c.waitFor(() => floorReads() > floorsBefore);
-    await sleep(30);
+    await sleep(100);
+    expect(floorReads()).toBe(floorsBefore);
     held.release();
     await expect(queued).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     await sleep(150);
@@ -238,21 +238,51 @@ describe('a queued send', () => {
     expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first', 'second']);
   });
 
-  it('that fails before its POST can be sent again under the same key', async () => {
+  it('acknowledged, that fails before its POST, is kept as failed with its error, and answers a resend as settled', async () => {
     const writes = new TestStateWriter();
     const c = await setup({ sidecar: { stateWriter: writes.write } });
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'f-a' });
-    await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' })).toEqual({ runId: 'f-b', status: 'started' });
     // The write before its POST fails: every write that holds it as being posted
     writes.failNext({ times: 5, match: (data) => /"f-b":\{[^}]*"status":"posting"/.test(data) });
     await c.request('chat.abort', { sessionKey: MAIN, runId: 'f-a' });
     await c.waitForRunEnd('f-b');
     expect(c.streamKinds('f-b').at(-1)).toBe('chat:error');
     writes.clear();
-    expect(h.sidecar.ctx.state.send('f-b')).toBeNull();
-    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' })).toEqual({ runId: 'f-b', status: 'started' });
-    await c.waitFor(() => c.streamKinds('f-b').includes('chat:final'));
+    // Its caller was told it started: it stays, as a failed run with what went wrong
+    expect(h.sidecar.ctx.state.send('f-b')).toMatchObject({ status: 'failed', error: 'the message could not be saved; try again', pendingText: null });
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'next', idempotencyKey: 'f-b' })).toEqual({ runId: 'f-b', status: 'ok' });
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['long']);
+  });
+
+  it('answers a duplicate only once the first is on disk, and with the first one\'s refusal when it is not', async () => {
+    const writes = new TestStateWriter();
+    const c = await setup({ sidecar: { stateWriter: writes.write } });
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'dup-a' });
+    // The first write of B is held, then fails
+    const held = writes.holdNext((data) => data.includes('"dup-b"'), { fail: true });
+    const first = c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dup-b' });
+    await held.reached;
+    const duplicate = c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dup-b' });
+    let answered = false;
+    void duplicate.then(() => { answered = true; }, () => { answered = true; });
+    await sleep(50);
+    expect(answered).toBe(false);
+    held.release();
+    await expect(first).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await expect(duplicate).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(h.sidecar.ctx.state.send('dup-b')).toBeNull();
+    // When the first is written, the duplicate answers in_flight after it
+    const held2 = writes.holdNext((data) => data.includes('"dup-c"'));
+    const first2 = c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dup-c' });
+    await held2.reached;
+    const duplicate2 = c.request('chat.send', { sessionKey: MAIN, message: 'queued', idempotencyKey: 'dup-c' });
+    held2.release();
+    expect(await first2).toEqual({ runId: 'dup-c', status: 'started' });
+    expect(await duplicate2).toEqual({ runId: 'dup-c', status: 'in_flight' });
+    await c.request('chat.abort', { sessionKey: MAIN });
   });
 });
 

@@ -67,9 +67,11 @@ describe('a send during a reset', () => {
     expect(c.runKinds('o-2')).toContain('chat:final');
     expect(runBodies().at(-1)).toMatchObject({ session_id: old });
     expect(hermesIdOf(MAIN)).toBe(old);
-    // The session made for the reset was removed again; history still holds both turns
-    const made = [...h.fake.store.fenced];
-    expect(made).toHaveLength(1);
+    // The session made for the reset is removed again, after the refusal went out
+    // (core/sessionDirectory.ts discard); history still holds both turns
+    await until(() => h.fake.store.fenced.size === 1, 'the removal');
+    expect([...h.fake.store.fenced]).not.toContain(old);
+    expect(h.fake.store.sessions.has(old)).toBe(true);
     const read = await c.request('chat.history', { sessionKey: MAIN }) as { sessionId: string; messages: Array<{ role: string }> };
     expect(read.sessionId).toBe(old);
     expect(read.messages.filter((m) => m.role === 'user')).toHaveLength(2);

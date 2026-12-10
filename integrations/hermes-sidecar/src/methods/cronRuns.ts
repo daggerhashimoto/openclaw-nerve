@@ -20,9 +20,11 @@
  * Hermes' home directory (persistence/authority/bindings.py:46-54, the profile id being that path,
  * gateway/session_authorities.py:207), which the sidecar does not know.
  *
- * A name is not an identity: jobs are renamed, and a name can pass from one job to another. So a
- * title links a run to a job only on evidence:
- * - the run's session id or title names the job id (pre-1.0 ids, "cron <job id>");
+ * A name is not an identity: jobs are renamed, a name can pass from one job to another, and a name
+ * can look like another job's id. So a title links a run to a job only on evidence:
+ * - the run's session id names the job (pre-1.0 ids), or its title is the one Hermes writes only
+ *   when it cannot title the run by name: "cron <job id>" with no time (cron/scheduler.py:2060-2061,
+ *   :2067-2069). A title with a time is always a name, even when it looks like an id;
  * - the sidecar saw that job hold that name both before and after the run started, and saw no other
  *   job hold it then (`NameHistory`, kept in the state from every jobs list it reads);
  * - or the run is the job's last one: the job is the only one named so now, and its `last_run_at`
@@ -108,14 +110,21 @@ function rootOf(session: HermesSession): string {
   return typeof root === 'string' && root.length > 0 ? root : session.id;
 }
 
-/** The names Hermes may have titled a job's runs by. */
+/**
+ * The names Hermes may have titled a job's runs by (cron/scheduler.py:2445 `name or prompt or id`,
+ * then :2058). At most two: the name, and the prompt or the id.
+ */
 function basesOf(job: HermesJob): string[] {
   const name = typeof job.name === 'string' ? job.name : '';
   const bases = [titleBase(name)];
   // The API shows a nameless job under a label made from its prompt's first 50 characters
-  // (cron/jobs.py:516-524), while a run is titled from the prompt itself (cron/scheduler.py:2445)
+  // (cron/jobs.py:516-524), while a run is titled from the prompt itself
   const prompt = typeof job.prompt === 'string' ? job.prompt : '';
-  if (prompt && name.trim() === Array.from(prompt).slice(0, 50).join('').trim()) bases.push(titleBase(prompt));
+  if (prompt.trim() && name.trim() === Array.from(prompt).slice(0, 50).join('').trim()) bases.push(titleBase(prompt));
+  // With neither name nor prompt a run is titled by the job's id, while the API shows a label made
+  // from its skills or script (cron/jobs.py:516-524): the id is one of its names then, and a run
+  // titled so is linked by the name history like any other name
+  else if (!prompt.trim() && isHermesJobId(job.id)) bases.push(job.id);
   return [...new Set(bases.filter((b) => b.length > 0))].sort();
 }
 
@@ -158,6 +167,10 @@ export function parseNameHistory(value: unknown): NameHistory | null {
  * Record the names these jobs hold now. A name seen again extends its segment (written at most
  * every few minutes, or now with `exact`); a new name starts one. `since` is when a job made by the
  * sidecar got its name (its creation), for a job the history does not hold yet.
+ *
+ * `now` is when the read was asked for: the names in its answer were held then or later. A read
+ * asked for before the latest sighting recorded (one that overlapped a rename by this sidecar)
+ * adds nothing, so an old name cannot be stamped after the new one was seen.
  */
 export function observeNames(
   table: ExtensionTable<NameHistory>,
@@ -172,6 +185,7 @@ export function observeNames(
     const key = h.join('\n');
     const history = table.get(job.id);
     const last = history?.s[history.s.length - 1];
+    if (last && now < last.t) continue;
     if (!history || !last) {
       const from = options.since !== undefined && options.since <= now ? options.since : now;
       table.set(job.id, { s: [{ h, f: from, t: now }] });
@@ -252,8 +266,6 @@ export class JobIndex {
     const read = readRunTitle(session.title);
     if (!read) return null;
     if ('jobId' in read) return read.jobId;
-    // A job with neither name nor prompt is titled by its id (cron/scheduler.py:2445, :2058)
-    if (isHermesJobId(read.base)) return read.base;
     if (!this.titles) return null;
     const name = nameHash(read.base);
     const started = secondsMs(session.started_at) ?? secondsMs(session.ended_at);

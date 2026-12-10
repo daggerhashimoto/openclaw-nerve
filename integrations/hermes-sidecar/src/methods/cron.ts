@@ -203,8 +203,10 @@ const list: Handler = async (params, ctx) => {
   // A Hermes job belongs to the one agent and to no conversation
   if (!agentMatches(ctx, agentId) || !agentMatches(ctx, sessionAgentId) || sessionKey !== undefined) return empty;
 
+  // A name seen in an answer was held when the request went out, or later: stamp it with that time
+  const asked = Date.now();
   const { jobs, truncated, skipped } = await hermes(ctx, null, () => ctx.hermes.jobs.list());
-  observeNames(nameHistory(ctx), jobs, Date.now());
+  observeNames(nameHistory(ctx), jobs, asked);
   if (skipped > 0) ctx.log.warn('Hermes listed jobs the sidecar cannot show (no usable id, or an id listed twice)', { skipped });
   const showDisabled = enabled === 'all' || enabled === 'disabled' || (enabled === undefined && includeDisabled);
   let views = jobs.map((job) => ({ job, view: toCronJob(job, ctx.agentId) })).filter(({ job, view }) => {

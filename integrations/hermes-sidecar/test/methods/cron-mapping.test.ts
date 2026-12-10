@@ -471,11 +471,12 @@ describe('cron run sessions', () => {
     expect(readRunTitle('A chat about cron · notes')).toBeNull();
     expect(titleBase(`  ${'x'.repeat(70)}  y `)).toBe('x'.repeat(60));
     expect(titleBase('Morning\n\tdigest')).toBe('Morning digest');
-    // Ids, and a job titled by its id, need no name history
+    // A pre-1.0 session id and Hermes' untimed fallback title name the job: no name history needed
     const index = new JobIndex([renamed], null, 0);
     expect(index.jobOf({ ...session, title: 'cron 07ef41b0e7f1' })).toBe('07ef41b0e7f1');
-    expect(index.jobOf({ ...session, title: '07ef41b0e7f1 · Dec 09 21:40' })).toBe('07ef41b0e7f1');
     expect(index.jobOf({ ...session, id: 'cron_07ef41b0e7f1_20261209_214058', title: null })).toBe('07ef41b0e7f1');
+    // A timed title is a name, even when it looks like an id
+    expect(index.jobOf({ ...session, title: '07ef41b0e7f1 · Dec 09 21:40' })).toBeNull();
     expect(index.jobOf({ ...session, _lineage_root_id: { not: 'text' } as unknown as string, title: null })).toBeNull();
   });
 
@@ -506,6 +507,39 @@ describe('cron run sessions', () => {
     expect(index.jobOf(runOf('Morning', at('2026-12-09T10:30:00Z')))).toBeNull();
     // Before the sidecar first saw the job, nothing either
     expect(index.jobOf(runOf('Digest', at('2026-12-09T07:00:00Z')))).toBeNull();
+  });
+
+  it('take a name that looks like another job\'s id for a name', () => {
+    const history = memoryTable<NameHistory>();
+    // Job A is named with job B's id; B has a name and a prompt of its own
+    const a = { ...digest, id: 'aaaaaaaaaaaa', name: 'bbbbbbbbbbbb' };
+    const b = { ...other, id: 'bbbbbbbbbbbb' };
+    observeNames(history, [a, b], at('2026-12-09T08:00:00Z'));
+    const run = runOf('bbbbbbbbbbbb', at('2026-12-09T09:00:00Z'));
+    expect(new JobIndex([a, b], history, at('2026-12-09T10:00:00Z')).jobOf(run)).toBe(a.id);
+    // A job with neither name nor prompt is titled by its id: then both hold the text, and neither gets the run
+    const promptless = { ...b, prompt: '', skills: ['daily-digest'], name: 'daily-digest' };
+    const both = memoryTable<NameHistory>();
+    observeNames(both, [a, promptless], at('2026-12-09T08:00:00Z'));
+    expect(new JobIndex([a, promptless], both, at('2026-12-09T10:00:00Z')).jobOf(run)).toBeNull();
+    // Alone, such a job's runs are its own, by the same history
+    const alone = memoryTable<NameHistory>();
+    observeNames(alone, [promptless], at('2026-12-09T08:00:00Z'));
+    expect(new JobIndex([promptless], alone, at('2026-12-09T10:00:00Z')).jobOf(run)).toBe(b.id);
+  });
+
+  it('do not let a read asked for before a rename record the old name after the new one', () => {
+    const history = memoryTable<NameHistory>();
+    observeNames(history, [digest], at('2026-12-09T08:00:00Z'));
+    observeNames(history, [{ ...digest, name: 'Morning' }], at('2026-12-09T09:00:00Z'), { exact: true });
+    // A list asked for at 08:59, answered after the rename, still says Digest
+    observeNames(history, [digest], at('2026-12-09T08:59:00Z'));
+    expect(history.get(digest.id)!.s.map((segment) => [segment.f, segment.t])).toEqual([
+      [at('2026-12-09T08:00:00Z'), at('2026-12-09T08:00:00Z')],
+      [at('2026-12-09T09:00:00Z'), at('2026-12-09T09:00:00Z')],
+    ]);
+    const index = new JobIndex([{ ...digest, name: 'Morning' }], history, at('2026-12-09T10:00:00Z'));
+    expect(index.jobOf(runOf('Digest', at('2026-12-09T09:30:00Z')))).toBeNull();
   });
 
   it('leave a run unlinked when two jobs held its name then', () => {

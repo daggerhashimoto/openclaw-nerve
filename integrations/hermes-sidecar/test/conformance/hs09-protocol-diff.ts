@@ -26,13 +26,31 @@ export interface MethodNames {
   methods: Record<string, string | null>;
 }
 
+/** One vendored schema file and its name under test/fixtures. */
+export interface VendoredFile {
+  file: string;
+  schema: ProtocolSchema;
+}
+
+export interface Vendored {
+  subset: ProtocolSchema;
+  cards: VendoredFile[];
+  names: MethodNames;
+}
+
+export const SUBSET_FILE = 'protocol-subset.schema.json';
+
 export interface ProtocolDiff {
+  /** The root frame union (`oneOf` and its `discriminator`) differs: every frame is checked against it. */
+  rootChanged: boolean;
   /** Manifest methods the release no longer has. */
   manifestMissing: string[];
   /** Manifest methods whose scope changed: the registry would enforce the old one. */
   scopeChanges: Array<{ method: string; from: string | null; to: string | null }>;
-  /** Vendored definitions (core and every card's) that the release defines differently. */
+  /** Vendored definitions (core and every card's) that the release defines differently, in any copy. */
   changedDefinitions: string[];
+  /** Each vendored copy that differs, as `<file>: <definition>` (a definition can be vendored in several files). */
+  changedCopies: string[];
   /** Vendored definitions the release no longer has. */
   missingDefinitions: string[];
   /** Methods the release adds or drops against the vendored list of names (for the code scan). */
@@ -49,30 +67,77 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export function diffProtocol(vendored: { subset: ProtocolSchema; cards: ProtocolSchema[]; names: MethodNames }, release: ProtocolSchema): ProtocolDiff {
+export function diffProtocol(vendored: Vendored, release: ProtocolSchema): ProtocolDiff {
   const manifest = Object.entries(vendored.subset.methods);
-  const definitions = new Map<string, unknown>();
-  for (const file of [vendored.subset, ...vendored.cards]) {
-    for (const [name, definition] of Object.entries(file.definitions ?? {})) definitions.set(name, definition);
+  const files: VendoredFile[] = [{ file: SUBSET_FILE, schema: vendored.subset }, ...vendored.cards];
+  const changedCopies: string[] = [];
+  const changed = new Set<string>();
+  const missing = new Set<string>();
+  // Every copy is compared on its own: one file that still matches must not hide another that does not
+  for (const { file, schema } of files) {
+    for (const [name, definition] of Object.entries(schema.definitions ?? {})) {
+      if (!(name in (release.definitions ?? {}))) missing.add(name);
+      else if (canonical(release.definitions[name]) !== canonical(definition)) {
+        changed.add(name);
+        changedCopies.push(`${file}: ${name}`);
+      }
+    }
   }
   const releaseNames = new Set(Object.keys(release.methods ?? {}));
   const vendoredNames = new Set(Object.keys(vendored.names.methods));
+  const root = (schema: ProtocolSchema) => canonical({ oneOf: schema.oneOf ?? null, discriminator: schema.discriminator ?? null });
   return {
+    rootChanged: root(vendored.subset) !== root(release),
     manifestMissing: manifest.filter(([name]) => !releaseNames.has(name)).map(([name]) => name).sort(),
     scopeChanges: manifest
       .filter(([name, entry]) => releaseNames.has(name) && (release.methods[name].scope ?? null) !== (entry.scope ?? null))
       .map(([name, entry]) => ({ method: name, from: entry.scope ?? null, to: release.methods[name].scope ?? null }))
       .sort((a, b) => a.method.localeCompare(b.method)),
-    changedDefinitions: [...definitions].filter(([name, definition]) => name in (release.definitions ?? {}) && canonical(release.definitions[name]) !== canonical(definition)).map(([name]) => name).sort(),
-    missingDefinitions: [...definitions.keys()].filter((name) => !(name in (release.definitions ?? {}))).sort(),
+    changedDefinitions: [...changed].sort(),
+    changedCopies: changedCopies.sort(),
+    missingDefinitions: [...missing].sort(),
     addedMethods: [...releaseNames].filter((name) => !vendoredNames.has(name)).sort(),
     removedMethods: [...vendoredNames].filter((name) => !releaseNames.has(name)).sort(),
   };
 }
 
+/**
+ * Why a file cannot be a release's protocol.schema.json; empty when it can. Checked before
+ * anything is compared or written, so a wrong file never replaces a vendored one.
+ */
+export function releaseProblems(value: unknown): string[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return ['not a JSON object'];
+  const schema = value as Partial<ProtocolSchema>;
+  const problems: string[] = [];
+  const methods = schema.methods;
+  if (!methods || typeof methods !== 'object' || Array.isArray(methods) || Object.keys(methods).length === 0) problems.push('no `methods` map');
+  else if (Object.values(methods).some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry))) problems.push('a `methods` entry is not an object');
+  const definitions = schema.definitions;
+  if (!definitions || typeof definitions !== 'object' || Array.isArray(definitions) || Object.keys(definitions).length === 0) problems.push('no `definitions` map');
+  if (!Array.isArray(schema.oneOf) || schema.oneOf.length === 0) problems.push('no root frame union (`oneOf`)');
+  return problems;
+}
+
+/** The release a vendored file says it came from (its `x-provenance`, or the names file's `version`). */
+export function releaseOf(file: object): string | null {
+  const { version, 'x-provenance': provenance } = file as { version?: unknown; 'x-provenance'?: unknown };
+  if (typeof version === 'string') return version;
+  const match = typeof provenance === 'string' ? /@openclaw\/gateway-protocol (\S+?)[,\s]/.exec(provenance) : null;
+  return match ? match[1] : null;
+}
+
+/** Each vendored file and the release it says it came from: all must agree. */
+export function vendoredReleases(vendored: Vendored): Array<{ file: string; release: string | null }> {
+  return [
+    { file: SUBSET_FILE, release: releaseOf(vendored.subset) },
+    ...vendored.cards.map(({ file, schema }) => ({ file, release: releaseOf(schema) })),
+    { file: 'protocol/hs-09.method-names.json', release: releaseOf(vendored.names) },
+  ];
+}
+
 /** Whether a diff touches what the sidecar relies on (new or dropped methods elsewhere do not). */
 export function diffMatters(diff: ProtocolDiff): boolean {
-  return diff.manifestMissing.length > 0 || diff.scopeChanges.length > 0 || diff.changedDefinitions.length > 0 || diff.missingDefinitions.length > 0;
+  return diff.rootChanged || diff.manifestMissing.length > 0 || diff.scopeChanges.length > 0 || diff.changedDefinitions.length > 0 || diff.missingDefinitions.length > 0;
 }
 
 /** The list of names to vendor from a release: every method and its scope. */
@@ -91,14 +156,14 @@ export function methodNamesOf(release: ProtocolSchema, version: string): MethodN
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 export const METHOD_NAMES_FILE = path.join(FIXTURES, 'protocol/hs-09.method-names.json');
 
-export function readVendored(): { subset: ProtocolSchema; cards: ProtocolSchema[]; names: MethodNames } {
+export function readVendored(): Vendored {
   const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as ProtocolSchema;
   const cards = readdirSync(path.join(FIXTURES, 'protocol'))
     .filter((name) => /^hs-\d{2}\.schema\.json$/.test(name))
     .sort()
-    .map((name) => read(path.join(FIXTURES, 'protocol', name)));
+    .map((name) => ({ file: `protocol/${name}`, schema: read(path.join(FIXTURES, 'protocol', name)) }));
   return {
-    subset: read(path.join(FIXTURES, 'protocol-subset.schema.json')),
+    subset: read(path.join(FIXTURES, SUBSET_FILE)),
     cards,
     names: JSON.parse(readFileSync(METHOD_NAMES_FILE, 'utf8')) as MethodNames,
   };
@@ -107,9 +172,13 @@ export function readVendored(): { subset: ProtocolSchema; cards: ProtocolSchema[
 /** A readable report of a diff, one line per finding. */
 export function describeDiff(diff: ProtocolDiff): string[] {
   const lines: string[] = [];
+  if (diff.rootChanged) lines.push('frame union changed: the root `oneOf` every frame is checked against');
   for (const name of diff.manifestMissing) lines.push(`method gone: ${name} (the manifest lists it)`);
   for (const change of diff.scopeChanges) lines.push(`scope changed: ${change.method} ${change.from ?? '(none)'} -> ${change.to ?? '(none)'}`);
-  for (const name of diff.changedDefinitions) lines.push(`definition changed: ${name}`);
+  for (const name of diff.changedDefinitions) {
+    const files = diff.changedCopies.filter((copy) => copy.endsWith(`: ${name}`)).map((copy) => copy.slice(0, -(name.length + 2)));
+    lines.push(`definition changed: ${name} (in ${files.join(', ')})`);
+  }
   for (const name of diff.missingDefinitions) lines.push(`definition gone: ${name}`);
   if (diff.addedMethods.length > 0) lines.push(`methods added (not used by the sidecar): ${diff.addedMethods.join(', ')}`);
   if (diff.removedMethods.length > 0) lines.push(`methods removed: ${diff.removedMethods.join(', ')}`);

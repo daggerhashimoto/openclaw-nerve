@@ -21,7 +21,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describeDiff, diffMatters, diffProtocol, METHOD_NAMES_FILE, methodNamesOf, readVendored, type ProtocolSchema } from './hs09-protocol-diff.js';
+import { describeDiff, diffMatters, diffProtocol, METHOD_NAMES_FILE, methodNamesOf, readVendored, releaseProblems, type ProtocolSchema } from './hs09-protocol-diff.js';
 
 const PACKAGE = '@openclaw/gateway-protocol';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -66,7 +66,21 @@ function main(): void {
   const { schemaPath, version, cleanup } = locate(target, flags.has('--keep'));
   let failed = false;
   try {
-    const release = JSON.parse(readFileSync(schemaPath, 'utf8')) as ProtocolSchema;
+    // A file that is not a release's schema is refused before anything is compared or written
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(schemaPath, 'utf8'));
+    } catch {
+      parsed = null;
+    }
+    const problems = parsed === null ? ['not JSON'] : releaseProblems(parsed);
+    if (flags.has('--write-names') && version === 'unknown') problems.push('its release is unknown (no package.json beside it): pass a version, or the unpacked package');
+    if (problems.length > 0) {
+      process.stderr.write(`${schemaPath} is not a usable protocol.schema.json: ${problems.join('; ')}\n`);
+      process.exitCode = 2;
+      return;
+    }
+    const release = parsed as ProtocolSchema;
     const vendored = readVendored();
     const diff = diffProtocol(vendored, release);
     process.stdout.write(`${PACKAGE} ${version} against the vendored ${vendored.names.version}:\n`);

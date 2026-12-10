@@ -777,6 +777,9 @@ app.post('/api/gateway/session-patch', rateLimitGeneral, async (c) => {
         result.model = body.model;
       }
     } catch (err) {
+      // No session_status tool on a gateway that lists its methods: there is no way to change the model
+      const missing = unsupportedRequirement(err);
+      if (missing) return gatewayUnsupported(c, missing);
       console.warn('[gateway/session-patch] session_status model change failed:', (err as Error).message);
       result.ok = false;
       result.error = `Model change failed: ${(err as Error).message}`;

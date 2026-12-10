@@ -18,7 +18,10 @@ import { getSessionKey } from '@/types';
 import { getSessionType } from '@/features/sessions/sessionTree';
 import { getSessionAgentId } from '@/features/sessions/sessionKeys';
 import { isGatewayRefusal } from '@/lib/gatewayRequestError';
-import { fetchGatewayRoute, useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+
+/** The HTTP fallback for a model change; it answers "not available" when the gateway has no way to change it. */
+const SESSION_PATCH_URL = '/api/gateway/session-patch';
 import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
 import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
@@ -260,6 +263,10 @@ export interface UseModelEffortReturn {
   handleModelChange: (next: string) => Promise<void>;
   handleEffortChange: (next: string) => Promise<void>;
   controlsDisabled: boolean;
+  /** The gateway takes no model change: no sessions.patch, and its HTTP fallback answered "not available". */
+  modelChangeUnavailable?: boolean;
+  /** The gateway takes no effort change: it listed its methods without sessions.patch. */
+  effortChangeUnavailable?: boolean;
   uiError: string | null;
   /**
    * A native agent cannot run under this chat's permissions and the gateway lets the operator move
@@ -661,11 +668,14 @@ export function useModelEffort(): UseModelEffortReturn {
   }, [currentSession, modelOptionsList]);
 
   // A gateway that listed its methods without sessions.patch cannot take a model or effort change.
-  // A gateway that listed its methods without sessions.patch cannot take a model or effort change.
+  // Without sessions.patch the effort cannot change. The model still can, through the HTTP fallback
+  // (the gateway's session_status tool), until that answers "not available" on this connection.
   const patchAbsent = useGatewayLacks('sessions.patch');
+  const httpPatchUnsupported = useGatewayRouteUnsupported(SESSION_PATCH_URL);
+  const modelChangeUnavailable = patchAbsent && httpPatchUnsupported;
   // A chat that starts on another model needs sessions.create; without it no such chat is offered.
   const createAbsent = useGatewayLacks('sessions.create');
-  const controlsDisabled = connectionState !== 'connected' || !currentSession || patchAbsent;
+  const controlsDisabled = connectionState !== 'connected' || !currentSession;
 
   // Model change strategy:
   // 1. Try WS RPC sessions.patch (fast, direct)
@@ -687,7 +697,7 @@ export function useModelEffort(): UseModelEffortReturn {
 
   const handleModelChange = useCallback(async (nextInput: string) => {
     let next = nextInput;
-    if (controlsDisabled) return;
+    if (controlsDisabled || modelChangeUnavailable) return;
     setUiError(null);
     setNewChatOffer(null);
     setPendingNativePermissions(null);
@@ -791,7 +801,7 @@ export function useModelEffort(): UseModelEffortReturn {
         if (!fallbackModel) {
           throw new Error('No primary model is available to apply inherited default model state');
         }
-        const res = await fetch('/api/gateway/session-patch', {
+        const res = await fetchGatewayRoute(SESSION_PATCH_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sessionKey: currentSession, model: fallbackModel }),
@@ -875,7 +885,7 @@ export function useModelEffort(): UseModelEffortReturn {
       // The gateway refused to move this chat to a native agent: a chat that starts on it can work.
       if (refusal && nativePick && !createAbsent) setNewChatOffer({ model: next, name: pickedName });
     }
-  }, [controlsDisabled, createAbsent, selectedModel, rpc, currentSession, sessions, recordPickedModel, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
+  }, [controlsDisabled, modelChangeUnavailable, createAbsent, selectedModel, rpc, currentSession, sessions, recordPickedModel, refreshSessions, modelOptionsList, primaryModel, primaryModelId, model]);
 
   const confirmNativePermissions = useCallback(async () => {
     const pending = pendingNativePermissions;
@@ -958,7 +968,7 @@ export function useModelEffort(): UseModelEffortReturn {
   const handleEffortChange = useCallback(async (next: string) => {
     // The gateway would store a level for a native agent that chooses its own, and the agent would
     // never see it: send nothing.
-    if (controlsDisabled || effortUnavailableReason) return;
+    if (controlsDisabled || patchAbsent || effortUnavailableReason) return;
     setUiError(null);
 
     const prev = selectedEffort;
@@ -1012,7 +1022,7 @@ export function useModelEffort(): UseModelEffortReturn {
       effortLockUntilRef.current = 0;
       setUiError(`Effort: ${errMsg}`);
     }
-  }, [controlsDisabled, effortUnavailableReason, selectedEffort, rpc, currentSession, updateSession]);
+  }, [controlsDisabled, patchAbsent, effortUnavailableReason, selectedEffort, rpc, currentSession, updateSession]);
 
   // The button and the list's inherited option name the same model: the primary's own text when
   // the catalog says which it is, else the plain word. The raw value `primary` is never shown.
@@ -1079,6 +1089,8 @@ export function useModelEffort(): UseModelEffortReturn {
     handleModelChange,
     handleEffortChange,
     controlsDisabled,
+    modelChangeUnavailable,
+    effortChangeUnavailable: patchAbsent,
     uiError: uiError ?? catalogError,
     nativePermissionsPrompt,
     confirmNativePermissions,

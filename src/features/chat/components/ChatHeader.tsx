@@ -72,7 +72,6 @@ export function ChatHeader({
   // Optional buttons whose gateway method is known to be absent are not offered at all.
   const resetAbsent = useGatewayLacks('sessions.reset');
   const callAbsent = useGatewayLacks('talk.catalog', 'talk.client.create');
-  const pickAbsent = useGatewayLacks('sessions.patch');
   const {
     modelOptions,
     effortOptions,
@@ -86,6 +85,8 @@ export function ChatHeader({
     handleModelChange,
     handleEffortChange,
     controlsDisabled,
+    modelChangeUnavailable = false,
+    effortChangeUnavailable = false,
     uiError,
     nativePermissionsPrompt,
     confirmNativePermissions,
@@ -94,7 +95,7 @@ export function ChatHeader({
     startNewChatOnModel,
   } = useModelEffort();
 
-  const modelSelectorDisabled = controlsDisabled || modelOptions.length === 0;
+  const modelSelectorDisabled = controlsDisabled || modelChangeUnavailable || modelOptions.length === 0;
   const visibleModelOptions = modelOptions.length > 0
     ? modelOptions
     : [{ value: '', label: 'No configured models' }];
@@ -183,7 +184,7 @@ export function ChatHeader({
               onChange={handleModelChange}
               ariaLabel="Model"
               disabled={modelSelectorDisabled}
-              title={controlsDisabled ? (pickAbsent ? 'Not available on this gateway' : 'Connect to gateway to change model') : uiError || selectedModelTitle || undefined}
+              title={controlsDisabled ? 'Connect to gateway to change model' : modelChangeUnavailable ? 'Not available on this gateway' : uiError || selectedModelTitle || undefined}
               triggerClassName={`max-w-full sm:max-w-[15rem] ${selectTriggerClass}`}
               menuClassName="min-w-[180px] sm:min-w-[220px]"
               displayLabel={modelButtonLabel}
@@ -195,8 +196,8 @@ export function ChatHeader({
               value={selectedEffort}
               onChange={handleEffortChange}
               ariaLabel="Effort"
-              disabled={controlsDisabled || Boolean(effortUnavailableReason)}
-              title={controlsDisabled ? (pickAbsent ? 'Not available on this gateway' : 'Connect to gateway to change effort') : effortUnavailableReason ?? undefined}
+              disabled={controlsDisabled || effortChangeUnavailable || Boolean(effortUnavailableReason)}
+              title={controlsDisabled ? 'Connect to gateway to change effort' : effortChangeUnavailable ? 'Not available on this gateway' : effortUnavailableReason ?? undefined}
               triggerClassName={`max-w-full sm:max-w-none ${selectTriggerClass}`}
               displayLabel={selectedEffortLabel}
               options={effortOptions}

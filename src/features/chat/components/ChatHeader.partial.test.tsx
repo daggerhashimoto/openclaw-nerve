@@ -20,8 +20,12 @@ const hook = {
   uiError: null,
 };
 
-function renderHeader(controlsDisabled = false) {
-  vi.mocked(useModelEffort).mockReturnValue({ ...hook, controlsDisabled } as unknown as ReturnType<typeof useModelEffort>);
+function renderHeader(unavailable = false) {
+  vi.mocked(useModelEffort).mockReturnValue({
+    ...hook,
+    modelChangeUnavailable: unavailable,
+    effortChangeUnavailable: unavailable,
+  } as unknown as ReturnType<typeof useModelEffort>);
   render(<ChatHeader onReset={() => {}} onCall={() => {}} onAbort={() => {}} isGenerating={false} agentName="Stub (main)" />);
 }
 
@@ -38,7 +42,7 @@ describe('ChatHeader on a partial gateway', () => {
     expect(screen.getByTestId('chat-call-button')).toBeInTheDocument();
   });
 
-  it('hides Reset without sessions.reset and Call without talk.*, and titles the disabled picker', () => {
+  it('hides Reset without sessions.reset and Call without talk.*, and titles the selects the gateway cannot change', () => {
     act(() => publishGatewayMethods(new Set(['chat.send', 'chat.history'])));
     renderHeader(true);
     expect(screen.queryByRole('button', { name: 'Reset session' })).not.toBeInTheDocument();

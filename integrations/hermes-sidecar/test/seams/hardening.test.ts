@@ -70,6 +70,18 @@ describe('hardening hooks', () => {
     await expect(c.request('agents.list')).resolves.toBeDefined();
   });
 
+  it('passes a refusal\'s retryable on to the client', async () => {
+    // Built outside the hook, so a hardening whose Refusal has no `retryable` field yet still type-checks
+    const slowDown = { code: ErrorCodes.UNAVAILABLE, message: 'slow down', retryable: true };
+    let calls = 0;
+    h = await startHarness({ sidecar: { hardening: { admitRequest: () => (++calls === 2 ? slowDown : null) } } });
+    const c = await h.client();
+    await c.request('agents.list');
+    c.send({ type: 'req', id: 'limited', method: 'agents.list', params: {} });
+    await c.waitFor(() => c.frames.some((f) => f.id === 'limited'));
+    expect(c.frames.find((f) => f.id === 'limited')).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE', message: 'slow down', retryable: true } });
+  });
+
   it('refuses an HTTP request, and sets limits', async () => {
     h = await startHarness({
       sidecar: {

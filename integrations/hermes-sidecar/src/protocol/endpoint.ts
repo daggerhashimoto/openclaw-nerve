@@ -36,6 +36,25 @@ import { scopeAllows } from './scopes.js';
 /** Events the protocol layer sends itself. */
 export const PROTOCOL_EVENTS = ['connect.challenge', 'tick', 'shutdown'] as const;
 
+/**
+ * The close reasons a refused connect may give (always with code 1008). Nerve's proxy
+ * (server/lib/ws-proxy.ts, its gateway `close` handler) connects again without its device block
+ * when a 1008 close reason holds one of these, as it does with an OpenClaw gateway. Any other
+ * reason a refusal names is sent as `refused`: a close reason is never free text.
+ */
+export const CONNECT_CLOSE_REASONS = ['device token mismatch', 'device signature invalid', 'unknown device', 'pairing required'] as const;
+export type ConnectCloseReason = (typeof CONNECT_CLOSE_REASONS)[number];
+
+/** A refused connect: the error `connect` is answered with, and the close reason (default `refused`). */
+export interface ConnectRefusal {
+  code: ErrorCode;
+  message: string;
+  closeReason?: ConnectCloseReason;
+}
+
+/** A frame before `connect` is at most this long, as on an OpenClaw gateway: the client has not shown the token yet. */
+export const MAX_PRECONNECT_FRAME_BYTES = 64 * 1024;
+
 export interface EndpointOptions<Ctx> {
   registry: MethodRegistry<Ctx>;
   ctx: Ctx;
@@ -52,8 +71,8 @@ export interface EndpointOptions<Ctx> {
   challengeTimeoutMs?: number;
   maxConnections?: number;
   maxInFlight?: number;
-  /** After the token matched, before hello-ok: a refusal closes the socket (hardening.ts). */
-  admitConnect?: (conn: Connection, request: ConnectRequest) => { code: ErrorCode; message: string } | null;
+  /** After the token matched, before hello-ok: a refusal closes the socket (hardening.ts), with its close reason. */
+  admitConnect?: (conn: Connection, request: ConnectRequest) => ConnectRefusal | null;
   /** Before a request is dispatched: a refusal answers it, and the connection goes on. */
   admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string } | null;
 }
@@ -112,6 +131,10 @@ export class GatewayEndpoint<Ctx> {
     ws.on('message', (data: RawData, isBinary: boolean) => {
       if (isBinary) {
         conn.close(1003, 'binary frames are not supported');
+        return;
+      }
+      if (!conn.ready && rawLength(data) > MAX_PRECONNECT_FRAME_BYTES) {
+        conn.close(1009, 'frame too large before connect');
         return;
       }
       const work = this.onMessage(conn, rawText(data), () => clearTimeout(challengeTimer))
@@ -176,8 +199,9 @@ export class GatewayEndpoint<Ctx> {
     conn.instanceId = request.instanceId;
     const refusal = this.options.admitConnect?.(conn, request) ?? null;
     if (refusal) {
-      this.options.log.warn('connect refused', { conn: conn.id, client: request.clientId, code: refusal.code });
-      fail(new MethodError(refusal.code, refusal.message), 'refused');
+      const reason = (CONNECT_CLOSE_REASONS as readonly string[]).includes(refusal.closeReason ?? '') ? refusal.closeReason! : 'refused';
+      this.options.log.warn('connect refused', { conn: conn.id, client: request.clientId, code: refusal.code, reason });
+      fail(new MethodError(refusal.code, refusal.message), reason);
       return;
     }
     const { registry, policy, startedAt, serverVersion } = this.options;
@@ -306,6 +330,13 @@ export class GatewayEndpoint<Ctx> {
     ]);
     if (timer) clearTimeout(timer);
   }
+}
+
+/** The byte length of a received message, without decoding it. */
+function rawLength(data: RawData): number {
+  if (typeof data === 'string') return Buffer.byteLength(data);
+  if (Array.isArray(data)) return data.reduce((sum, part) => sum + part.length, 0);
+  return data instanceof ArrayBuffer ? data.byteLength : data.length;
 }
 
 function rawText(data: RawData): string {

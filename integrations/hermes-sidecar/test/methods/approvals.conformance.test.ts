@@ -57,11 +57,12 @@ import { closeAllWebSockets, setupWebSocketProxy } from '../../../../server/lib/
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 import { buildAttention } from '@/features/attention/buildAttention';
-import { isUnsupportedError, useExecApprovals } from '@/features/attention/execApprovals';
+import { isUnsupportedError, normalizeApproval, useExecApprovals } from '@/features/attention/execApprovals';
 import { actionsFor, postAction } from '@/features/attention/useAttentionActions';
 import type { AttentionItem, AttentionSources } from '@/features/attention/types';
 import type { GatewayEvent } from '@/types';
 import { silentLogger } from '../../src/log.js';
+import { warningText } from '../../src/methods/approvals.js';
 import { startSidecar, type RunningSidecar } from '../../src/server.js';
 import { approvalStep, CAPTURED_PROMPT_FIELDS } from '../fake-hermes/approvals.js';
 import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
@@ -69,6 +70,8 @@ import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../
 import { expectValidPayload, readFrameLog } from '../helpers/schema.js';
 
 const MAIN = 'agent:hermes:main';
+/** What Nerve shows under the command by default: Hermes' description and what Allow always does. */
+const WARNING = warningText(CAPTURED_PROMPT_FIELDS.description, ['allow-once', 'allow-always', 'deny'], 'session');
 
 let fake: FakeHermes;
 let sidecar: RunningSidecar;
@@ -185,12 +188,14 @@ describe('Nerve\'s approval code against the sidecar', () => {
     const [approval] = approvals.result.current.approvals;
     expect(approval).toMatchObject({
       command: CAPTURED_PROMPT_FIELDS.command,
-      warning: CAPTURED_PROMPT_FIELDS.description,
+      warning: WARNING,
       agentId: 'hermes',
       sessionKey: MAIN,
       decisions: ['allow-once', 'allow-always', 'deny'],
     });
-    expect(approval.expiresAt).toBeUndefined();
+    expect(WARNING).toMatch(/Allow always lets .* for the rest of this Hermes session only\.$/);
+    // The deadline is Hermes' default approvals.timeout from when it asked
+    expect(approval.expiresAt).toBe(approval.createdAt + 300_000);
 
     const item = approvalItem(approvals.result.current);
     expect(item).toMatchObject({
@@ -198,7 +203,8 @@ describe('Nerve\'s approval code against the sidecar', () => {
       title: CAPTURED_PROMPT_FIELDS.command,
       ownerId: 'hermes',
       open: { type: 'session', key: MAIN },
-      detail: { command: CAPTURED_PROMPT_FIELDS.command, warning: CAPTURED_PROMPT_FIELDS.description, sessionKey: MAIN },
+      deadline: approval.expiresAt,
+      detail: { command: CAPTURED_PROMPT_FIELDS.command, warning: WARNING, sessionKey: MAIN, expiresAt: approval.expiresAt },
     });
     expect(actionsFor(item, false)).toEqual({ primary: 'allow-once', secondary: 'deny', more: ['allow-always'] });
 
@@ -244,12 +250,13 @@ describe('Nerve\'s approval code against the sidecar', () => {
     approvals.unmount();
   }, 20_000);
 
-  it('sent params and answered entries match the published ExecApproval definitions', async () => {
+  it('sent params and answered entries match the published ExecApproval definitions and Nerve\'s reader', async () => {
     await sidecar.close();
     const frames = readFrameLog(frameLog);
     const listIds = new Set<string>();
     let resolves = 0;
     let entries = 0;
+    let resolved = 0;
     for (const { dir, conn, frame } of frames) {
       if (dir === 'in' && frame.type === 'req' && frame.method === 'exec.approval.resolve') {
         expectValidPayload('hs-04', 'ExecApprovalResolveParams', frame.params);
@@ -259,7 +266,16 @@ describe('Nerve\'s approval code against the sidecar', () => {
       const answered = dir === 'out' && frame.type === 'res' && frame.ok === true && listIds.has(`${conn}:${String(frame.id)}`);
       const requested = dir === 'out' && frame.type === 'event' && frame.event === 'exec.approval.requested';
       const payloads = answered ? frame.payload as unknown[] : requested ? [frame.payload] : [];
+      if (dir === 'out' && frame.type === 'event' && frame.event === 'exec.approval.resolved') {
+        // Nerve reads its `id` only (execApprovals.ts), and drops the entry by it
+        expect(typeof (frame.payload as { id?: unknown }).id).toBe('string');
+        resolved += 1;
+      }
       for (const raw of payloads) {
+        // Nerve's reader takes every entry the sidecar sent, with the deadline it carries
+        const read = normalizeApproval(raw);
+        expect(read).not.toBeNull();
+        expect(read?.expiresAt).toBe((raw as { expiresAtMs?: number }).expiresAtMs);
         const entry = raw as { request: Record<string, unknown> & { command: string; warningText?: string; agentId: string; allowedDecisions: string[] } };
         const { allowedDecisions, ...request } = entry.request;
         expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
@@ -269,5 +285,6 @@ describe('Nerve\'s approval code against the sidecar', () => {
     }
     expect(resolves).toBe(3);
     expect(entries).toBeGreaterThanOrEqual(3);
+    expect(resolved).toBe(3);
   });
 });

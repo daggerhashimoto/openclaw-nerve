@@ -1,13 +1,22 @@
 /**
  * The pure parts of the approvals group (HS-04): reading Hermes' prompts as captured, the decision
- * mapping, the entries Nerve reads, the persisted record, and the errors a late answer gets.
+ * mapping, the entries Nerve reads (checked with Nerve's own reader,
+ * src/features/attention/execApprovals.ts), the persisted record, and the errors a late answer
+ * gets. Then the registry on its own, against a stand-in context: which runs a pass reads, a
+ * tool's end, and deadlines.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { normalizeApproval } from '@/features/attention/execApprovals';
+import type { RunRef } from '../../src/core/runManager.js';
+import type { HermesRunEvent, HermesRunStatus } from '../../src/hermes/types.js';
+import { silentLogger } from '../../src/log.js';
+import type { SidecarContext } from '../../src/methods/context.js';
 import {
   allowedDecisions,
+  ApprovalRegistry,
   approvalId,
   choiceFor,
   goneError,
@@ -15,8 +24,12 @@ import {
   listEntry,
   parseApprovalPrompt,
   parsePending,
+  warningText,
   type PendingApproval,
+  type RegistryOptions,
 } from '../../src/methods/approvals.js';
+import { SidecarState } from '../../src/state/store.js';
+import { makeTempDir, removeDir } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
@@ -140,41 +153,84 @@ describe('decisions', () => {
   });
 });
 
+const SESSION_NOTE = 'recursive delete. Allow always lets commands of this kind ("recursive delete") run without asking for the rest of this Hermes session only.';
+const ALWAYS_NOTE = 'recursive delete. Allow always saves commands of this kind ("recursive delete") to Hermes\' permanent allow-list (command_allowlist in its config.yaml): Hermes stops asking about them in every session until the entry is removed.';
+
+/** The published definitions the entry's request and presentation have (the list result itself has none). */
+function expectSchemaValid(entry: Record<string, unknown>): void {
+  const { allowedDecisions: allowed, ...request } = entry.request as Record<string, unknown> & { command: string; warningText?: string; agentId: string };
+  expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
+  expectValidPayload('hs-04', 'ExecApprovalPresentation', { kind: 'exec', commandText: request.command, warningText: request.warningText ?? null, agentId: request.agentId, allowedDecisions: allowed });
+}
+
 describe('listEntry', () => {
-  it('is what Nerve reads, and validates against the published schema', () => {
-    const entry = listEntry(pending(), 'hermes', 'session');
-    expect(entry).toEqual({
+  it('is what Nerve\'s reader takes: the command, the warning, the session, the decisions, the deadline', () => {
+    const entry = listEntry(pending({ expiresAtMs: 1_796_851_613_621 }), 'hermes', 'session');
+    expect(normalizeApproval(entry, 0)).toEqual({
       id: pending().id,
-      approvalKind: 'exec',
-      createdAtMs: 1_796_851_313_621,
-      request: {
-        command: 'rm -r hsr0-appr-once',
-        warningText: 'recursive delete',
-        agentId: 'hermes',
-        sessionKey: 'agent:hermes:main',
-        runId: 'nerve-run-1',
-        allowedDecisions: ['allow-once', 'allow-always', 'deny'],
-      },
+      command: 'rm -r hsr0-appr-once',
+      preview: undefined,
+      cwd: undefined,
+      host: undefined,
+      agentId: 'hermes',
+      sessionKey: 'agent:hermes:main',
+      warning: SESSION_NOTE,
+      decisions: ['allow-once', 'allow-always', 'deny'],
+      createdAt: 1_796_851_313_621,
+      expiresAt: 1_796_851_613_621,
     });
-    const { allowedDecisions: allowed, ...request } = entry.request as Record<string, unknown>;
-    expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
-    expectValidPayload('hs-04', 'ExecApprovalPresentation', { kind: 'exec', commandText: 'rm -r hsr0-appr-once', warningText: 'recursive delete', agentId: 'hermes', allowedDecisions: allowed });
+    expect(entry).toMatchObject({ approvalKind: 'exec', request: { runId: 'nerve-run-1' } });
+    expectSchemaValid(entry);
   });
 
-  it('marks allow-always unavailable when it is not offered, and carries an expiry Hermes gave', () => {
-    const entry = listEntry(pending({ choices: ['once', 'deny'], expiresAtMs: 1_796_851_613_621, description: null }), 'hermes', 'session');
-    expect(entry.expiresAtMs).toBe(1_796_851_613_621);
+  it('says what Allow always does in Hermes, as the setting maps it', () => {
+    expect(normalizeApproval(listEntry(pending(), 'hermes', 'always'), 0)?.warning).toBe(ALWAYS_NOTE);
+    // Not offered: only Hermes' description
+    expect(normalizeApproval(listEntry(pending(), 'hermes', 'off'), 0)?.warning).toBe('recursive delete');
+    expect(normalizeApproval(listEntry(pending({ choices: ['once', 'deny'] }), 'hermes', 'session'), 0)?.warning).toBe('recursive delete');
+    // No description: the note alone
+    expect(warningText(null, ['allow-once', 'allow-always', 'deny'], 'session')).toBe('Allow always lets commands of this kind run without asking for the rest of this Hermes session only.');
+    expect(warningText('flagged!', ['allow-once', 'allow-always', 'deny'], 'session')).toMatch(/^flagged! Allow always/);
+    expectSchemaValid(listEntry(pending(), 'hermes', 'always'));
+  });
+
+  it('marks allow-always unavailable when it is not offered; no deadline and no description stay out', () => {
+    const entry = listEntry(pending({ choices: ['once', 'deny'], description: null }), 'hermes', 'session');
+    expect(entry).not.toHaveProperty('expiresAtMs');
     expect(entry.request).toMatchObject({ allowedDecisions: ['allow-once', 'deny'], unavailableDecisions: ['allow-always'] });
     expect(entry.request).not.toHaveProperty('warningText');
-    const { allowedDecisions: allowed, ...request } = entry.request as Record<string, unknown>;
-    expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
-    expectValidPayload('hs-04', 'ExecApprovalPresentation', { kind: 'exec', commandText: 'rm -r hsr0-appr-once', allowedDecisions: allowed });
+    expect(normalizeApproval(entry, 0)).toMatchObject({ decisions: ['allow-once', 'deny'], warning: undefined, expiresAt: undefined });
+    expectSchemaValid(entry);
   });
 });
 
 describe('parsePending', () => {
   it('round-trips a record through JSON', () => {
     expect(parsePending(JSON.parse(JSON.stringify(pending())))).toEqual(pending());
+  });
+
+  it('takes back every run id chat.send takes: a space, 512 characters', () => {
+    for (const runId of ['release prep', 'r'.repeat(LIMITS.maxRunIdChars), 'ünïcödé key']) {
+      expect(parsePending({ ...pending(), runId })?.runId).toBe(runId);
+    }
+    expect(parsePending({ ...pending(), runId: '' })).toBeNull();
+    expect(parsePending({ ...pending(), runId: 'r'.repeat(LIMITS.maxRunIdChars + 1) })).toBeNull();
+    expect(parsePending({ ...pending(), runId: 7 })).toBeNull();
+  });
+
+  it('comes back from the state file for such a run id', async () => {
+    const dir = await makeTempDir('hs04-state');
+    try {
+      const entry = pending({ runId: 'release prep' });
+      const first = await SidecarState.open(dir, { log: silentLogger });
+      first.extension<PendingApproval>('approvals', { maxEntries: LIMITS.maxPending, parse: parsePending }).set(entry.id, entry);
+      await first.close();
+      const second = await SidecarState.open(dir, { log: silentLogger });
+      expect(second.extension<PendingApproval>('approvals', { maxEntries: LIMITS.maxPending, parse: parsePending }).get(entry.id)).toEqual(entry);
+      await second.close();
+    } finally {
+      await removeDir(dir);
+    }
   });
 
   it('drops a record that does not hold together', () => {
@@ -209,5 +265,193 @@ describe('ids and errors', () => {
       // Nerve takes these messages for "unsupported" and turns the source off: none may look like it
       expect(err.message).not.toMatch(/unknown method|method not found|does not support|missing scope|not authorized|unauthorized|forbidden/i);
     }
+  });
+});
+
+// ─── The registry against a stand-in context ──────────────────────────────────
+
+interface Stand {
+  registry: ApprovalRegistry;
+  /** Run ids whose status was read, in order. */
+  reads: string[];
+  broadcasts: Array<{ event: string; payload: Record<string, unknown> }>;
+  /** What each run's `pending_controls` lists now. */
+  controls: Map<string, unknown[]>;
+  /** While set, a status read takes its answer now and returns it when this resolves. */
+  hold: Promise<void> | null;
+  feed(run: RunRef, event: Record<string, unknown>): void;
+}
+
+const stands: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const close of stands.splice(0)) await close();
+});
+
+async function standIn(runs: RunRef[], options: Partial<RegistryOptions> = {}): Promise<Stand> {
+  const dir = await makeTempDir('hs04-registry');
+  const state = await SidecarState.open(dir, { log: silentLogger });
+  stands.push(async () => {
+    await state.close();
+    await removeDir(dir);
+  });
+  const stand = {
+    reads: [] as string[],
+    broadcasts: [] as Stand['broadcasts'],
+    controls: new Map<string, unknown[]>(),
+    hold: null as Promise<void> | null,
+  };
+  const ctx = {
+    agentId: 'hermes',
+    state,
+    log: silentLogger,
+    runs: { activeRuns: () => runs, onEvent: () => () => {} },
+    hub: {
+      readyCount: 1,
+      broadcast: (event: string, payload: Record<string, unknown>) => {
+        stand.broadcasts.push({ event, payload });
+        return 1;
+      },
+    },
+    hermes: {
+      runs: {
+        status: async (id: string): Promise<HermesRunStatus> => {
+          stand.reads.push(id);
+          const answer: HermesRunStatus = { run_id: id, status: 'running', pending_controls: [...(stand.controls.get(id) ?? [])] as HermesRunStatus['pending_controls'] };
+          if (stand.hold) await stand.hold;
+          return answer;
+        },
+      },
+    },
+  } as unknown as SidecarContext;
+  const registry = new ApprovalRegistry(ctx, { allowAlways: 'session', reconcileMs: 60_000, timeoutS: 300, ...options });
+  return Object.assign(stand, { registry, feed: (run: RunRef, event: Record<string, unknown>) => registry.onEvent(run, event as HermesRunEvent, false) });
+}
+
+const runRef = (i: number): RunRef => ({ runId: `nerve-${i}`, sessionKey: `agent:hermes:direct:s${i}`, hermesRunId: `run_${String(i).padStart(4, '0')}` });
+const promptOf = (id: string, extra: Record<string, unknown> = {}) => ({ kind: 'approval', prompt_id: id, execution_generation: 1, command: `rm -r ${id}`, description: 'recursive delete', choices: ['once', 'deny', 'session', 'always'], ...extra });
+const named = (stand: Stand, event: string) => stand.broadcasts.filter((b) => b.event === event);
+
+describe('which runs a pass reads', () => {
+  it('reads every active run over successive passes when there are more than one pass reads', async () => {
+    const runs = Array.from({ length: LIMITS.maxReconcilePerPass + 6 }, (_, i) => runRef(i));
+    const stand = await standIn(runs);
+    await stand.registry.reconcileAll(true);
+    const first = [...stand.reads];
+    expect(first).toHaveLength(LIMITS.maxReconcilePerPass);
+    expect(new Set(first).size).toBe(LIMITS.maxReconcilePerPass);
+    stand.reads.length = 0;
+    await stand.registry.reconcileAll(true);
+    // The runs the first pass left come first, then the least recently read
+    expect(stand.reads.slice(0, 6)).toEqual(runs.slice(LIMITS.maxReconcilePerPass).map((r) => r.hermesRunId));
+    expect(new Set([...first, ...stand.reads])).toEqual(new Set(runs.map((r) => r.hermesRunId)));
+  });
+
+  it('counts a read a run\'s own events started, and forgets runs that are no longer active', async () => {
+    const runs = [runRef(1), runRef(2), runRef(3)];
+    const stand = await standIn(runs, {});
+    await stand.registry.reconcileRun(runs[0].hermesRunId);
+    expect(stand.registry.nextToRead().map((r) => r.runId)).toEqual(['nerve-2', 'nerve-3', 'nerve-1']);
+    runs.splice(1, 1);
+    expect(stand.registry.nextToRead().map((r) => r.runId)).toEqual(['nerve-3', 'nerve-1']);
+  });
+});
+
+describe('a tool\'s end', () => {
+  it('drops the approval when the tool that asked fails, and a later read that still lists it brings it back', async () => {
+    const run = runRef(1);
+    const stand = await standIn([run]);
+    stand.feed(run, { event: 'tool.started', tool_call_id: 'call_ask' });
+    stand.feed(run, { event: 'approval.request', ...promptOf('p1') });
+    const id = approvalId(run.hermesRunId, 'p1');
+    expect(stand.registry.get(id)?.toolCallIds).toEqual(['call_ask']);
+    stand.feed(run, { event: 'tool.completed', tool_call_id: 'call_ask', error: true });
+    expect(stand.registry.size).toBe(0);
+    expect(named(stand, 'exec.approval.resolved').map((b) => b.payload.id)).toEqual([id]);
+    // The inference was wrong: Hermes still lists the prompt
+    stand.controls.set(run.hermesRunId, [promptOf('p1')]);
+    await stand.registry.reconcileRun(run.hermesRunId);
+    expect(stand.registry.get(id)).toMatchObject({ promptId: 'p1', toolCallIds: [] });
+    expect(named(stand, 'exec.approval.requested').map((b) => b.payload.id)).toEqual([id, id]);
+  });
+
+  it('does not take back a prompt from a read that was sent before the tool ended', async () => {
+    const run = runRef(1);
+    const stand = await standIn([run]);
+    stand.feed(run, { event: 'tool.started', tool_call_id: 'call_ask' });
+    stand.feed(run, { event: 'approval.request', ...promptOf('p1') });
+    stand.controls.set(run.hermesRunId, [promptOf('p1')]);
+    let release = () => {};
+    stand.hold = new Promise<void>((resolve) => { release = resolve; });
+    const read = stand.registry.reconcileRun(run.hermesRunId);
+    stand.feed(run, { event: 'tool.completed', tool_call_id: 'call_ask', error: true });
+    stand.hold = null;
+    release();
+    await read;
+    expect(stand.registry.size).toBe(0);
+    // A read sent after the tool ended that still lists it is Hermes saying it waits
+    await stand.registry.reconcileRun(run.hermesRunId);
+    expect(stand.registry.size).toBe(1);
+  });
+
+  it('never drops an approval found in pending_controls on another tool\'s end: it reads again instead', async () => {
+    const run = runRef(1);
+    const stand = await standIn([run]);
+    // The status read is ahead of the stream: the asking tool's events have not come yet
+    stand.feed(run, { event: 'tool.started', tool_call_id: 'call_other' });
+    stand.controls.set(run.hermesRunId, [promptOf('p2')]);
+    await stand.registry.reconcileRun(run.hermesRunId);
+    const id = approvalId(run.hermesRunId, 'p2');
+    expect(stand.registry.get(id)?.toolCallIds).toEqual([]);
+    stand.reads.length = 0;
+    stand.feed(run, { event: 'tool.completed', tool_call_id: 'call_other', error: true });
+    expect(stand.registry.get(id)).not.toBeNull();
+    await stand.registry.reconcileRun(run.hermesRunId);
+    expect(stand.reads).toEqual([run.hermesRunId]);
+    expect(stand.registry.get(id)).not.toBeNull();
+    // Its event comes late: now the tools that were running are known
+    stand.feed(run, { event: 'tool.started', tool_call_id: 'call_ask' });
+    stand.feed(run, { event: 'approval.request', ...promptOf('p2') });
+    expect(stand.registry.get(id)?.toolCallIds).toEqual(['call_ask']);
+    expect(named(stand, 'exec.approval.requested')).toHaveLength(1);
+  });
+});
+
+describe('deadlines', () => {
+  const asked = 1_796_851_313.62;
+  const askedMs = Math.round(asked * 1000);
+
+  it('is the setting from when Hermes asked, or Hermes\' own timeout when it sends one; 0 means none', async () => {
+    const run = runRef(1);
+    const now = askedMs + 1_000;
+    const stand = await standIn([run], { now: () => now });
+    stand.feed(run, { event: 'approval.request', timestamp: asked, ...promptOf('p1') });
+    stand.feed(run, { event: 'approval.request', timestamp: asked, ...promptOf('p2', { timeout_s: 60 }) });
+    expect(stand.registry.get(approvalId(run.hermesRunId, 'p1'))?.expiresAtMs).toBe(askedMs + 300_000);
+    expect(stand.registry.get(approvalId(run.hermesRunId, 'p2'))?.expiresAtMs).toBe(askedMs + 60_000);
+    const none = await standIn([run], { now: () => now, timeoutS: 0 });
+    none.feed(run, { event: 'approval.request', timestamp: asked, ...promptOf('p1') });
+    expect(none.registry.get(approvalId(run.hermesRunId, 'p1'))?.expiresAtMs).toBeNull();
+    // Found in pending_controls: from when it was found, never earlier than Hermes' own
+    const found = await standIn([run], { now: () => now });
+    found.controls.set(run.hermesRunId, [promptOf('p3')]);
+    await found.registry.reconcileRun(run.hermesRunId);
+    expect(found.registry.get(approvalId(run.hermesRunId, 'p3'))?.expiresAtMs).toBe(now + 300_000);
+  });
+
+  it('leaves the list past its deadline and a grace, tells the tabs once, and is not taken back', async () => {
+    const run = runRef(1);
+    let now = askedMs + 1_000;
+    const stand = await standIn([run], { now: () => now, timeoutS: 60 });
+    stand.feed(run, { event: 'approval.request', timestamp: asked, ...promptOf('p1') });
+    const id = approvalId(run.hermesRunId, 'p1');
+    now = askedMs + 60_000 + LIMITS.expiryGraceMs - 1;
+    expect(stand.registry.list().map((e) => e.id)).toEqual([id]);
+    now += 1;
+    expect(stand.registry.list()).toEqual([]);
+    expect(named(stand, 'exec.approval.resolved').map((b) => b.payload.id)).toEqual([id]);
+    stand.controls.set(run.hermesRunId, [promptOf('p1')]);
+    await stand.registry.reconcileAll(true);
+    expect(stand.registry.size).toBe(0);
+    await expect(stand.registry.resolve(id, 'allow-once')).rejects.toMatchObject({ message: 'approval expired or not found: its time to answer is over (Hermes approvals.timeout)' });
   });
 });

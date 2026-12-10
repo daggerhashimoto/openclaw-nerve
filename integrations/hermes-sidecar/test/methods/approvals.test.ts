@@ -2,34 +2,35 @@
  * Approvals end to end (HS-04): a protocol client, the sidecar, and a fake Hermes whose approval
  * prompts follow the captures in test/fixtures/hs-04-* (Hermes v1.0.0 at commit 2e0157dd,
  * 2026-12-09).
+ *
+ * Every list answer and every `exec.approval.requested` payload is read with Nerve's own reader
+ * (`normalizeApproval` / `normalizeApprovalList`, src/features/attention/execApprovals.ts), and
+ * the tests check what that reader makes of it: a field Nerve reads differently fails here.
+ *
+ * Nothing here relies on being the only reader of a Hermes route: other cards read run status too,
+ * so a status read is held by wrapping the sidecar's own call (`heldRead`), not by a one-shot delay
+ * on the fake's route, and a tab that connects after a restart reads the list rather than waiting
+ * for an event that may have gone out before it was there.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { approvalRegistry, LIMITS } from '../../src/methods/approvals.js';
+import { normalizeApproval, normalizeApprovalList, type ExecApproval } from '@/features/attention/execApprovals';
+import type { HermesMessagesPage } from '../../src/hermes/types.js';
+import { approvalRegistry, LIMITS, warningText } from '../../src/methods/approvals.js';
 import { approvalStep, approvalsArea, CAPTURED_PROMPT_FIELDS } from '../fake-hermes/approvals.js';
 import type { Step } from '../fake-hermes/index.js';
 import { RpcError, sleep, startHarness, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
 
 const MAIN = 'agent:hermes:main';
+const ALL = ['allow-once', 'allow-always', 'deny'] as const;
+/** What Nerve shows under the command by default: Hermes' description and what Allow always does. */
+const WARNING = warningText(CAPTURED_PROMPT_FIELDS.description, ALL, 'session');
 
-interface Entry {
-  id: string;
-  approvalKind: string;
-  createdAtMs: number;
-  expiresAtMs?: number;
-  request: {
-    command: string;
-    warningText?: string;
-    agentId: string;
-    sessionKey: string;
-    runId: string;
-    allowedDecisions: string[];
-    unavailableDecisions?: string[];
-  };
-}
+/** An approval as a frame carried it (`raw`), and as Nerve's reader makes it. */
+type Seen = ExecApproval & { raw: Record<string, unknown> & { request: Record<string, unknown> } };
 
 let h: Harness;
 afterEach(async () => {
@@ -45,13 +46,32 @@ function script(...steps: Step[]): void {
   h.fake.store.scripts.push(steps);
 }
 
+/** Nerve's reader on one entry; it must take it. */
+function seen(raw: unknown): Seen {
+  const approval = normalizeApproval(raw);
+  if (!approval) throw new Error(`Nerve's reader refused ${JSON.stringify(raw).slice(0, 200)}`);
+  return { ...approval, raw: raw as Seen['raw'] };
+}
+
 const approvalPosts = () => h.fake.requests.filter((r) => r.method === 'POST' && /^\/v1\/runs\/[^/]+\/approval$/.test(r.path));
 const named = (c: GatewayClient, event: string): Frame[] => c.events.filter((e) => e.event === event);
-const requested = (c: GatewayClient) => named(c, 'exec.approval.requested').map((e) => e.payload as Entry);
-const resolvedIds = (c: GatewayClient) => named(c, 'exec.approval.resolved').map((e) => (e.payload as { id: string }).id);
-const list = (c: GatewayClient) => c.request('exec.approval.list', {}) as Promise<Entry[]>;
+const requested = (c: GatewayClient) => named(c, 'exec.approval.requested').map((e) => seen(e.payload));
+/** The ids of `exec.approval.resolved`, as Nerve reads them (a non-empty `id`). */
+const resolvedIds = (c: GatewayClient) => named(c, 'exec.approval.resolved').map((e) => {
+  const id = (e.payload as { id?: unknown }).id;
+  if (typeof id !== 'string' || !id.trim()) throw new Error('exec.approval.resolved without an id');
+  return id;
+});
 const resolve = (c: GatewayClient, id: string, decision: string) => c.request('exec.approval.resolve', { id, decision });
 const hermesRunOf = (runId: string) => h.sidecar.ctx.state.send(runId)!.hermesRunId!;
+
+/** `exec.approval.list`, read with Nerve's list reader, which must keep every entry. */
+async function list(c: GatewayClient): Promise<Seen[]> {
+  const raw = await c.request('exec.approval.list', {});
+  if (!Array.isArray(raw)) throw new Error('exec.approval.list did not answer a list');
+  expect(normalizeApprovalList(raw).map((a) => a.id)).toEqual(raw.map((e: { id: string }) => e.id));
+  return raw.map(seen);
+}
 
 async function until(test: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -61,47 +81,110 @@ async function until(test: () => boolean, what: string, timeoutMs = 5_000): Prom
   }
 }
 
+/** Read the list until `test` holds (a tab that connected after the event went out). */
+async function listUntil(c: GatewayClient, test: (entries: Seen[]) => boolean, what: string, timeoutMs = 5_000): Promise<Seen[]> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const entries = await list(c);
+    if (test(entries)) return entries;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(20);
+  }
+}
+
 /** Send a turn that asks for approval and wait for the request. */
-async function ask(c: GatewayClient, runId: string, steps: Step[] = [approvalStep(), { complete: 'done' }], sessionKey = MAIN): Promise<Entry> {
-  const before = requested(c).length;
+async function ask(c: GatewayClient, runId: string, steps: Step[] = [approvalStep(), { complete: 'done' }], sessionKey = MAIN): Promise<Seen> {
+  const before = named(c, 'exec.approval.requested').length;
   script(...steps);
   await c.request('chat.send', { sessionKey, message: `run it (${runId})`, idempotencyKey: runId });
-  await c.waitFor(() => requested(c).length > before, 5_000, `approval request of ${runId}`);
+  await c.waitFor(() => named(c, 'exec.approval.requested').length > before, 5_000, `approval request of ${runId}`);
   return requested(c)[before];
 }
 
-/** The payload validates against the published schema: the presentation, and the request record. */
-function expectSchemaValid(entry: Entry): void {
-  const { allowedDecisions, ...request } = entry.request;
+/** The request and its presentation validate against the published definitions (the entry itself has none). */
+function expectSchemaValid(entry: Seen): void {
+  const { allowedDecisions, ...request } = entry.raw.request;
   expectValidPayload('hs-04', 'ExecApprovalRequestParams', request);
   expectValidPayload('hs-04', 'ExecApprovalPresentation', {
     kind: 'exec',
-    commandText: entry.request.command,
-    warningText: entry.request.warningText ?? null,
-    agentId: entry.request.agentId,
+    commandText: request.command,
+    warningText: request.warningText ?? null,
+    agentId: request.agentId,
     allowedDecisions,
   });
+}
+
+/**
+ * Hold one status read of the approvals registry: Hermes answers with the run as it is now, and the
+ * answer reaches the registry on `release()`. The registry's own call is wrapped, so a read another
+ * card makes of the same route is neither held nor taken for it.
+ */
+async function heldRead(hermesRunId: string): Promise<{ read: Promise<void>; release: () => void }> {
+  const registry = approvalRegistry(h.sidecar.ctx)!;
+  const api = h.sidecar.ctx.hermes.runs;
+  const original = api.status;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const held: { answer: Promise<unknown> | null } = { answer: null };
+    api.status = (id: string) => {
+      api.status = original;
+      const answer = original.call(api, id);
+      held.answer = answer;
+      return answer.then(async (status) => {
+        await gate;
+        return status;
+      });
+    };
+    // reconcileRun calls Hermes at once, unless a read of that run is already out
+    const read = registry.reconcileRun(hermesRunId);
+    api.status = original;
+    if (held.answer) {
+      await held.answer;
+      return { read, release };
+    }
+    release();
+    await read;
+  }
+  throw new Error('could not hold a status read');
+}
+
+/** Hold every transcript read until `release()` (a run's end then waits in its read-back). */
+function holdTranscriptReads(): () => void {
+  const api = h.sidecar.ctx.hermes.sessions;
+  const original = api.messages;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  api.messages = async (...args: Parameters<typeof original>): Promise<HermesMessagesPage> => {
+    await gate;
+    return original.apply(api, args);
+  };
+  return () => {
+    api.messages = original;
+    release();
+  };
 }
 
 describe('an approval Hermes asks for', () => {
   it('shows once, with the command and its description, in the session of the run', async () => {
     const c = await setup();
     const entry = await ask(c, 'ask-1');
+    // What Nerve's reader makes of it: the board shows these
     expect(entry).toMatchObject({
-      approvalKind: 'exec',
-      request: {
-        command: CAPTURED_PROMPT_FIELDS.command,
-        warningText: CAPTURED_PROMPT_FIELDS.description,
-        agentId: 'hermes',
-        sessionKey: MAIN,
-        runId: 'ask-1',
-        allowedDecisions: ['allow-once', 'allow-always', 'deny'],
-      },
+      command: CAPTURED_PROMPT_FIELDS.command,
+      preview: undefined,
+      warning: WARNING,
+      agentId: 'hermes',
+      sessionKey: MAIN,
+      decisions: [...ALL],
     });
+    expect(WARNING).toMatch(/^recursive delete\. Allow always lets .* for the rest of this Hermes session only\.$/);
     expect(entry.id).toMatch(/^hermes-[0-9a-f]{32}$/);
-    expect(entry.request).not.toHaveProperty('unavailableDecisions');
-    expect(Math.abs(entry.createdAtMs - Date.now())).toBeLessThan(5_000);
-    expect(entry).not.toHaveProperty('expiresAtMs');
+    expect(entry.raw).toMatchObject({ approvalKind: 'exec', request: { runId: 'ask-1' } });
+    expect(entry.raw.request).not.toHaveProperty('unavailableDecisions');
+    expect(Math.abs(entry.createdAt - Date.now())).toBeLessThan(5_000);
+    // Hermes' default approvals.timeout, as the setting's default says
+    expect(entry.expiresAt).toBe(entry.createdAt + 300_000);
     expectSchemaValid(entry);
 
     // The list holds the same entry; a second read and the requested event agree
@@ -122,7 +205,7 @@ describe('an approval Hermes asks for', () => {
     const c = await setup({ seed: (fake) => { fake.store.createSession({ id: 'appr_other', title: 'Other' }); } });
     const key = 'agent:hermes:direct:appr_other';
     const entry = await ask(c, 'ask-other', undefined, key);
-    expect(entry.request.sessionKey).toBe(key);
+    expect(entry.sessionKey).toBe(key);
     await resolve(c, entry.id, 'allow-once');
     await c.waitForRunEnd('ask-other');
   });
@@ -130,8 +213,10 @@ describe('an approval Hermes asks for', () => {
   it('offers only what Hermes offers for the prompt', async () => {
     const c = await setup();
     const entry = await ask(c, 'ask-narrow', [approvalStep({ fields: { choices: ['once', 'deny'] } }), { complete: 'done' }]);
-    expect(entry.request.allowedDecisions).toEqual(['allow-once', 'deny']);
-    expect(entry.request.unavailableDecisions).toEqual(['allow-always']);
+    expect(entry.decisions).toEqual(['allow-once', 'deny']);
+    // No Allow always: no note about it either
+    expect(entry.warning).toBe(CAPTURED_PROMPT_FIELDS.description);
+    expect(entry.raw.request.unavailableDecisions).toEqual(['allow-always']);
     expectSchemaValid(entry);
     await expect(resolve(c, entry.id, 'allow-always')).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringMatching(/allow-always is not offered/) });
     expect(approvalPosts()).toHaveLength(0);
@@ -170,7 +255,10 @@ describe('each decision reaches Hermes with the exact body', () => {
   it('sends Hermes `always` only when the sidecar is set to', async () => {
     const c = await setup({ env: { HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS: 'always' } });
     const entry = await ask(c, 'd-always');
-    expect(entry.request.allowedDecisions).toEqual(['allow-once', 'allow-always', 'deny']);
+    expect(entry.decisions).toEqual([...ALL]);
+    // Nerve shows what this Allow always does: a permanent allow-list entry
+    expect(entry.warning).toBe(warningText(CAPTURED_PROMPT_FIELDS.description, ALL, 'always'));
+    expect(entry.warning).toMatch(/permanent allow-list \(command_allowlist in its config\.yaml\)/);
     await resolve(c, entry.id, 'allow-always');
     await c.waitForRunEnd('d-always');
     expect((approvalPosts()[0].body as { choice: string }).choice).toBe('always');
@@ -180,7 +268,8 @@ describe('each decision reaches Hermes with the exact body', () => {
   it('offers allow-always nowhere when it is off', async () => {
     const c = await setup({ env: { HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS: 'off' } });
     const entry = await ask(c, 'd-off');
-    expect(entry.request.allowedDecisions).toEqual(['allow-once', 'deny']);
+    expect(entry.decisions).toEqual(['allow-once', 'deny']);
+    expect(entry.warning).toBe(CAPTURED_PROMPT_FIELDS.description);
     await expect(resolve(c, entry.id, 'allow-always')).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
     expect(approvalPosts()).toHaveLength(0);
     await resolve(c, entry.id, 'allow-once');
@@ -189,6 +278,28 @@ describe('each decision reaches Hermes with the exact body', () => {
 
   it('refuses a setting it does not know, naming the variable only', async () => {
     await expect(startHarness({ env: { HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS: 'forever' } })).rejects.toThrow(/HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS must be one of session, always, off/);
+  });
+});
+
+describe('the deadline Nerve shows', () => {
+  it('is HERMES_SIDECAR_APPROVALS_TIMEOUT_S from when Hermes asked', async () => {
+    const c = await setup({ env: { HERMES_SIDECAR_APPROVALS_TIMEOUT_S: '60' } });
+    const entry = await ask(c, 'deadline-60');
+    expect(entry.expiresAt).toBe(entry.createdAt + 60_000);
+    expect((await list(c))[0].expiresAt).toBe(entry.expiresAt);
+    await resolve(c, entry.id, 'deny');
+    await c.waitForRunEnd('deadline-60');
+  });
+
+  it('is left out when the setting is 0, and an out-of-range value is refused naming only the variable', async () => {
+    const c = await setup({ env: { HERMES_SIDECAR_APPROVALS_TIMEOUT_S: '0' } });
+    const entry = await ask(c, 'deadline-none');
+    expect(entry.expiresAt).toBeUndefined();
+    expect(entry.raw).not.toHaveProperty('expiresAtMs');
+    await resolve(c, entry.id, 'deny');
+    await c.waitForRunEnd('deadline-none');
+    await h.close();
+    await expect(startHarness({ env: { HERMES_SIDECAR_APPROVALS_TIMEOUT_S: '-5' } })).rejects.toThrow(/HERMES_SIDECAR_APPROVALS_TIMEOUT_S must be an integer from 0 to 31536000/);
   });
 });
 
@@ -274,6 +385,92 @@ describe('when Hermes stops waiting', () => {
     await expect(resolve(c, entry.id, 'allow-once')).rejects.toMatchObject({ message: expect.stringMatching(/Hermes settled it/) });
     expect(approvalPosts()).toHaveLength(0);
     await c.waitForRunEnd('elsewhere');
+  });
+
+  it('a competing answer Hermes would refuse does not settle the prompt: ours goes through', async () => {
+    const c = await setup();
+    const entry = await ask(c, 'race-refused', [approvalStep({ fields: { choices: ['once', 'deny'] } }), { complete: 'done' }]);
+    // The other responder sends a choice this prompt does not offer: Hermes refuses it (400)
+    Object.assign(approvalsArea(h.fake), { answeredElsewhere: 1, elsewhereChoice: 'session' });
+    expect(await resolve(c, entry.id, 'allow-once')).toEqual({ ok: true });
+    await c.waitForRunEnd('race-refused');
+    expect(h.fake.store.runs.get(hermesRunOf('race-refused'))!.answers.map((a) => a.value)).toEqual(['once']);
+    expect(named(c, 'exec.approval.resolved').map((e) => e.payload)).toEqual([{ id: entry.id, decision: 'allow-once', ts: expect.any(Number) }]);
+  });
+
+  it('a tool end taken for the asking tool\'s while Hermes still waits: the next read of pending_controls brings it back', async () => {
+    const c = await setup();
+    const entry = await ask(c, 'wrong-guess');
+    const registry = approvalRegistry(h.sidecar.ctx)!;
+    const [ref] = h.sidecar.ctx.runs.activeRuns();
+    const [asking] = registry.get(entry.id)!.toolCallIds;
+    expect(asking).toMatch(/^call_/);
+    // A failed end for the tool the registry thinks asked, while the prompt is still pending in Hermes
+    registry.onEvent(ref, { event: 'tool.completed', run_id: ref.hermesRunId, tool_call_id: asking, error: true }, false);
+    await c.waitFor(() => resolvedIds(c).includes(entry.id));
+    expect(registry.size).toBe(0);
+    await registry.reconcileRun(ref.hermesRunId);
+    await c.waitFor(() => named(c, 'exec.approval.requested').length === 2, 5_000, 'the approval to come back');
+    expect(requested(c)[1]).toMatchObject({ id: entry.id, command: CAPTURED_PROMPT_FIELDS.command, decisions: [...ALL] });
+    expect((await list(c)).map((e) => e.id)).toEqual([entry.id]);
+    expect(await resolve(c, entry.id, 'allow-once')).toEqual({ ok: true });
+    await c.waitForRunEnd('wrong-guess');
+    expect(h.fake.store.runs.get(hermesRunOf('wrong-guess'))!.answers.map((a) => a.value)).toEqual(['once']);
+  });
+});
+
+describe('a settle and our answer that cross', () => {
+  it('Hermes settles on the stream before it answers our POST: the tabs hear it once, with the decision', async () => {
+    const c = await setup();
+    const entry = await ask(c, 'settle-first');
+    // Hermes publishes the settle, then answers the POST (session_pending_controls.py:110-112): the
+    // fake takes the answer now (settling the prompt on the stream) and sends its body 300 ms later
+    h.fake.delayNext('POST', '/v1/runs/:runId/approval', 300, { mode: 'after' });
+    const answer = resolve(c, entry.id, 'allow-once');
+    await until(() => (h.fake.store.runs.get(hermesRunOf('settle-first'))?.answers.length ?? 0) === 1, 'Hermes to take the answer');
+    await sleep(100);
+    // Meanwhile the approval is not listed, and nothing was said yet
+    expect(await list(c)).toEqual([]);
+    expect(named(c, 'exec.approval.resolved')).toEqual([]);
+    expect(await answer).toEqual({ ok: true });
+    await c.waitForRunEnd('settle-first');
+    expect(named(c, 'exec.approval.resolved').map((e) => e.payload)).toEqual([{ id: entry.id, decision: 'allow-once', ts: expect.any(Number) }]);
+    // A repeat of the same decision is the same success
+    expect(await resolve(c, entry.id, 'allow-once')).toEqual({ ok: true });
+  });
+
+  it('another responder settles it while our answer is out: once, without a decision, and our answer says why', async () => {
+    const c = await setup();
+    const entry = await ask(c, 'crossed');
+    // Our POST is held before Hermes looks at it; the other answer lands first
+    h.fake.delayNext('POST', '/v1/runs/:runId/approval', 300);
+    const answer = resolve(c, entry.id, 'allow-once');
+    await until(() => approvalPosts().length === 1, 'our answer to reach Hermes');
+    const run = h.fake.store.runs.get(hermesRunOf('crossed'))!;
+    expect(h.fake.store.answerControl(run.id, 'approval', { request_id: run.pending[0].prompt_id, execution_generation: 1, choice: 'deny' }).status).toBe(200);
+    await expect(answer).rejects.toMatchObject({
+      code: 'INVALID_REQUEST',
+      message: 'approval expired or not found: Hermes settled it (answered elsewhere, or its run was stopped)',
+    });
+    await c.waitForRunEnd('crossed');
+    expect(run.answers.map((a) => a.value)).toEqual(['deny']);
+    expect(named(c, 'exec.approval.resolved').map((e) => e.payload)).toEqual([{ id: entry.id, ts: expect.any(Number) }]);
+    expect(await list(c)).toEqual([]);
+  });
+
+  it('the run is stopped while our answer is out: once, without a decision, and the entry does not linger', async () => {
+    const c = await setup();
+    const entry = await ask(c, 'stopped-mid-answer');
+    h.fake.delayNext('POST', '/v1/runs/:runId/approval', 300);
+    const answer = resolve(c, entry.id, 'allow-once');
+    await until(() => approvalPosts().length === 1, 'our answer to reach Hermes');
+    await c.request('chat.abort', { sessionKey: MAIN });
+    await expect(answer).rejects.toMatchObject({ message: expect.stringMatching(/^approval expired or not found: Hermes stopped waiting for it/) });
+    await c.waitForRunEnd('stopped-mid-answer');
+    expect(h.fake.store.runs.get(hermesRunOf('stopped-mid-answer'))!.answers).toEqual([]);
+    expect(named(c, 'exec.approval.resolved').map((e) => e.payload)).toEqual([{ id: entry.id, ts: expect.any(Number) }]);
+    expect(await list(c)).toEqual([]);
+    expect(approvalRegistry(h.sidecar.ctx)!.size).toBe(0);
   });
 });
 
@@ -375,7 +572,7 @@ describe('a sidecar restart', () => {
     expect(approvalPosts()).toHaveLength(0);
   });
 
-  it('rebuilds an approval raised while it was down', async () => {
+  it('rebuilds an approval raised while it was down; a tab that connects after the restart finds it in the list', async () => {
     const c = await setup();
     script({ gate: 'raise' }, approvalStep(), { complete: 'done' });
     await c.request('chat.send', { sessionKey: MAIN, message: 'later', idempotencyKey: 'raised-while-down' });
@@ -385,13 +582,49 @@ describe('a sidecar restart', () => {
     h.fake.store.openGate('raise');
     await until(() => run.pending.length === 1, 'the approval to be raised');
     await h.restart();
+    // The restarted sidecar may announce it before this tab is connected (events are not kept for
+    // tabs to come); Nerve reads the list when it connects, and so does this test
     const next = await h.client();
-    await next.waitFor(() => requested(next).length === 1, 5_000, 'the approval raised while down');
-    const [entry] = requested(next);
-    expect(entry.request).toMatchObject({ runId: 'raised-while-down', sessionKey: MAIN });
-    expect(await list(next)).toEqual([entry]);
-    await resolve(next, entry.id, 'allow-once');
+    const [entry] = await listUntil(next, (entries) => entries.length === 1, 'the approval raised while down');
+    expect(entry).toMatchObject({ sessionKey: MAIN, command: CAPTURED_PROMPT_FIELDS.command, warning: WARNING });
+    expect(entry.raw.request).toMatchObject({ runId: 'raised-while-down' });
+    expect(await resolve(next, entry.id, 'allow-once')).toEqual({ ok: true });
     await next.waitForRunEnd('raised-while-down');
+    expect(run.answers.map((a) => a.value)).toEqual(['once']);
+  });
+
+  it('tells a tab connected after the restart of an approval raised then', async () => {
+    const c = await setup();
+    script({ gate: 'raise-after' }, approvalStep(), { complete: 'done' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'later', idempotencyKey: 'raised-after-restart' });
+    await c.waitFor(() => c.runKinds('raised-after-restart').includes('chat:status'));
+    await h.restart();
+    const next = await h.client();
+    h.fake.store.openGate('raise-after');
+    await next.waitFor(() => named(next, 'exec.approval.requested').length === 1, 5_000, 'the approval raised after the restart');
+    const [entry] = requested(next);
+    expect(entry).toMatchObject({ sessionKey: MAIN, decisions: [...ALL] });
+    expect(await list(next)).toEqual([entry]);
+    await resolve(next, entry.id, 'deny');
+    await next.waitForRunEnd('raised-after-restart');
+  });
+
+  it('keeps an approval whose run id has a space across a restart, even when the stream cannot be replayed', async () => {
+    const c = await setup();
+    const entry = await ask(c, 'release prep');
+    const run = h.fake.store.runs.get(hermesRunOf('release prep'))!;
+    await h.sidecar.close();
+    // No replay to rebuild it from: only what the sidecar kept (and pending_controls) can
+    run.streamForgotten = true;
+    await h.restart();
+    const next = await h.client();
+    const [kept] = await listUntil(next, (entries) => entries.length === 1, 'the kept approval');
+    // The same entry, from when Hermes asked: not one rebuilt from a later read
+    expect(kept).toEqual(entry);
+    expect(kept.raw.request.runId).toBe('release prep');
+    expect(await resolve(next, entry.id, 'allow-once')).toEqual({ ok: true });
+    await until(() => run.answers.length === 1, 'the answer to reach Hermes');
+    expect(run.answers.map((a) => a.value)).toEqual(['once']);
   });
 });
 
@@ -400,9 +633,10 @@ describe('a run whose event stream Hermes swept', () => {
     const c = await setup({ env: { HERMES_SIDECAR_APPROVALS_RECONCILE_MS: '1000' } });
     script({ forgetStream: true }, { delay: 50 }, approvalStep(), { complete: 'done' });
     await c.request('chat.send', { sessionKey: MAIN, message: 'swept', idempotencyKey: 'swept' });
-    await c.waitFor(() => requested(c).length === 1, 5_000, 'the approval from pending_controls');
+    await c.waitFor(() => named(c, 'exec.approval.requested').length === 1, 5_000, 'the approval from pending_controls');
     const [entry] = requested(c);
-    expect(entry.request).toMatchObject({ runId: 'swept', command: CAPTURED_PROMPT_FIELDS.command, allowedDecisions: ['allow-once', 'allow-always', 'deny'] });
+    expect(entry).toMatchObject({ command: CAPTURED_PROMPT_FIELDS.command, warning: WARNING, decisions: [...ALL] });
+    expect(entry.raw.request.runId).toBe('swept');
     expect(await resolve(c, entry.id, 'allow-once')).toEqual({ ok: true });
     await c.waitForRunEnd('swept', 10_000);
     expect(await list(c)).toEqual([]);
@@ -472,22 +706,50 @@ describe('the captured streams, event by event', () => {
 });
 
 describe('a status read that races the run', () => {
-  it('does not bring back a prompt Hermes settled while the read was out, even while the run is settling', async () => {
+  it('does not bring back a prompt Hermes settled while the read was out, the run still going', async () => {
+    const c = await setup();
+    const entry = await ask(c, 'race-settled', [approvalStep(), { gate: 'race-settled-go' }, { complete: 'done' }]);
+    const run = hermesRunOf('race-settled');
+    const registry = approvalRegistry(h.sidecar.ctx)!;
+    // The answer to this read lists the prompt (taken now) and arrives after the answer settled it
+    const { read, release } = await heldRead(run);
+    await resolve(c, entry.id, 'allow-once');
+    await c.waitFor(() => resolvedIds(c).includes(entry.id));
+    release();
+    await read;
+    expect(h.sidecar.ctx.runs.activeRuns().some((r) => r.hermesRunId === run)).toBe(true);
+    expect(registry.size).toBe(0);
+    expect(named(c, 'exec.approval.requested')).toHaveLength(1);
+    h.fake.store.openGate('race-settled-go');
+    await c.waitForRunEnd('race-settled');
+  });
+
+  it('does not bring back a prompt of a run that ended while the read was out, while the run is still settling', async () => {
     const c = await setup();
     const entry = await ask(c, 'race-end');
     const run = hermesRunOf('race-end');
     const registry = approvalRegistry(h.sidecar.ctx)!;
-    // The status answer is built now (the prompt pending) and arrives late; the run's end is slow too
-    h.fake.delayNext('GET', '/v1/runs/:runId', 300, { mode: 'after' });
-    h.fake.delayNext('GET', '/api/sessions/:id/messages', 600);
-    const read = registry.reconcileRun(run);
-    await until(() => h.fake.requests.some((r) => r.method === 'GET' && r.path === `/v1/runs/${run}`), 'the status read');
-    await resolve(c, entry.id, 'allow-once');
-    await read;
-    expect(h.sidecar.ctx.runs.activeRuns().some((r) => r.hermesRunId === run)).toBe(true);
-    expect(registry.size).toBe(0);
+    const { read, release } = await heldRead(run);
+    // Registered after the registry's: when it hears the end, the registry has heard it too
+    let ended = false;
+    const off = h.sidecar.ctx.runs.onEvent((ref, event) => {
+      if (ref.hermesRunId === run && event.event === 'run.completed') ended = true;
+    });
+    // The run's read-back waits, so the run manager still lists the run as active
+    const releaseTranscript = holdTranscriptReads();
+    try {
+      await resolve(c, entry.id, 'allow-once');
+      await until(() => ended, 'the run to end');
+      expect(h.sidecar.ctx.runs.activeRuns().some((r) => r.hermesRunId === run)).toBe(true);
+      release();
+      await read;
+      expect(registry.size).toBe(0);
+      expect(named(c, 'exec.approval.requested')).toHaveLength(1);
+    } finally {
+      off();
+      releaseTranscript();
+    }
     await c.waitForRunEnd('race-end');
-    expect(requested(c)).toHaveLength(1);
     expect(await list(c)).toEqual([]);
   });
 
@@ -497,12 +759,11 @@ describe('a status read that races the run', () => {
     await c.request('chat.send', { sessionKey: MAIN, message: 'late', idempotencyKey: 'raised-late' });
     await c.waitFor(() => c.runKinds('raised-late').includes('chat:status'));
     const registry = approvalRegistry(h.sidecar.ctx)!;
-    // The status answer is built before the prompt exists and arrives after its request event
-    h.fake.delayNext('GET', '/v1/runs/:runId', 300, { mode: 'after' });
-    const read = registry.reconcileRun(hermesRunOf('raised-late'));
-    await until(() => h.fake.requests.some((r) => r.method === 'GET' && r.path === `/v1/runs/${hermesRunOf('raised-late')}`), 'the status read');
+    // The answer to this read is taken before the prompt exists and arrives after its request event
+    const { read, release } = await heldRead(hermesRunOf('raised-late'));
     h.fake.store.openGate('raise-late');
-    await c.waitFor(() => requested(c).length === 1);
+    await c.waitFor(() => named(c, 'exec.approval.requested').length === 1);
+    release();
     await read;
     expect(registry.size).toBe(1);
     await resolve(c, requested(c)[0].id, 'deny');

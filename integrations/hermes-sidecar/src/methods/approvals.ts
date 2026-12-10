@@ -3,7 +3,7 @@
  * `exec.approval.requested` / `exec.approval.resolved` events, on top of Hermes' run approvals.
  *
  * Hermes asks inside a run: the run stream sends `approval.request {prompt_id,
- * execution_generation, command, description, choices}` (gateway/session_pending_controls.py:19-39,
+ * execution_generation, command, description, choices}` (gateway/session_pending_controls.py:18-39,
  * as captured in test/fixtures/hs-04-approvals-once.sse), the run's status turns
  * `waiting_for_approval` and lists the prompt in `pending_controls`
  * (gateway/platforms/api_server_authority_runs.py:90-95), and the answer is
@@ -21,17 +21,21 @@
  * - the tool that asked ends: an unanswered approval fails closed after Hermes' `approvals.timeout`
  *   (300 s by default) with `tool.completed {error: true}` and no `approval.settled` until the run
  *   ends (test/fixtures/hs-04-approvals-nobody.sse);
- * - the run ends, or the sidecar no longer runs it;
+ * - the run ends (the run manager tells listeners of every run's end, a synthesized one included),
+ *   or the sidecar no longer runs it;
  * - `pending_controls` no longer lists it (checked every few seconds while a tab is connected, at
- *   startup, and when a stream skipped events).
+ *   startup, and when a stream skipped events);
+ * - its deadline (HERMES_SIDECAR_APPROVALS_TIMEOUT_S, Hermes' `approvals.timeout`) is past.
  * An answer Hermes refuses as stale drops the entry too, with a specific error. One answer at a
- * time goes to Hermes for an entry: a second one (another tab) waits for it and gets its outcome.
+ * time goes to Hermes for an entry: a second one (another tab) waits for it and gets its outcome,
+ * and a settle that arrives while an answer is out waits for that answer's outcome.
  *
  * Decisions: `allow-once` is Hermes `once`, `deny` is `deny`. Nerve's `allow-always` is Hermes
  * `session` by default (allowed for the rest of that Hermes session). Hermes `always` is a durable,
  * global allow-list entry written to its config.yaml (approval/gate.py:492-503 `_persist_choice`),
  * so it is sent only when HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS=always; `off` offers allow-once and
- * deny only. A decision Hermes did not offer for a prompt is never offered to Nerve.
+ * deny only. A decision Hermes did not offer for a prompt is never offered to Nerve. When Allow
+ * always is offered, the text Nerve shows under the command says what it does in Hermes.
  */
 import { createHash } from 'node:crypto';
 import type { RunRef } from '../core/runManager.js';
@@ -54,6 +58,11 @@ export const settings = defineSettings('approvals', (read) => ({
   allowAlways: read.oneOf<AllowAlwaysMode>('HERMES_SIDECAR_APPROVALS_ALLOW_ALWAYS', ['session', 'always', 'off'], 'session'),
   /** How often pending approvals are checked against Hermes' `pending_controls` while a tab is connected. */
   reconcileMs: read.integer('HERMES_SIDECAR_APPROVALS_RECONCILE_MS', { default: 15_000, min: 1_000, max: 600_000 }),
+  /**
+   * Hermes' `approvals.timeout` (seconds; Hermes' default is 300, hermes_cli/config_defaults.py:1621):
+   * each approval's deadline in Nerve. Hermes does not send it on API runs. 0 shows no deadline.
+   */
+  timeoutS: read.integer('HERMES_SIDECAR_APPROVALS_TIMEOUT_S', { default: 300, min: 0, max: 31_536_000 }),
 }));
 
 // ─── Shapes ────────────────────────────────────────────────────────────────────
@@ -78,9 +87,15 @@ export interface PendingApproval {
   /** What Hermes offered for this prompt, in its order. */
   choices: HermesApprovalChoice[];
   createdAtMs: number;
-  /** Only when Hermes says how long it waits (`timeout_s`); it does not on API runs. */
+  /**
+   * When Hermes stops waiting: its `timeout_s` when it sends one (it does not on API runs), else
+   * HERMES_SIDECAR_APPROVALS_TIMEOUT_S from when it asked; null when that is 0.
+   */
   expiresAtMs: number | null;
-  /** The tools that were running when Hermes asked: the one that asked is among them. */
+  /**
+   * The tools that were running when Hermes asked (the one that asked is among them); empty when
+   * that is not known (an entry found in `pending_controls` before its event).
+   */
   toolCallIds: string[];
 }
 
@@ -112,6 +127,10 @@ export const LIMITS = {
   maxCommandChars: 64 * 1024,
   maxDescriptionChars: 4 * 1024,
   maxIdChars: 256,
+  /** A local run id is a chat.send idempotency key: any text up to this long (methods/chat.ts). */
+  maxRunIdChars: 512,
+  /** Past its deadline an entry stays this long for Hermes' own tool error, then it goes. */
+  expiryGraceMs: 5_000,
 } as const;
 
 /** Commands up to this long reach Nerve whole; a longer one is cut, and says so. */
@@ -184,9 +203,28 @@ export function allowedDecisions(choices: readonly HermesApprovalChoice[], mode:
   });
 }
 
+/**
+ * What Nerve shows under the command: Hermes' description of why it asks ("recursive delete"),
+ * and, when Allow always is offered, what it does in Hermes. Nerve's button says "always", but
+ * Hermes keeps a `session` answer for the rest of that Hermes session only (approval/gate.py:321-324,
+ * in memory), while `always` writes the pattern to `command_allowlist` in its config.yaml for every
+ * session (approval/gate.py:492-503). The pattern is the description: an `always` answer wrote
+ * `recursive delete` there (Stage C2, HS-04.5).
+ */
+export function warningText(description: string | null, allowed: readonly ApprovalDecision[], mode: AllowAlwaysMode): string | null {
+  if (!allowed.includes('allow-always') || mode === 'off') return description;
+  const kind = description ? `commands of this kind ("${description}")` : 'commands of this kind';
+  const note = mode === 'always'
+    ? `Allow always saves ${kind} to Hermes' permanent allow-list (command_allowlist in its config.yaml): Hermes stops asking about them in every session until the entry is removed.`
+    : `Allow always lets ${kind} run without asking for the rest of this Hermes session only.`;
+  if (!description) return note;
+  return `${description}${/[.!?]$/.test(description) ? '' : '.'} ${note}`;
+}
+
 /** An entry as `exec.approval.list` and `exec.approval.requested` carry it (Nerve: src/features/attention/execApprovals.ts). */
 export function listEntry(entry: PendingApproval, agentId: string, mode: AllowAlwaysMode): Record<string, unknown> {
   const allowed = allowedDecisions(entry.choices, mode);
+  const warning = warningText(entry.description, allowed, mode);
   return {
     id: entry.id,
     approvalKind: 'exec',
@@ -194,8 +232,7 @@ export function listEntry(entry: PendingApproval, agentId: string, mode: AllowAl
     ...(entry.expiresAtMs !== null ? { expiresAtMs: entry.expiresAtMs } : {}),
     request: {
       command: entry.command,
-      // Hermes' description of why it asks ("recursive delete"): Nerve shows it under the command
-      ...(entry.description ? { warningText: entry.description } : {}),
+      ...(warning ? { warningText: warning } : {}),
       agentId,
       sessionKey: entry.sessionKey,
       runId: entry.runId,
@@ -205,18 +242,24 @@ export function listEntry(entry: PendingApproval, agentId: string, mode: AllowAl
   };
 }
 
-/** A persisted entry, checked again on load (the state file is untrusted too). */
+/**
+ * A persisted entry, checked again on load (the state file is untrusted too). The Hermes ids are
+ * tokens; the local run id is whatever chat.send took as its idempotency key (methods/chat.ts: any
+ * text of 1-512 characters), so a key with a space or a long one comes back too.
+ */
 export function parsePending(raw: unknown): PendingApproval | null {
   if (!isRecord(raw)) return null;
-  const ids = ['id', 'runId', 'hermesRunId', 'promptId'].map((k) => token(raw[k]));
+  const ids = ['id', 'hermesRunId', 'promptId'].map((k) => token(raw[k]));
   if (ids.some((v) => v === null)) return null;
+  const runId = typeof raw.runId === 'string' && raw.runId.length > 0 && raw.runId.length <= LIMITS.maxRunIdChars ? raw.runId : null;
+  if (!runId) return null;
   const sessionKey = typeof raw.sessionKey === 'string' && raw.sessionKey.length > 0 && raw.sessionKey.length <= 512 ? raw.sessionKey : null;
   const generation = raw.generation;
   const createdAtMs = raw.createdAtMs;
   if (!sessionKey || typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) return null;
   if (typeof createdAtMs !== 'number' || !Number.isFinite(createdAtMs) || createdAtMs <= 0) return null;
   if (typeof raw.command !== 'string' || raw.command.length === 0) return null;
-  const [id, runId, hermesRunId, promptId] = ids as string[];
+  const [id, hermesRunId, promptId] = ids as string[];
   if (id !== approvalId(hermesRunId, promptId)) return null;
   const choices = Array.isArray(raw.choices) ? HERMES_CHOICES.filter((c) => (raw.choices as unknown[]).includes(c)) : [];
   const toolCallIds = Array.isArray(raw.toolCallIds) ? raw.toolCallIds.map(token).filter((v): v is string => v !== null).slice(0, LIMITS.maxOpenToolsPerRun) : [];
@@ -247,7 +290,7 @@ const GONE_TEXT: Record<Exclude<GoneReason, 'answered'>, string> = {
   'run-ended': 'its Hermes run has ended',
   stale: 'Hermes refused the answer as stale: it is no longer waiting for this command',
   'not-pending': 'Hermes no longer lists it as pending',
-  expired: 'it timed out in Hermes',
+  expired: 'its time to answer is over (Hermes approvals.timeout)',
   evicted: 'the sidecar held too many pending approvals and stopped showing this one (Hermes blocks it when its wait ends)',
 };
 
@@ -282,6 +325,8 @@ interface Gone {
   reason: GoneReason;
   decision?: ApprovalDecision;
   at: number;
+  /** The registry's counter when it left: a status read sent before that cannot bring it back. */
+  tick: number;
 }
 
 type Outcome =
@@ -289,9 +334,26 @@ type Outcome =
   | { kind: 'gone'; reason: GoneReason; decision?: ApprovalDecision }
   | { kind: 'failed'; error: unknown };
 
+/** An answer on its way to Hermes, and the first sign that Hermes stopped waiting meanwhile. */
+interface InFlight {
+  outcome: Promise<Outcome>;
+  stopped: { reason: GoneReason } | null;
+}
+
+/**
+ * Reasons that come from Hermes itself: the prompt can never be pending again, so a status read
+ * that still lists it (sent before) does not bring it back. A tool's end is an inference (the tool
+ * that failed may not be the one that asked), so after it a read that lists the prompt does.
+ * `expired` and `evicted` are the sidecar's own decisions not to show it, kept so it does not come
+ * and go.
+ */
+const FINAL_REASONS: ReadonlySet<GoneReason> = new Set(['answered', 'settled', 'stale', 'not-pending', 'run-ended', 'expired', 'evicted']);
+
 export interface RegistryOptions {
   allowAlways: AllowAlwaysMode;
   reconcileMs: number;
+  /** HERMES_SIDECAR_APPROVALS_TIMEOUT_S; 0 for no deadline. */
+  timeoutS: number;
   now?: () => number;
 }
 
@@ -304,8 +366,10 @@ export class ApprovalRegistry {
   /** Runs that ended: a status read that raced the end adds nothing for them. */
   private readonly ended = new Set<string>();
   private readonly gone = new Map<string, Gone>();
-  private readonly inFlight = new Map<string, Promise<Outcome>>();
+  private readonly inFlight = new Map<string, InFlight>();
   private readonly reconciling = new Map<string, Promise<void>>();
+  /** When each active run's status was last read (on `clock`): a pass reads the least recent first. */
+  private readonly readAt = new Map<string, number>();
   /** Entries a client may know of: a drop is announced only for these. */
   private readonly announced = new Set<string>();
   /** When each entry was added, on a counter: a status read only drops entries older than itself. */
@@ -367,16 +431,41 @@ export class ApprovalRegistry {
     return this.table.get(id);
   }
 
-  /** Pending approvals, oldest first. Entries whose run the sidecar no longer runs are dropped first. */
+  /**
+   * Pending approvals, oldest first. Entries whose run the sidecar no longer runs, and entries past
+   * their deadline, are dropped first; one Hermes stopped waiting on while an answer to it is out
+   * is not listed.
+   */
   list(): PendingApproval[] {
     this.dropInactive();
-    const now = this.now();
-    for (const [, entry] of this.table.entries()) {
-      if (entry.expiresAtMs !== null && entry.expiresAtMs <= now) this.drop(entry, { reason: 'expired' });
-    }
-    const out = this.table.entries().map(([, entry]) => entry).sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
+    this.dropExpired();
+    const out = this.table.entries()
+      .map(([, entry]) => entry)
+      .filter((entry) => !this.inFlight.get(entry.id)?.stopped)
+      .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
     for (const entry of out) this.announced.add(entry.id);
     return out;
+  }
+
+  /**
+   * The deadline of a prompt Hermes raised at `createdAtMs`: Hermes' own `timeout_s` when it sends
+   * one, else the setting (Hermes does not send it on API runs: hs-04-approvals-once.sse).
+   */
+  private deadline(createdAtMs: number, prompt: ApprovalPrompt): number | null {
+    const seconds = prompt.timeoutS ?? (this.options.timeoutS > 0 ? this.options.timeoutS : null);
+    return seconds === null ? null : createdAtMs + seconds * 1000;
+  }
+
+  /**
+   * Entries past their deadline (and a grace for Hermes' own tool error, which normally ends them
+   * first): Nerve no longer shows them (src/features/attention/execApprovals.ts drops an entry past
+   * `expiresAtMs`), and Hermes stopped waiting when its timeout matches the setting.
+   */
+  private dropExpired(): void {
+    const now = this.now();
+    for (const [, entry] of this.table.entries()) {
+      if (entry.expiresAtMs !== null && entry.expiresAtMs + LIMITS.expiryGraceMs <= now) this.drop(entry, { reason: 'expired' });
+    }
   }
 
   /** Reconcile soon when the last pass is older than the interval (a tab came back after a quiet spell). */
@@ -410,6 +499,7 @@ export class ApprovalRegistry {
       if (promptId) {
         this.noteSettled(watch, promptId);
         const entry = this.table.get(approvalId(run.hermesRunId, promptId));
+        // When it is our own answer that settled it, the answer's outcome says so (see `drop`)
         if (entry) this.drop(entry, { reason: 'settled' });
       }
     } else if (name === 'replay.truncated') {
@@ -453,7 +543,13 @@ export class ApprovalRegistry {
     if (watch.settled.has(prompt.promptId)) return;
     const id = approvalId(run.hermesRunId, prompt.promptId);
     const existing = this.table.get(id);
-    if (existing) return;
+    if (existing) {
+      // Found in `pending_controls` before its event came (the stream was behind): the tools
+      // running when Hermes asked are known now
+      const tools = [...watch.openTools];
+      if (existing.toolCallIds.length === 0 && tools.length > 0) this.table.set(id, { ...existing, toolCallIds: tools });
+      return;
+    }
     const createdAtMs = this.eventTime(event.timestamp);
     const added = this.add({
       id,
@@ -466,7 +562,7 @@ export class ApprovalRegistry {
       description: prompt.description,
       choices: prompt.choices,
       createdAtMs,
-      expiresAtMs: prompt.timeoutS !== null ? createdAtMs + prompt.timeoutS * 1000 : null,
+      expiresAtMs: this.deadline(createdAtMs, prompt),
       // The prompt names no tool call (as captured): the tool that asked is one of those running
       toolCallIds: [...watch.openTools],
     });
@@ -483,7 +579,8 @@ export class ApprovalRegistry {
         // blocks the call). An unanswered approval fails closed with `tool.completed {error: true}`
         // and no `approval.settled` until the run ends (hs-04-approvals-nobody.sse); a stop ends the
         // tool the same way first (hs-04-approvals-stop-while-pending.sse). So when the last tool that
-        // may have asked fails, Hermes is no longer waiting.
+        // may have asked fails, Hermes is no longer waiting. This is an inference: when it is wrong, the
+        // next read of `pending_controls` brings the prompt back (see FINAL_REASONS).
         if (rest.length === 0 && error) {
           this.drop(entry, { reason: 'tool-ended' });
           continue;
@@ -519,7 +616,8 @@ export class ApprovalRegistry {
       return null;
     }
     if (this.table.size >= LIMITS.maxPending) {
-      const [oldest] = this.table.entries().map(([, e]) => e).sort((a, b) => a.createdAtMs - b.createdAtMs);
+      // Never one whose answer is on its way: its outcome decides how it leaves
+      const [oldest] = this.table.entries().map(([, e]) => e).filter((e) => !this.inFlight.has(e.id)).sort((a, b) => a.createdAtMs - b.createdAtMs);
       if (oldest) {
         this.ctx.log.warn('pending approvals are full; the oldest is no longer shown and fails closed in Hermes', { runId: oldest.runId });
         this.drop(oldest, { reason: 'evicted' });
@@ -532,17 +630,31 @@ export class ApprovalRegistry {
     return entry;
   }
 
-  private drop(entry: PendingApproval, gone: { reason: GoneReason; decision?: ApprovalDecision }): void {
-    if (!this.table.get(entry.id)) {
-      // Settled on the stream before Hermes' answer to our own POST came back: it was ours
-      if (gone.reason === 'answered') this.remember(entry.id, gone);
+  /**
+   * Take an entry out and tell the tabs, once. While an answer to it is on its way to Hermes, a
+   * sign that Hermes stopped waiting (`approval.settled`, the tool's end, the run's end) is held
+   * until that answer's outcome is in: Hermes publishes the settle of an answer it took before it
+   * answers the POST (session_pending_controls.py:110-112), and the tabs hear of it once, with the
+   * decision when Hermes took ours and without it when it did not (`settleAnswer`).
+   */
+  private drop(entry: PendingApproval, gone: { reason: GoneReason; decision?: ApprovalDecision }, own = false): void {
+    const flight = this.inFlight.get(entry.id);
+    if (flight && !own) {
+      flight.stopped ??= { reason: gone.reason };
+      if (FINAL_REASONS.has(gone.reason)) {
+        const watch = this.watches.get(entry.hermesRunId);
+        if (watch) this.noteSettled(watch, entry.promptId);
+      }
       return;
     }
+    // An answer's own outcome is recorded and told even when the entry is no longer held
+    if (!this.table.get(entry.id) && !own) return;
     this.table.delete(entry.id);
     this.addedAt.delete(entry.id);
     this.remember(entry.id, gone);
+    // Only what Hermes said (or the sidecar decided) keeps a prompt out; see FINAL_REASONS
     const watch = this.watches.get(entry.hermesRunId);
-    if (watch) this.noteSettled(watch, entry.promptId);
+    if (watch && FINAL_REASONS.has(gone.reason)) this.noteSettled(watch, entry.promptId);
     this.ctx.log.info('approval no longer pending', { runId: entry.runId, approvalId: entry.id, reason: gone.reason, ...(gone.decision ? { decision: gone.decision } : {}) });
     if (this.announced.delete(entry.id)) {
       this.broadcast('exec.approval.resolved', { id: entry.id, ...(gone.decision ? { decision: gone.decision } : {}), ts: this.now() });
@@ -567,7 +679,7 @@ export class ApprovalRegistry {
   private remember(id: string, gone: { reason: GoneReason; decision?: ApprovalDecision }): void {
     const now = this.now();
     this.gone.delete(id);
-    this.gone.set(id, { ...gone, at: now });
+    this.gone.set(id, { ...gone, at: now, tick: ++this.clock });
     for (const [key, value] of this.gone) {
       if (this.gone.size <= LIMITS.maxGone && now - value.at < LIMITS.goneTtlMs) break;
       this.gone.delete(key);
@@ -588,6 +700,7 @@ export class ApprovalRegistry {
 
   /** Approval events go to connections that hold the approvals scope only: they carry commands. */
   private broadcast(event: string, payload: Record<string, unknown>): void {
+    if (this.closed) return;
     this.ctx.hub.broadcast(event, payload, (conn: Connection) => scopeAllows(conn.scopes, 'operator.approvals'));
   }
 
@@ -600,7 +713,7 @@ export class ApprovalRegistry {
    */
   async resolve(id: string, decision: ApprovalDecision): Promise<{ ok: true }> {
     const running = this.inFlight.get(id);
-    if (running) return this.answerOf(await running, decision);
+    if (running) return this.answerOf(await running.outcome, decision);
     const entry = this.table.get(id);
     if (!entry) {
       const gone = this.gone.get(id);
@@ -611,13 +724,33 @@ export class ApprovalRegistry {
     if (!choice || !entry.choices.includes(choice)) {
       throw invalidRequest(`${decision} is not offered for this approval; offered: ${allowedDecisions(entry.choices, this.options.allowAlways).join(', ')}`);
     }
-    const attempt = this.send(entry, decision, choice);
-    this.inFlight.set(id, attempt);
+    const flight: InFlight = { outcome: Promise.resolve({ kind: 'failed', error: null }), stopped: null };
+    this.inFlight.set(id, flight);
+    flight.outcome = this.send(entry, decision, choice).then((outcome) => this.settleAnswer(entry, flight, outcome));
     try {
-      return this.answerOf(await attempt, decision);
+      return this.answerOf(await flight.outcome, decision);
     } finally {
       this.inFlight.delete(id);
     }
+  }
+
+  /**
+   * The entry after an answer's outcome: gone with the decision when Hermes took it; gone for the
+   * reason first seen when Hermes stopped waiting meanwhile and did not take it (the answer then
+   * fails with that reason, as it is the more telling one); otherwise as `send` left it.
+   */
+  private settleAnswer(entry: PendingApproval, flight: InFlight, outcome: Outcome): Outcome {
+    if (outcome.kind === 'resolved') {
+      this.drop(entry, { reason: 'answered', decision: outcome.decision }, true);
+      return outcome;
+    }
+    if (!flight.stopped) {
+      if (outcome.kind === 'gone') this.drop(entry, { reason: outcome.reason }, true);
+      return outcome;
+    }
+    const reason = flight.stopped.reason;
+    this.drop(entry, { reason }, true);
+    return { kind: 'gone', reason };
   }
 
   private answerOf(outcome: Outcome, decision: ApprovalDecision): { ok: true } {
@@ -633,19 +766,12 @@ export class ApprovalRegistry {
     try {
       const answer = await this.ctx.hermes.runs.approval(entry.hermesRunId, { promptId: entry.promptId, executionGeneration: entry.generation, choice });
       this.ctx.log.info('approval answered', { runId: entry.runId, approvalId: entry.id, decision, choice, status: answer.status });
-      if (answer.status === 'resolved') {
-        this.drop(entry, { reason: 'answered', decision });
-        return { kind: 'resolved', decision };
-      }
+      if (answer.status === 'resolved') return { kind: 'resolved', decision };
       // 200 `already_resolved`: the prompt left Hermes' table between its check and the answer
-      // (session_pending_controls.py:76-78, :113): Hermes did not take this answer
-      this.drop(entry, { reason: 'settled' });
+      // (session_pending_controls.py:78-81, :110-112): Hermes did not take this answer
       return { kind: 'gone', reason: 'settled' };
     } catch (err) {
-      if (isStale(err)) {
-        this.drop(entry, { reason: 'stale' });
-        return { kind: 'gone', reason: 'stale' };
-      }
+      if (isStale(err)) return { kind: 'gone', reason: 'stale' };
       // Hermes unreachable, busy, or refusing the body's shape (400): it still waits, so the entry
       // stays and the answer can be given again. A lost answer that did land settles it later
       this.ctx.log.warn('approval answer failed', { runId: entry.runId, approvalId: entry.id, error: err });
@@ -663,24 +789,34 @@ export class ApprovalRegistry {
   async reconcileAll(startup: boolean): Promise<void> {
     if (this.closed || this.passing) return;
     this.dropInactive();
-    const now = this.now();
-    for (const [, entry] of this.table.entries()) {
-      // Hermes' own wait is over; its tool error comes on the stream too
-      if (entry.expiresAtMs !== null && entry.expiresAtMs + 5_000 <= now) this.drop(entry, { reason: 'expired' });
-    }
+    this.dropExpired();
     // Nobody to show it to: the next tab's list starts a pass
     if (!startup && this.ctx.hub.readyCount === 0) return;
-    this.lastReconcile = now;
+    this.lastReconcile = this.now();
     this.passing = true;
     try {
-      const runs = this.ctx.runs.activeRuns().slice(0, LIMITS.maxReconcilePerPass);
-      for (const run of runs) {
+      for (const run of this.nextToRead()) {
         if (this.closed) return;
         await this.reconcileRun(run.hermesRunId);
       }
     } finally {
       this.passing = false;
     }
+  }
+
+  /**
+   * The active runs one pass reads, at most `maxReconcilePerPass`: those read least recently first
+   * (never read before them all), so with more active runs than that every run is read in turn.
+   */
+  nextToRead(): RunRef[] {
+    const active = this.ctx.runs.activeRuns();
+    const ids = new Set(active.map((run) => run.hermesRunId));
+    for (const id of [...this.readAt.keys()]) if (!ids.has(id)) this.readAt.delete(id);
+    return active
+      .map((run, order) => ({ run, order, at: this.readAt.get(run.hermesRunId) ?? -1 }))
+      .sort((a, b) => a.at - b.at || a.order - b.order)
+      .slice(0, LIMITS.maxReconcilePerPass)
+      .map(({ run }) => run);
   }
 
   /** Read one run's status and make the registry match its `pending_controls`. One read per run at a time; never rejects. */
@@ -697,7 +833,8 @@ export class ApprovalRegistry {
   private async readRun(hermesRunId: string): Promise<void> {
     const run = this.ctx.runs.activeRuns().find((r) => r.hermesRunId === hermesRunId);
     if (!run || this.closed) return;
-    const startedAt = this.clock;
+    const startedAt = ++this.clock;
+    this.readAt.set(hermesRunId, startedAt);
     let status: HermesRunStatus;
     try {
       status = await this.ctx.hermes.runs.status(hermesRunId);
@@ -714,7 +851,7 @@ export class ApprovalRegistry {
     }
     const watch = this.watch(run);
     // `pending_controls` is Hermes' live list: reading it prunes prompts it stopped waiting on
-    // (session_pending_controls.py:60-71 `snapshot`)
+    // (session_pending_controls.py:63-74 `snapshot`)
     const pending = new Map<string, ApprovalPrompt>();
     for (const raw of Array.isArray(status.pending_controls) ? status.pending_controls.slice(0, LIMITS.maxPerRun * 2) : []) {
       const prompt = parseApprovalPrompt(raw);
@@ -729,9 +866,12 @@ export class ApprovalRegistry {
       const id = approvalId(hermesRunId, prompt.promptId);
       const existing = this.table.get(id);
       if (existing) {
-        if (!this.announced.has(id)) this.announce(existing);
+        if (!this.announced.has(id) && !this.inFlight.get(id)?.stopped) this.announce(existing);
         continue;
       }
+      // It left after this read was sent (a tool's end): this read cannot tell it is back
+      if ((this.gone.get(id)?.tick ?? 0) > startedAt) continue;
+      // When Hermes asked is not known: from now, so its deadline is never earlier than Hermes'
       const createdAtMs = this.now();
       const added = this.add({
         id,
@@ -744,8 +884,10 @@ export class ApprovalRegistry {
         description: prompt.description,
         choices: prompt.choices,
         createdAtMs,
-        expiresAtMs: prompt.timeoutS !== null ? createdAtMs + prompt.timeoutS * 1000 : null,
-        toolCallIds: [...watch.openTools],
+        expiresAtMs: this.deadline(createdAtMs, prompt),
+        // Which tool asked is not known yet (its event may still come): a tool's end only starts a
+        // read then, and never drops it on a guess
+        toolCallIds: [],
       });
       if (added) this.announce(added);
     }
@@ -800,8 +942,8 @@ export const group = defineGroup({
   },
   events: ['exec.approval.requested', 'exec.approval.resolved'],
   attach(ctx) {
-    const { allowAlways, reconcileMs } = ctx.settings.get(settings);
-    const registry = new ApprovalRegistry(ctx, { allowAlways, reconcileMs });
+    const { allowAlways, reconcileMs, timeoutS } = ctx.settings.get(settings);
+    const registry = new ApprovalRegistry(ctx, { allowAlways, reconcileMs, timeoutS });
     registries.set(ctx, registry);
     const stop = registry.start();
     return async () => {

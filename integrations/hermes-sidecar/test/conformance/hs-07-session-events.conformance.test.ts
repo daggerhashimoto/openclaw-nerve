@@ -80,6 +80,7 @@ import { startSidecar, type RunningSidecar } from '../../src/server.js';
 import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
 import { readFrameLog, validateFrames } from '../helpers/schema.js';
+import { sessionEventsOf } from '../../src/methods/events.js';
 
 const MAIN = 'agent:hermes:main';
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
@@ -145,15 +146,22 @@ async function openTab(room: string): Promise<Tab> {
   open.push(tab as Tab);
   await waitFor(() => expect(tab.gateway).toBeDefined());
   stopListening = tab.gateway!.subscribe((msg) => { tab.events!.push(msg); });
+  const subscribers = () => sessionEventsOf(sidecar!.ctx)?.watched().find((w) => w.key === room)?.subscribers ?? 0;
+  const before = subscribers();
   await act(async () => { await tab.gateway!.connect(`ws://127.0.0.1:${sidecar!.port}`, ''); });
   await waitFor(() => expect(tab.chat?.historyLoaded).toBe(true), { timeout: 10_000, interval: 20 });
+  // The history read and the subscription go out on their own (ChatContext): rows stored before the
+  // subscription took its start are the history read's, so a scenario waits for the subscription
+  await waitFor(() => expect(subscribers()).toBeGreaterThan(before), { timeout: 10_000, interval: 20 });
   return tab as Tab;
 }
 
 /** Tabs still mounted: unmounted after each test whatever its outcome, so a failure leaves no socket behind. */
 const open: Tab[] = [];
-afterEach(() => {
+afterEach(async () => {
   for (const tab of open.splice(0)) tab.unmount();
+  // Their connections are closed by the time the next test counts subscriptions
+  if (sidecar) await waitFor(() => expect(sidecar!.ctx.hub.readyCount).toBe(0), { timeout: 5_000, interval: 20 });
 });
 
 /**
@@ -272,14 +280,28 @@ describe('Nerve\'s chat in two tabs on one session', () => {
     expect(toolEnded).toBe(false);
     await waitFor(() => expect(b.chat.isGenerating).toBe(true), { timeout: 5_000, interval: 20 });
 
-    // The tool rows, while the run still waits for its answer
-    await waitFor(() => expect(b.chat.messages.some((m) => m.role !== 'user' && /sleep 6|slept/.test(`${m.rawText} ${m.html}`))).toBe(true), { timeout: 8_000, interval: 20 });
+    // The finished tool, while the run still waits for its answer. Nerve keeps a running turn's rows
+    // out of the transcript until its final (src/contexts/ChatContext.tsx, "Rows of a run on screen
+    // are reconciled by its final") and shows the tool as done in its activity log; the stored tool
+    // result has reached tab B as a session.message row
+    const resultRow = () => b.events.some((f) => f.event === 'session.message'
+      && (f.payload as { message: { role: string; content: Array<{ text?: string }> } }).message.role === 'toolResult'
+      && (f.payload as { message: { content: Array<{ text?: string }> } }).message.content.some((block) => block.text?.includes('slept')));
+    await waitFor(() => expect(b.chat.activityLog.some((entry) => entry.phase === 'completed')).toBe(true), { timeout: 8_000, interval: 20 });
+    await waitFor(() => expect(resultRow()).toBe(true), { timeout: 8_000, interval: 20 });
     expect(b.chat.isGenerating).toBe(true);
 
     await act(async () => { hermes().store.openGate('two-tabs-answer'); });
     await waitFor(() => expect(texts(b)).toContain('Done, it slept.'), { timeout: 8_000, interval: 20 });
     await waitFor(() => expect(b.chat.isGenerating).toBe(false), { timeout: 8_000, interval: 20 });
     await new Promise((resolve) => setTimeout(resolve, 800));
+    // Once over, history holds the call and its result under one tool call id, as Nerve reads a tool
+    // turn (a top-level toolResult entry answers the call its toolCallId names)
+    const read = await b.gateway.rpc('chat.history', { sessionKey: MAIN, limit: 20 }) as { messages: Array<{ role: string; toolCallId?: string; content: Array<{ type: string; id?: string; text?: string }> }> };
+    const call = read.messages.find((m) => m.role === 'assistant' && m.content.some((x) => x.type === 'toolCall'));
+    const callId = call?.content.find((x) => x.type === 'toolCall')?.id;
+    expect(callId).toBeTruthy();
+    expect(read.messages.find((m) => m.role === 'toolResult' && m.toolCallId === callId)?.content.map((x) => x.text ?? '').join('')).toContain('slept');
     for (const tab of [a, b]) {
       expect(texts(tab).filter((t) => t === prompt)).toHaveLength(1);
       expect(texts(tab).filter((t) => t === 'Done, it slept.')).toHaveLength(1);

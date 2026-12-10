@@ -1902,7 +1902,7 @@ Reads a workspace file by key. For a local workspace, Nerve reads the file from 
 { "ok": true, "content": "# SOUL.md\n\nYou are..." }
 ```
 
-When the content came from the gateway, the response also contains `"remoteWorkspace": true`.
+When the content came from the gateway, the response also contains `"remoteWorkspace": true`. It also contains `"readOnly": true` when a save of the file cannot happen: the workspace is not on the Nerve host and the connected gateway lists its methods without `agents.files.set`. When the gateway cannot hand out the file at all, see [Not available on this gateway](#not-available-on-this-gateway).
 
 A missing local `CHAT_PATH_LINKS.json` is recreated and returned instead of a 404. The file is written to the workspace and seeded with `prefixes` (`/workspace/`, the workspace root, and `<home>/.openclaw/workspace/` and `<home>/workspace/` when the home directory can be inferred) and empty `aliases`.
 

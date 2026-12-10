@@ -17,10 +17,13 @@ afterEach(async () => {
   await h?.close();
 });
 
-/** The real groups, with test groups standing in for the named seam groups (their methods are in the manifest). */
-function withGroups(...replacements: Group[]): readonly Group[] {
-  const names = new Set(replacements.map((g) => g.name));
-  return [...METHOD_GROUPS.filter((g) => !names.has(g.name)), ...replacements];
+/**
+ * The real groups plus test groups. A test group never takes a name a card can own: its group,
+ * setting, state, event and key-rule names start with `seam-test`, and its methods are ones v1
+ * leaves out (manifest `v1-out`), the only methods with a scope that no card implements.
+ */
+function withGroups(...extra: Group[]): readonly Group[] {
+  return [...METHOD_GROUPS, ...extra];
 }
 
 async function start(groups: readonly Group[], options: HarnessOptions = {}) {
@@ -30,48 +33,48 @@ async function start(groups: readonly Group[], options: HarnessOptions = {}) {
 
 describe('a group\'s own settings', () => {
   it('are parsed from the harness env and read with ctx.settings.get', async () => {
-    const settings = defineSettings('status', (read) => ({ pollMs: read.integer('HERMES_SIDECAR_STATUS_POLL_MS', { default: 5_000, min: 100, max: 60_000 }) }));
-    const status = defineGroup({ name: 'status', settings, handlers: { status: (_p, ctx) => ctx.settings.get(settings) } });
-    const c = await start(withGroups(status), { env: { HERMES_SIDECAR_STATUS_POLL_MS: '250' } });
-    expect(await c.request('status')).toEqual({ pollMs: 250 });
+    const settings = defineSettings('seam-test', (read) => ({ pollMs: read.integer('HERMES_SIDECAR_SEAMTEST_POLL_MS', { default: 5_000, min: 100, max: 60_000 }) }));
+    const group = defineGroup({ name: 'seam-test', settings, handlers: { 'agents.files.list': (_p, ctx) => ctx.settings.get(settings) } });
+    const c = await start(withGroups(group), { env: { HERMES_SIDECAR_SEAMTEST_POLL_MS: '250' } });
+    expect(await c.request('agents.files.list')).toEqual({ pollMs: 250 });
   });
 
   it('stop startup with the problem, naming the variable', async () => {
-    const settings = defineSettings('status', (read) => read.integer('HERMES_SIDECAR_STATUS_POLL_MS', { default: 5_000, min: 100, max: 60_000 }));
-    const status = defineGroup({ name: 'status', settings, handlers: {} });
-    await expect(startHarness({ env: { HERMES_SIDECAR_STATUS_POLL_MS: 'soon' }, sidecar: { groups: withGroups(status) } }))
-      .rejects.toThrow(/HERMES_SIDECAR_STATUS_POLL_MS must be an integer from 100 to 60000/);
+    const settings = defineSettings('seam-test', (read) => read.integer('HERMES_SIDECAR_SEAMTEST_POLL_MS', { default: 5_000, min: 100, max: 60_000 }));
+    const group = defineGroup({ name: 'seam-test', settings, handlers: {} });
+    await expect(startHarness({ env: { HERMES_SIDECAR_SEAMTEST_POLL_MS: 'soon' }, sidecar: { groups: withGroups(group) } }))
+      .rejects.toThrow(/HERMES_SIDECAR_SEAMTEST_POLL_MS must be an integer from 100 to 60000/);
   });
 });
 
 describe('enabled and attach', () => {
   it('advertises a group only when it is on, and attaches only then', async () => {
     const attached: string[] = [];
-    const questions = defineGroup({
-      name: 'questions',
-      handlers: { 'question.list': () => ({ questions: [] }) },
-      events: ['question.requested'],
+    const off = defineGroup({
+      name: 'seam-test-off',
+      handlers: { 'agents.files.get': () => ({ file: null }) },
+      events: ['seam-test.requested'],
       enabled: async () => false,
-      attach: () => { attached.push('questions'); },
+      attach: () => { attached.push('off'); },
     });
-    const usage = defineGroup({
-      name: 'usage',
-      handlers: { 'usage.status': () => ({ ok: true }) },
+    const on = defineGroup({
+      name: 'seam-test-on',
+      handlers: { 'artifacts.download': () => ({ ok: true }) },
       enabled: () => Promise.resolve(true),
       attach: () => {
-        attached.push('usage');
-        return () => { attached.push('usage detached'); };
+        attached.push('on');
+        return () => { attached.push('on detached'); };
       },
     });
-    const c = await start(withGroups(questions, usage));
+    const c = await start(withGroups(off, on));
     const methods = (c.hello!.features as { methods: string[]; events: string[] }).methods;
-    expect(methods).toContain('usage.status');
-    expect(methods).not.toContain('question.list');
-    expect((c.hello!.features as { events: string[] }).events).not.toContain('question.requested');
-    await expect(c.request('question.list')).rejects.toMatchObject({ message: 'unknown method: question.list' });
-    expect(attached).toEqual(['usage']);
+    expect(methods).toContain('artifacts.download');
+    expect(methods).not.toContain('agents.files.get');
+    expect((c.hello!.features as { events: string[] }).events).not.toContain('seam-test.requested');
+    await expect(c.request('agents.files.get')).rejects.toMatchObject({ message: 'unknown method: agents.files.get' });
+    expect(attached).toEqual(['on']);
     await h.sidecar.close();
-    expect(attached).toEqual(['usage', 'usage detached']);
+    expect(attached).toEqual(['on', 'on detached']);
   });
 
   it('closes what startup opened when a group cannot attach: the listener, and the groups attached before it', async () => {
@@ -83,7 +86,7 @@ describe('enabled and attach', () => {
     const detached: string[] = [];
     const first = defineGroup({ name: 'seam-test-first', handlers: {}, attach: () => () => { detached.push('first'); } });
     const broken = defineGroup({ name: 'seam-test-broken', handlers: {}, attach: () => { throw new Error('cannot attach'); } });
-    await expect(startHarness({ env: { HERMES_SIDECAR_PORT: String(port) }, sidecar: { groups: [...METHOD_GROUPS, first, broken] } }))
+    await expect(startHarness({ env: { HERMES_SIDECAR_PORT: String(port) }, sidecar: { groups: withGroups(first, broken) } }))
       .rejects.toThrow('cannot attach');
     expect(detached).toEqual(['first']);
     const again = net.createServer();
@@ -95,19 +98,19 @@ describe('enabled and attach', () => {
   });
 
   it('takes a group whose `enabled` does not answer in time as off', async () => {
-    const questions = defineGroup({ name: 'questions', handlers: { 'question.list': () => ({}) }, enabled: () => new Promise<boolean>(() => {}) });
-    const c = await start(withGroups(questions), { sidecar: { enableTimeoutMs: 50 } });
-    expect((c.hello!.features as { methods: string[] }).methods).not.toContain('question.list');
+    const slow = defineGroup({ name: 'seam-test-slow', handlers: { 'agents.files.get': () => ({}) }, enabled: () => new Promise<boolean>(() => {}) });
+    const c = await start(withGroups(slow), { sidecar: { enableTimeoutMs: 50 } });
+    expect((c.hello!.features as { methods: string[] }).methods).not.toContain('agents.files.get');
   });
 });
 
 describe('ctx.invoke', () => {
   it('calls a registered method with every scope, and refuses one that is not', async () => {
     let fromTool: unknown = null;
-    const status = defineGroup({
-      name: 'status',
+    const group = defineGroup({
+      name: 'seam-test',
       handlers: {
-        status: async (_p, ctx) => {
+        'agents.files.list': async (_p, ctx) => {
           fromTool = await ctx.invoke('agents.list');
           await expect(ctx.invoke('agents.create')).rejects.toMatchObject({ message: 'unknown method: agents.create' });
           // afterResponse work runs: a send through invoke starts its run
@@ -115,8 +118,8 @@ describe('ctx.invoke', () => {
         },
       },
     });
-    const c = await start(withGroups(status), {});
-    expect(await c.request('status')).toEqual({ runId: 'inside-1', status: 'started' });
+    const c = await start(withGroups(group), {});
+    expect(await c.request('agents.files.list')).toEqual({ runId: 'inside-1', status: 'started' });
     expect(fromTool).toMatchObject({ defaultId: 'hermes' });
     await c.waitForRunEnd('inside-1');
   });
@@ -126,10 +129,10 @@ describe('connections', () => {
   it('give a handler its connection, keep per-connection state, and tell hooks of ready and closed connections', async () => {
     const events: string[] = [];
     const subscribe = defineGroup({
-      name: 'events',
+      name: 'seam-test',
       handlers: {
-        'sessions.messages.subscribe': (params, ctx, call) => {
-          const subs = call.connection!.data('events', () => new Set<string>());
+        'agents.files.list': (params, ctx, call) => {
+          const subs = call.connection!.data('seam-test', () => new Set<string>());
           subs.add(String(params.key));
           return { subscribed: true, count: subs.size, live: ctx.hub.readyCount };
         },
@@ -142,16 +145,16 @@ describe('connections', () => {
     });
     const a = await start(withGroups(subscribe));
     const b = await h.client();
-    expect(await a.request('sessions.messages.subscribe', { key: MAIN })).toEqual({ subscribed: true, count: 1, live: 2 });
-    expect(await a.request('sessions.messages.subscribe', { key: 'agent:hermes:direct:x' })).toMatchObject({ count: 2 });
+    expect(await a.request('agents.files.list', { key: MAIN })).toEqual({ subscribed: true, count: 1, live: 2 });
+    expect(await a.request('agents.files.list', { key: 'agent:hermes:direct:x' })).toMatchObject({ count: 2 });
     const hub = h.sidecar.ctx.hub;
-    const subscribed = (conn: Connection) => conn.data('events', () => new Set<string>()).has(MAIN);
-    expect(hub.broadcast('session.message', { sessionKey: MAIN }, subscribed)).toBe(1);
-    await a.waitFor(() => a.events.some((e) => e.event === 'session.message'));
-    expect(b.events.some((e) => e.event === 'session.message')).toBe(false);
+    const subscribed = (conn: Connection) => conn.data('seam-test', () => new Set<string>()).has(MAIN);
+    expect(hub.broadcast('seam-test.message', { sessionKey: MAIN }, subscribed)).toBe(1);
+    await a.waitFor(() => a.events.some((e) => e.event === 'seam-test.message'));
+    expect(b.events.some((e) => e.event === 'seam-test.message')).toBe(false);
     const bConn = hub.ready().find((conn) => !subscribed(conn))!;
-    expect(hub.sendTo(bConn.id, 'session.message', { only: 'b' })).toBe(true);
-    await b.waitFor(() => b.events.some((e) => e.event === 'session.message'));
+    expect(hub.sendTo(bConn.id, 'seam-test.message', { only: 'b' })).toBe(true);
+    await b.waitFor(() => b.events.some((e) => e.event === 'seam-test.message'));
     expect(hub.sendTo('nope', 'x', {})).toBe(false);
     b.close();
     await sleep(50);
@@ -163,36 +166,38 @@ describe('connections', () => {
 
 describe('hooks and rules a group adds from attach', () => {
   it('lets a history hook add to every chat.history answer', async () => {
-    const sessions = defineGroup({
-      ...METHOD_GROUPS.find((g) => g.name === 'sessions')!,
+    const history = defineGroup({
+      name: 'seam-test',
+      handlers: {},
       attach: (ctx) => {
         const hook = (answer: Record<string, unknown>, info: { sessionKey: string; cursorRead: boolean }) => ({ ...answer, seen: info.sessionKey });
         ctx.hooks.history.add(hook);
         return () => { ctx.hooks.history.delete(hook); };
       },
     });
-    const c = await start(withGroups(sessions));
+    const c = await start(withGroups(history));
     expect(await c.request('chat.history', { sessionKey: MAIN })).toMatchObject({ messages: [], seen: MAIN });
   });
 
   it('lets a key rule name sessions of its kind, and find them again by that key', async () => {
-    const cron = defineGroup({
-      name: 'cron',
+    // A kind of session no card names (HS-03 names `source: "cron"` sessions with its own rule)
+    const rule = defineGroup({
+      name: 'seam-test',
       handlers: {},
       attach: (ctx) => ctx.directory.addKeyRule({
-        keyFor: (session) => (session.source === 'cron' ? `agent:hermes:cron:job-1:run:${session.id}` : null),
-        sessionIdFor: (key) => /^agent:hermes:cron:job-1:run:(.+)$/.exec(key)?.[1] ?? null,
+        keyFor: (session) => (session.source === 'seam-test' ? `agent:hermes:seam-test:job-1:run:${session.id}` : null),
+        sessionIdFor: (key) => /^agent:hermes:seam-test:job-1:run:(.+)$/.exec(key)?.[1] ?? null,
       }),
     });
-    const c = await start(withGroups(cron), {
-      seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'cron_run_1', source: 'cron' }).id, 'scheduled', 'done'),
+    const c = await start(withGroups(rule), {
+      seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'seam_run_1', source: 'seam-test' }).id, 'scheduled', 'done'),
     });
     const list = await c.request('sessions.list', {}) as { sessions: Array<{ key: string }> };
-    expect(list.sessions.map((s) => s.key)).toContain('agent:hermes:cron:job-1:run:cron_run_1');
+    expect(list.sessions.map((s) => s.key)).toContain('agent:hermes:seam-test:job-1:run:seam_run_1');
     // A fresh sidecar state: the key is found again through the rule
-    h.sidecar.ctx.state.deleteSession('agent:hermes:cron:job-1:run:cron_run_1');
-    const read = await c.request('chat.history', { sessionKey: 'agent:hermes:cron:job-1:run:cron_run_1' }) as { sessionId: string; messages: unknown[] };
-    expect(read).toMatchObject({ sessionId: 'cron_run_1' });
+    h.sidecar.ctx.state.deleteSession('agent:hermes:seam-test:job-1:run:seam_run_1');
+    const read = await c.request('chat.history', { sessionKey: 'agent:hermes:seam-test:job-1:run:seam_run_1' }) as { sessionId: string; messages: unknown[] };
+    expect(read).toMatchObject({ sessionId: 'seam_run_1' });
     expect(read.messages).toHaveLength(2);
   });
 

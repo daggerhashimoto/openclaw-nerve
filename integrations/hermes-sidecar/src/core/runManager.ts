@@ -38,7 +38,10 @@ import type { Logger } from '../log.js';
 import { RunTranslator, type InFlightSnapshot, type OutboundEvent, type TerminalInfo } from '../mapping/events.js';
 import { textOf } from '../mapping/transcript.js';
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
+import type { Connection } from '../protocol/connection.js';
 import type { ConnectionHub } from '../protocol/hub.js';
+import { scopeAllows } from '../protocol/scopes.js';
+import { methodScope } from '../manifest.js';
 import { SETTLED_SEND_STATUSES, type SendRecord, type SendStatus, type SidecarState } from '../state/store.js';
 import { digestText, recordRunRows } from './bindings.js';
 import { isSessionGone, type SessionDirectory } from './sessionDirectory.js';
@@ -530,8 +533,14 @@ export class RunManager {
     void pump.finally(() => this.pumps.delete(pump));
   }
 
+  /**
+   * A run's frames (`chat`, `agent`) and its `sessions.changed` nudge carry the conversation: only a
+   * connection with the scope to read a chat gets them, as the cards filter their own events.
+   */
+  private readonly mayRead = (conn: Connection): boolean => scopeAllows(conn.scopes, methodScope('chat.history') ?? 'operator.read');
+
   private emit(frames: readonly OutboundEvent[]): void {
-    for (const frame of frames) this.deps.hub.broadcast(frame.event, frame.payload);
+    for (const frame of frames) this.deps.hub.broadcast(frame.event, frame.payload, this.mayRead);
   }
 
   private notify(live: LiveRun, event: HermesRunEvent, replayed: boolean, synthesized = false): void {
@@ -737,7 +746,7 @@ export class RunManager {
   /** Tell every tab the session's transcript changed, so one showing it reads history again. */
   private nudge(sessionKey: string, runId: string): void {
     if (this.closing) return;
-    this.deps.hub.broadcast('sessions.changed', { sessionKey, phase: 'message', runId, ts: Date.now() });
+    this.deps.hub.broadcast('sessions.changed', { sessionKey, phase: 'message', runId, ts: Date.now() }, this.mayRead);
   }
 
   // ─── The queue ─────────────────────────────────────────────────────────────

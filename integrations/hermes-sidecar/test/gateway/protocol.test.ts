@@ -140,6 +140,21 @@ describe('events', () => {
     expect(c.events[0].payload).toEqual({ ts: expect.any(Number) });
   });
 
+  it('sends a run\'s chat, agent and sessions.changed frames only to connections that may read a chat', async () => {
+    h = await startHarness({ sidecar: { policy: { tickIntervalMs: 40 } } });
+    const sender = await h.client();
+    const reader = await h.client({ scopes: ['operator.read'] });
+    const blind = await h.client({ scopes: ['made.up'] });
+    await sender.request('chat.send', { sessionKey: 'agent:hermes:main', message: 'hi', idempotencyKey: 'scoped' });
+    await sender.waitForRunEnd('scoped');
+    await reader.waitForRunEnd('scoped');
+    await blind.waitFor(() => blind.events.filter((e) => e.event === 'tick').length >= 2);
+    await reader.waitFor(() => reader.events.some((e) => e.event === 'sessions.changed'));
+    const kinds = (c: GatewayClient) => new Set(c.events.map((e) => e.event));
+    expect([...kinds(reader)]).toEqual(expect.arrayContaining(['chat', 'agent', 'sessions.changed']));
+    expect([...kinds(blind)].filter((k) => k === 'chat' || k === 'agent' || k === 'sessions.changed')).toEqual([]);
+  });
+
   it('tells clients it is shutting down, then closes them with 1012', async () => {
     h = await startHarness();
     const c = await h.client();

@@ -294,6 +294,8 @@ describe('sessions.delete', () => {
     expect(await rowOf(c, key)).toBeUndefined();
     // Gone: another delete deletes nothing; a send is refused; the key's choices went with it
     expect(await c.request('sessions.delete', params)).toEqual({ ok: true, key, deleted: false, archived: [] });
+    // Also for a client that names the session it saw: it is gone, not "changed"
+    expect(await c.request('sessions.delete', { key, expectedSessionId: id })).toEqual({ ok: true, key, deleted: false, archived: [] });
     await expect(c.request('sessions.send', { key, message: 'hello?' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(await c.request('sessions.list', { spawnedBy: MAIN })).toMatchObject({ count: 0 });
   });

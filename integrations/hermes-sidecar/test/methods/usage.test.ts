@@ -4,7 +4,16 @@
  * Session rows are seeded from captures of Hermes v1.0.0 (test/fixtures/hs-06-*.json) through the
  * fake's usage area, with their start and last activity moved to times the test needs.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// Nerve's usage reader is imported below; its config module is mocked, as in the conformance tests
+vi.mock('../../../../server/lib/config.js', () => ({
+  config: { auth: false, host: '127.0.0.1', port: 3999, gatewayToken: '', gatewayUrl: 'http://127.0.0.1:1' },
+  WS_ALLOWED_HOSTS: new Set(['localhost', '127.0.0.1', '::1']),
+  SESSION_COOKIE_NAME: 'nerve_session_3999',
+}));
+
+import { findProviderWindows, parseUsageStatus, planProviderIds } from '../../../../server/lib/gateway-usage.js';
 import type { FakeHermes } from '../fake-hermes/index.js';
 import { capturedSessions, seedCapturedSession, setUsage } from '../fake-hermes/usage.js';
 import { startHarness, type Harness } from '../helpers/harness.js';
@@ -380,8 +389,13 @@ describe('usage.status', () => {
     h = await startHarness();
     const c = await h.client();
     const before = h.fake.requests.length;
-    const status = await c.request('usage.status') as { updatedAt: number; providers: unknown[] };
-    expect(status).toEqual({ updatedAt: expect.any(Number), providers: [] });
+    const status = await c.request('usage.status');
+    // Read with Nerve's own code (server/lib/gateway-usage.ts): no plan and no quota window, so the
+    // panel has no limits section and bills every model per token
+    const providers = parseUsageStatus(status);
+    expect(providers).toEqual([]);
+    expect(planProviderIds(providers).size).toBe(0);
+    expect(findProviderWindows(providers, ['anthropic', 'claude-cli', 'openai', 'openai-codex', 'codex'])).toBeNull();
     // Nothing to ask Hermes
     expect(h.fake.requests).toHaveLength(before);
   });

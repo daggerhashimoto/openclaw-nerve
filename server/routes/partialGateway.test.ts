@@ -74,6 +74,39 @@ describe('crons on a partial gateway', () => {
     }
   });
 
+  it('answers run history with the typed body and 200 when the gateway has no cron.runs and there is nothing else to show', async () => {
+    const fs = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'crons-partial-test-'));
+    try {
+      vi.doMock('../lib/config.js', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('../lib/config.js')>();
+        return { ...actual, config: { ...actual.config, home } };
+      });
+      const app = await mount('./crons.js', (m) => { throw absent(m); }, ['cron.runs']);
+      const res = await app.request('/api/crons/job-1/runs');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        result: { entries: [], total: 0, offset: 0, limit: 10, hasMore: false, nextOffset: null },
+        ...TYPED,
+        missing: 'cron.runs',
+      });
+
+      // An older manual run on this host is still history worth showing
+      const dir = path.join(home, '.openclaw', 'cron', 'nerve-manual-runs');
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, 'job-1.jsonl'), `${JSON.stringify({ ts: 1, status: 'ok' })}\n`);
+      const withManual = await app.request('/api/crons/job-1/runs');
+      const body = await withManual.json() as { ok: boolean; result: { entries: unknown[] } };
+      expect(body.ok).toBe(true);
+      expect(body.result.entries).toHaveLength(1);
+    } finally {
+      vi.doUnmock('../lib/config.js');
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('lists as before on a gateway that takes it', async () => {
     const app = await mount('./crons.js', () => ({ jobs: [] }), null);
     const res = await app.request('/api/crons');

@@ -389,6 +389,50 @@ describe('a conversation under a plain-id key, deleted in Hermes', () => {
   });
 });
 
+describe('a history cursor that ends at a Hermes page edge', () => {
+  type Page = History & { olderCursor?: string; windowReset?: boolean; hasMore?: boolean };
+  const KEY = 'agent:hermes:direct:edge';
+  /** A tail read that walks Hermes pages of rows Nerve does not see, so it stops at a Hermes page edge. */
+  async function edgeCursor(): Promise<{ c: GatewayClient; tail: Page }> {
+    const c = await setup({
+      seed: (fake) => {
+        fake.store.createSession({ id: 'edge' });
+        for (let i = 0; i < 20; i++) fake.store.seedTurn('edge', `old q${i}`, `old a${i}`);
+        for (let i = 0; i < 400; i++) fake.store.appendRow('edge', { role: 'session_meta' });
+        fake.store.seedTurn('edge', 'new q1', 'new a1');
+        fake.store.seedTurn('edge', 'new q2', 'new a2');
+      },
+    });
+    const tail = await c.request('chat.history', { sessionKey: KEY, limit: 10 }) as Page;
+    expect(tail.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(tail.olderCursor).toBeDefined();
+    return { c, tail };
+  }
+
+  it('still leads to the older turns when nothing changed', async () => {
+    const { c, tail } = await edgeCursor();
+    let cursor = tail.olderCursor;
+    const older: string[] = [];
+    for (let page = 0; page < 10 && cursor; page++) {
+      const read = await c.request('chat.history', { sessionKey: KEY, limit: 10, cursor }) as Page;
+      expect(read.windowReset).toBeUndefined();
+      older.unshift(...read.messages.map((m) => (m.content[0]?.text ?? '')));
+      cursor = read.olderCursor;
+    }
+    expect(cursor).toBeUndefined();
+    expect(older).toHaveLength(40);
+    expect(older[0]).toBe('old q0');
+  });
+
+  it('is checked against the conversation: after an in-place compaction it answers a fresh tail with windowReset', async () => {
+    const { c, tail } = await edgeCursor();
+    h.fake.store.compactInPlace('edge');
+    const after = await c.request('chat.history', { sessionKey: KEY, limit: 10, cursor: tail.olderCursor }) as Page;
+    expect(after.windowReset).toBe(true);
+    expect(after.messages.length).toBeGreaterThan(0);
+  });
+});
+
 describe('a history read that answers after main moved to a new session', () => {
   async function mainOnA(c: GatewayClient): Promise<string> {
     await c.request('chat.send', { sessionKey: MAIN, message: 'on A', idempotencyKey: 'on-a' });

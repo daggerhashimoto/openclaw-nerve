@@ -226,7 +226,7 @@ describe('a client that sends garbage', () => {
       const c = await h.client();
       const depth = 20_000;
       c.ws!.send(`{"type":"req","id":"deep","method":"chat.history","params":{"sessionKey":"${SEEDED}","x":${'['.repeat(depth)}${']'.repeat(depth)}}}`);
-      await c.waitFor(() => responses(c, 'deep').length > 0, 2_000, 'the answer').catch(() => {});
+      await c.waitFor(() => responses(c, 'deep').length > 0, 500, 'the answer').catch(() => {});
       await sleep(50);
       expect(escaped).toEqual([]);
       expect(responses(c, 'deep')).toHaveLength(1);

@@ -139,8 +139,11 @@ async function mount(): Promise<{ gw: LiveGateway; getChat: () => ChatApi; reren
   return app;
 }
 
-/** Let the sidecar, Hermes and the view finish what they are doing: no request out, no run, nothing new for a while. */
-async function settle(gw: LiveGateway, quietMs = 450, limitMs = 15_000): Promise<void> {
+/**
+ * Let the sidecar, Hermes and the view finish what they are doing: no request out, no run, nothing
+ * new for a while (longer than ChatContext's 300 ms history refresh, so one it scheduled has gone out).
+ */
+async function settle(gw: LiveGateway, quietMs = 350, limitMs = 15_000): Promise<void> {
   const end = Date.now() + limitMs;
   let seen = gw.activity;
   let quietSince = Date.now();
@@ -218,7 +221,10 @@ function problems(chat: ChatApi): string[] {
   return out;
 }
 
-/** The live view against a fresh page load of the same conversation, both scrolled to the start. */
+/**
+ * The live view, scrolled to the start, against what a fresh page load scrolled to the start shows:
+ * the whole transcript as Nerve processes it (the first paging test shows a fresh view ends exactly there).
+ */
 async function expectLiveEqualsFreshLoad(app: Awaited<ReturnType<typeof mount>>): Promise<void> {
   await settle(app.gw);
   await scrollBack(app);
@@ -226,13 +232,7 @@ async function expectLiveEqualsFreshLoad(app: Awaited<ReturnType<typeof mount>>)
   const chat = app.getChat();
   expect(problems(chat)).toEqual([]);
   const live = chat.messages.filter((m) => !(m.role === 'system' && m.rawText.startsWith('Send error'))).map(view);
-  app.unmount();
-  const fresh = await mount();
-  await settle(fresh.gw);
-  await scrollBack(fresh);
-  await settle(fresh.gw);
-  expect(live).toEqual(fresh.getChat().messages.map(view));
-  fresh.unmount();
+  expect(live).toEqual((await wholeTranscript()).map(view));
 }
 
 describe('scrolling a long conversation back to its start', () => {
@@ -412,14 +412,14 @@ describe('a run, and the connection under it', () => {
     const app = await mount();
     await settle(app.gw);
     // The sidecar's answer waits on Hermes; the connection drops before it comes
-    h!.fake.delayNext('POST', '/v1/runs', 400);
+    h!.fake.delayNext('POST', '/v1/runs', 250);
     h!.fake.store.scripts.push([{ delta: 'Got it.' }, { complete: 'Got it.' }]);
     let sent: Promise<unknown> = Promise.resolve();
     await act(async () => { sent = app.getChat().handleSend('Did this arrive?').catch(() => {}); });
     await until(() => app.gw.sent('chat.send').length === 1, 'the send');
     act(() => app.gw.drop());
     app.rerender();
-    await act(async () => { await sleep(600); });
+    await act(async () => { await sleep(350); });
     await app.gw.reconnect();
     app.rerender();
     await act(async () => { await sent; });
@@ -435,7 +435,7 @@ describe('a run, and the connection under it', () => {
     await start(12);
     const app = await mount();
     await settle(app.gw);
-    h!.fake.store.scripts.push([{ tool: 'terminal', preview: 'date', args: { command: 'date' }, result: 'today', ms: 20 }, { delay: 900 }, { delta: 'It is today.' }, { complete: 'It is today.' }]);
+    h!.fake.store.scripts.push([{ tool: 'terminal', preview: 'date', args: { command: 'date' }, result: 'today', ms: 20 }, { delay: 700 }, { delta: 'It is today.' }, { complete: 'It is today.' }]);
     await act(async () => { await app.getChat().handleSend('What day is it?'); });
     await until(() => app.getChat().isGenerating, 'the run on screen');
     // The read after the tool result answers only after the read after the run's end has

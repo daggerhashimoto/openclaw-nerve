@@ -186,6 +186,17 @@ describe('in-place compaction in the fake', () => {
 });
 
 describe('the fake\'s generic hooks', () => {
+  it('gives each fake its own toolsets, nested lists included', async () => {
+    const other = await startFakeHermes();
+    try {
+      const withTools = fakeToolsets(fake).find((toolset) => Array.isArray(toolset.tools))!;
+      (withTools.tools as string[]).push('seam-test-tool');
+      expect(JSON.stringify(fakeToolsets(other))).not.toContain('seam-test-tool');
+    } finally {
+      await other.close();
+    }
+  });
+
   it('fails a route once on demand, keeps area state, and adds extra session fields', async () => {
     fake.failNext('GET', '/api/sessions/:id/messages', 503, { code: 'busy' });
     const session = fake.store.createSession({ id: 'extra_1' });
@@ -195,8 +206,9 @@ describe('the fake\'s generic hooks', () => {
     expect(err).toMatchObject({ status: 503, code: 'busy' });
     await expect(client.sessions.messages('extra_1', { limit: 5 })).resolves.toMatchObject({ rows: [] });
     expect(await client.sessions.get('extra_1')).toMatchObject({ estimated_cost_usd: 0, cost_status: 'unknown' });
-    const jobs = fake.area('jobs', () => new Map<string, string>());
-    jobs.set('j1', 'every 2h');
-    expect(fake.area('jobs', () => new Map<string, string>()).get('j1')).toBe('every 2h');
+    // An area name no card's area file uses
+    const area = fake.area('seam-test', () => new Map<string, string>());
+    area.set('j1', 'every 2h');
+    expect(fake.area('seam-test', () => new Map<string, string>()).get('j1')).toBe('every 2h');
   });
 });

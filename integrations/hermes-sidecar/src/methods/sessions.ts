@@ -41,7 +41,9 @@ import { HermesError } from '../hermes/http.js';
 import type { HermesSessionPatch } from '../hermes/sessions.js';
 import { TERMINAL_RUN_EVENTS, type HermesSession } from '../hermes/types.js';
 import { parseModelRef } from '../mapping/models.js';
+import { methodScope } from '../manifest.js';
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
+import { scopeAllows } from '../protocol/scopes.js';
 import { optionalBoolean, optionalInteger, optionalString } from '../protocol/params.js';
 import { SETTLED_SEND_STATUSES, type ExtensionTable, type SendRecord, type SessionMapEntry, type SidecarState } from '../state/store.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
@@ -542,6 +544,14 @@ function resetFence(ctx: SidecarContext, key: string, mark: number, created: Her
   }
 }
 
+/** The scope a client needs to read a session's transcript (chat.history's, from the manifest). */
+const READ_SCOPE = methodScope('chat.history') ?? 'operator.read';
+
+/** A connection that may read sessions: the only ones this group sends an event to. */
+function mayReadSessions(conn: { scopes: ReadonlySet<string> }): boolean {
+  return scopeAllows(conn.scopes, READ_SCOPE);
+}
+
 /** Remove a Hermes session the sidecar made and will not use (a reset or create that was refused). */
 async function discard(ctx: SidecarContext, sessionId: string): Promise<void> {
   await ctx.hermes.sessions.delete(sessionId).catch((err: unknown) => {
@@ -821,8 +831,9 @@ const reset: Handler = async (params, ctx) => {
       }
     }
     ctx.log.info('reset: new Hermes session', { key, from: old, to: created.id });
-    // Every tab showing it reads history again, sees the new session id, and lets the old one go
-    ctx.hub.broadcast('sessions.changed', { sessionKey: key, phase: 'message', reason: 'reset', ts: Date.now() });
+    // Every tab showing it reads history again, sees the new session id, and lets the old one go.
+    // Only to connections that may read a session: the event names the conversation
+    ctx.hub.broadcast('sessions.changed', { sessionKey: key, phase: 'message', reason: 'reset', ts: Date.now() }, mayReadSessions);
     return { ok: true, key, sessionId: created.id, entry: rowFor(ctx, key, session) };
   });
 };

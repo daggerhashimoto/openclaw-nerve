@@ -301,6 +301,24 @@ describe('refusals that make nothing', () => {
   });
 });
 
+describe('events', () => {
+  it('a reset tells only connections that may read sessions', async () => {
+    h = await startHarness();
+    const reader = await h.client({ scopes: ['operator.read'] });
+    const approver = await h.client({ scopes: ['operator.approvals'] });
+    const admin = await h.client();
+    await admin.request('sessions.create', { key: MAIN });
+    await admin.request('sessions.reset', { key: MAIN });
+    const told = (c: GatewayClient) => c.events.some((e) => e.event === 'sessions.changed' && (e.payload as { reason?: string }).reason === 'reset');
+    await admin.waitFor(() => told(admin));
+    await reader.waitFor(() => told(reader));
+    // The admin and the reader were told; give the approver's socket the same chance
+    await admin.request('sessions.list', {});
+    await approver.request('sessions.list', {}).catch(() => {});
+    expect(told(approver)).toBe(false);
+  });
+});
+
 describe('the rows carry no context fill', () => {
   it('reports Hermes\' input and output totals, and no totalTokens', async () => {
     h = await startHarness({

@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EFFORT_LEVELS, MAX_PREFS, modelOptionsFor, parsePrefs, runOptionsFor, runOutcome } from '../../src/methods/sessions.js';
 import type { SendRecord } from '../../src/state/store.js';
+import { autoTitles } from '../fake-hermes/sessions.js';
 import { startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
 
@@ -84,7 +85,7 @@ describe('sessions.create', () => {
     const c = await h.client();
     const key = child();
     await c.request('sessions.create', { key, parentSessionKey: MAIN, label: 'Research', model: 'opencode-go/deepseek-v4.1-flash' });
-    h.fake.store.scripts.push([{ delay: 120 }, { complete: 'The answer is 42.' }]);
+    h.fake.store.scripts.push([{ gate: 'answer' }, { complete: 'The answer is 42.' }]);
     // server/lib/subagent-spawn.ts launchDirect
     const sendParams = { key, message: 'Find the answer.', thinking: 'high', idempotencyKey: `subagent-spawn:${Date.now()}:abcd1234` };
     expectValidPayload('hs-01', 'SessionsSendParams', sendParams);
@@ -97,6 +98,7 @@ describe('sessions.create', () => {
       model_options: { reasoning: { enabled: true, effort: 'high' } },
     });
     expect(await rowOf(c, key)).toMatchObject({ status: 'running', hasActiveRun: true, thinkingLevel: 'high' });
+    h.fake.store.openGate('answer');
     await c.waitForRunEnd(ack.runId);
     const done = await rowOf(c, key, { activeMinutes: 24 * 60 });
     expect(done).toMatchObject({ status: 'done', hasActiveRun: false, endedAt: expect.any(Number) });
@@ -380,6 +382,29 @@ describe('sessions.reset', () => {
     expect(runBodies().at(-1)).toMatchObject({ session_id: fresh, model: 'glm-5.3', model_options: { reasoning: { effort: 'medium' } } });
   });
 
+  it('leaves the title Hermes made up with the old conversation; a label set in Nerve moves', async () => {
+    h = await startHarness({ seed: (fake) => { autoTitles(fake).on = true; } });
+    const c = await h.client();
+    await c.request('chat.send', { sessionKey: MAIN, message: 'Run echo and rev command', idempotencyKey: 't-1' });
+    await c.waitForRunEnd('t-1');
+    const first = hermesIdOf(MAIN);
+    // Hermes named the conversation itself: that is not a label, and the main row keeps none
+    const before = await rowOf(c, MAIN);
+    expect(before?.label).toBeUndefined();
+    expect(before?.displayName).toBe('Run echo and rev command');
+    const { sessionId: second } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
+    expect(h.fake.store.sessions.get(first)?.title).toBe('Run echo and rev command');
+    expect(h.fake.store.sessions.get(second)?.title).toBeNull();
+    expect((await rowOf(c, `agent:hermes:direct:${first}`))?.label).toBe('Run echo and rev command');
+    // A label the operator gave the conversation is its name, and stays with the key
+    await c.request('sessions.patch', { key: MAIN, label: 'Ops desk' });
+    expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk' });
+    const { sessionId: third } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
+    expect(h.fake.store.sessions.get(third)?.title).toBe('Ops desk');
+    expect(h.fake.store.sessions.get(second)?.title).toBeNull();
+    expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk' });
+  });
+
   it('refuses an unknown session and a changed one', async () => {
     h = await startHarness();
     const c = await h.client();
@@ -474,8 +499,9 @@ describe('pure parts', () => {
     expect(runOutcome(send({ status: 'failed' }), { failure: { runId: 'other', error: 'boom' } })).toEqual({ status: 'failed', endedAt: 20 });
     expect(runOutcome(send({ status: 'lost' }), null)).toMatchObject({ status: 'failed', lastRunError: expect.stringMatching(/lost contact/) });
     expect(runOutcome(send({ status: 'running' }), null)).toEqual({});
-    // A send from before a reset says nothing about the conversation after it
-    expect(runOutcome(send({ createdAt: 5 }), { resetAt: 6 })).toEqual({});
+    // A send of an earlier conversation under the key says nothing about the one after it
+    expect(runOutcome(send({ createdAt: 6 }), { fence: 6 })).toEqual({});
+    expect(runOutcome(send({ createdAt: 7 }), { fence: 6 })).toMatchObject({ status: 'done' });
   });
 
   it('splits the model and turns the effort into model_options for the run body', () => {

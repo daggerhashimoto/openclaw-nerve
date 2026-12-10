@@ -49,6 +49,8 @@ import { GatewayRequestError } from '@/lib/gatewayRequestError';
 import { nativePermissionsPatch, readRuntimeRestriction } from '@/lib/nativeModelSelection';
 import { thinkingLevelsForSession } from '@/lib/thinkingLevels';
 import { getSessionDeleteRefusal } from '@/features/sessions/sessionDeletion';
+import { getChatRoomNames, getSessionDisplayLabel } from '@/features/sessions/sessionKeys';
+import { readAgentIdentityNames } from '@/contexts/SessionContext';
 import { absorbTail, joinsHeld, prependPage, readChatHistory, startHistory, type ChatHistoryRead } from '@/features/chat/operations/historyPaging';
 import type { Session } from '@/types';
 import { silentLogger } from '../../src/log.js';
@@ -156,6 +158,25 @@ describe('the browser: new chats, model and effort, rename, delete', () => {
     for (const method of ['sessions.create', 'sessions.patch', 'sessions.delete', 'sessions.reset', 'sessions.get', 'sessions.send']) {
       expect(methods?.has(method)).toBe(true);
     }
+  });
+
+  it('names the main conversation after the agent the roster gives, as Nerve names a root session with no label', async () => {
+    const main = await rowOf(MAIN);
+    expect(main?.label).toBeUndefined();
+    // SessionContext puts the roster's name on the root row (identityName); Nerve's naming code does the rest
+    const sidecarRoster = readAgentIdentityNames(await rpc('agents.list', {}));
+    const anotherRoster = readAgentIdentityNames({ agents: [{ id: 'hermes', identity: { name: 'Atlas' } }] });
+    for (const names of [sidecarRoster, anotherRoster]) {
+      const shown: Session = { ...main, identityName: names.hermes };
+      expect(getSessionDisplayLabel(shown, 'Agent')).toBe(`${names.hermes} (hermes)`);
+      expect(getChatRoomNames(MAIN, [shown], 'Agent').agentName).toBe(`${names.hermes} (hermes)`);
+    }
+    // A label the operator gives it is its name, as on OpenClaw
+    await rpc('sessions.patch', { key: MAIN, label: 'Ops desk' });
+    const renamed: Session = { ...(await rowOf(MAIN)), identityName: 'Atlas' };
+    expect(getSessionDisplayLabel(renamed, 'Agent')).toBe('Ops desk');
+    await rpc('sessions.patch', { key: MAIN, label: null });
+    expect((await rowOf(MAIN))?.label).toBeUndefined();
   });
 
   it('starts a new chat on a model (useModelEffort startNewChatOnModel) and lists it with Hermes\' efforts', async () => {

@@ -15,10 +15,12 @@
  *   is refused by name: Hermes can carry nothing more (api_server.py:2643).
  * - `sessions.delete` deletes the Hermes session (and its compression lineage). The main
  *   conversation is never deleted, as OpenClaw refuses it.
- * - `sessions.reset` starts a new Hermes session under the same key. The old one is kept in Hermes
- *   and shows in the list under its own key. Nerve sees another `sessionId` in `chat.history` and
- *   drops what it holds (src/features/chat/operations/historyPaging.ts absorbTail); a cursor from
- *   before gets `windowReset`.
+ * - `sessions.reset` starts a new Hermes session under the same key (main, or a key made with
+ *   `sessions.create`). The old one is kept in Hermes and shows in the list under its own key. Nerve
+ *   sees another `sessionId` in `chat.history` and drops what it holds
+ *   (src/features/chat/operations/historyPaging.ts absorbTail); a cursor from before gets `windowReset`.
+ * - How sends and these changes meet on one key is decided in one place: "Sends and lifecycle
+ *   changes on one key" below.
  * - `sessions.get` is `chat.history`'s entries, as OpenClaw answers it: `{messages}`.
  * - `sessions.send` is `chat.send` by session key, as OpenClaw's is.
  *
@@ -37,11 +39,11 @@ import type { RunOptions } from '../core/runManager.js';
 import { isSessionGone } from '../core/sessionDirectory.js';
 import { HermesError } from '../hermes/http.js';
 import type { HermesSessionPatch } from '../hermes/sessions.js';
-import type { HermesSession } from '../hermes/types.js';
+import { TERMINAL_RUN_EVENTS, type HermesSession } from '../hermes/types.js';
 import { parseModelRef } from '../mapping/models.js';
 import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalBoolean, optionalInteger, optionalString } from '../protocol/params.js';
-import type { ExtensionTable, SendRecord, SessionMapEntry, SidecarState } from '../state/store.js';
+import { SETTLED_SEND_STATUSES, type ExtensionTable, type SendRecord, type SessionMapEntry, type SidecarState } from '../state/store.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
 
 const DEFAULT_LIMIT = 200;
@@ -87,14 +89,22 @@ export interface SessionPrefs {
   created?: boolean;
   /** Nerve set the Hermes title (a label): a reset moves it to the new session. */
   titled?: boolean;
-  /** Sends before this (ms) were to the conversation before a reset. */
-  resetAt?: number;
+  /**
+   * The conversation's boundary in the run manager's order of sends (`SendRecord.createdAt`): the
+   * newest send reserved under this key when the conversation began (a create of the key, a
+   * reset). Sends at or before it belong to an earlier conversation under the same key.
+   */
+  fence?: number;
   /** The error the latest failed run ended with (scrubbed, cut short). */
   failure?: { runId: string; error: string };
+  /** Efforts given with single sends (`sessions.send` thinking), by run id, until each run ends. */
+  efforts?: Array<[string, EffortLevel]>;
 }
 
 /** Sessions with choices kept; the oldest set is dropped past it. */
 export const MAX_PREFS = 2_000;
+/** Per-send efforts kept per session: more than a session's queue and the run going (runManager.ts maxQueuedPerSession). */
+export const MAX_SEND_EFFORTS = 16;
 const MAX_ERROR_CHARS = 500;
 const KEY_RE = /^agent:[\x21-\x7e]{1,250}$/;
 
@@ -109,10 +119,18 @@ export function parsePrefs(value: unknown): SessionPrefs | null {
   if (typeof v.parentSessionKey === 'string' && KEY_RE.test(v.parentSessionKey)) out.parentSessionKey = v.parentSessionKey;
   if (v.created === true) out.created = true;
   if (v.titled === true) out.titled = true;
-  if (typeof v.resetAt === 'number' && Number.isFinite(v.resetAt) && v.resetAt > 0) out.resetAt = v.resetAt;
+  if (typeof v.fence === 'number' && Number.isFinite(v.fence) && v.fence > 0) out.fence = v.fence;
   const failure = v.failure as { runId?: unknown; error?: unknown } | null | undefined;
   if (failure && typeof failure.runId === 'string' && failure.runId.length <= 512 && typeof failure.error === 'string') {
     out.failure = { runId: failure.runId, error: failure.error.slice(0, MAX_ERROR_CHARS) };
+  }
+  if (Array.isArray(v.efforts)) {
+    const efforts: Array<[string, EffortLevel]> = [];
+    for (const item of v.efforts.slice(-MAX_SEND_EFFORTS)) {
+      const level = Array.isArray(item) && typeof item[0] === 'string' && item[0].length <= 512 ? parseEffort(item[1]) : null;
+      if (level) efforts.push([item[0] as string, level]);
+    }
+    if (efforts.length > 0) out.efforts = efforts;
   }
   return Object.keys(out).length > 0 ? out : null;
 }
@@ -136,15 +154,38 @@ function updatePrefs(ctx: SidecarContext, key: string, change: (prefs: SessionPr
   else table.set(key, next);
 }
 
-/** What a session's runs send besides the prompt: its model (split) and its effort. */
-export function runOptionsFor(prefs: SessionPrefs | null): RunOptions | null {
-  if (!prefs) return null;
-  const ref = prefs.model ? parseModelRef(prefs.model) : null;
-  if (!ref && !prefs.thinkingLevel) return null;
+/**
+ * What a run sends besides the prompt: its session's model (split) and effort, or the effort given
+ * with that one send.
+ */
+export function runOptionsFor(prefs: SessionPrefs | null, sendEffort?: EffortLevel): RunOptions | null {
+  const ref = prefs?.model ? parseModelRef(prefs.model) : null;
+  const effort = sendEffort ?? prefs?.thinkingLevel;
+  if (!ref && !effort) return null;
   return {
     ...(ref ? { model: ref.model, provider: ref.provider } : {}),
-    ...(prefs.thinkingLevel ? { modelOptions: modelOptionsFor(prefs.thinkingLevel) } : {}),
+    ...(effort ? { modelOptions: modelOptionsFor(effort) } : {}),
   };
+}
+
+/**
+ * The send of a session being posted to Hermes now: the run manager writes a send as `posting`
+ * before it asks for the run options and posts (core/runManager.ts `post`), and posts one send per
+ * session at a time. Null when none is.
+ */
+function postingSend(state: SidecarState, sessionKey: string): SendRecord | null {
+  let found: SendRecord | null = null;
+  for (const send of state.sendsForSession(sessionKey)) {
+    if (send.status === 'posting' && (!found || send.createdAt > found.createdAt)) found = send;
+  }
+  return found;
+}
+
+/** The newest send reserved under a key, in the run manager's order (`createdAt`); 0 for none. */
+export function lastSendOrder(state: SidecarState, sessionKey: string): number {
+  let newest = 0;
+  for (const send of state.sendsForSession(sessionKey)) newest = Math.max(newest, send.createdAt);
+  return newest;
 }
 
 // ─── Rows ────────────────────────────────────────────────────────────────────
@@ -165,10 +206,11 @@ const LOST_RUN = 'The sidecar lost contact with this run; the transcript holds w
 /**
  * How a session's latest run ended, as OpenClaw's row says it (SessionRow `status`, `endedAt`,
  * `abortedLastRun`, `lastRunError`): what Nerve's Kanban and subagent pollers wait for. Nothing
- * while a run goes (the row says `running`), and nothing for a send from before a reset.
+ * while a run goes (the row says `running`), and nothing for a send of an earlier conversation
+ * under the key (before a reset, or before the key was deleted and created again).
  */
 export function runOutcome(send: SendRecord | null, prefs: SessionPrefs | null): Record<string, unknown> {
-  if (!send || (prefs?.resetAt !== undefined && send.createdAt < prefs.resetAt)) return {};
+  if (!send || (prefs?.fence !== undefined && send.createdAt <= prefs.fence)) return {};
   const ended = send.endedAt !== null ? { endedAt: send.endedAt } : {};
   switch (send.status) {
     case 'completed':
@@ -202,13 +244,22 @@ function row(ctx: SidecarContext, key: string, session: HermesSession | null, fa
   const output = session?.output_tokens ?? undefined;
   const { prefs } = facts;
   const chosen = prefs?.model ? parseModelRef(prefs.model) : null;
+  // Names. The main conversation is named after the agent, as an OpenClaw main row is: it has a
+  // `label` only when the operator gave it one, and Nerve otherwise names it from agents.list
+  // (src/features/sessions/sessionKeys.ts getSessionDisplayLabel, src/contexts/SessionContext.tsx
+  // identityName). A title Hermes made up for it (an auxiliary call names untitled sessions) is not
+  // a label. Any other session is named by its Hermes title, else Nerve falls back to its preview.
+  const label = isMain ? (prefs?.titled ? title : null) : title;
+  // Nerve neither names nor shows a main row by `displayName` (it sorts and searches by it); an
+  // untitled main keeps the chat core's 'Hermes' there (test/gateway/sessions.test.ts expects it)
+  const displayName = title ?? (isMain ? 'Hermes' : session?.preview?.slice(0, 80) || null);
   return {
     key,
     sessionKey: key,
     agentId: ctx.agentId,
     kind: 'direct',
-    label: isMain ? 'Hermes' : title ?? 'Hermes session',
-    displayName: title ?? (isMain ? 'Hermes' : session?.preview?.slice(0, 80) || 'Hermes session'),
+    ...(label ? { label } : {}),
+    ...(displayName ? { displayName } : {}),
     updatedAt,
     lastActivityAt: updatedAt,
     ...(ms(session?.started_at) ? { startedAt: ms(session?.started_at) } : {}),
@@ -222,7 +273,9 @@ function row(ctx: SidecarContext, key: string, session: HermesSession | null, fa
     ...(prefs?.thinkingLevel ? { thinkingLevel: prefs.thinkingLevel } : {}),
     ...(typeof input === 'number' ? { inputTokens: input } : {}),
     ...(typeof output === 'number' ? { outputTokens: output } : {}),
-    ...(typeof input === 'number' && typeof output === 'number' ? { totalTokens: input + output } : {}),
+    // No `totalTokens`: Nerve reads it as how full the context is (src/App.tsx status bar, the
+    // session list, the Desk), and Hermes' counts are totals over the whole session. Hermes reports
+    // no context fill, so there is none to send.
     ...(session?.source ? { channel: session.source } : {}),
     ...(prefs?.parentSessionKey ? { parentSessionKey: prefs.parentSessionKey, spawnedBy: prefs.parentSessionKey } : {}),
     ...(prefs?.created ? { createdVia: prefs.parentSessionKey ? 'spawn' : 'operator' } : {}),
@@ -268,15 +321,15 @@ const list: Handler = async (params, ctx) => {
   const activeMinutes = optionalInteger(params, 'activeMinutes', { min: 1 });
   if (agentId && agentId !== ctx.agentId) return { ts, count: 0, sessions: [] };
 
-  const prefs = prefsTable(ctx);
-  const choices = new Map(prefs.entries());
+  const hermesSessions = await ctx.directory.listHermes();
+  // Read after the await, with the rows built in the same step: a run that ended while Hermes was
+  // asked shows its outcome, not neither `running` nor an end
+  const choices = new Map(prefsTable(ctx).entries());
   // There is no subagent tree in Hermes: a session's children are the ones made with it as parent
   if (spawnedBy && ![...choices.values()].some((p) => p.parentSessionKey === spawnedBy)) return { ts, count: 0, sessions: [] };
   const created = new Set([...choices].filter(([, p]) => p.created).map(([key]) => key));
   const latest = latestSends(ctx.state, created);
   const facts = (key: string): RowFacts => ({ prefs: choices.get(key) ?? null, latest: latest.get(key) ?? null });
-
-  const hermesSessions = await ctx.directory.listHermes();
   const mainEntry = ctx.state.session(ctx.keys.mainKey);
   const mainSession = mainEntry?.sessionId
     ? hermesSessions.find((s) => s.id === mainEntry.sessionId || (s._lineage_root_id ?? s.id) === mainEntry.lineageRootId) ?? null
@@ -380,14 +433,32 @@ function changed(key: string): MethodError {
   });
 }
 
-// ─── One change at a time per session ────────────────────────────────────────
+// ─── Sends and lifecycle changes on one key ──────────────────────────────────
+//
+// The rules, all enforced here (docs/hs-01.md, "Sends and lifecycle changes"):
+//
+// - create, patch, reset, delete and sessions.send on one key run one at a time (`exclusive`):
+//   a sessions.send that comes during a reset or a delete waits for it, then goes to what the key
+//   names after it.
+// - chat.send is the chat core's (methods/chat.ts) and does not wait. Its turn is the run manager's
+//   from the moment it is taken (`ctx.runs.isBusy` is true from then: runManager.ts `send` claims
+//   the session before its first await). So:
+//   - reset (`resetFence`) stops what is going and queued when it starts, and moves the key to the
+//     new Hermes session only at an instant when nothing is: a send taken while the reset is under
+//     way keeps the conversation it was sent to, and the reset is refused, retryable, with the new
+//     session removed again. No turn is ever posted to a session its key has left;
+//   - delete is refused while a run goes or waits; a send taken during the delete fails NOT_FOUND
+//     when Hermes has deleted the session first, and Hermes refuses the delete (409, answered
+//     UNAVAILABLE) when the send's run got there first.
+// - a send's outcome belongs to the conversation it was sent in: a create of a key and a reset
+//   record the newest send reserved under it so far (`fence`), in the run manager's own order of
+//   sends, and a row reports only sends after that.
 
 const queues = new WeakMap<SidecarContext, Map<string, Promise<void>>>();
+/** Contexts whose group was detached (shutdown): a reset waiting for a run to end stops waiting. */
+const detached = new WeakSet<SidecarContext>();
 
-/**
- * Run `work` after the create, patch, reset or delete already under way for the same key: a reset
- * and a delete, or two creates, never interleave. The map holds only keys with work pending.
- */
+/** Run `work` after the create, patch, reset, delete or sessions.send already under way for the same key. The map holds only keys with work pending. */
 function exclusive<T>(ctx: SidecarContext, key: string, work: () => Promise<T>): Promise<T> {
   let pending = queues.get(ctx);
   if (!pending) {
@@ -403,6 +474,79 @@ function exclusive<T>(ctx: SidecarContext, key: string, work: () => Promise<T>):
     if (map.get(key) === tail) map.delete(key);
   });
   return run;
+}
+
+/** How long a reset waits for the run it stopped to end. */
+export const RESET_SETTLE_MS = 15_000;
+const RESET_POLL_MS = 25;
+
+function sentDuringReset(): MethodError {
+  return new MethodError(ErrorCodes.UNAVAILABLE, 'a message was sent while the conversation was being reset; it went to the conversation as it was. Reset again.', { retryable: true });
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref();
+  });
+}
+
+/**
+ * The first half of a reset: stop the run going in the key and drop what is queued (each dropped
+ * send ends with an `aborted` frame), then wait until the key is idle. Throws, retryable, when a
+ * send is reserved under the key meanwhile (it stays in the conversation it was sent to) or the
+ * run does not end in time.
+ */
+async function quiesce(ctx: SidecarContext, key: string, mark: number): Promise<void> {
+  if (ctx.runs.isBusy(key)) {
+    // A stop Hermes did not take shows below as a run that does not end
+    await ctx.runs.abort({ sessionKey: key }).catch((err: unknown) => ctx.log.warn('reset: the run going could not be stopped', { key, error: err }));
+  }
+  const deadline = Date.now() + RESET_SETTLE_MS;
+  while (ctx.runs.isBusy(key)) {
+    if (lastSendOrder(ctx.state, key) > mark) throw sentDuringReset();
+    if (detached.has(ctx)) throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar is shutting down', { retryable: true });
+    if (Date.now() > deadline) {
+      throw new MethodError(ErrorCodes.UNAVAILABLE, 'the run going in this conversation did not stop in time; reset again', { retryable: true });
+    }
+    await pause(RESET_POLL_MS);
+  }
+  // A send taken and finished between two looks: it went to the conversation as it was
+  if (lastSendOrder(ctx.state, key) > mark) throw sentDuringReset();
+}
+
+/**
+ * The second half of a reset, with no await in it: map the key to the new Hermes session, if
+ * nothing was sent since `mark` and nothing is going. Throws, retryable, otherwise, and when the
+ * session map would not keep the new mapping (state/store.ts `putSession` skips a direct key when
+ * the map is full); the caller then removes the new session.
+ */
+function resetFence(ctx: SidecarContext, key: string, mark: number, created: HermesSession): void {
+  if (ctx.runs.isBusy(key) || lastSendOrder(ctx.state, key) > mark) throw sentDuringReset();
+  ctx.state.putSession({
+    key,
+    sessionId: created.id,
+    lineageRootId: created._lineage_root_id ?? created.id,
+    hermesSessionKey: null,
+    createdBySidecar: true,
+    lastBoundRowId: 0,
+    updatedAt: Date.now(),
+    goneSessionId: null,
+  });
+  if (ctx.state.session(key)?.sessionId !== created.id) {
+    throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar\'s session map is full; remove sessions you no longer need, then reset again', { retryable: true });
+  }
+  // Outcomes, queued efforts and errors of the conversation left behind do not carry over
+  if (prefsTable(ctx).get(key)) {
+    updatePrefs(ctx, key, (p) => ({ ...p, fence: lastSendOrder(ctx.state, key) || undefined, failure: undefined, efforts: undefined }));
+  }
+}
+
+/** Remove a Hermes session the sidecar made and will not use (a reset or create that was refused). */
+async function discard(ctx: SidecarContext, sessionId: string): Promise<void> {
+  await ctx.hermes.sessions.delete(sessionId).catch((err: unknown) => {
+    ctx.log.warn('could not remove an unused Hermes session', { sessionId, error: err });
+  });
 }
 
 // ─── sessions.create ─────────────────────────────────────────────────────────
@@ -478,14 +622,20 @@ const create: Handler = async (params, ctx) => {
       } else {
         key = ctx.directory.keyFor(session);
       }
+      // A mapping the map would not keep leaves nobody able to reach the new session (state/store.ts putSession)
+      if (requested && ctx.state.session(requested)?.sessionId !== session.id) {
+        throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar\'s session map is full; remove sessions you no longer need', { retryable: true });
+      }
     } catch (err) {
       // The map is full: nobody could reach the new session, so it goes again
-      await ctx.hermes.sessions.delete(session.id).catch(() => {});
+      await discard(ctx, session.id);
       throw err;
     }
-    // A new conversation: choices left by an earlier one under this key do not carry over
+    // A new conversation: choices left by an earlier one under this key do not carry over, nor do
+    // the outcomes of its sends (a key deleted and created again)
     prefsTable(ctx).delete(key);
-    updatePrefs(ctx, key, (prefs) => choose({ ...prefs, created: true, ...(parent ? { parentSessionKey: parent } : {}) }));
+    const fence = lastSendOrder(ctx.state, key);
+    updatePrefs(ctx, key, (prefs) => choose({ ...prefs, created: true, ...(fence > 0 ? { fence } : {}), ...(parent ? { parentSessionKey: parent } : {}) }));
     ctx.directory.invalidate();
     ctx.log.info('created Hermes session', { key, sessionId: session.id });
     return { ok: true, key, sessionId: session.id, entry: rowFor(ctx, key, session) };
@@ -522,6 +672,8 @@ const patch: Handler = async (params, ctx) => {
     let entry = await ctx.directory.resolve(key);
     if (!entry?.sessionId) {
       if (!ctx.keys.isMain(key)) throw notFound(key, entry);
+      // A session that is not there yet is not the one expected: nothing is made for a refused patch
+      if (expected) throw changed(key);
       // The main conversation's choices hold before its first send; a title needs its session
       if (toHermes) entry = await ctx.directory.ensureForSend(key);
     }
@@ -532,7 +684,7 @@ const patch: Handler = async (params, ctx) => {
         session = await ctx.hermes.sessions.patch(entry.sessionId, fields);
       } catch (err) {
         if (isSessionGone(err)) {
-          ctx.directory.forget(key, entry.sessionId);
+          forgetIfStill(ctx, key, entry);
           throw notFound(key, { ...entry, goneSessionId: entry.sessionId });
         }
         throw refusal(ctx, err);
@@ -598,12 +750,23 @@ const remove: Handler = async (params, ctx) => {
         throw err;
       }
     }
-    ctx.directory.forget(key, entry.sessionId);
+    forgetIfStill(ctx, key, entry);
     prefsTable(ctx).delete(key);
     ctx.log.info('deleted Hermes session', { key, sessionId: entry.sessionId, deleted });
     return { ...none, deleted };
   });
 };
+
+/**
+ * Forget the mapping of a session Hermes no longer has, when the key still names it: its id, or a
+ * later id of its compression lineage (a read noted a rotation meanwhile; Hermes deletes a lineage
+ * whole, api_server_store.py:56).
+ */
+function forgetIfStill(ctx: SidecarContext, key: string, entry: SessionMapEntry): void {
+  const now = ctx.state.session(key);
+  if (!now?.sessionId) return;
+  if (now.sessionId === entry.sessionId || (entry.lineageRootId !== null && now.lineageRootId === entry.lineageRootId)) ctx.directory.forget(key);
+}
 
 // ─── sessions.reset ──────────────────────────────────────────────────────────
 
@@ -621,26 +784,25 @@ const reset: Handler = async (params, ctx) => {
     const entry = await ctx.directory.resolve(key);
     if (!entry?.sessionId && !ctx.keys.isMain(key)) throw notFound(key, entry);
     if (expected && entry?.sessionId !== expected) throw changed(key);
-    // A run still going belongs to the conversation being left: stop it, and drop what is queued.
-    // A stop Hermes did not take leaves that run in the old session; the reset goes on.
-    if (ctx.runs.isBusy(key)) {
-      await ctx.runs.abort({ sessionKey: key }).catch((err: unknown) => ctx.log.warn('reset: the run going could not be stopped', { key, error: err }));
+    // A key that names its Hermes session (a direct key, a card's key rule) names that one session
+    // only: the directory finds it again by its id (core/sessionDirectory.ts resolve, keyFor), so it
+    // cannot move to another. Only main and conversations made here start over under their key.
+    if (!ctx.keys.isMain(key) && (ctx.keys.isDirect(key) || entry?.createdBySidecar !== true)) {
+      throw invalidRequest(`${key.slice(0, 80)} names one Hermes session and cannot start over under the same key; start a new chat instead`);
     }
+    // What is going and queued belongs to the conversation being left: stopped and dropped
+    const mark = lastSendOrder(ctx.state, key);
+    await quiesce(ctx, key, mark);
 
     const created = await ctx.hermes.sessions.create({});
-    ctx.state.putSession({
-      key,
-      sessionId: created.id,
-      lineageRootId: created._lineage_root_id ?? created.id,
-      hermesSessionKey: null,
-      createdBySidecar: true,
-      lastBoundRowId: 0,
-      updatedAt: Date.now(),
-      goneSessionId: null,
-    });
+    try {
+      resetFence(ctx, key, mark, created);
+    } catch (err) {
+      await discard(ctx, created.id);
+      throw err;
+    }
     ctx.directory.invalidate();
     const prefs = prefsTable(ctx).get(key);
-    if (prefs?.created) updatePrefs(ctx, key, (p) => ({ ...p, resetAt: Date.now(), failure: undefined }));
 
     // A label Nerve gave the conversation stays with its key: Hermes holds a title on one session
     // only, so the old session lets it go first. A failure here loses the label, not the reset.
@@ -707,6 +869,34 @@ const get: Handler = async (params, ctx) => {
 
 const SEND_PARAMS: ReadonlySet<string> = new Set(['key', 'agentId', 'message', 'thinking', 'idempotencyKey', 'attachments']);
 
+/** Whether a send under this idempotency key starts a run rather than answering as a duplicate (runManager.ts `send`). */
+function startsRun(state: SidecarState, idempotencyKey: string): boolean {
+  const existing = state.send(idempotencyKey);
+  return !existing || (existing.status === 'lost' && existing.hermesRunId === null && existing.pendingText !== null);
+}
+
+function waiting(state: SidecarState, runId: string): boolean {
+  const send = state.send(runId);
+  return send !== null && !SETTLED_SEND_STATUSES.has(send.status);
+}
+
+/** Keep the effort given with one send for its run; entries of sends that ended are dropped on the way. */
+function setSendEffort(ctx: SidecarContext, key: string, runId: string, level: EffortLevel): void {
+  updatePrefs(ctx, key, (p) => {
+    const kept = (p.efforts ?? []).filter(([id]) => id !== runId && waiting(ctx.state, id));
+    return { ...p, efforts: [...kept, [runId, level] as [string, EffortLevel]].slice(-MAX_SEND_EFFORTS) };
+  });
+}
+
+function dropSendEffort(ctx: SidecarContext, key: string, runId: string): void {
+  const prefs = prefsTable(ctx).get(key);
+  if (!prefs?.efforts?.some(([id]) => id === runId)) return;
+  updatePrefs(ctx, key, (p) => {
+    const kept = (p.efforts ?? []).filter(([id]) => id !== runId);
+    return { ...p, efforts: kept.length > 0 ? kept : undefined };
+  });
+}
+
 const send: Handler = async (params, ctx, call) => {
   refuseUnsupported('sessions.send', params, SEND_PARAMS);
   checkAgent(ctx, params);
@@ -719,19 +909,36 @@ const send: Handler = async (params, ctx, call) => {
   if (Array.isArray(params.attachments) && params.attachments.length > 0) {
     throw invalidRequest('attachments are not supported by the Hermes sidecar yet; send the text without files');
   }
-  // Hermes takes an effort per run, but the sidecar keeps it per session: this send's effort is
-  // the session's from now on (Nerve sends one only with a new child session's first task)
-  const effort = effortOf(params, 'thinking');
+  // The effort goes with this send's run (queued or not), and is the session's from then on, once
+  // the send was taken as a new one (Nerve sends one only with a new child session's first task)
+  const effort = effortOf(params, 'thinking') ?? undefined;
   const idempotencyKey = optionalString(params, 'idempotencyKey', { maxLength: 512 }) ?? randomUUID();
-  if (!ctx.keys.isMain(key)) {
-    // Only the main conversation gets a Hermes session made on send (core/sessionDirectory.ts)
-    const entry = await ctx.directory.resolve(key);
-    if (!entry?.sessionId) throw notFound(key, entry);
-  }
-  if (effort !== undefined) updatePrefs(ctx, key, (prefs) => ({ ...prefs, thinkingLevel: effort ?? undefined }));
-  const { ack, begin } = await ctx.runs.send({ sessionKey: key, text: params.message, idempotencyKey });
-  if (begin) call.afterResponse(begin);
-  return ack;
+  const text = params.message;
+  // After a reset or delete of the key already under way, never in the middle of one
+  return exclusive(ctx, key, async () => {
+    if (!ctx.keys.isMain(key)) {
+      // Only the main conversation gets a Hermes session made on send (core/sessionDirectory.ts)
+      const entry = await ctx.directory.resolve(key);
+      if (!entry?.sessionId) throw notFound(key, entry);
+    }
+    // Known before the run manager posts (it may post before it answers): a duplicate or a refused
+    // send leaves the session's choices as they were
+    const own = effort !== undefined && startsRun(ctx.state, idempotencyKey);
+    if (own) setSendEffort(ctx, key, idempotencyKey, effort);
+    let taken: Awaited<ReturnType<SidecarContext['runs']['send']>>;
+    try {
+      taken = await ctx.runs.send({ sessionKey: key, text, idempotencyKey });
+    } catch (err) {
+      if (own) dropSendEffort(ctx, key, idempotencyKey);
+      throw err;
+    }
+    if (own) {
+      if (taken.ack.status === 'started') updatePrefs(ctx, key, (prefs) => ({ ...prefs, thinkingLevel: effort }));
+      else dropSendEffort(ctx, key, idempotencyKey);
+    }
+    if (taken.begin) call.afterResponse(taken.begin);
+    return taken.ack;
+  });
 };
 
 // ─── The group ───────────────────────────────────────────────────────────────
@@ -749,16 +956,32 @@ export const group = defineGroup({
   },
   attach: (ctx) => {
     const table = prefsTable(ctx);
-    // Every run carries its session's model and effort: /v1/runs routes on the run body only
-    ctx.runs.setRunOptions((sessionKey) => runOptionsFor(table.get(sessionKey)));
-    // The error a created session's run failed with, for its row (Nerve's Kanban card shows it)
+    // Every run carries its session's model and effort, or the effort given with its own send:
+    // /v1/runs routes on the run body only
+    ctx.runs.setRunOptions((sessionKey) => {
+      const prefs = table.get(sessionKey);
+      const posting = prefs?.efforts ? postingSend(ctx.state, sessionKey) : null;
+      const own = posting ? prefs?.efforts?.find(([id]) => id === posting.key)?.[1] : undefined;
+      return runOptionsFor(prefs, own);
+    });
     const off = ctx.runs.onEvent((run, event) => {
-      if (event.event !== 'run.failed') return;
+      // Exactly one end per run, also when it was learned by polling (runManager.ts RunEventListener)
+      if (!TERMINAL_RUN_EVENTS.has(event.event)) return;
       const prefs = table.get(run.sessionKey);
-      if (!prefs?.created || typeof event.error !== 'string' || !event.error.trim()) return;
-      table.set(run.sessionKey, { ...prefs, failure: { runId: run.runId, error: ctx.scrub(event.error).slice(0, MAX_ERROR_CHARS) } });
+      if (!prefs) return;
+      let next: SessionPrefs = prefs;
+      if (prefs.efforts?.some(([id]) => id === run.runId)) {
+        const kept = prefs.efforts.filter(([id]) => id !== run.runId);
+        next = { ...next, efforts: kept.length > 0 ? kept : undefined };
+      }
+      // The error a created session's run failed with, for its row (Nerve's Kanban card shows it)
+      if (event.event === 'run.failed' && prefs.created && typeof event.error === 'string' && event.error.trim()) {
+        next = { ...next, failure: { runId: run.runId, error: ctx.scrub(event.error).slice(0, MAX_ERROR_CHARS) } };
+      }
+      if (next !== prefs) updatePrefs(ctx, run.sessionKey, () => next);
     });
     return () => {
+      detached.add(ctx);
       off();
       ctx.runs.setRunOptions(() => null);
     };

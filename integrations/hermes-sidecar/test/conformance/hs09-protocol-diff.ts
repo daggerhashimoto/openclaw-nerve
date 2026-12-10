@@ -11,7 +11,7 @@
  * Pure: it takes the parsed files. `hs09-protocol-release.ts` is the command that fetches a release
  * and runs it; hs09-drift.test.ts checks it on planted changes.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,6 +39,24 @@ export interface Vendored {
 }
 
 export const SUBSET_FILE = 'protocol-subset.schema.json';
+export const PROTOCOL_PACKAGE = '@openclaw/gateway-protocol';
+
+/**
+ * The release a local schema file belongs to: the version of the `package.json` beside it, only
+ * when that file is the protocol package's own; otherwise unknown (it can still be compared, but
+ * never stamped into the names fixture).
+ */
+export function localRelease(schemaPath: string): string {
+  const pkg = path.join(path.dirname(schemaPath), 'package.json');
+  if (!existsSync(pkg)) return 'unknown';
+  try {
+    const meta = JSON.parse(readFileSync(pkg, 'utf8')) as { name?: unknown; version?: unknown };
+    return meta.name === PROTOCOL_PACKAGE && typeof meta.version === 'string' && /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/.test(meta.version) ? meta.version : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 
 export interface ProtocolDiff {
   /** The root frame union (`oneOf` and its `discriminator`) differs: every frame is checked against it. */
@@ -112,6 +130,8 @@ export function releaseProblems(value: unknown): string[] {
   const methods = schema.methods;
   if (!methods || typeof methods !== 'object' || Array.isArray(methods) || Object.keys(methods).length === 0) problems.push('no `methods` map');
   else if (Object.values(methods).some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry))) problems.push('a `methods` entry is not an object');
+  // A scope is a string, or absent (the names fixture writes null for none)
+  else if (Object.values(methods).some((entry) => entry.scope !== undefined && entry.scope !== null && typeof entry.scope !== 'string')) problems.push('a method `scope` is neither a string nor absent');
   const definitions = schema.definitions;
   if (!definitions || typeof definitions !== 'object' || Array.isArray(definitions) || Object.keys(definitions).length === 0) problems.push('no `definitions` map');
   if (!Array.isArray(schema.oneOf) || schema.oneOf.length === 0) problems.push('no root frame union (`oneOf`)');

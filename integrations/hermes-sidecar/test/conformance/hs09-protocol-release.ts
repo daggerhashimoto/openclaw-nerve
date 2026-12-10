@@ -21,7 +21,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describeDiff, diffMatters, diffProtocol, METHOD_NAMES_FILE, methodNamesOf, readVendored, releaseProblems, type ProtocolSchema } from './hs09-protocol-diff.js';
+import { describeDiff, diffMatters, diffProtocol, localRelease, METHOD_NAMES_FILE, methodNamesOf, readVendored, releaseProblems, type ProtocolSchema } from './hs09-protocol-diff.js';
 
 const PACKAGE = '@openclaw/gateway-protocol';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -35,9 +35,7 @@ function usage(): never {
 function locate(arg: string, keep: boolean): { schemaPath: string; version: string; cleanup: () => void } {
   if (arg.endsWith('.json')) {
     if (!existsSync(arg)) usage();
-    const pkg = path.join(path.dirname(arg), 'package.json');
-    const version = existsSync(pkg) ? String((JSON.parse(readFileSync(pkg, 'utf8')) as { version?: unknown }).version ?? 'unknown') : 'unknown';
-    return { schemaPath: path.resolve(arg), version, cleanup: () => {} };
+    return { schemaPath: path.resolve(arg), version: localRelease(arg), cleanup: () => {} };
   }
   if (!/^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/.test(arg)) usage();
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hermes-sidecar-protocol-'));
@@ -74,7 +72,7 @@ function main(): void {
       parsed = null;
     }
     const problems = parsed === null ? ['not JSON'] : releaseProblems(parsed);
-    if (flags.has('--write-names') && version === 'unknown') problems.push('its release is unknown (no package.json beside it): pass a version, or the unpacked package');
+    if (flags.has('--write-names') && version === 'unknown') problems.push(`its release is unknown (no ${PACKAGE} package.json beside it): pass a version, or the unpacked package`);
     if (problems.length > 0) {
       process.stderr.write(`${schemaPath} is not a usable protocol.schema.json: ${problems.join('; ')}\n`);
       process.exitCode = 2;

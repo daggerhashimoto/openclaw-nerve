@@ -46,10 +46,10 @@ browser ── Nerve (/ws proxy) ──ws── nerve-hermes-sidecar ──http�
 | `HERMES_SIDECAR_TOKEN` | (required) | What Nerve sends as `GATEWAY_TOKEN`. At least 16 characters, and different from the Hermes key. |
 | `HERMES_SIDECAR_HOST` | `127.0.0.1` | Bind address. A non-loopback address needs `HERMES_SIDECAR_ALLOW_NON_LOOPBACK=1`. |
 | `HERMES_SIDECAR_PORT` | `18791` | Port for the WebSocket, `/health` and `/tools/invoke`. |
-| `HERMES_SIDECAR_STATE_DIR` | `~/.nerve/hermes-sidecar` | Where `state.json` lives (created `0700`, the file `0600`). |
+| `HERMES_SIDECAR_STATE_DIR` | `~/.nerve/hermes-sidecar` | Where `state.json` lives. The directory is set to `0700` and the file to `0600` at every start, also when they existed with wider modes; when that fails, the sidecar does not start. |
 | `HERMES_SIDECAR_AGENT_ID` | `hermes` | The agent id Nerve sees. Sessions are `agent:<id>:…`. |
 | `HERMES_SIDECAR_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. Logs go to stderr, with credentials scrubbed. |
-| `HERMES_SIDECAR_FRAME_LOG` | (off) | Path of a JSONL log of every protocol frame, for debugging. Credentials are blanked, but conversation text is not: keep the file private. It stops at 64 MB. |
+| `HERMES_SIDECAR_FRAME_LOG` | (off) | Path of a JSONL log of every protocol frame, for debugging. Credentials are blanked, but conversation text is not: keep the file private. It is set to `0600` at every start (the sidecar does not start when that fails), and stops at 64 MB. |
 | `HERMES_SIDECAR_HERMES_TIMEOUT_MS` | `15000` | Deadline for one Hermes HTTP request. Event streams use an idle timeout instead. |
 | `HERMES_SIDECAR_ALLOW_NON_LOOPBACK` | off | Allow a non-loopback bind. |
 | `HERMES_SIDECAR_ALLOW_INSECURE_HERMES` | off | Allow `http://` to a non-loopback Hermes. |
@@ -69,7 +69,7 @@ Startup errors list every problem at once, name the variable, and never print a 
 | `sessions.list` | `GET /api/sessions` |
 | `agents.list` | (the one agent this sidecar fronts) |
 
-It also sends the events `chat`, `agent`, `sessions.changed`, `tick` and `shutdown`, serves `GET /health` (200 while Hermes answers, otherwise 503), and mounts `POST /tools/invoke`, which answers 404 `unsupported tool` for every tool until HS-08.
+It also sends the events `chat`, `agent`, `sessions.changed`, `tick` and `shutdown`, serves `GET /health` (200 while Hermes answers, otherwise 503; also 503, with `status` `starting` or `stopping`, while the sidecar starts or stops, when it refuses WebSocket upgrades too), and mounts `POST /tools/invoke`, which answers 404 `unsupported tool` for every tool until HS-08. A frame before `connect` is at most 64 KiB (the socket closes with 1009), and a run's `chat`, `agent` and `sessions.changed` frames go only to connections with the scope to read a chat.
 
 ### Sessions
 
@@ -128,7 +128,9 @@ What each awkward case does:
 - the send map: idempotency key → session, Hermes run id, a digest of the prompt, status, and the row ids the run wrote. The prompt itself is kept only until Hermes has taken it;
 - the run registry: unsettled runs with their last event seq.
 
-Each send also records its floor, the newest Hermes row id in its session just before it was posted. Its own rows are newer than its floor and no newer than the next send's floor, so an older turn with the same words (in a conversation imported from Hermes) is never taken for its prompt.
+Each send also records its floor, the newest Hermes row id in its session just before it was posted. Its own rows are newer than its floor and no newer than the floor of the next send made after it, so an older turn with the same words (in a conversation imported from Hermes) is not taken for its prompt.
+
+One exception: a send whose POST got no answer keeps its first floor when it is sent again, because Hermes may already hold its prompt. If a turn with the same words is made outside the sidecar (Hermes' own app, its CLI) between the two POSTs, that turn can be taken for the send's prompt, and its reply for the send's reply.
 
 Writes are atomic (temp file, fsync, rename) and debounced; a failed write leaves no temp file. A send is written before it is acknowledged or posted. A corrupt file is moved aside, not overwritten. Every table is bounded. Settled sends are pruned oldest first. Session mappings are evicted only when Hermes can give them back (`direct:` keys); the `main` mapping is always kept, and when the map is full of mappings that cannot be rebuilt, a new one of that kind is refused with `UNAVAILABLE` rather than evicting a conversation. The file never holds the Hermes key or the sidecar token.
 

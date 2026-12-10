@@ -76,12 +76,12 @@ export const METHODS: readonly MethodEntry[] = [
   m('agent', 'dynamic', 'unsupported', 'HS-02', NOT_YET),
 
   // HS-03: crons
-  m('cron.list', 'operator.read', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.runs', 'operator.read', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.add', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.update', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.remove', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
-  m('cron.run', 'operator.admin', 'unsupported', 'HS-03', NOT_YET),
+  m('cron.list', 'operator.read', 'implemented', 'HS-03'),
+  m('cron.runs', 'operator.read', 'implemented', 'HS-03'),
+  m('cron.add', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.update', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.remove', 'operator.admin', 'implemented', 'HS-03'),
+  m('cron.run', 'operator.admin', 'implemented', 'HS-03'),
 
   // HS-04: approvals
   m('exec.approval.list', 'operator.approvals', 'unsupported', 'HS-04', NOT_YET),

@@ -3,7 +3,7 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { fetchGatewayRoute, gatewayRouteUnsupportedNow, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, forgetGatewayRouteAnswer, gatewayRouteUnsupportedNow, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 
 const SKILLS_URL = '/api/skills';
 import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
@@ -41,7 +41,7 @@ export function useSkills(agentId: string = 'main') {
   // the gateway has no skills.status either). It says so once per connection; nothing is asked after.
   const unavailable = useGatewayRouteUnsupported(SKILLS_URL);
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async () => {
     if (gatewayRouteUnsupportedNow(SKILLS_URL)) return;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -86,6 +86,16 @@ export function useSkills(agentId: string = 'main') {
     }
   }, [agentId]);
 
+  // Refresh asks again even after "not available": an OpenClaw CLI may be on this host by now. It
+  // drops that answer, and the effect below loads once it is gone.
+  const refresh = useCallback(async () => {
+    if (gatewayRouteUnsupportedNow(SKILLS_URL)) {
+      forgetGatewayRouteAnswer(SKILLS_URL);
+      return;
+    }
+    await load();
+  }, [load]);
+
   useEffect(() => {
     agentIdRef.current = agentId;
     requestVersionRef.current += 1;
@@ -94,10 +104,10 @@ export function useSkills(agentId: string = 'main') {
     setIsLoading(false);
     setError(null);
     // Unavailable now: nothing is kept and nothing is asked. Available again (a new connection): load.
-    if (!unavailable) void refresh();
+    if (!unavailable) void load();
 
     return () => abortRef.current?.abort();
-  }, [agentId, refresh, unavailable]);
+  }, [agentId, load, unavailable]);
 
   return { skills, isLoading, error, refresh, unavailable };
 }

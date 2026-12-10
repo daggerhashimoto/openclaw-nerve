@@ -13,7 +13,7 @@ import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { resolveOpenclawBin } from '../lib/openclaw-bin.js';
 import { InvalidAgentIdError, normalizeAgentId, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { config } from '../lib/config.js';
-import { gatewayKnownToLack, gatewayUnsupportedRead } from '../lib/gateway-support.js';
+import { gatewayLacks, gatewayUnsupportedRead } from '../lib/gateway-support.js';
 
 const app = new Hono();
 
@@ -258,8 +258,9 @@ app.get('/api/skills', rateLimitGeneral, async (c) => {
 
     const message = err instanceof Error ? err.message : 'Failed to list skills';
     // The listing runs this host's OpenClaw CLI. Without it, and connected to a gateway that lists its
-    // methods without skills.status, there are no OpenClaw skills to show: not a failure.
-    if (message === CLI_NOT_FOUND && gatewayKnownToLack('skills.status')) {
+    // methods without skills.status, there are no OpenClaw skills to show: not a failure. Only this
+    // path asks the gateway, connecting first if Nerve has not yet.
+    if (message === CLI_NOT_FOUND && await gatewayLacks('skills.status')) {
       return gatewayUnsupportedRead(c, 'openclaw-cli', { skills: [] });
     }
     console.error('[skills] list error:', message);

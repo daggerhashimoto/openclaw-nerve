@@ -83,6 +83,8 @@ export interface SendRecord {
   floorRowId?: number | null;
   /** A POST for this send was made at least once: Hermes may hold it, whatever came back. */
   postAttempted?: boolean;
+  /** Why a send acknowledged as queued failed before Hermes took it (scrubbed, short). */
+  error?: string | null;
 }
 
 export interface RunRecord {
@@ -158,6 +160,7 @@ function loadSend(key: string, value: unknown): SendRecord | null {
     terminalRowId: rowId(v.terminalRowId),
     floorRowId: typeof v.floorRowId === 'number' && Number.isSafeInteger(v.floorRowId) && v.floorRowId >= 0 ? v.floorRowId : null,
     postAttempted: v.postAttempted === true,
+    ...(typeof v.error === 'string' ? { error: v.error.slice(0, 2_000) } : {}),
   };
 }
 
@@ -227,6 +230,8 @@ export class SidecarState {
   private writing: Promise<void> = Promise.resolve();
   private dirty = false;
   private closed = false;
+  /** Set when close begins: from then on no write is admitted but close's own last one. */
+  private closing: Promise<void> | null = null;
 
   private constructor(file: string, log: Logger, limits: StateLimits, debounceMs: number, writer: StateWriter) {
     this.file = file;
@@ -459,7 +464,7 @@ export class SidecarState {
 
   private changed(): void {
     this.dirty = true;
-    if (this.closed || this.timer) return;
+    if (this.closed || this.closing || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.flush().catch((err) => this.log.error('state write failed', { error: err }));
@@ -467,19 +472,28 @@ export class SidecarState {
     this.timer.unref();
   }
 
-  /** Write now (after any write already under way). After close nothing is written. */
+  /**
+   * Write now (after any write already under way). Once close has begun no new write is admitted:
+   * a flush then waits for close's last write, and after close nothing is written.
+   */
   flush(): Promise<void> {
     if (this.closed) {
       if (this.dirty) this.log.warn('a state change after close was not written');
       this.dirty = false;
       return Promise.resolve();
     }
+    if (this.closing) return this.closing;
+    return this.write();
+  }
+
+  private write(): Promise<void> {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
     this.writing = this.writing.catch(() => {}).then(async () => {
-      if (!this.dirty) return;
+      // Admitted before close began, so written before close's last write; never after close
+      if (!this.dirty || this.closed) return;
       this.dirty = false;
       try {
         await this.writer(this.file, this.serialize());
@@ -491,13 +505,20 @@ export class SidecarState {
     return this.writing;
   }
 
-  /** Write a last time; from then on nothing is written (a change after close is dropped, with a warning). */
-  async close(): Promise<void> {
-    if (this.closed) return;
-    try {
-      await this.flush();
-    } finally {
-      this.closed = true;
-    }
+  /**
+   * Write a last time, after every write admitted before; from then on nothing is written (a change
+   * after that last write began is dropped, with a warning). A second call returns the first's promise.
+   */
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      try {
+        await this.write();
+      } finally {
+        this.closed = true;
+        if (this.dirty) this.log.warn('a state change made while closing was not written');
+        this.dirty = false;
+      }
+    })();
+    return this.closing;
   }
 }

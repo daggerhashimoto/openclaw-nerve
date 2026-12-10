@@ -31,7 +31,11 @@ describe('GET /health', () => {
     h = await startHarness();
     const live = await call(h.sidecar.port, 'GET', '/health');
     expect(live.status).toBe(200);
-    expect(JSON.parse(live.text)).toEqual({ ok: true, status: 'live', hermes: 'ok', hermesVersion: '1.0.0' });
+    // What /health guarantees; the probes may add their findings under `checks`
+    const body = JSON.parse(live.text) as Record<string, unknown>;
+    expect(body).toMatchObject({ ok: true, status: 'live', hermes: 'ok', hermesVersion: '1.0.0' });
+    expect(Object.keys(body).filter((k) => !['ok', 'status', 'hermes', 'hermesVersion', 'checks'].includes(k))).toEqual([]);
+    if ('checks' in body) expect(typeof body.checks).toBe('object');
     await h.fake.down();
     await new Promise((resolve) => setTimeout(resolve, 2_100));
     const down = await call(h.sidecar.port, 'GET', '/health');
@@ -98,6 +102,50 @@ describe('credentials', () => {
       for (const secret of secrets) expect(everything).not.toContain(secret);
     } finally {
       await removeDir(logDir);
+    }
+  });
+});
+
+describe('the frame log', () => {
+  async function withFrameLog(run: (c: Awaited<ReturnType<Harness['client']>>, file: string) => Promise<void>): Promise<string> {
+    const logDir = await makeTempDir('framelog');
+    const file = path.join(logDir, 'frames.jsonl');
+    try {
+      h = await startHarness({ env: { HERMES_SIDECAR_FRAME_LOG: file } });
+      const c = await h.client();
+      await run(c, file);
+      await h.sidecar.close();
+      return readFileSync(file, 'utf8');
+    } finally {
+      await removeDir(logDir);
+    }
+  }
+
+  it('never keeps a rejected frame\'s text, so a credential in it is not written', async () => {
+    const credential = 'pasted-credential-5f2b9c1d7e3a';
+    const text = await withFrameLog(async (c) => {
+      c.ws!.send(JSON.stringify({ type: 'req', id: 'bad', method: 3, params: { auth: { token: credential } } }));
+      await c.waitFor(() => c.frames.some((f) => f.id === 'bad'));
+    });
+    expect(text).not.toContain(credential);
+    expect(text).toContain('"rejected"');
+  });
+
+  it('never decides whether a request is answered: a frame too deep to log is still answered', async () => {
+    const escaped: unknown[] = [];
+    const onRejection = (reason: unknown) => { escaped.push(reason); };
+    process.on('unhandledRejection', onRejection);
+    try {
+      const text = await withFrameLog(async (c) => {
+        const depth = 20_000;
+        c.ws!.send(`{"type":"req","id":"deep","method":"agents.list","params":{"x":${'['.repeat(depth)}${']'.repeat(depth)}}}`);
+        await c.waitFor(() => c.frames.some((f) => f.id === 'deep'), 5_000, 'the answer');
+        expect(c.frames.find((f) => f.id === 'deep')?.ok).toBe(true);
+      });
+      expect(text).toContain('frame could not be logged');
+      expect(escaped).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onRejection);
     }
   });
 });

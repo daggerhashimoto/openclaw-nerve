@@ -8,7 +8,8 @@
  * WebSocket change feed needs a single-use ticket minted through the gateway's local control socket
  * (gateway/run_api.py:603-622), which the API key cannot get. So the sidecar polls, within bounds:
  *
- * - Nothing at all while no connection is subscribed to a session: no timer, no request. Every
+ * - Nothing at all while no connection is subscribed to a session or subscribing: no timer, no
+ *   request (a subscribe reads the session's head before it is answered). Every
  *   Nerve chat tab subscribes to the session it shows; Nerve's server keeps a connection of its own
  *   open for its RPC calls (server/lib/gateway-rpc.ts) but never subscribes, so it costs nothing.
  * - The session list, while some connection is subscribed, every `listPollMs`, twice as long after each
@@ -83,6 +84,8 @@ export interface EventsLimits {
   postingWaitMs: number;
   /** A watched mapping not stored for this long is stored again, so the state keeps it (see `keepMapped`). */
   touchMs: number;
+  /** How often a failed read for a run of the sidecar's is tried again. */
+  runReadRetries: number;
   /** Text fields of a delivered row are cut to this many characters, as `chat.history` cuts them. */
   maxChars: number;
 }
@@ -100,6 +103,7 @@ export const DEFAULT_LIMITS: EventsLimits = {
   maxUrgent: 8,
   postingWaitMs: 100,
   touchMs: 30_000,
+  runReadRetries: 3,
   maxChars: 8_000,
 };
 
@@ -155,7 +159,12 @@ interface Watch {
   interval: number;
   dueAt: number;
   /** Extra read times, soonest first. */
-  urgent: Array<{ at: number; forRun: boolean }>;
+  /** Extra reads, soonest first: `forRun` for a run of the sidecar's, `tries` how often it failed. */
+  urgent: Array<{ at: number; forRun: boolean; tries: number }>;
+  /** Bumped each time the list shows the session gone: a clock read that began before is not used. */
+  listEpoch: number;
+  /** The directory refused the key (another key's session): the subscribe is refused with it. */
+  refusal: MethodError | null;
   reading: Promise<void> | null;
   again: boolean;
   /** A run of the sidecar's was going at the last tick. */
@@ -262,6 +271,12 @@ export class SessionEvents {
       subs.pending.delete(key);
       watch.joining -= 1;
     }
+    // The directory refuses the key for good (it names a session another key maps): so does the subscribe
+    const refusal = watch.refusal;
+    if (refusal) {
+      this.dropIfUnwatched(watch);
+      throw refusal;
+    }
     if (!current || conn.phase === 'closed' || this.closed) {
       this.dropIfUnwatched(watch);
       return { subscribed: false, key };
@@ -317,6 +332,8 @@ export class SessionEvents {
       interval: this.settings.pollMs,
       dueAt: Date.now() + this.settings.pollMs,
       urgent: [],
+      listEpoch: 0,
+      refusal: null,
       reading: null,
       again: false,
       busy: this.ctx.runs.isBusy(key),
@@ -358,12 +375,19 @@ export class SessionEvents {
         // even if it falls due while this one is out (a settle read after a slow answer)
         const startedAt = Date.now();
         // A read queued for a run of the sidecar's keeps that reason when it is met late
-        const forRun = watch.urgent.some((u) => u.at <= startedAt && u.forRun);
+        const met = watch.urgent.filter((u) => u.at <= startedAt);
+        const forRun = met.some((u) => u.forRun);
+        const tries = met.reduce((most, u) => (u.forRun ? Math.max(most, u.tries) : most), 0);
         watch.urgent = watch.urgent.filter((u) => u.at > startedAt);
         try {
           if (await this.readOnce(watch, forRun)) changed = true;
         } catch (err) {
           this.ctx.log.debug('session head read failed', { sessionKey: watch.key, error: err });
+          // A read for a run of the sidecar's that failed (Hermes unreachable for a moment) is tried
+          // again, a few times, later each time: it may be the only read a session off the list gets
+          if (forRun && !this.stale(watch) && tries < this.limits.runReadRetries) {
+            this.readSoon(watch, this.limits.settleMs * 2 ** tries, true, tries + 1);
+          }
         }
       } while (watch.again && passes < 3 && !this.stale(watch));
       const now = Date.now();
@@ -380,7 +404,7 @@ export class SessionEvents {
    * Ask for a read `delayMs` from now (at once when it is 0 and no read is going on). `forRun`: the
    * read is for a run of the sidecar's, which may read a session that left the list.
    */
-  private readSoon(watch: Watch, delayMs: number, forRun = false): void {
+  private readSoon(watch: Watch, delayMs: number, forRun = false, tries = 0): void {
     if (this.closed) return;
     if (delayMs <= 0) {
       void this.read(watch);
@@ -388,7 +412,7 @@ export class SessionEvents {
     }
     const at = Date.now() + delayMs;
     if (watch.urgent.length >= this.limits.maxUrgent) return;
-    watch.urgent.push({ at, forRun });
+    watch.urgent.push({ at, forRun, tries });
     watch.urgent.sort((a, b) => a.at - b.at);
   }
 
@@ -438,7 +462,13 @@ export class SessionEvents {
     } else if (watch.cursor === null && !this.gone.has(watch.key)) {
       // A direct key from before the sidecar: find its session. A failure (Hermes unreachable)
       // propagates, so the cursor stays unknown and the next read tries again
-      entry = await this.ctx.directory.resolve(watch.key);
+      try {
+        entry = await this.ctx.directory.resolve(watch.key);
+        watch.refusal = null;
+      } catch (err) {
+        if (err instanceof MethodError && err.code === ErrorCodes.INVALID_REQUEST) watch.refusal = err;
+        throw err;
+      }
       if (this.stale(watch)) return false;
       watch.unstored = Boolean(entry?.sessionId) && !this.ctx.state.session(watch.key);
     }
@@ -481,6 +511,7 @@ export class SessionEvents {
     }
 
     const lineage = watch.lineageRootId;
+    const listEpoch = watch.listEpoch;
     let page: HermesMessagesPage;
     try {
       page = await this.ctx.hermes.sessions.messages(sessionId, { limit: this.limits.headRows });
@@ -498,7 +529,11 @@ export class SessionEvents {
       // comes back, surprise 21 of the captures). The key's mapping records the deletion, as after a
       // history read's 404, so the history read the notice brings answers without asking Hermes
       this.markGone(watch.key, sessionId, lineage);
-      if (this.ctx.directory.forget(watch.key, sessionId)) this.ctx.directory.rememberGone(watch.key, sessionId);
+      // Recorded too when the mapping went while the read was out (the state evicted it); a key mapped
+      // to another session meanwhile keeps that (rememberGone leaves a mapped key alone)
+      if (this.ctx.directory.forget(watch.key, sessionId) || !this.ctx.state.session(watch.key)) {
+        this.ctx.directory.rememberGone(watch.key, sessionId);
+      }
       const told = watch.unlisted === sessionId;
       watch.goneSessionId = sessionId;
       watch.sessionId = null;
@@ -510,6 +545,9 @@ export class SessionEvents {
       return true;
     }
     if (this.stale(watch) || watch.sessionId !== sessionId) return false;
+    // The list showed the session gone while a clock read was out: the page may predate a deletion,
+    // and the subscribers were told to read history. A read for a run of the sidecar's still counts
+    if (watch.listEpoch !== listEpoch && !forRun) return false;
     // The key moved to another conversation, or lost it, while the read was out: the page is not
     // its own any more. Nothing of it is sent or kept; the key is read again as it is now
     if (!this.stillOn(watch, sessionId, lineage)) {
@@ -660,7 +698,7 @@ export class SessionEvents {
   private tick(): void {
     if (this.closed) return;
     const now = Date.now();
-    let started = 0;
+    const due: Array<{ watch: Watch; at: number }> = [];
     for (const watch of this.watches.values()) {
       if (watch.subscribers.size === 0) continue;
       const busy = this.ctx.runs.isBusy(watch.key);
@@ -674,12 +712,13 @@ export class SessionEvents {
       // read now, so its subscribers hear of it at once (a key that lost it costs no request)
       const mapped = this.ctx.state.session(watch.key)?.sessionId ?? null;
       const moved = watch.sessionId !== null && !watch.unstored && mapped !== watch.sessionId;
-      if (watch.reading || started >= this.limits.readsPerTick) continue;
-      const due = moved ? now : Math.min(watch.dueAt, watch.urgent[0]?.at ?? Number.POSITIVE_INFINITY);
-      if (due > now) continue;
-      started += 1;
-      void this.read(watch);
+      if (watch.reading) continue;
+      const at = moved ? Number.NEGATIVE_INFINITY : Math.min(watch.dueAt, watch.urgent[0]?.at ?? Number.POSITIVE_INFINITY);
+      if (at <= now) due.push({ watch, at });
     }
+    // The ones due longest start first, so every due session gets a read within a few ticks
+    due.sort((x, y) => x.at - y.at);
+    for (const { watch } of due.slice(0, this.limits.readsPerTick)) void this.read(watch);
   }
 
   /** Reads for a while from now are for a run of the sidecar's: the session is there. */
@@ -830,12 +869,15 @@ export class SessionEvents {
       const on = watch.sessionId !== null && (watch.lineageRootId ?? watch.sessionId) === change.rootId;
       if (on && watch.unlisted !== watch.sessionId) {
         watch.unlisted = watch.sessionId;
+        watch.listEpoch += 1;
         this.notice(watch);
       }
       return;
     }
-    // Listed (again): read as before. A watched session that changed is read now, not at the next tick
+    // Listed (again): read as before, a parked watch of the same conversation included. A watched
+    // session that changed is read now, not at the next tick
     if (watch.unlisted !== null) watch.unlisted = null;
+    if (watch.parked && (watch.parked.lineageRootId ?? watch.parked.sessionId) === change.rootId) watch.parked.unlisted = false;
     this.readSoon(watch, 0);
   }
 

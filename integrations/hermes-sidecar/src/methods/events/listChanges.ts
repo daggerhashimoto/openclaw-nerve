@@ -29,6 +29,12 @@ export interface ListedSession {
   tools: number;
   lastActive: number;
   ended: string;
+  /**
+   * Pinned in Hermes. Hermes appends pins its recency window missed after the window, in start order,
+   * so a pin's activity stamp says nothing about where the window ends
+   * (persistence/sqlite/conversation/_store/sessions.py:1436-1461).
+   */
+  pinned: boolean;
 }
 
 /** Sessions by lineage root. */
@@ -73,21 +79,27 @@ export function snapshotOf(sessions: readonly HermesSession[], keyFor: (session:
       tools: count(session.tool_call_count),
       lastActive: count(session.last_active),
       ended: `${count(session.ended_at)}|${typeof session.end_reason === 'string' ? session.end_reason : ''}`,
+      pinned: session.pinned === true,
     });
   }
   return out;
 }
 
 /**
- * The changes from `before` to `after`. `complete` says `after` holds every listed session (Hermes
- * answered `has_more: false`). When it does not, a session that left the list but was older than
- * the window the read went through may only have dropped out of it, so it is not reported.
+ * The changes from `before` to `after`. `complete` says `after` holds every listed session.
  *
- * The window's edge is `oldestActive`: the `last_active` of the oldest session Hermes sent, hidden
- * and left-out ones included (core/sessionDirectory.ts `listHermesPage`). Its activity stamp only
- * grows, so a session at or after that edge that is not in `after` is not in Hermes' list at all.
- * Without it, the oldest session `after` shows stands in, which can only miss a notice. An
- * incomplete list with no edge says nothing about any session.
+ * Hermes' `has_more` counts only the unpinned rows of its page (gateway/platforms/api_server.py:
+ * 2565-2569), and a pin inside its window takes a place of the LIMIT (sessions.py:1411-1412): a
+ * list holding a pin can say `has_more: false` and still leave sessions out. So a list with a pin
+ * is taken as incomplete whatever it says.
+ *
+ * On an incomplete list, a session that left it is reported only when it was active after the
+ * window's edge; older ones may only have aged out. The edge is the oldest unpinned session the
+ * list shows: pins come after the window with any stamp (sessions.py:1436-1461). A session with the
+ * edge's own stamp is not judged: Hermes orders such ties by start time and id
+ * (sessions.py:1411), so it may be just outside. `oldestActive` (the oldest session Hermes sent,
+ * core/sessionDirectory.ts `listHermesPage`) can raise the edge, never lower it, while it may be a
+ * pin's stamp. An incomplete list with no unpinned session says nothing about any.
  */
 export function diffSnapshots(
   before: ListSnapshot,
@@ -96,11 +108,17 @@ export function diffSnapshots(
 ): ListChange[] {
   const changes: ListChange[] = [];
   let oldest = Number.POSITIVE_INFINITY;
-  for (const session of after.values()) oldest = Math.min(oldest, session.lastActive);
-  const edge = typeof options.oldestActive === 'number' && Number.isFinite(options.oldestActive) ? options.oldestActive : oldest;
+  let pinned = false;
+  for (const session of after.values()) {
+    if (session.pinned) pinned = true;
+    else oldest = Math.min(oldest, session.lastActive);
+  }
+  const complete = options.complete && !pinned;
+  const given = typeof options.oldestActive === 'number' && Number.isFinite(options.oldestActive) ? options.oldestActive : Number.NEGATIVE_INFINITY;
+  const edge = Number.isFinite(oldest) ? Math.max(oldest, given) : Number.POSITIVE_INFINITY;
   for (const [rootId, was] of before) {
     if (after.has(rootId)) continue;
-    if (options.complete || (Number.isFinite(edge) && was.lastActive >= edge)) changes.push({ kind: 'deleted', key: was.key, rootId });
+    if (complete || was.lastActive > edge) changes.push({ kind: 'deleted', key: was.key, rootId });
   }
   for (const [rootId, now] of after) {
     const was = before.get(rootId);

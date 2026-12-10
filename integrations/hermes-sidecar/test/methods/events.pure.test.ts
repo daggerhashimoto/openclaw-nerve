@@ -93,14 +93,27 @@ describe('diffSnapshots', () => {
     expect(diffSnapshots(before, after, { complete: true })).toContainEqual({ kind: 'deleted', key: 'agent:hermes:direct:old', rootId: 'old' });
   });
 
-  it('on an incomplete list, judges a missing session against the boundary it is given', () => {
+  it('on an incomplete list, an edge it is given only raises the one the unpinned sessions shown set', () => {
     const before = snap([session('a', { last_active: 300 }), session('b', { last_active: 100 })]);
     const after = snap([session('a', { last_active: 300 })]);
     // Without a boundary, the oldest session shown (300): b may only have aged out
     expect(diffSnapshots(before, after, { complete: false })).toEqual([]);
-    // The read went through sessions as old as 50: b was not among them, so it is gone
-    expect(diffSnapshots(before, after, { complete: false, oldestActive: 50 })).toEqual([{ kind: 'deleted', key: 'agent:hermes:direct:b', rootId: 'b' }]);
-    expect(diffSnapshots(before, after, { complete: false, oldestActive: 150 })).toEqual([]);
+    // An edge below the oldest unpinned session shown does not lower it: Hermes' oldest row can be a
+    // pin it appended past its window, with any stamp (sessions.py:1436-1461)
+    expect(diffSnapshots(before, after, { complete: false, oldestActive: 50 })).toEqual([]);
+    // One above it raises it
+    const was = snap([session('a', { last_active: 300 }), session('b', { last_active: 200 }), session('c', { last_active: 120 })]);
+    const later = snap([session('a', { last_active: 300 }), session('c', { last_active: 120 })]);
+    expect(diffSnapshots(was, later, { complete: false })).toEqual([{ kind: 'deleted', key: 'agent:hermes:direct:b', rootId: 'b' }]);
+    expect(diffSnapshots(was, later, { complete: false, oldestActive: 250 })).toEqual([]);
+  });
+
+  it('on an incomplete list, takes a stamp equal to the edge as inconclusive, and leaves pins out of the edge', () => {
+    const before = snap([session('a', { last_active: 300 }), session('b', { last_active: 200 }), session('c', { last_active: 200 })]);
+    // b ties with the oldest unpinned session shown; the pin, older than every row, is no edge
+    const after = snap([session('a', { last_active: 300 }), session('c', { last_active: 200 }), session('p', { last_active: 10, pinned: true })]);
+    expect(diffSnapshots(before, after, { complete: false })).toEqual([{ kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' }]);
+    expect(diffSnapshots(before, after, { complete: false, oldestActive: 200 })).toEqual([{ kind: 'created', key: 'agent:hermes:direct:p', rootId: 'p' }]);
   });
 
   it('takes an empty list for everything gone only when it is complete', () => {

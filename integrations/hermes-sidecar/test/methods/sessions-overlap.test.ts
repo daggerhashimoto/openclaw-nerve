@@ -746,20 +746,23 @@ describe('sessions made and not used', () => {
     const resetting = c.request('sessions.reset', { key: MAIN });
     await making.reached;
     await c.request('chat.send', { sessionKey: MAIN, message: 'during', idempotencyKey: 'dr-1' });
+    // The first removal fails; the retry is held (the fake fails a request before it holds one)
     h.fake.failNext('DELETE', '/api/sessions/:id', 500);
+    const retry = h.fake.holdNext('DELETE', '/api/sessions/:id');
     making.release();
     await expect(resetting).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     const made = [...h.fake.store.sessions.keys()].find((id) => !before.has(id))!;
     expect(made).toBeDefined();
-    // The first removal failed (the directory's discard tries again later)
-    await until(() => h.fake.requests.some((r) => r.method === 'DELETE' && r.path === `/api/sessions/${made}`), 'the first removal');
+    await retry.reached;
+    expect(h.fake.requests.filter((r) => r.method === 'DELETE' && r.path === `/api/sessions/${made}`)).toHaveLength(2);
     expect(h.fake.store.sessions.has(made)).toBe(true);
     h.sidecar.ctx.directory.invalidate();
     const listed = await c.request('sessions.list', { limit: 200 }) as { sessions: Row[] };
     expect(listed.sessions.some((r) => r.sessionId === made)).toBe(false);
     // The retry removes it
-    await until(() => !h.fake.store.sessions.has(made), 'the retried removal', DISCARD_RETRY_MS[0] + 3_000);
-    expect(h.fake.store.fenced.has(made)).toBe(true);
+    retry.release();
+    await until(() => h.fake.store.fenced.has(made), 'the retried removal', DISCARD_RETRY_MS[0] + 3_000);
+    expect(h.fake.store.sessions.has(made)).toBe(false);
   });
 });
 

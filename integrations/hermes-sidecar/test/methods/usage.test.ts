@@ -17,12 +17,16 @@ afterEach(async () => {
 
 const DAY = 86_400;
 const nowSec = () => Date.now() / 1000;
-const todayUtc = () => new Date().toISOString().slice(0, 10);
-const daysAgoUtc = (days: number) => new Date(Date.now() - days * DAY * 1000).toISOString().slice(0, 10);
+/** The UTC calendar day of a time in ms. */
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-/** The request Nerve's usage panel sends (server/lib/gateway-usage.ts `fetchUsageReport`), for the last `days` days in UTC. */
-function nerveRequest(days: number): Record<string, unknown> {
-  const params = { agentScope: 'all', startDate: daysAgoUtc(days - 1), endDate: todayUtc(), mode: 'specific', timeZone: 'UTC' };
+/**
+ * The request Nerve's usage panel sends (server/lib/gateway-usage.ts `fetchUsageReport`), for the
+ * last `days` days in UTC ending on the day of `nowMs`. A test that cares which day it is passes
+ * the time it seeded with, so a run across midnight asks for the days it seeded.
+ */
+function nerveRequest(days: number, nowMs = Date.now()): { agentScope: string; startDate: string; endDate: string; mode: string; timeZone: string } {
+  const params = { agentScope: 'all', startDate: dayOf(nowMs - (days - 1) * DAY * 1000), endDate: dayOf(nowMs), mode: 'specific', timeZone: 'UTC' };
   expectValidPayload('hs-06', 'SessionsUsageParams', params);
   return params;
 }
@@ -57,8 +61,9 @@ describe('sessions.usage', () => {
   it('answers Nerve\'s request with the real totals by model, and Hermes\' unknown cost as entries with no price', async () => {
     h = await startHarness({ seed: seedFleet });
     const c = await h.client();
-    const report = await c.request('sessions.usage', nerveRequest(30)) as Report;
-    expect(report).toMatchObject({ startDate: daysAgoUtc(29), endDate: todayUtc(), cacheStatus: { status: 'fresh' } });
+    const request = nerveRequest(30);
+    const report = await c.request('sessions.usage', request) as Report;
+    expect(report).toMatchObject({ startDate: request.startDate, endDate: request.endDate, cacheStatus: { status: 'fresh' } });
     const providers = Object.fromEntries(report.aggregates.byProvider.map((p) => [p.provider, p]));
     expect(Object.keys(providers).sort()).toEqual(['claude-x', 'deepseek-v4.1-flash']);
     expect(providers['claude-x']).toEqual({
@@ -82,12 +87,15 @@ describe('sessions.usage', () => {
   });
 
   it('counts by start day: today holds only what started today', async () => {
+    // One clock for the seed and the requests: the day seeded is the day asked for
+    const seededAt = Date.now();
+    const midnight = Date.parse(`${dayOf(seededAt)}T00:00:00Z`) / 1000;
     h = await startHarness({
       seed: (fake) => {
-        const now = nowSec();
-        const midnight = Date.parse(`${todayUtc()}T00:00:00Z`) / 1000;
+        const now = seededAt / 1000;
         const today = fake.store.createSession({ id: 'today_one', model: 'm', lastActive: now });
-        today.startedAt = Math.min(now - 1, midnight + 1);
+        // Midnight itself is the first instant of the day, so this holds a second after midnight too
+        today.startedAt = midnight;
         setUsage(today, { input_tokens: 10, output_tokens: 1, api_call_count: 1, estimated_cost_usd: 0.01 });
         const yesterday = fake.store.createSession({ id: 'yesterday_one', model: 'm', lastActive: now });
         yesterday.startedAt = midnight - 60;
@@ -95,10 +103,10 @@ describe('sessions.usage', () => {
       },
     });
     const c = await h.client();
-    const today = await c.request('sessions.usage', nerveRequest(1)) as Report;
+    const today = await c.request('sessions.usage', nerveRequest(1, seededAt)) as Report;
     expect(today.sessions.map((s) => s.sessionId)).toEqual(['today_one']);
     expect(today.totals).toMatchObject({ input: 10, totalCost: 0.01 });
-    const week = await c.request('sessions.usage', nerveRequest(7)) as Report;
+    const week = await c.request('sessions.usage', nerveRequest(7, seededAt)) as Report;
     expect(week.totals).toMatchObject({ input: 110, totalCost: 0.11 });
   });
 

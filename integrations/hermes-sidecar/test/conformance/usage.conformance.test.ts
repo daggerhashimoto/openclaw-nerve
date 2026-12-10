@@ -78,6 +78,10 @@ function seed(f: FakeHermes): void {
 beforeAll(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
+  // Nerve picks "today" from its own clock (gateway-usage.ts `rangeDates`): start clear of UTC
+  // midnight, so the day seeded is still the day Nerve asks for when the checks run
+  const toMidnight = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) + DAY_MS - Date.now();
+  if (toMidnight < 15_000) await new Promise((resolve) => setTimeout(resolve, toMidnight + 50));
   dayStart = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
   dataDir = await makeTempDir('nerve-data');
   stateDir = await makeTempDir('usage-conformance-state');
@@ -90,7 +94,7 @@ beforeAll(async () => {
   mutable.gatewayToken = TEST_TOKEN;
   resetUsageStatusCache();
   resetTokenCaches();
-});
+}, 30_000);
 
 afterAll(async () => {
   closeGatewayRpc();

@@ -1,0 +1,243 @@
+// @vitest-environment jsdom
+// @vitest-environment-options {"url": "http://127.0.0.1:3999/"}
+/**
+ * Conformance for HS-07: Nerve's own chat code, two tabs of it, against the sidecar and a fake
+ * Hermes.
+ *
+ * Each tab is Nerve's real `GatewayProvider` (its `useWebSocket` hook, through Nerve's real `/ws`
+ * proxy, server/lib/ws-proxy.ts, which injects the token and signs a device block) and Nerve's real
+ * `ChatProvider`, which subscribes to the session the tab shows and draws what it reads. Only the
+ * session list, the settings and the speaker are stood in for: `currentSession` comes from the test.
+ *
+ * What it shows:
+ * - a turn sent from tab A shows in tab B, on the same session, while it runs: the prompt before the
+ *   tool has ended, then the tool rows, then the answer, each once, the way an OpenClaw gateway
+ *   makes it (the end-to-end run found tab B blank until the tool ended);
+ * - a turn made in Hermes by someone else (its CLI) shows in a tab on that session within the
+ *   poll interval, once, in order, with no reload.
+ *
+ * The CLI session is shaped like test/fixtures/hs-07-cli-session-messages.json (captured from Hermes
+ * v1.0.0 at commit 2e0157dd on 2026-12-09). As in nerve-client.conformance.test.ts, the global
+ * WebSocket is the `ws` client pointed at the proxy.
+ */
+import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { act, render, waitFor } from '@testing-library/react/pure';
+import { createElement, useEffect, type Context, type ReactNode } from 'react';
+import WsClient from 'ws';
+
+vi.mock('../../../../server/lib/config.js', () => ({
+  config: {
+    auth: false,
+    host: '127.0.0.1',
+    port: 3999,
+    sslPort: 3998,
+    sessionSecret: 'conformance-secret',
+    gatewayToken: '',
+    gatewayUrl: 'http://127.0.0.1:1',
+  },
+  WS_ALLOWED_HOSTS: new Set(['localhost', '127.0.0.1', '::1']),
+  SESSION_COOKIE_NAME: 'nerve_session_3999',
+}));
+
+// The tab's open session comes from the test; the rest of SessionContext is not used by the chat
+vi.mock('@/contexts/SessionContext', async () => {
+  const React = await import('react');
+  const RoomContext = React.createContext('agent:hermes:main');
+  return {
+    RoomContext,
+    useSessionContext: () => ({ currentSession: React.useContext(RoomContext), sessions: [] }),
+  };
+});
+vi.mock('@/contexts/SettingsContext', () => ({
+  useSettings: () => ({ soundEnabled: false, speak: () => {} }),
+}));
+vi.mock('@/features/voice/audio-feedback', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  playPing: () => {},
+}));
+
+import { config as nerveConfig } from '../../../../server/lib/config.js';
+import { closeAllWebSockets, setupWebSocketProxy } from '../../../../server/lib/ws-proxy.js';
+import { GatewayProvider, useGateway } from '@/contexts/GatewayContext';
+import { ChatProvider, useChat } from '@/contexts/ChatContext';
+import * as SessionModule from '@/contexts/SessionContext';
+import { asMessagesPage } from '../../src/hermes/types.js';
+import { silentLogger } from '../../src/log.js';
+import { startSidecar, type RunningSidecar } from '../../src/server.js';
+import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
+import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
+import { readFrameLog, validateFrames } from '../helpers/schema.js';
+
+const MAIN = 'agent:hermes:main';
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
+const CLI_PAGE = asMessagesPage(
+  (JSON.parse(readFileSync(path.join(FIXTURES, 'hs-07-cli-session-messages.json'), 'utf8')) as { response: { body: unknown } }).response.body,
+  'requested',
+);
+const CLI_ID = CLI_PAGE.sessionId;
+const CLI_KEY = `agent:hermes:direct:${CLI_ID}`;
+const RoomContext = (SessionModule as unknown as { RoomContext: Context<string> }).RoomContext;
+
+let fake: FakeHermes;
+let sidecar: RunningSidecar;
+let proxy: http.Server;
+let proxyPort = 0;
+const dirs: string[] = [];
+let frameLog = '';
+
+class NodeWebSocket extends WsClient {
+  constructor(url: string) {
+    const target = new URL(url);
+    target.host = `127.0.0.1:${proxyPort}`;
+    super(target.toString(), { origin: 'http://127.0.0.1:3999' });
+  }
+}
+
+interface Tab {
+  gateway: ReturnType<typeof useGateway>;
+  chat: ReturnType<typeof useChat>;
+  unmount: () => void;
+}
+
+function Probe({ tab }: { tab: Partial<Tab> }): null {
+  const gateway = useGateway();
+  const chat = useChat();
+  useEffect(() => {
+    tab.gateway = gateway;
+    tab.chat = chat;
+  });
+  return null;
+}
+
+/** One Nerve tab showing `room`, connected to the sidecar through Nerve's proxy. */
+async function openTab(room: string): Promise<Tab> {
+  const tab: Partial<Tab> = {};
+  const tree = (children: ReactNode) => createElement(RoomContext.Provider, { value: room },
+    createElement(GatewayProvider, null, createElement(ChatProvider, null, children)));
+  const view = render(tree(createElement(Probe, { tab })));
+  tab.unmount = () => view.unmount();
+  await waitFor(() => expect(tab.gateway).toBeDefined());
+  await act(async () => { await tab.gateway!.connect(`ws://127.0.0.1:${sidecar.port}`, ''); });
+  await waitFor(() => expect(tab.chat?.historyLoaded).toBe(true), { timeout: 10_000, interval: 20 });
+  return tab as Tab;
+}
+
+const texts = (tab: Tab) => tab.chat.messages.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => m.rawText).filter(Boolean);
+
+beforeAll(async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
+  // Updates come from live sockets, not from test actions: React's act() checks do not apply
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  (globalThis as unknown as { WebSocket: unknown }).WebSocket = NodeWebSocket;
+  const dataDir = await makeTempDir('hs07-nerve-data');
+  const stateDir = await makeTempDir('hs07-state');
+  dirs.push(dataDir, stateDir);
+  frameLog = path.join(dataDir, 'frames.jsonl');
+  process.env.NERVE_DATA_DIR = dataDir;
+
+  fake = await startFakeHermes();
+  fake.store.stepGapMs = 2;
+  const cli = fake.store.createSession({ id: CLI_ID, title: 'hsr0-cli-seed', source: 'local', lastActive: 1_796_851_881 });
+  for (const row of CLI_PAGE.rows) fake.store.appendRow(cli.id, { role: row.role, content: row.content, finish_reason: row.finish_reason ?? null });
+
+  sidecar = await startSidecar({
+    config: testConfig(fake, stateDir, { HERMES_SIDECAR_FRAME_LOG: frameLog }),
+    log: silentLogger,
+    timing: FAST_TIMING,
+    env: { HERMES_SIDECAR_EVENTS_POLL_MS: '250', HERMES_SIDECAR_EVENTS_LIST_POLL_MS: '1000' },
+  });
+  const mutable = nerveConfig as { gatewayUrl: string; gatewayToken: string };
+  mutable.gatewayUrl = `http://127.0.0.1:${sidecar.port}`;
+  mutable.gatewayToken = TEST_TOKEN;
+  proxy = http.createServer();
+  setupWebSocketProxy(proxy);
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  proxyPort = (proxy.address() as AddressInfo).port;
+});
+
+afterAll(async () => {
+  closeAllWebSockets();
+  await new Promise<void>((resolve) => proxy.close(() => resolve()));
+  await sidecar.close();
+  await fake.close();
+  for (const dir of dirs) await removeDir(dir);
+  delete process.env.NERVE_DATA_DIR;
+  vi.restoreAllMocks();
+});
+
+describe('Nerve\'s chat in two tabs on one session', () => {
+  it('shows a turn sent from tab A in tab B while it runs: prompt, tool rows, answer, each once', async () => {
+    const a = await openTab(MAIN);
+    const b = await openTab(MAIN);
+    expect(a.gateway.methods?.has('sessions.messages.subscribe')).toBe(true);
+    // Both tabs subscribed to the session they show
+    await waitFor(() => expect(sidecar.ctx.hub.ready().length).toBe(2));
+    const prompt = 'Run sleep 6 with the terminal tool, then say done.';
+    fake.store.scripts.push([
+      { tool: 'terminal', preview: 'sleep 6', args: { command: 'sleep 6' }, result: 'slept', ms: 1_500 },
+      { gate: 'two-tabs-answer' },
+      { delta: 'Done, it slept.' },
+      { complete: 'Done, it slept.' },
+    ]);
+    await act(async () => { await a.chat.handleSend(prompt); });
+
+    // Tab B: the prompt and a run going, before the tool has ended
+    await waitFor(() => expect(texts(b)).toContain(prompt), { timeout: 5_000, interval: 20 });
+    const toolEnded = fake.store.runs.size > 0 && [...fake.store.runs.values()].some((r) => r.backlog.some((e) => e.payload.event === 'tool.completed'));
+    expect(toolEnded).toBe(false);
+    await waitFor(() => expect(b.chat.isGenerating).toBe(true), { timeout: 5_000, interval: 20 });
+
+    // The tool rows, while the run still waits for its answer
+    await waitFor(() => expect(b.chat.messages.some((m) => m.role !== 'user' && /sleep 6|slept/.test(`${m.rawText} ${m.html}`))).toBe(true), { timeout: 8_000, interval: 20 });
+    expect(b.chat.isGenerating).toBe(true);
+
+    await act(async () => { fake.store.openGate('two-tabs-answer'); });
+    await waitFor(() => expect(texts(b)).toContain('Done, it slept.'), { timeout: 8_000, interval: 20 });
+    await waitFor(() => expect(b.chat.isGenerating).toBe(false), { timeout: 8_000, interval: 20 });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    for (const tab of [a, b]) {
+      expect(texts(tab).filter((t) => t === prompt)).toHaveLength(1);
+      expect(texts(tab).filter((t) => t === 'Done, it slept.')).toHaveLength(1);
+      expect(texts(tab).indexOf(prompt)).toBeLessThan(texts(tab).indexOf('Done, it slept.'));
+    }
+    a.unmount();
+    b.unmount();
+  }, 30_000);
+});
+
+describe('Nerve\'s chat on a session someone else uses in Hermes', () => {
+  it('shows a CLI turn within the poll interval, once, in order, with no reload', async () => {
+    const c = await openTab(CLI_KEY);
+    await waitFor(() => expect(texts(c)).toEqual(['Reply with the single word: cli-one', 'cli-one']), { timeout: 5_000, interval: 20 });
+    fake.store.scripts.push([
+      { tool: 'terminal', preview: 'uname -sr', args: { command: 'uname -sr' }, result: 'Linux 6.8', ms: 50 },
+      { complete: 'Linux 6.8' },
+    ]);
+    const t0 = Date.now();
+    const run = fake.store.startRun(CLI_ID, 'Reply with the kernel version.');
+    await waitFor(() => expect(texts(c)).toContain('Reply with the kernel version.'), { timeout: 5_000, interval: 20 });
+    await run.done;
+    await waitFor(() => expect(texts(c).at(-1)).toBe('Linux 6.8'), { timeout: 5_000, interval: 20 });
+    // Within a few poll intervals (250 ms here), not on Nerve's own 30 s session poll
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(texts(c)).toEqual(['Reply with the single word: cli-one', 'cli-one', 'Reply with the kernel version.', 'Linux 6.8']);
+    c.unmount();
+  }, 30_000);
+});
+
+describe('every frame of these sessions against @openclaw/gateway-protocol 2026.12.2', () => {
+  it('validates, except agent events for the sessionKey/agentId Nerve needs', async () => {
+    await sidecar.close();
+    const report = validateFrames(readFrameLog(frameLog));
+    expect(report.failures).toEqual([]);
+    const events = readFrameLog(frameLog).map((f) => f.frame as { type?: string; event?: string });
+    expect(events.filter((f) => f.type === 'event' && f.event === 'session.message').length).toBeGreaterThan(4);
+  });
+});

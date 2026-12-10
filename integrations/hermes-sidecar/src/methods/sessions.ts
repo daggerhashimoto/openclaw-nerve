@@ -87,8 +87,9 @@ export function modelOptionsFor(level: EffortLevel): Record<string, unknown> {
 //   changed longest ago loses them and runs on Hermes' defaults again.
 // - `sessions-life`: what identifies and reports on a conversation made here (made by
 //   sessions.create, its parent, the boundary of its current conversation, the error its latest
-//   run failed with, the label the operator gave it). Never dropped silently: an entry whose key no
-//   longer has a mapping is pruned to make room, and a create that would still not fit is refused.
+//   run failed with, the label the operator gave it). Never dropped silently: an entry whose
+//   conversation is gone is pruned to make room (`roomForLife`, `reclaimLife`), and a create that
+//   would still not fit is refused.
 // - `sessions-efforts`: the effort given with one send, by run id, until that run ends. Written
 //   before the run manager takes the send, so it is on disk with it; never into a full table, and
 //   taken out again for a duplicate or a refused send.
@@ -242,17 +243,50 @@ function updateLife(ctx: SidecarContext, key: string, change: (value: SessionLif
 }
 
 /**
- * Whether a new life entry fits: entries of keys with no mapping are pruned first (their
- * conversation is gone). The last LIFE_HEADROOM places are for the main conversation.
+ * Whether a new life entry fits: entries of conversations that are gone are pruned first. The last
+ * LIFE_HEADROOM places are for the main conversation.
+ *
+ * A key Nerve chose that has no mapping is gone (only a direct key's mapping is ever evicted,
+ * state/store.ts evictSession). A direct key's mapping can be evicted while its Hermes session
+ * lives, so a direct key counts as gone only once Hermes said so (a tombstone, `goneSessionId`);
+ * `reclaimLife` asks Hermes about those with no mapping.
  */
 function roomForLife(ctx: SidecarContext, isMain: boolean): boolean {
   const { life } = tables(ctx);
   const limit = isMain ? MAX_LIFE : MAX_LIFE - LIFE_HEADROOM;
   if (life.size < limit) return true;
   for (const key of life.keys()) {
-    if (!ctx.keys.isMain(key) && !ctx.state.session(key)?.sessionId) life.delete(key);
+    if (ctx.keys.isMain(key)) continue;
+    const entry = ctx.state.session(key);
+    if (entry?.sessionId || (ctx.keys.isDirect(key) && !entry?.goneSessionId)) continue;
+    life.delete(key);
   }
   return life.size < limit;
+}
+
+/** Direct keys with no mapping that one create looks up in Hermes when the life table is full. */
+export const LIFE_RECHECK = 32;
+
+/**
+ * Make room in the life table by asking Hermes about conversations under direct keys whose mapping
+ * the session map evicted: one Hermes no longer has (a 404, which the directory answers as a
+ * tombstone) is forgotten, one it has is mapped again and kept. Oldest first, at most LIFE_RECHECK.
+ */
+async function reclaimLife(ctx: SidecarContext): Promise<void> {
+  const { life } = tables(ctx);
+  const unmapped = life.keys().filter((key) => ctx.keys.isDirect(key) && !ctx.state.session(key)).slice(0, LIFE_RECHECK);
+  for (const key of unmapped) {
+    let entry: SessionMapEntry | null;
+    try {
+      entry = await ctx.directory.resolve(key);
+    } catch (err) {
+      // Hermes cannot answer now; another key mapping the session means it lives
+      if (err instanceof HermesError) return;
+      continue;
+    }
+    // Mapped meanwhile (a read or a send found it): it lives
+    if (entry?.goneSessionId && !entry.sessionId && !ctx.state.session(key)?.sessionId) life.delete(key);
+  }
 }
 
 /** Forget a conversation's choices, its life entry and the efforts of its sends (its key was deleted). */
@@ -840,8 +874,12 @@ const create: Handler = async (params, ctx) => {
     }
     // A new conversation made here is tracked; one that cannot be is refused before Hermes makes
     // anything (with a key or without; the commit below checks again for creates that raced)
-    if ((!requested || !tables(ctx).life.get(requested)) && !roomForLife(ctx, false)) {
-      throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
+    const noRoom = () => (!requested || !tables(ctx).life.get(requested)) && !roomForLife(ctx, false);
+    if (noRoom()) {
+      await reclaimLife(ctx);
+      if (noRoom()) {
+        throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
+      }
     }
 
     let made: Made;

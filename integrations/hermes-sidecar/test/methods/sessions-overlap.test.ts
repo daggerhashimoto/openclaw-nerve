@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DISCARD_RETRY_MS } from '../../src/core/sessionDirectory.js';
-import { MAX_LIFE, MAX_PREFS } from '../../src/methods/sessions.js';
+import { LIFE_RECHECK, MAX_LIFE, MAX_PREFS } from '../../src/methods/sessions.js';
 import { writeFileAtomic } from '../../src/state/atomic.js';
 import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
 
@@ -533,6 +533,28 @@ describe('what is kept per conversation', () => {
     await expect(c.request('sessions.create', { key: child() })).resolves.toMatchObject({ ok: true });
     expect(life.get('agent:hermes:subagent:filler-0')).toBeNull();
     expect(life.get('agent:hermes:subagent:filler-30')).not.toBeNull();
+  });
+
+  it('keeps what it knows of a conversation whose mapping was let go until Hermes says it is gone', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    const life = h.sidecar.ctx.state.extension<Record<string, unknown>>('sessions-life');
+    const direct = (i: number) => `agent:hermes:direct:filler_${i}`;
+    // Conversations made without a key whose mappings the session map let go (state/store.ts
+    // evictSession): the first ones still live in Hermes
+    for (let i = 0; i < MAX_LIFE; i++) life.set(direct(i), { created: true, parentSessionKey: MAIN });
+    for (let i = 0; i < LIFE_RECHECK; i++) h.fake.store.createSession({ id: `filler_${i}` });
+    await expect(c.request('sessions.create', { key: child() })).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/too many conversations/) });
+    expect(sessionsMade()).toBe(0);
+    expect(life.size).toBe(MAX_LIFE);
+    expect(life.get(direct(0))).toEqual({ created: true, parentSessionKey: MAIN });
+    // Hermes was asked: one it has is mapped again; the next create asks about the next ones, which
+    // Hermes no longer has, and they make room
+    expect(h.sidecar.ctx.state.session(direct(0))?.sessionId).toBe('filler_0');
+    await expect(c.request('sessions.create', { key: child() })).resolves.toMatchObject({ ok: true });
+    expect(life.get(direct(0))).toEqual({ created: true, parentSessionKey: MAIN });
+    expect(life.get(direct(LIFE_RECHECK))).toBeNull();
+    expect(life.get(direct(2 * LIFE_RECHECK))).not.toBeNull();
   });
 });
 

@@ -16,6 +16,7 @@ interface Seen {
   process: number;
   runId: string;
   hermesRunId: string;
+  createdAt: number | undefined;
   event: string;
   replayed: boolean;
   synthesized: boolean;
@@ -42,7 +43,7 @@ async function setup(options: { throwFirst?: boolean; sidecar?: HarnessOptions['
         ...(options.throwFirst ? [ctx.runs.onEvent(() => { throw new Error('a listener that throws'); })] : []),
         ctx.runs.onEvent((run, event, info) => {
           seen.push({
-            process, runId: run.runId, hermesRunId: run.hermesRunId, event: event.event, replayed: info.replayed, synthesized: info.synthesized === true,
+            process, runId: run.runId, hermesRunId: run.hermesRunId, createdAt: run.createdAt, event: event.event, replayed: info.replayed, synthesized: info.synthesized === true,
             ...(event.error !== undefined ? { error: event.error } : {}),
             ...(event.output !== undefined ? { output: event.output } : {}),
           });
@@ -188,6 +189,23 @@ describe('the end of a run, for run listeners', () => {
     await c.request('chat.abort', { sessionKey: MAIN, runId: 's-first' });
     await settled(c, 's-failed');
     expect(endsOf(seen, 's-failed')).toEqual([expect.objectContaining({ hermesRunId: '', event: 'run.failed', synthesized: true })]);
+  });
+
+  it('names the send\'s reservation order, also when the send map pruned the record during the read after the run', async () => {
+    const { c, seen } = await setup({ sidecar: { stateLimits: { maxSends: 1 } } });
+    h.fake.store.scripts.push([{ delta: 'x' }, { forgetStream: true }, { delay: 60 }, { complete: 'from status' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'polled', idempotencyKey: 'order-a' });
+    const createdAt = h.sidecar.ctx.state.send('order-a')!.createdAt;
+    // While the run's end is read back, another send reserves a key and the map prunes the first
+    const readBack = h.fake.holdNext('GET', '/api/sessions/:id/messages', { match: (q) => q.get('limit') === '100' });
+    await readBack.reached;
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: 'agent:hermes:direct:other', message: 'other', idempotencyKey: 'order-b' }).catch(() => null);
+    readBack.release();
+    await settled(c, 'order-a');
+    const [end] = endsOf(seen, 'order-a');
+    expect(end).toMatchObject({ event: 'run.completed', createdAt });
+    expect(seen.filter((e) => e.runId === 'order-a').every((e) => e.createdAt === createdAt)).toBe(true);
   });
 
   it('reaches every listener and settles the run when a listener throws', async () => {

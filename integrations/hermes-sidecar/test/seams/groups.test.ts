@@ -289,7 +289,7 @@ describe('hooks and rules a group adds from attach', () => {
     h.fake.store.scripts.push([{ hang: true }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'long', idempotencyKey: 'active-1' });
     await c.waitFor(() => c.runKinds('active-1').includes('chat:status'));
-    expect(h.sidecar.ctx.runs.activeRuns()).toEqual([{ runId: 'active-1', sessionKey: MAIN, hermesRunId: expect.stringMatching(/^run_/) }]);
+    expect(h.sidecar.ctx.runs.activeRuns()).toEqual([{ runId: 'active-1', sessionKey: MAIN, hermesRunId: expect.stringMatching(/^run_/), createdAt: h.sidecar.ctx.state.send('active-1')!.createdAt }]);
     await c.request('chat.abort', { sessionKey: MAIN });
     await c.waitForRunEnd('active-1');
     expect(h.sidecar.ctx.runs.activeRuns()).toEqual([]);

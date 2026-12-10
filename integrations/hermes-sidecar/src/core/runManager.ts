@@ -80,6 +80,12 @@ export interface RunRef {
   runId: string;
   sessionKey: string;
   hermesRunId: string;
+  /**
+   * The send's reservation order (`SendRecord.createdAt`), set on every ref the run manager hands
+   * out: a listener can order a run's end against other sends without the send record, which the
+   * send map may prune once the run has ended.
+   */
+  createdAt?: number;
 }
 
 /**
@@ -164,6 +170,8 @@ interface LiveRun {
   replayGap: boolean;
   /** Claimed from the run registry at a restart (its replay may hold text streamed before it). */
   resumed: boolean;
+  /** The send's reservation order (`SendRecord.createdAt`), carried on its RunRefs. */
+  createdAt: number;
   /** Run listeners in this process were told the run ended. */
   endSeen: boolean;
   /** A previous process told its listeners the run ended (RunRecord.endNotified). */
@@ -243,7 +251,7 @@ export class RunManager {
   activeRuns(): RunRef[] {
     const out: RunRef[] = [];
     for (const live of this.active.values()) {
-      if (live.hermesRunId) out.push({ runId: live.runId, sessionKey: live.sessionKey, hermesRunId: live.hermesRunId });
+      if (live.hermesRunId) out.push({ runId: live.runId, sessionKey: live.sessionKey, hermesRunId: live.hermesRunId, createdAt: live.createdAt });
     }
     return out;
   }
@@ -457,6 +465,7 @@ export class RunManager {
       restored: false,
       replayGap: false,
       resumed: init.resumed === true,
+      createdAt: record.createdAt,
       markRestored: () => {
         live.restored = true;
         resolveRestored();
@@ -673,7 +682,7 @@ export class RunManager {
 
   private notify(live: LiveRun, event: HermesRunEvent, replayed: boolean, synthesized = false): void {
     if (!live.hermesRunId) return;
-    const ref: RunRef = { runId: live.runId, sessionKey: live.sessionKey, hermesRunId: live.hermesRunId };
+    const ref: RunRef = { runId: live.runId, sessionKey: live.sessionKey, hermesRunId: live.hermesRunId, createdAt: live.createdAt };
     const end = TERMINAL_RUN_EVENTS.has(event.event);
     // An end a previous process already told its listeners about comes again as a replay
     const info: RunEventInfo = { replayed: replayed || (end && live.endNotifiedBefore), ...(synthesized ? { synthesized: true } : {}) };
@@ -700,7 +709,7 @@ export class RunManager {
    * `run.failed` with its error. Hermes never had it, so its `hermesRunId` is ''.
    */
   private notifyNeverPosted(record: SendRecord, error: string): void {
-    const ref: RunRef = { runId: record.key, sessionKey: record.sessionKey, hermesRunId: '' };
+    const ref: RunRef = { runId: record.key, sessionKey: record.sessionKey, hermesRunId: '', createdAt: record.createdAt };
     const event: HermesRunEvent = { event: 'run.failed', run_id: '', timestamp: Date.now() / 1000, error };
     for (const listener of this.listeners) {
       try {

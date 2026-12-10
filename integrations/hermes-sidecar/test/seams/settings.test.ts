@@ -9,7 +9,7 @@ import { defineSettings, parseSettings } from '../../src/settings.js';
 
 const SECRET = 'a-value-that-must-never-be-echoed';
 
-const spec = defineSettings('approvals', (read) => ({
+const spec = defineSettings('seam-test', (read) => ({
   pollMs: read.integer('HERMES_SIDECAR_TEST_POLL_MS', { default: 2_000, min: 100, max: 60_000 }),
   always: read.oneOf('HERMES_SIDECAR_TEST_ALWAYS', ['never', 'session', 'global'] as const, 'never'),
   on: read.boolean('HERMES_SIDECAR_TEST_ON', { default: true }),
@@ -51,30 +51,30 @@ describe('parseSettings', () => {
   });
 
   it('refuses a name two owners both read, a core name, and a name outside the prefix', () => {
-    const a = defineSettings('events', (read) => read.integer('HERMES_SIDECAR_SHARED_MS', { default: 1, min: 0, max: 9 }));
-    const b = defineSettings('questions', (read) => read.integer('HERMES_SIDECAR_SHARED_MS', { default: 1, min: 0, max: 9 }));
-    const core = defineSettings('usage', (read) => read.string('HERMES_SIDECAR_PORT'));
-    const outside = defineSettings('cron', (read) => read.string('MY_SETTING'));
-    const custom = defineSettings('status', (read) => {
-      read.problem('a probe needs HERMES_SIDECAR_STATUS_X when Y is set');
+    const a = defineSettings('seam-test-a', (read) => read.integer('HERMES_SIDECAR_SHARED_MS', { default: 1, min: 0, max: 9 }));
+    const b = defineSettings('seam-test-b', (read) => read.integer('HERMES_SIDECAR_SHARED_MS', { default: 1, min: 0, max: 9 }));
+    const core = defineSettings('seam-test-core', (read) => read.string('HERMES_SIDECAR_PORT'));
+    const outside = defineSettings('seam-test-outside', (read) => read.string('MY_SETTING'));
+    const custom = defineSettings('seam-test-custom', (read) => {
+      read.problem('a probe needs HERMES_SIDECAR_SEAMTEST_X when Y is set');
       return null;
     });
-    const thrower = defineSettings('models', () => {
+    const thrower = defineSettings('seam-test-thrower', () => {
       throw new Error(SECRET);
     });
     const { problems } = parseSettings([a, b, core, outside, custom, thrower], {});
     expect(problems).toEqual([
-      'HERMES_SIDECAR_SHARED_MS is declared by both events and questions',
-      'usage declares HERMES_SIDECAR_PORT, which the core already reads',
-      'cron declares the setting MY_SETTING, which is not of the form HERMES_SIDECAR_<NAME>',
-      'status: a probe needs HERMES_SIDECAR_STATUS_X when Y is set',
-      'models: its settings could not be read (Error)',
+      'HERMES_SIDECAR_SHARED_MS is declared by both seam-test-a and seam-test-b',
+      'seam-test-core declares HERMES_SIDECAR_PORT, which the core already reads',
+      'seam-test-outside declares the setting MY_SETTING, which is not of the form HERMES_SIDECAR_<NAME>',
+      'seam-test-custom: a probe needs HERMES_SIDECAR_SEAMTEST_X when Y is set',
+      'seam-test-thrower: its settings could not be read (Error)',
     ]);
   });
 
   it('answers only for declared specs', () => {
     const { store } = parseSettings([spec], {});
-    expect(() => store.get(defineSettings('other', () => 1))).toThrow(/were not declared/);
+    expect(() => store.get(defineSettings('seam-test-other', () => 1))).toThrow(/were not declared/);
   });
 });
 

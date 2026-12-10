@@ -15,7 +15,7 @@ const captured = (JSON.parse(readFileSync(fixture, 'utf8')) as { response: { bod
 
 /** The fake's toolsets: a test may change this list. */
 export function fakeToolsets(fake: FakeHermes): Array<Record<string, unknown>> {
-  return fake.area('toolsets', () => captured.map((toolset) => ({ ...toolset })));
+  return fake.area('toolsets', () => structuredClone(captured));
 }
 
 export function register(fake: FakeHermes): void {

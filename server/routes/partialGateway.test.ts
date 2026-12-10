@@ -116,6 +116,16 @@ describe('skills on a partial gateway', () => {
     expect(body.skills.map((skill) => skill.name)).toEqual(['weather']);
   });
 
+  it('connects before calling a missing CLI a failure, when the server had no gateway connection yet', async () => {
+    vi.doMock('../lib/openclaw-bin.js', () => ({ resolveOpenclawBin: () => '/nonexistent/openclaw' }));
+    const app = await mount('./skills.js', () => ({}), null);
+    const support = await import('../lib/gateway-support.js');
+    support.setGatewayMethodProbe({ known: () => false, afterConnect: async (m) => m === 'skills.status' });
+    const res = await app.request('/api/skills');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ skills: [], ...TYPED, missing: 'openclaw-cli' });
+  });
+
   it('goes on to the CLI as before when nothing is known', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.doMock('../lib/openclaw-bin.js', () => ({ resolveOpenclawBin: () => '/nonexistent/openclaw' }));

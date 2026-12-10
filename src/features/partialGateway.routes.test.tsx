@@ -281,13 +281,19 @@ describe('useWorkspaceFile (Config tab files)', () => {
 });
 
 describe('useSkills', () => {
-  it('asks once when the route says no skills, not on a refresh', async () => {
+  it('asks once when the route says no skills, again only when the operator refreshes', async () => {
     unsupported = /^\/api\/skills/;
     const { useSkills } = await import('@/features/workspace/hooks/useSkills');
-    const { result } = renderHook(() => useSkills('ops'));
+    const { result, rerender } = renderHook(() => useSkills('ops'));
     await advance(0);
-    await act(async () => { await result.current.refresh(); });
+    rerender();
+    await advance(60_000);
     expect(asked('/api/skills')).toBe(1);
+
+    await act(async () => { await result.current.refresh(); });
+    await advance(0);
+    expect(asked('/api/skills')).toBe(2);
+    expect(result.current.unavailable).toBe(true);
     expect(result.current.error).toBeNull();
   });
 });

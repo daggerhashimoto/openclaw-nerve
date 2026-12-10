@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, renderHook, screen } from '@testing-library/react';
 import type { Session } from '@/types';
-import { forgetGatewayRouteAnswers, publishGatewayMethods } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, forgetGatewayRouteAnswers, gatewayRouteUnsupportedNow, publishGatewayMethods } from '@/lib/gatewayMethods';
 import { GatewayRequestError } from '@/lib/gatewayRequestError';
 
 const { gatewayRpc } = vi.hoisted(() => ({ gatewayRpc: vi.fn() }));
@@ -150,9 +150,9 @@ describe('a workspace file the gateway can read but not write (review thread 3)'
     expect(result.current.writeUnavailable).toBe(true);
   });
 
-  it('offers no Edit for a file read through a gateway that lists no agents.files.set', async () => {
+  it('offers no Edit for a file the server says cannot be saved', async () => {
     act(() => publishGatewayMethods(without('agents.files.set')));
-    routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
+    routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true, readOnly: true });
     routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
     const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
     render(<ConfigTab agentId="ops" />);
@@ -240,5 +240,84 @@ describe('the new-session dialog on a gateway with no catalog', () => {
     render(<SpawnAgentDialog open onOpenChange={() => {}} onSpawn={vi.fn(async () => {})} />);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(asked('/api/gateway/models')).toBe(1);
+  });
+});
+
+describe('incremental review: answers that hold for one connection only', () => {
+  it('offers Edit for a file read through the gateway when the save goes to this host (thread 15)', async () => {
+    act(() => publishGatewayMethods(without('agents.files.set')));
+    routes['/api/workspace/'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
+    routes['/api/files/tree'] = () => Response.json({ ok: true, entries: [] });
+    const { ConfigTab } = await import('@/features/workspace/tabs/ConfigTab');
+    render(<ConfigTab agentId="ops" />);
+    expect(await screen.findByText('soul')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit file' })).toBeInTheDocument();
+  });
+
+  it('forgets a refused save on the next connection, keeping the file (thread 14)', async () => {
+    routes['/api/workspace/soul?'] = () => Response.json({ ok: true, content: 'soul', remoteWorkspace: true });
+    routes['/api/workspace/soul'] = () => Response.json({ ...UNSUPPORTED, remoteWorkspace: true }, { status: 501 });
+    const { useWorkspaceFile } = await import('@/features/workspace/hooks/useWorkspaceFile');
+    const { result } = renderHook(() => useWorkspaceFile('ops'));
+    await act(async () => { await result.current.load('soul'); });
+    await act(async () => { await result.current.save('soul', 'new soul'); });
+    expect(result.current.writeUnavailable).toBe(true);
+
+    act(() => forgetGatewayRouteAnswers());
+    expect(result.current.writeUnavailable).toBeFalsy();
+    expect(result.current.content).toBe('soul');
+  });
+
+  it('reads the catalog again on the next connection after "not available" (thread 12)', async () => {
+    let catalog: () => Response = () => Response.json({ models: [], source: 'config', ...UNSUPPORTED });
+    routes['/api/gateway/models'] = () => catalog();
+    const { useModelEffort } = await import('@/features/chat/components/useModelEffort');
+    const { result } = renderHook(() => useModelEffort());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(result.current.modelOptions.some((o) => o.value === 'stub/model-2')).toBe(false);
+
+    catalog = () => Response.json({ models: [{ id: 'stub/model-1', label: 'model-1', provider: 'stub' }, { id: 'stub/model-2', label: 'model-2', provider: 'stub' }], error: null });
+    act(() => forgetGatewayRouteAnswers());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(result.current.modelOptions.some((o) => o.value === 'stub/model-2')).toBe(true);
+  });
+
+  it('lets a Refresh list skills that appeared on this host after "not available" (thread 11)', async () => {
+    let answer: () => Response = () => Response.json({ skills: [], ...UNSUPPORTED });
+    routes['/api/skills'] = () => answer();
+    const { useSkills } = await import('@/features/workspace/hooks/useSkills');
+    const { result } = renderHook(() => useSkills('ops'));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(result.current.unavailable).toBe(true);
+
+    answer = () => Response.json({ ok: true, skills: [{ name: 'weather', eligible: true }] });
+    await act(async () => { await result.current.refresh(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(result.current.unavailable).toBe(false);
+    expect(result.current.skills).toHaveLength(1);
+  });
+
+  it('keeps a usable default model when the gateway has no catalog (thread 13)', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    act(() => publishGatewayMethods(new Set(ALL)));
+    routes['/api/gateway/models'] = () => Response.json({ models: [], source: 'config', ...UNSUPPORTED });
+    const { SpawnAgentDialog } = await import('@/features/sessions/SpawnAgentDialog');
+    render(<SpawnAgentDialog open onOpenChange={() => {}} onSpawn={vi.fn(async () => {})} />);
+    (await screen.findByText('New agent')).click();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const select = screen.getByRole('button', { name: /Select model/ });
+    expect(select).not.toBeDisabled();
+    expect(screen.queryByText('No configured models')).not.toBeInTheDocument();
+  });
+
+  it('does not keep an answer to a request made before the socket closed (thread 16)', async () => {
+    let release!: () => void;
+    routes['/api/tokens'] = () => new Promise<Response>((resolve) => { release = () => resolve(Response.json(UNSUPPORTED)); });
+    const pending = fetchGatewayRoute('/api/tokens');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    forgetGatewayRouteAnswers();
+    release();
+    await pending;
+    expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(false);
   });
 });

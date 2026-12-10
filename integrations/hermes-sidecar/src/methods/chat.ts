@@ -110,10 +110,16 @@ async function readHistory(ctx: SidecarContext, query: HistoryQuery, again = fal
   if (!entry?.sessionId) return emptyHistory(ctx, query, entry?.goneSessionId ?? null);
   const startedOn = entry.sessionId;
   const lineage = entry.lineageRootId;
-  /** The key still names the conversation the read began on (a newer live tip of it included). */
+  /**
+   * The key still names the conversation the read began on (a newer live tip of it included). A key
+   * with no stored mapping (a direct key the full map did not take, or one evicted since) still
+   * names its session by its slug: it has not moved. A stored mapping without a session (main's
+   * tombstone) or with another one has.
+   */
   const stillOn = (): boolean => {
     const now = ctx.state.session(sessionKey);
-    if (!now?.sessionId) return false;
+    if (!now) return true;
+    if (!now.sessionId) return false;
     return now.sessionId === startedOn || (lineage !== null && now.lineageRootId === lineage);
   };
 
@@ -172,6 +178,11 @@ const history: Handler = async (params, ctx) => {
   const cursor = rawCursor ? decodeCursor(rawCursor) : null;
   if (rawCursor && !cursor) throw invalidRequest('cursor is not valid');
   const query = { sessionKey, limit, maxBytes, maxChars, cursor };
+  // After a restart a run's earlier text comes back from Hermes' replay: until it has, the answer
+  // would show less of the run than a tab already saw
+  if (!(await ctx.runs.restored(sessionKey))) {
+    throw new MethodError(ErrorCodes.UNAVAILABLE, 'the run in this conversation is still being restored after a restart; read it again', { retryable: true });
+  }
   return hooked(ctx, query, await readHistory(ctx, query));
 };
 

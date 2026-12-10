@@ -333,6 +333,18 @@ export class GatewayClient {
   }
 }
 
+/**
+ * Wait until `test` holds, checking every few milliseconds: for state outside a client (the fake's
+ * runs and requests), which `GatewayClient.waitFor` does not see change.
+ */
+export async function waitUntil(test: () => boolean, timeoutMs = 5_000, what = 'condition'): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!test()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(5);
+  }
+}
+
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

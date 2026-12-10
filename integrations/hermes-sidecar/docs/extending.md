@@ -17,11 +17,12 @@ A group never edits a shared test (any test outside its own files). Shared tests
 Run these from the root of your Nerve checkout. Tests put their temp files under `os.tmpdir()`; where `/tmp` is held in RAM, point `TMPDIR` at a directory on disk.
 
 ```bash
-export TMPDIR=<a directory on disk> && mkdir -p "$TMPDIR"
+# A directory on disk for the tests' temp files (any path you like)
+export TMPDIR="$HOME/hermes-sidecar-tmp" && mkdir -p "$TMPDIR"
 
 # Fast: the sidecar's tests only (about 10 s), or one file
 npx vitest run --project node integrations/hermes-sidecar
-npx vitest run --project node integrations/hermes-sidecar/test/methods/<group>.test.ts   # your group's own test file
+npx vitest run --project node 'integrations/hermes-sidecar/test/methods/<group>.test.ts'   # put your group's test file in the quotes
 
 # Types and lint of the sidecar
 npm run typecheck:hermes-sidecar
@@ -52,8 +53,8 @@ export const group = defineGroup({
   settings,                                   // parsed at startup, problems reported with the core's
   handlers: { 'cron.list': list, 'cron.add': add },
   events: [],                                 // events you send, advertised in hello-ok
-  enabled: (ctx) => true,                     // optional; may be async (startup waits 5 s at most)
-  attach: (ctx) => {                          // optional; once at startup; returns the cleanup
+  enabled: (ctx) => true,                     // optional; may be async (startup waits 5 s at most); no ctx.invoke here
+  attach: (ctx) => {                          // optional; once at startup, before runs are restored and requests served; returns the cleanup
     const off = ctx.directory.addKeyRule(cronKeys);
     return () => off();
   },
@@ -67,6 +68,7 @@ export const group = defineGroup({
   - `call.connection` is the connection the request came on, for per-connection state (`call.connection.data(owner, init)`). It is absent for internal calls.
   - `call.afterResponse(fn)` runs `fn` once the answer is out.
 - **Scopes.** Each method's scope is its manifest line, copied from the published schema. The registry enforces it.
+- **Start and close.** The order is written at the top of `startSidecar` in `src/server.ts`. For a group: `enabled` runs before the groups are registered, so `ctx.invoke` throws there. `attach` runs after that and before the runs are restored (so a run listener sees the replayed events) and before any request is served; it must not start a run. At close, the requests still being handled and the runs finish first, then the groups detach (the last attached first), then the state is written a last time: nothing written to `ctx.state` after a group's cleanup returns is kept.
 
 ### Settings
 
@@ -85,11 +87,11 @@ Declare them in your own file with `defineSettings(owner, (read) => ...)` and re
 | `ctx.hermes` | The Hermes client, one API per area: `sessions`, `runs`, `capabilities`, `jobs`, `models`, `skills`, `usage`. |
 | `ctx.state` | `state.extension<T>(owner, { maxEntries, parse })` is a persistent, bounded key → value table that is yours: a per-session model, poll cursors, a pending-approval registry. Values are JSON and never hold a credential. Do not add fields to the core tables. |
 | `ctx.directory` | `resolve(key)`, `ensureForSend(key)`, `keyFor(session)`, `listHermes()`, `invalidate()`, `noteSessionId(key, id, expected?)`, `forget(key, expected?)`, and `addKeyRule(rule)` to name your kind of Hermes session under your own keys. |
-| `ctx.runs` | `send`, `abort`, `isBusy(key)`, `snapshot(key)`, `activeRuns()`. Also `onEvent(listener)` for every raw Hermes run event; after a restart, a resumed run's earlier events come again with `{ replayed: true }`. Every run `activeRuns()` lists ends with exactly one end-of-run event (`run.completed`, `run.failed` with its `error`, `run.cancelled` or `run.interrupted`), whatever ended it: Hermes' own from the stream, or one the sidecar makes from the outcome it learned (a swept stream, a run Hermes no longer knows, a restart), marked `{ synthesized: true }`. `setRunOptions(source)` supplies the model and provider of each session's runs. |
+| `ctx.runs` | `send`, `abort`, `isBusy(key)`, `snapshot(key)`, `activeRuns()`, and `restored(key)`, which resolves once a run restored after a restart has its earlier text back (until then `snapshot` holds less). Also `onEvent(listener)` for every raw Hermes run event; after a restart, a resumed run's earlier events come again with `{ replayed: true }`. Every run `activeRuns()` lists ends with exactly one end-of-run event (`run.completed`, `run.failed` with its `error`, `run.cancelled` or `run.interrupted`), whatever ended it: Hermes' own from the stream, or one the sidecar makes from the outcome it learned (a swept stream, a run Hermes no longer knows, a restart), marked `{ synthesized: true }`. `setRunOptions(source)` supplies the model and provider of each session's runs. |
 | `ctx.hub` | `broadcast(event, payload, filter?)`, `sendTo(connId, event, payload)`, `readyCount` (0 means nobody is connected: do not poll), `onReady(fn)`, `onClose(fn)`, `ready()`, `get(connId)`. |
 | `ctx.hooks.history` | Add a function from `attach` to change every `chat.history` answer (a compaction signal, say). |
-| `ctx.invoke(method, params)` | Call another registered method from inside the sidecar, with every scope. |
-| `ctx.keys`, `ctx.log`, `ctx.scrub`, `ctx.agentId`, `ctx.hermesVersion()` | Session-key helpers, the logger (it redacts the key and token), a redactor for text going to a client, and so on. |
+| `ctx.invoke(method, params)` | Call another registered method from inside the sidecar, with every scope. It works from `attach` on, not in `enabled`. |
+| `ctx.keys`, `ctx.log`, `ctx.scrub`, `ctx.agentId`, `ctx.hermesVersion()` | Session-key helpers, the logger (it redacts the key and token), `ctx.scrub(text)`, which takes the Hermes key and the sidecar token out of text going to a client and never shortens it, and so on. |
 
 ### The Hermes client
 
@@ -157,6 +159,13 @@ The fake's shapes follow responses captured from Hermes v1.0.0 at commit 2e0157d
 ### Docs
 
 Write what your card adds in `docs/<card>.md` (it exists): settings, behaviour, the cases a reader would ask about, and what is left out. Do not edit `README.md`; it already links every card's file.
+
+### Hardening additions
+
+Two optional additions to the hardening hooks (HS-10), both additive:
+
+- **A refused connect's close reason.** `admitConnect` may return `{ code, message, closeReason }`, where `closeReason` is a `ConnectCloseReason` (`src/protocol/endpoint.ts`): one of `CONNECT_CLOSE_REASONS`, `device token mismatch`, `device signature invalid`, `unknown device` or `pairing required`. The socket is then closed with 1008 and that reason; on these, Nerve's proxy connects again without its device block, as it does with an OpenClaw gateway. Any other value, or none, closes with `refused`; a wrong token still closes with `unauthorized`. `ConnectRefusal.closeReason` is typed `string` so a `Refusal` with `closeReason?: string` fits; only the four reasons are ever sent.
+- **`noteHttpAuthFailure(req, ctx)`** (`HttpAuthFailureHook` in `src/server.ts`): called for every `POST /tools/invoke` the tools facade answers 401, with the request (peer address, headers) as `admitHttp` gets it. Add it to the `Hardening` object to count those failures.
 
 ## Conventions groups must agree on
 

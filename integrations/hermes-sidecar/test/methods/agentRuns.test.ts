@@ -433,6 +433,28 @@ describe('agent holds a run to text', () => {
     expect(runsOn()).toHaveLength(2);
   });
 
+  it('never lists a throwaway session, even from a list answered between its create and its hide', async () => {
+    h = await startOn();
+    const c = await h.client();
+    h.fake.store.scripts.push([{ complete: 'done' }]);
+    // The hide waits, and the list read in that moment is answered from then but arrives later
+    h.fake.delayNext('PATCH', '/api/sessions/:id', 300);
+    const pending = c.request('agent', nerveParams('In the window.')) as Promise<Answer>;
+    await waitUntil(() => throwaways().length === 1, 'the create');
+    const [id] = throwaways();
+    expect(h.fake.store.sessions.get(id)?.hidden).toBe(false);
+    h.fake.delayNext('GET', '/api/sessions', 400, { mode: 'after' });
+    const list = await c.request('sessions.list', { limit: 200 }) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(list.sessions.map((s) => s.sessionId).filter((s) => s?.startsWith(THROWAWAY_PREFIX))).toEqual([]);
+    expect(h.sidecar.ctx.state.sessionByHermesId(id)).toBeNull();
+    expect(await pending).toMatchObject({ status: 'ok' });
+    // While agent is off too
+    await h.close();
+    h = await startHarness({ seed: (fake) => { fake.store.createSession({ id: `${THROWAWAY_PREFIX}44444444-4444-4444-8444-444444444444` }); } });
+    const off = await (await h.client()).request('sessions.list', { limit: 200 }) as { sessions: Array<{ sessionId?: string }> };
+    expect(off.sessions.some((s) => s.sessionId?.startsWith(THROWAWAY_PREFIX))).toBe(false);
+  });
+
   it('drops a mapping a session list made of a throwaway session, on the next run and at startup', async () => {
     h = await startOn();
     const c = await h.client();

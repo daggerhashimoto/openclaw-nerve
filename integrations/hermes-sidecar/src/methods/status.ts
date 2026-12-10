@@ -13,12 +13,13 @@
  *   expose, so Nerve shows none rather than an invented one.
  * - `hermes`: whether the last read of Hermes succeeded, and the version `/health` reported.
  *
- * While one-shot runs are off, this group also deletes the throwaway sessions an earlier run left
- * in Hermes (from a crash, or a cleanup Hermes refused), and drops any session-key mapping of one,
- * which the off group cannot do itself.
+ * This group also keeps every throwaway session of the one-shot runs out of the session list
+ * (`excludeSession`, whether one-shot runs are on or off). While they are off, it deletes the
+ * throwaway sessions an earlier run left in Hermes (from a crash, or a cleanup Hermes refused) and
+ * drops any session-key mapping of one, which the off group cannot do itself.
  */
 import { defineGroup, type Handler } from './context.js';
-import { createRunner, forgetThrowawayMappings, oneShotRunsAllowed, throwawayTable } from './agentRuns.js';
+import { createRunner, forgetThrowawayMappings, isThrowaway, oneShotRunsAllowed, throwawayTable } from './agentRuns.js';
 import { modelCatalog, type CatalogRead } from './modelCatalog.js';
 
 const status: Handler = async (_params, ctx) => {
@@ -45,6 +46,9 @@ export const group = defineGroup({
   handlers: {
     status,
   },
+  // Always on, so a throwaway session an earlier run left visible (a crash between create and
+  // hide) stays out of the session list while one-shot runs are off
+  excludeSession: isThrowaway,
   attach(ctx) {
     if (oneShotRunsAllowed(ctx)) return undefined;
     forgetThrowawayMappings(ctx);

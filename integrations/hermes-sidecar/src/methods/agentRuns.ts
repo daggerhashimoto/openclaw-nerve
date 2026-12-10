@@ -64,14 +64,20 @@ export function refusedTable(state: SidecarState): ExtensionTable<RefusedRecord>
   return state.extension<RefusedRecord>(REFUSED_TABLE, { maxEntries: MAX_REFUSED, parse: parseRefusedRecord });
 }
 
-const isThrowaway = (id: string | null | undefined): boolean => typeof id === 'string' && id.startsWith(THROWAWAY_PREFIX);
+/**
+ * Whether a Hermes session id is one of the sidecar's throwaway sessions. Hermes creates one visible
+ * and the sidecar hides it right after (it cannot be created hidden,
+ * gateway/platforms/api_server.py:2572), so the groups exclude the prefix from the session list
+ * (`excludeSession`): a list read in that moment, answered then or later, never shows one.
+ */
+export const isThrowaway = (id: string | null | undefined): boolean => typeof id === 'string' && id.startsWith(THROWAWAY_PREFIX);
 
 /**
- * Drop every session-key mapping of a throwaway session. Hermes creates one visible and the sidecar
- * hides it right after (it cannot be created hidden, gateway/platforms/api_server.py:2572); a
- * session list read in that moment can map it under a `direct:` key, even after it is deleted.
- * Ids that start with THROWAWAY_PREFIX are the sidecar's own, so any mapping of one is such a
- * leftover. Returns how many were dropped.
+ * Drop every session-key mapping of a throwaway session. With the list exclusion, no list maps
+ * one; this is still needed for mappings made otherwise: a `direct:` key naming a throwaway id is
+ * resolved by asking Hermes for that id, not through the list, and a state file written before the
+ * exclusion may hold one. Ids that start with THROWAWAY_PREFIX are the sidecar's own, so any
+ * mapping of one is such a leftover. Returns how many were dropped.
  */
 export function forgetThrowawayMappings(ctx: Pick<SidecarContext, 'state' | 'keys' | 'directory'>): number {
   let dropped = 0;
@@ -236,6 +242,7 @@ export const group = defineGroup({
     agent,
   },
   enabled: (ctx) => ctx.settings.get(settings).allow,
+  excludeSession: isThrowaway,
   attach(ctx) {
     let on = true;
     // In the background: startup does not wait on Hermes, and a read that ends after shutdown logs nothing

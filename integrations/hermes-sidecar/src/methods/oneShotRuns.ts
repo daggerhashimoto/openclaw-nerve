@@ -40,9 +40,9 @@
  *    state is flushed, before Hermes hears of it, so a crash at any later point leaves a record;
  * 2. the session is created under that id and hidden (hermes/models.ts), so no session list
  *    (Hermes' own, or `sessions.list` here) shows it. Hermes cannot create it hidden
- *    (api_server.py:2572), so a list read in that moment can still see it; every session-key
- *    mapping of a throwaway id is dropped again at each step and on every sweep tick
- *    (agentRuns.ts `forgetThrowawayMappings`);
+ *    (api_server.py:2572), so a list read in that moment sees it: the groups exclude the prefix
+ *    from the session list (agentRuns.ts `isThrowaway`), and any mapping of a throwaway id made
+ *    otherwise is dropped at each step and on every sweep tick (`forgetThrowawayMappings`);
  * 3. the prompt is run on it with `POST /v1/runs` (hermes/runs.ts), and the reply is read from the
  *    run's event stream: `run.completed` carries the whole reply as `output`, `run.failed` its
  *    `error` (gateway/platforms/api_server_runs.py:1133-1137 `_finish`, the reply at :1206;

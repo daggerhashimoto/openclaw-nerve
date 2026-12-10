@@ -131,13 +131,25 @@ describe('a send during a reset', () => {
     await until(() => [...h.fake.store.runs.values()].some((r) => r.input === 'slow one' && r.status === 'completed'), 'the late run');
     const { sessionId: fresh } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
     const posted = runBodies().length;
-    // The same message again: settled, nothing posted (chat.send), or refused by name (sessions.send)
-    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'u-1' })).toEqual({ runId: 'u-1', status: 'ok' });
+    // The same message again under the reset key: refused, typed and not retryable, nothing posted.
+    // Nerve marks a refused send "Not sent" and the operator sends it again under a new key.
+    const viaChat = await c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'u-1' }).catch((err: unknown) => err);
+    expect(viaChat).toMatchObject({ code: 'INVALID_REQUEST', message: 'idempotencyKey was already used for another session' });
     await expect(c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'u-1' })).rejects.toMatchObject({
-      code: 'INVALID_REQUEST', message: expect.stringMatching(/before it was reset/),
+      code: 'INVALID_REQUEST', message: expect.stringMatching(/before it was reset, and Hermes may hold it there; it was not sent again/),
     });
+    const retryableOf = (frames: typeof c.frames) => frames.filter((f) => f.type === 'res' && f.ok === false).map((f) => (f.error as { retryable?: boolean } | undefined)?.retryable);
+    expect(retryableOf(c.frames).slice(-2)).toEqual([undefined, false]);
     expect(runBodies()).toHaveLength(posted);
-    expect(runBodies().some((b) => b.session_id === fresh)).toBe(false);
+    // It belongs to the conversation it was posted to, under that conversation's own key
+    expect(h.sidecar.ctx.state.send('u-1')).toMatchObject({ sessionKey: `agent:hermes:direct:${old}`, sessionId: old, pendingText: null });
+    // The operator sends it again as a new message: that goes to the new conversation
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'u-1b' })).toMatchObject({ status: 'started' });
+    await c.waitForRunEnd('u-1b');
+    expect(runBodies().at(-1)).toMatchObject({ session_id: fresh, input: 'slow one' });
+    // The resend under the old key never went to the new conversation; only the new message did
+    const toFresh = h.fake.requests.filter((r) => r.method === 'POST' && r.path === '/v1/runs' && (r.body as { session_id?: string }).session_id === fresh);
+    expect(toFresh.map((r) => r.headers['idempotency-key'])).toEqual(['u-1b']);
     // A message that got no answer and was not reset since is still sent again, where it was posted
     h.fake.delayNext('POST', '/v1/runs', 900);
     await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow two', idempotencyKey: 'u-2' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });

@@ -545,7 +545,8 @@ function changed(key: string): MethodError {
 //   record the newest send reserved under it so far (`fence`), in the run manager's own order of
 //   sends, and a row reports only sends after that.
 // - a send whose POST got no answer belongs to the conversation it was posted to: when the key
-//   moves to a new conversation, it is no longer sent again (`retireUnanswered`).
+//   moves to a new conversation, a resend of it under the key is refused, not sent there
+//   (`retireUnanswered`).
 // - a Hermes session made here has its id chosen here (`newSessionId`) and is bound to one key:
 //   the list does not show it while it is being made, and a key another listing gave it meanwhile
 //   is taken back (`claim`).
@@ -645,13 +646,20 @@ function claim(ctx: SidecarContext, key: string, session: HermesSession): void {
 
 /**
  * The key moved to a new conversation: a send of it whose POST got no answer stays with the
- * conversation it was posted to. Sent again, it would go to the new one (runManager.ts `send` and
- * `post` post a resend to the key's session now), with the old Idempotency-Key and another body.
- * Its prompt is dropped, so a resend under its key answers as settled and posts nothing.
+ * conversation it was posted to, which may hold it. Sent again under the key, it would go to the
+ * new one (runManager.ts `send` and `post` post a resend to the key's session now), with the old
+ * Idempotency-Key and another body. So its prompt is dropped and it moves to the key the old
+ * conversation is listed under (`agent:<id>:direct:<old root>`, core/sessionDirectory.ts keyFor):
+ * a resend under the moved key is then refused, typed and not retryable (runManager.ts `send`,
+ * "idempotencyKey was already used for another session"; sessions.send says it in its own words).
+ * Nerve marks such a refused message "Not sent" and the operator sends it again as a new message
+ * (docs/hs-01.md, "Sends and lifecycle changes").
  */
-function retireUnanswered(ctx: SidecarContext, key: string): void {
+function retireUnanswered(ctx: SidecarContext, key: string, oldRoot: string | null): void {
   for (const send of ctx.state.sendsForSession(key)) {
-    if (isUnanswered(send)) ctx.state.putSend({ ...send, pendingText: null });
+    if (!isUnanswered(send)) continue;
+    const from = oldRoot ?? send.sessionId;
+    ctx.state.putSend({ ...send, pendingText: null, ...(from ? { sessionKey: ctx.keys.directKeyFor(from) } : {}) });
   }
 }
 
@@ -660,11 +668,10 @@ function isUnanswered(send: SendRecord): boolean {
   return send.status === 'lost' && send.hermesRunId === null && send.pendingText !== null;
 }
 
-/** A send of an earlier conversation under its key that `retireUnanswered` took off. */
+/** A send `retireUnanswered` moved off `key` to the conversation it was posted to. */
 function wasRetired(ctx: SidecarContext, send: SendRecord | null, key: string): boolean {
-  if (!send || send.status !== 'lost' || send.hermesRunId !== null || send.pendingText !== null || !send.sessionId) return false;
-  const now = ctx.state.session(key);
-  return !now?.sessionId || (now.sessionId !== send.sessionId && now.lineageRootId !== send.sessionId);
+  return send !== null && send.sessionKey !== key && ctx.keys.isDirect(send.sessionKey)
+    && send.status === 'lost' && send.hermesRunId === null && send.pendingText === null;
 }
 
 /** Remove a Hermes session the sidecar made and will not use (a reset or create that was refused). */
@@ -753,8 +760,9 @@ function resetFence(ctx: SidecarContext, key: string, mark: number, watch: Reset
   if (t.life.get(key) === null && !roomForLife(ctx, ctx.keys.isMain(key))) {
     throw new MethodError(ErrorCodes.UNAVAILABLE, 'the sidecar tracks too many conversations; delete some you no longer need', { retryable: true });
   }
+  const before = ctx.state.session(key);
   claim(ctx, key, created);
-  retireUnanswered(ctx, key);
+  retireUnanswered(ctx, key, before?.lineageRootId ?? before?.sessionId ?? null);
   // Outcomes, efforts and errors of the conversation left behind do not carry over
   for (const [runId, entry] of t.efforts.entries()) if (entry.key === key) t.efforts.delete(runId);
   const fence = lastSendOrder(ctx.state, key);
@@ -880,7 +888,7 @@ const create: Handler = async (params, ctx) => {
       // A new conversation: what an earlier one under this key left does not carry over, nor do
       // the outcomes of its sends, nor its sends that got no answer (a key deleted and created again)
       forgetConversation(ctx, key);
-      retireUnanswered(ctx, key);
+      retireUnanswered(ctx, key, null);
       const fence = lastSendOrder(ctx.state, key);
       updateLife(ctx, key, (l) => ({
         ...l, created: true, ...(fence > 0 ? { fence } : {}), ...(parent ? { parentSessionKey: parent } : {}),
@@ -1214,7 +1222,10 @@ const send: Handler = async (params, ctx, call) => {
     }
     // A resend of a message whose POST got no answer before the conversation was reset goes nowhere
     if (wasRetired(ctx, ctx.state.send(idempotencyKey), key)) {
-      throw invalidRequest('this message was sent to the conversation before it was reset; send it again as a new message');
+      throw new MethodError(ErrorCodes.INVALID_REQUEST, 'this message was sent to the conversation before it was reset, and Hermes may hold it there; it was not sent again. Send it again as a new message.', {
+        retryable: false,
+        details: { reason: 'conversation-reset' },
+      });
     }
     // Known before the run manager posts (it may post before it answers). The effort is held in
     // memory until the send is taken: a duplicate or a refused send changes no table

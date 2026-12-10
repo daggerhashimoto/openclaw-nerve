@@ -49,7 +49,8 @@ async function until(test: () => boolean, what: string, timeoutMs = 3_000): Prom
 
 const probePaths = (fake: Harness['fake']) => fake.requests.filter((r) => r.path.includes('nerve-sidecar-probe') || r.path.includes('run_nerve_sidecar_probe'));
 const healthReads = (fake: Harness['fake']) => fake.requests.filter((r) => r.path === '/health').length;
-const CHAT_ROUTES = ROUTE_PROBES.filter((p) => p.feature === 'chat').map((p) => p.route);
+const CHAT_ROUTES = ROUTE_PROBES.filter((p) => p.feature === 'chat' && !p.alwaysOnly).map((p) => p.route);
+const runPosts = (fake: Harness['fake']) => fake.requests.filter((r) => r.method === 'POST' && r.path === '/v1/runs');
 
 describe('the verdict on one probe answer', () => {
   it('tells a route that answered as tested from one that is missing, changed, refused or out of reach', () => {
@@ -138,17 +139,16 @@ describe('at startup', () => {
     expect(versionWarnings).toHaveLength(1);
     expect(versionWarnings[0].message).toBe('Hermes 1.1.0 is newer than the Hermes this sidecar was tested against (1.0.0). It may work; if something breaks, see docs/hs-09.md.');
 
-    // Nothing was made or changed: no session, no run, no write but refused ones
+    // Nothing was made or changed: no session, no run, no write but to a run that cannot exist
     expect(h.fake.store.sessions.size).toBe(sessions);
     expect(h.fake.store.runs.size).toBe(runs);
     const writes = h.fake.requests.filter((r) => r.method !== 'GET');
     expect(writes.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
-      'POST /v1/runs',
       'POST /v1/runs/run_nerve_sidecar_probe/approval',
       'POST /v1/runs/run_nerve_sidecar_probe/clarify',
       'POST /v1/runs/run_nerve_sidecar_probe/stop',
     ]);
-    expect(writes.find((r) => r.path === '/v1/runs')!.body).toEqual({});
+    expect(compat.routes.verdicts['POST /v1/runs']).toBeUndefined();
     // The capabilities document is never asked
     expect(h.fake.requests.some((r) => r.path === '/v1/capabilities')).toBe(false);
 
@@ -171,14 +171,14 @@ describe('at startup', () => {
         // A route that answers with a code the sidecar does not know
         fake.failNext('POST', '/v1/runs/:runId/approval', 404, { code: 'no_such_run' });
         // A route that refuses what it took before
-        fake.failNext('POST', '/v1/runs', 422);
+        fake.failNext('GET', '/api/sessions', 422);
       },
     });
     await until(() => compatibility(h!.sidecar.ctx)?.routes.at != null, 'the route probes');
     const { verdicts } = compatibility(h.sidecar.ctx)!.routes;
     expect(verdicts['GET /v1/runs/{run_id}/events']).toBe('missing');
     expect(verdicts['POST /v1/runs/{run_id}/approval']).toBe('changed');
-    expect(verdicts['POST /v1/runs']).toBe('changed');
+    expect(verdicts['GET /api/sessions']).toBe('changed');
     expect(verdicts['GET /v1/runs/{run_id}']).toBe('ok');
     expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBe(false);
     expect(featureRoutesOk(h.sidecar.ctx, 'approvals')).toBe(false);
@@ -188,12 +188,12 @@ describe('at startup', () => {
     expect(routeWarning.message).toContain('approvals may fail');
     expect(routeWarning.fields?.routes).toEqual(expect.arrayContaining([
       'GET /v1/runs/{run_id}/events (missing, 405)',
-      'POST /v1/runs (changed, 422)',
+      'GET /api/sessions (changed, 422)',
       'POST /v1/runs/{run_id}/approval (changed, 404)',
     ]));
     const health = (await get(h.sidecar.port, '/health')).body as { checks: { routes: { ok: boolean; problems: Record<string, string> } } };
     expect(health.checks.routes.ok).toBe(false);
-    expect(health.checks.routes.problems).toMatchObject({ 'GET /v1/runs/{run_id}/events': 'missing', 'POST /v1/runs': 'changed' });
+    expect(health.checks.routes.problems).toMatchObject({ 'GET /v1/runs/{run_id}/events': 'missing', 'GET /api/sessions': 'changed' });
   });
 
   it('says so when Hermes refuses the key, without naming it', async () => {
@@ -207,12 +207,37 @@ describe('at startup', () => {
     expect(JSON.stringify(log.lines)).not.toContain(wrongKey);
   });
 
-  it('probes at the tested version with `always`, and never with `off`', async () => {
+  it('in the default mode never posts to /v1/runs, so no run can be made, whatever the version', async () => {
+    for (const reported of ['1.0.0', '1.3.0', 'unknown']) {
+      h = await startHarness({ seed: (fake) => { fakeHealth(fake).version = reported; } });
+      const c = await h.client();
+      await until(() => compatibility(h!.sidecar.ctx) !== null, 'the startup check');
+      if (reported !== '1.0.0') await until(() => compatibility(h!.sidecar.ctx)?.routes.at != null, 'the route probes');
+      expect(runPosts(h.fake), reported).toEqual([]);
+      expect(h.fake.store.runs.size, reported).toBe(0);
+      expect(compatibility(h.sidecar.ctx)!.routes.verdicts['POST /v1/runs'], reported).toBeUndefined();
+      c.close();
+      await h.close();
+      h = null;
+    }
+  });
+
+  it('probes at the tested version with `always`, POST /v1/runs included, and makes no run', async () => {
     h = await startHarness({ env: { HERMES_SIDECAR_PROBES_ROUTES: 'always' } });
     await until(() => compatibility(h!.sidecar.ctx)?.routes.at != null, 'the route probes');
     expect(compatibility(h.sidecar.ctx)!.version?.verdict).toBe('tested');
     expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBe(true);
+    expect(compatibility(h.sidecar.ctx)!.routes.verdicts['POST /v1/runs']).toBe('ok');
+    expect(runPosts(h.fake).map((r) => r.body)).toEqual([{}]);
+    expect(h.fake.store.runs.size).toBe(0);
     expect((await get(h.sidecar.port, '/health')).body).toMatchObject({ checks: { routes: { probed: true, ok: expect.any(Boolean) } } });
+    await h.close();
+
+    // A Hermes that refuses differently now: the post is judged, not trusted
+    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_ROUTES: 'always' }, seed: (fake) => { fake.failNext('POST', '/v1/runs', 422); } });
+    await until(() => compatibility(h!.sidecar.ctx)?.routes.at != null, 'the route probes');
+    expect(compatibility(h.sidecar.ctx)!.routes.verdicts['POST /v1/runs']).toBe('changed');
+    expect(featureRoutesOk(h.sidecar.ctx, 'chat')).toBe(false);
     await h.close();
 
     const log = recorder();

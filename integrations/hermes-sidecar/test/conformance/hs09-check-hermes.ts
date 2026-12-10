@@ -4,13 +4,14 @@
  *
  *   HERMES_URL=http://127.0.0.1:8642 HERMES_API_KEY=… npx tsx integrations/hermes-sidecar/test/conformance/hs09-check-hermes.ts
  *
- * It reads `/health` for the version, then asks every route in `ROUTE_PROBES` its question (none
- * changes anything in Hermes: see src/probes.ts) and prints one line per route. It prints neither
+ * It reads `/health` for the version, then asks the routes in `ROUTE_PROBES` their questions (see
+ * src/probes.ts) and prints one line per route. `POST /v1/runs` is asked only with `--always`, as
+ * the sidecar asks it only with `HERMES_SIDECAR_PROBES_ROUTES=always`. It prints neither
  * the key nor anything Hermes answered beyond a status and an error code. It exits 1 when a route
  * the chat needs is missing or answers otherwise, 2 when it cannot ask at all.
  */
 import { createHermesClient } from '../../src/hermes/client.js';
-import { checkVersion, ROUTE_PROBES, TESTED_HERMES } from '../../src/probes.js';
+import { checkVersion, probesFor, TESTED_HERMES } from '../../src/probes.js';
 
 async function main(): Promise<number> {
   const base = process.env.HERMES_URL || 'http://127.0.0.1:8642';
@@ -38,7 +39,7 @@ async function main(): Promise<number> {
     const check = checkVersion(version);
     process.stdout.write(`Hermes ${check.reported ?? '(no version)'}: ${check.verdict} (tested: ${check.tested}, commit ${TESTED_HERMES.commit})\n`);
     let chatBroken = false;
-    for (const probe of ROUTE_PROBES) {
+    for (const probe of probesFor(process.argv.includes('--always') ? 'always' : 'auto')) {
       const result = await hermes.capabilities.probeRoute(probe, { timeoutMs: 10_000 });
       if (probe.feature === 'chat' && result.verdict !== 'ok') chatBroken = true;
       const got = result.status === null ? 'no answer' : `${result.status}${result.code ? ` ${result.code}` : ''}`;

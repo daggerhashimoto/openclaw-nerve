@@ -23,6 +23,9 @@
  *   features that drift touches; at the tested version the captures already say they are there.
  *   `always` probes them at every check (a Hermes built from a source checkout reports the version
  *   of its last release, so a changed route can hide behind a tested version); `off` never does.
+ *   The one probe that posts to `/v1/runs` runs only with `always`: on a Hermes that is not the
+ *   tested one, nothing guarantees a body without input is still refused before a run is made, so
+ *   the default never posts a run.
  *
  * Hermes is re-checked by reading its public `/health` every `HERMES_SIDECAR_PROBES_INTERVAL_MS`,
  * and only while a client is connected (nobody to serve, nothing to poll for): the timer is
@@ -99,6 +102,8 @@ export interface RouteProbe extends RouteProbeRequest {
   /** As Hermes' route table names it (api_server.py:1550-1584, api_server_runs.py:323-331). */
   route: string;
   feature: ProbeFeature;
+  /** Asked only with `HERMES_SIDECAR_PROBES_ROUTES=always`: the question could start work on a Hermes that changed. */
+  alwaysOnly?: true;
 }
 
 /** A run id Hermes never makes: its ids are `run_` and 32 hex digits (api_server_runs.py:858). */
@@ -124,8 +129,9 @@ export const ROUTE_PROBES: readonly RouteProbe[] = [
   // One message of an unknown session: the id is read, then the session looked up (api_server_store.py:160-170;
   // hs-09-messages-single-error-unknown.json for the shape of the answer)
   { feature: 'chat', route: 'GET /api/sessions/{session_id}/messages/{message_id}', method: 'GET', path: ['api', 'sessions', PROBE_SESSION, 'messages', '1'], expect: { status: 404, code: 'session_not_found' } },
-  // A run body without input is refused before a run is made (api_server_runs.py:805-831; hs-09-runs-start-error-no-input.json)
-  { feature: 'chat', route: 'POST /v1/runs', method: 'POST', path: ['v1', 'runs'], body: {}, expect: { status: 400, code: null } },
+  // A run body without input is refused before a run is made at 1.0.0 (api_server_runs.py:805-831;
+  // hs-09-runs-start-error-no-input.json). Only with `always`: a Hermes that changed might take it
+  { feature: 'chat', route: 'POST /v1/runs', method: 'POST', path: ['v1', 'runs'], body: {}, expect: { status: 400, code: null }, alwaysOnly: true },
   // An unknown run (api_server_runs.py:1287, :1294, :1546; hs-09-runs-*-error-unknown.json)
   { feature: 'chat', route: 'GET /v1/runs/{run_id}', method: 'GET', path: ['v1', 'runs', PROBE_RUN], expect: { status: 404, code: 'run_not_found' } },
   { feature: 'chat', route: 'GET /v1/runs/{run_id}/events', method: 'GET', path: ['v1', 'runs', PROBE_RUN, 'events'], expect: { status: 404, code: 'run_not_found' } },
@@ -213,12 +219,20 @@ export function compatibility(ctx: SidecarContext): Compatibility | null {
   };
 }
 
-/** Whether every route a feature needs answered as tested: true, false, or null when not probed. */
+/** The probes a check asks: every one with `always`, all but the `alwaysOnly` ones otherwise. */
+export function probesFor(mode: 'auto' | 'always'): RouteProbe[] {
+  return ROUTE_PROBES.filter((probe) => mode === 'always' || !probe.alwaysOnly);
+}
+
+/**
+ * Whether every route of a feature that the last check probed answered as tested: true, false, or
+ * null when none of them was probed.
+ */
 export function featureRoutesOk(ctx: SidecarContext, feature: ProbeFeature): boolean | null {
-  const verdicts = STATES.get(ctx)?.compat.routes.verdicts;
-  const probes = ROUTE_PROBES.filter((probe) => probe.feature === feature);
-  if (!verdicts || probes.some((probe) => verdicts[probe.route] === undefined)) return null;
-  return probes.every((probe) => verdicts[probe.route] === 'ok');
+  const verdicts = STATES.get(ctx)?.compat.routes.verdicts ?? {};
+  const probed = ROUTE_PROBES.filter((probe) => probe.feature === feature && verdicts[probe.route] !== undefined);
+  if (probed.length === 0) return null;
+  return probed.every((probe) => verdicts[probe.route] === 'ok');
 }
 
 function warnOnce(ctx: SidecarContext, state: ProbeState, key: string, message: string, fields: Record<string, unknown>): void {
@@ -237,8 +251,8 @@ const FEATURE_WORDS: Record<ProbeFeature, string> = {
   questions: 'questions may fail',
 };
 
-async function probeRoutes(ctx: SidecarContext, state: ProbeState, timeoutMs: number): Promise<void> {
-  const results = await Promise.all(ROUTE_PROBES.map(async (probe) => ({
+async function probeRoutes(ctx: SidecarContext, state: ProbeState, mode: 'auto' | 'always', timeoutMs: number): Promise<void> {
+  const results = await Promise.all(probesFor(mode).map(async (probe) => ({
     probe,
     result: await ctx.hermes.capabilities.probeRoute(probe, { timeoutMs }),
   })));
@@ -268,7 +282,7 @@ async function check(ctx: SidecarContext, state: ProbeState, reported: string | 
     warnOnce(ctx, state, `version:${version.reported}`, `Hermes ${version.reported} is ${version.verdict} than the Hermes this sidecar was tested against (${TESTED_LABEL}). It may work; if something breaks, see docs/hs-09.md.`, { reported: version.reported });
   }
   const probe = settings.routes === 'always' || (settings.routes === 'auto' && version.verdict !== 'tested');
-  if (probe) await probeRoutes(ctx, state, settings.timeoutMs);
+  if (probe) await probeRoutes(ctx, state, settings.routes === 'always' ? 'always' : 'auto', settings.timeoutMs);
 }
 
 /** Run a check unless one is going; never rejects. */

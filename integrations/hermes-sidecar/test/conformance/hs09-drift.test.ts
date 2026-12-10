@@ -312,6 +312,14 @@ describe('planted drift in Nerve\'s code', () => {
     expect(scan.unresolvedMethods.map((site) => site.arg)).toEqual(['methodFor(x)', '"a" + x']);
   });
 
+  it('lists spread into lists many times over, read without building every copy', () => {
+    // 1,024 names, spread 512 times (524,288 before duplicates are dropped), spread once more
+    const L1 = `const L1 = [${Array.from({ length: 512 }, () => "'session_status', 'cron_status'").join(', ')}];`;
+    const L2 = `const L2 = [${Array.from({ length: 512 }, () => '...L1').join(', ')}];`;
+    const scan = plant({ ...senders, 'server/x.ts': `${L1}\n${L2}\nconst L3 = [...L2];\nexport async function x() { for (const tool of L3) await invokeGatewayTool(tool, {}); }` });
+    expect([...scan.tools.keys()].sort()).toEqual(['cron_status', 'session_status']);
+  });
+
   it('an event name only the prototype has is no declared exception', () => {
     expect(notGatewayEvent('constructor')).toBe(false);
     expect(notGatewayEvent('toString')).toBe(false);

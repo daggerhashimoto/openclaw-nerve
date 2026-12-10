@@ -287,13 +287,14 @@ export function scanNerve(sources: readonly Source[], options: ScanOptions): Sca
   const arrayValues = (node: ts.Expression, depth: number): string[] | null => {
     const expr = unwrap(node);
     if (ts.isArrayLiteralExpression(expr)) {
-      const out: string[] = [];
+      // Distinct names only, added one by one: lists spread into lists stay as small as the names in them
+      const out = new Set<string>();
       for (const el of expr.elements) {
         const values = ts.isSpreadElement(el) ? arrayValues(el.expression, depth + 1) : resolve(el as ts.Expression, depth + 1);
         if (!values) return null;
-        out.push(...values);
+        for (const value of values) out.add(value);
       }
-      return out;
+      return [...out];
     }
     if (depth > 8 || !(ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr))) return null;
     const decl = declarationOf(expr);

@@ -293,6 +293,30 @@ describe('one Hermes session, one key', () => {
   });
 });
 
+describe('the Hermes session a send makes for main', () => {
+  it('has one key: a listing or a read while it is being made does not give it another', async () => {
+    const c = await setup();
+    const known = new Set(h.fake.store.sessions.keys());
+    const made = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'made-once' });
+    await made.reached;
+    const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
+    expect(id).toMatch(/^api_\d+_[0-9a-f]{8}$/);
+    // A listing while Hermes has made it and the sidecar has not heard back
+    const listed = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
+    // A read of its plain direct key meanwhile maps it; binding main takes that key back
+    await c.request('chat.history', { sessionKey: `agent:hermes:direct:${id}`, limit: 5 });
+    made.release();
+    expect(await send).toEqual({ runId: 'made-once', status: 'started' });
+    await c.waitForRunEnd('made-once');
+    const holders = h.sidecar.ctx.state.allSessions().filter((e) => e.sessionId === id || e.lineageRootId === id).map((e) => e.key);
+    expect(holders).toEqual([MAIN]);
+    const after = await c.request('sessions.list', {}) as { sessions: Array<{ key: string; sessionId?: string }> };
+    expect(after.sessions.filter((s) => s.sessionId === id).map((s) => s.key)).toEqual([MAIN]);
+  });
+});
+
 describe('a direct conversation deleted in Hermes', () => {
   it('stays gone: a second send is NOT_FOUND too, and no session is made for it', async () => {
     const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'doomed' }).id, 'q', 'a') });

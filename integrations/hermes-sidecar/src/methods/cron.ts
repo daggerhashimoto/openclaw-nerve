@@ -25,8 +25,18 @@ import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalBoolean, optionalInteger, optionalString } from '../protocol/params.js';
 import { defineSettings } from '../settings.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
-import { addToHermes, isoMs, planIsEmpty, planUpdate, refuse, toCronJob, type CronJobView } from './cronJobs.js';
-import { cronRunKeyRule, JobIndex, sessionEntry, withLastRun, type CronRunEntry } from './cronRuns.js';
+import { addToHermes, isoMs, isRunnable, planIsEmpty, planUpdate, refuse, toCronJob, type CronJobView } from './cronJobs.js';
+import {
+  cronRunKeyRule,
+  JobIndex,
+  NAME_HISTORY_JOBS,
+  observeNames,
+  parseNameHistory,
+  sessionEntry,
+  withLastRun,
+  type CronRunEntry,
+  type NameHistory,
+} from './cronRuns.js';
 
 export const settings = defineSettings('cron', (read) => ({
   /** The most cron-run sessions one `cron.runs` reads from Hermes, newest first. */
@@ -41,6 +51,19 @@ const SESSION_PAGE = 200;
 const MAX_ID_LENGTH = 128;
 /** A run that holds the job is live this long after its last heartbeat (cron/constants.py:9 FIRE_CLAIM_TTL_SECONDS). */
 const FIRE_CLAIM_TTL_MS = 300_000;
+/**
+ * How long after its last activity a finished cron session may end. Hermes lists sessions by last
+ * activity (api_server.py:2536 `SessionOrder.LAST_ACTIVE`; persistence/sqlite/conversation/_store/
+ * sql_common.py:176), and a cron session ends right after its last message (captured: 0.05 s,
+ * hs-03-jobs-sessions-source-cron.json), so a session further down the list ends no later than its
+ * activity plus this margin.
+ */
+const END_AFTER_ACTIVITY_MS = 300_000;
+
+/** The names the sidecar has seen each job hold (cronRuns.ts). */
+export function nameHistory(ctx: SidecarContext) {
+  return ctx.state.extension<NameHistory>('cron', { maxEntries: NAME_HISTORY_JOBS, parse: parseNameHistory });
+}
 
 type Params = Readonly<Record<string, unknown>>;
 
@@ -73,6 +96,27 @@ function jobIdOf(method: string, params: Params): string {
   if (typeof raw !== 'string' || raw.length === 0) throw invalidRequest(`invalid ${method} params: missing id`);
   if (!isHermesJobId(raw)) throw jobNotFound(raw);
   return raw;
+}
+
+/**
+ * Whether a failed write leaves its outcome unknown: Hermes may have done it and the answer was
+ * lost (no answer, a gateway in front of Hermes failing, an answer the sidecar could not read).
+ * Hermes' own error answers (400, 404, 409, 500, 501) say it was not done: its store refuses before
+ * it saves (api_server_cron_jobs.py:13 `job_response`).
+ */
+function outcomeUnknown(err: unknown): boolean {
+  if (!(err instanceof HermesError)) return false;
+  return err.kind !== 'http' || (err.status !== null && err.status >= 502);
+}
+
+/** A write whose outcome is unknown says so, instead of the transport's error. */
+async function write<T>(ctx: SidecarContext, jobId: string | null, what: string, call: () => Promise<T>): Promise<T> {
+  try {
+    return await hermes(ctx, jobId, call);
+  } catch (err) {
+    if (!outcomeUnknown(err)) throw err;
+    throw new MethodError(ErrorCodes.UNAVAILABLE, `Hermes did not confirm that it ${what}; it may have. Refresh before trying again. (${ctx.scrub((err as Error).message)})`);
+  }
 }
 
 /** A Hermes failure in OpenClaw's words: a missing job, a refused value, or crons off in Hermes. */
@@ -125,7 +169,9 @@ const list: Handler = async (params, ctx) => {
   // A Hermes job belongs to the one agent and to no conversation
   if (!agentMatches(ctx, agentId) || !agentMatches(ctx, sessionAgentId) || sessionKey !== undefined) return empty;
 
-  const { jobs, truncated } = await hermes(ctx, null, () => ctx.hermes.jobs.list());
+  const { jobs, truncated, skipped } = await hermes(ctx, null, () => ctx.hermes.jobs.list());
+  observeNames(nameHistory(ctx), jobs, Date.now());
+  if (skipped > 0) ctx.log.warn('Hermes listed jobs the sidecar cannot show (no usable id, or an id listed twice)', { skipped });
   const showDisabled = enabled === 'all' || enabled === 'disabled' || (enabled === undefined && includeDisabled);
   let views = jobs.map((job) => ({ job, view: toCronJob(job, ctx.agentId) })).filter(({ job, view }) => {
     if (!view.enabled && !showDisabled) return false;
@@ -136,7 +182,7 @@ const list: Handler = async (params, ctx) => {
       if (lastRunStatus === 'unknown' ? view.state.lastRunStatus !== undefined : view.state.lastRunStatus !== lastRunStatus) return false;
     }
     // A Hermes monitor (a script or URL checked before each run) is the closest thing to a condition
-    const conditional = Boolean(job.monitor_script || job.monitor_url);
+    const conditional = [job.monitor_script, job.monitor_url].some((v) => typeof v === 'string' && v.trim().length > 0);
     if (trigger === 'conditional' && !conditional) return false;
     if (trigger === 'unconditional' && conditional) return false;
     if (query) {
@@ -210,7 +256,7 @@ const runs: Handler = async (params, ctx) => {
 
   const partial = {
     partial: true,
-    note: 'Hermes keeps full run history only on its own host; this lists cron-run sessions whose title names the job, and each job\'s last run.',
+    note: 'Hermes keeps full run history only on its own host; this lists the cron-run sessions the sidecar can link to their job, and each job\'s last run.',
   };
   const answer = (entries: CronRunEntry[], total: number) => {
     const hasMore = offset + entries.length < total;
@@ -221,20 +267,33 @@ const runs: Handler = async (params, ctx) => {
     return answer([], 0);
   }
 
-  // Every job, disabled ones too: a run is only attributed when exactly one job's name fits it
-  const { jobs } = await hermes(ctx, null, () => ctx.hermes.jobs.list());
-  const index = new JobIndex(jobs);
-  if (jobId && !index.byId.has(jobId)) throw jobNotFound(jobId);
+  // Every job, disabled ones too, and the names they hold now (cronRuns.ts)
+  const now = Date.now();
+  const read = await hermes(ctx, null, () => ctx.hermes.jobs.list());
+  const jobs = [...read.jobs];
+  const history = nameHistory(ctx);
+  observeNames(history, jobs, now);
+  if (jobId && !jobs.some((job) => job.id === jobId)) {
+    // A list cut at the read limit proves nothing about a job past it: ask for that job
+    if (!read.truncated) throw jobNotFound(jobId);
+    jobs.push(await hermes(ctx, jobId, () => ctx.hermes.jobs.get(jobId)));
+  }
+  // A cut list cannot show that a name belongs to one job only: titles link nothing then
+  const index = new JobIndex(jobs, read.truncated ? null : history, now);
   const filtered = Boolean(statuses || (status && status !== 'all') || deliveryStatuses || deliveryStatus || query || runId);
-  // Hermes lists sessions newest activity first: without filters, newest-first pages can stop early
-  const enough = sortDir === 'desc' && !filtered ? offset + limit + 1 : Infinity;
+  // Without filters, newest first, the scan stops once no session further down can end later than
+  // the runs it has (END_AFTER_ACTIVITY_MS); else it reads up to the setting's bound
+  const need = sortDir === 'desc' && !filtered ? offset + limit : Infinity;
   const scanMax = ctx.settings.get(settings).runSessions;
 
   let entries: CronRunEntry[] = [];
   const sessionOf = new Map<CronRunEntry, HermesSession>();
-  for (let scanned = 0; scanned < scanMax && entries.length < enough;) {
+  let quietest = Infinity;
+  for (let scanned = 0; scanned < scanMax;) {
     const page = await ctx.hermes.sessions.list({ source: 'cron', limit: Math.min(SESSION_PAGE, scanMax - scanned), offset: scanned });
     for (const session of page.sessions) {
+      const active = typeof session.last_active === 'number' && Number.isFinite(session.last_active) ? session.last_active * 1000 : -Infinity;
+      quietest = Math.min(quietest, active);
       const owner = index.jobOf(session);
       if (!owner || (jobId && owner !== jobId)) continue;
       const entry = sessionEntry(session, index.byId.get(owner), owner);
@@ -244,8 +303,13 @@ const runs: Handler = async (params, ctx) => {
     }
     scanned += page.sessions.length;
     if (!page.hasMore || page.sessions.length === 0) break;
+    if (entries.length >= need) {
+      const kept = entries.map((entry) => entry.ts).sort((a, b) => b - a)[need - 1];
+      if (kept >= quietest + END_AFTER_ACTIVITY_MS) break;
+    }
   }
   for (const job of jobId ? [index.byId.get(jobId)!] : jobs) {
+    if (!isHermesJobId(job.id)) continue;
     const before = entries;
     entries = withLastRun(entries, job);
     // The merged entry replaces its session's entry: keep the session it came from
@@ -278,7 +342,10 @@ const runs: Handler = async (params, ctx) => {
 
 const add: Handler = async (params, ctx) => {
   const body = addToHermes(params, ctx.agentId);
-  const job = await hermes(ctx, null, () => ctx.hermes.jobs.create(body));
+  const job = await write(ctx, null, 'created the job', () => ctx.hermes.jobs.create(body));
+  // The sidecar named it: its runs are its own from its creation on
+  const now = Date.now();
+  observeNames(nameHistory(ctx), [job], now, { exact: true, since: isoMs(job.created_at) ?? now });
   ctx.log.info('Hermes job created', { jobId: job.id });
   return toCronJob(job, ctx.agentId);
 };
@@ -293,18 +360,31 @@ const update: Handler = async (params, ctx) => {
   const job = await hermes(ctx, jobId, () => ctx.hermes.jobs.get(jobId));
   const plan = planUpdate(job, params.patch, ctx.agentId);
   if (planIsEmpty(plan)) return toCronJob(job, ctx.agentId);
+  const history = nameHistory(ctx);
   let result: HermesJob = job;
   const fields = Object.keys(plan.patch);
-  if (fields.length > 0) result = await hermes(ctx, jobId, () => ctx.hermes.jobs.update(jobId, plan.patch));
+  if (fields.length > 0) {
+    // The name held until now, exactly: a rename starts the new one from here
+    observeNames(history, [job], Date.now(), { exact: true });
+    result = await write(ctx, jobId, `saved the change to ${fields.join(', ')}`, () => ctx.hermes.jobs.update(jobId, plan.patch));
+    observeNames(history, [result], Date.now(), { exact: true });
+  }
   if (plan.enable !== undefined) {
     const enable = plan.enable;
+    const switched = enable ? 'resumed' : 'paused';
     try {
       result = await hermes(ctx, jobId, () => (enable ? ctx.hermes.jobs.resume(jobId) : ctx.hermes.jobs.pause(jobId)));
     } catch (err) {
-      if (fields.length === 0 || !(err instanceof MethodError || err instanceof HermesError)) throw err;
+      if (!(err instanceof MethodError || err instanceof HermesError)) throw err;
+      const saved = fields.length > 0 ? `Hermes saved the change to ${fields.join(', ')}, but ` : 'Hermes ';
+      if (outcomeUnknown(err)) {
+        // No answer is not a refusal: the switch may have happened
+        throw new MethodError(ErrorCodes.UNAVAILABLE, `${saved}did not confirm that it ${switched} the job. Refresh to see its state. (${ctx.scrub(err.message)})`);
+      }
+      if (fields.length === 0) throw err;
       // The fields are saved; say so rather than let the caller think nothing changed
       throw new MethodError(err instanceof MethodError ? err.code : ErrorCodes.UNAVAILABLE,
-        `Hermes saved the change to ${fields.join(', ')} but did not ${enable ? 'resume' : 'pause'} the job: ${ctx.scrub(err.message)}`);
+        `${saved}did not ${enable ? 'resume' : 'pause'} the job: ${ctx.scrub(err.message)}`);
     }
   }
   ctx.log.info('Hermes job updated', { jobId, fields, ...(plan.enable !== undefined ? { enabled: plan.enable } : {}) });
@@ -318,7 +398,7 @@ const remove: Handler = async (params, ctx) => {
     throw refuse(method, 'expectedConfigRevision', 'has no Hermes equivalent: Hermes keeps no revision of a job');
   }
   const jobId = jobIdOf(method, params);
-  const removed = await hermes(ctx, jobId, () => ctx.hermes.jobs.remove(jobId));
+  const removed = await write(ctx, jobId, 'removed the job', () => ctx.hermes.jobs.remove(jobId));
   if (!removed) throw jobNotFound(jobId);
   ctx.log.info('Hermes job removed', { jobId });
   return { ok: true, removed: true };
@@ -326,13 +406,16 @@ const remove: Handler = async (params, ctx) => {
 
 // ─── cron.run ──────────────────────────────────────────────────────────────────
 
-/** Whether a run holds the job now: a fire claim stamped within its lease (cron/jobs.py:2783). */
+/**
+ * Whether a run holds the job now, as Hermes decides it (cron/jobs.py:2248 `_claim_is_live`): a
+ * fire claim (cron/jobs.py:2783) whose `at` is a readable time no older than its lease and not in
+ * the future. A malformed or future-dated claim holds nothing, there as here.
+ */
 export function runIsLive(job: HermesJob, now = Date.now()): boolean {
   const claim = job.fire_claim;
-  if (!claim || typeof claim !== 'object') return false;
+  if (!claim || typeof claim !== 'object' || Array.isArray(claim)) return false;
   const at = isoMs((claim as { at?: unknown }).at);
-  // A claim with no readable time is taken as live: Hermes itself holds it until its lease ends
-  return at === undefined || now - at < FIRE_CLAIM_TTL_MS;
+  return at !== undefined && now - at >= 0 && now - at < FIRE_CLAIM_TTL_MS;
 }
 
 const run: Handler = async (params, ctx) => {
@@ -348,7 +431,7 @@ const run: Handler = async (params, ctx) => {
   }
   const jobId = jobIdOf(method, params);
   const job = await hermes(ctx, jobId, () => ctx.hermes.jobs.get(jobId));
-  const enabled = job.enabled !== false;
+  const enabled = isRunnable(job);
   // Hermes refuses to run a job in a terminal state (cron/jobs.py:2227-2232), and answers that
   // with a 500 (api_server_cron_jobs.py:13): say it plainly instead
   if (job.state === 'completed') {
@@ -360,13 +443,15 @@ const run: Handler = async (params, ctx) => {
   if (!enabled) {
     if (mode !== 'force') return { ok: true, ran: false, reason: 'disabled' };
     // Hermes' run-now also switches a paused job back on (cron/jobs.py:2234-2239): sending it would
-    // resume the schedule the operator paused
+    // resume the schedule the operator paused. The check is not atomic with the run request: Hermes'
+    // run route takes no condition on the job's state (api_server.py:3375-3394), so a pause made
+    // between this read and that request is undone by it. Pausing again restores it.
     throw invalidRequest('This job is paused, and Hermes cannot run a paused job without resuming its schedule. Resume the job, then run it.');
   }
   if (runIsLive(job)) return { ok: true, ran: false, reason: 'already-running' };
   const nextMs = isoMs(job.next_run_at);
   if (mode === 'due' && (nextMs === undefined || nextMs > Date.now())) return { ok: true, ran: false, reason: 'not-due' };
-  const queued = await hermes(ctx, jobId, () => ctx.hermes.jobs.run(jobId));
+  const queued = await write(ctx, jobId, 'queued the run', () => ctx.hermes.jobs.run(jobId));
   ctx.log.info('Hermes job run queued', { jobId });
   const at = isoMs(queued.next_run_at);
   // Queued, not started: Hermes' ticker takes it within a minute, and cron.runs shows it once it ends

@@ -34,8 +34,19 @@ export const HERMES_JOB_ID = /^[a-f0-9]{12}$/;
 /** The longest name and prompt Hermes takes (api_server.py:3245-3246). */
 export const HERMES_JOB_NAME_MAX = 200;
 export const HERMES_JOB_PROMPT_MAX = 5000;
-/** The most jobs the sidecar reads from one list; Hermes has no paging, the bound is ours. */
+/**
+ * The most jobs the sidecar reads from one list; Hermes has no paging, the bound is ours. A list
+ * cut at it says `truncated`, and what a cut list cannot prove (that a job does not exist, that a
+ * run's title names only one job) is not taken from it.
+ */
 export const HERMES_JOBS_READ_MAX = 2000;
+/**
+ * The ids a listed job may have. Hermes makes 12 hex characters (cron/jobs.py:1839), and its API
+ * addresses nothing else (api_server.py:3242); a hand-edited jobs file can hold another id, which
+ * `_normalize_job_record` passes on as text (cron/jobs.py:512). Such a job is listed, marked as one
+ * the API cannot change; an id that is not printable text of a bounded length is not listed.
+ */
+const LISTABLE_ID = /^[\x21-\x7e]{1,128}$/;
 
 /**
  * A stored schedule (cron/jobs.py:771-800): `once` with `run_at`, `interval` with `minutes`, or
@@ -53,25 +64,32 @@ export interface HermesJobSchedule {
  * A job as the API returns it (cron/jobs.py:1869-1906 `create_job`, read through
  * `_normalize_job_record` at :508; fixtures hs-03-jobs-*.json). Every field the sidecar does not
  * translate is kept as Hermes sent it and never written back.
+ *
+ * The types say what Hermes writes, not what a record holds: Hermes stores most fields as it was
+ * given them (`deliver` and `enabled` are not checked on create or update, api_server.py:3328,
+ * cron/jobs.py:1742), and a jobs file can be edited by hand. Readers check each value's type
+ * (methods/cronJobs.ts); only `id` is checked here.
  */
 export interface HermesJob {
   id: string;
   name?: string;
   prompt?: string;
-  skills?: string[];
+  skills?: unknown;
   skill?: string | null;
   model?: string | null;
   provider?: string | null;
   base_url?: string | null;
   script?: string | null;
-  no_agent?: boolean;
+  no_agent?: unknown;
   monitor_script?: string | null;
   monitor_url?: string | null;
   context_from?: unknown;
   schedule?: HermesJobSchedule | string | null;
   schedule_display?: string;
-  repeat?: { times?: number | null; completed?: number } | null;
-  enabled?: boolean;
+  /** `{times, completed}` as Hermes writes it; a hand-edited file can hold anything. */
+  repeat?: unknown;
+  /** Not checked on create or update (cron/jobs.py:1742): any JSON value; absent means on. */
+  enabled?: unknown;
   /** scheduled, paused, completed or error (cron/jobs.py:543 `effective_job_state`). */
   state?: string;
   paused_at?: string | null;
@@ -83,9 +101,10 @@ export interface HermesJob {
   last_error?: string | null;
   last_delivery_error?: string | null;
   failure_streak?: number;
-  deliver?: string | null;
+  /** A string, a list of targets, or anything else (api_server.py:3328 takes it unchecked). */
+  deliver?: unknown;
   origin?: unknown;
-  enabled_toolsets?: string[] | null;
+  enabled_toolsets?: unknown;
   workdir?: string | null;
   timezone?: string | null;
   reasoning_effort?: string | null;
@@ -124,7 +143,7 @@ export interface HermesJobPatch {
 export type JobsProbe = 'available' | 'missing' | 'unknown';
 
 export interface JobsApi {
-  list(): Promise<{ jobs: HermesJob[]; truncated: boolean }>;
+  list(): Promise<{ jobs: HermesJob[]; truncated: boolean; skipped: number }>;
   get(jobId: string): Promise<HermesJob>;
   create(body: HermesJobCreate): Promise<HermesJob>;
   update(jobId: string, patch: HermesJobPatch): Promise<HermesJob>;
@@ -145,9 +164,9 @@ export function isHermesJobId(value: unknown): value is string {
   return typeof value === 'string' && HERMES_JOB_ID.test(value);
 }
 
-/** A job from an untrusted body, or null when it is not one (no usable id). */
+/** A job from an untrusted body, or null when it is not one (no listable id). */
 export function asJob(value: unknown): HermesJob | null {
-  if (!isRecord(value) || !isHermesJobId(value.id)) return null;
+  if (!isRecord(value) || typeof value.id !== 'string' || !LISTABLE_ID.test(value.id)) return null;
   return value as HermesJob;
 }
 
@@ -158,17 +177,27 @@ export function asJobEnvelope(value: unknown): HermesJob {
   return job;
 }
 
-/** `{jobs: [...]}` from list; entries that are not jobs are skipped, and at most `max` are kept. */
-export function asJobList(value: unknown, max = HERMES_JOBS_READ_MAX): { jobs: HermesJob[]; truncated: boolean } {
+/**
+ * `{jobs: [...]}` from list; entries that are not jobs are skipped, and at most `max` are kept.
+ * An id listed twice (a hand-edited file) is kept once: every API call by that id reaches the
+ * first record (cron/jobs.py:1924 `get_job`, :1644 `_with_job`).
+ */
+export function asJobList(value: unknown, max = HERMES_JOBS_READ_MAX): { jobs: HermesJob[]; truncated: boolean; skipped: number } {
   if (!isRecord(value) || !Array.isArray(value.jobs)) throw new HermesError('protocol', 'Hermes sent an unexpected job list');
   const jobs: HermesJob[] = [];
+  const seen = new Set<string>();
+  let skipped = 0;
   for (const raw of value.jobs) {
     const job = asJob(raw);
-    if (!job) continue;
-    if (jobs.length >= max) return { jobs, truncated: true };
+    if (!job || seen.has(job.id)) {
+      skipped += 1;
+      continue;
+    }
+    if (jobs.length >= max) return { jobs, truncated: true, skipped };
+    seen.add(job.id);
     jobs.push(job);
   }
-  return { jobs, truncated: false };
+  return { jobs, truncated: false, skipped };
 }
 
 export function createJobsApi(transport: HermesTransport): JobsApi {

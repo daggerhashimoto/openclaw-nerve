@@ -16,17 +16,38 @@
  *   (:2061, :2067). A run from before Hermes 1.0 has an id that names its job,
  *   `cron_<job id>_<YYYYmmdd_HHMMSS>` (persistence/authority/bindings.py:43).
  *
- * So a session is a job's run when its id names the job, or its title names exactly one job that
- * existed when the run started. A renamed job's older runs carry the old name and are not found;
- * two jobs whose names share their first 60 characters cannot be told apart and neither gets
- * those runs. Script-only jobs make no session (hermes_cli/web_routers/cron.py:532); their last
- * run still shows from the job's own fields. `cron.runs` says it is partial for these reasons.
+ * A 1.0 run's session id does name its job, but only as a hash that also covers the path of
+ * Hermes' home directory (persistence/authority/bindings.py:46-54, the profile id being that path,
+ * gateway/session_authorities.py:207), which the sidecar does not know.
+ *
+ * A name is not an identity: jobs are renamed, and a name can pass from one job to another. So a
+ * title links a run to a job only on evidence:
+ * - the run's session id or title names the job id (pre-1.0 ids, "cron <job id>");
+ * - the sidecar saw that job hold that name both before and after the run started, and saw no other
+ *   job hold it then (`NameHistory`, kept in the state from every jobs list it reads);
+ * - or the run is the job's last one: the job is the only one named so now, and its `last_run_at`
+ *   was stamped just after the session ended.
+ * Any other run is left out. So a job's runs from before the sidecar first saw it are not listed,
+ * except its last; nor are runs of a job listed past the read limit, nor runs between two reads
+ * across which the job's name changed. Script-only jobs make no session
+ * (hermes_cli/web_routers/cron.py:532); their last run still shows from the job's own fields.
+ * `cron.runs` says it is partial for these reasons.
  */
+import { createHash } from 'node:crypto';
 import type { SessionKeyRule } from '../core/sessionDirectory.js';
-import type { HermesJob } from '../hermes/jobs.js';
+import { isHermesJobId, type HermesJob } from '../hermes/jobs.js';
 import type { HermesSession } from '../hermes/types.js';
 import { slugOf, type SessionKeys } from '../mapping/sessionKeys.js';
-import { isoMs, runStatusOf, type CronDeliveryStatus, type CronRunStatus } from './cronJobs.js';
+import type { ExtensionTable } from '../state/store.js';
+import {
+  deliveryOf,
+  isoMs,
+  LAST_RUN_AFTER_DELIVERY_MS,
+  LAST_RUN_AFTER_LOCAL_MS,
+  runStatusOf,
+  type CronDeliveryStatus,
+  type CronRunStatus,
+} from './cronJobs.js';
 
 /**
  * The cron room every Hermes cron run is filed under: `agent:<id>:cron:jobs:run:<session>`.
@@ -43,10 +64,13 @@ const PLAIN_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const TITLE_STAMP = /^\S{1,12} \d{1,2} \d{2}:\d{2}(?: #\d{1,6})?$/;
 const FALLBACK_TITLE = /^cron ([a-f0-9]{12})(?: #\d{1,6}| \S{1,6})?$/;
 const TITLE_SEPARATOR = ' · ';
-/** How long before a run a job may have been made and still own it: clocks of one host, so small. */
-const CREATED_SLACK_MS = 60_000;
-/** How long after a run's session ends Hermes may stamp the job's `last_run_at`. */
-const LAST_RUN_SLACK_MS = 300_000;
+/** The names kept per job, newest last; an older one falls out and its runs are no longer linked. */
+const MAX_NAME_SEGMENTS = 6;
+/** Jobs whose names the state keeps: twice the read limit, so deleted jobs age out. */
+export const NAME_HISTORY_JOBS = 4_000;
+/** How stale the stored end of a name may get before it is written again (one state write per job). */
+const NAME_PERSIST_MS = 5 * 60_000;
+const NAME_HASH = /^[0-9a-f]{16}$/;
 
 /** The job id a pre-1.0 cron run's session id names, or null. */
 export function legacyJobIdOf(sessionId: string): string | null {
@@ -59,7 +83,7 @@ export function cronRunKeyRule(keys: SessionKeys): SessionKeyRule {
   return {
     keyFor(session) {
       if (session.source !== 'cron') return null;
-      const root = session._lineage_root_id ?? session.id;
+      const root = rootOf(session);
       return `${prefix}${legacyJobIdOf(root) ?? CRON_RUN_ROOM}:run:${slugOf(root)}`;
     },
     sessionIdFor(key) {
@@ -78,15 +102,89 @@ export function titleBase(name: string): string {
   return Array.from(name.split(/\s+/).filter(Boolean).join(' ')).slice(0, 60).join('').trim();
 }
 
+/** A session's lineage root: its id when Hermes sends no root, or one that is not text. */
+function rootOf(session: HermesSession): string {
+  const root = session._lineage_root_id;
+  return typeof root === 'string' && root.length > 0 ? root : session.id;
+}
+
 /** The names Hermes may have titled a job's runs by. */
 function basesOf(job: HermesJob): string[] {
   const name = typeof job.name === 'string' ? job.name : '';
   const bases = [titleBase(name)];
-  // The API shows a nameless job under a label made from its prompt (cron/jobs.py:508-525), while
-  // a run is titled from the prompt itself (cron/scheduler.py:2445)
+  // The API shows a nameless job under a label made from its prompt's first 50 characters
+  // (cron/jobs.py:516-524), while a run is titled from the prompt itself (cron/scheduler.py:2445)
   const prompt = typeof job.prompt === 'string' ? job.prompt : '';
-  if (prompt && name.trim() === prompt.slice(0, 50).trim()) bases.push(titleBase(prompt));
-  return [...new Set(bases.filter((b) => b.length > 0))];
+  if (prompt && name.trim() === Array.from(prompt).slice(0, 50).join('').trim()) bases.push(titleBase(prompt));
+  return [...new Set(bases.filter((b) => b.length > 0))].sort();
+}
+
+/** A name as the state keeps it: a short hash, so the state holds no job's name. */
+export function nameHash(base: string): string {
+  return createHash('sha256').update(base, 'utf8').digest('hex').slice(0, 16);
+}
+
+function namesOf(job: HermesJob): string[] {
+  return basesOf(job).map(nameHash).sort();
+}
+
+/** One name a job was seen to hold: its hashes, and the first and last time the sidecar saw it. */
+export interface NameSegment {
+  h: string[];
+  f: number;
+  t: number;
+}
+
+/** The names the sidecar has seen a job hold, oldest first. */
+export interface NameHistory {
+  s: NameSegment[];
+}
+
+/** A stored history, or null for anything that is not one. */
+export function parseNameHistory(value: unknown): NameHistory | null {
+  if (!value || typeof value !== 'object' || !Array.isArray((value as NameHistory).s)) return null;
+  const segments: NameSegment[] = [];
+  for (const raw of (value as NameHistory).s.slice(-MAX_NAME_SEGMENTS)) {
+    if (!raw || typeof raw !== 'object') return null;
+    const { h, f, t } = raw as NameSegment;
+    if (!Array.isArray(h) || h.length === 0 || h.length > 2 || !h.every((x) => typeof x === 'string' && NAME_HASH.test(x))) return null;
+    if (typeof f !== 'number' || typeof t !== 'number' || !Number.isFinite(f) || !Number.isFinite(t) || f < 0 || t < f) return null;
+    segments.push({ h: [...h], f, t });
+  }
+  return segments.length > 0 ? { s: segments } : null;
+}
+
+/**
+ * Record the names these jobs hold now. A name seen again extends its segment (written at most
+ * every few minutes, or now with `exact`); a new name starts one. `since` is when a job made by the
+ * sidecar got its name (its creation), for a job the history does not hold yet.
+ */
+export function observeNames(
+  table: ExtensionTable<NameHistory>,
+  jobs: readonly HermesJob[],
+  now: number,
+  options: { exact?: boolean; since?: number } = {},
+): void {
+  for (const job of jobs) {
+    if (!isHermesJobId(job.id)) continue;
+    const h = namesOf(job);
+    if (h.length === 0) continue;
+    const key = h.join('\n');
+    const history = table.get(job.id);
+    const last = history?.s[history.s.length - 1];
+    if (!history || !last) {
+      const from = options.since !== undefined && options.since <= now ? options.since : now;
+      table.set(job.id, { s: [{ h, f: from, t: now }] });
+      continue;
+    }
+    if (last.h.join('\n') === key) {
+      if (now > last.t && (options.exact || now - last.t >= NAME_PERSIST_MS)) {
+        table.set(job.id, { s: [...history.s.slice(0, -1), { ...last, t: now }] });
+      }
+      continue;
+    }
+    table.set(job.id, { s: [...history.s, { h, f: now, t: now }].slice(-MAX_NAME_SEGMENTS) });
+  }
 }
 
 /** Read a run's title: the base a name made, or the job id a fallback title names. */
@@ -98,36 +196,78 @@ export function readRunTitle(title: unknown): { base: string } | { jobId: string
   return fallback ? { jobId: fallback[1] } : null;
 }
 
-/** Title bases to jobs, built once per read. */
-export class JobIndex {
-  private readonly byBase = new Map<string, HermesJob[]>();
-  readonly byId = new Map<string, HermesJob>();
+interface Holder {
+  id: string;
+  from: number;
+  to: number;
+}
 
-  constructor(jobs: readonly HermesJob[]) {
+/** How long after a run's session ends Hermes may stamp the job's last run (cronJobs.ts). */
+export function lastRunWindow(job: HermesJob): number {
+  return deliveryOf(job).local ? LAST_RUN_AFTER_LOCAL_MS : LAST_RUN_AFTER_DELIVERY_MS;
+}
+
+/** Which job a cron session is a run of, from one read of the jobs and the name history. */
+export class JobIndex {
+  readonly byId = new Map<string, HermesJob>();
+  private readonly holders = new Map<string, Holder[]>();
+  private readonly current = new Map<string, HermesJob[]>();
+  private readonly titles: boolean;
+
+  /**
+   * @param history the name history, observed with `jobs` at `now`; null when the read of the jobs
+   *   was cut short, so no name can be proved to belong to one job only, and titles link nothing
+   */
+  constructor(jobs: readonly HermesJob[], history: ExtensionTable<NameHistory> | null, now: number) {
+    this.titles = history !== null;
+    const currentKey = new Map<string, string>();
     for (const job of jobs) {
       this.byId.set(job.id, job);
-      for (const base of basesOf(job)) {
-        const list = this.byBase.get(base);
+      const names = namesOf(job);
+      currentKey.set(job.id, names.join('\n'));
+      for (const name of names) {
+        const list = this.current.get(name);
         if (list) list.push(job);
-        else this.byBase.set(base, [job]);
+        else this.current.set(name, [job]);
       }
+    }
+    for (const [id, entry] of history?.entries() ?? []) {
+      entry.s.forEach((segment, i) => {
+        // The name a listed job still holds runs on to now: it was seen in this very read
+        const held = i === entry.s.length - 1 && currentKey.get(id) === segment.h.join('\n');
+        for (const name of segment.h) {
+          const list = this.holders.get(name) ?? [];
+          list.push({ id, from: segment.f, to: held ? Math.max(now, segment.t) : segment.t });
+          this.holders.set(name, list);
+        }
+      });
     }
   }
 
-  /** The job id a cron session is a run of, or null when the API cannot tell. */
+  /** The job id a cron session is a run of, or null when the evidence does not name one job. */
   jobOf(session: HermesSession): string | null {
     if (session.source !== 'cron') return null;
-    const legacy = legacyJobIdOf(session._lineage_root_id ?? session.id);
+    const legacy = legacyJobIdOf(rootOf(session));
     if (legacy) return legacy;
     const read = readRunTitle(session.title);
     if (!read) return null;
     if ('jobId' in read) return read.jobId;
-    const startedMs = typeof session.started_at === 'number' ? session.started_at * 1000 : null;
-    const owners = (this.byBase.get(read.base) ?? []).filter((job) => {
-      const created = isoMs(job.created_at);
-      return startedMs === null || created === undefined || created <= startedMs + CREATED_SLACK_MS;
-    });
-    return owners.length === 1 ? owners[0].id : null;
+    // A job with neither name nor prompt is titled by its id (cron/scheduler.py:2445, :2058)
+    if (isHermesJobId(read.base)) return read.base;
+    if (!this.titles) return null;
+    const name = nameHash(read.base);
+    const started = secondsMs(session.started_at) ?? secondsMs(session.ended_at);
+    if (started !== undefined) {
+      const owners = new Set((this.holders.get(name) ?? []).filter((h) => h.from <= started && started <= h.to).map((h) => h.id));
+      if (owners.size === 1) return [...owners][0];
+      if (owners.size > 1) return null;
+    }
+    // Not seen then: only the run a job's own record stamps just after the session ended
+    const named = this.current.get(name) ?? [];
+    const ended = secondsMs(session.ended_at);
+    if (named.length !== 1 || ended === undefined) return null;
+    const last = isoMs(named[0].last_run_at);
+    return last !== undefined && last >= ended && last - ended <= lastRunWindow(named[0]) ? named[0].id : null;
   }
 }
 
@@ -165,6 +305,12 @@ function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** Text from Hermes, cut to a bound; undefined when it is not text. */
+function bounded(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string' || value.length === 0) return undefined;
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
 function secondsMs(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 && value < 8.64e12 ? Math.floor(value * 1000) : undefined;
 }
@@ -184,36 +330,38 @@ export function sessionEntry(session: HermesSession, job: HermesJob | undefined,
   return {
     ts: endedMs,
     jobId,
-    ...(typeof job?.name === 'string' && job.name ? { jobName: job.name } : {}),
+    ...(bounded(job?.name, 200) ? { jobName: bounded(job?.name, 200) } : {}),
     action: 'finished',
     ...(status ? { status } : {}),
-    ...(startedMs !== undefined ? { runAtMs: startedMs, durationMs: Math.max(0, endedMs - startedMs) } : {}),
+    ...(startedMs !== undefined && startedMs <= endedMs ? { runAtMs: startedMs, durationMs: endedMs - startedMs } : {}),
     sessionId: session.id,
-    ...(typeof session.model === 'string' && session.model ? { model: session.model } : {}),
+    ...(bounded(session.model, 200) ? { model: bounded(session.model, 200) } : {}),
     ...(Object.keys(usage).length > 0 ? { usage } : {}),
   };
 }
 
 /**
  * Lay the job's own record of its last run over the session of that run: Hermes' `last_status` and
- * `last_error` say more than the session's end. With no session for it (a script-only job, a
- * renamed job, a session beyond what was read), the last run is an entry of its own.
+ * `last_error` say more than the session's end. The session is the run's only when it is the job's
+ * latest to end before the stamp and ended just before it (`lastRunWindow`): Hermes records some
+ * runs with no session at all (a blocked configuration, a gated or script-only run, a forced
+ * release; cron/scheduler.py:1017, :3324), and such a run is an entry of its own, never moved onto
+ * the run before it. So is a last run whose session was not read.
  */
 export function withLastRun(entries: CronRunEntry[], job: HermesJob): CronRunEntry[] {
   const lastMs = isoMs(job.last_run_at);
   if (lastMs === undefined) return entries;
   const status = runStatusOf(job.last_status);
-  const error = typeof job.last_error === 'string' && job.last_error ? job.last_error : undefined;
-  const deliveryError = typeof job.last_delivery_error === 'string' && job.last_delivery_error ? job.last_delivery_error : undefined;
+  const error = bounded(job.last_error, 2_000);
+  const deliveryError = bounded(job.last_delivery_error, 2_000);
   const delivery: Pick<CronRunEntry, 'deliveryStatus' | 'deliveryError'> = job.last_status === 'delivery_failed' || deliveryError
     ? { deliveryStatus: 'not-delivered', ...(deliveryError ? { deliveryError } : {}) }
     : {};
-  let best: CronRunEntry | null = null;
+  let latest: CronRunEntry | null = null;
   for (const entry of entries) {
-    if (entry.jobId !== job.id) continue;
-    const from = entry.runAtMs ?? entry.ts;
-    if (lastMs >= from && lastMs <= entry.ts + LAST_RUN_SLACK_MS && (!best || entry.ts > best.ts)) best = entry;
+    if (entry.jobId === job.id && entry.sessionId && entry.ts <= lastMs && (!latest || entry.ts > latest.ts)) latest = entry;
   }
+  const best = latest && lastMs - latest.ts <= lastRunWindow(job) ? latest : null;
   if (best) {
     const merged: CronRunEntry = { ...best, ...(status ? { status } : {}), ...(error ? { error } : {}), ...delivery };
     return entries.map((entry) => (entry === best ? merged : entry));
@@ -221,7 +369,7 @@ export function withLastRun(entries: CronRunEntry[], job: HermesJob): CronRunEnt
   return [...entries, {
     ts: lastMs,
     jobId: job.id,
-    ...(typeof job.name === 'string' && job.name ? { jobName: job.name } : {}),
+    ...(bounded(job.name, 200) ? { jobName: bounded(job.name, 200) } : {}),
     action: 'finished',
     ...(status ? { status } : {}),
     ...(error ? { error } : {}),

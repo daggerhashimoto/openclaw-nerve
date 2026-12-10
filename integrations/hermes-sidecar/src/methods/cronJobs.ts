@@ -24,6 +24,7 @@ import { formatModelRef } from '../mapping/models.js';
 import {
   HERMES_JOB_NAME_MAX,
   HERMES_JOB_PROMPT_MAX,
+  isHermesJobId,
   type HermesJob,
   type HermesJobCreate,
   type HermesJobPatch,
@@ -76,9 +77,22 @@ const MAX_INTERVAL_MINUTES = 10 * 366 * 24 * 60;
 const MINUTE_MS = 60_000;
 /** One field of a cron expression as Hermes reads it (cron/jobs.py:813-814). */
 const CRON_FIELD = /^[A-Za-z\d*\-,/]+$/;
-/** An absolute timestamp with an explicit offset: one meaning wherever it is read. */
-const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+/**
+ * An absolute timestamp with an explicit offset: one meaning wherever it is read. Python's
+ * isoformat writes this form (`2026-12-09T21:40:51.877047+00:00`); a time without an offset is not
+ * read, because the sidecar would place it in its own host's zone rather than Hermes'.
+ */
+const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|([+-])(\d{2}):(\d{2}))$/;
 const TIMEZONE = /^[A-Za-z0-9_+\-/]{1,64}$/;
+/**
+ * How long after a run's session ends Hermes stamps the job's last run. Only bookkeeping runs in
+ * between for a job that keeps its result inside (captured: about one second,
+ * hs-03-jobs-get-after-run.json against hs-03-jobs-sessions-source-cron.json); a delivering job
+ * sends its result first (cron/scheduler.py:2997-3010), each send bounded by a 60 s timeout by
+ * default (cron/scheduler_delivery.py:758-770).
+ */
+export const LAST_RUN_AFTER_LOCAL_MS = 30_000;
+export const LAST_RUN_AFTER_DELIVERY_MS = 180_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -92,11 +106,84 @@ function cut(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-/** A Hermes timestamp (Python isoformat, with an offset) as epoch milliseconds. */
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * A timestamp with an offset as epoch milliseconds; undefined for anything else. Every calendar
+ * field is checked: `Date.parse` turns February 29 of a common year into March 1, where Python's
+ * `fromisoformat` refuses it.
+ */
 export function isoMs(value: unknown): number | undefined {
   if (typeof value !== 'string' || value.length > 64) return undefined;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) && ms >= 0 && ms <= MAX_TIMESTAMP_MS ? Math.floor(ms) : undefined;
+  const m = ISO_INSTANT.exec(value);
+  if (!m) return undefined;
+  const [year, month, day, hour, minute] = [m[1], m[2], m[3], m[4], m[5]].map(Number);
+  const second = m[6] === undefined ? 0 : Number(m[6]);
+  if (year < 1970 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) || hour > 23 || minute > 59 || second > 59) return undefined;
+  let offsetMinutes = 0;
+  if (m[8] !== 'Z') {
+    const hours = Number(m[10]);
+    const minutes = Number(m[11]);
+    if (hours > 23 || minutes > 59) return undefined;
+    offsetMinutes = (m[9] === '-' ? -1 : 1) * (hours * 60 + minutes);
+  }
+  const millis = m[7] === undefined ? 0 : Math.floor(Number(`0.${m[7]}`) * 1000);
+  const ms = Date.UTC(year, month - 1, day, hour, minute, second, millis) - offsetMinutes * MINUTE_MS;
+  return Number.isFinite(ms) && ms >= 0 && ms <= MAX_TIMESTAMP_MS ? ms : undefined;
+}
+
+/** Python's truth value of a JSON value: what Hermes makes of `if job.get(...)`. */
+export function pyTruthy(value: unknown): boolean {
+  if (value === undefined || value === null || value === false || value === 0 || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (isRecord(value)) return Object.keys(value).length > 0;
+  return true;
+}
+
+/**
+ * Whether Hermes' scheduler may fire the job (cron/jobs.py:537 `is_job_runnable`): `enabled`
+ * (absent counts as on) by Python's truth, and no pause marker (`state` "paused" or `paused_at`).
+ * Nerve shows this as the job's `enabled`.
+ */
+export function isRunnable(job: HermesJob): boolean {
+  const enabled = job.enabled === undefined ? true : pyTruthy(job.enabled);
+  return enabled && !(job.state === 'paused' || pyTruthy(job.paused_at));
+}
+
+/**
+ * Where Hermes sends a job's result, read as Hermes reads `deliver` (cron/scheduler_delivery.py:875
+ * `_normalize_deliver_value`, and `== "local"` at :981): absent, null or "" is local; a list is its
+ * items joined with commas, local when none is left; any other value is its Python `str()`, which
+ * is never "local". `target` is the text to show, null when a part of it cannot be read here.
+ */
+export function deliveryOf(job: HermesJob): { local: boolean; target: string | null } {
+  const value = job.deliver;
+  if (value === undefined || value === null || value === '') return { local: true, target: null };
+  if (typeof value === 'string') return value === 'local' ? { local: true, target: null } : { local: false, target: value.trim() || value };
+  const item = (part: unknown): string | null => {
+    if (typeof part === 'string') return part.trim();
+    if (typeof part === 'number' && Number.isFinite(part)) return String(part);
+    if (typeof part === 'boolean') return part ? 'True' : 'False';
+    if (part === null) return 'None';
+    return null;
+  };
+  if (Array.isArray(value)) {
+    const parts = value.slice(0, 50).map(item);
+    if (parts.some((part) => part === null) || value.length > 50) return { local: false, target: null };
+    const joined = (parts as string[]).filter((part) => part.length > 0).join(',');
+    return joined === '' ? { local: true, target: null } : { local: joined === 'local', target: joined === 'local' ? null : joined };
+  }
+  return { local: false, target: item(value) };
+}
+
+function strings(value: unknown, max = 50): string[] {
+  return Array.isArray(value) ? value.slice(0, max).filter((v): v is string => typeof v === 'string') : [];
+}
+
+function count(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 /** A refusal that names the field, as OpenClaw words invalid params (`invalid <method> params: ...`). */
@@ -111,9 +198,11 @@ export function scheduleFromHermes(job: HermesJob): { schedule: CronSchedule; re
   const s = job.schedule;
   if (isRecord(s)) {
     const expr = text(s.expr);
-    if (s.kind === 'cron' && expr) {
+    const fields = expr ? expr.trim().split(/\s+/) : [];
+    // Five fields only: OpenClaw reads a sixth as seconds first, Hermes' croniter as seconds last
+    if (s.kind === 'cron' && expr && expr.length <= 200 && fields.length === 5 && fields.every((f) => CRON_FIELD.test(f))) {
       const tz = text(job.timezone);
-      return { schedule: { kind: 'cron', expr: expr.trim(), ...(tz ? { tz } : {}) }, readable: true };
+      return { schedule: { kind: 'cron', expr: fields.join(' '), ...(tz ? { tz: tz.trim() } : {}) }, readable: true };
     }
     if (s.kind === 'interval' && typeof s.minutes === 'number' && Number.isSafeInteger(s.minutes) && s.minutes > 0) {
       return { schedule: { kind: 'every', everyMs: s.minutes * MINUTE_MS }, readable: true };
@@ -147,12 +236,8 @@ export function runStatusOf(lastStatus: unknown): CronRunStatus | undefined {
 
 function deliveryStatusOf(job: HermesJob): CronDeliveryStatus | undefined {
   if (job.last_status === 'delivery_failed' || text(job.last_delivery_error)) return 'not-delivered';
-  if (!job.last_run_at) return undefined;
-  return isLocal(job) ? 'not-requested' : undefined;
-}
-
-function isLocal(job: HermesJob): boolean {
-  return (job.deliver ?? 'local').trim().toLowerCase() === 'local';
+  if (isoMs(job.last_run_at) === undefined) return undefined;
+  return deliveryOf(job).local ? 'not-requested' : undefined;
 }
 
 function hasPrompt(job: HermesJob): boolean {
@@ -161,33 +246,45 @@ function hasPrompt(job: HermesJob): boolean {
 
 /** What Nerve sees as the prompt of a job that has none (one that runs skills or a script only). */
 function promptlessMessage(job: HermesJob): string {
-  const skills = Array.isArray(job.skills) ? job.skills.filter((s): s is string => typeof s === 'string') : [];
+  const skills = strings(job.skills);
   if (skills.length > 0) return cut(`(no prompt: this Hermes job runs the skills ${skills.join(', ')})`, 500);
-  if (job.no_agent) return '(no prompt: this Hermes job runs a script)';
+  if (pyTruthy(job.no_agent)) return '(no prompt: this Hermes job runs a script)';
   return '(no prompt)';
 }
 
 /** The parts of a Hermes job OpenClaw's shape has no field for, said in words. */
 function describeExtras(job: HermesJob, readable: boolean): string | undefined {
   const parts: string[] = [];
+  if (!isHermesJobId(job.id)) parts.push('its id is not one Hermes\' API can address, so it can only be changed in Hermes');
   if (job.state === 'completed') parts.push('finished: Hermes will not run it again');
   if (job.state === 'error') parts.push('Hermes could not work out its next run');
-  if (!readable) parts.push(`a schedule this sidecar cannot read (Hermes shows "${cut(text(job.schedule_display) ?? '?', 120)}")`);
-  if (job.enabled === false && text(job.paused_reason)) parts.push(`paused: ${cut(job.paused_reason!.trim(), 200)}`);
-  const skills = Array.isArray(job.skills) ? job.skills.filter((s): s is string => typeof s === 'string') : [];
+  if (!readable) parts.push(`a schedule this sidecar cannot read (Hermes shows "${cut(text(job.schedule_display)?.trim() ?? '?', 120)}")`);
+  const pausedReason = text(job.paused_reason);
+  if (!isRunnable(job)) {
+    // A record switched on that still carries a pause marker does not fire (cron/jobs.py:537)
+    const switchedOn = job.enabled === undefined || pyTruthy(job.enabled);
+    if (switchedOn) parts.push('marked paused, so Hermes does not run it');
+    if (pausedReason) parts.push(`paused: ${cut(pausedReason.trim(), 200)}`);
+  }
+  const skills = strings(job.skills);
   if (skills.length > 0 && hasPrompt(job)) parts.push(`also loads the skills ${cut(skills.join(', '), 200)}`);
-  if (job.no_agent) parts.push('runs a script instead of an agent turn');
+  if (pyTruthy(job.no_agent)) parts.push('runs a script instead of an agent turn');
   else if (text(job.script)) parts.push("adds a script's output to the prompt");
   if (text(job.monitor_script) || text(job.monitor_url)) parts.push('runs only when its monitor reports a change');
-  if (!isLocal(job)) parts.push(`delivers its result to ${cut((job.deliver ?? '').trim(), 200)}`);
-  const times = job.repeat?.times;
-  if (typeof times === 'number' && times > 0 && !(isRecord(job.schedule) && job.schedule.kind === 'once' && times === 1)) {
-    parts.push(`runs ${times} times (${job.repeat?.completed ?? 0} done)`);
+  const delivery = deliveryOf(job);
+  if (!delivery.local) parts.push(delivery.target ? `delivers its result to ${cut(delivery.target, 200)}` : 'delivers its result to a target this sidecar cannot read');
+  const repeat = isRecord(job.repeat) ? job.repeat : null;
+  const times = count(repeat?.times);
+  if (times !== undefined && times > 0 && !(isRecord(job.schedule) && job.schedule.kind === 'once' && times === 1)) {
+    parts.push(`runs ${times} times (${count(repeat?.completed) ?? 0} done)`);
   }
   if (job.context_from !== null && job.context_from !== undefined) parts.push('reads the latest output of other jobs');
-  if (Array.isArray(job.enabled_toolsets)) parts.push(`tools limited to ${cut(job.enabled_toolsets.join(', ') || 'none', 200)}`);
+  if (Array.isArray(job.enabled_toolsets)) parts.push(`tools limited to ${cut(strings(job.enabled_toolsets).join(', ') || 'none', 200)}`);
   if (text(job.workdir)) parts.push('runs in a working directory of its own');
-  if (text(job.reasoning_effort)) parts.push(`reasoning effort ${cut(job.reasoning_effort!, 40)}`);
+  if (text(job.reasoning_effort)) parts.push(`reasoning effort ${cut(job.reasoning_effort!.trim(), 40)}`);
+  // A pinned zone shows as the schedule's own zone only on a cron expression
+  const zone = text(job.timezone);
+  if (zone && !(isRecord(job.schedule) && job.schedule.kind === 'cron')) parts.push(`keeps its times in the zone ${cut(zone.trim(), 64)}`);
   if (parts.length === 0) return undefined;
   return cut(`Hermes job: ${parts.join('; ')}.`, MAX_DESCRIPTION);
 }
@@ -197,7 +294,7 @@ function modelOf(job: HermesJob): string | undefined {
   const model = text(job.model);
   if (!model) return undefined;
   const provider = text(job.provider);
-  return provider ? formatModelRef({ provider: provider.trim(), model: model.trim() }) : model.trim();
+  return cut(provider ? formatModelRef({ provider: provider.trim(), model: model.trim() }) : model.trim(), 300);
 }
 
 /** A Hermes job as OpenClaw's CronJob. */
@@ -213,7 +310,7 @@ export function toCronJob(job: HermesJob, agentId: string): CronJobView {
     ...(isoMs(job.last_run_at) !== undefined ? { lastRunAtMs: isoMs(job.last_run_at) } : {}),
     ...(status ? { lastRunStatus: status, lastStatus: status } : {}),
     ...(text(job.last_error) ? { lastError: cut(job.last_error!, 2_000) } : {}),
-    ...(typeof job.failure_streak === 'number' && Number.isSafeInteger(job.failure_streak) && job.failure_streak >= 0 ? { consecutiveErrors: job.failure_streak } : {}),
+    ...(count(job.failure_streak) !== undefined ? { consecutiveErrors: count(job.failure_streak) } : {}),
     ...(delivery ? { lastDeliveryStatus: delivery } : {}),
     ...(text(job.last_delivery_error) ? { lastDeliveryError: cut(job.last_delivery_error!, 2_000) } : {}),
   };
@@ -224,14 +321,14 @@ export function toCronJob(job: HermesJob, agentId: string): CronJobView {
     agentId,
     name: cut(text(job.name)?.trim() ?? job.id, HERMES_JOB_NAME_MAX),
     ...(description ? { description } : {}),
-    enabled: job.enabled !== false,
+    enabled: isRunnable(job),
     createdAtMs,
     updatedAtMs,
     schedule,
     sessionTarget: 'isolated',
     wakeMode: 'now',
-    payload: { kind: 'agentTurn', message: hasPrompt(job) ? job.prompt! : promptlessMessage(job), ...(model ? { model } : {}) },
-    delivery: isLocal(job) ? { mode: 'none' } : { mode: 'announce' },
+    payload: { kind: 'agentTurn', message: hasPrompt(job) ? cut(job.prompt!, 20_000) : promptlessMessage(job), ...(model ? { model } : {}) },
+    delivery: deliveryOf(job).local ? { mode: 'none' } : { mode: 'announce' },
     state,
   };
 }
@@ -252,67 +349,96 @@ function checkKeys(method: string, field: string, value: Record<string, unknown>
   }
 }
 
+const SCHEDULE_KEYS: Record<string, readonly string[]> = {
+  cron: ['kind', 'expr', 'tz', 'staggerMs'],
+  every: ['kind', 'everyMs', 'anchorMs'],
+  at: ['kind', 'at'],
+};
+
+/**
+ * Refuse a schedule's kind, its keys and its options Hermes has no equivalent for. Separate from the
+ * translation so an update checks them before it decides that the schedule did not change.
+ */
+export function checkScheduleShape(method: string, value: unknown): asserts value is Record<string, unknown> {
+  if (!isRecord(value)) throw refuse(method, 'schedule', 'must be an object');
+  const keys = typeof value.kind === 'string' ? SCHEDULE_KEYS[value.kind] : undefined;
+  if (!keys) {
+    throw refuse(method, 'schedule.kind', `${typeof value.kind === 'string' ? `"${cut(value.kind, 40)}" ` : ''}has no Hermes equivalent: Hermes schedules at, every and cron only`);
+  }
+  checkKeys(method, 'schedule', value, keys);
+  if (value.kind === 'cron') {
+    if (value.staggerMs !== undefined && value.staggerMs !== null && value.staggerMs !== 0) {
+      throw refuse(method, 'schedule.staggerMs', 'has no Hermes equivalent: Hermes runs a cron job at its exact time');
+    }
+    if (value.tz !== undefined && value.tz !== null && value.tz !== '' && (typeof value.tz !== 'string' || !TIMEZONE.test(value.tz))) {
+      throw refuse(method, 'schedule.tz', 'must be an IANA time zone name');
+    }
+  }
+  if (value.kind === 'every' && value.anchorMs !== undefined && value.anchorMs !== null) {
+    throw refuse(method, 'schedule.anchorMs', 'has no Hermes equivalent: Hermes counts an interval from the job\'s last run');
+  }
+}
+
+/** A cron schedule's zone as sent: undefined for none. */
+function zoneOf(value: Record<string, unknown>): string | undefined {
+  return typeof value.tz === 'string' && value.tz !== '' ? value.tz : undefined;
+}
+
+/** A cron expression as Hermes would store it, or null when it is not five plain fields. */
+function cronExpr(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 200) return null;
+  const fields = value.trim().split(/\s+/);
+  // Five fields only: a sixth is seconds in OpenClaw (croner) but means something else to
+  // Hermes' croniter, and Hermes checks the first five with this pattern (cron/jobs.py:813-814).
+  // A minute field that starts with a word would reach Hermes' phrase parser first (:801).
+  if (fields.length !== 5 || !fields.every((f) => CRON_FIELD.test(f)) || !/^[\d*]/.test(fields[0])) return null;
+  return fields.join(' ');
+}
+
 /** Translate an OpenClaw schedule, refusing what Hermes cannot run exactly. */
 export function scheduleToHermes(method: string, value: unknown): HermesScheduleWrite {
-  if (!isRecord(value)) throw refuse(method, 'schedule', 'must be an object');
+  checkScheduleShape(method, value);
   switch (value.kind) {
     case 'cron': {
-      checkKeys(method, 'schedule', value, ['kind', 'expr', 'tz', 'staggerMs']);
       if (typeof value.expr !== 'string') throw refuse(method, 'schedule.expr', 'is required');
-      const fields = value.expr.trim().split(/\s+/);
-      // Five fields only: a sixth is seconds in OpenClaw (croner) but means something else to
-      // Hermes' croniter, and Hermes checks the first five with this pattern (cron/jobs.py:813-814).
-      // A minute field that starts with a word would reach Hermes' phrase parser first (:801).
-      if (value.expr.length > 200 || fields.length !== 5 || !fields.every((f) => CRON_FIELD.test(f)) || !/^[\d*]/.test(fields[0])) {
-        throw refuse(method, 'schedule.expr', 'must be a five-field cron expression (minute hour day month weekday)');
-      }
-      if (value.staggerMs !== undefined && value.staggerMs !== null && value.staggerMs !== 0) {
-        throw refuse(method, 'schedule.staggerMs', 'has no Hermes equivalent: Hermes runs a cron job at its exact time');
-      }
-      let timezone: string | null = null;
-      if (value.tz !== undefined && value.tz !== null && value.tz !== '') {
-        if (typeof value.tz !== 'string' || !TIMEZONE.test(value.tz)) throw refuse(method, 'schedule.tz', 'must be an IANA time zone name');
-        timezone = value.tz;
-      }
-      return { schedule: fields.join(' '), timezone, oneShot: false };
+      const expr = cronExpr(value.expr);
+      if (!expr) throw refuse(method, 'schedule.expr', 'must be a five-field cron expression (minute hour day month weekday)');
+      return { schedule: expr, timezone: zoneOf(value) ?? null, oneShot: false };
     }
     case 'every': {
-      checkKeys(method, 'schedule', value, ['kind', 'everyMs', 'anchorMs']);
       const ms = value.everyMs;
       if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms <= 0) throw refuse(method, 'schedule.everyMs', 'must be a positive integer');
       // Hermes keeps intervals in whole minutes (cron/jobs.py:784 `_interval_schedule`)
       if (ms % MINUTE_MS !== 0 || ms / MINUTE_MS > MAX_INTERVAL_MINUTES) {
         throw refuse(method, 'schedule.everyMs', 'must be a whole number of minutes (Hermes schedules intervals in minutes), at most ten years');
       }
-      if (value.anchorMs !== undefined && value.anchorMs !== null) {
-        throw refuse(method, 'schedule.anchorMs', 'has no Hermes equivalent: Hermes counts an interval from the job\'s last run');
-      }
       // "every Nm" is a recurring interval (cron/jobs.py:808-809)
       return { schedule: `every ${ms / MINUTE_MS}m`, oneShot: false };
     }
-    case 'at': {
-      checkKeys(method, 'schedule', value, ['kind', 'at']);
-      const ms = typeof value.at === 'string' && ISO_WITH_ZONE.test(value.at) ? isoMs(value.at) : undefined;
-      if (ms === undefined) throw refuse(method, 'schedule.at', 'must be an ISO 8601 time with a zone offset or Z');
-      // An ISO timestamp is a one-shot (cron/jobs.py:819-837); with its offset it means the same instant everywhere
+    default: {
+      // An ISO timestamp is a one-shot (cron/jobs.py:819-837); with its offset it means the same
+      // instant everywhere. A date that is not on the calendar is refused here, not moved.
+      const ms = isoMs(value.at);
+      if (ms === undefined) throw refuse(method, 'schedule.at', 'must be a valid ISO 8601 date and time with a zone offset or Z');
       return { schedule: new Date(ms).toISOString().replace(/Z$/, '+00:00'), oneShot: true };
     }
-    default:
-      throw refuse(method, 'schedule.kind', `${typeof value.kind === 'string' ? `"${cut(value.kind, 40)}" ` : ''}has no Hermes equivalent: Hermes schedules at, every and cron only`);
   }
 }
 
-/** The same schedule, as compared for an update: an unchanged schedule is not sent again. */
-export function sameSchedule(value: unknown, current: CronSchedule): boolean {
-  if (!isRecord(value) || value.kind !== current.kind) return false;
-  if (current.kind === 'cron') {
-    const tz = value.tz === null || value.tz === undefined || value.tz === '' ? undefined : value.tz;
-    const staggerOff = value.staggerMs === undefined || value.staggerMs === null || value.staggerMs === 0;
-    return typeof value.expr === 'string' && value.expr.trim().split(/\s+/).join(' ') === current.expr.split(/\s+/).join(' ')
-      && tz === current.tz && staggerOff;
-  }
-  if (current.kind === 'every') return value.everyMs === current.everyMs && (value.anchorMs === undefined || value.anchorMs === null);
-  return typeof value.at === 'string' && isoMs(value.at) === isoMs(current.at);
+/**
+ * Whether a schedule sent back is the job's own, so an update does not send it again. A one-shot
+ * time also matches when it is the stored time cut to the minute: Nerve's dialog shows and rebuilds
+ * the time to the minute (src/features/workspace/tabs/CronDialog.tsx `isoToLocal`), so saving an
+ * unchanged job would otherwise move a time with seconds earlier.
+ */
+export function sameSchedule(value: Record<string, unknown>, current: CronSchedule): boolean {
+  if (value.kind !== current.kind) return false;
+  if (current.kind === 'cron') return cronExpr(value.expr) === current.expr && zoneOf(value) === current.tz;
+  if (current.kind === 'every') return value.everyMs === current.everyMs;
+  const sent = isoMs(value.at);
+  const stored = isoMs(current.at);
+  if (sent === undefined || stored === undefined) return false;
+  return sent === stored || (sent % MINUTE_MS === 0 && sent === Math.floor(stored / MINUTE_MS) * MINUTE_MS);
 }
 
 /** Fields of OpenClaw's job and payload that Hermes has nothing for, refused unless empty. */
@@ -449,6 +575,35 @@ export interface UpdatePlan {
 
 const UPDATE_FIELDS = ADD_FIELDS;
 
+/**
+ * The schedule part of an update. Options with no equivalent are refused first, even when the rest
+ * is unchanged. An unchanged schedule is not sent: Hermes keeps its own wording of it (`weekdays at
+ * 9am` reads back as `0 9 * * 1-5`) and the exact time of a one-shot. A change to a cron
+ * expression's zone alone sends only `timezone`, which Hermes applies without parsing the schedule
+ * again (cron/jobs.py:2127-2133). A zone the job pins while Nerve does not show it (on an interval
+ * or a one-shot) is not cleared by a cron schedule sent without one.
+ */
+function planSchedule(method: string, job: HermesJob, value: unknown, current: CronSchedule, out: HermesJobPatch): void {
+  checkScheduleShape(method, value);
+  const { readable } = scheduleFromHermes(job);
+  const unchanged = readable
+    ? sameSchedule(value, current)
+    // A schedule the sidecar cannot read comes back as Hermes' words for it: unchanged when they are
+    : current.kind === 'cron' && value.kind === 'cron' && typeof value.expr === 'string' && zoneOf(value) === undefined
+      && value.expr.trim().split(/\s+/).join(' ') === current.expr.split(/\s+/).join(' ');
+  if (unchanged) return;
+  if (job.state === 'completed') {
+    throw refuse(method, 'schedule', 'cannot change: this Hermes job has finished and Hermes will not schedule it again; create a new job');
+  }
+  const next = scheduleToHermes(method, value);
+  const pinned = text(job.timezone)?.trim() ?? null;
+  const zoneOnly = readable && current.kind === 'cron' && value.kind === 'cron' && cronExpr(value.expr) === current.expr;
+  if (!zoneOnly) out.schedule = next.schedule;
+  if (next.timezone === undefined || next.timezone === pinned) return;
+  // The zone shows on a cron expression only: one sent without a zone clears it only when it showed
+  if (next.timezone !== null || current.kind === 'cron') out.timezone = next.timezone;
+}
+
 /** `cron.update`'s patch against the job as it is now. Unchanged fields are left out. */
 export function planUpdate(job: HermesJob, patch: unknown, agentId: string): UpdatePlan {
   const method = 'cron.update';
@@ -468,15 +623,7 @@ export function planUpdate(job: HermesJob, patch: unknown, agentId: string): Upd
     const name = checkName(method, patch.name);
     if (name !== current.name) out.name = name;
   }
-  if (patch.schedule !== undefined && patch.schedule !== null && !sameSchedule(patch.schedule, current.schedule)) {
-    if (job.state === 'completed') {
-      throw refuse(method, 'schedule', 'cannot change: this Hermes job has finished and Hermes will not schedule it again; create a new job');
-    }
-    const next = scheduleToHermes(method, patch.schedule);
-    out.schedule = next.schedule;
-    // A cron expression's zone is the job's; set or clear it only when it changes
-    if (next.timezone !== undefined && next.timezone !== (text(job.timezone) ?? null)) out.timezone = next.timezone;
-  }
+  if (patch.schedule !== undefined && patch.schedule !== null) planSchedule(method, job, patch.schedule, current.schedule, out);
   if (patch.payload !== undefined && patch.payload !== null) {
     if (!isRecord(patch.payload)) throw refuse(method, 'payload', 'must be an object');
     const payload = patch.payload;
@@ -497,7 +644,7 @@ export function planUpdate(job: HermesJob, patch: unknown, agentId: string): Upd
   if (patch.delivery !== undefined && patch.delivery !== null) {
     if (!isRecord(patch.delivery)) throw refuse(method, 'delivery', 'must be an object');
     const delivery = patch.delivery;
-    for (const key of Object.keys(delivery)) if (key !== 'mode' && !isEmpty(delivery[key])) throw refuse(method, `delivery.${key}`, 'cannot be set from here: where a Hermes job delivers its result is set in Hermes');
+    for (const key of Object.keys(delivery)) if (key !== 'mode' && !isEmpty(delivery[key])) throw refuse(method, `delivery.${cut(key, 64)}`, 'cannot be set from here: where a Hermes job delivers its result is set in Hermes');
     if (delivery.mode === 'none') {
       if (current.delivery.mode !== 'none') out.deliver = 'local';
     } else if (delivery.mode === 'announce') {

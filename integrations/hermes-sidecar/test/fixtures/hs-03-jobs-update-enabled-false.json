@@ -1,0 +1,90 @@
+{
+  "capture": "jobs-update-enabled-false",
+  "area": "jobs",
+  "captured_at": "2026-12-09T21:40:51.964534Z",
+  "provenance": {
+    "hermes_version": "1.0.0",
+    "hermes_commit": "2e0157dd930767521e3f9ed1a7f61a7b59a0576d",
+    "source": "captured from Hermes v1.0.0 at commit 2e0157dd on 2026-12-09",
+    "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "handler": "gateway/platforms/api_server_cron_jobs.py:43",
+  "note": "enabled=false.",
+  "request": {
+    "method": "PATCH",
+    "path": "/api/jobs/07ef41b0e7f1",
+    "headers": {
+      "Authorization": "Bearer <API_SERVER_KEY>",
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "enabled": false
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "X-XSS-Protection": "0",
+      "Referrer-Policy": "no-referrer",
+      "Content-Length": "1029",
+      "Server": "Python/3.14 aiohttp/3.14.5"
+    },
+    "elapsed_ms": 6,
+    "body": {
+      "job": {
+        "id": "07ef41b0e7f1",
+        "name": "hsr0-cron-expr-renamed",
+        "prompt": "Reply with the single word: hsr0-cron-ok. Do not use any tools. (edited)",
+        "skills": [],
+        "skill": null,
+        "model": null,
+        "provider": null,
+        "base_url": null,
+        "script": null,
+        "no_agent": false,
+        "monitor_script": null,
+        "monitor_url": null,
+        "monitor_state": null,
+        "context_from": null,
+        "schedule": {
+          "kind": "cron",
+          "expr": "30 8 * * 1-5",
+          "display": "30 8 * * 1-5"
+        },
+        "schedule_display": "30 8 * * 1-5",
+        "repeat": {
+          "times": null,
+          "completed": 0
+        },
+        "enabled": false,
+        "state": "scheduled",
+        "paused_at": null,
+        "paused_reason": null,
+        "created_at": "2026-12-09T21:40:51.877047+00:00",
+        "next_run_at": "2026-12-10T08:30:00+00:00",
+        "last_run_at": null,
+        "last_status": null,
+        "last_error": null,
+        "last_delivery_error": null,
+        "last_delivery_unverified": null,
+        "last_failure": null,
+        "failure_streak": 0,
+        "deliver": "local",
+        "origin": {
+          "platform": "api_server",
+          "chat_id": "api",
+          "source_ip": "127.0.0.1",
+          "peer_ip": "127.0.0.1"
+        },
+        "enabled_toolsets": null,
+        "workdir": null
+      }
+    }
+  }
+}

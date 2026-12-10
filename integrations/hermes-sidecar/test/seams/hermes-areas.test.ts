@@ -158,12 +158,12 @@ describe('sessions, runs and health calls', () => {
 
 describe('error envelopes', () => {
   it('reads the jobs routes\' plain-text error as the message', async () => {
-    fake.route('GET', '/api/jobs/:id', (_req, res) => {
+    fake.route('GET', '/api/jobs/:id/envelope', (_req, res) => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Job not found: nope' }));
     });
     const transport = (await import('../../src/hermes/http.js')).createHttpTransport({ baseUrl: new URL(fake.url), apiKey: FAKE_API_KEY, timeoutMs: 1_000 });
-    await expect(transport.request({ method: 'GET', path: ['api', 'jobs', 'nope'] })).rejects.toMatchObject({ status: 404, message: expect.stringContaining('Job not found: nope') });
+    await expect(transport.request({ method: 'GET', path: ['api', 'jobs', 'nope', 'envelope'] })).rejects.toMatchObject({ status: 404, message: expect.stringContaining('Job not found: nope') });
     transport.close();
   });
 });

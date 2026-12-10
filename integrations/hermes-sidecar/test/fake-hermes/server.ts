@@ -34,11 +34,6 @@ interface Route {
   auth: boolean;
 }
 
-/**
- * A one-shot delay on a route: `before` holds the request back before the handler sees it (the
- * answer reflects the store as it is after the wait); `after` builds the answer now and holds its
- * body back (the answer reflects the store as it was).
- */
 /** A one-shot failure on a route: the next `remaining` requests get `status` with Hermes' error envelope. */
 interface FailRule {
   method: string;
@@ -48,12 +43,27 @@ interface FailRule {
   remaining: number;
 }
 
+/**
+ * A one-shot delay on a route: `before` holds the request back before the handler sees it (the
+ * answer reflects the store as it is after the wait); `after` builds the answer now and holds its
+ * body back (the answer reflects the store as it was).
+ */
 interface DelayRule {
   method: string;
   pattern: string;
   ms: number;
   mode: 'before' | 'after';
   remaining: number;
+  /** Held until released instead of for `ms` (`holdNext`). */
+  hold?: { reached: () => void; released: Promise<void> };
+  /** Only requests whose query this accepts. */
+  match?: (query: URLSearchParams) => boolean;
+}
+
+/** A request `holdNext` holds: `reached` once it is held, `release()` lets it go on. */
+export interface HeldRequest {
+  reached: Promise<void>;
+  release(): void;
 }
 
 export interface LoggedRequest {
@@ -131,6 +141,20 @@ export class FakeHermes {
   }
 
   /**
+   * Hold the next request to a route until `release()`: `before` before the handler runs, `after`
+   * with its answer built and waiting; `match` picks requests by their query. For races that a timed
+   * delay would only make likely.
+   */
+  holdNext(method: string, pattern: string, options: { mode?: 'before' | 'after'; match?: (query: URLSearchParams) => boolean } = {}): HeldRequest {
+    let reached!: () => void;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { reached = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    this.delays.push({ method, pattern, ms: 0, mode: options.mode ?? 'before', remaining: 1, hold: { reached, released }, match: options.match });
+    return { reached: held, release };
+  }
+
+  /**
    * Fail the next `times` requests to a route with `status` (a page that cannot be read, a Hermes
    * that is busy): HS-09's scripted controls, and any card's error paths.
    */
@@ -154,8 +178,8 @@ export class FakeHermes {
     return rule;
   }
 
-  private takeDelay(route: Route): DelayRule | null {
-    const rule = this.delays.find((d) => d.method === route.method && d.pattern === route.pattern && d.remaining > 0);
+  private takeDelay(route: Route, query: URLSearchParams): DelayRule | null {
+    const rule = this.delays.find((d) => d.method === route.method && d.pattern === route.pattern && d.remaining > 0 && (!d.match || d.match(query)));
     if (!rule) return null;
     rule.remaining -= 1;
     return rule;
@@ -271,12 +295,16 @@ export class FakeHermes {
       sendError(res, failure.status, 'fake hermes is failing this route on purpose', failure.code);
       return;
     }
-    const delay = this.takeDelay(found.route);
-    if (delay?.mode === 'before') await new Promise((resolve) => setTimeout(resolve, delay.ms));
+    const delay = this.takeDelay(found.route, url.searchParams);
+    const wait = (rule: DelayRule) => {
+      rule.hold?.reached();
+      return rule.hold ? rule.hold.released : new Promise<void>((resolve) => setTimeout(resolve, rule.ms));
+    };
+    if (delay?.mode === 'before') await wait(delay);
     if (delay?.mode === 'after') {
       const end = res.end.bind(res) as (...args: unknown[]) => http.ServerResponse;
       res.end = ((...args: unknown[]) => {
-        setTimeout(() => end(...args), delay.ms);
+        void wait(delay).then(() => end(...args));
         return res;
       }) as typeof res.end;
     }

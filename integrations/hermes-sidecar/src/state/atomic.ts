@@ -8,8 +8,33 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+/** A file-mode change that failed, said plainly: the sidecar does not run with state others can read. */
+export class PrivacyError extends Error {
+  constructor(what: string, target: string, mode: number, cause: unknown) {
+    const code = (cause as NodeJS.ErrnoException | null)?.code ?? 'error';
+    super(`cannot make ${what} private (chmod ${mode.toString(8)} ${target}): ${code}`);
+    this.name = 'PrivacyError';
+  }
+}
+
+/** The directory, made if needed and set to 0700 even when it already existed with a wider mode. */
 export async function ensurePrivateDir(dir: string): Promise<void> {
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  try {
+    await fs.chmod(dir, 0o700);
+  } catch (err) {
+    throw new PrivacyError('the state directory', dir, 0o700, err);
+  }
+}
+
+/** A file that exists set to 0600 (one written later gets 0600 when it is made). */
+export async function ensurePrivateFile(file: string): Promise<void> {
+  try {
+    await fs.chmod(file, 0o600);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw new PrivacyError('the state file', file, 0o600, err);
+  }
 }
 
 export async function writeFileAtomic(file: string, data: string): Promise<void> {

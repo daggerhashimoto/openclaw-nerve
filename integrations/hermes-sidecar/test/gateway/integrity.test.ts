@@ -354,6 +354,52 @@ describe('a history read that answers after main moved to a new session', () => 
 });
 
 
+describe('a key mapped while the directory waited on Hermes', () => {
+  const mapping = (key: string, sessionId: string, lastBoundRowId = 0) => ({
+    key, sessionId, lineageRootId: sessionId, hermesSessionKey: null, createdBySidecar: true, lastBoundRowId, updatedAt: Date.now(), goneSessionId: null,
+  });
+
+  it('keeps that mapping when the lookup answers late, whether Hermes found the session or not', async () => {
+    await setup({ seed: (fake) => fake.store.createSession({ id: 'plain_1' }) });
+    const { state, directory } = h.sidecar.ctx;
+    const found = 'agent:hermes:direct:plain_1';
+    let held = h.fake.holdNext('GET', '/api/sessions/:id', { mode: 'after' });
+    let lookup = directory.resolve(found);
+    await held.reached;
+    state.putSession(mapping(found, 'plain_1', 7));
+    held.release();
+    expect(await lookup).toMatchObject({ sessionId: 'plain_1', lastBoundRowId: 7, createdBySidecar: true });
+    expect(state.session(found)).toMatchObject({ lastBoundRowId: 7, createdBySidecar: true });
+    // Hermes answered "no such session" before a card made it and mapped the key: not a deleted conversation
+    const made = 'agent:hermes:direct:made_1';
+    held = h.fake.holdNext('GET', '/api/sessions/:id', { mode: 'after' });
+    lookup = directory.resolve(made);
+    await held.reached;
+    h.fake.store.createSession({ id: 'made_1' });
+    state.putSession(mapping(made, 'made_1'));
+    held.release();
+    expect(await lookup).toMatchObject({ sessionId: 'made_1', goneSessionId: null });
+  });
+
+  it('sends to the session main was mapped to while the send made one, and removes the one it made', async () => {
+    const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'reset_1' }) });
+    const { state } = h.sidecar.ctx;
+    const held = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'hello', idempotencyKey: 'made-race' });
+    await held.reached;
+    // A card resets main meanwhile: it maps main to a session of its own
+    state.putSession(mapping(MAIN, 'reset_1'));
+    held.release();
+    expect(await send).toEqual({ runId: 'made-race', status: 'started' });
+    await c.waitForRunEnd('made-race');
+    expect(state.session(MAIN)?.sessionId).toBe('reset_1');
+    expect(runPosts().map((p) => (p.body as { session_id?: string }).session_id)).toEqual(['reset_1']);
+    const made = [...h.fake.store.sessions.keys()].filter((id) => id !== 'reset_1');
+    expect(made).toHaveLength(0);
+    expect(h.fake.requests.filter((r) => r.method === 'DELETE').map((r) => r.path)).toHaveLength(1);
+  });
+});
+
 describe('the run state chat.history reports', () => {
   it('is the state when the answer is built, not when the read began', async () => {
     const c = await setup();

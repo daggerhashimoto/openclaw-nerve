@@ -447,10 +447,24 @@ describe('a /health request with no client connected', () => {
     expect(h.sidecar.ctx.hermesVersion()).toBe('1.0.0');
     await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'unknown', 'the re-check');
     expect(log.warnings().filter((l) => l.message.startsWith('Hermes did not report a version'))).toHaveLength(1);
-    // Within the interval, a /health request does not read Hermes again
-    const reads = healthReads(h.fake);
+  });
+
+  it('does not read Hermes on every request for a server version it already read for', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_PROBES_INTERVAL_MS: '1500' } });
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'tested', 'the startup check');
+    // Hermes stops reporting a version; past the interval (and the server's own 2 s cache), a request finds it
+    fakeHealth(h.fake).raw = { status: 200, body: JSON.stringify({ status: 'ok', platform: 'hermes-agent' }), contentType: 'application/json' };
+    await sleep(2_050);
     await get(h.sidecar.port, '/health');
-    await sleep(20);
-    expect(healthReads(h.fake) - reads).toBeLessThanOrEqual(1);
+    await until(() => compatibility(h!.sidecar.ctx)?.version?.verdict === 'unknown', 'the re-check');
+    expect(h.sidecar.ctx.hermesVersion()).toBe('1.0.0');
+    // The server still says 1.0.0 (it keeps the last version it read), which differs from the check's none:
+    // within the interval and the server's cache, further requests read Hermes no more
+    const reads = healthReads(h.fake);
+    for (let i = 0; i < 3; i++) {
+      await get(h.sidecar.port, '/health');
+      await sleep(20);
+    }
+    expect(healthReads(h.fake) - reads).toBe(0);
   });
 });

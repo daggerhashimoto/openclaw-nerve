@@ -187,6 +187,11 @@ interface ProbeState {
   running: Promise<void> | null;
   /** When Hermes was last read for a check (ms), answered or not. */
   lastReadAt: number;
+  /**
+   * The server's version that last prompted a read. The server keeps the last version it read when
+   * Hermes stops sending one, so the same stale value must not prompt a read on every request.
+   */
+  promptedBy: string | null;
   timer: ReturnType<typeof setTimeout> | null;
   warned: Set<string>;
   attached: boolean;
@@ -202,6 +207,7 @@ function stateOf(ctx: SidecarContext): ProbeState {
       reachable: null,
       running: null,
       lastReadAt: 0,
+      promptedBy: null,
       timer: null,
       warned: new Set(),
       attached: false,
@@ -381,7 +387,11 @@ export const probes: Probes = {
     const seen = ctx.hermesVersion();
     const { version, routes } = state.compat;
     const due = intervalMs > 0 && Date.now() - state.lastReadAt >= intervalMs;
-    if (state.compat.checkedAt === null || due || (seen !== null && seen.slice(0, 64) !== (version?.reported ?? null))) {
+    const observed = seen === null ? null : seen.slice(0, 64);
+    // A server version that differs from the last check prompts one read; the same one again does not
+    const differs = observed !== null && observed !== (version?.reported ?? null) && observed !== state.promptedBy;
+    if (differs) state.promptedBy = observed;
+    if (state.compat.checkedAt === null || due || differs) {
       void runCheck(ctx, state, () => readHealth(ctx, timeoutMs));
     }
     if (state.compat.checkedAt === null) return {};

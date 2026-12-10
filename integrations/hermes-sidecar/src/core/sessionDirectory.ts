@@ -49,8 +49,10 @@ export function isSessionGone(err: unknown): boolean {
 /** When a failed removal of an unused session is tried again (ms after the one before). */
 export const DISCARD_RETRY_MS: readonly number[] = [1_000, 5_000, 30_000];
 
-/** How many Hermes sessions the list reads (one Hermes call). */
+/** How many Hermes sessions the list shows (one Hermes call). */
 export const LISTED_SESSIONS = 200;
+/** Sessions read past LISTED_SESSIONS (one more call, only when Hermes has more), to fill in for those left out. */
+export const LIST_BACKFILL = 50;
 
 /**
  * A naming rule for Hermes sessions that are not plain conversations (HS-03's cron runs under
@@ -77,8 +79,8 @@ export function deletedSessionId(hermesSessionId: string): string {
 export class SessionDirectory {
   private readonly deps: DirectoryDeps;
   private readonly creating = new Map<string, Promise<BoundSession>>();
-  private listCache: { at: number; page: { sessions: HermesSession[]; truncated: boolean } } | null = null;
-  private listing: { generation: number; promise: Promise<{ sessions: HermesSession[]; truncated: boolean }> } | null = null;
+  private listCache: { at: number; page: { rows: HermesSession[]; hasMore: boolean } } | null = null;
+  private listing: { generation: number; promise: Promise<{ rows: HermesSession[]; hasMore: boolean }> } | null = null;
   /** Bumped by `invalidate`: a list read that began before it is not cached. */
   private listGeneration = 0;
   private readonly rules: SessionKeyRule[] = [];
@@ -484,23 +486,32 @@ export class SessionDirectory {
   }
 
   /**
-   * Hermes' sessions, newest activity first (cached for a moment), and whether Hermes cut the list
-   * short: `truncated` is true when it holds more than the LISTED_SESSIONS read. Hidden, archived
-   * and delegate-child sessions are left out, as are the ones a group excludes (`excludeSession`) and
-   * those being made here (`makeSession`) until they are bound; both apply to a cached list too.
+   * Hermes' sessions, newest activity first (cached for a moment), up to LISTED_SESSIONS:
+   * - `truncated`: Hermes holds more than were shown;
+   * - `oldestActive`: the `last_active` of the oldest session the read went through (hidden and
+   *   excluded ones count), so a session missing from `sessions` and active after it is not in
+   *   Hermes' list at all; null when Hermes listed none.
+   * Hidden, archived and delegate-child sessions are left out, as are the ones a group excludes
+   * (`excludeSession`) and those being made here (`makeSession`) until they are bound; both apply to
+   * a cached list too. When Hermes has more than LISTED_SESSIONS, up to LIST_BACKFILL more are read
+   * once (one more request), so the sessions left out do not shrink the list.
    */
-  async listHermesPage(): Promise<{ sessions: HermesSession[]; truncated: boolean }> {
-    const shown = (page: { sessions: HermesSession[]; truncated: boolean }) => ({
-      sessions: page.sessions.filter((s) => !this.making.has(s.id) && !this.excluded(s)),
-      truncated: page.truncated,
-    });
+  async listHermesPage(): Promise<{ sessions: HermesSession[]; truncated: boolean; oldestActive: number | null }> {
     const ttl = this.deps.listTtlMs ?? 1_500;
-    if (this.listCache && Date.now() - this.listCache.at < ttl) return shown(this.listCache.page);
+    if (this.listCache && Date.now() - this.listCache.at < ttl) return this.shown(this.listCache.page);
     const generation = this.listGeneration;
-    if (this.listing && this.listing.generation === generation) return shown(await this.listing.promise);
+    if (this.listing && this.listing.generation === generation) return this.shown(await this.listing.promise);
     const promise = (async () => {
-      const { sessions, hasMore } = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
-      const page = { sessions: sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child), truncated: hasMore };
+      const first = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
+      let rows = first.sessions;
+      let hasMore = first.hasMore;
+      if (hasMore) {
+        const more = await this.deps.hermes.sessions.list({ limit: LIST_BACKFILL, offset: first.sessions.length });
+        const seen = new Set(rows.map((s) => s.id));
+        rows = [...rows, ...more.sessions.filter((s) => !seen.has(s.id))];
+        hasMore = more.hasMore;
+      }
+      const page = { rows, hasMore };
       // A list read that began before a change is not kept: the next read asks again
       if (generation === this.listGeneration) this.listCache = { at: Date.now(), page };
       return page;
@@ -510,7 +521,22 @@ export class SessionDirectory {
     void promise.finally(() => {
       if (this.listing === listing) this.listing = null;
     }).catch(() => {});
-    return shown(await promise);
+    return this.shown(await promise);
+  }
+
+  /** Hermes' rows as the list shows them, applying what changes between reads (exclusions, sessions being made). */
+  private shown(page: { rows: HermesSession[]; hasMore: boolean }): { sessions: HermesSession[]; truncated: boolean; oldestActive: number | null } {
+    const sessions: HermesSession[] = [];
+    let oldestActive: number | null = null;
+    let walked = 0;
+    for (const row of page.rows) {
+      if (sessions.length >= LISTED_SESSIONS) break;
+      walked += 1;
+      if (typeof row.last_active === 'number') oldestActive = row.last_active;
+      if (row.hidden || row.archived || row.is_internal_child || this.making.has(row.id) || this.excluded(row)) continue;
+      sessions.push(row);
+    }
+    return { sessions, truncated: page.hasMore || walked < page.rows.length, oldestActive };
   }
 
   /** Forget the cached list (a session was created or changed). */

@@ -83,6 +83,12 @@ export interface SendRecord {
   floorRowId?: number | null;
   /** A POST for this send was made at least once: Hermes may hold it, whatever came back. */
   postAttempted?: boolean;
+  /**
+   * The lineage root of the conversation the send was posted to (SessionMapEntry.lineageRootId):
+   * compaction can rotate the session id, never the root, so this tells the same conversation from
+   * a new one after a reset.
+   */
+  lineageRootId?: string | null;
   /** Why a send acknowledged as queued failed before Hermes took it (scrubbed, short). */
   error?: string | null;
 }
@@ -124,6 +130,8 @@ export interface RetiredSend {
   unanswered?: boolean;
   /** For an unanswered send: the Hermes session it was posted to. */
   sessionId?: string | null;
+  /** For an unanswered send: that session's lineage root (SendRecord.lineageRootId), when known. */
+  lineageRootId?: string | null;
 }
 
 const SEND_STATUSES = new Set<SendStatus>(['queued', 'posting', 'running', 'completed', 'cancelled', 'failed', 'interrupted', 'lost']);
@@ -178,6 +186,7 @@ function loadSend(key: string, value: unknown): SendRecord | null {
     terminalRowId: rowId(v.terminalRowId),
     floorRowId: typeof v.floorRowId === 'number' && Number.isSafeInteger(v.floorRowId) && v.floorRowId >= 0 ? v.floorRowId : null,
     postAttempted: v.postAttempted === true,
+    ...(typeof v.lineageRootId === 'string' ? { lineageRootId: nullableString(v.lineageRootId) } : {}),
     ...(typeof v.error === 'string' ? { error: v.error.slice(0, 2_000) } : {}),
   };
 }
@@ -308,7 +317,7 @@ export class SidecarState {
       if (!v || !isString(key, 512) || !isString(v.sessionKey, 512) || typeof v.at !== 'number' || now - v.at > RETIRED_KEY_MS) continue;
       this.retired.set(key, {
         sessionKey: v.sessionKey, at: v.at,
-        ...(v.unanswered === true ? { unanswered: true, sessionId: nullableString(v.sessionId) } : {}),
+        ...(v.unanswered === true ? { unanswered: true, sessionId: nullableString(v.sessionId), lineageRootId: nullableString(v.lineageRootId) } : {}),
       });
     }
     for (const [owner, table] of Object.entries(asRecord(root.ext) ?? {})) {
@@ -473,7 +482,10 @@ export class SidecarState {
     const now = Date.now();
     const unanswered = send.status === 'lost' && send.hermesRunId === null;
     this.retired.delete(send.key);
-    this.retired.set(send.key, { sessionKey: send.sessionKey, at: now, ...(unanswered ? { unanswered: true, sessionId: send.sessionId } : {}) });
+    this.retired.set(send.key, {
+      sessionKey: send.sessionKey, at: now,
+      ...(unanswered ? { unanswered: true, sessionId: send.sessionId, lineageRootId: send.lineageRootId ?? null } : {}),
+    });
     for (const [key, value] of this.retired) {
       if (this.retired.size <= this.limits.maxRetired && now - value.at <= RETIRED_KEY_MS) break;
       this.retired.delete(key);

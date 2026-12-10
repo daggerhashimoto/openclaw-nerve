@@ -44,7 +44,7 @@ import type { Connection } from '../protocol/connection.js';
 import type { ConnectionHub } from '../protocol/hub.js';
 import { scopeAllows } from '../protocol/scopes.js';
 import { methodScope } from '../manifest.js';
-import { SETTLED_SEND_STATUSES, type SendRecord, type SendStatus, type SidecarState } from '../state/store.js';
+import { SETTLED_SEND_STATUSES, type SendRecord, type SendStatus, type SessionMapEntry, type SidecarState } from '../state/store.js';
 import { digestText, recordRunRows } from './bindings.js';
 import { isSessionGone, type SessionDirectory } from './sessionDirectory.js';
 
@@ -195,6 +195,17 @@ function isWithdrawn(err: unknown): boolean {
  * and the message belongs to the old one. Nerve shows this text, and the operator sends the message
  * again as a new one.
  */
+/**
+ * Whether a key's conversation now is the one a send was posted to: the same lineage. Compaction
+ * with rotation (`in_place: false`, which can rotate twice in one turn) gives the session new ids
+ * under the same root; only a reset binds the key to another root. A send from before lineage roots
+ * were kept on sends falls back to its session id, the current one or the root.
+ */
+function sameConversation(now: SessionMapEntry, sent: { sessionId?: string | null; lineageRootId?: string | null }): boolean {
+  if (sent.lineageRootId && now.lineageRootId) return sent.lineageRootId === now.lineageRootId;
+  return now.sessionId === sent.sessionId || now.lineageRootId === sent.sessionId;
+}
+
 function resetSinceSent(): MethodError {
   return invalidRequest('this message was first sent before this conversation was reset; send it again as a new message');
 }
@@ -313,7 +324,7 @@ export class RunManager {
       // Its POST got no answer, so Hermes may never have had it: it is sent again, to the
       // conversation it was posted to, never to one the key moved to since
       const now = this.deps.state.session(sessionKey);
-      if (retired.sessionId && now?.sessionId && now.sessionId !== retired.sessionId && now.lineageRootId !== retired.sessionId) throw resetSinceSent();
+      if (now?.sessionId && retired.sessionId && !sameConversation(now, retired)) throw resetSinceSent();
     }
     if (existing) {
       if (existing.sessionKey !== sessionKey) throw resetSinceSent();
@@ -527,7 +538,7 @@ export class RunManager {
         live.sessionId = session.sessionId;
         if (floor === null) floor = await this.readFloor(session.sessionId);
         this.stopIfClosing();
-        posting = { ...record, sessionId: session.sessionId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
+        posting = { ...record, sessionId: session.sessionId, lineageRootId: session.lineageRootId, status: 'posting', pendingText: text, floorRowId: floor, postAttempted: true };
         if (!this.holds(record)) throw new MethodError(ErrorCodes.UNAVAILABLE, WITHDRAWN, { retryable: true });
         this.refuseWhenRegistryFull();
         this.deps.state.putSend(posting);

@@ -183,6 +183,35 @@ describe('a send whose POST got no answer, pruned since', () => {
     expect(runPosts().map((p) => (p.body as { input: string }).input)).toContain('never arrived');
   });
 
+  it('is sent again, not refused, when its conversation only rotated under compaction since', async () => {
+    const c = await setup({ sidecar: { stateLimits: { maxSends: 2 } } });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'r-warm' });
+    await c.waitForRunEnd('r-warm');
+    const root = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    // A rotation first (compaction with in_place: false), so the send goes to a tip that is not the root
+    h.fake.store.rotate(root);
+    await c.request('chat.history', { sessionKey: MAIN, limit: 5 });
+    const tipAtPost = h.sidecar.ctx.state.session(MAIN)!.sessionId!;
+    expect(tipAtPost).not.toBe(root);
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'still mine', idempotencyKey: 'r-lost' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    for (const key of ['r-later-1', 'r-later-2', 'r-later-3']) {
+      await c.request('chat.send', { sessionKey: MAIN, message: key, idempotencyKey: key });
+      await c.waitForRunEnd(key);
+    }
+    expect(h.sidecar.ctx.state.send('r-lost')).toBeNull();
+    // Two more rotations, and the sidecar follows them: still the same conversation
+    h.fake.store.rotate(root);
+    h.fake.store.rotate(root);
+    await c.request('chat.history', { sessionKey: MAIN, limit: 5 });
+    expect(h.sidecar.ctx.state.session(MAIN)!.sessionId).not.toBe(tipAtPost);
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'still mine', idempotencyKey: 'r-lost' })).toEqual({ runId: 'r-lost', status: 'started' });
+    await c.waitForRunEnd('r-lost');
+  });
+
   it('is refused, not answered ok, when its conversation was reset since', async () => {
     const c = await lostThenPruned();
     h.fake.store.createSession({ id: 'after_reset' });

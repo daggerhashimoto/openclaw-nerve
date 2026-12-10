@@ -513,7 +513,8 @@ export class SessionDirectory {
    * Hidden, archived and delegate-child sessions are left out, as are the ones a group excludes
    * (`excludeSession`) and those being made here (`makeSession`) until they are bound; both apply to
    * a cached list too. When Hermes has more than LISTED_SESSIONS, up to LIST_BACKFILL more are read
-   * once (one more request), so the sessions left out do not shrink the list.
+   * once (one more request), so the sessions left out do not shrink the list. Pinned sessions Hermes
+   * adds after its window are kept on top of the LISTED_SESSIONS shown.
    */
   async listHermesPage(): Promise<{ sessions: HermesSession[]; truncated: boolean; oldestActive: number | null }> {
     const ttl = this.deps.listTtlMs ?? 1_500;
@@ -547,18 +548,24 @@ export class SessionDirectory {
   /** Hermes' rows as the list shows them, applying what changes between reads (exclusions, sessions being made). */
   private shown(page: { rows: HermesSession[]; hasMore: boolean }): { sessions: HermesSession[]; truncated: boolean; oldestActive: number | null } {
     const sessions: HermesSession[] = [];
+    let windowed = 0;
     let oldestActive: number | null = null;
-    let walked = 0;
+    let cut = false;
     for (const row of page.rows) {
-      if (sessions.length >= LISTED_SESSIONS) break;
-      walked += 1;
-      // Hermes adds pinned sessions after its activity window, ordered by start (sessions.py:1436-1461):
-      // they say nothing about where the window stopped
-      if (typeof row.last_active === 'number' && row.pinned !== true) oldestActive = row.last_active;
+      // Hermes adds its pinned sessions after the activity window (sessions.py:1436-1461): they are
+      // part of its answer, not overflow, so they are kept on top of the LISTED_SESSIONS shown, and
+      // say nothing about where the window stopped
+      const pinned = row.pinned === true;
+      if (!pinned && windowed >= LISTED_SESSIONS) {
+        cut = true;
+        continue;
+      }
+      if (!pinned && typeof row.last_active === 'number') oldestActive = row.last_active;
       if (row.hidden || row.archived || row.is_internal_child || this.making.has(row.id) || this.removed.has(row.id) || this.excluded(row)) continue;
       sessions.push(row);
+      if (!pinned) windowed += 1;
     }
-    return { sessions, truncated: page.hasMore || walked < page.rows.length, oldestActive };
+    return { sessions, truncated: page.hasMore || cut, oldestActive };
   }
 
   /** Forget the cached list (a session was created or changed). */

@@ -349,13 +349,24 @@ describe('OneShotRunner', () => {
 
   it('withholds a reply when a transcript row could not be read, though the rows it read show no tool', async () => {
     const r = make();
-    fake.store.scripts.push([{ dropStream: true }, { forgetStream: true }, { tool: 'web_search', preview: 'q' }, { gate: 'g' }, { complete: 'SUMMARY: fine.' }]);
+    // Nothing may watch the run while it goes: its event stream is held until it is over, and is
+    // gone by then (as Hermes sweeps one nobody reads), so the runner learns only its end
+    fake.store.scripts.push([{ forgetStream: true }, { tool: 'web_search', preview: 'q' }, { complete: 'SUMMARY: fine.' }]);
+    const events = fake.holdNext('GET', '/v1/runs/:runId/events');
+    // The transcript read is held before Hermes answers it, so the rows are changed first
+    const transcript = fake.holdNext('GET', '/api/sessions/:id/messages');
     const run = r.run({ runId: 'a', message: 'm', timeoutMs: 5_000 });
-    await waitUntil(() => [...fake.store.rows.values()].some((rows) => rows.some((row) => row.role === 'tool')), 'the tool row');
+    await events.reached;
+    const [hermesRun] = [...fake.store.runs.values()];
+    await hermesRun.done;
+    expect(hermesRun.status).toBe('completed');
+    events.release();
+    await transcript.reached;
     // Rows Hermes sent without a usable id: the shared reader would drop them silently
     for (const rows of fake.store.rows.values()) for (const row of rows) if (row.role === 'tool' || row.tool_calls) (row as { id: unknown }).id = null;
-    fake.store.openGate('g');
+    transcript.release();
     expect(await run).toMatchObject({ status: 'error', error: expect.stringMatching(/could not be read whole/) });
+    expect((await run).toolUse).toBeUndefined();
   });
 
   it('keeps a record whose delete Hermes did not confirm, for the sweep', async () => {

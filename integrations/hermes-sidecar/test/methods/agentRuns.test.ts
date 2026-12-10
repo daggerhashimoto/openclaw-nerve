@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ONE_SHOT_PREFACE, REFUSED_TABLE, THROWAWAY_PREFIX, THROWAWAY_TABLE, withPreface, type ThrowawayRecord } from '../../src/methods/oneShotRuns.js';
 import { silentLogger, type Logger } from '../../src/log.js';
 import { sweepThrowawaysNow } from '../../src/methods/status.js';
+import type { HeldRequest } from '../fake-hermes/server.js';
 import { fakeToolsets } from '../fake-hermes/skills.js';
 import { startHarness, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
@@ -50,6 +51,18 @@ const fencedThrowaways = () => [...h.fake.store.fenced].filter((id) => id.starts
 const runsOn = (prefix = THROWAWAY_PREFIX) => [...h.fake.store.runs.values()].filter((run) => run.sessionId.startsWith(prefix));
 const records = () => h.sidecar.ctx.state.extension<ThrowawayRecord>(THROWAWAY_TABLE).entries();
 const writes = () => h.fake.requests.filter((r) => r.method !== 'GET');
+
+/**
+ * Let a run go unwatched to its end: its event stream (held by `holdNext`) is released only once the
+ * run is over, and a script that forgets its stream then answers 404, so the runner learns only
+ * the end from the run's status. Nothing races the run's own steps.
+ */
+async function untilRunEnds(events: HeldRequest): Promise<void> {
+  await events.reached;
+  const run = runsOn().at(-1)!;
+  await run.done;
+  events.release();
+}
 
 async function waitUntil(test: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
   const until = Date.now() + timeoutMs;
@@ -372,8 +385,11 @@ describe('agent holds a run to text', () => {
     const c = await h.client();
     // The stream is gone (Hermes swept it), and the tool runs while nobody reads; the status poll
     // learns only the end, and the transcript shows the tool
-    h.fake.store.scripts.push([{ dropStream: true }, { forgetStream: true }, { tool: 'web_fetch', preview: 'https://example.com' }, { complete: 'Fetched it.' }]);
-    const answer = await c.request('agent', nerveParams('Gone stream.')) as Answer;
+    h.fake.store.scripts.push([{ forgetStream: true }, { tool: 'web_fetch', preview: 'https://example.com' }, { complete: 'Fetched it.' }]);
+    const events = h.fake.holdNext('GET', '/v1/runs/:runId/events');
+    const pending = c.request('agent', nerveParams('Gone stream.')) as Promise<Answer>;
+    await untilRunEnds(events);
+    const answer = await pending;
     expect(answer).toMatchObject({ status: 'error', result: { payloads: [] } });
     expect(answer.summary).toMatch(/A tool was used in this one-shot run \(web_fetch\)/);
     expect(throwaways()).toEqual([]);
@@ -384,8 +400,11 @@ describe('agent holds a run to text', () => {
     const c = await h.client();
     // A batch the stream never showed: Hermes swept the stream, both tools ran and finished, the
     // run completed; only the transcript tells
-    h.fake.store.scripts.push([{ dropStream: true }, { forgetStream: true }, { tool: 'web_search', preview: 'q' }, { tool: 'session_search', preview: 'secrets' }, { complete: 'SUMMARY: fine.' }]);
-    const answer = await c.request('agent', nerveParams('Quiet batch.')) as Answer;
+    h.fake.store.scripts.push([{ forgetStream: true }, { tool: 'web_search', preview: 'q' }, { tool: 'session_search', preview: 'secrets' }, { complete: 'SUMMARY: fine.' }]);
+    const events = h.fake.holdNext('GET', '/v1/runs/:runId/events');
+    const pending = c.request('agent', nerveParams('Quiet batch.')) as Promise<Answer>;
+    await untilRunEnds(events);
+    const answer = await pending;
     expect(answer).toMatchObject({ status: 'error', result: { payloads: [] } });
     expect(answer.summary).toMatch(/^A tool was used in this one-shot run \(web_search, session_search\)/);
     expect(answer.summary).not.toMatch(/SUMMARY: fine/);
@@ -395,8 +414,11 @@ describe('agent holds a run to text', () => {
   it('says a tool was used when a run fails after one, instead of the run\'s own error', async () => {
     h = await startOn();
     const c = await h.client();
-    h.fake.store.scripts.push([{ dropStream: true }, { forgetStream: true }, { tool: 'memory', preview: 'remember this' }, { fail: 'provider error' }]);
-    const answer = await c.request('agent', nerveParams('Fails after a tool.')) as Answer;
+    h.fake.store.scripts.push([{ forgetStream: true }, { tool: 'memory', preview: 'remember this' }, { fail: 'provider error' }]);
+    const events = h.fake.holdNext('GET', '/v1/runs/:runId/events');
+    const pending = c.request('agent', nerveParams('Fails after a tool.')) as Promise<Answer>;
+    await untilRunEnds(events);
+    const answer = await pending;
     expect(answer.summary).toMatch(/^A tool was used in this one-shot run \(memory\)/);
     expect(throwaways()).toEqual([]);
   });
@@ -498,12 +520,15 @@ describe('agent holds a run to text', () => {
   it('refuses and remembers a run whose transcript shows a tool, though another row could not be read', async () => {
     h = await startOn();
     const c = await h.client();
-    h.fake.store.scripts.push([{ dropStream: true }, { forgetStream: true }, { tool: 'web_search', preview: 'q' }, { gate: 'g' }, { complete: 'SUMMARY: fine.' }]);
+    h.fake.store.scripts.push([{ forgetStream: true }, { tool: 'web_search', preview: 'q' }, { complete: 'SUMMARY: fine.' }]);
+    const events = h.fake.holdNext('GET', '/v1/runs/:runId/events');
+    const transcript = h.fake.holdNext('GET', '/api/sessions/:id/messages');
     const run = c.request('agent', nerveParams('Partly readable.')) as Promise<Answer>;
-    await waitUntil(() => [...h.fake.store.rows.values()].some((rows) => rows.some((row) => row.role === 'tool')), 'the tool row');
+    await untilRunEnds(events);
+    await transcript.reached;
     // The prompt row comes back in a form the reader cannot take; the tool rows stay readable
     for (const rows of h.fake.store.rows.values()) for (const row of rows) if (row.role === 'user') (row as { id: unknown }).id = null;
-    h.fake.store.openGate('g');
+    transcript.release();
     expect((await run).summary).toMatch(/^A tool was used in this one-shot run \(web_search\)/);
     expect((await c.request('agent', nerveParams('Partly readable.')) as Answer).summary).toMatch(/^Refused without a run/);
   });

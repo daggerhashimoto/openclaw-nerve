@@ -1,7 +1,7 @@
 /** Asking whether the connected Gateway lacks a method: present, absent, and no list at all. */
 import { describe, it, expect, afterEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
-import { gatewayLacks, isGatewayUnsupportedResponse } from './gatewayPolicy';
+import { gatewayLacks, isGatewayUnsupported } from './gatewayPolicy';
 import { gatewayLacksNow, publishGatewayMethods, useGatewayLacks } from './gatewayMethods';
 
 describe('gatewayLacks', () => {
@@ -29,12 +29,13 @@ describe('gatewayLacks', () => {
   });
 });
 
-describe('isGatewayUnsupportedResponse', () => {
-  it('is true only for a 501 with the typed code', () => {
-    expect(isGatewayUnsupportedResponse(501, { ok: false, code: 'gateway_unsupported', missing: 'cron.list' })).toBe(true);
-    expect(isGatewayUnsupportedResponse(501, { ok: false, error: 'something else' })).toBe(false);
-    expect(isGatewayUnsupportedResponse(502, { code: 'gateway_unsupported' })).toBe(false);
-    expect(isGatewayUnsupportedResponse(501, null)).toBe(false);
+describe('isGatewayUnsupported', () => {
+  it('reads the typed code only, whatever came with it (200 for a read, 501 for an action)', () => {
+    expect(isGatewayUnsupported({ ok: false, code: 'gateway_unsupported', missing: 'cron.list' })).toBe(true);
+    expect(isGatewayUnsupported({ jobs: [], ok: false, code: 'gateway_unsupported', missing: 'cron.list' })).toBe(true);
+    expect(isGatewayUnsupported({ ok: false, error: 'something else' })).toBe(false);
+    expect(isGatewayUnsupported({ ok: true, jobs: [] })).toBe(false);
+    expect(isGatewayUnsupported(null)).toBe(false);
   });
 });
 

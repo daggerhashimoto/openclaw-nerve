@@ -54,11 +54,24 @@ async function mount(
 }
 
 describe('crons on a partial gateway', () => {
-  it('answers the typed 501 when the gateway does not take cron.list', async () => {
+  it('answers the list, a read, with the typed body and 200 when the gateway does not take cron.list', async () => {
     const app = await mount('./crons.js', (m) => { throw absent(m); }, ['cron.list']);
     const res = await app.request('/api/crons');
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ...TYPED, missing: 'cron.list' });
+  });
+
+  it('answers a change, an action, with the typed body and 501 when the gateway does not take it', async () => {
+    const app = await mount('./crons.js', (m) => { throw absent(m); }, ['cron.list', 'cron.remove', 'cron.update', 'cron.run']);
+    for (const [path, init] of [
+      ['/api/crons/job-1', { method: 'DELETE' }],
+      ['/api/crons/job-1/toggle', { method: 'POST', body: '{"enabled":false}' }],
+      ['/api/crons/job-1/run', { method: 'POST' }],
+    ] as const) {
+      const res = await app.request(path, init);
+      expect(res.status).toBe(501);
+      expect((await res.json() as { code: string }).code).toBe('gateway_unsupported');
+    }
   });
 
   it('lists as before on a gateway that takes it', async () => {
@@ -78,11 +91,11 @@ describe('crons on a partial gateway', () => {
 });
 
 describe('skills on a partial gateway', () => {
-  it('answers 501 when this host has no OpenClaw CLI and the gateway lists no skills.status', async () => {
+  it('answers the typed body with 200 when this host has no OpenClaw CLI and the gateway lists no skills.status', async () => {
     vi.doMock('../lib/openclaw-bin.js', () => ({ resolveOpenclawBin: () => '/nonexistent/openclaw' }));
     const app = await mount('./skills.js', () => ({}), ['skills.status']);
     const res = await app.request('/api/skills');
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ skills: [], ...TYPED, missing: 'openclaw-cli' });
   });
 
@@ -125,10 +138,10 @@ describe('gateway routes on a partial gateway', () => {
     else process.env.OPENCLAW_CONFIG_PATH = originalConfigPath;
   });
 
-  it('has no model catalog to offer without models.list and without an OpenClaw config: 501, not a read error', async () => {
+  it('has no model catalog to offer without models.list and without an OpenClaw config: a typed 200, not a read error', async () => {
     const app = await mount('./gateway.js', (m) => { throw absent(m); }, ['models.list']);
     const res = await app.request('/api/gateway/models');
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ models: [], source: 'config', ...TYPED, missing: 'models.list' });
   });
 
@@ -180,11 +193,11 @@ describe('usage on a partial gateway', () => {
   });
   afterEach(() => { vi.doUnmock('../lib/config.js'); });
 
-  it('answers 501 when a listing gateway refused sessions.usage and there are no transcripts to scan', async () => {
+  it('answers the typed body with 200 when a listing gateway refused sessions.usage and there are no transcripts to scan', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const app = await mount('./tokens.js', (m) => { throw new Error(`unknown method: ${m}`); }, ['sessions.usage']);
     const res = await app.request('/api/tokens?range=7d&tz=UTC');
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(200);
     const body = await res.json() as Record<string, unknown>;
     expect(body).toMatchObject({ ...TYPED, missing: 'sessions.usage', entries: [] });
   });
@@ -258,5 +271,22 @@ describe('Kanban execute on a partial gateway (review thread 1)', () => {
     const res = await app.request(`/api/kanban/tasks/${task.id}/execute`, { method: 'POST', body: '{}' });
     expect(res.status).toBe(200);
     expect((await res.json() as { status: string }).status).toBe('in-progress');
+  });
+});
+
+describe('Desk summaries on a gateway without agent', () => {
+  it('answers both summary reads with the typed body and 200', async () => {
+    const app = await mount('./attention.js', () => ({}), ['agent']);
+    const threads = await app.request('/api/attention/summaries', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionKeys: ['agent:ops:main'] }),
+    });
+    expect(threads.status).toBe(200);
+    expect(await threads.json()).toEqual({ summaries: {}, ...TYPED, missing: 'agent' });
+
+    const day = await app.request('/api/attention/day-summary', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ facts: { day: '2026-12-10', counts: { sessions: 0, done: 0, merged: 0, cronFailed: 0 }, done: [], chats: [], missing: [] } }),
+    });
+    expect(day.status).toBe(200);
+    expect(await day.json()).toEqual({ ...TYPED, missing: 'agent' });
   });
 });

@@ -10,13 +10,15 @@
  * It lives outside React context so a hook deep in the tree can ask without a provider, and so a
  * test that renders a feature on its own sees "unknown", as it always did.
  *
- * It also keeps what Nerve's own routes answered with "not available on this gateway" (501,
- * `gateway_unsupported`): some of that only the server knows (no OpenClaw config or transcripts on
- * its host, a workspace that is not there). Read through `fetchGatewayRoute`, such a route is asked
- * once per connection: until the socket closes, asking again answers from memory with no request.
+ * It also keeps what Nerve's own routes answered with "not available on this gateway" (a typed
+ * body with `code: 'gateway_unsupported'`): some of that only the server knows (no OpenClaw config,
+ * transcripts or CLI on its host, a workspace that is not there). Read through `fetchGatewayRoute`,
+ * such a route is asked once per connection: until the socket closes, asking again answers from
+ * memory with no request. The answer is recognised by its code, whatever the status: reads get it
+ * with 200 and actions with 501 (see `isGatewayUnsupported` and `server/lib/gateway-support.ts`).
  */
 import { useSyncExternalStore } from 'react';
-import { gatewayLacks, isGatewayUnsupportedResponse } from './gatewayPolicy';
+import { gatewayLacks, isGatewayUnsupported } from './gatewayPolicy';
 
 let current: ReadonlySet<string> | null = null;
 const listeners = new Set<() => void>();
@@ -57,8 +59,8 @@ export function useSubagentSpawnAbsent(): boolean {
   return gatewayLacks(methods, 'sessions.create', 'sessions.send') && gatewayLacks(methods, 'sessions.list', 'chat.send');
 }
 
-/** Typed "not available on this gateway" answers by route key, for the current connection. */
-const unsupportedRoutes = new Map<string, unknown>();
+/** Typed "not available on this gateway" answers by route key, with their status, for the current connection. */
+const unsupportedRoutes = new Map<string, { status: number; body: unknown }>();
 /** The newest request made for each key, so a late answer to an older one is not remembered. */
 const latestRequest = new Map<string, number>();
 
@@ -90,24 +92,29 @@ export function workspaceFilesRouteKey(agentId: string): string {
 }
 
 /**
- * `fetch` for a read from a Nerve route that can answer "not available on this gateway". The first
- * such answer is remembered under `key` (the path by default) until the socket closes; asking again
- * meanwhile gets the same answer back at once, without a request. Any other answer passes through
- * untouched, so on a gateway that offers the route this is plain `fetch`.
+ * `fetch` for a request to a Nerve route that can answer "not available on this gateway". The
+ * first such answer (a typed body, 200 for a read, 501 for an action) is remembered under `key`
+ * (the path by default) until the socket closes; asking again meanwhile gets the same answer, with
+ * the same status, back at once and without a request. Any other answer passes through untouched,
+ * so on a gateway that offers the route this is plain `fetch`.
  */
 export async function fetchGatewayRoute(url: string, init?: RequestInit, key = routeKey(url)): Promise<Response> {
   const remembered = unsupportedRoutes.get(key);
   if (remembered !== undefined) {
-    return new Response(JSON.stringify(remembered), { status: 501, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify(remembered.body), {
+      status: remembered.status,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
   const request = (latestRequest.get(key) ?? 0) + 1;
   latestRequest.set(key, request);
   const res = init === undefined ? await fetch(url) : await fetch(url, init);
   // Only the newest request for a key speaks for it: a late answer to an older one changes nothing
-  if (res.status === 501 && typeof res.clone === 'function' && latestRequest.get(key) === request) {
+  const json = typeof res.clone === 'function' && res.headers?.get?.('content-type')?.includes('json');
+  if (json && latestRequest.get(key) === request) {
     const body: unknown = await res.clone().json().catch(() => null);
-    if (isGatewayUnsupportedResponse(501, body) && latestRequest.get(key) === request && !unsupportedRoutes.has(key)) {
-      unsupportedRoutes.set(key, body);
+    if (isGatewayUnsupported(body) && latestRequest.get(key) === request && !unsupportedRoutes.has(key)) {
+      unsupportedRoutes.set(key, { status: res.status, body });
       for (const listener of listeners) listener();
     }
   }

@@ -112,7 +112,7 @@ describe('useWebSocket with a partial method list', () => {
 
   it('forgets what the routes said when the socket closes, so the next connection asks again', async () => {
     const { ws } = await connectWith({ type: 'hello-ok', features: { methods: ['chat.send'] } });
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false, code: 'gateway_unsupported', missing: 'x' }, { status: 501 })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: false, code: 'gateway_unsupported', missing: 'x' })));
     try {
       await fetchGatewayRoute('/api/tokens');
       expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(true);

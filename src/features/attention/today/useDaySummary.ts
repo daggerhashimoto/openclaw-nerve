@@ -13,6 +13,7 @@
 import { useEffect, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute } from '@/lib/gatewayMethods';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import type { ThreadSummary } from '../useAttentionSummaries';
 
 export const DAY_SUMMARY_URL = '/api/attention/day-summary';
@@ -45,6 +46,8 @@ export async function fetchDaySummary(facts: unknown, signal?: AbortSignal): Pro
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { summary?: Record<string, unknown> } | null;
+  // No brief on this gateway: a complete answer with nothing to say, so no slot and no retry
+  if (isGatewayUnsupported(data)) return { status: 'ready' };
   const summary = data?.summary;
   if (!summary || typeof summary.status !== 'string' || !STATUSES.has(summary.status)) {
     throw new Error('Unexpected response');

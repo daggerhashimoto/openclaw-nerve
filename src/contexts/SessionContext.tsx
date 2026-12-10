@@ -444,8 +444,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       try {
         const params = new URLSearchParams({ agentId: rootId });
         const res = await fetchGatewayRoute(`/api/workspace/identity?${params.toString()}`, { signal: controller.signal }, workspaceFilesRouteKey(rootId));
-        // No file, or no way to read the agent's files on this gateway (a typed 501): a miss either way
-        if (res.status === 404 || res.status === 501) {
+        // No way to read the agent's files on this gateway answers 200 with a typed body and no
+        // content, which reads below as a miss, as a missing file does here.
+        if (res.status === 404) {
           // A deleted identity file must clear the old label, not look like a read
           // that can be retried forever without ever becoming a miss.
           return { rootId, kind: 'miss' as const };

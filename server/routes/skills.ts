@@ -13,7 +13,7 @@ import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { resolveOpenclawBin } from '../lib/openclaw-bin.js';
 import { InvalidAgentIdError, normalizeAgentId, resolveAgentWorkspace } from '../lib/agent-workspace.js';
 import { config } from '../lib/config.js';
-import { gatewayKnownToLack, gatewayUnsupported } from '../lib/gateway-support.js';
+import { gatewayKnownToLack, gatewayUnsupportedRead } from '../lib/gateway-support.js';
 
 const app = new Hono();
 
@@ -260,7 +260,7 @@ app.get('/api/skills', rateLimitGeneral, async (c) => {
     // The listing runs this host's OpenClaw CLI. Without it, and connected to a gateway that lists its
     // methods without skills.status, there are no OpenClaw skills to show: not a failure.
     if (message === CLI_NOT_FOUND && gatewayKnownToLack('skills.status')) {
-      return gatewayUnsupported(c, 'openclaw-cli', { skills: [] });
+      return gatewayUnsupportedRead(c, 'openclaw-cli', { skills: [] });
     }
     console.error('[skills] list error:', message);
     return c.json({ ok: false, error: message }, 502);

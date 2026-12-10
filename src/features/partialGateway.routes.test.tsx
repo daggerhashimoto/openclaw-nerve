@@ -48,7 +48,8 @@ let fetchMock: ReturnType<typeof vi.fn>;
 const asked = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).startsWith(part)).length;
 
 function answer(url: string): Response {
-  if (unsupported?.test(url)) return Response.json(UNSUPPORTED, { status: 501 });
+  // A read the page makes on its own gets "not available" as a 200 with the typed body
+  if (unsupported?.test(url)) return Response.json(UNSUPPORTED);
   if (url.startsWith('/api/crons')) return Response.json({ ok: true, result: { jobs: [] } });
   if (url.startsWith('/api/tokens')) return Response.json({ entries: [], totalCost: 0, source: 'gateway', range: '30d' });
   if (url.startsWith('/api/gateway/models')) return Response.json({ models: [{ id: 'stub/model-1', label: 'model-1', provider: 'stub' }], error: null });
@@ -85,8 +86,8 @@ describe('fetchGatewayRoute', () => {
     const first = await fetchGatewayRoute('/api/tokens?range=30d');
     const second = await fetchGatewayRoute('/api/tokens?range=7d');
 
-    expect(first.status).toBe(501);
-    expect(second.status).toBe(501);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
     expect(await second.json()).toEqual(UNSUPPORTED);
     expect(asked('/api/tokens')).toBe(1);
     expect(gatewayRouteUnsupportedNow('/api/tokens')).toBe(true);
@@ -98,6 +99,14 @@ describe('fetchGatewayRoute', () => {
     forgetGatewayRouteAnswers();
     await fetchGatewayRoute('/api/tokens');
     expect(asked('/api/tokens')).toBe(2);
+  });
+
+  it('replays an action\'s 501 with its status', async () => {
+    fetchMock.mockImplementation(async () => Response.json(UNSUPPORTED, { status: 501 }));
+    await fetchGatewayRoute('/api/gateway/session-patch', { method: 'POST' });
+    const again = await fetchGatewayRoute('/api/gateway/session-patch', { method: 'POST' });
+    expect(again.status).toBe(501);
+    expect(asked('/api/gateway/session-patch')).toBe(1);
   });
 
   it('remembers nothing for any other answer, a plain 501 included', async () => {
@@ -114,7 +123,7 @@ describe('fetchGatewayRoute', () => {
     const soul = await fetchGatewayRoute('/api/workspace/soul?agentId=ops', undefined, workspaceFilesRouteKey('ops'));
     await fetchGatewayRoute('/api/workspace/soul?agentId=other', undefined, workspaceFilesRouteKey('other'));
 
-    expect(soul.status).toBe(501);
+    expect(await soul.json()).toEqual(UNSUPPORTED);
     expect(asked('/api/workspace/soul?agentId=ops')).toBe(0);
     expect(asked('/api/workspace/soul?agentId=other')).toBe(1);
   });
@@ -280,5 +289,22 @@ describe('useSkills', () => {
     await act(async () => { await result.current.refresh(); });
     expect(asked('/api/skills')).toBe(1);
     expect(result.current.error).toBeNull();
+  });
+});
+
+describe('Desk summary reads answered "not available" (a typed 200)', () => {
+  it('gives every thread no summary rather than a failed or malformed read', async () => {
+    unsupported = /^\/api\/attention\/summaries/;
+    const { fetchSummaries } = await import('@/features/attention/useAttentionSummaries');
+    expect(await fetchSummaries(['agent:ops:main', 'agent:ops:subagent:a'])).toEqual({
+      'agent:ops:main': { status: 'empty' },
+      'agent:ops:subagent:a': { status: 'empty' },
+    });
+  });
+
+  it('gives the day brief a complete answer with nothing to say', async () => {
+    unsupported = /^\/api\/attention\/day-summary/;
+    const { fetchDaySummary } = await import('@/features/attention/today/useDaySummary');
+    expect(await fetchDaySummary({ day: '2026-12-10' })).toEqual({ status: 'ready' });
   });
 });

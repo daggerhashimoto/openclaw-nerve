@@ -27,7 +27,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { invokeGatewayTool } from '../lib/gateway-client.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
-import { gatewayKnownToLack, gatewayLacks, gatewayUnsupported, unsupportedRequirement } from '../lib/gateway-support.js';
+import { gatewayKnownToLack, gatewayLacks, gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 import { rateLimitGeneral, rateLimitRestart } from '../middleware/rate-limit.js';
 import { resolveOpenclawBin } from '../lib/openclaw-bin.js';
 import { config } from '../lib/config.js';
@@ -560,7 +560,7 @@ app.get('/api/gateway/models', rateLimitGeneral, async (c) => {
   // No models.list on this gateway and no OpenClaw config on this host: there is no catalog to
   // offer, which is not a failure to read one.
   if (configMissing && await gatewayLacks('models.list')) {
-    return gatewayUnsupported(c, 'models.list', { models: [], source: 'config' });
+    return gatewayUnsupportedRead(c, 'models.list', { models: [], source: 'config' });
   }
   return c.json({ models, error, source: 'config' });
 });
@@ -779,7 +779,7 @@ app.post('/api/gateway/session-patch', rateLimitGeneral, async (c) => {
     } catch (err) {
       // No session_status tool on a gateway that lists its methods: there is no way to change the model
       const missing = unsupportedRequirement(err);
-      if (missing) return gatewayUnsupported(c, missing);
+      if (missing) return gatewayUnsupportedAction(c, missing);
       console.warn('[gateway/session-patch] session_status model change failed:', (err as Error).message);
       result.ok = false;
       result.error = `Model change failed: ${(err as Error).message}`;
@@ -807,7 +807,7 @@ const GATEWAY_RESTART_TIMEOUT_MS = 15_000;
 app.post('/api/gateway/restart', rateLimitRestart, async (c) => {
   // `openclaw gateway restart` restarts this host's OpenClaw gateway. When Nerve is connected to a
   // gateway that lists its methods without gateway.restart.request, that is not the one to restart.
-  if (gatewayKnownToLack('gateway.restart.request')) return gatewayUnsupported(c, 'gateway.restart.request');
+  if (gatewayKnownToLack('gateway.restart.request')) return gatewayUnsupportedAction(c, 'gateway.restart.request');
   // DBus session vars are required for `systemctl --user` commands.
   // When Nerve runs as a system service these may be absent; provide fallbacks.
   const uid = process.getuid?.() ?? 1000;

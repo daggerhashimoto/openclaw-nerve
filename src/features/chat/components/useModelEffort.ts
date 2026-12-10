@@ -22,7 +22,7 @@ import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '
 
 /** The HTTP fallback for a model change; it answers "not available" when the gateway has no way to change it. */
 const SESSION_PATCH_URL = '/api/gateway/session-patch';
-import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { inheritedModelLabels } from '@/lib/inheritedModel';
 import { modelDisplay, modelOptionLabels, type ModelLabelSource } from '@/lib/modelLabels';
 import {
@@ -212,14 +212,11 @@ async function fetchGatewayModels(agentId?: string | null): Promise<GatewayModel
   try {
     // One answer for every agent: "not available" holds for all of them until the next connection
     const res = await fetchGatewayRoute(gatewayModelsUrl(agentId));
-    if (res.status === 501) {
-      // No catalog on this gateway, and no OpenClaw config to read one from: the picker shows the
-      // session's model alone, with no error under it.
-      const body = await res.json().catch(() => null);
-      return isGatewayUnsupportedResponse(res.status, body) ? { models: [], error: null, unsupported: true } : null;
-    }
     if (!res.ok) return null;
     const data = (await res.json()) as { models?: GatewayModelInfo[]; error?: string | null };
+    // No catalog on this gateway, and no OpenClaw config to read one from: the picker shows the
+    // session's model alone, with no error under it.
+    if (isGatewayUnsupported(data)) return { models: [], error: null, unsupported: true };
     return {
       models: Array.isArray(data.models) ? data.models : [],
       error: typeof data.error === 'string' ? data.error : null,

@@ -6,7 +6,7 @@ import { fmtTokens } from '@/lib/formatting';
 import { useLimits } from './useLimits';
 import type { ProviderLimits } from './useLimits';
 import { GatewayUnavailable } from '@/components/GatewayUnavailable';
-import { GATEWAY_UNSUPPORTED_CODE } from '@/lib/gatewayPolicy';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import {
   LIMIT_CRITICAL_PERCENT,
   LIMIT_WARNING_PERCENT,
@@ -375,7 +375,7 @@ export function TokenUsage({ data, range = '30d', onRangeChange }: TokenUsagePro
   // A failed read with no earlier one to show answers an empty report: its $0.00 would read as nothing spent.
   const showTotal = !totalUnreadable(data);
   // The gateway offers no usage report: the panel says so once, and shows no spend or ranges.
-  const unavailable = data?.code === GATEWAY_UNSUPPORTED_CODE;
+  const unavailable = isGatewayUnsupported(data);
   const showRanges = Boolean(onRangeChange) && data?.source !== 'files' && !unavailable;
 
   return (

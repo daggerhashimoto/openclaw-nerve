@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ArrowLeft, ArrowRight, Bot, GitBranch } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { fetchGatewayRoute, useGatewayLacks, useSubagentSpawnAbsent } from '@/lib/gatewayMethods';
-import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { Pane } from '@/components/ui/Pane';
 import {
   Dialog,
@@ -113,14 +113,14 @@ export function SpawnAgentDialog({ open, onOpenChange, onSpawn }: SpawnAgentDial
     (async () => {
       try {
         const res = await fetchGatewayRoute(modelCatalogUrl);
-        // No catalog on this gateway (a typed 501): the dialog offers the default model, with no error
-        if (res.status === 501 && isGatewayUnsupportedResponse(501, await res.clone().json().catch(() => null))) return;
         if (!res.ok) {
           if (!cancelled) setModelLoadError('Could not load configured models');
           return;
         }
         const data = await res.json() as ModelCatalogResponse;
         if (cancelled) return;
+        // No catalog on this gateway: the dialog offers the default model, with no error
+        if (isGatewayUnsupported(data)) return;
         const models = Array.isArray(data.models)
           ? data.models.map((entry) => ({
               id: entry.id,

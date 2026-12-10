@@ -138,7 +138,7 @@ describe('Skills tab (skills.status)', () => {
   it('says so after this host answers it has no skills to list (no CLI, no skills.status)', async () => {
     act(() => publishGatewayMethods(ALL_BUT('skills.status')));
     fetchMock.mockImplementation(async (url: string) => (String(url).startsWith('/api/skills')
-      ? Response.json({ ok: false, code: 'gateway_unsupported', error: 'Not available on this gateway.', missing: 'openclaw-cli' }, { status: 501 })
+      ? Response.json({ skills: [], ok: false, code: 'gateway_unsupported', error: 'Not available on this gateway.', missing: 'openclaw-cli' })
       : { ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: [] }, skills: [] }) }));
     const { SkillsTab } = await import('@/features/workspace/tabs/SkillsTab');
     render(<SkillsTab agentId="main" />);

@@ -46,14 +46,15 @@ export function gatewayLacks(methods: ReadonlySet<string> | null | undefined, ..
 export const GATEWAY_UNSUPPORTED_CODE = 'gateway_unsupported';
 
 /**
- * Whether a Nerve route answered "not available on this gateway" (HTTP 501 with
- * `code: 'gateway_unsupported'`) rather than failed. The client shows that as an unavailable
- * feature, never as an error.
+ * Whether a Nerve route answered "not available on this gateway": its body carries
+ * `code: 'gateway_unsupported'`. The one place the client tells that answer from data and from a
+ * failure, and it reads the code only, never the status: a read the page makes on its own gets it
+ * with 200 (an answer, and a non-2xx read would log a console error in a page that works), an
+ * action the operator asked for gets it with 501 (the action did not happen). See
+ * `server/lib/gateway-support.ts`. The client shows it as an unavailable feature, never as an error.
  */
-export function isGatewayUnsupportedResponse(status: number, body: unknown): boolean {
-  return status === 501
-    && !!body && typeof body === 'object'
-    && (body as { code?: unknown }).code === GATEWAY_UNSUPPORTED_CODE;
+export function isGatewayUnsupported(body: unknown): boolean {
+  return !!body && typeof body === 'object' && (body as { code?: unknown }).code === GATEWAY_UNSUPPORTED_CODE;
 }
 
 export interface GatewayAttachmentPolicy {

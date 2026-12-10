@@ -1,5 +1,5 @@
 /**
- * An agent's identity file on a gateway that cannot hand out the agent's files (a typed 501): read
+ * An agent's identity file on a gateway that cannot hand out the agent's files (a typed 200): read
  * once, taken as a miss, and not asked again when the session list changes or the identity poll runs.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -53,8 +53,7 @@ describe('SessionContext identity on a gateway without the agent files', () => {
       if (url.startsWith('/api/workspace/identity')) {
         identityCalls += 1;
         return Response.json(
-          { ok: false, code: 'gateway_unsupported', error: 'Not available on this gateway.', missing: 'agents.files.get' },
-          { status: 501 },
+          { remoteWorkspace: true, ok: false, code: 'gateway_unsupported', error: 'Not available on this gateway.', missing: 'agents.files.get' },
         );
       }
       throw new Error(`Unexpected fetch: ${url}`);

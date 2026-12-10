@@ -3,7 +3,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { fetchGatewayRoute, workspaceFilesRouteKey } from '@/lib/gatewayMethods';
 
 interface WorkspaceFileState {
@@ -67,7 +67,7 @@ export function useWorkspaceFile(agentId: string) {
       }
 
       const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; remoteWorkspace?: boolean } | null;
-      if (isGatewayUnsupportedResponse(res.status, data)) {
+      if (isGatewayUnsupported(data)) {
         setState({ content: null, isLoading: false, error: null, exists: false, unavailable: true });
         return;
       }
@@ -103,7 +103,7 @@ export function useWorkspaceFile(agentId: string) {
         body: JSON.stringify({ content, agentId: requestAgentId }),
       });
       const data = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
-      if (isGatewayUnsupportedResponse(res.status, data)) {
+      if (isGatewayUnsupported(data)) {
         if (requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) return 'stale';
         setState(s => ({ ...s, isLoading: false, writeUnavailable: true }));
         return 'unavailable';

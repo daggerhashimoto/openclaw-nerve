@@ -19,7 +19,7 @@ import {
   MEMORIES_SYNC_EVENT,
 } from '@/features/memory/useMemories';
 import type { Memory, TokenData, TokenRange, GatewayEvent } from '@/types';
-import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import { fetchGatewayRoute, gatewayRouteUnsupportedNow } from '@/lib/gatewayMethods';
 
 const TOKENS_URL = '/api/tokens';
@@ -120,11 +120,11 @@ export function useDashboardData(options: DashboardDataOptions = {}): DashboardD
 
     try {
       const res = await fetchGatewayRoute(`${TOKENS_URL}?${params.toString()}`, { signal });
-      // A 501 "not available on this gateway" is kept too: the panel says so instead of loading forever.
-      if (!signal?.aborted && (res.ok || res.status === 501)) {
+      if (!signal?.aborted && res.ok) {
         const data = (await res.json()) as TokenData;
-        // A "not available" answer counts only as the newest: an older one never covers a newer report
-        if (!res.ok && (!isGatewayUnsupportedResponse(res.status, data) || request !== tokenRequestRef.current)) return;
+        // "Not available on this gateway" (kept, so the panel says so) counts only as the newest
+        // answer: an older one never covers a newer report.
+        if (isGatewayUnsupported(data) && request !== tokenRequestRef.current) return;
         // A slower answer for the range the operator just left must not replace this one's.
         if (tokenRangeRef.current === requestRange) setTokenData(data);
       }

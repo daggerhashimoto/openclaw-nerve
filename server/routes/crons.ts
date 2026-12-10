@@ -26,7 +26,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { config } from '../lib/config.js';
 import { gatewayRpcCall } from '../lib/gateway-rpc.js';
-import { gatewayUnsupported, unsupportedRequirement } from '../lib/gateway-support.js';
+import { gatewayUnsupportedAction, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 
 const scheduleSchema = z.union([
@@ -106,10 +106,13 @@ const CRON_LIST_MAX_PAGES = 50;
  */
 const MANUAL_CRON_RUNS_DIR = join(config.home, '.openclaw', 'cron', 'nerve-manual-runs');
 
-/** A failed cron call: "not available on this gateway" when it does not take the method, else the gateway's error. */
+/**
+ * A failed cron call: "not available on this gateway" when it does not take the method (200 for the
+ * list and run history the page reads, 501 for a change the operator asked for), else the gateway's error.
+ */
 function cronFailure(c: Context, action: string, err: unknown) {
   const missing = unsupportedRequirement(err);
-  if (missing) return gatewayUnsupported(c, missing);
+  if (missing) return action === 'list' || action === 'runs' ? gatewayUnsupportedRead(c, missing) : gatewayUnsupportedAction(c, missing);
   console.error(`[crons] ${action} error:`, (err as Error).message);
   return c.json({ ok: false, error: (err as Error).message }, 502);
 }

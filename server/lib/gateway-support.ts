@@ -7,9 +7,27 @@
  * a method counts as absent only when a list came and left it out, so with no list (or no probe)
  * nothing is known and a route goes on as it always has.
  *
- * A route whose gateway method, gateway tool, or local OpenClaw file or CLI is not there answers
- * HTTP 501 with `code: 'gateway_unsupported'`, so the client can show the feature as unavailable
- * instead of as a failure. On a full OpenClaw gateway nothing here changes what a route returns.
+ * A route whose gateway method, gateway tool, or local OpenClaw file or CLI is not there gives one
+ * typed answer: the route's usual fields (an empty list, a `source`), then `ok: false`,
+ * `code: 'gateway_unsupported'`, `error` and `missing`. The client tells it apart from a failure by
+ * `code`, never by the status. On a full OpenClaw gateway, and on one that sends no method list,
+ * no route gives it.
+ *
+ * The status depends on what the request was, and the difference is deliberate:
+ *
+ * - A read the page makes on its own (on load, on a timer, when a view opens: the crons list, the
+ *   model catalog, usage, workspace files, skills, the Desk summaries) answers **200**
+ *   (`gatewayUnsupportedRead`). "This gateway does not offer that" is a complete answer to such a
+ *   read, not a failed request. A browser logs every non-2xx fetch as a console error, and page
+ *   code cannot stop it, so a 501 here would put red lines in the console of a page that works.
+ * - A request that carries out something the operator asked for (run a Kanban task, change a
+ *   session, save a file, restart, call, store a memory) answers **501**
+ *   (`gatewayUnsupportedAction`). The action did not happen, once, at the moment of the click, and a
+ *   client that is not ours (an agent driving the API) must not read the refusal as success.
+ *
+ * Do not move a read back to 501 to make it look like an error, or an action to 200 to quiet it.
+ * A read whose 200 means something else to its consumer (image bytes from `/api/sessions/media`)
+ * stays an action-style 501.
  *
  * This module imports nothing from the gateway clients, so a test that replaces them still gets
  * the real contract (and a probe that knows nothing).
@@ -35,11 +53,20 @@ export function gatewayUnsupportedBody(missing: string): GatewayUnsupportedBody 
 }
 
 /**
- * Answer "not available on this gateway": HTTP 501 with the typed body, after any fields the
- * route's usual response carries (an empty list, a `source`) so a client that reads only those
- * still finds them.
+ * "Not available on this gateway" for a read the page makes on its own: HTTP 200 with the typed
+ * body, after the route's usual fields so a client that reads only those still finds them. 200 on
+ * purpose (see the module comment): it is an answer, not a failure, and a non-2xx read would log a
+ * console error in every page that works as it should.
  */
-export function gatewayUnsupported(c: Context, missing: string, extra: Record<string, unknown> = {}) {
+export function gatewayUnsupportedRead(c: Context, missing: string, extra: Record<string, unknown> = {}) {
+  return c.json({ ...extra, ...gatewayUnsupportedBody(missing) }, 200);
+}
+
+/**
+ * "Not available on this gateway" for a request that carries out an action the operator asked for:
+ * HTTP 501 with the typed body. The action did not happen, and a client must not read it as done.
+ */
+export function gatewayUnsupportedAction(c: Context, missing: string, extra: Record<string, unknown> = {}) {
   return c.json({ ...extra, ...gatewayUnsupportedBody(missing) }, 501);
 }
 

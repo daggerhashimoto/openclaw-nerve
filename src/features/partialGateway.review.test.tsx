@@ -183,7 +183,7 @@ describe('Skills (review threads 2, 7 and 8)', () => {
   });
 
   it('is unavailable after the route says so, even with no method list, and loads again on a new connection', async () => {
-    let answer: () => Response = () => Response.json(UNSUPPORTED, { status: 501 });
+    let answer: () => Response = () => Response.json(UNSUPPORTED);
     routes['/api/skills'] = () => answer();
     const { useSkills } = await import('@/features/workspace/hooks/useSkills');
     const { result } = renderHook(() => useSkills('ops'));
@@ -206,7 +206,7 @@ describe('usage reads that answer out of order (review thread 9)', () => {
     routes['/api/tokens'] = () => {
       call += 1;
       if (call === 2) {
-        return new Promise<Response>((resolve) => { releaseOld = () => resolve(Response.json(UNSUPPORTED, { status: 501 })); });
+        return new Promise<Response>((resolve) => { releaseOld = () => resolve(Response.json(UNSUPPORTED)); });
       }
       return Response.json({ entries: [], totalCost: 1.5, source: 'gateway', range: '30d' });
     };
@@ -229,13 +229,14 @@ describe('the new-session dialog on a gateway with no catalog', () => {
   it('reads the catalog through the per-connection answer and shows no load error', async () => {
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
     act(() => publishGatewayMethods(new Set(ALL)));
-    routes['/api/gateway/models'] = () => Response.json({ ...UNSUPPORTED, models: [] }, { status: 501 });
+    routes['/api/gateway/models'] = () => Response.json({ models: [], source: 'config', ...UNSUPPORTED });
     const { SpawnAgentDialog } = await import('@/features/sessions/SpawnAgentDialog');
     render(<SpawnAgentDialog open onOpenChange={() => {}} onSpawn={vi.fn(async () => {})} />);
     (await screen.findByText('New agent')).click();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
     expect(screen.queryByText('Could not load configured models')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not available on this gateway.')).not.toBeInTheDocument();
     render(<SpawnAgentDialog open onOpenChange={() => {}} onSpawn={vi.fn(async () => {})} />);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(asked('/api/gateway/models')).toBe(1);

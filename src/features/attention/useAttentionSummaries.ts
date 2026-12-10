@@ -23,6 +23,7 @@
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, useGatewayLacks } from '@/lib/gatewayMethods';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
 export interface ThreadSummary {
   status: 'ready' | 'pending' | 'error' | 'empty';
@@ -138,6 +139,8 @@ export async function fetchSummaries(sessionKeys: string[], signal?: AbortSignal
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { summaries?: unknown } | null;
+  // No summaries on this gateway: every thread has none, which is not a failed read
+  if (isGatewayUnsupported(data)) return Object.fromEntries(sessionKeys.map((key) => [key, NO_SUMMARY]));
   if (!data || typeof data !== 'object' || !data.summaries || typeof data.summaries !== 'object' || Array.isArray(data.summaries)) {
     throw new Error('Malformed summaries response');
   }

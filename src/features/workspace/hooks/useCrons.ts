@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
-import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
 const CRONS_URL = '/api/crons';
 
@@ -145,7 +145,7 @@ export function useCrons({ active = false }: { active?: boolean } = {}) {
     try {
       const res = await fetchGatewayRoute(CRONS_URL);
       const data = await res.json().catch(() => null) as { ok?: boolean; result?: { jobs?: unknown[]; details?: { jobs?: unknown[] } }; error?: string } | null;
-      if (isGatewayUnsupportedResponse(res.status, data)) {
+      if (isGatewayUnsupported(data)) {
         setJobs([]);
         return;
       }

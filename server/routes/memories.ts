@@ -22,7 +22,7 @@ import type { MemoryItem } from '../types.js';
 import { resolveAgentWorkspace, type AgentWorkspace } from '../lib/agent-workspace.js';
 import { isWorkspaceLocal } from '../lib/workspace-detect.js';
 import { gatewayFilesGet, gatewayFilesSet } from '../lib/gateway-rpc.js';
-import { gatewayUnsupported, unsupportedRequirement } from '../lib/gateway-support.js';
+import { gatewayUnsupportedAction, unsupportedRequirement } from '../lib/gateway-support.js';
 
 const app = new Hono();
 
@@ -553,7 +553,7 @@ app.post(
           });
         } catch (err) {
           const missing = unsupportedRequirement(err);
-          if (missing) return gatewayUnsupported(c, missing);
+          if (missing) return gatewayUnsupportedAction(c, missing);
           console.error('[memories] Gateway MEMORY.md write failed:', (err as Error).message);
           return c.json({ ok: false, error: 'Failed to store memory (remote workspace)' }, 500);
         }

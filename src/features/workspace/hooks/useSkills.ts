@@ -6,7 +6,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { fetchGatewayRoute, gatewayRouteUnsupportedNow, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
 
 const SKILLS_URL = '/api/skills';
-import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 
 export interface SkillMissing {
   bins?: string[];
@@ -61,7 +61,7 @@ export function useSkills(agentId: string = 'main') {
       }
 
       const data = (await res.json().catch(() => null)) as { ok?: boolean; skills?: Skill[]; error?: string } | null;
-      if (isGatewayUnsupportedResponse(res.status, data)) {
+      if (isGatewayUnsupported(data)) {
         setSkills([]);
         setIsLoading(false);
         return;

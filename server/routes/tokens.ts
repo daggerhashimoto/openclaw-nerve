@@ -29,7 +29,7 @@ import {
 } from '../lib/token-usage.js';
 import { rateLimitGeneral } from '../middleware/rate-limit.js';
 import { config } from '../lib/config.js';
-import { gatewayLacks, gatewayUnsupported, unsupportedRequirement } from '../lib/gateway-support.js';
+import { gatewayLacks, gatewayUnsupportedRead, unsupportedRequirement } from '../lib/gateway-support.js';
 import fs from 'node:fs/promises';
 
 const app = new Hono();
@@ -140,7 +140,7 @@ app.get('/api/tokens', rateLimitGeneral, async (c) => {
   } catch (err) {
     const missing = unsupportedRequirement(err);
     if (missing) {
-      return gatewayUnsupported(c, missing, {
+      return gatewayUnsupportedRead(c, missing, {
         ...assembleReport([], new Set(), { source: 'gateway', range: rangeParam }),
         updatedAt: Date.now(),
       });

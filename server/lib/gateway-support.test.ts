@@ -5,8 +5,9 @@ import {
   GATEWAY_UNSUPPORTED_CODE,
   gatewayKnownToLack,
   gatewayLacks,
-  gatewayUnsupported,
+  gatewayUnsupportedAction,
   gatewayUnsupportedBody,
+  gatewayUnsupportedRead,
   setGatewayMethodProbe,
   unsupportedRequirement,
 } from './gateway-support.js';
@@ -14,13 +15,17 @@ import {
 describe('gateway-support', () => {
   afterEach(() => setGatewayMethodProbe(null));
 
-  it('answers 501 with the typed body after the route\'s own fields', async () => {
+  it('answers a read with 200 and an action with 501, the same typed body after the route\'s own fields', async () => {
     const app = new Hono();
-    app.get('/x', (c) => gatewayUnsupported(c, 'cron.list', { jobs: [], ok: true }));
+    app.get('/read', (c) => gatewayUnsupportedRead(c, 'cron.list', { jobs: [], ok: true }));
+    app.post('/action', (c) => gatewayUnsupportedAction(c, 'cron.list', { jobs: [], ok: true }));
 
-    const res = await app.request('/x');
+    const read = await app.request('/read');
+    const res = await app.request('/action', { method: 'POST' });
 
+    expect(read.status).toBe(200);
     expect(res.status).toBe(501);
+    expect(await read.json()).toEqual(await res.clone().json());
     expect(await res.json()).toEqual({
       jobs: [],
       ok: false,

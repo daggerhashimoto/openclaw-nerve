@@ -14,7 +14,7 @@ import type { KanbanProposal } from '@/features/kanban/hooks/useProposals';
 import { normalizeCronJob, type CronJob } from '@/features/workspace/hooks/useCrons';
 import { readOnlineStatus, subscribeToOnlineStatus } from '@/pwa/online';
 import { fetchGatewayRoute, useGatewayLacks, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
-import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
+import { isGatewayUnsupported } from '@/lib/gatewayPolicy';
 import type { AttentionSource, SourceStatus } from './types';
 
 type PolledSource = Exclude<AttentionSource, 'sessions' | 'approvals' | 'asks'>;
@@ -120,7 +120,7 @@ async function loadCrons(signal: AbortSignal): Promise<CronJob[]> {
     error?: string;
   } | null;
   // No crons on this gateway: the source turns off (below), and nothing is listed meanwhile.
-  if (isGatewayUnsupportedResponse(res.status, data)) return [];
+  if (isGatewayUnsupported(data)) return [];
   if (!res.ok || !data?.ok) throw new Error(data?.error || 'Failed to fetch crons');
   const result = data.result;
   const rawJobs = Array.isArray(result)

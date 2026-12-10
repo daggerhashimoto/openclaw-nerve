@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sleep, startHarness, TestStateWriter, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
+import { sleep, startHarness, TestStateWriter, waitUntil, type Frame, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 
 const MAIN = 'agent:hermes:main';
 
@@ -100,6 +100,37 @@ describe('the rows a send can bind', () => {
     const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as History;
     expect(marks(read).slice(-2)).toEqual([['user', 'retry-a:user', 'retry-a', false], ['assistant', null, 'retry-a', true]]);
     expect(marks(read).filter(([role]) => role === 'user').map(([, key]) => key)).toEqual(['warm-r:user', 'then-beta:user', 'then-gamma:user', 'retry-a:user']);
+  });
+
+  it('do not hold the turn of an earlier send with the same words that is still unbound, for a resent prompt', async () => {
+    const c = await setup();
+    await c.request('chat.send', { sessionKey: MAIN, message: 'warm', idempotencyKey: 'warm-u' });
+    await c.waitForRunEnd('warm-u');
+    // A's POST is cut before Hermes reads it: A keeps its floor, to be sent again
+    const held = h.fake.holdNext('POST', '/v1/runs');
+    const lost = c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'resent-a' });
+    await held.reached;
+    h.fake.dropConnections();
+    await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'gamma', idempotencyKey: 'between-c' });
+    await c.waitForRunEnd('between-c');
+    await sleep(200); // C's second read after its run is done too
+    // B has A's words, and both reads after its run fail: B stays unbound
+    h.fake.store.scripts.push([{ gate: 'b' }, { complete: 'reply for b' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'same-b' });
+    h.fake.failNext('GET', '/api/sessions/:id/messages', 503, { times: 2 });
+    h.fake.store.openGate('b');
+    await c.waitForRunEnd('same-b');
+    await sleep(200);
+    expect(h.sidecar.ctx.state.send('same-b')).toMatchObject({ status: 'completed', userRowId: null });
+    // A goes again: its run's reply is its own, not B's
+    h.fake.store.scripts.push([{ complete: 'reply for a' }]);
+    await c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'resent-a' });
+    await c.waitForRunEnd('resent-a');
+    expect(textOf(c.streamEvents('resent-a').find((e) => (e.payload as { state?: string }).state === 'final'))).toBe('reply for a');
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 30 }) as History;
+    expect(marks(read).filter(([role]) => role === 'user').map(([, key]) => key)).toEqual(['warm-u:user', 'between-c:user', 'same-b:user', 'resent-a:user']);
+    expect(marks(read).at(-1)).toEqual(['assistant', null, 'resent-a', true]);
   });
 });
 
@@ -260,6 +291,26 @@ describe('a direct conversation deleted in Hermes', () => {
   });
 });
 
+describe('a conversation the full session map cannot hold', () => {
+  it('is read from Hermes all the same, not taken for one that moved', async () => {
+    const c = await setup({
+      sidecar: { stateLimits: { maxSessions: 1 } },
+      seed: (fake) => {
+        fake.store.createSession({ id: 'busy_1' });
+        fake.store.seedTurn(fake.store.createSession({ id: 'other_1' }).id, 'hello', 'hi there');
+      },
+    });
+    // The one counted mapping is busy, so it cannot be evicted for another
+    h.fake.store.scripts.push([{ hang: true }]);
+    await c.request('chat.send', { sessionKey: 'agent:hermes:direct:busy_1', message: 'long', idempotencyKey: 'full-busy' });
+    const read = await c.request('chat.history', { sessionKey: 'agent:hermes:direct:other_1', limit: 20 }) as History;
+    expect(read.sessionId).toBe('other_1');
+    expect(read.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(h.sidecar.ctx.state.session('agent:hermes:direct:other_1')).toBeNull();
+    await c.request('chat.abort', { sessionKey: 'agent:hermes:direct:busy_1' });
+  });
+});
+
 describe('a conversation under a hashed key, deleted in Hermes', () => {
   it('reads as deleted in every tab, not only in the first one that noticed', async () => {
     const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'has space' }).id, 'hi', 'hello') });
@@ -417,6 +468,27 @@ describe('a key mapped while the directory waited on Hermes', () => {
     expect(state.send('floor-2')).toMatchObject({ sessionId: 'reset_2', status: 'completed' });
   });
 
+  it('refuses the send, retryable, when main keeps moving through every try', async () => {
+    const ids = ['hop_1', 'hop_2', 'hop_3', 'hop_4'];
+    const c = await setup({ seed: (fake) => { for (const id of ids) fake.store.createSession({ id }); } });
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'hop-0' });
+    await c.waitForRunEnd('hop-0');
+    const { state } = h.sidecar.ctx;
+    let held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+    const send = c.request('chat.send', { sessionKey: MAIN, message: 'second', idempotencyKey: 'hop-1' });
+    // Main moves while each try reads its floor
+    for (const [i, id] of ids.entries()) {
+      await held.reached;
+      state.putSession(mapping(MAIN, id));
+      const current = held;
+      if (i < ids.length - 1) held = h.fake.holdNext('GET', '/api/sessions/:id/messages', { mode: 'after' });
+      current.release();
+    }
+    await expect(send).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(runPosts().map((p) => (p.body as { input: string }).input)).toEqual(['first']);
+    expect(state.send('hop-1')).toBeNull();
+  });
+
   it('sends to the session main was mapped to while the send made one, and removes the one it made', async () => {
     const c = await setup({ seed: (fake) => fake.store.createSession({ id: 'reset_1' }) });
     const { state } = h.sidecar.ctx;
@@ -471,7 +543,7 @@ describe('a Hermes stream that lost events while the sidecar was away', () => {
     await reconnect.reached;
     const run = [...h.fake.store.runs.values()].find((r) => r.input === 'count')!;
     const backlogText = () => run.backlog.map((item) => JSON.stringify(item.payload)).join('');
-    await c.waitFor(() => backlogText().includes('four') && !backlogText().includes('lost '));
+    await waitUntil(() => backlogText().includes('four') && !backlogText().includes('lost '), 5_000, 'the backlog without the lost event');
     reconnect.release();
     await c.waitFor(() => deltaCount() >= 4);
     h.fake.store.openGate('after-gap');

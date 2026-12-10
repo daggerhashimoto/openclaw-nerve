@@ -1,11 +1,11 @@
 /**
  * CLI entry: `npm run hermes-sidecar` from a Nerve checkout (or `tsx src/index.ts` here).
  * Reads the environment (see README.md), starts the sidecar, and stops it cleanly on SIGTERM or
- * SIGINT. A second signal exits at once.
+ * SIGINT, also while it is still starting. A second signal exits at once.
  */
 import { ConfigError } from './config.js';
 import { createLogger, redact } from './log.js';
-import { loadConfiguration, startSidecar } from './server.js';
+import { loadConfiguration, startSidecar, type RunningSidecar } from './server.js';
 
 async function main(): Promise<void> {
   let config;
@@ -30,13 +30,10 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
-  const sidecar = await startSidecar({ config, log, settings });
-  log.info(`listening on ${sidecar.url}`, {
-    hermes: config.hermesUrl.origin,
-    agentId: config.agentId,
-    stateDir: config.stateDir,
-  });
-
+  // Signals are taken from the start: one that arrives while the sidecar starts stops the start
+  // (it closes what it opened); after start it closes the sidecar. A second signal exits at once.
+  const controller = new AbortController();
+  let sidecar: RunningSidecar | null = null;
   let stopping = false;
   const stop = (signal: string) => {
     if (stopping) {
@@ -45,6 +42,10 @@ async function main(): Promise<void> {
     }
     stopping = true;
     log.info(`${signal}: shutting down`);
+    if (!sidecar) {
+      controller.abort();
+      return;
+    }
     sidecar.close().then(
       () => process.exit(0),
       (err) => {
@@ -55,6 +56,21 @@ async function main(): Promise<void> {
   };
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));
+
+  try {
+    sidecar = await startSidecar({ config, log, settings, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) {
+      log.info('stopped while starting');
+      process.exit(0);
+    }
+    throw err;
+  }
+  log.info(`listening on ${sidecar.url}`, {
+    hermes: config.hermesUrl.origin,
+    agentId: config.agentId,
+    stateDir: config.stateDir,
+  });
 }
 
 main().catch((err) => {

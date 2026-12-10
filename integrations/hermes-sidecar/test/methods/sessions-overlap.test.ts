@@ -579,6 +579,30 @@ describe('a send\'s outcome belongs to its conversation', () => {
     expect((await rowOf(c, key))?.status).toBeUndefined();
   });
 
+  it('a queued send whose POST got no answer is the conversation\'s outcome, also after its send is pruned', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' }, sidecar: { stateLimits: { maxSends: 1 } } });
+    const c = await h.client();
+    const key = child();
+    const other = child();
+    await c.request('sessions.create', { key, parentSessionKey: MAIN });
+    await c.request('sessions.create', { key: other });
+    h.fake.store.scripts.push([{ gate: 'first' }, { complete: 'a done' }]);
+    await c.request('sessions.send', { key, message: 'first', idempotencyKey: 'ql-a' });
+    expect(await c.request('sessions.send', { key, message: 'second', idempotencyKey: 'ql-b' })).toEqual({ runId: 'ql-b', status: 'started' });
+    // The queued send's POST, when its turn comes, gets no answer in time
+    h.fake.delayNext('POST', '/v1/runs', 900);
+    h.fake.store.openGate('first');
+    await c.waitForRunEnd('ql-b');
+    await until(() => !h.sidecar.ctx.runs.isBusy(key), 'the queue to empty');
+    expect(h.sidecar.ctx.state.send('ql-b')).toMatchObject({ status: 'lost' });
+    expect((await rowOf(c, key))?.status).toBe('failed');
+    // Pruned: the row keeps the queued send's end, not the run before it
+    await c.request('chat.send', { sessionKey: other, message: 'elsewhere', idempotencyKey: 'ql-c' });
+    await c.waitForRunEnd('ql-c');
+    expect(h.sidecar.ctx.state.send('ql-b')).toBeNull();
+    expect(await rowOf(c, key)).toMatchObject({ status: 'failed', endedAt: expect.any(Number) });
+  });
+
   it('keeps the outcome of a run whose end was learned by polling when its send is pruned as it settles', async () => {
     h = await startHarness({ sidecar: { stateLimits: { maxSends: 1 } } });
     const c = await h.client();

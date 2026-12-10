@@ -206,6 +206,7 @@ export function isStartAborted(err: unknown): boolean {
  *     is not available yet (the groups are not registered): a call throws an error that says so.
  *  5. The registry is built from the groups that run and checked against the manifest. From here
  *     `ctx.invoke` works.
+ *     The groups' session exclusions (`excludeSession`) apply from here.
  *  6. The hardening limits are read and the frame log is opened.
  *  7. The listener binds the port, so a port in use fails startup early. Until step 11 every
  *     WebSocket upgrade and HTTP request is answered 503 `starting`: no request reaches a group
@@ -427,6 +428,10 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
       }
     }
     registry = built;
+    // The sessions the groups that run keep to themselves never reach the session list
+    for (const group of enabled) {
+      if (group.excludeSession) directory.excludeSessions((id) => group.excludeSession!(id));
+    }
 
     // 6. Limits and the frame log
     const limits = hardening.limits(ctx);

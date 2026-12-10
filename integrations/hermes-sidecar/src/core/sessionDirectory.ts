@@ -73,6 +73,7 @@ export class SessionDirectory {
   /** Bumped by `invalidate`: a list read that began before it is not cached. */
   private listGeneration = 0;
   private readonly rules: SessionKeyRule[] = [];
+  private readonly exclusions: Array<(hermesId: string) => boolean> = [];
 
   constructor(deps: DirectoryDeps) {
     this.deps = deps;
@@ -80,6 +81,32 @@ export class SessionDirectory {
 
   get keys(): SessionKeys {
     return this.deps.keys;
+  }
+
+  /**
+   * Leave the Hermes sessions `exclude` says yes to (by id or lineage root id) out of `listHermes`,
+   * so they never reach the session list: a group's own throwaway sessions. Returns its removal. The
+   * server adds each enabled group's `excludeSession`.
+   */
+  excludeSessions(exclude: (hermesId: string) => boolean): () => void {
+    this.exclusions.push(exclude);
+    this.invalidate();
+    return () => {
+      const at = this.exclusions.indexOf(exclude);
+      if (at >= 0) this.exclusions.splice(at, 1);
+      this.invalidate();
+    };
+  }
+
+  private excluded(session: HermesSession): boolean {
+    for (const exclude of this.exclusions) {
+      try {
+        if (exclude(session.id) || (session._lineage_root_id && exclude(session._lineage_root_id))) return true;
+      } catch (err) {
+        this.deps.log.warn('a session exclusion failed; the session is listed', { error: err });
+      }
+    }
+    return false;
   }
 
   /** Add a naming rule (see SessionKeyRule); returns its removal. */
@@ -303,7 +330,7 @@ export class SessionDirectory {
     if (this.listing && this.listing.generation === generation) return this.listing.promise;
     const promise = (async () => {
       const { sessions } = await this.deps.hermes.sessions.list({ limit: LISTED_SESSIONS });
-      const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child);
+      const visible = sessions.filter((s) => !s.hidden && !s.archived && !s.is_internal_child && !this.excluded(s));
       // A list read that began before a change is not kept: the next read asks again
       if (generation === this.listGeneration) this.listCache = { at: Date.now(), sessions: visible };
       return visible;

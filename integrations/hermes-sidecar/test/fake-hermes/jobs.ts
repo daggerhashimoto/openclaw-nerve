@@ -424,11 +424,28 @@ export function register(fake: FakeHermes): void {
     return true;
   };
 
-  /** Look the job up, or answer 404 as `job_response` does (api_server_cron_jobs.py:13). */
+  /** Look the job up by its exact id (get, update), or answer 404 as `job_response` does (api_server_cron_jobs.py:13). */
   const found = (res: http.ServerResponse, id: string): FakeJob | null => {
     const job = area().jobs.get(id);
     if (!job) jobsError(res, 404, 'Job not found');
     return job ?? null;
+  };
+
+  /**
+   * Delete, pause, resume and run find their job as `resolve_job_ref` does (cron/jobs.py:1942): the
+   * exact id, else the one job whose name is the text in any case; two such names raise
+   * `AmbiguousJobReference`, which these routes answer with a 500.
+   */
+  const resolved = (res: http.ServerResponse, ref: string): FakeJob | null => {
+    const exact = area().jobs.get(ref);
+    if (exact) return exact;
+    const named = [...area().jobs.values()].filter((job) => String(job.name ?? '').toLowerCase() === ref.toLowerCase());
+    if (named.length > 1) {
+      jobsError(res, 500, `Job name '${ref}' is ambiguous — matches ${named.length} jobs: ${named.map((j) => j.id).join(', ')}. Use the job ID instead.`);
+      return null;
+    }
+    if (named.length === 0) jobsError(res, 404, 'Job not found');
+    return named[0] ?? null;
   };
 
   fake.route('GET', '/api/jobs', (req, res) => {
@@ -583,13 +600,15 @@ export function register(fake: FakeHermes): void {
 
   fake.route('DELETE', '/api/jobs/:id', (req, res) => {
     if (!guard(res, req.params.id)) return;
-    if (!area().jobs.delete(req.params.id)) return jobsError(res, 404, 'Job not found');
+    const job = resolved(res, req.params.id);
+    if (!job) return;
+    area().jobs.delete(job.id);
     sendJson(res, 200, { ok: true });
   });
 
   fake.route('POST', '/api/jobs/:id/pause', (req, res) => {
     if (!guard(res, req.params.id)) return;
-    const job = found(res, req.params.id);
+    const job = resolved(res, req.params.id);
     if (!job) return;
     // pause_job (cron/jobs.py:2148); its ValueError is a 500 on this route
     if (job.state === 'completed') {
@@ -601,7 +620,7 @@ export function register(fake: FakeHermes): void {
 
   fake.route('POST', '/api/jobs/:id/resume', (req, res) => {
     if (!guard(res, req.params.id)) return;
-    const job = found(res, req.params.id);
+    const job = resolved(res, req.params.id);
     if (!job) return;
     // resume_job (cron/jobs.py:2175): a recurring job keeps a slot that passed while it was paused
     const now = area().now();
@@ -620,7 +639,7 @@ export function register(fake: FakeHermes): void {
 
   fake.route('POST', '/api/jobs/:id/run', (req, res) => {
     if (!guard(res, req.params.id)) return;
-    const job = found(res, req.params.id);
+    const job = resolved(res, req.params.id);
     if (!job) return;
     // trigger_job (cron/jobs.py:2221): a run-now is the next tick's; it also switches the job on
     if (isTerminal(job)) {

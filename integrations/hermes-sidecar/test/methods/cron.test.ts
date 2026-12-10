@@ -9,7 +9,7 @@ import { nameHistory } from '../../src/methods/cron.js';
 import { observeNames } from '../../src/methods/cronRuns.js';
 import type { FakeHermes } from '../fake-hermes/index.js';
 import { capturedJob, capturedJobs, fakeJobs, type FakeJob } from '../fake-hermes/jobs.js';
-import { startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
+import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
 
 let h: Harness;
@@ -249,6 +249,77 @@ describe('cron.update', () => {
     await expect(c.request('cron.update', { id, patch: { name: 'x' }, expectedConfigRevision: 'r1' }))
       .rejects.toMatchObject({ message: expect.stringMatching(/expectedConfigRevision has no Hermes equivalent/) });
     expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([]);
+  });
+});
+
+describe('actions Hermes resolves by id or by name', () => {
+  it('never delete, pause or run another job whose name is the id', async () => {
+    const base = capturedJob('hs-03-jobs-get.json');
+    h = await startHarness({
+      seed: (fake) => {
+        // Job cccccccccccc is gone (a stale row in Nerve); another job carries its id as its name
+        fakeJobs(fake).seed({ ...base, id: 'bbbbbbbbbbbb', name: 'CCCCCCCCCCCC' });
+      },
+    });
+    const c = await h.client();
+    await expect(c.request('cron.remove', { id: 'cccccccccccc' })).rejects.toMatchObject({ message: expect.stringMatching(/^Automation not found: cccccccccccc/) });
+    expect(fakeJobs(h.fake).jobs.has('bbbbbbbbbbbb')).toBe(true);
+    expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([]);
+  });
+
+  it('refuse while another job is named like the id, except for what Hermes reaches by id only', async () => {
+    const base = capturedJob('hs-03-jobs-get.json');
+    let id = '';
+    h = await startHarness({
+      seed: (fake) => {
+        id = fakeJobs(fake).seed(base).id;
+        fakeJobs(fake).seed({ ...base, id: 'bbbbbbbbbbbb', name: id });
+      },
+    });
+    const c = await h.client();
+    const named = new RegExp(`another Hermes job is named ${id}, and Hermes would act on that job if this one were removed first`);
+    await expect(c.request('cron.remove', { id })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: named });
+    await expect(c.request('cron.run', { id })).rejects.toMatchObject({ message: named });
+    await expect(c.request('cron.update', { id, patch: { enabled: false } })).rejects.toMatchObject({ message: named });
+    expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([]);
+    // A PATCH reaches the exact id only: a rename goes through
+    expect(await c.request('cron.update', { id, patch: { name: 'Renamed' } })).toMatchObject({ name: 'Renamed' });
+    expect(fakeJobs(h.fake).jobs.get('bbbbbbbbbbbb')).toMatchObject({ name: id, enabled: true });
+  });
+});
+
+describe('one job\'s changes from this sidecar, one at a time', () => {
+  /** Wait until the fake has received a request matching `test`. */
+  async function received(test: (method: string, path: string) => boolean): Promise<void> {
+    for (let i = 0; i < 200 && !h.fake.requests.some((r) => test(r.method, r.path)); i++) await sleep(5);
+  }
+
+  it('keeps a pause sent while a run request is on its way', async () => {
+    let id = '';
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
+    const c = await h.client();
+    h.fake.delayNext('POST', '/api/jobs/:id/run', 200);
+    const run = c.request('cron.run', { id });
+    await received((method, path) => method === 'POST' && path === `/api/jobs/${id}/run`);
+    const pause = c.request('cron.update', { id, patch: { enabled: false } });
+    await expect(run).resolves.toMatchObject({ ok: true, enqueued: true });
+    await expect(pause).resolves.toMatchObject({ enabled: false });
+    expect(fakeJobs(h.fake).jobs.get(id)).toMatchObject({ enabled: false, state: 'paused' });
+    expect(jobCalls(h.fake).filter((call) => !call.startsWith('GET'))).toEqual([`POST /api/jobs/${id}/run`, `POST /api/jobs/${id}/pause`]);
+  });
+
+  it('refuses a run asked for while a pause is on its way', async () => {
+    let id = '';
+    h = await startHarness({ seed: (fake) => { id = fakeJobs(fake).seed(capturedJob('hs-03-jobs-get.json')).id; } });
+    const c = await h.client();
+    h.fake.delayNext('POST', '/api/jobs/:id/pause', 200);
+    const pause = c.request('cron.update', { id, patch: { enabled: false } });
+    await received((method, path) => method === 'POST' && path === `/api/jobs/${id}/pause`);
+    const run = c.request('cron.run', { id });
+    await expect(pause).resolves.toMatchObject({ enabled: false });
+    await expect(run).rejects.toMatchObject({ message: expect.stringMatching(/^This job is paused/) });
+    expect(jobCalls(h.fake).some((call) => call.endsWith('/run'))).toBe(false);
+    expect(fakeJobs(h.fake).jobs.get(id)).toMatchObject({ enabled: false, state: 'paused' });
   });
 });
 

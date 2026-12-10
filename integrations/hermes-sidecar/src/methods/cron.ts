@@ -25,6 +25,7 @@ import { ErrorCodes, invalidRequest, MethodError } from '../protocol/frames.js';
 import { optionalBoolean, optionalInteger, optionalString } from '../protocol/params.js';
 import { defineSettings } from '../settings.js';
 import { defineGroup, type Handler, type SidecarContext } from './context.js';
+import { JobQueue } from './cronQueue.js';
 import { addToHermes, isoMs, isRunnable, planIsEmpty, planUpdate, refuse, toCronJob, type CronJobView } from './cronJobs.js';
 import {
   cronRunKeyRule,
@@ -59,6 +60,39 @@ const FIRE_CLAIM_TTL_MS = 300_000;
  * activity plus this margin.
  */
 const END_AFTER_ACTIVITY_MS = 300_000;
+
+/** Each sidecar's queue of read-decide-write sequences per job (cronQueue.ts). */
+const queues = new WeakMap<SidecarContext, JobQueue>();
+
+function queueOf(ctx: SidecarContext): JobQueue {
+  let queue = queues.get(ctx);
+  if (!queue) {
+    queue = new JobQueue();
+    queues.set(ctx, queue);
+  }
+  return queue;
+}
+
+/**
+ * The job with exactly this id (hermes/jobs.ts `lookup`): not found when the id is gone, without
+ * asking Hermes to act on it. `namedLike` counts the other jobs shown under the id as their name.
+ */
+async function lookupJob(ctx: SidecarContext, jobId: string): Promise<{ job: HermesJob; namedLike: number }> {
+  const { job, namedLike } = await hermes(ctx, null, () => ctx.hermes.jobs.lookup(jobId));
+  if (!job) throw jobNotFound(jobId);
+  return { job, namedLike };
+}
+
+/**
+ * Refuse a call Hermes resolves by id or else by name (delete, pause, resume, run) while another
+ * job is shown under the id as its name: Hermes would act on that job instead if this one were
+ * removed before the call arrived.
+ */
+function refuseNameFallback(method: string, jobId: string, namedLike: number): void {
+  if (namedLike > 0) {
+    throw invalidRequest(`invalid ${method} params: another Hermes job is named ${jobId}, and Hermes would act on that job if this one were removed first. Rename that job in Hermes, then try again.`);
+  }
+}
 
 /** The names the sidecar has seen each job hold (cronRuns.ts). */
 export function nameHistory(ctx: SidecarContext) {
@@ -357,9 +391,17 @@ const update: Handler = async (params, ctx) => {
     throw refuse(method, 'expectedConfigRevision', 'has no Hermes equivalent: Hermes keeps no revision of a job');
   }
   const jobId = jobIdOf(method, params);
-  const job = await hermes(ctx, jobId, () => ctx.hermes.jobs.get(jobId));
-  const plan = planUpdate(job, params.patch, ctx.agentId);
+  // From the read to the last write, after any other change or run of this job from this sidecar
+  return queueOf(ctx).run(jobId, () => updateJob(ctx, method, jobId, params.patch));
+};
+
+async function updateJob(ctx: SidecarContext, method: string, jobId: string, patch: unknown) {
+  const { job, namedLike } = await lookupJob(ctx, jobId);
+  const plan = planUpdate(job, patch, ctx.agentId);
   if (planIsEmpty(plan)) return toCronJob(job, ctx.agentId);
+  // Hermes' PATCH reaches the exact id only (cron/jobs.py:1644); its pause and resume also reach a
+  // job by name (:2159, :2184)
+  if (plan.enable !== undefined) refuseNameFallback(method, jobId, namedLike);
   const history = nameHistory(ctx);
   let result: HermesJob = job;
   const fields = Object.keys(plan.patch);
@@ -389,7 +431,7 @@ const update: Handler = async (params, ctx) => {
   }
   ctx.log.info('Hermes job updated', { jobId, fields, ...(plan.enable !== undefined ? { enabled: plan.enable } : {}) });
   return toCronJob(result, ctx.agentId);
-};
+}
 
 const remove: Handler = async (params, ctx) => {
   const method = 'cron.remove';
@@ -398,10 +440,17 @@ const remove: Handler = async (params, ctx) => {
     throw refuse(method, 'expectedConfigRevision', 'has no Hermes equivalent: Hermes keeps no revision of a job');
   }
   const jobId = jobIdOf(method, params);
-  const removed = await write(ctx, jobId, 'removed the job', () => ctx.hermes.jobs.remove(jobId));
-  if (!removed) throw jobNotFound(jobId);
-  ctx.log.info('Hermes job removed', { jobId });
-  return { ok: true, removed: true };
+  return queueOf(ctx).run(jobId, async () => {
+    // Hermes deletes by id, else by name (cron/jobs.py:2304): delete only a job that has this id,
+    // and none while another is named like it. A change between this read and the delete made
+    // outside the sidecar (this job removed and another named like its id, both in that moment) is
+    // not covered: Hermes has no delete by id only.
+    refuseNameFallback(method, jobId, (await lookupJob(ctx, jobId)).namedLike);
+    const removed = await write(ctx, jobId, 'removed the job', () => ctx.hermes.jobs.remove(jobId));
+    if (!removed) throw jobNotFound(jobId);
+    ctx.log.info('Hermes job removed', { jobId });
+    return { ok: true, removed: true };
+  });
 };
 
 // ─── cron.run ──────────────────────────────────────────────────────────────────
@@ -430,7 +479,11 @@ const run: Handler = async (params, ctx) => {
     throw refuse(method, 'expectedProcessInstanceId', 'has no Hermes equivalent');
   }
   const jobId = jobIdOf(method, params);
-  const job = await hermes(ctx, jobId, () => ctx.hermes.jobs.get(jobId));
+  return queueOf(ctx).run(jobId, () => runJob(ctx, method, jobId, mode));
+};
+
+async function runJob(ctx: SidecarContext, method: string, jobId: string, mode: 'due' | 'force' | 'if-enabled') {
+  const { job, namedLike } = await lookupJob(ctx, jobId);
   const enabled = isRunnable(job);
   // Hermes refuses to run a job in a terminal state (cron/jobs.py:2227-2232), and answers that
   // with a 500 (api_server_cron_jobs.py:13): say it plainly instead
@@ -443,20 +496,22 @@ const run: Handler = async (params, ctx) => {
   if (!enabled) {
     if (mode !== 'force') return { ok: true, ran: false, reason: 'disabled' };
     // Hermes' run-now also switches a paused job back on (cron/jobs.py:2234-2239): sending it would
-    // resume the schedule the operator paused. The check is not atomic with the run request: Hermes'
-    // run route takes no condition on the job's state (api_server.py:3375-3394), so a pause made
-    // between this read and that request is undone by it. Pausing again restores it.
+    // resume the schedule the operator paused. Pauses from this sidecar wait for this read and the
+    // run request (cronQueue.ts). One made elsewhere between them is undone by the run: Hermes' run
+    // route takes no condition on the job's state (api_server.py:3375-3394). Pausing again restores it.
     throw invalidRequest('This job is paused, and Hermes cannot run a paused job without resuming its schedule. Resume the job, then run it.');
   }
   if (runIsLive(job)) return { ok: true, ran: false, reason: 'already-running' };
   const nextMs = isoMs(job.next_run_at);
   if (mode === 'due' && (nextMs === undefined || nextMs > Date.now())) return { ok: true, ran: false, reason: 'not-due' };
+  // Hermes' run-now reaches a job by id, else by name (cron/jobs.py:2224)
+  refuseNameFallback(method, jobId, namedLike);
   const queued = await write(ctx, jobId, 'queued the run', () => ctx.hermes.jobs.run(jobId));
   ctx.log.info('Hermes job run queued', { jobId });
   const at = isoMs(queued.next_run_at);
   // Queued, not started: Hermes' ticker takes it within a minute, and cron.runs shows it once it ends
   return { ok: true, enqueued: true, jobId, ...(at !== undefined ? { nextRunAtMs: at } : {}) };
-};
+}
 
 // ─── The group ─────────────────────────────────────────────────────────────────
 

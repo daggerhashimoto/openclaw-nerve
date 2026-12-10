@@ -15,6 +15,11 @@
  *   (api_server.py:3244 `_UPDATE_ALLOWED_FIELDS`), and merges them into the stored job
  *   (cron/jobs.py:2093 `update_job`): every field it is not sent stays as it was.
  * - delete: DELETE /api/jobs/{id} (:3354), `{ok: true}`.
+ * - Delete, pause, resume and run find their job by `resolve_job_ref` (cron/jobs.py:1942, used at
+ *   :2159, :2184, :2224, :2304): the job with that exact id, else the one job whose name is that
+ *   text in any case. Get and update use the exact id only (cron/jobs.py:1924, :1644). So a call
+ *   for an id that is gone can reach another job named like it; `lookup` reads what Hermes would
+ *   find, for the caller to refuse that.
  * - pause, resume: POST /api/jobs/{id}/pause|resume (:3367, :3371; cron/jobs.py:2148, :2175).
  * - run: POST /api/jobs/{id}/run (:3375; cron/jobs.py:2221 `trigger_job`). Only sets `next_run_at`
  *   to now for Hermes' in-process ticker, which runs every 60 s (cron/jobs.py:100
@@ -139,6 +144,16 @@ export interface HermesJobPatch {
   timezone?: string | null;
 }
 
+/**
+ * What Hermes' delete, pause, resume and run would act on for an id: `job` is the job with exactly
+ * that id (null when there is none), `namedLike` how many other jobs Hermes shows under a name equal
+ * to the id in any case, which its name fallback would match once that job is gone.
+ */
+export interface JobLookup {
+  job: HermesJob | null;
+  namedLike: number;
+}
+
 /** Whether the jobs routes answer: `missing` for a Hermes without them (501, or no route at all). */
 export type JobsProbe = 'available' | 'missing' | 'unknown';
 
@@ -153,6 +168,8 @@ export interface JobsApi {
   resume(jobId: string): Promise<HermesJob>;
   /** Queue a run for Hermes' ticker. */
   run(jobId: string): Promise<HermesJob>;
+  /** Read every job (no read limit applies) for what Hermes' name fallback would reach. */
+  lookup(jobId: string): Promise<JobLookup>;
   probe(timeoutMs: number): Promise<JobsProbe>;
 }
 
@@ -200,6 +217,29 @@ export function asJobList(value: unknown, max = HERMES_JOBS_READ_MAX): { jobs: H
   return { jobs, truncated: false, skipped };
 }
 
+/**
+ * A lookup from a whole list answer, as `resolve_job_ref` would match: the name compared in lower
+ * case (cron/jobs.py:1951-1952). The list shows names normalized (stripped, or made from the prompt
+ * when a job has none, cron/jobs.py:508-525), so a name is counted when either form matches: a job
+ * Hermes might reach is never missed, at the cost of an occasional needless refusal.
+ */
+export function jobLookupIn(value: unknown, jobId: string): JobLookup {
+  if (!isRecord(value) || !Array.isArray(value.jobs)) throw new HermesError('protocol', 'Hermes sent an unexpected job list');
+  const ref = jobId.toLowerCase();
+  let job: HermesJob | null = null;
+  let namedLike = 0;
+  for (const raw of value.jobs) {
+    if (!isRecord(raw)) continue;
+    if (job === null && raw.id === jobId) {
+      job = asJob(raw);
+      continue;
+    }
+    const name = typeof raw.name === 'string' ? raw.name.toLowerCase() : '';
+    if (name === ref || name.trim() === ref) namedLike += 1;
+  }
+  return { job, namedLike };
+}
+
 export function createJobsApi(transport: HermesTransport): JobsApi {
   const jobPath = (jobId: string, ...rest: string[]) => ['api', 'jobs', jobId, ...rest];
   return {
@@ -243,6 +283,11 @@ export function createJobsApi(transport: HermesTransport): JobsApi {
       // which OpenClaw's cron.run has no field for
       const res = await transport.request({ method: 'POST', path: jobPath(jobId, 'run') });
       return asJobEnvelope(res.body);
+    },
+
+    async lookup(jobId) {
+      const res = await transport.request({ method: 'GET', path: ['api', 'jobs'], query: { include_disabled: 'true' } });
+      return jobLookupIn(res.body, jobId);
     },
 
     async probe(timeoutMs) {

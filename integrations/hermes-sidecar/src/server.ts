@@ -106,6 +106,11 @@ export function loadConfiguration(env: Env, options: { homedir?: string } = {}):
   return { config, settings: parsed.store };
 }
 
+/** A refusal's `retryAfterMs` as a Retry-After header value: whole seconds, 1 when it names no wait. */
+function retryAfterSeconds(ms: unknown): string {
+  return String(typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? Math.ceil(ms / 1_000) : 1);
+}
+
 /**
  * Answer an HTTP request the hardening refused. 413 and 429 carry the error types an OpenClaw
  * gateway sends for them (`invalid_request_error`, `rate_limited`), and 429 a `Retry-After` in
@@ -115,10 +120,7 @@ function httpRefusal(res: http.ServerResponse, refusal: Refusal & { retryAfterMs
   const status = refusal.httpStatus ?? 403;
   const type = status === 413 ? 'invalid_request_error' : status === 429 ? 'rate_limited' : refusal.code;
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
-  if (status === 429) {
-    const ms = typeof refusal.retryAfterMs === 'number' && refusal.retryAfterMs > 0 ? refusal.retryAfterMs : 1_000;
-    headers['Retry-After'] = String(Math.ceil(ms / 1_000));
-  }
+  if (status === 429) headers['Retry-After'] = retryAfterSeconds(refusal.retryAfterMs);
   res.writeHead(status, headers);
   res.end(JSON.stringify({ ok: false, error: { type, message: refusal.message } }));
 }
@@ -561,10 +563,12 @@ export async function startSidecar(options: SidecarOptions): Promise<RunningSide
         refuseUpgrade(socket, `HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${notServing()}`);
         return;
       }
-      const refusal = hardening.admitSocket(req, ctx);
+      const refusal: (Refusal & { retryAfterMs?: number }) | null = hardening.admitSocket(req, ctx);
       if (refusal) {
         const status = refusal.httpStatus ?? 403;
-        refuseUpgrade(socket, `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
+        // A 429 says when to try again, as the HTTP path does (`httpRefusal`)
+        const wait = status === 429 ? `Retry-After: ${retryAfterSeconds(refusal.retryAfterMs)}\r\n` : '';
+        refuseUpgrade(socket, `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Forbidden'}\r\n${wait}Content-Type: text/plain\r\nConnection: close\r\n\r\n${refusal.message.replace(/[\r\n]/g, ' ')}`);
         return;
       }
       sockets.handleUpgrade(req, socket, head, (ws) => gateway.handle(ws, req));

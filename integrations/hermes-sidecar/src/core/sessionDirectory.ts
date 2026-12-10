@@ -401,6 +401,22 @@ export class SessionDirectory {
     return true;
   }
 
+  /**
+   * Remember that Hermes deleted the conversation under a direct key (`forget` dropped its mapping):
+   * later reads answer it as deleted without asking Hermes again, and a hashed key, which cannot be
+   * traced back to its id, still names the deletion. Only for a deletion Hermes confirmed (a read or
+   * a run refused for a gone session), never for a lookup that found nothing: Hermes never gives a
+   * deleted id out again, so the tombstone stays true. Main keeps its own. Bounded like every direct
+   * mapping: it can be evicted.
+   */
+  rememberGone(key: string, goneSessionId: string): void {
+    if (!this.deps.keys.isDirect(key) || this.deps.state.session(key)) return;
+    this.deps.state.putSession({
+      key, sessionId: null, lineageRootId: null, hermesSessionKey: null, createdBySidecar: false,
+      lastBoundRowId: 0, updatedAt: Date.now(), goneSessionId,
+    });
+  }
+
   /** Hermes' sessions, newest activity first (cached for a moment). */
   async listHermes(): Promise<HermesSession[]> {
     return (await this.listHermesPage()).sessions;

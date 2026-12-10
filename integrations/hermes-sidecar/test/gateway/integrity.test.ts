@@ -535,6 +535,22 @@ describe('a history cursor that ends at a Hermes page edge', () => {
   });
 });
 
+describe('a plain-id conversation whose deletion a send found first', () => {
+  it('reads as deleted without asking Hermes again on every read', async () => {
+    const c = await setup({ seed: (fake) => fake.store.seedTurn(fake.store.createSession({ id: 'sent_gone' }).id, 'hi', 'hello') });
+    const key = 'agent:hermes:direct:sent_gone';
+    await c.request('chat.history', { sessionKey: key, limit: 5 });
+    h.fake.store.deleteSession('sent_gone');
+    await expect(c.request('chat.send', { sessionKey: key, message: 'still there?', idempotencyKey: 'sent-gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const lookups = () => h.fake.requests.filter((r) => r.method === 'GET' && r.path === '/api/sessions/sent_gone').length;
+    const before = lookups();
+    for (let read = 0; read < 3; read++) {
+      expect(await c.request('chat.history', { sessionKey: key, limit: 5 })).toMatchObject({ sessionId: 'hermes-deleted:sent_gone', messages: [] });
+    }
+    expect(lookups()).toBe(before);
+  });
+});
+
 describe('a history read that answers after main moved to a new session', () => {
   async function mainOnA(c: GatewayClient): Promise<string> {
     await c.request('chat.send', { sessionKey: MAIN, message: 'on A', idempotencyKey: 'on-a' });

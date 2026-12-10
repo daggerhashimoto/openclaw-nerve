@@ -523,7 +523,9 @@ export class RunManager {
           throw err;
         }
         if (isSessionGone(err)) {
-          if (live.sessionId) this.deps.directory.forget(record.sessionKey, live.sessionId);
+          if (live.sessionId && this.deps.directory.forget(record.sessionKey, live.sessionId)) {
+            this.deps.directory.rememberGone(record.sessionKey, live.sessionId);
+          }
           if (attempt === 0 && this.deps.directory.keys.isMain(record.sessionKey)) {
             floor = null;
             continue;

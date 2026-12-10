@@ -112,16 +112,20 @@ describe('the rows a send can bind', () => {
     await held.reached;
     h.fake.dropConnections();
     await expect(lost).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    // The reads after a run: one before its last frame, one a moment later
+    const readsAfterRuns = () => h.fake.requests.filter((r) => r.method === 'GET' && r.path.endsWith('/messages') && r.query.limit === '100').length;
+    let before = readsAfterRuns();
     await c.request('chat.send', { sessionKey: MAIN, message: 'gamma', idempotencyKey: 'between-c' });
     await c.waitForRunEnd('between-c');
-    await sleep(200); // C's second read after its run is done too
+    await waitUntil(() => readsAfterRuns() >= before + 2, 5_000, 'both reads after C\'s run');
     // B has A's words, and both reads after its run fail: B stays unbound
     h.fake.store.scripts.push([{ gate: 'b' }, { complete: 'reply for b' }]);
     await c.request('chat.send', { sessionKey: MAIN, message: 'alpha', idempotencyKey: 'same-b' });
     h.fake.failNext('GET', '/api/sessions/:id/messages', 503, { times: 2 });
+    before = readsAfterRuns();
     h.fake.store.openGate('b');
     await c.waitForRunEnd('same-b');
-    await sleep(200);
+    await waitUntil(() => readsAfterRuns() >= before + 2, 5_000, 'both reads after B\'s run');
     expect(h.sidecar.ctx.state.send('same-b')).toMatchObject({ status: 'completed', userRowId: null });
     // A goes again: its run's reply is its own, not B's
     h.fake.store.scripts.push([{ complete: 'reply for a' }]);

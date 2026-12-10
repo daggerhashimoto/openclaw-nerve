@@ -36,7 +36,6 @@ import {
   REFUSED_TABLE,
   THROWAWAY_PREFIX,
   THROWAWAY_TABLE,
-  type OneShotTiming,
   type RefusedRecord,
   type ThrowawayRecord,
 } from './oneShotRuns.js';
@@ -91,9 +90,6 @@ export function forgetThrowawayMappings(ctx: Pick<SidecarContext, 'state' | 'key
   return dropped;
 }
 
-/** Timing the runners of this module use; tests shorten it (the sweep interval, say). */
-export const runnerTiming: Partial<OneShotTiming> = {};
-
 /** A runner of this sidecar's one-shot runs (`concurrency` 1 for one that only cleans up). */
 export function createRunner(ctx: SidecarContext, concurrency: number): OneShotRunner {
   return new OneShotRunner({
@@ -105,7 +101,6 @@ export function createRunner(ctx: SidecarContext, concurrency: number): OneShotR
     scrub: ctx.scrub,
     concurrency,
     forgetSession: () => { forgetThrowawayMappings(ctx); },
-    timing: { ...runnerTiming },
   });
 }
 

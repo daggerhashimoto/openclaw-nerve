@@ -10,6 +10,7 @@ import type { HermesRunStatus } from '../../src/hermes/types.js';
 import {
   agentAnswer,
   MAX_TRACKED,
+  MAX_WAITING,
   ONE_SHOT_PREFACE,
   OneShotRunner,
   parseAgentParams,
@@ -364,5 +365,18 @@ describe('OneShotRunner', () => {
     runner = new OneShotRunner({ hermes: stub, table, flush: () => state.flush(), log, scrub: (t) => t, concurrency: 1, timing: { deleteAttempts: 1 } });
     await runner.sweep();
     expect(table.get(sessionId)).not.toBeNull();
+  });
+
+  it('counts a slot a stopped run still holds when it bounds the requests that wait', async () => {
+    const r = make({ answerWaitMs: 50 }, 1);
+    fake.store.scripts.push([{ hang: true }]);
+    const stop = fake.holdNext('POST', '/v1/runs/:runId/stop');
+    expect(await r.run({ runId: 'held', message: 'one', timeoutMs: 200 })).toMatchObject({ status: 'timeout' });
+    await stop.reached;
+    // Its answer is out, but its slot is taken: 16 may wait, the 17th is refused
+    const waiting = Array.from({ length: MAX_WAITING }, (_, i) => r.run({ runId: `w${i}`, message: `m${i}`, timeoutMs: 10_000 }));
+    await expect(r.run({ runId: 'over', message: 'over', timeoutMs: 10_000 })).rejects.toMatchObject({ code: 'UNAVAILABLE', message: 'too many one-shot runs at once' });
+    stop.release();
+    expect((await Promise.all(waiting)).every((o) => o.status === 'ok')).toBe(true);
   });
 });

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ONE_SHOT_PREFACE, REFUSED_TABLE, THROWAWAY_PREFIX, THROWAWAY_TABLE, withPreface, type ThrowawayRecord } from '../../src/methods/oneShotRuns.js';
 import { silentLogger, type Logger } from '../../src/log.js';
-import { runnerTiming } from '../../src/methods/agentRuns.js';
+import { sweepThrowawaysNow } from '../../src/methods/status.js';
 import { fakeToolsets } from '../fake-hermes/skills.js';
 import { startHarness, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
@@ -462,18 +462,17 @@ describe('agent holds a run to text', () => {
   });
 
   it('drops a throwaway mapping made through a direct key while agent is off and nothing waits to be deleted', async () => {
-    runnerTiming.sweepMs = 50;
-    try {
-      const id = `${THROWAWAY_PREFIX}55555555-5555-4555-8555-555555555555`;
-      h = await startHarness({ seed: (fake) => { fake.store.createSession({ id }).hidden = true; } });
-      const c = await h.client();
-      // A direct key naming the id is resolved by asking Hermes for it, outside the list
-      await c.request('chat.history', { sessionKey: `agent:hermes:direct:${id}` });
-      expect(h.sidecar.ctx.state.sessionByHermesId(id)).not.toBeNull();
-      await waitUntil(() => h.sidecar.ctx.state.sessionByHermesId(id) === null, 'the sweep');
-    } finally {
-      delete runnerTiming.sweepMs;
-    }
+    const id = `${THROWAWAY_PREFIX}55555555-5555-4555-8555-555555555555`;
+    // The default tick (a minute) does not come during the test: the sweep is run by hand below
+    h = await startHarness({ seed: (fake) => { fake.store.createSession({ id }).hidden = true; } });
+    const c = await h.client();
+    // A direct key naming the id is resolved by asking Hermes for it, outside the list
+    await c.request('chat.history', { sessionKey: `agent:hermes:direct:${id}` });
+    expect(h.sidecar.ctx.state.sessionByHermesId(id)).not.toBeNull();
+    const sweep = sweepThrowawaysNow(h.sidecar.ctx);
+    expect(sweep).not.toBeNull();
+    await sweep;
+    expect(h.sidecar.ctx.state.sessionByHermesId(id)).toBeNull();
   });
 
   it('drops a mapping a session list made of a throwaway session, on the next run and at startup', async () => {
@@ -494,6 +493,19 @@ describe('agent holds a run to text', () => {
     await h.sidecar.ctx.state.flush();
     await h.restart();
     expect(h.sidecar.ctx.state.sessionByHermesId(stale)).toBeNull();
+  });
+
+  it('refuses and remembers a run whose transcript shows a tool, though another row could not be read', async () => {
+    h = await startOn();
+    const c = await h.client();
+    h.fake.store.scripts.push([{ dropStream: true }, { forgetStream: true }, { tool: 'web_search', preview: 'q' }, { gate: 'g' }, { complete: 'SUMMARY: fine.' }]);
+    const run = c.request('agent', nerveParams('Partly readable.')) as Promise<Answer>;
+    await waitUntil(() => [...h.fake.store.rows.values()].some((rows) => rows.some((row) => row.role === 'tool')), 'the tool row');
+    // The prompt row comes back in a form the reader cannot take; the tool rows stay readable
+    for (const rows of h.fake.store.rows.values()) for (const row of rows) if (row.role === 'user') (row as { id: unknown }).id = null;
+    h.fake.store.openGate('g');
+    expect((await run).summary).toMatch(/^A tool was used in this one-shot run \(web_search\)/);
+    expect((await c.request('agent', nerveParams('Partly readable.')) as Answer).summary).toMatch(/^Refused without a run/);
   });
 
   it('withholds a reply whose transcript cannot be read', async () => {

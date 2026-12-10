@@ -70,6 +70,18 @@ describe('hardening hooks', () => {
     await expect(c.request('agents.list')).resolves.toBeDefined();
   });
 
+  it('passes a refusal\'s retryable on to the client', async () => {
+    // Built outside the hook, so a hardening whose Refusal has no `retryable` field yet still type-checks
+    const slowDown = { code: ErrorCodes.UNAVAILABLE, message: 'slow down', retryable: true };
+    let calls = 0;
+    h = await startHarness({ sidecar: { hardening: { admitRequest: () => (++calls === 2 ? slowDown : null) } } });
+    const c = await h.client();
+    await c.request('agents.list');
+    c.send({ type: 'req', id: 'limited', method: 'agents.list', params: {} });
+    await c.waitFor(() => c.frames.some((f) => f.id === 'limited'));
+    expect(c.frames.find((f) => f.id === 'limited')).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE', message: 'slow down', retryable: true } });
+  });
+
   it('refuses an HTTP request, and sets limits', async () => {
     h = await startHarness({
       sidecar: {
@@ -125,6 +137,26 @@ describe('what a refused connect tells the client', () => {
     const c = h.clients.at(-1)!;
     await c.waitForClose();
     expect({ code: c.closeCode, reason: c.closeReason }).toEqual({ code: 1008, reason: 'unauthorized' });
+  });
+});
+
+describe('a connect refused for its token', () => {
+  it('is told to the hardening, once per refusal, with the peer and the origin', async () => {
+    const told: Array<{ remoteAddress: string | null; origin: string | null }> = [];
+    h = await startHarness({ sidecar: { hardening: { noteConnectAuthFailure: (info) => { told.push(info); } } } });
+    await expect(h.client({ token: 'wrong-token-0123456789' })).rejects.toBeDefined();
+    await expect(h.client({ token: null })).rejects.toBeDefined();
+    await h.client();
+    expect(told).toEqual([
+      { remoteAddress: expect.stringMatching(/127\.0\.0\.1/), origin: null },
+      { remoteAddress: expect.stringMatching(/127\.0\.0\.1/), origin: null },
+    ]);
+  });
+
+  it('is refused as before when the hook throws', async () => {
+    h = await startHarness({ sidecar: { hardening: { noteConnectAuthFailure: () => { throw new Error('counting failed'); } } } });
+    await expect(h.client({ token: 'wrong-token-0123456789' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(h.client()).resolves.toBeDefined();
   });
 });
 

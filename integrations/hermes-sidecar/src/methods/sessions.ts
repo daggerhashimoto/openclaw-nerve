@@ -46,7 +46,9 @@ function row(ctx: SidecarContext, key: string, session: HermesSession | null, fa
     ...splitModel(session?.model),
     ...(typeof input === 'number' ? { inputTokens: input } : {}),
     ...(typeof output === 'number' ? { outputTokens: output } : {}),
-    ...(typeof input === 'number' && typeof output === 'number' ? { totalTokens: input + output } : {}),
+    // No `totalTokens`: Nerve reads it as how full the context is (src/App.tsx status bar, the
+    // session list, the Desk), and Hermes' counts are totals over the whole session. Hermes reports
+    // no context fill, so there is none to send.
     ...(session?.source ? { channel: session.source } : {}),
     hasActiveRun: running,
     ...(running ? { status: 'running' } : {}),

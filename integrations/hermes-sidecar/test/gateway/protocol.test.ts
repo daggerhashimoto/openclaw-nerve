@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { implementedEvents, implementedMethods } from '../../src/manifest.js';
-import { GatewayClient, RpcError, startHarness, TEST_TOKEN, type Harness } from '../helpers/harness.js';
+import { GatewayClient, RpcError, startHarness, TEST_TOKEN, waitUntil, type Harness } from '../helpers/harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -153,6 +153,24 @@ describe('events', () => {
     const kinds = (c: GatewayClient) => new Set(c.events.map((e) => e.event));
     expect([...kinds(reader)]).toEqual(expect.arrayContaining(['chat', 'agent', 'sessions.changed']));
     expect([...kinds(blind)].filter((k) => k === 'chat' || k === 'agent' || k === 'sessions.changed')).toEqual([]);
+  });
+
+  it('frees the slot of a client closed for not reading at once, rather than when its close handshake times out', async () => {
+    h = await startHarness({
+      sidecar: { policy: { maxBufferedBytes: 256 * 1024 } },
+      seed: (fake) => {
+        const session = fake.store.createSession({ id: 'big_rows' });
+        for (let i = 0; i < 20; i++) fake.store.seedTurn(session.id, `q${i}`, String(i).repeat(20_000));
+      },
+    });
+    const reader = await h.client();
+    const staller = await h.client();
+    staller.ws!.pause();
+    for (let i = 0; i < 200; i++) staller.send({ type: 'req', id: `stall-${i}`, method: 'chat.history', params: { sessionKey: 'agent:hermes:direct:big_rows', limit: 40, maxChars: 500_000 } });
+    await waitUntil(() => h.sidecar.ctx.hub.ready().length === 1, 10_000, 'the staller closed');
+    await waitUntil(() => h.sidecar.ctx.hub.all().length === 1, 2_000, 'its slot freed');
+    expect(h.sidecar.ctx.hub.readyCount).toBe(1);
+    await expect(reader.request('agents.list')).resolves.toBeDefined();
   });
 
   it('tells clients it is shutting down, then closes them with 1012', async () => {

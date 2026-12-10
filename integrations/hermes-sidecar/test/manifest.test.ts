@@ -107,6 +107,14 @@ describe('manifest', () => {
     expect(missing).toEqual([]);
   });
 
+  it('lists the methods Nerve\'s partial-gateway support reads from the method list, as left out', () => {
+    // Nerve checks these in hello-ok's method list without calling them (#584: ConnectionSettings.tsx,
+    // routes/gateway.ts, routes/skills.ts, lib/gateway-client.ts)
+    for (const name of ['gateway.restart.request', 'skills.status', 'tools.invoke']) {
+      expect(METHODS.find((m) => m.name === name), name).toMatchObject({ status: 'unsupported', owner: 'v1-out', reason: expect.any(String) });
+    }
+  });
+
   it('finds a call through a typed constant, and reports one it cannot resolve', () => {
     expect(scanRpcCalls(["const METHOD = 'models.get'; rpc(METHOD, {})"]).found).toEqual(new Set(['models.get']));
     expect(scanRpcCalls(["const METHOD: string = 'models.get'; rpc(METHOD, {})"]).found).toEqual(new Set(['models.get']));

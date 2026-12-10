@@ -12,7 +12,7 @@ import { createHermesClient, type HermesClient } from '../../src/hermes/client.j
 import { silentLogger, type Logger } from '../../src/log.js';
 import { defineGroup } from '../../src/methods/context.js';
 import { METHOD_GROUPS } from '../../src/methods/index.js';
-import { startSidecar, type RunningSidecar, type SidecarOptions } from '../../src/server.js';
+import { isStartAborted, startSidecar, type RunningSidecar, type SidecarOptions } from '../../src/server.js';
 import { SidecarState } from '../../src/state/store.js';
 import { FAKE_API_KEY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, GatewayClient, makeTempDir, removeDir, sleep, TEST_TOKEN, TestStateWriter, testConfig, waitUntil } from '../helpers/harness.js';
@@ -136,6 +136,24 @@ describe('start', () => {
     expect(closes()).toBe(1);
     expect(await portIsFree(port)).toBe(true);
     replay.release();
+  });
+
+  it('tells a stop apart from a failure that comes after the stop was asked for', async () => {
+    const { fake, stateDir } = await world();
+    // Stopped at a step: the start's own stop
+    const early = new AbortController();
+    early.abort();
+    const stopped = await start(fake, stateDir, { signal: early.signal }).catch((err: unknown) => err);
+    expect(isStartAborted(stopped)).toBe(true);
+    // Stopped while the state was being opened, and the open fails: that failure is what it is
+    const notADir = path.join(stateDir, 'file');
+    await fs.writeFile(notADir, 'x');
+    const late = new AbortController();
+    const starting = start(fake, path.join(notADir, 'state'), { signal: late.signal });
+    late.abort();
+    const failed = await starting.catch((err: unknown) => err);
+    expect(failed).toMatchObject({ code: 'ENOTDIR' });
+    expect(isStartAborted(failed)).toBe(false);
   });
 
   describe('a failure at a step closes what the steps before it opened, and throws the step\'s error', () => {
@@ -262,6 +280,56 @@ describe('start', () => {
   });
 });
 
+describe('a run restored after a restart', () => {
+  it('is reported by a history read only once its replay reached what was streamed, not when the replay stream broke', async () => {
+    const { fake, stateDir } = await world();
+    // Two deltas streamed before the restart
+    const first = await start(fake, stateDir);
+    const c1 = await connect(first);
+    fake.store.scripts.push([{ delta: 'Hel' }, { delta: 'lo ' }, { gate: 'cut-replay' }, { complete: 'Hello world' }]);
+    await c1.request('chat.send', { sessionKey: MAIN, message: 'greet', idempotencyKey: 'cut-replay' });
+    await c1.waitFor(() => c1.runKinds('cut-replay').filter((k) => k === 'chat:delta').length === 2);
+    await first.close();
+    // After the restart the replay stream breaks after its first event, and the next one is held
+    const real = createHermesClient({ baseUrl: new URL(fake.url), apiKey: FAKE_API_KEY, timeoutMs: 5_000 });
+    cleanup.push(() => real.close());
+    let opens = 0;
+    let releaseSecond = () => {};
+    const secondHeld = new Promise<void>((resolve) => { releaseSecond = resolve; });
+    const hermes: HermesClient = {
+      ...real,
+      runs: {
+        ...real.runs,
+        events: async (runId, options) => {
+          opens += 1;
+          if (opens === 2) await secondHeld;
+          const stream = await real.runs.events(runId, options);
+          if (opens !== 1) return stream;
+          return {
+            close: () => stream.close(),
+            async *[Symbol.asyncIterator]() {
+              for await (const event of stream) {
+                yield event;
+                throw new Error('stream broke');
+              }
+            },
+          };
+        },
+      },
+    };
+    const sidecar = await start(fake, stateDir, { hermes, timing: { ...FAST_TIMING, resumeReplayMs: 150 } });
+    cleanup.push(() => sidecar.close());
+    await waitUntil(() => opens >= 2);
+    const c = await connect(sidecar);
+    await expect(c.request('chat.history', { sessionKey: MAIN, limit: 20 })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    releaseSecond();
+    const read = await c.request('chat.history', { sessionKey: MAIN, limit: 20 }) as { inFlightRun?: { text: string } };
+    expect(read.inFlightRun).toMatchObject({ text: 'Hello ' });
+    fake.store.openGate('cut-replay');
+    await c.waitForRunEnd('cut-replay');
+  });
+});
+
 describe('close', () => {
   it('cuts a socket refused at the connection limit that never answers the close handshake', async () => {
     const { fake, stateDir } = await world();
@@ -277,6 +345,30 @@ describe('close', () => {
     const closingAt = Date.now();
     await sidecar.close();
     expect(Date.now() - closingAt).toBeLessThan(3_000);
+  });
+
+  it('cuts an upgrade it refused while starting, when its client keeps the socket open', async () => {
+    const { fake, stateDir } = await world();
+    await leaveRunGoing(fake, stateDir);
+    const port = await freePort();
+    const replay = fake.holdNext('GET', '/v1/runs/:runId/events');
+    const controller = new AbortController();
+    const starting = start(fake, stateDir, { signal: controller.signal, timing: { ...FAST_TIMING, resumeReplayMs: 10_000 } }, { HERMES_SIDECAR_PORT: String(port) });
+    await replay.reached;
+    // An upgrade while starting gets 503, and its client keeps its own side open
+    const raw = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+    raw.on('error', () => {});
+    cleanup.push(() => raw.destroy());
+    await new Promise<void>((resolve) => raw.once('connect', () => resolve()));
+    raw.write(`GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+    const answer = await new Promise<string>((resolve) => raw.once('data', (chunk: Buffer) => resolve(chunk.toString('utf8'))));
+    expect(answer).toMatch(/^HTTP\/1\.1 503/);
+    const stoppedAt = Date.now();
+    controller.abort();
+    await expect(starting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(Date.now() - stoppedAt).toBeLessThan(4_000);
+    expect(await portIsFree(port)).toBe(true);
+    replay.release();
   });
 
   it('lets a request still being handled finish before the state is closed under it', async () => {

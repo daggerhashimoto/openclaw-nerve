@@ -136,8 +136,8 @@ export function validateFrames(frames: readonly LoggedFrame[], options: { inboun
   };
   const methodOf = new Map<string, string>();
   for (const { dir, conn, frame } of frames) {
-    // An inbound frame that did not parse is logged raw; every outbound frame is validated, type or not
-    if (dir === 'in' && 'unparsed' in frame) continue;
+    // An inbound frame that did not parse is logged by its reason only; every outbound frame is validated, type or not
+    if (dir === 'in' && ('rejected' in frame || 'unparsed' in frame)) continue;
     if (dir === 'in') {
       if (frame.type === 'req' && typeof frame.id === 'string') methodOf.set(`${conn}:${frame.id}`, String(frame.method));
       if (options.inbound === false) continue;

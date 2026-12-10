@@ -76,8 +76,10 @@ export interface EndpointOptions<Ctx> {
   maxInFlight?: number;
   /** After the token matched, before hello-ok: a refusal closes the socket (hardening.ts), with its close reason. */
   admitConnect?: (conn: Connection, request: ConnectRequest) => ConnectRefusal | null;
+  /** Told of each connect refused for a wrong or missing token (the hardening counts them). Must not throw; a throw is logged. */
+  onConnectAuthFailure?: (conn: Connection) => void;
   /** Before a request is dispatched: a refusal answers it, and the connection goes on. */
-  admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string } | null;
+  admitRequest?: (conn: Connection, frame: RequestFrame) => { code: ErrorCode; message: string; retryable?: boolean } | null;
 }
 
 export class GatewayEndpoint<Ctx> {
@@ -153,7 +155,8 @@ export class GatewayEndpoint<Ctx> {
     if (conn.phase === 'closed') return;
     const parsed = parseInboundFrame(raw);
     if (!parsed.ok) {
-      this.options.frameLog?.write('in', conn.id, { unparsed: raw.slice(0, 2000) });
+      // The reason only: a frame that did not parse cannot be redacted field by field, so its text is not kept
+      this.options.frameLog?.write('in', conn.id, { rejected: parsed.reason, bytes: Buffer.byteLength(raw) });
       if (parsed.id) conn.send(errorResponse(parsed.id, invalidRequest(parsed.reason).toShape()));
       if (!conn.ready) conn.close(1008, 'invalid frame');
       return;
@@ -186,6 +189,11 @@ export class GatewayEndpoint<Ctx> {
     }
     if (!tokenMatches(request.token, this.options.token)) {
       this.options.log.warn('connect refused: bad or missing token', { conn: conn.id, client: request.clientId });
+      try {
+        this.options.onConnectAuthFailure?.(conn);
+      } catch (err) {
+        this.options.log.error('connect auth failure hook failed', { error: err });
+      }
       fail(unauthorizedError(), 'unauthorized');
       return;
     }
@@ -238,7 +246,7 @@ export class GatewayEndpoint<Ctx> {
     }
     const refusal = this.options.admitRequest?.(conn, frame) ?? null;
     if (refusal) {
-      conn.send(errorResponse(frame.id, new MethodError(refusal.code, refusal.message).toShape()));
+      conn.send(errorResponse(frame.id, new MethodError(refusal.code, refusal.message, refusal.retryable !== undefined ? { retryable: refusal.retryable } : {}).toShape()));
       return;
     }
     const method = registry.lookup(frame.method);

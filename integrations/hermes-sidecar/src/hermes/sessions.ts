@@ -35,7 +35,12 @@ export interface SessionsApi {
   /** `source` filters by origin (`cron`, `local`, `api_server`, ...); `includeChildren` adds delegate children. */
   list(options?: { limit?: number; offset?: number; source?: string; includeChildren?: boolean }): Promise<{ sessions: HermesSession[]; hasMore: boolean }>;
   get(sessionId: string): Promise<HermesSession>;
-  create(options?: { title?: string | null }): Promise<HermesSession>;
+  /**
+   * `id` names the new session (api_server.py:2584-2590; 409 `session_exists` for an id in use
+   * or `session_deleted` for a deleted one, :2615-2619); without it Hermes makes up
+   * `api_<epoch>_<8 hex>` (:2585).
+   */
+  create(options?: { title?: string | null; id?: string }): Promise<HermesSession>;
   /** The newest `limit` rows before `beforeCursor` (or the tail), oldest first. */
   messages(sessionId: string, options: { limit: number; beforeCursor?: string | null }): Promise<HermesMessagesPage>;
   message(sessionId: string, messageId: number): Promise<{ sessionId: string | null; row: HermesMessageRow }>;
@@ -66,6 +71,7 @@ export function createSessionsApi(transport: HermesTransport): SessionsApi {
 
     async create(options = {}) {
       const body: Record<string, unknown> = {};
+      if (options.id) body.id = options.id;
       if (options.title) body.title = options.title;
       const res = await transport.request({ method: 'POST', path: ['api', 'sessions'], body });
       return asSessionEnvelope(res.body);

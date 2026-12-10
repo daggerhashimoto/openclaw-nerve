@@ -5,6 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
+import { MAX_LIFE, MAX_PREFS } from '../../src/methods/sessions.js';
 import { sleep, startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
 
 let h: Harness;
@@ -30,6 +31,15 @@ function hermesIdOf(key: string): string {
   const id = h.sidecar.ctx.state.session(key)?.sessionId;
   if (!id) throw new Error(`${key} has no Hermes session`);
   return id;
+}
+
+/** Wait for something the fake does, which no frame announces (GatewayClient.waitFor looks on frames). */
+async function until(test: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!test()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(20);
+  }
 }
 
 /** Hermes sessions made so far (POST /api/sessions answered 201). */
@@ -87,6 +97,55 @@ describe('a send during a reset', () => {
     expect(sessionsMade()).toBe(1);
   });
 
+  it('a send taken and finished during a reset still stops it after its record was pruned', async () => {
+    // One settled send kept: the next reservation drops the one before (state/store.ts pruneSends)
+    h = await startHarness({ sidecar: { stateLimits: { maxSends: 1 } } });
+    const c = await h.client();
+    const other = child();
+    await c.request('sessions.create', { key: MAIN });
+    await c.request('sessions.create', { key: other });
+    const old = hermesIdOf(MAIN);
+    const making = h.fake.holdNext('POST', '/api/sessions');
+    const resetting = c.request('sessions.reset', { key: MAIN });
+    await making.reached;
+    await c.request('chat.send', { sessionKey: MAIN, message: 'during the reset', idempotencyKey: 'pr-1' });
+    await c.waitForRunEnd('pr-1');
+    await c.waitFor(() => !h.sidecar.ctx.runs.isBusy(MAIN));
+    await c.request('chat.send', { sessionKey: other, message: 'elsewhere', idempotencyKey: 'pr-2' });
+    expect(h.sidecar.ctx.state.send('pr-1')).toBeNull();
+    making.release();
+    await expect(resetting).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/Reset again/) });
+    expect(hermesIdOf(MAIN)).toBe(old);
+    expect(runBodies().find((b) => b.input === 'during the reset')).toMatchObject({ session_id: old });
+  });
+
+  it('a message whose POST got no answer before a reset is not sent to the new conversation', async () => {
+    h = await startHarness({ env: { HERMES_SIDECAR_HERMES_TIMEOUT_MS: '300' } });
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN });
+    const old = hermesIdOf(MAIN);
+    // Hermes takes the POST only after the sidecar gave up on its answer
+    h.fake.delayNext('POST', '/v1/runs', 900);
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'u-1' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(h.sidecar.ctx.state.send('u-1')).toMatchObject({ status: 'lost', sessionId: old });
+    await until(() => [...h.fake.store.runs.values()].some((r) => r.input === 'slow one' && r.status === 'completed'), 'the late run');
+    const { sessionId: fresh } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
+    const posted = runBodies().length;
+    // The same message again: settled, nothing posted (chat.send), or refused by name (sessions.send)
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'slow one', idempotencyKey: 'u-1' })).toEqual({ runId: 'u-1', status: 'ok' });
+    await expect(c.request('sessions.send', { key: MAIN, message: 'slow one', idempotencyKey: 'u-1' })).rejects.toMatchObject({
+      code: 'INVALID_REQUEST', message: expect.stringMatching(/before it was reset/),
+    });
+    expect(runBodies()).toHaveLength(posted);
+    expect(runBodies().some((b) => b.session_id === fresh)).toBe(false);
+    // A message that got no answer and was not reset since is still sent again, where it was posted
+    h.fake.delayNext('POST', '/v1/runs', 900);
+    await expect(c.request('chat.send', { sessionKey: MAIN, message: 'slow two', idempotencyKey: 'u-2' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    await until(() => [...h.fake.store.runs.values()].some((r) => r.input === 'slow two' && r.status === 'completed'), 'the late run');
+    expect(await c.request('chat.send', { sessionKey: MAIN, message: 'slow two', idempotencyKey: 'u-2' })).toMatchObject({ runId: 'u-2', status: 'started' });
+    expect(runBodies().filter((b) => b.input === 'slow two').every((b) => b.session_id === fresh)).toBe(true);
+  });
+
   it('sessions.send during a reset waits for it, then goes to the new session', async () => {
     h = await startHarness();
     const c = await h.client();
@@ -97,13 +156,67 @@ describe('a send during a reset', () => {
     const resetting = c.request('sessions.reset', { key });
     await making.reached;
     const sending = c.request('sessions.send', { key, message: 'after the reset', idempotencyKey: 's-1' });
-    // Inside the sidecar before the reset goes on (a send let through would post to the old session)
-    await sleep(100);
+    // A socket's frames reach their handlers in order (protocol/endpoint.ts onMessage), so once this
+    // answers, the send is in the sidecar and waiting on the reset (a send let through would post now)
+    await c.request('agents.list', {});
+    expect(runBodies().filter((b) => b.input === 'after the reset')).toEqual([]);
     making.release();
     const { sessionId: fresh } = await resetting as { sessionId: string };
     expect(await sending).toEqual({ runId: 's-1', status: 'started' });
     expect(fresh).not.toBe(old);
     expect(runBodies().at(-1)).toMatchObject({ session_id: fresh });
+  });
+});
+
+describe('a session made here has one key', () => {
+  /** The id of the session Hermes made since `before` was taken. */
+  const madeSince = (before: Set<string>) => [...h.fake.store.sessions.keys()].find((id) => !before.has(id))!;
+  /** What another listing does with Hermes' sessions meanwhile (another group's poll, say). */
+  const anotherListing = async () => {
+    h.sidecar.ctx.directory.invalidate();
+    for (const session of await h.sidecar.ctx.directory.listHermes()) h.sidecar.ctx.directory.keyFor(session);
+  };
+
+  it('a child Hermes made but has not answered for is not listed, and keeps the key it was made for', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    const key = child();
+    const before = new Set(h.fake.store.sessions.keys());
+    const making = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const creating = c.request('sessions.create', { key, parentSessionKey: MAIN });
+    await making.reached;
+    const id = madeSince(before);
+    const during = await c.request('sessions.list', { limit: 200 }) as { sessions: Row[] };
+    expect(during.sessions.some((r) => r.sessionId === id)).toBe(false);
+    await anotherListing();
+    expect(h.sidecar.ctx.state.session(`agent:hermes:direct:${id}`)).not.toBeNull();
+    making.release();
+    expect(await creating).toMatchObject({ key, sessionId: id });
+    const after = await c.request('sessions.list', { limit: 200 }) as { sessions: Row[] };
+    expect(after.sessions.filter((r) => r.sessionId === id).map((r) => r.key)).toEqual([key]);
+    expect(h.sidecar.ctx.state.session(`agent:hermes:direct:${id}`)).toBeNull();
+    expect(h.sidecar.ctx.state.sessionByHermesId(id)?.key).toBe(key);
+  });
+
+  it('a reset\'s new session is listed under the reset key only', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('sessions.create', { key: MAIN });
+    const old = hermesIdOf(MAIN);
+    const before = new Set(h.fake.store.sessions.keys());
+    const making = h.fake.holdNext('POST', '/api/sessions', { mode: 'after' });
+    const resetting = c.request('sessions.reset', { key: MAIN });
+    await making.reached;
+    const id = madeSince(before);
+    const during = await c.request('sessions.list', { limit: 200 }) as { sessions: Row[] };
+    expect(during.sessions.some((r) => r.sessionId === id)).toBe(false);
+    await anotherListing();
+    making.release();
+    expect(await resetting).toMatchObject({ sessionId: id });
+    const after = await c.request('sessions.list', { limit: 200 }) as { sessions: Row[] };
+    expect(after.sessions.filter((r) => r.sessionId === id).map((r) => r.key)).toEqual([MAIN]);
+    expect(after.sessions.filter((r) => r.sessionId === old).map((r) => r.key)).toEqual([`agent:hermes:direct:${old}`]);
+    expect(h.sidecar.ctx.state.session(`agent:hermes:direct:${id}`)).toBeNull();
   });
 });
 
@@ -253,8 +366,7 @@ describe('the effort given with a send', () => {
     expect(await rowOf(c, key)).toMatchObject({ thinkingLevel: 'low' });
     // Nothing is left behind once the runs are over
     await c.waitFor(() => !h.sidecar.ctx.runs.isBusy(key));
-    const prefs = h.sidecar.ctx.state.extension<{ efforts?: unknown }>('sessions').get(key);
-    expect(prefs?.efforts).toBeUndefined();
+    expect(h.sidecar.ctx.state.extension('sessions-efforts').size).toBe(0);
   });
 
   it('a duplicate or a refused send changes nothing', async () => {
@@ -280,7 +392,76 @@ describe('the effort given with a send', () => {
   });
 });
 
+describe('what is kept per conversation', () => {
+  it('a full table of choices does not cost a conversation its run outcome or its parent', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    const key = child();
+    await c.request('sessions.create', { key, parentSessionKey: MAIN, model: 'opencode-go/glm-5.3' });
+    await c.request('sessions.send', { key, message: 'x', idempotencyKey: 'k-1' });
+    await c.waitForRunEnd('k-1');
+    await c.waitFor(() => !h.sidecar.ctx.runs.isBusy(key));
+    const choices = h.sidecar.ctx.state.extension<Record<string, unknown>>('sessions');
+    for (let i = 0; i < MAX_PREFS; i++) choices.set(`agent:hermes:direct:filler_${i}`, { model: 'opencode-go/glm-5.3' });
+    expect(await rowOf(c, key)).toMatchObject({ status: 'done', parentSessionKey: MAIN, createdVia: 'spawn' });
+    const children = await c.request('sessions.list', { spawnedBy: MAIN }) as { sessions: Row[] };
+    expect(children.sessions.map((r) => r.key)).toEqual([key]);
+  });
+
+  it('a refused send leaves every other session\'s choices', async () => {
+    h = await startHarness({ timing: { maxQueuedPerSession: 1 } });
+    const c = await h.client();
+    const key = child();
+    await c.request('sessions.create', { key });
+    const choices = h.sidecar.ctx.state.extension<Record<string, unknown>>('sessions');
+    for (let i = 0; i < MAX_PREFS; i++) choices.set(`agent:hermes:direct:filler_${i}`, { model: 'opencode-go/glm-5.3' });
+    h.fake.store.scripts.push([{ gate: 'hold' }, { complete: 'x' }]);
+    await c.request('sessions.send', { key, message: 'going', idempotencyKey: 'f-1' });
+    await c.request('sessions.send', { key, message: 'queued', idempotencyKey: 'f-2' });
+    await expect(c.request('sessions.send', { key, message: 'one too many', thinking: 'max', idempotencyKey: 'f-3' })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(choices.size).toBe(MAX_PREFS);
+    expect(choices.get('agent:hermes:direct:filler_0')).not.toBeNull();
+    expect(choices.get(key)).toBeNull();
+    h.fake.store.openGate('hold');
+    await c.waitForRunEnd('f-2');
+  });
+
+  it('refuses a conversation it could not track, and makes room by forgetting ones that are gone', async () => {
+    h = await startHarness({ sidecar: { stateLimits: { maxSessions: MAX_LIFE + 10 } } });
+    const c = await h.client();
+    const life = h.sidecar.ctx.state.extension<Record<string, unknown>>('sessions-life');
+    for (let i = 0; i < MAX_LIFE; i++) {
+      const key = `agent:hermes:subagent:filler-${i}`;
+      h.sidecar.ctx.state.putSession({ key, sessionId: `filler_${i}`, lineageRootId: `filler_${i}`, hermesSessionKey: null, createdBySidecar: true, lastBoundRowId: 0, updatedAt: 0, goneSessionId: null });
+      life.set(key, { created: true });
+    }
+    await expect(c.request('sessions.create', { key: child() })).rejects.toMatchObject({ code: 'UNAVAILABLE', message: expect.stringMatching(/too many conversations/) });
+    expect(sessionsMade()).toBe(0);
+    // Their conversations go: the next create finds room
+    for (let i = 0; i < 20; i++) h.sidecar.ctx.state.deleteSession(`agent:hermes:subagent:filler-${i}`);
+    await expect(c.request('sessions.create', { key: child() })).resolves.toMatchObject({ ok: true });
+    expect(life.get('agent:hermes:subagent:filler-0')).toBeNull();
+    expect(life.get('agent:hermes:subagent:filler-30')).not.toBeNull();
+  });
+});
+
 describe('refusals that make nothing', () => {
+  it('a first title Hermes refuses for the main conversation makes and binds nothing', async () => {
+    h = await startHarness({ seed: (fake) => { fake.store.createSession({ id: 'holder', title: 'Taken' }); } });
+    const c = await h.client();
+    await expect(c.request('sessions.create', { key: MAIN, label: 'Taken' })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringMatching(/already in use/) });
+    await expect(c.request('sessions.patch', { key: MAIN, label: 'x'.repeat(101) })).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringMatching(/too long/) });
+    expect(h.fake.store.sessions.size).toBe(1);
+    expect(h.sidecar.ctx.state.session(MAIN)?.sessionId ?? null).toBeNull();
+    // One Hermes takes is made with the session, in one request
+    const made = sessionsMade();
+    await c.request('sessions.patch', { key: MAIN, label: 'Ops' });
+    expect(sessionsMade()).toBe(made + 1);
+    expect(h.fake.requests.filter((r) => r.method === 'PATCH')).toEqual([]);
+    expect(h.fake.store.sessions.get(hermesIdOf(MAIN))?.title).toBe('Ops');
+    expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops' });
+  });
+
   it('a patch expecting another session does not make the main conversation\'s session', async () => {
     h = await startHarness();
     const c = await h.client();

@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { EFFORT_LEVELS, MAX_PREFS, modelOptionsFor, parsePrefs, runOptionsFor, runOutcome } from '../../src/methods/sessions.js';
+import { EFFORT_LEVELS, MAX_LIFE, MAX_PREFS, modelOptionsFor, parseChoices, parseLife, parseSendEffort, runOptionsFor, runOutcome } from '../../src/methods/sessions.js';
 import type { SendRecord } from '../../src/state/store.js';
 import { autoTitles } from '../fake-hermes/sessions.js';
 import { startHarness, type GatewayClient, type Harness } from '../helpers/harness.js';
@@ -405,6 +405,31 @@ describe('sessions.reset', () => {
     expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk' });
   });
 
+  it('keeps the label when the new session does not take it, and moves it at the next reset', async () => {
+    h = await startHarness();
+    const c = await h.client();
+    await c.request('chat.send', { sessionKey: MAIN, message: 'first', idempotencyKey: 'lb-1' });
+    await c.waitForRunEnd('lb-1');
+    await c.request('sessions.patch', { key: MAIN, label: 'Ops desk' });
+    const first = hermesIdOf(MAIN);
+    // The old session lets the title go; the new one then refuses it
+    const clearing = h.fake.holdNext('PATCH', '/api/sessions/:id');
+    const resetting = c.request('sessions.reset', { key: MAIN });
+    await clearing.reached;
+    h.fake.failNext('PATCH', '/api/sessions/:id', 500);
+    clearing.release();
+    const { sessionId: second } = await resetting as { sessionId: string };
+    expect(second).not.toBe(first);
+    expect(h.fake.store.sessions.get(first)?.title).toBe('Ops desk');
+    expect(h.fake.store.sessions.get(second)?.title).toBeNull();
+    expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk', sessionId: second });
+    // The next reset takes it from where it is
+    const { sessionId: third } = await c.request('sessions.reset', { key: MAIN }) as { sessionId: string };
+    expect(h.fake.store.sessions.get(third)?.title).toBe('Ops desk');
+    expect(h.fake.store.sessions.get(first)?.title).toBeNull();
+    expect(await rowOf(c, MAIN)).toMatchObject({ label: 'Ops desk', sessionId: third });
+  });
+
   it('refuses an unknown session and a changed one', async () => {
     h = await startHarness();
     const c = await h.client();
@@ -506,19 +531,25 @@ describe('pure parts', () => {
 
   it('splits the model and turns the effort into model_options for the run body', () => {
     expect(runOptionsFor(null)).toBeNull();
-    expect(runOptionsFor({ created: true })).toBeNull();
+    expect(runOptionsFor({})).toBeNull();
+    expect(runOptionsFor({ thinkingLevel: 'low' }, 'high')).toEqual({ modelOptions: { reasoning: { enabled: true, effort: 'high' } } });
     expect(runOptionsFor({ model: 'openrouter/anthropic/claude-x', thinkingLevel: 'max' })).toEqual({
       model: 'anthropic/claude-x', provider: 'openrouter', modelOptions: { reasoning: { enabled: true, effort: 'max' } },
     });
     expect(modelOptionsFor('off')).toEqual({ reasoning: { enabled: false } });
   });
 
-  it('reads back only well-formed choices from the state file', () => {
-    expect(parsePrefs(null)).toBeNull();
-    expect(parsePrefs({ model: 'bare', thinkingLevel: 'adaptive', parentSessionKey: 'not a key', created: 'yes' })).toBeNull();
-    expect(parsePrefs({ model: 'opencode-go/glm-5.3', thinkingLevel: 'HIGH', created: true, failure: { runId: 'r', error: 'e'.repeat(900) } })).toEqual({
-      model: 'opencode-go/glm-5.3', thinkingLevel: 'high', created: true, failure: { runId: 'r', error: 'e'.repeat(500) },
+  it('reads back only well-formed entries from the state file', () => {
+    expect(parseChoices(null)).toBeNull();
+    expect(parseChoices({ model: 'bare', thinkingLevel: 'adaptive' })).toBeNull();
+    expect(parseChoices({ model: 'opencode-go/glm-5.3', thinkingLevel: 'HIGH', created: true })).toEqual({ model: 'opencode-go/glm-5.3', thinkingLevel: 'high' });
+    expect(parseLife({ parentSessionKey: 'not a key', created: 'yes', label: '  ' })).toBeNull();
+    expect(parseLife({ created: true, fence: 7, label: 'Ops', failure: { runId: 'r', error: 'e'.repeat(900) }, model: 'a/b' })).toEqual({
+      created: true, fence: 7, label: 'Ops', failure: { runId: 'r', error: 'e'.repeat(500) },
     });
-    expect(MAX_PREFS).toBeGreaterThanOrEqual(1_000);
+    expect(parseSendEffort({ key: 'agent:hermes:main', level: 'max' })).toEqual({ key: 'agent:hermes:main', level: 'max' });
+    expect(parseSendEffort({ key: 'x', level: 'max' })).toBeNull();
+    // The conversations made here are tracked beyond what the session map holds (state/store.ts)
+    expect(MAX_LIFE).toBeGreaterThan(MAX_PREFS);
   });
 });

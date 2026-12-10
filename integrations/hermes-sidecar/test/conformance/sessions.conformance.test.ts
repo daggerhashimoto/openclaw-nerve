@@ -15,7 +15,9 @@
  *   checks server/routes/kanban.ts makes on the child's row and history.
  * - Compaction and rotation from the fake's scripts: what Nerve holds is replaced, never duplicated.
  *
- * Every params and result frame of the HS-01 methods is then checked against the published schema.
+ * Every HS-01 call the browser makes has its params, its result and the rows it carries checked
+ * against the published schema as it happens; the teardown then checks every frame of the run (the
+ * server's calls too) against the schema, whichever tests ran.
  */
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -57,7 +59,7 @@ import { silentLogger } from '../../src/log.js';
 import { startSidecar, type RunningSidecar } from '../../src/server.js';
 import { startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
-import { readFrameLog, validateFrames, validatePayload } from '../helpers/schema.js';
+import { expectValidPayload, readFrameLog, validateFrames } from '../helpers/schema.js';
 
 const MAIN = 'agent:hermes:main';
 const COMPACTED = 'agent:hermes:direct:conf_compact';
@@ -65,10 +67,9 @@ const ROTATED = 'agent:hermes:direct:conf_rotate';
 
 let fake: FakeHermes;
 let sidecar: RunningSidecar;
-let proxy: http.Server;
 let proxyPort = 0;
-let frameLog = '';
-const created: string[] = [];
+/** Undo what setup did, last first: each step is added once what it undoes exists. */
+const cleanups: Array<() => unknown> = [];
 
 class NodeWebSocket extends WsClient {
   constructor(url: string) {
@@ -86,7 +87,26 @@ function seed(store: FakeHermes['store']): void {
 }
 
 const hook = renderHook(() => useWebSocket());
-const rpc = (method: string, params: Record<string, unknown> = {}) => hook.result.current.rpc(method, params);
+/** The schema definitions of an HS-01 call's params and result (no published definition: null). */
+const SCHEMAS: Record<string, [string, string | null]> = {
+  'sessions.create': ['SessionsCreateParams', 'SessionsCreateResult'],
+  'sessions.patch': ['SessionsPatchParams', null],
+  'sessions.delete': ['SessionsDeleteParams', 'SessionsDeleteResult'],
+  'sessions.reset': ['SessionsResetParams', null],
+  'sessions.send': ['SessionsSendParams', null],
+};
+
+/** Nerve's own rpc, with every HS-01 payload checked against the published schema on the way. */
+async function rpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+  const schemas = SCHEMAS[method];
+  if (schemas) expectValidPayload('hs-01', schemas[0], params);
+  const result = await hook.result.current.rpc(method, params);
+  if (schemas?.[1]) expectValidPayload('hs-01', schemas[1], result);
+  if (method === 'sessions.list') for (const row of (result as { sessions: unknown[] }).sessions) expectValidPayload('hs-01', 'SessionRow', row);
+  const entry = method.startsWith('sessions.') ? (result as { entry?: unknown } | null)?.entry : undefined;
+  if (entry) expectValidPayload('hs-01', 'SessionRow', entry);
+  return result;
+}
 const rows = async (params: Record<string, unknown> = {}) => ((await rpc('sessions.list', { limit: 200, ...params })) as { sessions: Session[] }).sessions;
 const rowOf = async (key: string) => (await rows()).find((s) => s.key === key);
 const runBodies = () => fake.requests.filter((r) => r.method === 'POST' && r.path === '/v1/runs').map((r) => r.body as Record<string, unknown>);
@@ -108,18 +128,38 @@ async function readTailAsNerve(sessionKey: string, held: ReturnType<typeof start
   return { read, pages };
 }
 
+/**
+ * Every frame of the run against the schema, once the sidecar has closed its frame log: the
+ * server's calls (Kanban, subagents) included, which the browser's checks do not see.
+ */
+function checkFrameLog(file: string): void {
+  let frames: ReturnType<typeof readFrameLog>;
+  try {
+    frames = readFrameLog(file);
+  } catch {
+    return; // setup failed before the sidecar wrote one
+  }
+  const failures = validateFrames(frames).failures;
+  if (failures.length > 0) throw new Error(`frames off the schema: ${JSON.stringify(failures.slice(0, 3))}`);
+}
+
 beforeAll(async () => {
+  cleanups.push(() => vi.restoreAllMocks());
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
   (globalThis as unknown as { WebSocket: unknown }).WebSocket = NodeWebSocket;
   const dataDir = await makeTempDir('nerve-data');
+  cleanups.push(() => removeDir(dataDir));
   const stateDir = await makeTempDir('sessions-conformance-state');
-  created.push(dataDir, stateDir);
-  frameLog = path.join(dataDir, 'frames.jsonl');
+  cleanups.push(() => removeDir(stateDir));
+  const frameLog = path.join(dataDir, 'frames.jsonl');
+  cleanups.push(() => checkFrameLog(frameLog));
   process.env.NERVE_DATA_DIR = dataDir;
+  cleanups.push(() => { delete process.env.NERVE_DATA_DIR; });
 
   fake = await startFakeHermes();
+  cleanups.push(() => fake.close());
   fake.store.stepGapMs = 2;
   seed(fake.store);
   sidecar = await startSidecar({
@@ -127,29 +167,37 @@ beforeAll(async () => {
     log: silentLogger,
     timing: FAST_TIMING,
   });
+  cleanups.push(() => sidecar.close());
 
   // Nerve's server: its /ws proxy and its own gateway RPC client, both pointed at the sidecar
   const mutable = nerveConfig as { gatewayUrl: string; gatewayToken: string };
   mutable.gatewayUrl = `http://127.0.0.1:${sidecar.port}`;
   mutable.gatewayToken = TEST_TOKEN;
-  proxy = http.createServer();
+  const proxy = http.createServer();
   setupWebSocketProxy(proxy);
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  cleanups.push(() => new Promise<void>((resolve) => proxy.close(() => resolve())));
+  cleanups.push(() => closeAllWebSockets());
   proxyPort = (proxy.address() as AddressInfo).port;
+  cleanups.push(() => closeGatewayRpc({ permanent: true }));
+  cleanups.push(() => {
+    act(() => hook.result.current.disconnect());
+    hook.unmount();
+  });
   await act(async () => { await hook.result.current.connect(`ws://127.0.0.1:${sidecar.port}`, ''); });
 });
 
 afterAll(async () => {
-  closeGatewayRpc({ permanent: true });
-  act(() => hook.result.current.disconnect());
-  hook.unmount();
-  closeAllWebSockets();
-  await new Promise<void>((resolve) => proxy.close(() => resolve()));
-  await sidecar.close();
-  await fake.close();
-  for (const dir of created) await removeDir(dir);
-  delete process.env.NERVE_DATA_DIR;
-  vi.restoreAllMocks();
+  // Every step is tried, last acquired first; the first failure is reported after all of them
+  let failure: unknown = null;
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    try {
+      await cleanup();
+    } catch (err) {
+      failure ??= err;
+    }
+  }
+  if (failure) throw failure;
 });
 
 describe('the browser: new chats, model and effort, rename, delete', () => {
@@ -346,48 +394,4 @@ describe('the server: Kanban runs and subagent launches over Nerve\'s gateway RP
     }, { timeout: 15_000, interval: 100 });
     expect(sidecar.ctx.state.session(result.sessionKey)).toBeNull();
   }, 25_000);
-});
-
-describe('every HS-01 frame against @openclaw/gateway-protocol 2026.12.2', () => {
-  it('validates params and results of the lifecycle methods, and the core frames', async () => {
-    await sidecar.close();
-    const frames = readFrameLog(frameLog);
-    const methodOf = new Map<string, string>();
-    const failures: string[] = [];
-    const check = (definition: string, value: unknown) => {
-      const errors = validatePayload('hs-01', definition, value);
-      if (errors.length > 0) failures.push(`${definition}: ${errors.join('; ')}`);
-    };
-    const params: Record<string, string> = {
-      'sessions.create': 'SessionsCreateParams',
-      'sessions.patch': 'SessionsPatchParams',
-      'sessions.delete': 'SessionsDeleteParams',
-      'sessions.reset': 'SessionsResetParams',
-      'sessions.send': 'SessionsSendParams',
-    };
-    let checked = 0;
-    for (const { dir, conn, frame } of frames) {
-      if (dir === 'in' && frame.type === 'req') {
-        const method = String(frame.method);
-        methodOf.set(`${conn}:${String(frame.id)}`, method);
-        if (params[method]) {
-          check(params[method], frame.params ?? {});
-          checked += 1;
-        }
-        continue;
-      }
-      if (dir !== 'out' || frame.type !== 'res' || frame.ok !== true) continue;
-      const method = methodOf.get(`${conn}:${String(frame.id)}`);
-      if (method === 'sessions.create') check('SessionsCreateResult', frame.payload);
-      if (method === 'sessions.delete') check('SessionsDeleteResult', frame.payload);
-      if (method === 'sessions.list') for (const row of (frame.payload as { sessions: unknown[] }).sessions) check('SessionRow', row);
-      for (const m of ['sessions.create', 'sessions.patch', 'sessions.reset']) {
-        const entry = (frame.payload as { entry?: unknown }).entry;
-        if (method === m && entry) check('SessionRow', entry);
-      }
-    }
-    expect(failures).toEqual([]);
-    expect(checked).toBeGreaterThan(10);
-    expect(validateFrames(frames).failures).toEqual([]);
-  });
 });

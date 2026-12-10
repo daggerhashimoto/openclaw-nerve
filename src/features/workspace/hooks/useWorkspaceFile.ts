@@ -58,6 +58,8 @@ export function useWorkspaceFile(agentId: string) {
     if (state.unavailable || state.readOnly) setRecheck(r => ({ n: r.n + 1, reread: Boolean(state.unavailable) }));
   }
   const lastKeyRef = useRef<string | null>(null);
+  /** Counts read-only rechecks, so only the newest one may change what is shown. */
+  const recheckSeqRef = useRef(0);
 
   const load = useCallback(async (key: string) => {
     lastKeyRef.current = key;
@@ -67,6 +69,7 @@ export function useWorkspaceFile(agentId: string) {
 
     const requestAgentId = agentId;
     const requestVersion = ++requestVersionRef.current;
+    const requestConnection = gatewayRouteEpochNow();
     const params = new URLSearchParams({ agentId: requestAgentId });
 
     setState(s => ({ ...s, isLoading: true, error: null }));
@@ -82,6 +85,12 @@ export function useWorkspaceFile(agentId: string) {
       }
 
       const data = await res.json().catch(() => null) as { ok?: boolean; content?: string; error?: string; readOnly?: boolean } | null;
+      // What an earlier connection's gateway said about this file ("not available", read-only) does not
+      // hold on this one: read it again here instead. Any other answer is shown as before.
+      if (requestConnection !== gatewayRouteEpochNow() && (isGatewayUnsupported(data) || data?.readOnly === true)) {
+        setRecheck(r => ({ n: r.n + 1, reread: true }));
+        return;
+      }
       if (isGatewayUnsupported(data)) {
         setState({ content: null, isLoading: false, error: null, exists: false, unavailable: true });
         return;
@@ -109,11 +118,17 @@ export function useWorkspaceFile(agentId: string) {
   /** Whether the shown read-only file can be saved on this connection; only `readOnly` may change. */
   const recheckReadOnly = useCallback(async (key: string) => {
     const requestAgentId = agentId;
+    const requestConnection = gatewayRouteEpochNow();
+    const requestVersion = requestVersionRef.current;
+    const seq = ++recheckSeqRef.current;
     const params = new URLSearchParams({ agentId: requestAgentId });
     try {
       const res = await fetchGatewayRoute(`/api/workspace/${key}?${params.toString()}`, undefined, workspaceFilesRouteKey(requestAgentId));
       const data = await res.json().catch(() => null) as { ok?: boolean; readOnly?: boolean } | null;
-      if (agentIdRef.current !== requestAgentId || !res.ok || !data?.ok || isGatewayUnsupported(data)) return;
+      // Only the newest recheck, on the connection it was made on, for the file still shown, counts
+      const current = seq === recheckSeqRef.current && requestConnection === gatewayRouteEpochNow()
+        && requestVersion === requestVersionRef.current && agentIdRef.current === requestAgentId && lastKeyRef.current === key;
+      if (!current || !res.ok || !data?.ok || isGatewayUnsupported(data)) return;
       if (data.readOnly !== true) setState(s => (s.readOnly ? { ...s, readOnly: undefined } : s));
     } catch {
       // Keep what is shown

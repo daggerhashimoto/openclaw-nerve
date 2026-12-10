@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { ONE_SHOT_PREFACE, REFUSED_TABLE, THROWAWAY_PREFIX, THROWAWAY_TABLE, withPreface, type ThrowawayRecord } from '../../src/methods/oneShotRuns.js';
 import { silentLogger, type Logger } from '../../src/log.js';
+import { runnerTiming } from '../../src/methods/agentRuns.js';
 import { fakeToolsets } from '../fake-hermes/skills.js';
 import { startHarness, type GatewayClient, type Harness, type HarnessOptions } from '../helpers/harness.js';
 import { expectValidPayload } from '../helpers/schema.js';
@@ -437,22 +438,42 @@ describe('agent holds a run to text', () => {
     h = await startOn();
     const c = await h.client();
     h.fake.store.scripts.push([{ complete: 'done' }]);
-    // The hide waits, and the list read in that moment is answered from then but arrives later
-    h.fake.delayNext('PATCH', '/api/sessions/:id', 300);
+    // The hide is held before Hermes handles it: the throwaway exists and is visible
+    const hide = h.fake.holdNext('PATCH', '/api/sessions/:id');
     const pending = c.request('agent', nerveParams('In the window.')) as Promise<Answer>;
-    await waitUntil(() => throwaways().length === 1, 'the create');
+    await hide.reached;
     const [id] = throwaways();
     expect(h.fake.store.sessions.get(id)?.hidden).toBe(false);
-    h.fake.delayNext('GET', '/api/sessions', 400, { mode: 'after' });
-    const list = await c.request('sessions.list', { limit: 200 }) as { sessions: Array<{ key: string; sessionId?: string }> };
-    expect(list.sessions.map((s) => s.sessionId).filter((s) => s?.startsWith(THROWAWAY_PREFIX))).toEqual([]);
-    expect(h.sidecar.ctx.state.sessionByHermesId(id)).toBeNull();
+    // A list read now is answered with the throwaway in it, and that answer is held back
+    const read = h.fake.holdNext('GET', '/api/sessions', { mode: 'after' });
+    const listing = c.request('sessions.list', { limit: 200 }) as Promise<{ sessions: Array<{ key: string; sessionId?: string }> }>;
+    await read.reached;
+    hide.release();
     expect(await pending).toMatchObject({ status: 'ok' });
+    read.release();
+    const list = await listing;
+    expect(list.sessions.map((row) => row.sessionId).filter((sid) => sid?.startsWith(THROWAWAY_PREFIX))).toEqual([]);
+    expect(h.sidecar.ctx.state.sessionByHermesId(id)).toBeNull();
     // While agent is off too
     await h.close();
     h = await startHarness({ seed: (fake) => { fake.store.createSession({ id: `${THROWAWAY_PREFIX}44444444-4444-4444-8444-444444444444` }); } });
     const off = await (await h.client()).request('sessions.list', { limit: 200 }) as { sessions: Array<{ sessionId?: string }> };
-    expect(off.sessions.some((s) => s.sessionId?.startsWith(THROWAWAY_PREFIX))).toBe(false);
+    expect(off.sessions.some((row) => row.sessionId?.startsWith(THROWAWAY_PREFIX))).toBe(false);
+  });
+
+  it('drops a throwaway mapping made through a direct key while agent is off and nothing waits to be deleted', async () => {
+    runnerTiming.sweepMs = 50;
+    try {
+      const id = `${THROWAWAY_PREFIX}55555555-5555-4555-8555-555555555555`;
+      h = await startHarness({ seed: (fake) => { fake.store.createSession({ id }).hidden = true; } });
+      const c = await h.client();
+      // A direct key naming the id is resolved by asking Hermes for it, outside the list
+      await c.request('chat.history', { sessionKey: `agent:hermes:direct:${id}` });
+      expect(h.sidecar.ctx.state.sessionByHermesId(id)).not.toBeNull();
+      await waitUntil(() => h.sidecar.ctx.state.sessionByHermesId(id) === null, 'the sweep');
+    } finally {
+      delete runnerTiming.sweepMs;
+    }
   });
 
   it('drops a mapping a session list made of a throwaway session, on the next run and at startup', async () => {

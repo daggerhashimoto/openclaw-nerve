@@ -280,4 +280,89 @@ describe('OneShotRunner', () => {
     expect(parseRefusedRecord({ at: 1, tools: ['a', 5, ''] })).toEqual({ at: 1, tools: ['a'] });
     expect(parseRefusedRecord({ at: 'x', tools: [] })).toBeNull();
   });
+
+  it('re-checks a prompt\'s refusal when its slot comes, and starts no second turn', async () => {
+    const refused = state.extension<RefusedRecord>(REFUSED_TABLE, { maxEntries: MAX_REFUSED, parse: parseRefusedRecord });
+    const r = make({}, 1, { refused });
+    fake.store.scripts.push([{ gate: 'go' }, { tool: 'terminal', preview: 'x', ms: 5_000 }, { complete: 'never' }]);
+    const first = r.run({ runId: 'a', message: 'same', timeoutMs: 5_000 });
+    await waitUntil(() => fake.store.runs.size === 1, 'the first run');
+    // Admitted while nothing is remembered yet; waits for the slot
+    const second = r.run({ runId: 'b', message: 'same', timeoutMs: 5_000 });
+    fake.store.openGate('go');
+    expect(await first).toMatchObject({ toolUse: ['terminal'] });
+    expect(await second).toMatchObject({ status: 'error', error: expect.stringMatching(/^Refused without a run/) });
+    expect(fake.store.runs.size).toBe(1);
+  });
+
+  it('keeps the slot until Hermes confirms a stopped turn is over, not only until its answer', async () => {
+    const r = make({ answerWaitMs: 50 }, 1);
+    fake.store.scripts.push([{ hang: true }]);
+    const stop = fake.holdNext('POST', '/v1/runs/:runId/stop');
+    expect(await r.run({ runId: 'a', message: 'one', timeoutMs: 200 })).toMatchObject({ status: 'timeout' });
+    await stop.reached;
+    // The first turn is still going in Hermes: the next request waits instead of starting a second
+    const second = r.run({ runId: 'b', message: 'two', timeoutMs: 5_000 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(fake.store.runs.size).toBe(1);
+    stop.release();
+    expect(await second).toMatchObject({ status: 'ok', text: 'Echo: two' });
+    expect(fake.store.runs.size).toBe(2);
+    expect([...fake.store.runs.values()][0].status).toBe('cancelled');
+  });
+
+  it('frees the slot at once after a run that ended, without waiting for a slow delete', async () => {
+    const r = make({ answerWaitMs: 50 }, 1);
+    const del = fake.holdNext('DELETE', '/api/sessions/:id');
+    expect(await r.run({ runId: 'a', message: 'one', timeoutMs: 5_000 })).toMatchObject({ status: 'ok' });
+    await del.reached;
+    expect(await r.run({ runId: 'b', message: 'two', timeoutMs: 5_000 })).toMatchObject({ status: 'ok' });
+    del.release();
+    await waitUntil(() => table.size === 0, 'the deletes');
+  });
+
+  it('starts nothing once the deadline has passed, though its timer has not fired yet', async () => {
+    let calls = 0;
+    const base = Date.now();
+    // The clock reads the start once, then a time past the deadline
+    const now = () => (calls++ === 0 ? base : base + 10_000);
+    let flushes = 0;
+    const r = make({}, 1, { now, flush: async () => { flushes += 1; } });
+    expect(await r.run({ runId: 'a', message: 'm', timeoutMs: 1_000 })).toMatchObject({ status: 'timeout' });
+    expect(flushes).toBe(0);
+    expect(writes()).toEqual([]);
+  });
+
+  it('remembers a tool use before the stop is confirmed, so a shutdown then does not forget it', async () => {
+    const refused = state.extension<RefusedRecord>(REFUSED_TABLE, { maxEntries: MAX_REFUSED, parse: parseRefusedRecord });
+    const r = make({}, 1, { refused });
+    fake.store.scripts.push([{ tool: 'web_search', preview: 'q', ms: 5_000 }, { complete: 'never' }]);
+    const stop = fake.holdNext('POST', '/v1/runs/:runId/stop');
+    const run = r.run({ runId: 'a', message: 'bad', timeoutMs: 5_000 });
+    await stop.reached;
+    await r.close();
+    await expect(run).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(refused.size).toBe(1);
+    stop.release();
+  });
+
+  it('withholds a reply when a transcript row could not be read, though the rows it read show no tool', async () => {
+    const r = make();
+    fake.store.scripts.push([{ dropStream: true }, { forgetStream: true }, { tool: 'web_search', preview: 'q' }, { gate: 'g' }, { complete: 'SUMMARY: fine.' }]);
+    const run = r.run({ runId: 'a', message: 'm', timeoutMs: 5_000 });
+    await waitUntil(() => [...fake.store.rows.values()].some((rows) => rows.some((row) => row.role === 'tool')), 'the tool row');
+    // Rows Hermes sent without a usable id: the shared reader would drop them silently
+    for (const rows of fake.store.rows.values()) for (const row of rows) if (row.role === 'tool' || row.tool_calls) (row as { id: unknown }).id = null;
+    fake.store.openGate('g');
+    expect(await run).toMatchObject({ status: 'error', error: expect.stringMatching(/could not be read whole/) });
+  });
+
+  it('keeps a record whose delete Hermes did not confirm, for the sweep', async () => {
+    const sessionId = `${THROWAWAY_PREFIX}unconfirmed`;
+    table.set(sessionId, { sessionId, runId: null, createdAt: Date.now() });
+    const stub = { runs: hermes.runs, sessions: { delete: async () => false }, models: hermes.models } as unknown as HermesClient;
+    runner = new OneShotRunner({ hermes: stub, table, flush: () => state.flush(), log, scrub: (t) => t, concurrency: 1, timing: { deleteAttempts: 1 } });
+    await runner.sweep();
+    expect(table.get(sessionId)).not.toBeNull();
+  });
 });

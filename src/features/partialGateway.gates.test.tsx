@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { publishGatewayMethods } from '@/lib/gatewayMethods';
+import { forgetGatewayRouteAnswers, publishGatewayMethods } from '@/lib/gatewayMethods';
 
 const gatewayMock = vi.hoisted(() => ({
   rpc: vi.fn(async (): Promise<unknown> => ({ approvals: [], questions: [] })),
@@ -39,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => publishGatewayMethods(null));
+  forgetGatewayRouteAnswers();
   vi.unstubAllGlobals();
 });
 
@@ -134,12 +135,15 @@ describe('Skills tab (skills.status)', () => {
     expect(screen.queryByText('Not available on this gateway')).not.toBeInTheDocument();
   });
 
-  it('says so and asks nothing when the gateway lists no skills.status', async () => {
+  it('says so after this host answers it has no skills to list (no CLI, no skills.status)', async () => {
     act(() => publishGatewayMethods(ALL_BUT('skills.status')));
+    fetchMock.mockImplementation(async (url: string) => (String(url).startsWith('/api/skills')
+      ? Response.json({ ok: false, code: 'gateway_unsupported', error: 'Not available on this gateway.', missing: 'openclaw-cli' }, { status: 501 })
+      : { ok: true, status: 200, json: async () => ({ ok: true, result: { jobs: [] }, skills: [] }) }));
     const { SkillsTab } = await import('@/features/workspace/tabs/SkillsTab');
     render(<SkillsTab agentId="main" />);
     expect(await screen.findByText('Not available on this gateway')).toBeInTheDocument();
-    expect(fetched('/api/skills')).toBe(0);
+    expect(fetched('/api/skills')).toBe(1);
   });
 });
 

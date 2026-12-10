@@ -3,7 +3,9 @@
  */
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { fetchGatewayRoute, gatewayLacksNow, useGatewayLacks } from '@/lib/gatewayMethods';
+import { fetchGatewayRoute, gatewayRouteUnsupportedNow, useGatewayRouteUnsupported } from '@/lib/gatewayMethods';
+
+const SKILLS_URL = '/api/skills';
 import { isGatewayUnsupportedResponse } from '@/lib/gatewayPolicy';
 
 export interface SkillMissing {
@@ -35,11 +37,12 @@ export function useSkills(agentId: string = 'main') {
   const abortRef = useRef<AbortController>(undefined);
   const requestVersionRef = useRef(0);
   const agentIdRef = useRef(agentId);
-  // A gateway that lists its methods without skills.status has no OpenClaw skills: nothing is asked.
-  const unavailable = useGatewayLacks('skills.status');
+  // The listing runs this host's OpenClaw CLI, so only the route can say there is none to run (and
+  // the gateway has no skills.status either). It says so once per connection; nothing is asked after.
+  const unavailable = useGatewayRouteUnsupported(SKILLS_URL);
 
   const refresh = useCallback(async () => {
-    if (gatewayLacksNow('skills.status')) return;
+    if (gatewayRouteUnsupportedNow(SKILLS_URL)) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -52,7 +55,7 @@ export function useSkills(agentId: string = 'main') {
     setError(null);
 
     try {
-      const res = await fetchGatewayRoute(`/api/skills?${params.toString()}`, { signal: controller.signal });
+      const res = await fetchGatewayRoute(`${SKILLS_URL}?${params.toString()}`, { signal: controller.signal });
       if (controller.signal.aborted || requestVersionRef.current !== requestVersion || agentIdRef.current !== requestAgentId) {
         return;
       }
@@ -90,10 +93,11 @@ export function useSkills(agentId: string = 'main') {
     setSkills([]);
     setIsLoading(false);
     setError(null);
-    void refresh();
+    // Unavailable now: nothing is kept and nothing is asked. Available again (a new connection): load.
+    if (!unavailable) void refresh();
 
     return () => abortRef.current?.abort();
-  }, [agentId, refresh]);
+  }, [agentId, refresh, unavailable]);
 
   return { skills, isLoading, error, refresh, unavailable };
 }

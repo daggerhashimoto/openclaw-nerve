@@ -111,9 +111,11 @@ function parseSkillsOutput(stdout: string): RawSkill[] {
   throw new SkillsRouteError('Invalid openclaw skills payload: missing skills array');
 }
 
+const CLI_NOT_FOUND = 'openclaw CLI not found in PATH';
+
 function formatExecError(err: ExecFileException, stderr: string, commandLabel: string): string {
   if (err.code === 'ENOENT') {
-    return 'openclaw CLI not found in PATH';
+    return CLI_NOT_FOUND;
   }
 
   if (err.killed && err.signal === 'SIGTERM') {
@@ -246,8 +248,6 @@ async function execOpenclawSkills(agentId?: string): Promise<RawSkill[]> {
 }
 
 app.get('/api/skills', rateLimitGeneral, async (c) => {
-  // A gateway that lists its methods without skills.status has no OpenClaw skills to list.
-  if (gatewayKnownToLack('skills.status')) return gatewayUnsupported(c, 'skills.status', { skills: [] });
   try {
     const skills = await execOpenclawSkills(c.req.query('agentId'));
     return c.json({ ok: true, skills });
@@ -257,6 +257,11 @@ app.get('/api/skills', rateLimitGeneral, async (c) => {
     }
 
     const message = err instanceof Error ? err.message : 'Failed to list skills';
+    // The listing runs this host's OpenClaw CLI. Without it, and connected to a gateway that lists its
+    // methods without skills.status, there are no OpenClaw skills to show: not a failure.
+    if (message === CLI_NOT_FOUND && gatewayKnownToLack('skills.status')) {
+      return gatewayUnsupported(c, 'openclaw-cli', { skills: [] });
+    }
     console.error('[skills] list error:', message);
     return c.json({ ok: false, error: message }, 502);
   }

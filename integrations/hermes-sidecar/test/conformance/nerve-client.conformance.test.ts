@@ -48,7 +48,6 @@ import { historyRecordsSend, readChatHistory, rowsHoldSendReply, startHistory } 
 import { classifyCommittedRow, classifyStreamEvent, extractStreamDelta } from '@/features/chat/operations/streamEventHandler';
 import type { ChatEventPayload, ChatMessage, GatewayEvent } from '@/types';
 import { silentLogger } from '../../src/log.js';
-import { implementedMethods } from '../../src/manifest.js';
 import { startSidecar, type RunningSidecar } from '../../src/server.js';
 import { CANNED_STOP_REPLY, startFakeHermes, type FakeHermes } from '../fake-hermes/index.js';
 import { FAST_TIMING, makeTempDir, removeDir, TEST_TOKEN, testConfig } from '../helpers/harness.js';
@@ -158,7 +157,7 @@ describe('useWebSocket through Nerve\'s /ws proxy to the sidecar', () => {
 
   it('keeps exactly the methods hello-ok lists, so method-gated features stay off', () => {
     const methods = hook.result.current.methods;
-    expect(methods && [...methods].sort()).toEqual(implementedMethods());
+    expect(methods && [...methods].sort()).toEqual(['agents.list', 'chat.abort', 'chat.history', 'chat.message.get', 'chat.send', 'sessions.list']);
     expect(methods?.has('better-prompt.session.v1')).toBe(false);
   });
 

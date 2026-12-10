@@ -563,6 +563,16 @@ describe('the removal of an unused Hermes session, unconfirmed or overtaken', ()
     await made.reached;
     const id = [...h.fake.store.sessions.keys()].find((k) => !known.has(k))!;
     h.sidecar.ctx.state.putSession(elsewhere('elsewhere_4'));
+    // Signalled once the directory has had Hermes' answer to the removal and released the session
+    // (its continuation runs in the microtasks right after the answer)
+    const sessions = h.sidecar.ctx.hermes.sessions;
+    const realDelete = sessions.delete.bind(sessions);
+    let confirmed = false;
+    sessions.delete = async (sessionId: string) => {
+      const deleted = await realDelete(sessionId);
+      setImmediate(() => { confirmed = true; });
+      return deleted;
+    };
     // A list read whose answer, built while the session still exists, is held until after its removal
     h.sidecar.ctx.directory.invalidate();
     const listHeld = h.fake.holdNext('GET', '/api/sessions', { mode: 'after' });
@@ -570,8 +580,7 @@ describe('the removal of an unused Hermes session, unconfirmed or overtaken', ()
     await listHeld.reached;
     made.release();
     await send;
-    await waitUntil(() => !h.fake.store.sessions.has(id), 3_000, 'the session removed');
-    await sleep(50);
+    await waitUntil(() => confirmed, 3_000, 'the removal confirmed and released');
     listHeld.release();
     const listed = await listing;
     expect(listed.sessions.filter((s) => s.sessionId === id)).toEqual([]);
